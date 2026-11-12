@@ -549,10 +549,18 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         },
         ProviderError::ClientBuild("no roots".to_string()),
         ProviderError::RetentionRefused("zdr".to_string()),
+        // Leviath's own window guard, and Ollama answering the overflow.
         ProviderError::TokenLimitExceeded {
             used: 1,
             reply_budget: 1,
             max: 1,
+            sent: false,
+        },
+        ProviderError::TokenLimitExceeded {
+            used: 1,
+            reply_budget: 1,
+            max: 1,
+            sent: true,
         },
         labelled(FailureKind::DnsFailure),
         labelled(FailureKind::ConnectionRefused),
@@ -561,6 +569,11 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         labelled(FailureKind::NotFound),
         labelled(FailureKind::ServerError),
         labelled(FailureKind::ModelUnavailable),
+        labelled(FailureKind::WrongEndpoint),
+        // Leviath says nothing went out: a connect that timed out, a call
+        // refused before sending.
+        labelled(FailureKind::Timeout).before_send(),
+        ProviderError::unsent("the stage gave no input"),
     ];
     for error in &refused {
         assert!(!may_have_billed(error), "{error}");
@@ -572,6 +585,9 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         ProviderError::RequestFailed("connection reset".to_string()),
         ProviderError::InvalidResponse("garbled".to_string()),
         ProviderError::Other("unplaced".to_string()),
+        // Leviath says it went out, whatever kind of failure followed.
+        labelled(FailureKind::Transport).after_send(),
+        ProviderError::ClientBuild("no roots".to_string()).after_send(),
     ];
     for error in &maybe {
         assert!(may_have_billed(error), "{error}");

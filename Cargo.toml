@@ -250,33 +250,49 @@ apollo-compiler = "1"
 # shared context assembly (`context`) and hydration (`mime::hydrate`) of
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
-# release carries them; deny.toml allows this one git source. At 41492f8f
-# for Leviath #1107, which exports the stream usage merge as
+# release carries them; deny.toml allows this one git source. At 7adc4008
+# for Leviath #1108, which says whether a failed call's request went out
+# (`ProviderError::request_sent`), so the Project Agent counts a call it
+# never sent as no call from Leviath's answer instead of a list of its own;
+# and for three provider fixes, all in `leviath-providers` and
+# `leviath-runtime`, which PolyWright links, so they reach the Project
+# Agent's own turns (polywright-llm) through this pin: a model that answers
+# with a picture or sound and no text is sent the stage's prompt instead of
+# the word "Begin." (#1116); an OpenRouter model that only draws is called
+# on OpenRouter's Images endpoint instead of chat, where it failed (#1117);
+# and that endpoint is asked for the image type the stage declares, PNG
+# where PNG is asked for (#1121). Specialists run in the user's own `lev`,
+# so for their work (a tile sheet an image model on OpenRouter draws, the
+# prompt that model is sent) the three fixes reach a user only once their
+# `lev` is built at or after this revision: `git pull && cargo install
+# --path crates/leviath-cli --locked` in their Leviath checkout. So do the
+# daemon fixes in `leviath-cli`, which PolyWright does not link: #1110,
+# which stops a blueprint's own MCP server once nothing holds it, and
+# #1109, which has a refused validator tool's hint name what can allow it.
+# PolyWright does not check which revision that `lev` was built at. It
+# keeps #1107, which exports the stream usage merge as
 # `TokenUsage::merged`, so PolyWright prices its own calls with Leviath's
-# rule instead of a copy; and so PolyWright is built and tested against the
-# Leviath whose `lev serve` has #1106, which times each subscription event
-# on its own clock (before it, any event of a subscription older than 30 s
-# that had to wait came back as REQUEST_TIMEOUT: six run watchers at once in
-# the live run of 2026-11-11). #1106 is in `leviath-cli`, which PolyWright
-# does not link: it reaches a user through their own `lev`, not through
-# this pin, and PolyWright does not check today whether that `lev` was built
-# at or after this revision. It keeps #1103, which holds a stage's system
-# prompt still so its conversation is read back from the provider's cache
-# instead of written again on every call, and #1099/#1101, which retired
-# `default_provider`: PolyWright relies on `provider_order` being the one
-# routing setting, with an empty order meaning no provider is set up.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "41492f8fdbffcc21fbaed8176a587e8b963b32dc" }
+# rule instead of a copy; #1106, in `lev serve`, which times each
+# subscription event on its own clock (before it, any event of a
+# subscription older than 30 s that had to wait came back as
+# REQUEST_TIMEOUT: six run watchers at once in the live run of 2026-11-11);
+# #1103, which holds a stage's system prompt still so its conversation is
+# read back from the provider's cache instead of written again on every
+# call; and #1099/#1101, which retired `default_provider`: PolyWright relies
+# on `provider_order` being the one routing setting, with an empty order
+# meaning no provider is set up.
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "7adc40083068e220b84cbb57078a4759848a23da" }
 # Leviath's region kinds (polywright-project-agent), and its spawn-time
 # resolver, which polywright-leviath runs in process behind `offline-check`
 # so a test checks a launch the way Leviath checks it.
-leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "41492f8fdbffcc21fbaed8176a587e8b963b32dc" }
+leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "7adc40083068e220b84cbb57078a4759848a23da" }
 # Leviath's `ResolveEnv` is an async trait, so the offline check's machine
 # implements it with the crate Leviath declares it with.
 async-trait = "0.1"
 # Leviath's provider implementations, which the Project Agent runs its turns
 # on in process (polywright-llm): the same streaming, failover and reasoning
 # replay a Leviath run uses, over the user's own Leviath credentials.
-leviath-providers = { git = "https://github.com/GEMISIS/leviath", rev = "41492f8fdbffcc21fbaed8176a587e8b963b32dc" }
+leviath-providers = { git = "https://github.com/GEMISIS/leviath", rev = "7adc40083068e220b84cbb57078a4759848a23da" }
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,

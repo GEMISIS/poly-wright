@@ -304,32 +304,35 @@ pub(crate) async fn drive(
 ///
 /// Not billed, and no call: an answer with an HTTP error status (a key or
 /// credits refused, a rate limit, a bad request, an unknown model, a
-/// server error), and a request that never went out (no connection, no
-/// name, no handshake, no client, refused before sending). Billed for all
-/// anyone can say, so a call of unknown cost: a request that went out and
-/// got no answer (a timeout, a connection dropped in flight), and any
-/// failure Leviath cannot place: a transport failure of no kind
+/// server error, a model on the wrong endpoint), a context window
+/// overflow (Leviath's own guard, or Ollama's answer), and a request that
+/// never went out. Leviath says which requests went out
+/// ([`ProviderError::request_sent`], Leviath #1108): `Some(false)` for no
+/// connection, no name, no handshake, no client, a connect that timed
+/// out, or a call refused before sending, so a provider's own reasons for
+/// not sending count here without being listed. Billed for all anyone can
+/// say, so a call of unknown cost: a request that went out and got no
+/// answer (a timeout, a connection dropped in flight), and any failure
+/// Leviath cannot place: a transport failure of no kind
 /// ([`FailureKind::Transport`], or a `RequestFailed` with no label), an
 /// answer it could not read ([`ProviderError::InvalidResponse`]), and
-/// [`ProviderError::Other`].
+/// [`ProviderError::Other`] that does not say it was refused before
+/// sending.
 fn may_have_billed(error: &ProviderError) -> bool {
     match error {
         ProviderError::ApiError(_)
         | ProviderError::Unavailable { .. }
         | ProviderError::RateLimitExceeded { .. }
-        | ProviderError::ClientBuild(_)
-        | ProviderError::RetentionRefused(_)
         | ProviderError::TokenLimitExceeded { .. } => false,
+        _ if error.request_sent() == Some(false) => false,
         _ => !matches!(
             error.failure_kind(),
             Some(
-                FailureKind::DnsFailure
-                    | FailureKind::ConnectionRefused
-                    | FailureKind::TlsFailure
-                    | FailureKind::BadRequest
+                FailureKind::BadRequest
                     | FailureKind::NotFound
                     | FailureKind::ServerError
                     | FailureKind::ModelUnavailable
+                    | FailureKind::WrongEndpoint
             )
         ),
     }
