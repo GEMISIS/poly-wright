@@ -15,7 +15,8 @@
 //!   queued or running. A specialist's progress therefore streams by until
 //!   the agent has its results and has said what they mean.
 //! - While the project is being set up, a wait lasts until setting up is
-//!   over ([`Event::CreationFinished`]), and while a model request's answer,
+//!   over ([`Event::CreationFinished`]) and no step of it runs again by
+//!   itself ([`Creation::in_hand`]), and while a model request's answer,
 //!   web search or sign-in, an answer to an inbox entry, a bug report being
 //!   filed or a setup retry is under way, until it is done.
 //! - A wait ends on the user only when what it waits for cannot go on
@@ -40,6 +41,7 @@
 
 mod inputs;
 mod settle;
+mod waits;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,8 +54,7 @@ use polywright_core::task::{ALLOW_STEP, ALLOW_TASK};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
-    Command, ConversationId, CreationStep, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId,
-    TaskStatus,
+    Command, ConversationId, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId, TaskStatus,
 };
 
 use super::capability::{Act, Build, KeyFor, Made, Requests};
@@ -266,90 +267,6 @@ impl ChatState {
     /// Whether the wait [`ChatState::expect`] began is over.
     pub fn done(&self) -> bool {
         self.awaiting.is_none() && (!self.settling || self.settled())
-    }
-
-    /// Whether nothing is in hand, or what is cannot go on without the user.
-    ///
-    /// - A Project Agent turn is held only by its own question. A task
-    ///   asking for approval, a model request and a proposed agent do not
-    ///   hold it (the service answers their calls at once and tells the
-    ///   Project Agent the user's answer later): each prints on a line of
-    ///   its own when it arrives, and the wait goes on to the turn's end. A
-    ///   task's approval then ends it. In run 8 a proposal left unanswered
-    ///   ended every later wait as it began, so piped lines went in mid-turn.
-    /// - Setting a project up is held by its agents' proposals and its model
-    ///   requests ([`ChatState::setup_needs_user`]).
-    fn settled(&self) -> bool {
-        let turn = self.turn_running || self.awaiting_turn;
-        !self.questions.is_empty()
-            || (!self.inputs.is_empty() && !self.turn_running)
-            || (self.creation.running() && !turn && self.setup_needs_user())
-            || !(turn || self.tasks_active() || self.creation.running() || self.requests.busy())
-    }
-
-    /// Whether setting up cannot go on without the user. While someone can
-    /// answer, any proposal or model request waiting is enough. Once the
-    /// input has ended nobody can: setting up is waited for while a step
-    /// still runs by itself, and in run 8 the first proposal ended that
-    /// wait while three agents were still being designed. A step a model
-    /// request holds on the user's answer still reads as running; the
-    /// request names it, so it doesn't count as moving.
-    fn setup_needs_user(&self) -> bool {
-        self.requests.holds_setup() && !(self.input_over && !self.moving().is_empty())
-    }
-
-    /// The steps of setting up that can still move by themselves.
-    fn moving(&self) -> Vec<CreationStep> {
-        self.creation.moving(&self.requests.held_steps())
-    }
-
-    /// What the session says, once, when the input ends while setting up
-    /// still moves by itself: what it waits for before it leaves. Empty
-    /// when nothing moves.
-    pub fn going_on(&self) -> String {
-        let moving: Vec<&str> = self.moving().into_iter().map(step_name).collect();
-        if !self.setting_up() || moving.is_empty() {
-            return String::new();
-        }
-        format!(
-            "The input has ended: waiting while setting up goes on ({}).\n",
-            moving.join(", ")
-        )
-    }
-
-    /// What still waits on the user when the input ends while setting up
-    /// does: what holds setting up, then, in a sentence of its own, what
-    /// else waits (an inbox entry, a draft, an agent to try again), which
-    /// holds nothing up. Empty when nothing waits.
-    pub fn left_waiting(&self) -> String {
-        let (holding, also) = (self.requests.waiting(), self.requests.also_waiting());
-        let mut said = Vec::new();
-        if self.setting_up() && !holding.is_empty() {
-            said.push(format!("Setting up waits for you: {}.", holding.join(", ")));
-        }
-        if !also.is_empty() {
-            let also = also.join(", ");
-            said.push(format!("Also waiting for you, holding nothing up: {also}."));
-        }
-        match said.is_empty() {
-            true => String::new(),
-            false => format!("{} {AGAIN}", said.join(" ")),
-        }
-    }
-
-    /// Whether the project is being set up.
-    pub fn setting_up(&self) -> bool {
-        self.creation.running()
-    }
-
-    fn tasks_active(&self) -> bool {
-        self.tasks.values().any(|task| {
-            self.live.contains(&task.id)
-                && matches!(
-                    task.status,
-                    TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. }
-                )
-        })
     }
 
     /// Fold `event` into the state and return what to print for it.

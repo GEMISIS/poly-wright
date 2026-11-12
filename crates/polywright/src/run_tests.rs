@@ -1416,7 +1416,7 @@ fn new_cli_scripts_a_whole_setup_and_leaves_once_it_is_over() {
          tune-1; serves: music; Rhai script: needed.\n",
         "/script approve 1 runs it;",
         "model request 1 met: tune-1.\n",
-        "Setup finished:\n  Save the configuration: done\n  Jobs: done\n",
+        "Setup finished (workspace ready):\n  Save the configuration: done\n  Jobs: done\n",
         crate::chat::state::SET_UP,
     ] {
         assert!(out.contains(expected), "{expected:?} not in:\n{out}");

@@ -50,9 +50,9 @@ pub(crate) const SETUP_BUILDING: &str = "The creator is saving what it learned a
 pub(crate) const READY: &str = "Everything the interview settled is saved with the project. \
     Open it to start working with the Project Agent.";
 
-/// What the subtitle says when some steps failed.
-pub(crate) const SOME_FAILED: &str = "Some steps didn’t finish. The project still opens, and the \
-    Project Agent can pick them up from there.";
+/// What the subtitle says when some steps failed, and the tags once
+/// setting up is over: shared with `polywright chat`.
+pub(crate) use crate::views::setup_text::{READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY};
 
 /// What opens the steps behind the phases. Not "Details", which a failed
 /// step already has for its technical text.
@@ -227,12 +227,12 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     let (finished, failed) = (creation.finished, creation.failed());
     let (tag, tone, title) = match (finished, failed) {
         (true, false) => (
-            "workspace ready",
+            WORKSPACE_READY,
             Tone::Success,
             format!("{name}’s workspace is ready"),
         ),
         (true, true) => (
-            "ready, with gaps",
+            READY_WITH_GAPS,
             Tone::Warning,
             format!("{name}’s workspace is ready"),
         ),

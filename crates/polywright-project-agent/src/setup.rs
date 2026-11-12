@@ -87,12 +87,23 @@ impl Service {
 
     /// Ask the backend what it knows about providers, in one read. One
     /// that cannot be made leaves every standing unknown.
-    fn leviath_view(&self) -> LeviathView {
+    ///
+    /// A read cut short because PolyWright is closing is not a problem
+    /// with Leviath: the service is marked closing ([`Service::close`])
+    /// before its runtime shuts down, and the runtime shutting down under
+    /// the read fails it with whatever step it had reached (in the live
+    /// check of issue #246, spawning `lev --version`, reported as
+    /// "PolyWright could not run lev"). So it is only noted then.
+    pub(crate) fn leviath_view(&self) -> LeviathView {
         match self.runtime.block_on(self.backend.read_providers()) {
             Ok(((known, order), states)) => LeviathView {
                 states,
                 ..LeviathView::of(known, order)
             },
+            Err(error) if self.closing.load(std::sync::atomic::Ordering::SeqCst) => {
+                tracing::debug!(%error, "Leviath's providers were not read: PolyWright is closing");
+                LeviathView::default()
+            }
             Err(error) => {
                 tracing::warn!(%error, "Leviath's providers could not be read");
                 LeviathView::default()

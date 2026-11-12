@@ -19,13 +19,13 @@ fn doing(stage: Option<&str>, tool: Option<&str>) -> Doing {
 #[test]
 fn a_step_prints_each_time_it_changes_and_never_twice_alike() {
     let mut creation = Creation::default();
-    assert!(!creation.running());
+    assert!(!creation.in_hand());
     let running = progress(CreationStep::Scaffold, StepState::Running, None);
     assert_eq!(
         creation.progressed(running.clone()),
         "setup: Scaffold: running\n"
     );
-    assert!(creation.running());
+    assert!(creation.in_hand());
     assert_eq!(creation.progressed(running), "");
     assert_eq!(
         creation.progressed(progress(
@@ -86,7 +86,7 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
         text,
         "Setting the project up carries on where it was:\n  Save the configuration: done\n  Jobs: waiting\n"
     );
-    assert!(creation.running());
+    assert!(creation.in_hand());
     creation.progressed(progress(CreationStep::Jobs, StepState::Skipped, None));
     creation.progressed(progress(
         CreationStep::Panels,
@@ -95,16 +95,16 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
     ));
     assert_eq!(
         creation.finished(&[]),
-        "Setup finished:\n  Save the configuration: done\n  Jobs: skipped\n  Panels: done (3 panels)\n"
+        "Setup finished (workspace ready):\n  Save the configuration: done\n  Jobs: skipped\n  Panels: done (3 panels)\n"
     );
     // What it made follows how each step ended.
     let made = ["Agents: Artist".to_string(), "Panels: Board".to_string()];
     assert_eq!(
         creation.finished(&made),
-        "Setup finished:\n  Save the configuration: done\n  Jobs: skipped\n  Panels: done (3 \
+        "Setup finished (workspace ready):\n  Save the configuration: done\n  Jobs: skipped\n  Panels: done (3 \
          panels)\nWhat it made:\n  Agents: Artist\n  Panels: Board\n"
     );
-    assert!(!creation.running());
+    assert!(!creation.in_hand());
 }
 
 /// What setting up cost: the setup conversation's calls at `micros`, one
@@ -122,7 +122,7 @@ fn turns(micros: u64, unknown: bool) -> SetupSpend {
 #[test]
 fn a_spend_before_any_news_is_so_far_and_a_resumed_finished_setup_is_whole() {
     let mut creation = Creation::default();
-    assert!(!creation.running());
+    assert!(!creation.in_hand());
     assert_eq!(
         creation.spent(turns(420_000, false)),
         "Setup so far: $0.42\n",
@@ -163,9 +163,12 @@ fn what_setting_up_cost_prints_when_it_changes_and_when_it_ends() {
     // Setting up ends: the whole of it, once.
     assert_eq!(
         creation.finished(&[]),
-        "Setup finished:\nSetup: at least $0.42\n"
+        "Setup finished (workspace ready):\nSetup: at least $0.42\n"
     );
-    assert_eq!(creation.finished(&[]), "Setup finished:\n");
+    assert_eq!(
+        creation.finished(&[]),
+        "Setup finished (workspace ready):\n"
+    );
 }
 
 #[test]

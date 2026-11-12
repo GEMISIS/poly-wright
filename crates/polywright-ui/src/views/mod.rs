@@ -28,6 +28,7 @@ pub(crate) mod project_start;
 pub(crate) mod provider_words;
 pub(crate) mod settings_view;
 pub(crate) mod setup_checklist;
+pub mod setup_text;
 pub(crate) mod table;
 pub(crate) mod task_card;
 pub(crate) mod versions;

@@ -1433,7 +1433,7 @@ fn setting_up_prints_its_progress_and_holds_the_wait_until_it_is_over() {
         "agent: Setting it up\nsetup: Save the configuration: running\n  Scaffold: \
          Building\nsetup: Save the configuration: done\n"
     );
-    assert!(state.setting_up());
+    assert!(state.setup_in_hand());
     assert!(!state.done(), "the turn is over, but setting up is not");
     let home = ConversationId("agent_1".to_string());
     let summary = state.apply(Event::CreationFinished {
@@ -1446,7 +1446,7 @@ fn setting_up_prints_its_progress_and_holds_the_wait_until_it_is_over() {
     assert_eq!(
         summary,
         format!(
-            "Setup finished:\n  Save the configuration: done\nWhat it made:\n  Agents: \
+            "Setup finished (workspace ready):\n  Save the configuration: done\nWhat it made:\n  Agents: \
              Artist\n  Open requests: none\n{SET_UP}"
         )
     );
@@ -1494,7 +1494,7 @@ fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
         text,
         "Setting the project up carries on where it was:\n  Jobs: running\n"
     );
-    assert!(state.setting_up());
+    assert!(state.setup_in_hand());
     // What it cost prints as the card says it, when it changes.
     let mut spend = polywright_core::creation::SetupSpend::default();
     spend.turns = polywright_core::spend::CallSpend {
@@ -1509,7 +1509,10 @@ fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
         conversation: conversation(),
         made: Vec::new(),
     });
-    assert_eq!(text, "Setup finished:\n  Jobs: running\nSetup: $0.42\n");
+    assert_eq!(
+        text,
+        "Setup finished (workspace ready):\n  Jobs: running\nStill running by itself: Jobs.\nSetup: $0.42\n"
+    );
     assert_eq!(state.plan(Input::Empty), Plan::Say(String::new()));
     // The project's own calls are History's and the window's, not a line.
     let calls = polywright_core::spend::CallLedger::default();
@@ -2213,7 +2216,10 @@ fn at_the_end_of_the_input_setting_up_is_waited_for_while_it_still_moves() {
         "{}",
         state.left_waiting()
     );
-    // Once setting up is over, nothing is left to say.
+    // Once setting up is over, nothing is left to say. It ends with every
+    // step over, as the service ends it.
+    state.apply(agents_standing("4 of 4 made"));
+    state.apply(step(CreationStep::Jobs, StepState::Done));
     state.apply(Event::CreationFinished {
         conversation: conversation(),
         made: Vec::new(),

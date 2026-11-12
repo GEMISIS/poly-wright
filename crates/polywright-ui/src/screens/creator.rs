@@ -261,7 +261,7 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
         (Stage::Talking, _) if busy => ("thinking", Tone::Accent, true),
         (Stage::Talking, _) => ("interview", Tone::Success, false),
         (Stage::Reviewing(..), _) => ("review", Tone::Warning, false),
-        (Stage::Generating, _) if finished => ("workspace ready", Tone::Success, false),
+        (Stage::Generating, _) if finished => (generation::WORKSPACE_READY, Tone::Success, false),
         (Stage::Generating, _) if waiting => ("waiting for you", Tone::Warning, false),
         (Stage::Generating, _) => (generating_now.as_str(), Tone::Accent, true),
     };

@@ -10,6 +10,12 @@ use std::collections::BTreeMap;
 use polywright_core::creation::SetupSpend;
 use polywright_core::progress::Doing;
 use polywright_core::{CreationProgress, CreationStep, StepState};
+use polywright_ui::setup_text::{READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY};
+
+/// What the chat says, in its own words (the card shows such a step's row
+/// as running), of the steps still running once setting up is over: the
+/// live view client's coder, which "is set up" does not wait for.
+const STILL_RUNNING: &str = "Still running by itself:";
 
 /// What the session knows of setting the project up.
 #[derive(Debug, Default)]
@@ -18,11 +24,12 @@ pub struct Creation {
     steps: BTreeMap<CreationStep, CreationProgress>,
     /// What each running step's agent was last said to be doing.
     doing: BTreeMap<CreationStep, String>,
-    /// Setting up is under way: its news has come, and it is not over.
-    running: bool,
+    /// Setting up's news has come: a step's, its end, or its record when
+    /// it resumed.
+    begun: bool,
     /// Setting up is over, as its end, or its record when it resumed,
-    /// said: never taken from `running`, which is false before its first
-    /// news too.
+    /// said. It is false before the first news too: `begun` says whether
+    /// any has come.
     over: bool,
     /// What setting up has cost so far.
     spend: SetupSpend,
@@ -31,9 +38,21 @@ pub struct Creation {
 }
 
 impl Creation {
-    /// Whether setting up is under way.
-    pub fn running(&self) -> bool {
-        self.running
+    /// Whether setting up is under way: it has begun and is not over. Only
+    /// then do its agents' proposals and its model requests hold it.
+    pub fn under_way(&self) -> bool {
+        self.begun && !self.over
+    }
+
+    /// Whether setting up is in hand: under way, or over with a step of it
+    /// running again by itself (an agent tried again, the live view
+    /// client's coder). Read from what is true each time, never latched: a
+    /// setup read back over, with agents it could not make, sends no end of
+    /// its own, and a retry after the end sends none either, so a latch held
+    /// every later wait for good (issue #246). Over agrees with the window's
+    /// card: finished, with a step still running shown as running.
+    pub fn in_hand(&self) -> bool {
+        self.under_way() || self.steps.values().any(runs)
     }
 
     /// The steps that can still move by themselves: those running, but for
@@ -44,7 +63,7 @@ impl Creation {
     pub fn moving(&self, held: &[CreationStep]) -> Vec<CreationStep> {
         self.steps
             .values()
-            .filter(|progress| progress.state == StepState::Running)
+            .filter(|progress| runs(progress))
             .map(|progress| progress.step)
             .filter(|step| !held.contains(step))
             .collect()
@@ -53,7 +72,7 @@ impl Creation {
     /// A step moved on: its line, when its state or what it came to
     /// changed.
     pub fn progressed(&mut self, progress: CreationProgress) -> String {
-        self.running = true;
+        self.begun = true;
         if self.steps.get(&progress.step) == Some(&progress) {
             return String::new();
         }
@@ -76,23 +95,61 @@ impl Creation {
         format!("  {}: {words}\n", step_name(step))
     }
 
-    /// Setting up was under way when PolyWright last closed and carries on:
-    /// where each step stands, and what it has cost so far, `finished` or
-    /// not.
+    /// Setting up was read back as PolyWright opened the project: where
+    /// each step stands, and what it has cost so far. One not `finished`
+    /// carries on. One `finished` is read back only for what is left of it
+    /// (agents to try again, the live view client's coder still running),
+    /// and is said as setting up's end is said: over, with
+    /// where each step ended, and the steps still running by themselves.
     pub fn resumed(
         &mut self,
         steps: Vec<CreationProgress>,
         finished: bool,
         spend: SetupSpend,
     ) -> String {
-        self.running = true;
+        self.begun = true;
         self.over = finished;
-        let mut text = "Setting the project up carries on where it was:\n".to_string();
+        let mut lines = String::new();
         for progress in steps {
-            text.push_str(&format!("  {}\n", step_line(&progress)));
+            lines.push_str(&format!("  {}\n", step_line(&progress)));
             self.steps.insert(progress.step, progress);
         }
+        let mut text = match finished {
+            true => self.ended(),
+            false => format!("Setting the project up carries on where it was:\n{lines}"),
+        };
         text.push_str(&self.spent(spend));
+        text
+    }
+
+    /// Setting up is over, as its end or its record says: the setup card's
+    /// tag for it, each step's line, the card's sentence when a step failed,
+    /// and, in the chat's own words, the steps still running by themselves.
+    fn ended(&self) -> String {
+        let failed = self
+            .steps
+            .values()
+            .any(|progress| matches!(progress.state, StepState::Failed(_)));
+        let tag = match failed {
+            true => READY_WITH_GAPS,
+            false => WORKSPACE_READY,
+        };
+        let mut text = format!("Setup finished ({tag}):\n");
+        for progress in self.steps.values() {
+            text.push_str(&format!("  {}\n", step_line(progress)));
+        }
+        if failed {
+            text.push_str(&format!("{SOME_FAILED}\n"));
+        }
+        let running: Vec<&str> = self
+            .steps
+            .values()
+            .filter(|progress| runs(progress))
+            .map(|progress| step_name(progress.step))
+            .collect();
+        if !running.is_empty() {
+            text.push_str(&format!("{STILL_RUNNING} {}.\n", running.join(", ")));
+        }
         text
     }
 
@@ -115,13 +172,10 @@ impl Creation {
     /// Setting up is over: how each step ended, then what it `made` (its
     /// agents, panels, media and open requests, a line each).
     pub fn finished(&mut self, made: &[String]) -> String {
-        self.running = false;
+        self.begun = true;
         self.over = true;
         self.doing.clear();
-        let mut text = "Setup finished:\n".to_string();
-        for progress in self.steps.values() {
-            text.push_str(&format!("  {}\n", step_line(progress)));
-        }
+        let mut text = self.ended();
         let spend = std::mem::take(&mut self.spend);
         text.push_str(&self.spent(spend));
         if !made.is_empty() {
@@ -132,6 +186,12 @@ impl Creation {
         }
         text
     }
+}
+
+/// Whether the step `progress` tells of runs now: the one rule for what
+/// counts as running, for setting up being in hand and for what moves.
+fn runs(progress: &CreationProgress) -> bool {
+    progress.state == StepState::Running
 }
 
 /// `progress` on a line: the step, where it stands, and what more is known.
