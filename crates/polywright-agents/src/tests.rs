@@ -1196,7 +1196,8 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "Treat every other tool the same way",
         "for software the stack, the package manager and the test runner",
         "Never pick one because it is popular or usual",
-        "A .gitignore only if the project uses git",
+        "Never rule out an ignore file (`.gitignore`) of your own accord",
+        "When the user said themselves that they want none",
         "it never sets up version control",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
@@ -1207,6 +1208,9 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "scaffold",
         "stack:",
         "new product",
+        // Live run 8: the Project Agent read this as "no .gitignore", and
+        // the setup's build needed one for Godot's cache.
+        "A .gitignore only if the project uses git",
     ] {
         assert!(!text.contains(habit), "no longer says {habit:?}");
     }
@@ -1267,7 +1271,20 @@ fn no_agent_recommends_out_of_habit() {
             .contains("default")
     );
     let scaffolder = serde_json::to_string(&specialist(&catalog, SCAFFOLDER_ID).graph).unwrap();
-    assert!(scaffolder.contains("only when the instructions ask for one"));
+    // No ignore file out of habit: the plan makes one only when `rules`
+    // calls for one, and the rules name when that is.
+    let setup = &specialist(&catalog, SCAFFOLDER_ID).graph;
+    let plan = prompt_words(designer_stage(setup, "plan"));
+    assert!(plan.contains("- the ignore file, whenever `rules` calls for one"));
+    assert!(!plan.contains("- a .gitignore"));
+    let rules = rules_region(setup)["seed"]["literal"]
+        .as_str()
+        .expect("rules");
+    assert!(rules.contains(&format!(
+        "is made {}:",
+        crate::specialists::IGNORE_FILE_WHEN
+    )));
+    assert!(rules.contains("it lists only that tool's own standard entries"));
     assert!(scaffolder.contains("never a"));
     assert!(!scaffolder.contains("prefer the standard library"));
 }
@@ -3088,29 +3105,275 @@ fn the_coder_fits_bodies_to_the_tiles_and_spawns_them_in_free_cells() {
     }
 }
 
+/// The prompt of `graph`'s stage `name`, its line breaks read as spaces.
+fn stage_words(graph: &Value, name: &str) -> String {
+    prompt_words(designer_stage(graph, name))
+}
+
+/// The coder's and project setup's graphs, by id.
+fn rule_graphs(catalog: &AgentCatalog) -> Vec<(&'static str, &Value)> {
+    [CODER_ID, SCAFFOLDER_ID]
+        .into_iter()
+        .map(|id| (id, &specialist(catalog, id).graph))
+        .collect()
+}
+
+/// `graph`'s `rules` region.
+fn rules_region(graph: &Value) -> &Value {
+    graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .find(|region| region["name"] == "rules")
+        .expect("a rules region")
+}
+
 #[test]
 fn the_coder_and_scaffolder_list_a_tools_cache_in_the_ignore_file_landing_reads() {
     // Live run 12's coder ran Godot headless, and 17 of the 49 files it
     // landed were Godot's `.godot/` cache: the project had no ignore file,
-    // and the rule asked for one only when the project used git.
+    // and the rule asked for one only when the project used git. The rule
+    // now lives in `rules`; the stage that edits makes what it calls for
+    // and restates none of it, so the two cannot drift (live run 8).
+    let rules = crate::specialists::run_rules();
+    for words in [
+        "PolyWright's landing leaves out what that file lists, git or not",
+        "it lists only that tool's own standard entries",
+    ] {
+        assert!(rules.contains(words), "rules say {words:?}");
+    }
     let catalog = catalog();
-    for id in [CODER_ID, SCAFFOLDER_ID] {
-        let graph = &specialist(&catalog, id).graph;
+    for (id, graph) in rule_graphs(&catalog) {
         let writer = stages(graph)
             .iter()
             .find(|stage| tools_of(stage).contains(&"edit_file"))
-            .and_then(|stage| stage["system_prompt"].as_str())
+            .map(prompt_words)
             .expect("a stage that edits");
-        for words in [
-            "whether or not the project uses git",
-            "PolyWright's landing leaves out what it lists",
-        ] {
-            assert!(writer.contains(words), "{id} says {words:?}");
-        }
         assert!(
-            !writer.contains("when the\n  project uses git, make sure"),
-            "{id} no longer ties it to git"
+            writer.contains("Make the ignore file `rules` calls for"),
+            "{id}"
         );
+        for restated in [
+            "whether or not the project uses git",
+            "standard entries",
+            "creating it when there is none",
+            "when the project uses git, make sure",
+        ] {
+            assert!(!writer.contains(restated), "{id} restates {restated:?}");
+        }
+    }
+}
+
+#[test]
+fn when_an_ignore_file_is_made_is_said_once_for_the_rules_and_the_project_agent() {
+    // Live run 8: the Project Agent's copy of the rule (git only) and the
+    // setup build's copy (any tool's cache) disagreed, and the task said
+    // "no .gitignore" while the build made one.
+    use crate::specialists::{IGNORE_FILE_WHEN, USER_WORD, run_rules, setup_ignore_file};
+    for condition in [
+        "when the project's folder is a git repository",
+        "when the instructions ask for one",
+        "when a tool the work runs leaves its cache or output in the project",
+    ] {
+        assert!(IGNORE_FILE_WHEN.contains(condition), "{condition:?}");
+    }
+    let catalog = catalog();
+    let propose = tool(&catalog.project_creator.tools, PROPOSE_PROJECT);
+    let starting = propose.parameters["properties"]["starting_setup"]["description"]
+        .as_str()
+        .expect("a description");
+    for (place, text) in [
+        ("rules", run_rules()),
+        ("guidance", setup_ignore_file()),
+        ("instructions", catalog.project_creator.instructions.clone()),
+        ("tool", starting.to_string()),
+    ] {
+        assert!(text.contains(IGNORE_FILE_WHEN), "{place} quotes the rule");
+    }
+    // The Project Agent never rules one out itself, and passes on the
+    // user's own wish marked as theirs.
+    let guidance = setup_ignore_file();
+    assert!(guidance.contains("Never rule out an ignore file (`.gitignore`) of your own accord"));
+    assert!(guidance.contains(&format!("on a line of its own starting `{USER_WORD}`")));
+    for text in [&catalog.project_creator.instructions, &starting.to_string()] {
+        assert!(text.contains(&guidance));
+        assert!(!text.contains("A .gitignore only if the project uses git"));
+        assert!(!text.contains("{IGNORE_FILE}"));
+    }
+}
+
+#[test]
+fn the_user_s_own_word_comes_first_and_is_marked_where_it_is_recorded() {
+    // An answer the plan stage got was recorded only in `plan`, which ranks
+    // below the rules, so a "no" to an ignore file was overridden.
+    use crate::specialists::{USER_WORD, run_rules};
+    let rules = run_rules();
+    let order = |words: &str| rules.find(words).unwrap_or_else(|| panic!("{words:?}"));
+    assert!(
+        order("(1) the user's own word: `request`, and every line starting `User's word:`")
+            < order("(2) these rules")
+    );
+    assert!(order("(2) these rules") < order("(3) `plan`"));
+    assert!(order("(3) `plan`") < order("(4) `task`, the Project Agent's wording"));
+    assert!(rules.contains("it never marks its own assumption so"));
+    // Every stage that asks records the answer with the same mark, and the
+    // ones that write or rewrite the plan keep it.
+    let catalog = catalog();
+    for (id, graph) in rule_graphs(&catalog) {
+        for stage in stages(graph) {
+            let name = stage["name"].as_str().expect("a name");
+            let asks = tools_of(stage).contains(&"ask_user_choice");
+            let words = prompt_words(stage);
+            if asks {
+                assert!(
+                    words.contains(&format!("starting `{USER_WORD}`"))
+                        || words.contains(&format!("as a `{USER_WORD}` line")),
+                    "{id} {name} marks an answer"
+                );
+            }
+        }
+    }
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    assert!(stage_words(coder, "plan").contains("Keep every `User's word:` line from `discovery`"));
+    assert!(stage_words(coder, "reassess").contains("keeps every `User's word:` line and decision the old one recorded, and plans what `rules` calls for"));
+}
+
+#[test]
+fn the_ignore_file_rule_beats_task_and_plan_and_only_the_user_s_word_beats_it() {
+    // Without the user's word the rule wins over `task` and `plan` (run 8);
+    // with it, the asking stage says once what lands, the later stages
+    // leave the file out, and the checks hold the build to exactly that, so
+    // a build and its check never bounce over it.
+    let rules = crate::specialists::run_rules();
+    for words in [
+        "It is made whatever `task` or `plan` says, and is never a conflict with them",
+        "Only the user's own word against it comes first",
+        "tells the user once, before anything is built, what will land with the project without it",
+        "The later stages leave the file out, the checks hold the work to that",
+        "the report says it was left out on the user's word and what lands because of it",
+    ] {
+        assert!(rules.contains(words), "rules say {words:?}");
+    }
+    assert!(!rules.contains("never a conflict with the instructions or the plan"));
+    let catalog = catalog();
+    for (id, graph) in rule_graphs(&catalog) {
+        let checker = match id {
+            SCAFFOLDER_ID => "verify",
+            _ => "review",
+        };
+        let check = stage_words(graph, checker);
+        for words in [
+            "follows `rules` as well as `plan`, in the order `rules` gives",
+            "even where `plan` or `task` left it out or said otherwise",
+            "only the user's own word against it, as `rules` says, leaves it out",
+        ] {
+            assert!(check.contains(words), "{id} {checker} says {words:?}");
+        }
+        assert!(!check.contains("is right even where"), "{id}");
+        let report = prompt_words(terminal(graph));
+        assert!(report.contains("A file left out on the user's own word is reported as that, with what lands because of it"), "{id}");
+        // `task` is the Project Agent's wording: a line of it against a rule
+        // is decided by the rule, with no question.
+        let plan = stage_words(graph, "plan");
+        assert!(
+            plan.contains("`task` is the Project Agent's wording"),
+            "{id}"
+        );
+        assert!(plan.contains("is decided by `rules` and recorded"), "{id}");
+        assert!(plan.contains("with no question"), "{id}");
+    }
+}
+
+#[test]
+fn a_check_counts_what_the_rules_call_for_as_part_of_the_work() {
+    // Live run 8: verify held the setup to "nothing beyond the
+    // instructions" and to the plan, so the ignore file was a fault.
+    let catalog = catalog();
+    let setup = &specialist(&catalog, SCAFFOLDER_ID).graph;
+    let verify = designer_stage(setup, "verify");
+    let words = prompt_words(verify);
+    assert!(words.contains("nothing beyond the instructions and what `rules` calls for was added"));
+    let transition = verify["transition_prompt"].as_str().expect("a transition");
+    let transition = transition.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(transition.contains("matches the plan and what `rules` calls for"));
+    let plan = stage_words(setup, "plan");
+    assert!(plan.contains("nothing beyond what the instructions name and `rules` calls for"));
+    assert!(plan.contains("the ignore file, whenever `rules` calls for one"));
+    assert!(!plan.contains("a .gitignore, only when the instructions ask for one"));
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    assert!(
+        stage_words(coder, "review")
+            .contains("Scope: nothing beyond what the task needs and `rules` calls for")
+    );
+}
+
+#[test]
+fn a_one_way_door_the_build_meets_stops_the_run_in_both_graphs() {
+    // `rules` promises that the stage that builds stops before a one-way
+    // door, writes it to `blockers` and takes its `blocked` edge: both
+    // graphs hold that edge, gated on `blockers`, and their summaries lead
+    // with it, the only choice they leave the user.
+    let rules = crate::specialists::run_rules();
+    assert!(rules.contains("writes the decision, why it is needed and the options to `blockers`, and takes its `blocked` edge"));
+    assert!(rules.contains("It leaves the user only what `blockers` holds, said first"));
+    let catalog = catalog();
+    for (id, graph) in rule_graphs(&catalog) {
+        let builder = match id {
+            SCAFFOLDER_ID => "build",
+            _ => "implement",
+        };
+        let edge = graph["edges"]
+            .as_array()
+            .expect("edges")
+            .iter()
+            .find(|edge| edge["name"] == "blocked" && edge["from"] == builder)
+            .unwrap_or_else(|| panic!("{id}: {builder} has a blocked edge"));
+        assert_eq!(edge["to"], "summary", "{id}");
+        assert_eq!(edge["gate"]["require_regions"], json!(["blockers"]), "{id}");
+        assert_eq!(rules_region(graph)["kind"], "pinned");
+        let build = designer_stage(graph, builder);
+        assert!(tools_of(build).contains(&"context_write"), "{id}");
+        assert!(prompt_words(build).contains("You cannot ask the user from this stage. The plan must settle any one-way door first."), "{id}");
+        assert!(
+            prompt_words(build)
+                .contains("then take the `blocked` edge so the summary asks the user"),
+            "{id}"
+        );
+        let report = prompt_words(terminal(graph));
+        assert!(report.contains("Leave the user only a one-way door the run could not settle (`blockers`), said first"), "{id}");
+    }
+    let setup = &specialist(&catalog, SCAFFOLDER_ID).graph;
+    assert!(prompt_words(terminal(setup)).contains("When `blockers` holds anything, lead with it"));
+    let verify = stage_words(setup, "verify");
+    assert!(verify.contains("The one exception is a one-way door the build could not settle, which it wrote to `blockers`"));
+}
+
+#[test]
+fn every_stage_of_the_coder_and_setup_sees_the_whole_rules() {
+    // What decides whether a stage's model sees a pinned region here: the
+    // stage's `hide` list, a layout of its own (`layout` or `add`), which
+    // replaces the graph's, and `prompt_regions` on a media stage. An
+    // edge's `carry` is never applied to a pinned region. Leviath trims a
+    // seed to its region's budget, so the budget's floor holds the whole
+    // text, at Leviath's 4 characters to a token.
+    let rules = crate::specialists::run_rules();
+    let catalog = catalog();
+    for (id, graph) in rule_graphs(&catalog) {
+        let region = rules_region(graph);
+        assert_eq!(region["seed"]["literal"], rules.as_str(), "{id}");
+        assert_eq!(region["kind"], "pinned", "{id}");
+        let description = region["description"].as_str().expect("a description");
+        let tokens = (rules.len() + description.len()).div_ceil(4);
+        let floor = region["budget"]["min"].as_u64().expect("a floor") as usize;
+        assert!(tokens + 50 <= floor, "{id}: {tokens} tokens in {floor}");
+        for stage in stages(graph) {
+            let name = &stage["name"];
+            let hidden = stage["hide"].as_array().cloned().unwrap_or_default();
+            assert!(!hidden.contains(&json!("rules")), "{id} {name}");
+            for key in ["layout", "add", "prompt_regions"] {
+                assert!(stage.get(key).is_none(), "{id} {name} has {key}");
+            }
+        }
     }
 }
 

@@ -166,6 +166,14 @@ regions = [
     { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    # The rules every stage follows and holds the others to, so review and
+    # the summary know each rule implement follows. PolyWright fills the
+    # literal when it embeds this graph. Leviath trims a seed to its
+    # region's budget, so `min` holds the whole text on any window: about
+    # 2,500 characters with its description, 4 to a token by Leviath's
+    # estimate, is some 625 tokens, and 1% alone is under that below a 63k
+    # window. A test holds the text at least 50 tokens under the floor.
+    { name = "rules", kind = "pinned", budget = { percent = "1%", min = 1200 }, volatility = "stable", seed = { literal = "" }, description = "The rules every stage of this run follows and holds the others to.", describe_in_prompt = true },
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
     { name = "selection", kind = "pinned", budget = "1%", volatility = "stable", description = "The region of the item a panel's button was pressed on, when one was.", describe_in_prompt = true },
@@ -257,7 +265,10 @@ one-way door (hard to undo: accounts, credentials, money, publishing or
 sending anything off the machine, deleting work, the data model, the core
 technology, licenses, the user's own tools), or when `autonomy` says to ask
 about that kind of choice. Otherwise decide, write the assumption into
-`discovery` with why it fits and how to revert it, and keep it revertible. To
+`discovery` with why it fits and how to revert it, and keep it revertible.
+Record each answer the user gives on a line of its own in `discovery`
+starting `User's word:`, with the question; `rules` ranks it first, and says
+what to tell the user before their word overrides a rule. To
 ask, call ask_user_choice with 2-4 short options (ask_user_text when the
 answer is open, such as a name; ask_user_confirm for a yes or no): one
 focused question at a time, the one that blocks the most. Recommend an
@@ -437,7 +448,13 @@ The task was agreed with the user. Do not renegotiate it or widen it: do the
 smallest change that meets `task` and every line of `acceptance`, within
 `constraints`. Where the task leaves a detail open, choose the reading that
 fits the existing code and conventions, and record the choice and why in the
-plan.
+plan. Plan what `rules` calls for too. `task` is the Project Agent's wording
+of the agreement, not the user's own word, unless a line in it starts
+`User's word:`: a line of `task` that goes against `rules` is decided by
+`rules` and recorded under Decisions, with no question. Only the user's own
+word against a rule is the case `rules` says to tell them about. Keep every
+`User's word:` line from `discovery` under Decisions, and record each answer
+you get here the same way. The later stages cannot ask.
 
 Some choices are not yours to make. If doing the task would mean any of
 these one-way doors, do not plan around it:
@@ -449,7 +466,8 @@ these one-way doors, do not plan around it:
 - breaking a constraint
 Ask the user with ask_user_choice: the decision, 2-4 options, and your
 recommendation only when the evidence supports one. When they answer,
-plan on their answer and record it under Decisions. When no answer comes,
+plan on their answer and record it under Decisions, as a `User's word:`
+line. When no answer comes,
 or you have no ask tool, write `blockers` (context_write): what the task
 needs, which decision only the user can make, and the options you see with
 the one you would recommend. Then take the `blocked` edge.
@@ -552,13 +570,13 @@ then take the `blocked` edge so the summary asks the user.
   comment only to record a change (`## tracked: ...`): every edit is a real
   one.
 - Use shell only to build and run tests.
-- Build in a scratch or out-of-tree folder when the tool allows it. A tool
-  you run that leaves its cache or output in the project (an engine's
-  import cache, a build folder) must have it listed in the project's
-  ignore file, whether or not the project uses git:
-  PolyWright's landing leaves out what it lists, and lands everything else. Add the tool's own
-  standard entries (the ones its new-project command or its docs give) to
-  `.gitignore`, creating it when there is none, and say so in `changelog`.
+- Build in a scratch or out-of-tree folder when the tool allows it. Make
+  the ignore file `rules` calls for when a tool you ran left its cache or
+  output in the project, say so in `changelog`, and say in `decisions`
+  which rule and which tool each entry is for.
+- Where `plan`, `task` and `rules` disagree on a choice that is easy to
+  undo, follow the order `rules` gives and record what you followed and
+  why in `decisions`.
 - A file you write only to check this change (a throwaway check script, a
   scratch build) goes in `.pw-scratch/`: PolyWright removes that folder
   before your change lands. A test the project keeps goes where its tests
@@ -851,7 +869,7 @@ to see which files changed, and `decisions` to see why. Read those files and
 check:
 - Correctness: does it do what `task` asks, meet every line of `acceptance`,
   and respect every line of `constraints`?
-- Scope: nothing beyond what the task needs, nothing under `.polywright/`,
+- Scope: nothing beyond what the task needs and `rules` calls for, nothing under `.polywright/`,
   no code that reads `.polywright/`, no commits. A change outside `focus` is right when the task needs it and
   it is made properly (the fix where the problem is, not a workaround);
   check that `changelog` or `decisions` says why.
@@ -886,8 +904,12 @@ check:
   a file-system check on a packed resource (it fails once the project is
   exported: the engine's resource loader is the check), and input that
   overwrites motion an event just set (a hit's knockback).
-- A tool's cache or output that the change's runs left in the project is
-  listed in the project's ignore file.
+- The change follows `rules` as well as `plan`, in the order `rules`
+  gives: what a rule there calls for (a tool's cache or output the
+  change's runs left in the project, listed in the ignore file) is part of
+  the change even where `plan` or `task` left it out or said otherwise,
+  and only the user's own word against it, as `rules` says, leaves it out.
+  Hold the change to exactly that and say in your verdict which and why.
 - Each tuned value is used for what its name says and nothing else: a
   field that describes the item's own media (a track's tempo or duration,
   a sound's length) used as a control (a playback speed or pitch, a loop
@@ -1014,7 +1036,9 @@ command, do not run it again or get its effect another way.
 Then rewrite `plan` (context_write, key "plan") with a corrected plan whose
 FIRST step is the smallest change you can verify with one command, naming
 what NOT to touch again. Correct the route, not the destination. Append one
-line to `errors` naming the dead end so it is not retried."""
+line to `errors` naming the dead end so it is not retried. The new plan
+keeps every `User's word:` line and decision the old one recorded, and
+plans what `rules` calls for."""
 
 [[graph.edges]]
 name = "error_recovery"
@@ -1130,7 +1154,8 @@ what you ran and decided.
   make, with the options and your recommendation, and say in outcome that
   you changed nothing, or what you did change; empty otherwise.
 - caveats: only what the user must act on or know about THIS change: a
-  detail you decided that they may want otherwise (`decisions`), behaviour
+  detail you decided that they may want otherwise (`decisions`, with the
+  rule in `rules`, the answer or the evidence behind it), behaviour
   you could not verify, tests that were skipped,
   what was not run (`workflow`'s RUNS HERE: the app, its engine), each
   call nothing here confirmed, and follow-ups it leaves. Never restate the request, the
@@ -1144,7 +1169,12 @@ what you ran and decided.
   read for another item, is not read. A value no code reads is in no
   binding: say why in caveats.
 
-Never claim a test passed that you did not see pass. Never say the change
+`rules` holds the rules every stage followed. Leave the user only a one-way
+door the run could not settle (`blockers`), said first; never a choice the
+run settled or could settle by `rules`, and never call a rule written there
+a mistake. A file left out on the user's own word is reported as that, with
+what lands because of it. Never claim
+a test passed that you did not see pass. Never say the change
 is verified, working or playable in a tool that did not run it (an engine,
 a browser, a device): name the checks that ran and what they cover; a
 script that reads the files proves how they are wired. Do not paste the

@@ -167,11 +167,11 @@ regions = [
     # what was refused before the stage began (never the fix stage's own
     # refusals, which are in its conversation), empty until one is refused.
     # A whole definition must fit, or Leviath drops it: the largest shipped
-    # graph as JSON, the coder's, is 55,978 bytes, about 14,000 tokens as
-    # Leviath counts them (bytes / 4), and a design adds its definition's
-    # fields around its graph. So at least what `examples` gets, and a cap
-    # well above that.
-    { name = "refused_design", kind = "pinned", budget = { percent = "12%", max = 32000 }, volatility = "rewritten" },
+    # graph as JSON, the coder's, is about 86,300 bytes pretty-printed, some
+    # 21,600 tokens as Leviath counts them (bytes / 4), and a design adds its
+    # definition's fields around its graph. So at least what `examples`
+    # gets, and a cap half as much again above that.
+    { name = "refused_design", kind = "pinned", budget = { percent = "12%", max = 40000 }, volatility = "rewritten" },
     { name = "design_problems", kind = "pinned", budget = "3%", volatility = "rewritten" },
     { name = "files", kind = "compacting", budget = { percent = "15%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
