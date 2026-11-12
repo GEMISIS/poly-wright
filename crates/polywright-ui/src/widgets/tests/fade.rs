@@ -45,3 +45,30 @@ fn a_scrolled_list_draws_its_veils_and_keeps_its_rows() {
     harness.run();
     assert!(harness.query_by_label("row 20").is_some());
 }
+
+#[test]
+fn only_the_area_with_a_cue_keeps_its_bar_in_sight() {
+    // What the bars' resting opacity is: before, inside and after the area.
+    let mut harness = themed(
+        |ui: &mut Ui, seen: &mut [f32; 3]| {
+            let usual = ui.spacing().scroll.dormant_handle_opacity;
+            let area = egui::ScrollArea::vertical().id_salt("cue-test");
+            let inside = scroll_with_cue(ui, area, |ui| {
+                ui.label("row");
+                ui.spacing().scroll.dormant_handle_opacity
+            })
+            .inner;
+            *seen = [usual, inside, ui.spacing().scroll.dormant_handle_opacity];
+        },
+        [f32::NAN; 3],
+    );
+    harness.run();
+    let [usual, inside, after] = *harness.state();
+    assert_ne!(
+        usual,
+        super::super::fade::CUE,
+        "the theme hides bars at rest"
+    );
+    assert_eq!(inside, usual, "areas inside keep the usual bars");
+    assert_eq!(after, usual, "the rest of the ui keeps them too");
+}

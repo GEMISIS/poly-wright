@@ -17,10 +17,13 @@ use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, Rig, Setup, config, startup_commands, summary};
 use crate::screens::creator::generation::{ANSWERED, REVIEW, WAITING_OK};
+use crate::screens::project::permission::fit::{EDGE, EDGE_MIN};
 use crate::screens::project::permission::{
-    ANSWER, CANCEL, CHOOSE, CLOSE, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TITLE,
+    ANSWER, CANCEL, CHOOSE, CLOSE, CODE_HEIGHT, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TITLE,
+    dialog_id,
 };
 use crate::tests::fixtures::{conv, ready_report, task};
+use crate::theme::{shell, space};
 use crate::views::answers::{
     ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
 };
@@ -594,6 +597,292 @@ fn what_the_agent_says_about_a_tool_comes_with_it() {
     assert!(rig.has_label("Use the read_file tool"));
     assert!(rig.has_label("I need to read the old config first."));
     assert!(!rig.has_label("DETAILS"), "no arguments to show");
+}
+
+/// The workspace in a window `size` big, the coder's task `t1` asking to
+/// run [`COMMAND`], which can only be allowed once, so the dialog says why
+/// under it.
+fn asking_once_in(size: egui::Vec2) -> Rig {
+    asking_once(
+        Setup {
+            size,
+            ..Setup::default()
+        },
+        &[("t1", COMMAND)],
+    )
+}
+
+/// The workspace set up as `setup`, each task of `asks` asking to run its
+/// command, which can only be allowed once.
+fn asking_once(setup: Setup, asks: &[(&str, &str)]) -> Rig {
+    let records = asks
+        .iter()
+        .map(|(task, _)| waiting_task(task, "One", "coder"))
+        .collect();
+    let mut rig = workspace_in(setup, records);
+    let nothing =
+        |scope: &str| format!("Allow for this {scope} (nothing reusable - it will ask again)");
+    let choice = polywright_core::AnswerChoice::new;
+    for (task, command) in asks {
+        rig.emit(Event::TaskNeedsInput {
+            task: TaskId(task.to_string()),
+            interaction: format!("i{task}"),
+            prompt: approval("shell", command),
+            door: Door::OneWay,
+            options: vec![
+                choice("allow", "Allow once"),
+                choice("allow-stage", &nothing("stage")),
+                choice("allow-run", &nothing("run")),
+                choice("deny", "Deny"),
+            ],
+        });
+    }
+    rig.harness.run();
+    rig.commands();
+    assert!(rig.has_label(ONLY_ONCE));
+    rig
+}
+
+/// The workspace set up as `setup`, each task of `asks` asking to run its
+/// command, offering no answers but the plain ones.
+fn asking(setup: Setup, asks: &[(&str, &str)]) -> Rig {
+    let records = asks
+        .iter()
+        .map(|(task, _)| waiting_task(task, "One", "coder"))
+        .collect();
+    let mut rig = workspace_in(setup, records);
+    for (task, command) in asks {
+        ask(&mut rig, task, &approval("shell", command), Door::OneWay);
+    }
+    rig.commands();
+    rig
+}
+
+/// A command long enough that its block scrolls in a short window.
+fn long_command() -> String {
+    [COMMAND; 3].join(" && ")
+}
+
+/// The smallest window PolyWright allows.
+fn smallest() -> egui::Vec2 {
+    vec2(shell::WINDOW_MIN[0], shell::WINDOW_MIN[1])
+}
+
+/// Whether "Details" shows, whole, between the dialog's title and its buttons.
+fn details_show(rig: &Rig) -> bool {
+    let details = rig.harness.get_by_label("Details").rect();
+    let title = rig.harness.get_by_label(TITLE).rect();
+    let deny = rig.control(DENY).rect();
+    // The body ends `S16` above the buttons: a row past that is clipped.
+    details.top() >= title.bottom() && details.bottom() <= deny.top() - space::S16 + 0.5
+}
+
+/// The command's block: from under its label to the folder line under it.
+fn code_block(rig: &Rig) -> egui::Rect {
+    let label = rig.harness.get_by_label("COMMAND").rect();
+    let folder = rig.harness.get_by_label("/work/task").rect();
+    egui::Rect::from_x_y_ranges(label.x_range(), label.bottom()..=folder.top())
+}
+
+/// The command's text, all of it, wherever it is scrolled to.
+fn code_text<'a>(rig: &'a Rig, command: &'a str) -> egui_kittest::Node<'a> {
+    rig.harness.get_by_label(command)
+}
+
+/// The dialog's outer rect, its frame included.
+fn dialog_rect(rig: &Rig) -> egui::Rect {
+    rig.harness
+        .ctx
+        .memory(|memory| memory.area_rect(dialog_id()))
+        .expect("the dialog is shown")
+}
+
+#[test]
+fn the_whole_ask_fits_a_960x620_window() {
+    // Issue #239: at 960x620 the note on how long an approval lasts pushed
+    // "Details" out of the dialog's body, with nothing to say it was there,
+    // while the command's block kept its full height.
+    let _trace = tracing_guard();
+    let size = vec2(960.0, 620.0);
+    let rig = asking_once_in(size);
+    assert!(details_show(&rig), "Details is hidden");
+    assert_edges(&rig, size, EDGE_MIN);
+    // With a long command too, the command is down to its least and the
+    // gap gives the rest: still every row shows.
+    let setup = Setup {
+        size,
+        ..Setup::default()
+    };
+    let rig = asking_once(setup, &[("t1", &long_command())]);
+    assert!(details_show(&rig), "Details is hidden under a long command");
+    // A long command shortens to keep the dialog its full gap from the
+    // window's edges.
+    let setup = Setup {
+        size,
+        ..Setup::default()
+    };
+    let rig = asking(setup, &[("t1", &long_command())]);
+    assert!(details_show(&rig), "Details is hidden");
+    assert_edges(&rig, size, EDGE);
+}
+
+/// The dialog stays at least `gap` from the top and bottom of a window
+/// `size` big.
+fn assert_edges(rig: &Rig, size: egui::Vec2, gap: f32) {
+    let dialog = dialog_rect(rig);
+    assert!(
+        dialog.top() >= gap - 0.5 && dialog.bottom() <= size.y - gap + 0.5,
+        "{dialog:?} is nearer the window's edges than {gap}"
+    );
+}
+
+#[test]
+fn at_the_smallest_window_the_edges_give_way_before_details_hides() {
+    let _trace = tracing_guard();
+    let setup = Setup {
+        size: smallest(),
+        ..Setup::default()
+    };
+    let rig = asking(setup, &[("t1", COMMAND)]);
+    assert!(details_show(&rig), "Details is hidden");
+    assert_edges(&rig, smallest(), EDGE_MIN);
+    // With the note on how long an approval lasts too, the body scrolls
+    // once the gap is at its least.
+    let rig = asking_once_in(smallest());
+    assert_edges(&rig, smallest(), EDGE_MIN);
+}
+
+#[test]
+fn a_short_window_shortens_the_command_and_a_tall_one_shows_it_whole() {
+    let _trace = tracing_guard();
+    let command = long_command();
+    let in_size = |size| {
+        asking(
+            Setup {
+                size,
+                ..Setup::default()
+            },
+            &[("t1", &command)],
+        )
+    };
+    let tall = in_size(vec2(1280.0, 800.0));
+    let text = code_text(&tall, &command).rect().height();
+    assert!(text < CODE_HEIGHT, "the test's command fits the block");
+    assert!(code_block(&tall).height() > text, "shown whole");
+    let short = in_size(smallest());
+    let block = code_block(&short).height();
+    assert!(block < text, "{block} is not shortened from {text}");
+    assert!(details_show(&short), "so that Details shows");
+}
+
+#[test]
+fn opening_details_leaves_the_command_as_tall_as_it_was() {
+    // Details is read on purpose and the body scrolls to it: the command
+    // never shrinks for it, which made the layout jump under the pointer.
+    let _trace = tracing_guard();
+    let command = long_command();
+    let mut rig = asking(Setup::default(), &[("t1", &command)]);
+    let before = code_block(&rig).height();
+    rig.click("Details");
+    assert!(
+        rig.has_label_containing("Sent by Leviath"),
+        "Details opened"
+    );
+    assert_eq!(code_block(&rig).height(), before);
+}
+
+#[test]
+fn the_next_request_shows_its_command_from_the_first_line() {
+    // Each request's command scrolls on its own: the user must never be
+    // asked to allow a command whose beginning is scrolled away.
+    let _trace = tracing_guard();
+    // Longer than the block ever grows, so it scrolls in any window.
+    let command = [long_command(), long_command()].join(" && ");
+    let setup = Setup {
+        size: smallest(),
+        ..Setup::default()
+    };
+    let mut rig = asking(setup, &[("t1", &command), ("t2", &command)]);
+    let block = code_block(&rig);
+    rig.harness.hover_at(block.center());
+    rig.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    rig.harness.run();
+    let scrolled = code_text(&rig, &command).rect();
+    assert!(scrolled.top() < block.top(), "the first command scrolled");
+    rig.click(NEXT);
+    assert!(rig.has_label("2 of 2"));
+    let block = code_block(&rig);
+    let text = code_text(&rig, &command).rect();
+    assert!(
+        text.top() >= block.top(),
+        "{text:?} starts above its block {block:?}"
+    );
+}
+
+#[test]
+fn the_first_frame_after_paging_is_already_laid_out() {
+    let _trace = tracing_guard();
+    let setup = Setup {
+        size: smallest(),
+        ..Setup::default()
+    };
+    let mut rig = asking(setup, &[("t1", &long_command()), ("t2", "npm test")]);
+    rig.control(NEXT).click();
+    // The click lands in this frame; the next one draws the second request.
+    rig.harness.step();
+    rig.harness.step();
+    assert!(rig.has_label("2 of 2"));
+    let first = (dialog_rect(&rig), code_block(&rig));
+    rig.harness.run();
+    assert_eq!((dialog_rect(&rig), code_block(&rig)), first);
+}
+
+#[test]
+fn a_fractional_scale_settles() {
+    // At 125% and 150% layouts round to the pixel grid, which could make
+    // the dialog's measure of itself alternate between two for ever.
+    let _trace = tracing_guard();
+    for scale in [1.25, 1.5] {
+        let rig = asking(
+            Setup {
+                size: smallest(),
+                scale,
+                ..Setup::default()
+            },
+            &[("t1", &long_command())],
+        );
+        assert!(details_show(&rig), "Details is hidden at {scale}");
+    }
+}
+
+#[test]
+fn at_the_smallest_window_the_body_scrolls_to_every_row() {
+    let _trace = tracing_guard();
+    let mut rig = asking_once_in(smallest());
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
+    rig.harness.get_by_label("Details").scroll_to_me();
+    rig.harness.run();
+    assert!(details_show(&rig), "Details is out of reach");
+}
+
+#[test]
+fn the_note_for_deny_keeps_the_dialog_in_the_smallest_window() {
+    let _trace = tracing_guard();
+    let mut rig = asking_once_in(smallest());
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
+    assert!(rig.has_label(NOTE));
+    let deny = rig.control(DENY).rect();
+    assert!(deny.bottom() <= smallest().y, "{deny:?} is off the window");
+    let note = rig.control(NOTE).rect();
+    assert!(note.bottom() <= deny.top(), "the note field shows");
 }
 
 #[test]
