@@ -35,10 +35,12 @@
 //! asking for words takes them in a field, and Allow sends them. Nothing
 //! answers a question for the user: it waits, and the task with it.
 
+pub(crate) mod fit;
 pub(crate) mod request;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use eframe::egui::scroll_area::ScrollAreaOutput;
 use eframe::egui::{self, Align, Id, Key, Layout, Margin, Modifiers, Rect, Ui, vec2};
 use polywright_core::TaskId;
 use polywright_core::decision::Door;
@@ -55,8 +57,10 @@ use crate::views::settings_view::autonomy::UNATTENDED_CONFIRM;
 use crate::views::task_card::{approve_label, specialist_icon};
 use crate::widgets::{
     Button, CloseStyle, IconButton, Size, TextArea, chip, dialog_close, disclosure, edge_fade,
-    spinner, warning_link,
+    scroll_with_cue, spinner, warning_link,
 };
+pub(crate) use fit::CODE_HEIGHT;
+use fit::{Fit, Fitting};
 use request::Request;
 
 /// The dialog's width, in points.
@@ -115,16 +119,6 @@ pub(crate) const NEXT: &str = "Next request";
 /// path is in its tooltip.
 pub(crate) const FOLDER_CHARS: usize = 56;
 
-/// The tallest the command's code block grows before it scrolls.
-pub(crate) const CODE_HEIGHT: f32 = 168.0;
-
-/// The least the command's code block shrinks to when the window is short:
-/// about three lines, still scrolling to the rest.
-const CODE_MIN: f32 = 56.0;
-
-/// The gap the dialog keeps from the window's top and bottom edges.
-const EDGE: f32 = space::S24;
-
 /// The space around the dialog's contents, but at the top, where the row
 /// of the close control and the pager sits.
 const MARGIN: f32 = space::S24;
@@ -158,40 +152,8 @@ pub(crate) struct PermissionUi {
     chosen: BTreeMap<String, String>,
     /// Whether "Allow everything from now on" is being confirmed.
     pub(crate) confirming: bool,
-    /// How the dialog measured last frame, which sizes its body to the
-    /// window this frame.
-    fit: Option<Fit>,
-}
-
-/// What the dialog measured of itself, around the part that gives way in a
-/// short window: the body, and in it the command's code block.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Fit {
-    /// How tall the dialog is but its scrolling body: margins, header,
-    /// buttons, and the note for Deny when it is open.
-    chrome: f32,
-    /// How tall the body is but the command's code block.
-    rest: f32,
-}
-
-impl Fit {
-    /// How tall the body may be in a window `screen` tall: whatever the
-    /// rest of the dialog leaves, but never less than [`MIN_BODY`].
-    fn room(self, screen: f32) -> f32 {
-        (screen - self.chrome - 2.0 * EDGE).max(MIN_BODY)
-    }
-
-    /// How tall the command's code block may be in a body `room` tall: what
-    /// the rest of the body leaves, between [`CODE_MIN`] and
-    /// [`CODE_HEIGHT`].
-    fn code(self, room: f32) -> f32 {
-        (room - self.rest).clamp(CODE_MIN, CODE_HEIGHT)
-    }
-
-    /// Whether `other` measures as this does, to the half point.
-    fn settled(self, other: Self) -> bool {
-        (self.chrome - other.chrome).abs() < 0.5 && (self.rest - other.rest).abs() < 0.5
-    }
+    /// How the dialog measured itself, which sizes its body to the window.
+    fitting: Fitting,
 }
 
 impl PermissionUi {
@@ -390,6 +352,11 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
     }
 }
 
+/// The dialog's id, which is its area's in egui's memory.
+pub(crate) fn dialog_id() -> Id {
+    Id::unique("polywright-permission")
+}
+
 /// Draw the dialog for `shown`. Returns what the user did.
 fn dialog(ui: &Ui, shown: &Shown<'_>, state: &mut PermissionUi) -> Option<Act> {
     let p = colors(ui);
@@ -404,13 +371,21 @@ fn dialog(ui: &Ui, shown: &Shown<'_>, state: &mut PermissionUi) -> Option<Act> {
             top: space::S8 as i8,
             bottom: MARGIN as i8,
         });
+    let key = fit_key(ui, shown, state);
+    let fit = state.fitting.fit(&key);
+    let mut area = egui::Modal::default_area(dialog_id());
+    if let Some(fit) = fit {
+        let top = fit.top(ui.ctx().content_rect().height());
+        area = area.anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
+    }
     let mut act = None;
-    let response = egui::Modal::new(Id::unique("polywright-permission"))
+    let response = egui::Modal::new(dialog_id())
+        .area(area)
         .frame(frame)
         .backdrop_color(p.scrim)
         .show(ui.ctx(), |ui| {
             ui.set_width(WIDTH - 2.0 * MARGIN);
-            contents(ui, shown, state, &mut act);
+            let measure = contents(ui, shown, state, fit, &mut act);
             let inner = ui.min_rect();
             let dialog = Rect::from_min_max(
                 inner.min - vec2(MARGIN, space::S8),
@@ -419,7 +394,24 @@ fn dialog(ui: &Ui, shown: &Shown<'_>, state: &mut PermissionUi) -> Option<Act> {
             if dialog_close(ui, dialog, CLOSE).clicked() {
                 act = Some(Act::Dismiss);
             }
+            measure
         });
+    // The dialog's whole height, its frame included, less the body's: what
+    // stays whatever the body is given.
+    let measure = response.inner;
+    let measured = Fit {
+        chrome: response.response.rect.height() - measure.view,
+        rest: measure.rest,
+        code: measure.code,
+        open: measure.open,
+    };
+    if state.fitting.measured(measured) {
+        // Drawn again at once when egui allows one more pass this frame;
+        // when it does not, the repaint settles it on the next.
+        ui.ctx()
+            .request_discard("the permission dialog measured itself");
+        ui.ctx().request_repaint();
+    }
     let escape = response.is_top_modal
         && !response.any_popup_open
         && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
@@ -429,59 +421,76 @@ fn dialog(ui: &Ui, shown: &Shown<'_>, state: &mut PermissionUi) -> Option<Act> {
     act
 }
 
-/// The dialog's contents, top to bottom.
-fn contents(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Option<Act>) {
+/// What the dialog's measure of itself holds for, this frame.
+fn fit_key(ui: &Ui, shown: &Shown<'_>, state: &PermissionUi) -> fit::Key {
+    let id = &shown.request.interaction;
+    let open = !shown.answering;
+    fit::Key {
+        interaction: id.clone(),
+        writing: open && (state.telling.contains(id) || shown.read.words),
+        confirming: open && state.confirming,
+        answering: shown.answering,
+        refused: shown.refusal.is_some(),
+        window: ui.ctx().content_rect().size(),
+        scale: ui.ctx().pixels_per_point(),
+    }
+}
+
+/// What the dialog's contents measured of themselves; the rest of a
+/// [`Fit`] only the whole dialog knows.
+struct Measure {
+    /// How tall the body shows.
+    view: f32,
+    /// [`Fit::rest`].
+    rest: f32,
+    /// [`Fit::code`].
+    code: f32,
+    /// [`Fit::open`].
+    open: f32,
+}
+
+/// The dialog's contents, top to bottom, laid out by `fit`, the measure of
+/// the last frame (none at first: nothing is held back, and the frame is
+/// drawn again once measured).
+fn contents(
+    ui: &mut Ui,
+    shown: &Shown<'_>,
+    state: &mut PermissionUi,
+    fit: Option<Fit>,
+    act: &mut Option<Act>,
+) -> Measure {
     top_row(ui, shown, act);
     header(ui, shown);
     ui.add_space(space::S20);
     // Everything between the header and the buttons scrolls, so the dialog
-    // fits a short window, its note too. Issue #239: sized by a guess at the
-    // rest of the dialog, the body cut off "Details" at 960x620 with
-    // nothing to say it was there, while the command kept its full height.
-    // Now the dialog measures itself: the body gets what the window leaves,
-    // the command's block gives way first, and only then does the body
-    // scroll, fading at the edge where there is more. Until it has
-    // measured, nothing is held back, and the frame is drawn again.
-    // The fade alone can veil a whole row, so here a part that scrolls also
-    // keeps its thin scroll bar in sight at rest, as egui's own floating
-    // style suggests for an always-visible bar.
-    ui.spacing_mut().scroll.dormant_handle_opacity = SCROLL_CUE;
+    // fits a short window, its note too; see `fit` for what gives way
+    // first. The card has its own edge, so the body's cue that it goes on
+    // is its scroll bar, kept in sight at rest.
     let screen = ui.ctx().content_rect().height();
-    let room = state.fit.map_or(f32::INFINITY, |fit| fit.room(screen));
-    let code_room = state.fit.map_or(CODE_HEIGHT, |fit| fit.code(room));
-    let output = egui::ScrollArea::vertical()
-        .id_salt("polywright-permission-body")
+    let room = fit.map_or(f32::INFINITY, |fit| fit.room(screen));
+    let code_room = fit.map_or(CODE_HEIGHT, |fit| fit.code_room(room));
+    let id = &shown.request.interaction;
+    // Salted by the request, so each starts scrolled to its top.
+    let area = egui::ScrollArea::vertical()
+        .id_salt(("polywright-permission-body", id))
         .max_height(room)
-        .auto_shrink([false, true])
-        .show(ui, |ui| body(ui, shown, code_room));
-    edge_fade(ui, &output, colors(ui).overlay);
+        .auto_shrink([false, true]);
+    let output = scroll_with_cue(ui, area, |ui| body(ui, shown, code_room));
     let view = shown_height(&output);
     let content = output.content_size.y;
-    let (picked, code_height) = output.inner;
-    if let Some(option) = picked {
-        state
-            .chosen
-            .insert(shown.request.interaction.clone(), option);
+    let drawn = output.inner;
+    if let Some(option) = drawn.picked {
+        state.chosen.insert(id.clone(), option);
     }
     ui.add_space(space::S16);
     footer(ui, shown, state, act);
-    let fit = Fit {
-        chrome: ui.min_rect().height() - view + space::S8 + MARGIN,
-        rest: content - code_height,
-    };
-    if !state.fit.is_some_and(|last| last.settled(fit)) {
-        state.fit = Some(fit);
-        ui.ctx()
-            .request_discard("the permission dialog measured itself");
+    Measure {
+        view,
+        rest: content - drawn.code.0 - drawn.details,
+        code: drawn.code.1,
+        open: drawn.details,
     }
 }
-
-/// The least the body is given, however short the window.
-const MIN_BODY: f32 = 120.0;
-
-/// How opaque the scroll bar of a part of the dialog that scrolls is at
-/// rest, so it shows that there is more.
-const SCROLL_CUE: f32 = 0.5;
 
 /// The row the close control sits in: the pager on the other side.
 fn top_row(ui: &mut Ui, shown: &Shown<'_>, act: &mut Option<Act>) {
@@ -554,16 +563,25 @@ fn header(ui: &mut Ui, shown: &Shown<'_>) {
     });
 }
 
+/// What the body drew this frame.
+struct Body {
+    /// The option the user picked, for a question with options.
+    picked: Option<String>,
+    /// How tall the command's block shows and how tall its text is (0 and
+    /// 0 without one).
+    code: (f32, f32),
+    /// How tall what "Details" shows while open is.
+    details: f32,
+}
+
 /// What the agent would do, the exact command, where, how reversible, and
 /// the request as the task runner sent it, the command's block no taller
-/// than `code_room`. Returns the option the user picked this frame, for a
-/// question with options, and how tall the command's block is (0 without
-/// one).
-fn body(ui: &mut Ui, shown: &Shown<'_>, code_room: f32) -> (Option<String>, f32) {
+/// than `code_room`.
+fn body(ui: &mut Ui, shown: &Shown<'_>, code_room: f32) -> Body {
     let p = colors(ui);
     let read = &shown.read;
     let mut picked = None;
-    let mut code_height = 0.0;
+    let mut code_height = (0.0, 0.0);
     egui::Frame::NONE
         .fill(p.raised)
         .stroke(egui::Stroke::new(1.0, p.hairline))
@@ -581,7 +599,9 @@ fn body(ui: &mut Ui, shown: &Shown<'_>, code_room: f32) -> (Option<String>, f32)
                     }
                     if let Some(arguments) = &action.arguments {
                         ui.add_space(space::S12);
-                        code_height = code(ui, action.kind.arguments_label(), arguments, code_room);
+                        let label = action.kind.arguments_label();
+                        let id = &shown.request.interaction;
+                        code_height = code(ui, label, arguments, id, code_room);
                     }
                 }
                 None => markdown(ui, &read.text),
@@ -603,13 +623,18 @@ fn body(ui: &mut Ui, shown: &Shown<'_>, code_room: f32) -> (Option<String>, f32)
             }
         });
     ui.add_space(space::S12);
-    disclosure(ui, "Details", |ui| details(ui, shown));
-    (picked, code_height)
+    let header = disclosure(ui, "Details", |ui| details(ui, shown));
+    Body {
+        picked,
+        code: code_height,
+        details: ui.min_rect().bottom() - header.rect.bottom(),
+    }
 }
 
-/// The exact command or arguments, in a mono block that wraps and scrolls
-/// past `room`. Returns how tall the block's scrolling part is.
-fn code(ui: &mut Ui, label: &str, text: &str, room: f32) -> f32 {
+/// The exact command or arguments of request `id`, in a mono block that
+/// wraps and scrolls past `room`. Returns how tall the block's scrolling
+/// part shows and how tall the text is.
+fn code(ui: &mut Ui, label: &str, text: &str, id: &str, room: f32) -> (f32, f32) {
     let p = colors(ui);
     ui.label(Text::Label.color(label, p.text_tertiary));
     ui.add_space(space::S4);
@@ -619,24 +644,28 @@ fn code(ui: &mut Ui, label: &str, text: &str, room: f32) -> f32 {
         .corner_radius(radius::CONTROL)
         .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
         .show(ui, |ui| {
-            let output = egui::ScrollArea::vertical()
-                .id_salt("polywright-permission-code")
+            // Salted by the request, so each starts at its first line.
+            let area = egui::ScrollArea::vertical()
+                .id_salt(("polywright-permission-code", id))
                 .max_height(room)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(Text::Mono.color(text, p.text)).wrap());
-                });
-            // A command cut at a line's end reads as whole: the fade says
-            // it goes on.
+                .auto_shrink([false, true]);
+            let output = scroll_with_cue(ui, area, |ui| {
+                ui.add(egui::Label::new(Text::Mono.color(text, p.text)).wrap());
+            });
+            // A command cut at a line's end reads as whole: the fade, in the
+            // block's own fill, says it goes on.
             edge_fade(ui, &output, p.inset);
-            shown_height(&output)
+            (shown_height(&output), output.content_size.y)
         })
         .inner
 }
 
-/// How tall a scroll area that shrinks to its content shows: its output's
-/// `inner_rect` is the room it was given, before it shrank.
-fn shown_height<R>(output: &egui::scroll_area::ScrollAreaOutput<R>) -> f32 {
+/// How tall a scroll area that shrinks to its content shows. egui 0.37's
+/// `ScrollAreaOutput::inner_rect` is the room the area was given when it
+/// began; it shrinks to its content only afterwards, inside the area, and
+/// that rect is not returned. So an area shorter than its room (a short
+/// command, or a body in a tall window) reports the room.
+fn shown_height<R>(output: &ScrollAreaOutput<R>) -> f32 {
     output.inner_rect.height().min(output.content_size.y)
 }
 

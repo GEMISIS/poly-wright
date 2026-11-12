@@ -339,6 +339,8 @@ pub(crate) struct Setup {
     pub(crate) web: bool,
     /// Whether the system can show desktop notifications.
     pub(crate) notifier: bool,
+    /// Points per pixel, as on a display scaled to 125% or 150%.
+    pub(crate) scale: f32,
 }
 
 impl Default for Setup {
@@ -357,6 +359,7 @@ impl Default for Setup {
             user: Some(ready_user()),
             web: false,
             notifier: true,
+            scale: 1.0,
         }
     }
 }
@@ -413,6 +416,7 @@ impl Setup {
             .with_max_steps(self.max_steps)
             .with_step_dt(self.step_dt)
             .with_os(self.os)
+            .with_pixels_per_point(self.scale)
             .build_eframe(move |cc| {
                 let storage = storage.as_ref().map(|s| s as &dyn eframe::Storage);
                 let services = Services {

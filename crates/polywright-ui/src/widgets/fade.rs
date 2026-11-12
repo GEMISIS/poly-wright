@@ -5,10 +5,13 @@
 //! ```ignore
 //! let output = egui::ScrollArea::vertical().show(ui, |ui| list(ui));
 //! edge_fade(ui, &output, p.sidebar);
+//!
+//! // A part of a dialog that must show it goes on keeps its bar in sight.
+//! let output = scroll_with_cue(ui, egui::ScrollArea::vertical(), |ui| body(ui));
 //! ```
 
 use eframe::egui::scroll_area::ScrollAreaOutput;
-use eframe::egui::{Color32, Mesh, Rect, Shape, Ui, pos2};
+use eframe::egui::{Color32, Mesh, Rect, ScrollArea, Shape, Ui, pos2};
 
 /// How tall the fade is at full strength.
 const FADE: f32 = 28.0;
@@ -75,4 +78,28 @@ fn veil(ui: &Ui, band: Rect, solid: Color32, clear: Color32, solid_on_top: bool)
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     ui.painter().add(Shape::mesh(mesh));
+}
+
+/// How opaque a scroll bar that must show there is more is at rest.
+pub(crate) const CUE: f32 = 0.5;
+
+/// Show `area`, whose contents `add` draws, so that while they go on past
+/// its edge its thin scroll bar stays in sight at rest, as egui's floating
+/// style suggests for an always-visible bar. The theme's bars are hidden
+/// until hovered, which suits a list that plainly scrolls, but not a part
+/// of a dialog whose last row could be out of sight with nothing to say so
+/// (issue #239). Scroll areas inside `add` keep the usual bars.
+pub fn scroll_with_cue<R>(
+    ui: &mut Ui,
+    area: ScrollArea,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> ScrollAreaOutput<R> {
+    let usual = ui.spacing().scroll;
+    ui.spacing_mut().scroll.dormant_handle_opacity = CUE;
+    let output = area.show(ui, |ui| {
+        ui.spacing_mut().scroll = usual;
+        add(ui)
+    });
+    ui.spacing_mut().scroll = usual;
+    output
 }

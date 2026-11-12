@@ -17,7 +17,7 @@
 //! |---|---|
 //! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`], [`menu_item_keys`] |
 //! | [`code`] | [`CodeEditor`] |
-//! | [`fade`] | [`edge_fade`] |
+//! | [`fade`] | [`edge_fade`], [`scroll_with_cue`] |
 //! | [`field`] | [`text_field`], [`compact_field`], [`secret_field`], [`search_field`], [`search_field_sized`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`segmented_with`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_ring`], [`progress_row`], [`ProgressRow`], [`step_list`] |
@@ -75,7 +75,7 @@ pub use choice::{
 };
 pub use close::{CloseStyle, dialog_close};
 pub use code::{CodeEditor, CodeOutput};
-pub use fade::edge_fade;
+pub use fade::{edge_fade, scroll_with_cue};
 pub use field::{
     TextArea, TextAreaOutput, compact_field, search_field, search_field_sized, secret_field,
     text_area, text_field,
