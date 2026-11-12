@@ -793,6 +793,22 @@ fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
         "{}",
         outcome.out
     );
+    // What it waits for can't be said: the session fails.
+    let service = setting_up();
+    let link = service.link();
+    let mut keys = Keys::typing(b"/tasks\n");
+    let mut out = FailOn {
+        needle: "The input has ended",
+        written: Vec::new(),
+    };
+    let wait = || service.wait();
+    let failed = Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap_err();
+    assert_eq!(
+        format!("{failed:#}"),
+        "could not write the output: broken pipe"
+    );
 }
 
 /// Setting up whose agents are designed one by one, each proposed for the
