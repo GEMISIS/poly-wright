@@ -120,7 +120,7 @@ fn say(text: &str) -> Act {
 #[test]
 fn an_unknown_need_offers_the_web_search() {
     let mut requests = Requests::default();
-    assert!(!requests.need_user());
+    assert!(!requests.holds_setup());
     let text = requests.needed(
         id("1"),
         "Music maker".to_string(),
@@ -135,7 +135,7 @@ fn an_unknown_need_offers_the_web_search() {
          takes a Brave Search key from the next line. /decline 1 says not now; /dismiss 1 \
          drops the request.\n"
     );
-    assert!(requests.need_user());
+    assert!(requests.holds_setup());
     assert!(!requests.busy());
 }
 
@@ -221,7 +221,7 @@ fn research_is_sent_then_the_search_runs_and_finds_nothing() {
         )
     );
     assert!(requests.busy());
-    assert!(!requests.need_user());
+    assert!(!requests.holds_setup());
     // While the answer is under way, the same request takes no other.
     assert_eq!(
         requests.research(None, false, false),
@@ -243,7 +243,7 @@ fn research_is_sent_then_the_search_runs_and_finds_nothing() {
          for every agent (a one-way door); /research 1 key also takes a Brave Search key from \
          the next line. /decline 1 says not now; /dismiss 1 drops the request.\n"
     );
-    assert!(requests.need_user());
+    assert!(requests.holds_setup());
     // What it found that it couldn't connect is said, and why.
     requests.scout_started(&id("1"));
     let text = requests.scout_finished(
@@ -337,12 +337,12 @@ fn a_found_provider_waits_for_its_offer_and_a_refusal_goes_back() {
     assert!(requests.busy());
     // Refused: it asks again.
     requests.refused(&id("1"));
-    assert!(requests.need_user());
+    assert!(requests.holds_setup());
     // A refusal with nothing under way, or about a request never seen,
     // changes nothing.
     requests.refused(&id("1"));
     requests.refused(&id("9"));
-    assert!(requests.need_user());
+    assert!(requests.holds_setup());
 }
 
 #[test]
@@ -370,7 +370,7 @@ fn a_sign_in_prints_the_page_and_holds_until_it_lands() {
          AB-12. PolyWright checks every few seconds; /dismiss 1 drops the request.\n"
     );
     assert!(requests.busy());
-    assert!(!requests.need_user());
+    assert!(!requests.holds_setup());
     assert_eq!(
         requests.sign_in(&id("1"), "https://codex.dev/login", None),
         "model request 1: finish signing in at https://codex.dev/login. PolyWright checks \
@@ -397,7 +397,7 @@ fn a_script_is_shown_whole_and_approved_with_its_key() {
          | }\n    1. Sign up at acme.dev\n  /script approve 1 runs it, with its key from the next line; /script \
          decline 1 refuses it; /dismiss 1 drops the request.\n"
     );
-    assert!(requests.need_user());
+    assert!(requests.holds_setup());
     assert_eq!(requests.script(None, true, true), say(KEY_FROM_TERMINAL));
     let Act::Key(key_for, ask) = requests.script(None, true, false) else {
         unreachable!("the script takes a key");

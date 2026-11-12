@@ -816,6 +816,30 @@ fn the_provider_commands_show_their_own_pending_state() {
 }
 
 #[test]
+fn a_refused_try_again_shows_where_settings_refusals_do_and_an_inbox_refusal_is_silent() {
+    let mut model = Model::default();
+    model.sent(&Command::RetrySetupAgent("writer".to_string()));
+    apply_all(
+        &mut model,
+        vec![Event::Refused {
+            subject: Subject::SetupAgent("writer".to_string()),
+            message: "It isn't failed.".to_string(),
+        }],
+    );
+    assert_eq!(model.setup.refusal.as_deref(), Some("It isn't failed."));
+    let before = format!("{:?}", model.setup);
+    let cues = apply_all(
+        &mut model,
+        vec![Event::Refused {
+            subject: Subject::InboxEntry("in_1".to_string()),
+            message: "That output is no longer in the inbox.".to_string(),
+        }],
+    );
+    assert!(cues.is_empty());
+    assert_eq!(format!("{:?}", model.setup), before);
+}
+
+#[test]
 fn a_refused_specialist_preference_clears_its_spinner_even_while_agents_load() {
     let mut model = Model::default();
     model.sent(&Command::LoadAgents);

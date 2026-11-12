@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use polywright_core::conversation::ConversationKind;
-use polywright_core::diagnostics::{BugDraft, BundleResult};
+use polywright_core::diagnostics::{self, BugDraft, BundleResult};
 use polywright_core::{ConversationId, StepState, Subject};
 
 use super::capability::Build;
@@ -83,7 +83,9 @@ fn help_lists_each_command_only_while_it_has_something_to_act_on() {
             "{HELP}{NOW_HEADING}{INBOX_HELP}{REPORT_HELP}{RETRY_HELP}"
         ))
     );
-    assert!(REPORT_HELP.contains("GEMISIS/poly-wright"));
+    // `/help` names where a report is filed by the same constants the filing does.
+    let repo = format!("{}/{}", diagnostics::REPO_OWNER, diagnostics::REPO_NAME);
+    assert!(REPORT_HELP.contains(&repo), "{REPORT_HELP}");
     // Once nothing waits, they are gone again.
     state.apply(Event::Inbox(Vec::new()));
     let _ = state.plan(parse("/report drop"));
@@ -117,19 +119,29 @@ fn an_inbox_entry_is_answered_and_waited_for_until_the_inbox_comes() {
     );
     state.expect(Wait::Settle);
     assert!(!state.done(), "until the inbox comes");
-    // Refused: the window's warning prints, and the inbox that follows
-    // offers it again.
+    // An inbox sent for another reason, still holding it as it was, is no
+    // answer: nothing prints, and the wait goes on.
+    let unrelated = state.apply(Event::Inbox(vec![inbox_entry("in_1", Some("note/b"), "")]));
+    assert_eq!(unrelated, "");
+    assert!(!state.done());
+    // Refused: the window's warning prints, then the refusal that names
+    // the entry puts it back, once.
+    let message = "Could not update the inbox: disk full";
     let warned = state.apply(Event::Notice {
         level: polywright_core::worker::NoticeLevel::Warning,
-        text: "Could not update the inbox: disk full".to_string(),
+        text: message.to_string(),
     });
-    assert_eq!(warned, "warning: Could not update the inbox: disk full\n");
-    let again = state.apply(Event::Inbox(vec![inbox_entry("in_1", Some("note/b"), "")]));
+    assert_eq!(warned, format!("warning: {message}\n"));
+    let again = state.apply(refused(Subject::InboxEntry("in_1".to_string()), message));
     assert!(
         again.starts_with("inbox entry 1 waits for you again"),
         "{again}"
     );
     assert!(state.done());
+    assert_eq!(
+        state.apply(Event::Inbox(vec![inbox_entry("in_1", Some("note/b"), "")])),
+        ""
+    );
     assert_eq!(
         state.plan(parse("/reject 1")),
         sent(
@@ -147,6 +159,15 @@ fn bundle() -> BundleResult {
         included: Vec::new(),
         excluded: Vec::new(),
     }
+}
+
+/// The report `build` asked for, made.
+fn made(build: &Build) -> super::capability::Made {
+    Ok(super::capability::Report {
+        draft: build.draft.clone(),
+        bundle: bundle(),
+        files: Vec::new(),
+    })
 }
 
 fn without_conversation(draft: BugDraft) -> BugDraft {
@@ -175,7 +196,7 @@ fn a_draft_is_made_shown_and_filed_only_after_yes() {
         state.plan(parse("/report send")),
         Plan::Build(build.clone())
     );
-    let shown = state.report_built(build.clone(), Ok((bundle(), Vec::new())));
+    let shown = state.report_built(build.clone(), made(&build));
     assert!(
         shown.contains("this is exactly what would be filed"),
         "{shown}"
@@ -186,7 +207,7 @@ fn a_draft_is_made_shown_and_filed_only_after_yes() {
         Plan::Say("Not filed. /report send 1 makes it again; /report drop 1 drops it.\n".into())
     );
     let _ = state.plan(parse("/report send 1"));
-    state.report_built(build.clone(), Ok((bundle(), Vec::new())));
+    state.report_built(build.clone(), made(&build));
     assert_eq!(
         state.plan(Input::Message("yes".to_string())),
         sent(
@@ -223,7 +244,7 @@ fn a_refused_filing_prints_the_refusal_then_the_browser_way() {
         state.plan(parse("/report send")),
         Plan::Build(build.clone())
     );
-    state.report_built(build, Ok((bundle(), Vec::new())));
+    state.report_built(build.clone(), made(&build));
     let _ = state.plan(Input::Message("y".to_string()));
     let text = state.apply(refused(Subject::BugReport, "No GitHub server."));
     assert!(
@@ -257,12 +278,79 @@ fn a_failed_agent_is_offered_again_and_a_refused_retry_says_so() {
     );
     state.expect(Wait::Settle);
     assert!(!state.done(), "until the step's news or a refusal");
+    // Another settings refusal, and news from before the answer, change
+    // nothing.
     assert_eq!(
-        state.apply(refused(Subject::Settings, "Setting up is busy.")),
+        state.apply(refused(Subject::Settings, "Not now.")),
+        "refused: Not now.\n"
+    );
+    let stale = agents_step(StepState::Failed("no".to_string()), &[("writer", "Writer")]);
+    assert_eq!(state.apply(Event::CreationProgress(stale)), "");
+    assert_eq!(
+        state.apply(refused(
+            Subject::SetupAgent("writer".to_string()),
+            "Setting up is busy."
+        )),
         "refused: Setting up is busy.\nsetup retry 1 (Writer) didn't start: /retry 1 tries \
          again.\n"
     );
-    assert!(state.done(), "it waits on the user again");
+    assert!(
+        !state.done(),
+        "setting up still runs; a retry holds nothing up"
+    );
+    let _ = state.plan(parse("/retry 1"));
+    // The answer: the agent is being designed again. Then it fails again:
+    // offered with the same number.
+    let designing = Event::CreationProgress(agents_step(StepState::Running, &[]));
+    assert_eq!(state.apply(designing), "setup: Agents: running\n");
+    let again = agents_step(StepState::Failed("no".to_string()), &[("writer", "Writer")]);
+    assert_eq!(
+        state.apply(Event::CreationProgress(again)),
+        "setup: Agents: failed: no\nsetup retry 1: Writer still couldn't be made. /retry 1 \
+         tries again.\n"
+    );
+}
+
+#[test]
+fn only_what_holds_setting_up_ends_a_wait_for_it() {
+    let failed = || {
+        Event::CreationProgress(agents_step(
+            StepState::Failed("no".to_string()),
+            &[("writer", "Writer")],
+        ))
+    };
+    let running = Event::CreationProgress(polywright_core::CreationProgress::new(
+        polywright_core::CreationStep::Panels,
+        StepState::Running,
+        None,
+    ));
+    let waiting = [
+        failed(),
+        Event::Inbox(vec![inbox_entry("in_1", None, "")]),
+        Event::BugReportDraft(bug_draft("Export fails")),
+    ];
+    for event in waiting {
+        let mut state = ChatState::default();
+        state.apply(opened(true));
+        state.apply(running.clone());
+        state.apply(event);
+        state.expect(Wait::Settle);
+        assert!(!state.done(), "setting up goes on");
+    }
+    let mut state = ChatState::default();
+    state.apply(opened(true));
+    state.apply(running);
+    state.apply(proposed());
+    state.expect(Wait::Settle);
+    assert!(state.done(), "a proposal holds setting up on the user");
+}
+
+fn proposed() -> Event {
+    Event::SpecialistProposed {
+        proposal: polywright_core::SpecialistProposalId("prop_1".to_string()),
+        specialist: specialist("editor", "Editor"),
+        issues: Vec::new(),
+    }
 }
 
 #[test]
@@ -294,21 +382,29 @@ fn the_end_of_the_input_counts_them_as_it_counts_a_proposal() {
         StepState::Failed("no".to_string()),
         &[("writer", "Writer")],
     )));
-    state.apply(Event::SpecialistProposed {
-        proposal: polywright_core::SpecialistProposalId("prop_1".to_string()),
-        specialist: specialist("editor", "Editor"),
-        issues: Vec::new(),
-    });
+    state.apply(proposed());
     state.apply(Event::Inbox(vec![inbox_entry("in_1", None, "")]));
     state.apply(Event::BugReportDraft(bug_draft("Export fails")));
     state.input_over = true;
     state.expect(Wait::Settle);
-    assert!(state.done(), "nothing moves, and each waits on the user");
+    assert!(
+        state.done(),
+        "nothing moves, and a proposal waits on the user"
+    );
     assert_eq!(state.going_on(), "");
     assert_eq!(
         state.left_waiting(),
-        "Setting up waits for you: setup retry 1 (for Writer), Editor (agent proposal 2), inbox \
-         entry 3, bug report draft 4. `polywright chat` in this project shows them again to be \
+        "Setting up waits for you: Editor (agent proposal 2). Also waiting for you, holding \
+         nothing up: setup retry 1 (for Writer), inbox entry 3, bug report draft 4. `polywright \
+         chat` in this project shows them again to be answered.\n"
+    );
+    // Without the proposal, only the others are named, and not as holding
+    // setting up.
+    let _ = state.plan(parse("/decline 2"));
+    assert_eq!(
+        state.left_waiting(),
+        "Also waiting for you, holding nothing up: setup retry 1 (for Writer), inbox entry 3, \
+         bug report draft 4. `polywright chat` in this project shows them again to be \
          answered.\n"
     );
 }
@@ -325,6 +421,7 @@ fn service(extra: Vec<Event>) -> FakeService {
             }
             Command::LoadInbox => vec![Event::Inbox(vec![inbox_entry("in_1", None, "")])],
             Command::LoadTasks => vec![Event::Tasks(Vec::new())],
+            Command::InboxAccept(_) => vec![Event::Inbox(Vec::new())],
             _ => Vec::new(),
         },
         Vec::new(),
@@ -343,12 +440,39 @@ fn chat(service: &FakeService, typed: &'static [u8]) -> String {
 }
 
 #[test]
-fn the_session_reads_the_inbox_as_it_opens_and_prints_what_waits() {
+fn the_session_reads_the_inbox_as_it_opens_so_a_first_piped_accept_finds_it() {
     let service = service(Vec::new());
-    // The inbox comes while the next command waits on the service.
-    let out = chat(&service, b"/tasks\n");
-    assert!(out.contains("inbox entry 1: Deleted note/a"), "{out}");
-    assert_eq!(service.commands.borrow()[2], Command::LoadInbox);
+    let out = chat(&service, b"/accept\n");
+    let shown = out.find("inbox entry 1: Deleted note/a").expect("printed");
+    let accepted = out.find("inbox entry 1: accepting it.").expect("answered");
+    assert!(shown < accepted, "{out}");
+    assert_eq!(
+        service.commands.borrow()[2..],
+        [Command::LoadInbox, Command::InboxAccept("in_1".to_string())]
+    );
+}
+
+#[test]
+fn an_inbox_that_cannot_be_read_ends_the_opening_s_wait() {
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![opened(false)],
+            Command::LoadInbox => vec![Event::Notice {
+                level: polywright_core::worker::NoticeLevel::Warning,
+                text: "Could not read the inbox: denied".to_string(),
+            }],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let out = chat(&service, b"");
+    assert!(
+        out.ends_with(&format!(
+            "warning: Could not read the inbox: denied\n{PROMPT}"
+        )),
+        "{out}"
+    );
 }
 
 /// A session on `service` typing `typed`, writing to an output that fails
@@ -386,7 +510,7 @@ fn an_output_that_fails_ends_the_session_at_each_line_it_would_print() {
         move |command| match command {
             Command::LoadSetup => vec![Event::Setup(ready_report())],
             Command::OpenConversation => vec![opened(false), failed.clone()],
-            Command::RetrySetupAgent(_) => vec![refused(Subject::Settings, "Busy.")],
+            Command::RetrySetupAgent(id) => vec![refused(Subject::SetupAgent(id.clone()), "Busy.")],
             _ => Vec::new(),
         },
         Vec::new(),

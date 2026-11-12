@@ -41,6 +41,7 @@ mod browse;
 mod details;
 mod media;
 mod panels;
+mod subject;
 
 pub use browse::{BrowseCommand, BrowseEvent};
 pub use media::{DecodedImage, PreviewSurfaces, TrackInfo};
@@ -342,7 +343,9 @@ pub enum Command {
     /// brief, an agent setting the project up could not make, by its id:
     /// the setup card's Try again, only ever from the user's own gesture.
     /// Answers with [`Event::CreationProgress`] for
-    /// [`CreationStep::Agents`], or refuses with [`Subject::Settings`].
+    /// [`CreationStep::Agents`] in which the agent is being designed again
+    /// (no longer listed to try again), or refuses with
+    /// [`Subject::SetupAgent`].
     RetrySetupAgent(String),
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
@@ -459,11 +462,14 @@ pub enum Command {
     /// Read the outputs inbox; answers with [`Event::Inbox`].
     LoadInbox,
     /// Accept an inbox entry: apply its proposal through the store.
-    /// Answers with [`Event::Inbox`], or refuses.
+    /// Answers with [`Event::Inbox`], or refuses with
+    /// [`Subject::InboxEntry`].
     InboxAccept(String),
-    /// Reject an inbox entry: drop it. Answers with [`Event::Inbox`].
+    /// Reject an inbox entry: drop it. Answers with [`Event::Inbox`], or
+    /// refuses with [`Subject::InboxEntry`].
     InboxReject(String),
-    /// Point an inbox entry at another item. Answers with [`Event::Inbox`].
+    /// Point an inbox entry at another item. Answers with [`Event::Inbox`],
+    /// or refuses with [`Subject::InboxEntry`].
     InboxRetarget {
         /// The entry.
         id: String,
@@ -492,38 +498,7 @@ pub enum NoticeLevel {
 }
 
 pub use details::{DETAILS, split_details, with_details};
-
-/// What a [`Event::Refused`] is about, so the UI can clear exactly the
-/// pending state it showed for the refused command.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Subject {
-    /// A task command: stop, answer, land, undo, resolve, diff.
-    Task(TaskId),
-    /// An answer to a question.
-    Question(QuestionId),
-    /// A change to a recorded decision.
-    Decision(DecisionId),
-    /// A view command: accept, remove, rename, move, action.
-    View(String),
-    /// Cancelling an activity.
-    Activity(ActivityId),
-    /// A settings or setup command.
-    Settings,
-    /// A message, stop, or other conversation command.
-    Conversation(ConversationId),
-    /// A capability request: connecting, web research, a script approval.
-    Capability(CapabilityRequestId),
-    /// A proposed project specialist: accepting or declining it.
-    Specialist(SpecialistProposalId),
-    /// Filing a bug report.
-    BugReport,
-    /// Opening or saving a project file in the editor, by its path.
-    File(String),
-    /// A provider command about the provider with this id: storing or
-    /// forgetting its key, signing in or out, making it the default, or
-    /// letting specialists use it. Nothing changed.
-    Provider(String),
-}
+pub use subject::Subject;
 
 /// Something the worker reports back to the UI.
 #[derive(Debug, Clone, PartialEq)]

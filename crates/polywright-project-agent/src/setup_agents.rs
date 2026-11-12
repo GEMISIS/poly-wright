@@ -399,7 +399,10 @@ impl Service {
                 self.unseen_by_panels(id);
                 self.start_agents(&home, &call, &[agent]);
             }
-            Err(message) => self.refuse_with(NoticeLevel::Warning, Subject::Settings, message),
+            Err(message) => {
+                let subject = Subject::SetupAgent(id.to_string());
+                self.refuse_with(NoticeLevel::Warning, subject, message);
+            }
         }
     }
 

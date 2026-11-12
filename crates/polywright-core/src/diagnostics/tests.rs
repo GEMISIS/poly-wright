@@ -2,6 +2,47 @@
 
 use super::*;
 
+fn item(kind: BundleItemKind, selected_by_default: bool) -> BundleItem {
+    BundleItem {
+        kind,
+        label: String::new(),
+        detail: String::new(),
+        size_bytes: None,
+        sensitive: false,
+        selected_by_default,
+    }
+}
+
+#[test]
+fn a_report_starts_with_its_defaults_and_what_it_was_opened_for_never_a_conversation() {
+    let crashes = ["c1".to_string()];
+    let runs = [TaskId("task_1".to_string())];
+    let chosen = |kind, default| item(kind, default).starts_chosen(&crashes, &runs);
+    assert!(chosen(BundleItemKind::AppLogs, true));
+    assert!(!chosen(BundleItemKind::Settings, false));
+    assert!(chosen(BundleItemKind::CrashReport("c1".to_string()), false));
+    assert!(!chosen(
+        BundleItemKind::CrashReport("c2".to_string()),
+        false
+    ));
+    assert!(chosen(run(), false));
+    let other = BundleItemKind::Run {
+        run: "run_2".to_string(),
+        task: None,
+        title: "Untracked".to_string(),
+    };
+    assert!(!chosen(other.clone(), false));
+    assert!(!chosen(conversation(), true));
+    let kinds = [
+        run(),
+        other,
+        BundleItemKind::CrashReport("c1".to_string()),
+        BundleItemKind::AppLogs,
+    ];
+    assert_eq!(runs_in(&kinds), [TaskId("task_1".to_string())]);
+    assert_eq!(crashes_in(&kinds), ["c1"]);
+}
+
 fn run() -> BundleItemKind {
     BundleItemKind::Run {
         run: "run_1".to_string(),

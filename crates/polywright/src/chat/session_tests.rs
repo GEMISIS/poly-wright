@@ -665,7 +665,7 @@ fn stop_typed_before_a_conversation_is_open_says_so() {
         String::from_utf8(out).unwrap(),
         format!("{}{}{PROMPT}", state::NO_CONVERSATION, opening())
     );
-    assert_eq!(service.commands.borrow().len(), 2, "no StopTurn");
+    assert_eq!(service.commands.borrow().len(), 3, "no StopTurn");
 }
 
 #[test]

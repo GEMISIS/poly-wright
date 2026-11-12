@@ -148,7 +148,13 @@ impl FakeService {
                     self.probes.set(self.probes.get() + 1);
                     continue;
                 }
-                for event in (self.respond)(&command) {
+                let mut events = (self.respond)(&command);
+                // Every session reads the inbox as it opens: one the test
+                // says nothing of is empty.
+                if events.is_empty() && command == polywright_core::Command::LoadInbox {
+                    events.push(Event::Inbox(Vec::new()));
+                }
+                for event in events {
                     endpoint.emit(event);
                     answered = true;
                 }

@@ -151,6 +151,9 @@ impl<'a> Session<'a> {
                 },
                 Reply::Conversation,
             ),
+            // What waits in the inbox, as the window reads it when it
+            // opens, so a first piped `/accept` finds it.
+            (Command::LoadInbox, Reply::Inbox),
         ];
         for (command, reply) in opening {
             if !self.quit {
@@ -159,11 +162,6 @@ impl<'a> Session<'a> {
                     wait: Wait::Reply(reply),
                 })?;
             }
-        }
-        // What waits in the inbox, as the window reads it when it opens:
-        // printed when it arrives, waited for by nothing.
-        if !self.quit {
-            headless::send(self.link, Command::LoadInbox)?;
         }
         while !self.quit {
             self.prompt()?;

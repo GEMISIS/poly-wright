@@ -19,7 +19,7 @@ use polywright_core::TaskId;
 use polywright_core::inbox;
 use polywright_core::landing::Landing;
 use polywright_core::timeline::{TimelineKind, timeline};
-use polywright_core::worker::Event;
+use polywright_core::worker::{Event, NoticeLevel, Subject};
 use serde_json::{Value, json};
 
 use crate::resolve::model::ModelConflict;
@@ -156,26 +156,26 @@ impl Service {
                     );
                 }
                 Err(refusal) => {
-                    self.warn(format!(
-                        "That output couldn't be placed: {}",
-                        refusal.panel_error().message
-                    ));
                     let back = inbox::append(root, &entry);
                     crate::panel_host::logged("putting an output back in the inbox", back);
+                    let why = refusal.panel_error().message;
+                    self.inbox_refused(id, format!("That output couldn't be placed: {why}"));
                 }
             },
-            Ok(None) => {}
-            Err(error) => self.warn(format!("Could not read the inbox: {error}")),
+            Ok(None) => self.refuse(Subject::InboxEntry(id.to_string()), GONE.to_string()),
+            Err(error) => self.inbox_refused(id, format!("Could not read the inbox: {error}")),
         }
-        self.emit_inbox();
+        self.inbox_answered(id);
     }
 
     /// Reject the inbox entry `id`: drop it.
     pub(crate) fn inbox_reject(&self, id: &str) {
-        if let Err(error) = inbox::take(&self.project.root, id) {
-            self.warn(format!("Could not update the inbox: {error}"));
+        match inbox::take(&self.project.root, id) {
+            Ok(Some(_)) => {}
+            Ok(None) => self.refuse(Subject::InboxEntry(id.to_string()), GONE.to_string()),
+            Err(error) => self.inbox_refused(id, format!("Could not update the inbox: {error}")),
         }
-        self.emit_inbox();
+        self.inbox_answered(id);
     }
 
     /// Point the inbox entry `id` at `target`.
@@ -184,12 +184,37 @@ impl Service {
             .ok()
             .and_then(|key| self.model().backend().load_item(&key).ok().flatten())
             .map(|record| record.version);
-        if let Err(error) = inbox::retarget(&self.project.root, id, (target, version), "") {
-            self.warn(format!("Could not update the inbox: {error}"));
+        match inbox::retarget(&self.project.root, id, (target, version), "") {
+            Ok(Some(_)) => {}
+            Ok(None) => self.refuse(Subject::InboxEntry(id.to_string()), GONE.to_string()),
+            Err(error) => self.inbox_refused(id, format!("Could not update the inbox: {error}")),
         }
-        self.emit_inbox();
+        self.inbox_answered(id);
+    }
+
+    /// The answer to the inbox entry `id` failed for `message`: the same
+    /// warning as ever, and a refusal that names the entry, so what waits
+    /// on the answer (`polywright chat`) is not left guessing from the
+    /// inbox sent for other reasons.
+    fn inbox_refused(&self, id: &str, message: String) {
+        let subject = Subject::InboxEntry(id.to_string());
+        self.refuse_with(NoticeLevel::Warning, subject, message);
+    }
+
+    /// Send the inbox after answering the entry `id`; when it can't be
+    /// read, the answer is refused by name, so nothing waits on an inbox
+    /// that never comes.
+    fn inbox_answered(&self, id: &str) {
+        match inbox::read(&self.project.root) {
+            Ok(entries) => self.emit(Event::Inbox(entries)),
+            Err(error) => self.inbox_refused(id, format!("Could not read the inbox: {error}")),
+        }
     }
 }
+
+/// Why an answer to an inbox entry is refused when the entry is no longer
+/// there: answered in another window, or its task undone.
+pub(crate) const GONE: &str = "That output is no longer in the inbox.";
 
 #[cfg(test)]
 mod tests;

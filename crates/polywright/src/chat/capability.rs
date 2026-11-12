@@ -41,7 +41,7 @@ mod retry;
 
 use std::collections::BTreeMap;
 
-pub use report::{Build, Confirm, Made};
+pub use report::{Build, Confirm, Made, Report};
 
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelRoute, ProviderOffer, ScoutFinding,
@@ -175,14 +175,25 @@ pub struct Requests {
 }
 
 impl Requests {
-    /// Whether anything numbered waits for the user's answer: a request, a
-    /// proposal, an inbox entry, a bug report draft or a setup retry.
-    pub fn need_user(&self) -> bool {
-        self.proposals_wait()
-            || self.open.values().any(asks_now)
-            || self.entries_wait()
-            || self.drafts_wait()
-            || self.retries_wait()
+    /// Whether something that holds setting up waits for the user's answer:
+    /// a proposed agent or a model request. An inbox entry, a bug report
+    /// draft or an agent to try again holds nothing up, so it never ends a
+    /// wait for setting up: in run 8 a wait that ended on something the
+    /// user needn't answer let piped lines in while setting up still ran.
+    pub fn holds_setup(&self) -> bool {
+        self.proposals_wait() || self.open.values().any(asks_now)
+    }
+
+    /// What waits for the user's answer that does not hold setting up, a
+    /// phrase each, in number order: "inbox entry 3", "bug report draft
+    /// 4", "setup retry 5 (for Writer)".
+    pub fn also_waiting(&self) -> Vec<String> {
+        let mut waiting: BTreeMap<usize, String> = self.entries_waiting().collect();
+        let drafts = self.drafts_waiting();
+        waiting.extend(drafts.map(|(number, said, _)| (number, said)));
+        let retries = self.retries_offered();
+        waiting.extend(retries.map(|(number, said, _)| (number, said)));
+        waiting.into_values().collect()
     }
 
     /// The steps of setting up that requests waiting for the user's
@@ -192,21 +203,11 @@ impl Requests {
         asking.filter_map(|open| open.holds).collect()
     }
 
-    /// What waits for the user's answer, a phrase each, in number order:
-    /// "Game Coder (agent proposal 1)", "model request 2 (for Composer)",
-    /// "inbox entry 3", "bug report draft 4", "setup retry 5 (for Sprite
-    /// Artist)".
+    /// What holds setting up on the user's answer, a phrase each, in
+    /// number order: "Game Coder (agent proposal 1)", "model request 2
+    /// (for Composer)".
     pub fn waiting(&self) -> Vec<String> {
         let mut waiting: BTreeMap<usize, String> = self.proposals_waiting().collect();
-        waiting.extend(self.entries_waiting());
-        waiting.extend(
-            self.drafts_waiting()
-                .map(|(number, said, _)| (number, said)),
-        );
-        waiting.extend(
-            self.retries_offered()
-                .map(|(number, said, _)| (number, said)),
-        );
         for open in self.open.values().filter(|open| asks_now(open)) {
             let for_what = match open.for_what.as_str() {
                 "" => String::new(),
@@ -241,14 +242,7 @@ impl Requests {
 
     /// The number of request `id`, given it now if it has none.
     fn number(&mut self, id: &CapabilityRequestId) -> usize {
-        match self.numbers.get(id) {
-            Some(&number) => number,
-            None => {
-                let number = self.give_number();
-                self.numbers.insert(id.clone(), number);
-                number
-            }
-        }
+        numbered(&mut self.numbers, &mut self.given, id)
     }
 
     fn open_mut(&mut self, id: &CapabilityRequestId) -> Option<&mut Open> {
@@ -567,9 +561,33 @@ impl Requests {
         }
     }
 
+    /// When `number` is an inbox entry's, a draft's or a setup retry's,
+    /// which `command` does not answer: what it is, and what does.
+    fn answered_otherwise(&self, number: Option<usize>, command: &str) -> Option<String> {
+        let number = number?;
+        let how = if self.is_entry(number) {
+            format!("is an inbox entry: /reject {number} drops it")
+        } else if self.is_draft(number) {
+            format!("is a bug report draft: /report drop {number} drops it")
+        } else if self.is_retry(number) {
+            format!(
+                "is a setup retry: nothing drops it, and /retry {number} has the agent designed \
+                 again"
+            )
+        } else {
+            return None;
+        };
+        Some(format!(
+            "{command} answers model requests and agent proposals; {number} {how}.\n"
+        ))
+    }
+
     /// `/decline [N]`: no to the web search, no to the script, no to the
     /// provider offered, or no to the agent proposed.
     pub fn decline(&mut self, number: Option<usize>) -> Act {
+        if let Some(said) = self.answered_otherwise(number, "/decline") {
+            return Act::Say(said);
+        }
         let fits = |open: &Open| idle(open) && open.step.asks();
         let latest = self.latest(fits);
         if let Some(act) = self.decline_proposal(number, latest, "/decline") {
@@ -610,6 +628,9 @@ impl Requests {
     /// `/dismiss [N]`: drop the request, whatever it waits for; a proposed
     /// agent is declined.
     pub fn dismiss(&mut self, number: Option<usize>) -> Act {
+        if let Some(said) = self.answered_otherwise(number, "/dismiss") {
+            return Act::Say(said);
+        }
         let latest = self.latest(|_| true);
         if let Some(act) = self.decline_proposal(number, latest, "/dismiss") {
             return act;
@@ -669,6 +690,17 @@ impl Requests {
             }
         }
     }
+}
+
+/// The number `numbers` holds for `key`, given the next of the one count
+/// (`given`) when it has none: an id seen again keeps its number.
+fn numbered<K: Ord + Clone>(numbers: &mut BTreeMap<K, usize>, given: &mut usize, key: &K) -> usize {
+    if let Some(&number) = numbers.get(key) {
+        return number;
+    }
+    *given += 1;
+    numbers.insert(key.clone(), *given);
+    *given
 }
 
 /// Whether no answer to `open` is under way.

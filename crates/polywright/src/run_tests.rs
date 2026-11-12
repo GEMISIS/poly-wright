@@ -832,7 +832,11 @@ fn chat_talks_to_the_service_on_the_given_folder() {
     );
     assert_eq!(
         outcome.commands,
-        [Command::LoadSetup, Command::OpenConversation]
+        [
+            Command::LoadSetup,
+            Command::OpenConversation,
+            Command::LoadInbox
+        ]
     );
     assert!(outcome.launches.is_empty(), "chat never opens a window");
 }
@@ -1527,7 +1531,11 @@ fn chat_in_a_terminal_reads_stdin_on_its_own_thread() {
     };
     let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    let opening = [Command::LoadSetup, Command::OpenConversation];
+    let opening = [
+        Command::LoadSetup,
+        Command::OpenConversation,
+        Command::LoadInbox,
+    ];
     assert!(
         opening.starts_with(&outcome.commands),
         "{:?}",

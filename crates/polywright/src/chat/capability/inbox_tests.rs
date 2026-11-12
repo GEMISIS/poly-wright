@@ -21,9 +21,13 @@ fn an_entry_prints_once_as_the_window_s_card_and_waits() {
     let mut requests = Requests::default();
     let text = requests.inbox(vec![entry("in_1", Some("note/b"), "- a\n+ b")]);
     assert_eq!(text, FIRST);
-    assert!(requests.need_user());
+    assert_eq!(requests.also_waiting(), ["inbox entry 1"]);
+    assert!(
+        !requests.holds_setup(),
+        "an entry holds setting up back for nothing"
+    );
+    assert_eq!(requests.waiting(), Vec::<String>::new());
     assert!(!requests.busy());
-    assert_eq!(requests.waiting(), ["inbox entry 1"]);
     assert_eq!(requests.list(), FIRST, "/requests shows it again");
     // The same inbox again: nothing new, and the same number.
     let again = requests.inbox(vec![entry("in_1", Some("note/b"), "- a\n+ b")]);
@@ -68,17 +72,25 @@ fn each_answer_sends_the_window_s_command_and_waits_for_the_inbox() {
             "inbox entry 1: pointing it at note/c.\n".to_string()
         )
     );
-    assert!(!requests.need_user(), "both are being answered");
+    assert!(
+        requests.also_waiting().is_empty(),
+        "both are being answered"
+    );
     assert_eq!(
         requests.reject(None),
         say("No inbox entry is waiting for /reject.\n")
     );
+    // An inbox sent for another reason, holding both as they were, is no
+    // answer: nothing prints, and both are still being answered.
+    let unrelated = requests.inbox(vec![entry("in_1", None, ""), entry("in_2", None, "")]);
+    assert_eq!(unrelated, "");
+    assert!(requests.busy());
     // The inbox after both: the accepted one is gone, which says nothing;
-    // the retargeted one waits again, pointed at its new place.
+    // the retargeted one is pointed where it was asked, and waits.
     let text = requests.inbox(vec![entry("in_1", Some("note/c"), "")]);
     assert_eq!(
         text,
-        "inbox entry 1 waits for you again: Goes to note/c.\n  /accept 1 applies it there; \
+        "inbox entry 1 now goes to note/c, and waits for you: /accept 1 applies it there; \
          /retarget 1 KIND/ID points it at another item; /reject 1 drops it.\n"
     );
     assert!(!requests.busy());
@@ -105,7 +117,10 @@ fn an_entry_answered_elsewhere_stops_being_offered_and_keeps_its_number() {
         requests.inbox(Vec::new()),
         "inbox entry 1 is no longer waiting: it was answered elsewhere or withdrawn.\n"
     );
-    assert!(!requests.need_user(), "it is no longer counted");
+    assert!(
+        requests.also_waiting().is_empty(),
+        "it is no longer counted"
+    );
     assert_eq!(requests.waiting(), Vec::<String>::new());
     assert_eq!(
         requests.accept(Some(1)),
@@ -119,6 +134,42 @@ fn an_entry_answered_elsewhere_stops_being_offered_and_keeps_its_number() {
         "inbox entry 1 waits for you again: No place suggested yet.\n  /accept 1 applies it \
          there; /retarget 1 KIND/ID points it at another item; /reject 1 drops it.\n"
     );
+}
+
+#[test]
+fn only_its_own_refusal_puts_an_answered_entry_back() {
+    let mut requests = Requests::default();
+    requests.inbox(vec![entry("in_1", None, "")]);
+    assert_eq!(requests.inbox_refused("in_1"), "", "nothing was under way");
+    assert_eq!(requests.inbox_refused("in_9"), "", "an entry never seen");
+    let _ = requests.accept(Some(1));
+    assert_eq!(
+        requests.inbox_refused("in_1"),
+        "inbox entry 1 waits for you again: No place suggested yet.\n  /accept 1 applies it \
+         there; /retarget 1 KIND/ID points it at another item; /reject 1 drops it.\n"
+    );
+    assert_eq!(requests.inbox_refused("in_1"), "", "said once");
+    assert!(!requests.busy());
+    assert_eq!(requests.also_waiting(), ["inbox entry 1"]);
+}
+
+#[test]
+fn decline_and_dismiss_say_what_an_entry_s_number_is() {
+    let mut requests = Requests::default();
+    requests.inbox(vec![entry("in_1", None, "")]);
+    for command in ["/decline", "/dismiss"] {
+        let act = match command {
+            "/decline" => requests.decline(Some(1)),
+            _ => requests.dismiss(Some(1)),
+        };
+        assert_eq!(
+            act,
+            say(&format!(
+                "{command} answers model requests and agent proposals; 1 is an inbox entry: \
+                 /reject 1 drops it.\n"
+            ))
+        );
+    }
 }
 
 #[test]

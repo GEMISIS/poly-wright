@@ -8,25 +8,31 @@
 //! model requests, printed once, and answered with `/retry [N]`. It is
 //! offered only while the step's latest news lists it: one the window
 //! retried, or that is no longer listed, stops being offered and counted.
-//! Listed again after it was retried, it failed again, and is offered with
-//! the same number. Before this, the chat said only that the step failed
-//! (the audit in PR #237 found it).
+//! Listed again after that, it failed again, and is offered with the same
+//! number. Before this, the chat said only that the step failed (the audit
+//! in PR #237 found it).
 //!
-//! The service answers a retry with the Agents step's news, or refuses it
-//! about the settings; until either comes, the retry is under way and the
-//! session's wait goes on, and a refusal offers it again.
+//! The service answers a retry at once with the Agents step's news, the
+//! agent being designed again and so no longer listed (`agents_starting`
+//! records it as designing and reports the step before its task starts),
+//! or refuses it by the agent's id ([`Subject::SetupAgent`]). Until one of
+//! the two comes, the retry is under way and the session's wait goes on:
+//! news that still lists the agent is older than the answer and changes
+//! nothing, and only the agent's own refusal offers it again.
+//!
+//! [`Subject::SetupAgent`]: polywright_core::Subject::SetupAgent
 
 use polywright_core::creation::StepRetry;
 use polywright_core::{Command, CreationProgress, CreationStep};
 
-use super::{Act, Requests};
+use super::{Act, Requests, numbered};
 
 /// Where an agent setting up could not make stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stage {
     /// Offered: waiting for the user's `/retry`.
     Offered,
-    /// Retried: waiting for the step's news.
+    /// Retried: waiting for the step's news or the agent's refusal.
     Retrying,
     /// No longer offered.
     Gone,
@@ -63,52 +69,39 @@ impl Requests {
     }
 
     /// `retry` is offered: what to print. Only news prints: one offered
-    /// already prints nothing again.
+    /// already, or under way, prints nothing and stays as it is.
     fn offered(&mut self, retry: StepRetry) -> String {
-        let number = match self.retry_numbers.get(&retry.id) {
-            Some(&number) => number,
-            None => {
-                let number = self.give_number();
-                self.retry_numbers.insert(retry.id.clone(), number);
-                number
-            }
-        };
+        let number = numbered(&mut self.retry_numbers, &mut self.given, &retry.id);
         let before = self.retries.get(&number).map(|known| known.stage);
-        let name = retry.name.clone();
-        self.retries.insert(
-            number,
-            Retry {
-                retry,
-                stage: Stage::Offered,
-            },
-        );
-        match before {
-            Some(Stage::Offered) => String::new(),
-            Some(_) => format!(
-                "setup retry {number}: {name} still couldn't be made. /retry {number} tries \
-                 again.\n"
+        let text = match before {
+            Some(Stage::Offered | Stage::Retrying) => return String::new(),
+            Some(Stage::Gone) => format!(
+                "setup retry {number}: {} still couldn't be made. /retry {number} tries again.\n",
+                retry.name
             ),
-            None => format!(
-                "setup retry {number}: {name} couldn't be made. /retry {number} has the agent \
-                 creator design it again.\n"
-            ),
-        }
+            None => couldnt(number, &retry.name),
+        };
+        let stage = Stage::Offered;
+        self.retries.insert(number, Retry { retry, stage });
+        text
     }
 
-    /// The service refused something about the settings: a retry under
-    /// way is offered again, with what to print.
-    pub fn settings_refused(&mut self) -> String {
-        let mut text = String::new();
-        for (number, known) in &mut self.retries {
-            if known.stage == Stage::Retrying {
-                known.stage = Stage::Offered;
-                text.push_str(&format!(
-                    "setup retry {number} ({}) didn't start: /retry {number} tries again.\n",
-                    known.retry.name
-                ));
-            }
+    /// The service refused to try the agent `id` again: it is offered
+    /// again, with what to print. An agent not being retried changes
+    /// nothing.
+    pub fn retry_refused(&mut self, id: &str) -> String {
+        let Some(&number) = self.retry_numbers.get(id) else {
+            return String::new();
+        };
+        let known = self.retries.get_mut(&number).expect("numbered when known");
+        if known.stage != Stage::Retrying {
+            return String::new();
         }
-        text
+        known.stage = Stage::Offered;
+        format!(
+            "setup retry {number} ({}) didn't start: /retry {number} tries again.\n",
+            known.retry.name
+        )
     }
 
     /// Whether setting up offers to design an agent again.
@@ -123,22 +116,21 @@ impl Requests {
             .any(|known| known.stage == Stage::Retrying)
     }
 
+    /// Whether `number` is a setup retry's.
+    pub(super) fn is_retry(&self, number: usize) -> bool {
+        self.retries.contains_key(&number)
+    }
+
     /// Each retry offered, by number, in a phrase: "setup retry 2 (for
-    /// Sprite Artist)", with the line `/requests` lists for it.
+    /// Writer)", with the line `/requests` lists for it.
     pub(super) fn retries_offered(&self) -> impl Iterator<Item = (usize, String, String)> + '_ {
         self.retries
             .iter()
             .filter(|(_, known)| known.stage == Stage::Offered)
             .map(|(&number, known)| {
                 let name = &known.retry.name;
-                (
-                    number,
-                    format!("setup retry {number} (for {name})"),
-                    format!(
-                        "setup retry {number}: {name} couldn't be made. /retry {number} has the \
-                         agent creator design it again.\n"
-                    ),
-                )
+                let said = format!("setup retry {number} (for {name})");
+                (number, said, couldnt(number, name))
             })
     }
 
@@ -171,6 +163,14 @@ impl Requests {
         );
         Act::Send(vec![Command::RetrySetupAgent(known.retry.id.clone())], said)
     }
+}
+
+/// Retry `number` of `name` offered, on its line, with how to answer it.
+fn couldnt(number: usize, name: &str) -> String {
+    format!(
+        "setup retry {number}: {name} couldn't be made. /retry {number} has the agent creator \
+         design it again.\n"
+    )
 }
 
 #[cfg(test)]

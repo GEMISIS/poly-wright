@@ -32,7 +32,8 @@ pub(crate) mod view;
 use std::path::{Path, PathBuf};
 
 use polywright_core::diagnostics::{
-    BugDraft, BundleFile, BundleItem, BundleItemKind, BundleRequest, BundleResult, issue_body,
+    BugDraft, BundleFile, BundleItem, BundleItemKind, BundleRequest, BundleResult, crashes_in,
+    issue_body, runs_in,
 };
 use polywright_core::launcher::LauncherCommand;
 use polywright_core::{Command, ConversationId, TaskId};
@@ -189,14 +190,7 @@ impl Report {
         let rows = items
             .into_iter()
             .map(|item| {
-                let preset = match &item.kind {
-                    BundleItemKind::CrashReport(id) => self.crashes.contains(id),
-                    BundleItemKind::Run {
-                        task: Some(task), ..
-                    } => self.runs.contains(task),
-                    _ => false,
-                };
-                let chosen = !item.kind.is_conversation() && (item.selected_by_default || preset);
+                let chosen = item.starts_chosen(&self.crashes, &self.runs);
                 Row { item, chosen }
             })
             .collect();
@@ -268,6 +262,14 @@ impl Report {
         self.github && self.project.is_some()
     }
 
+    /// What the chosen rows are, in order.
+    fn chosen_kinds(&self) -> Vec<BundleItemKind> {
+        self.chosen()
+            .iter()
+            .map(|row| row.item.kind.clone())
+            .collect()
+    }
+
     /// Start making the report, at the window's `display_scale`: the
     /// command for the launcher. A report to be filed keeps its draft:
     /// exactly what the user chose.
@@ -276,20 +278,12 @@ impl Report {
         self.confirming = None;
         self.note = None;
         self.files = None;
-        let chosen = self.chosen();
-        let items = chosen.iter().map(|row| row.item.kind.clone()).collect();
-        let runs = chosen
-            .iter()
-            .filter_map(|row| match &row.item.kind {
-                BundleItemKind::Run { task, .. } => task.clone(),
-                _ => None,
-            })
-            .collect();
+        let items = self.chosen_kinds();
         let draft = BugDraft {
             title: self.issue_title(),
             description: self.description.trim().to_string(),
             include_conversation: self.conversation_included(),
-            runs,
+            runs: runs_in(&items),
         };
         self.draft = self.files_on_github().then_some(draft);
         LauncherCommand::BuildBundle(BundleRequest {
@@ -306,15 +300,9 @@ impl Report {
     pub(crate) fn built(&mut self, result: Result<BundleResult, String>) -> Vec<LauncherCommand> {
         match result {
             Ok(result) => {
-                let dismissed = self
-                    .chosen()
-                    .iter()
-                    .filter_map(|row| match &row.item.kind {
-                        BundleItemKind::CrashReport(id) => {
-                            Some(LauncherCommand::DismissCrash(id.clone()))
-                        }
-                        _ => None,
-                    })
+                let dismissed = crashes_in(&self.chosen_kinds())
+                    .into_iter()
+                    .map(LauncherCommand::DismissCrash)
                     .collect();
                 self.stage = match self.draft {
                     Some(_) => Stage::Review(result),

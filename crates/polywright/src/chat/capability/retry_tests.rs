@@ -43,14 +43,14 @@ fn an_agent_setting_up_could_not_make_is_offered_once_to_retry() {
          again.\n",
         "a design waiting for the user's OK is a proposal, not a retry"
     );
-    assert!(requests.need_user());
-    assert_eq!(requests.waiting(), ["setup retry 1 (for Writer)"]);
+    assert_eq!(requests.also_waiting(), ["setup retry 1 (for Writer)"]);
+    assert!(!requests.holds_setup());
     assert_eq!(requests.list(), text, "/requests lists it");
     assert_eq!(requests.setup_progress(&news), "", "a repeat says nothing");
     // Another step's news changes nothing.
     let other = CreationProgress::new(CreationStep::Panels, StepState::Running, None);
     assert_eq!(requests.setup_progress(&other), "");
-    assert!(requests.need_user());
+    assert!(!requests.also_waiting().is_empty());
 }
 
 #[test]
@@ -65,11 +65,15 @@ fn retry_sends_the_window_s_try_again_and_waits_for_the_step() {
         )
     );
     assert!(requests.busy());
-    assert!(!requests.need_user());
+    assert!(requests.also_waiting().is_empty());
     assert_eq!(
         requests.retry(Some(1)),
         say("Setup retry 1 isn't offered now; /requests lists what is open.\n")
     );
+    // News from before the answer, still listing it, changes nothing.
+    let stale = agents(failed(), vec![retry("writer", "Writer", false)]);
+    assert_eq!(requests.setup_progress(&stale), "");
+    assert!(requests.busy());
     // The service's answer: the step runs again, and no longer offers it.
     assert_eq!(
         requests.setup_progress(&agents(StepState::Running, Vec::new())),
@@ -95,12 +99,25 @@ fn retry_sends_the_window_s_try_again_and_waits_for_the_step() {
 fn a_refused_retry_is_offered_again() {
     let mut requests = Requests::default();
     requests.setup_progress(&agents(failed(), vec![retry("writer", "Writer", false)]));
-    assert_eq!(requests.settings_refused(), "", "nothing was under way");
+    assert_eq!(
+        requests.retry_refused("writer"),
+        "",
+        "nothing was under way"
+    );
+    assert_eq!(requests.retry_refused("nobody"), "", "an agent never seen");
     let _ = requests.retry(Some(1));
     assert_eq!(
-        requests.settings_refused(),
+        requests.retry_refused("writer"),
         "setup retry 1 (Writer) didn't start: /retry 1 tries again.\n"
     );
-    assert!(requests.need_user());
+    assert!(!requests.also_waiting().is_empty());
     assert!(!requests.busy());
+    // /decline and /dismiss say what the number is.
+    assert_eq!(
+        requests.dismiss(Some(1)),
+        say(
+            "/dismiss answers model requests and agent proposals; 1 is a setup retry: nothing \
+             drops it, and /retry 1 has the agent designed again.\n"
+        )
+    );
 }

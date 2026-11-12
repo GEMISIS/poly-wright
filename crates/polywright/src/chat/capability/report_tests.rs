@@ -12,13 +12,25 @@ fn bundle() -> BundleResult {
     BundleResult {
         path: PathBuf::from("/reports/report.zip"),
         summary_markdown: "## System\nv1".to_string(),
-        included: Vec::new(),
+        included: vec!["System info".to_string(), "PolyWright logs".to_string()],
         excluded: Vec::new(),
     }
 }
 
+/// The draft as filed with the report: its run is not in it.
+fn filed_draft() -> BugDraft {
+    BugDraft {
+        runs: Vec::new(),
+        ..build().draft
+    }
+}
+
 fn made() -> Made {
-    Ok((bundle(), Vec::new()))
+    Ok(Report {
+        draft: filed_draft(),
+        bundle: bundle(),
+        files: Vec::new(),
+    })
 }
 
 /// What `/report send 1` asks the session to make.
@@ -45,8 +57,8 @@ bug report draft 1, from the Project Agent: Export fails
 fn a_draft_prints_as_the_dialog_fills_it_in_once() {
     let mut requests = Requests::default();
     assert_eq!(requests.drafted(draft("Export fails")), SHOWN);
-    assert!(requests.need_user());
-    assert_eq!(requests.waiting(), ["bug report draft 1"]);
+    assert_eq!(requests.also_waiting(), ["bug report draft 1"]);
+    assert!(!requests.holds_setup());
     assert_eq!(requests.list(), SHOWN);
     assert_eq!(requests.drafted(draft("Export fails")), "", "a repeat");
     // A new draft replaces the one waiting, as the dialog does.
@@ -70,7 +82,7 @@ fn a_draft_prints_as_the_dialog_fills_it_in_once() {
         requests.report(None, false),
         say("bug report draft 2 dropped; nothing was sent.\n")
     );
-    assert!(!requests.need_user());
+    assert!(requests.also_waiting().is_empty());
     assert_eq!(requests.list(), NO_REQUESTS);
     assert_eq!(
         requests.report(None, true),
@@ -94,14 +106,14 @@ fn send_makes_the_report_without_the_conversation() {
     requests.drafted(draft("Export fails"));
     assert_eq!(requests.report(None, true), Act::Build(build()));
     assert!(requests.busy(), "the report is being made");
-    assert!(!requests.need_user());
+    assert!(requests.also_waiting().is_empty());
     // It could not be made: the draft waits again.
     assert_eq!(
         requests.built(build(), Err("no room".to_string())),
         "bug report draft 1: the report couldn't be made: no room\n  /report send 1 tries \
          again; /report drop 1 drops it.\n"
     );
-    assert!(requests.need_user());
+    assert!(!requests.also_waiting().is_empty());
 }
 
 #[test]
@@ -120,7 +132,7 @@ fn without_github_a_made_report_is_left_for_the_browser() {
              and attach that file:\n  {url}\n"
         )
     );
-    assert!(!requests.need_user());
+    assert!(requests.also_waiting().is_empty());
     assert!(!requests.busy());
     assert_eq!(requests.confirming, None);
 }
@@ -140,11 +152,11 @@ fn with_github_the_exact_issue_is_shown_and_only_yes_files_it() {
             "bug report draft 1: this is exactly what would be filed, as a public issue on \
              GitHub, in GEMISIS/poly-wright:\n  Title: Export fails\n  It stops.\n  Every \
              time.\n\n  ## System\n  v1\n  Then one last line linking the report's files, or: \
-             {LOCAL_LINE}\nType yes to file it; once filed, it can't be taken back. Anything \
-             else keeps the draft.\n"
+             {LOCAL_LINE}\n  The report's files hold: System info, PolyWright logs.\nType yes to \
+             file it; once filed, it can't be taken back. Anything else keeps the draft.\n"
         )
     );
-    assert!(requests.need_user(), "it waits for the yes");
+    assert!(requests.drafts_wait(), "it waits for the yes");
     // Anything but yes keeps the draft.
     let confirm = requests.confirming.take().expect("asked");
     assert_eq!(
@@ -158,7 +170,7 @@ fn with_github_the_exact_issue_is_shown_and_only_yes_files_it() {
         requests.confirmed(confirm, true),
         Act::Send(
             vec![Command::FileBugReport {
-                draft: build().draft,
+                draft: filed_draft(),
                 bundle: bundle(),
             }],
             "bug report draft 1: filing it as a public issue on GitHub, in \
@@ -197,6 +209,40 @@ fn a_refused_filing_falls_back_to_the_browser() {
         )
     );
     assert!(!requests.busy());
-    assert!(!requests.need_user());
+    assert!(requests.also_waiting().is_empty());
     assert_eq!(requests.report_refused(), "", "said once");
+}
+
+#[test]
+fn the_same_draft_is_new_again_once_it_was_dealt_with() {
+    let mut requests = Requests {
+        github: true,
+        ..Requests::default()
+    };
+    requests.drafted(draft("Export fails"));
+    let _ = requests.report(None, true);
+    assert_eq!(requests.drafted(draft("Export fails")), "", "being made");
+    let _ = requests.built(build(), made());
+    assert_eq!(
+        requests.drafted(draft("Export fails")),
+        "",
+        "waiting for yes"
+    );
+    let confirm = requests.confirming.take().expect("asked");
+    let _ = requests.confirmed(confirm, true);
+    assert_eq!(requests.drafted(draft("Export fails")), "", "being filed");
+    requests.report_refused();
+    // Refused, it is dealt with: the same draft is offered again.
+    let again = requests.drafted(draft("Export fails"));
+    assert!(again.starts_with("bug report draft 2, from"), "{again}");
+    let _ = requests.report(Some(2), false);
+    let third = requests.drafted(draft("Export fails"));
+    assert!(third.starts_with("bug report draft 3, from"), "{third}");
+    assert_eq!(
+        requests.decline(Some(3)),
+        say(
+            "/decline answers model requests and agent proposals; 3 is a bug report draft: \
+             /report drop 3 drops it.\n"
+        )
+    );
 }

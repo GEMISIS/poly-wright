@@ -93,6 +93,49 @@ impl BundleItemKind {
     }
 }
 
+impl BundleItem {
+    /// Whether a report starts with this item chosen: when it is chosen by
+    /// default, or is one of the crash reports (`crashes`) or the runs of
+    /// the tasks (`runs`) the report was opened to include. Never a
+    /// conversation, which needs the user's confirmation. The Report dialog
+    /// and `polywright chat` both start from this, so the chat's report
+    /// holds what the dialog's would before the user changes anything.
+    pub fn starts_chosen(&self, crashes: &[String], runs: &[TaskId]) -> bool {
+        let preset = match &self.kind {
+            BundleItemKind::CrashReport(id) => crashes.contains(id),
+            BundleItemKind::Run {
+                task: Some(task), ..
+            } => runs.contains(task),
+            _ => false,
+        };
+        !self.kind.is_conversation() && (self.selected_by_default || preset)
+    }
+}
+
+/// The tasks whose runs `kinds` holds, in order: what a draft filed with
+/// a report built from `kinds` may say it includes.
+pub fn runs_in(kinds: &[BundleItemKind]) -> Vec<TaskId> {
+    kinds
+        .iter()
+        .filter_map(|kind| match kind {
+            BundleItemKind::Run { task, .. } => task.clone(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The crash reports `kinds` holds, by id: once a report holding them is
+/// built, they are dismissed, so the same crash is not offered again.
+pub fn crashes_in(kinds: &[BundleItemKind]) -> Vec<String> {
+    kinds
+        .iter()
+        .filter_map(|kind| match kind {
+            BundleItemKind::CrashReport(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// One thing a report can hold, as the "What to include" list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct BundleItem {

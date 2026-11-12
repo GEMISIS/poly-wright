@@ -19,14 +19,22 @@
 //! and where the report was saved. Nothing is sent but by the user's
 //! `/report send` and `yes`.
 //!
-//! The chat never includes a conversation: the dialog asks for a
-//! confirmation for one, which the chat has no checklist for, so a draft
-//! that proposes one says it is left out.
+//! The report holds what the dialog starts with chosen
+//! ([`BundleItem::starts_chosen`]), the draft's runs narrowed to those it
+//! holds and its crash reports dismissed after, as the dialog does; before
+//! the `yes`, the chat lists what the report's files hold (each item as the
+//! dialog's checklist names it), since the issue links them. The chat
+//! never includes a conversation: the dialog asks for a confirmation for
+//! one, which the chat has no checklist for, so a draft that proposes one
+//! says it is left out.
+//!
+//! [`BundleItem::starts_chosen`]: polywright_core::diagnostics::BundleItem::starts_chosen
 //!
 //! A refused filing prints the refusal in the window's words, then the
 //! issue's address to file it in the browser instead, as the dialog falls
 //! back to. A new draft replaces one still waiting, as the dialog does; the
-//! same draft again prints nothing.
+//! same draft again prints nothing while it is in hand, and is offered
+//! anew once it was dealt with.
 //!
 //! [`Event::BugReportDraft`]: polywright_core::Event::BugReportDraft
 //! [`Event::Integrations`]: polywright_core::Event::Integrations
@@ -79,8 +87,20 @@ pub struct Confirm {
     bundle: BundleResult,
 }
 
-/// A made report: it, and the text files of its zip.
-pub type Made = Result<(BundleResult, Vec<BundleFile>), String>;
+/// A report made from a draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The draft as filed with it: its runs only those the report holds,
+    /// as the Report dialog narrows them.
+    pub draft: BugDraft,
+    /// The report.
+    pub bundle: BundleResult,
+    /// The text files of its zip, as the bug filer reads them.
+    pub files: Vec<BundleFile>,
+}
+
+/// A made report, or why it couldn't be made.
+pub type Made = Result<Report, String>;
 
 /// Where a filed report goes, in words.
 fn where_filed() -> String {
@@ -89,9 +109,17 @@ fn where_filed() -> String {
 
 impl Requests {
     /// The Project Agent drafted `draft`: what to print. The same draft
-    /// again prints nothing; a new one replaces one still waiting.
+    /// again while it is still in hand prints nothing; once it was dealt
+    /// with (dropped, filed, refused, left for the browser), the same
+    /// draft is new again. A new one replaces one still waiting.
     pub fn drafted(&mut self, draft: BugDraft) -> String {
-        if self.drafts.values().any(|known| known.draft == draft) {
+        let live = |known: &&Draft| known.stage != Stage::Over;
+        if self
+            .drafts
+            .values()
+            .filter(live)
+            .any(|known| known.draft == draft)
+        {
             return String::new();
         }
         let mut text = String::new();
@@ -127,6 +155,11 @@ impl Requests {
         self.drafts
             .values()
             .any(|known| matches!(known.stage, Stage::Building | Stage::Filing(_)))
+    }
+
+    /// Whether `number` is a bug report draft's.
+    pub(super) fn is_draft(&self, number: usize) -> bool {
+        self.drafts.contains_key(&number)
     }
 
     /// Each draft waiting, by number: its phrase, and what `/requests`
@@ -188,7 +221,11 @@ impl Requests {
     pub fn built(&mut self, build: Build, made: Made) -> String {
         let number = build.number;
         let known = self.drafts.get_mut(&number).expect("being built");
-        let (bundle, files) = match made {
+        let Report {
+            draft,
+            bundle,
+            files,
+        } = match made {
             Ok(made) => made,
             Err(why) => {
                 known.stage = Stage::Waiting;
@@ -198,23 +235,25 @@ impl Requests {
                 );
             }
         };
-        let body = issue_body(&build.draft, &bundle, &files);
         if !self.github {
             known.stage = Stage::Over;
-            return in_browser(number, &build.draft.title, &bundle);
+            return in_browser(number, &draft.title, &bundle);
         }
+        let body = issue_body(&draft, &bundle, &files);
         let text = format!(
             "bug report draft {number}: this is exactly what would be filed, as {}:\n  Title: \
-             {}\n{}  Then one last line linking the report's files, or: {LOCAL_LINE}\nType yes to \
-             file it; once filed, it can't be taken back. Anything else keeps the draft.\n",
+             {}\n{}  Then one last line linking the report's files, or: {LOCAL_LINE}\n  The \
+             report's files hold: {}.\nType yes to file it; once filed, it can't be taken back. \
+             Anything else keeps the draft.\n",
             where_filed(),
-            build.draft.title,
+            draft.title,
             indented(&body),
+            bundle.included.join(", "),
         );
         known.stage = Stage::Confirming;
         self.confirming = Some(Confirm {
             number,
-            draft: build.draft,
+            draft,
             bundle,
         });
         text

@@ -24,7 +24,19 @@ fn a_report_holds_the_defaults_and_the_draft_s_runs_but_no_conversation() {
         parts: machine(temp.path()),
         project: project(temp.path()),
     };
-    let (bundle, files) = reporter.make(&draft(&["t1"])).unwrap();
+    let crashes = reporter.parts.crashes_dir().unwrap();
+    assert!(crate::crash::dismissed(&crashes).is_empty());
+    let Report {
+        draft: filed,
+        bundle,
+        files,
+    } = reporter.make(&draft(&["t1", "t2"])).unwrap();
+    // The draft names only the runs the report holds (t2 never ran), and
+    // never the conversation, as the dialog's would.
+    assert_eq!(filed.runs, [TaskId("t1".to_string())]);
+    assert!(!filed.include_conversation);
+    // The crash report that went in is not offered again.
+    assert_eq!(crate::crash::dismissed(&crashes).len(), 1);
     assert!(
         bundle.included.contains(&"Task run: Task t1".to_string()),
         "{:?}",

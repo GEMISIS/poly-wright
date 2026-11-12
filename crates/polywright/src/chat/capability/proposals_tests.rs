@@ -50,7 +50,7 @@ fn a_proposal_reads_as_the_window_s_card_and_says_how_to_answer() {
         Vec::new(),
     );
     assert_eq!(text, GAME_CODER);
-    assert!(requests.need_user(), "it waits for the user");
+    assert!(requests.holds_setup(), "it waits for the user");
     assert!(!requests.busy());
     assert_eq!(requests.list(), GAME_CODER, "/requests shows it again");
     // Shown again while it waits, it is neither printed nor numbered again.
@@ -117,7 +117,7 @@ fn several_proposals_wait_and_each_is_answered_alone_in_any_order() {
         )
     );
     assert!(requests.busy(), "saving it is under way");
-    assert!(requests.need_user(), "the second still waits");
+    assert!(requests.holds_setup(), "the second still waits");
     assert_eq!(
         requests.ok_hint(),
         "  Waiting for your OK: Level Designer (agent proposal 2). /accept N adds one and \
@@ -143,7 +143,7 @@ fn several_proposals_wait_and_each_is_answered_alone_in_any_order() {
             "agent proposal 2: Declined the Level Designer specialist.\n".to_string()
         )
     );
-    assert!(!requests.need_user());
+    assert!(!requests.holds_setup());
     assert_eq!(requests.ok_hint(), "");
     assert_eq!(
         requests.accept(None),
@@ -256,7 +256,7 @@ fn a_refused_accept_waits_again_and_a_refused_decline_stays_declined() {
                 /accept 1 tries again; /decline 1 drops it.\n";
     assert_eq!(requests.proposal_refused(&prop("1")), back);
     assert!(!requests.busy(), "nothing is being saved any more");
-    assert!(requests.need_user());
+    assert!(requests.holds_setup());
     assert_eq!(
         requests.accept(Some(1)),
         Act::Send(

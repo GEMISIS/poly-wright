@@ -24,11 +24,11 @@
 //! A refusal ([`Event::Refused`]) ends the wait for what it is about: a
 //! refused answer reopens its question, a refused task command ends the wait
 //! for that task's reply, a refused message ends the wait for its turn, a
-//! refused settings command ends the wait for its report (and offers a
-//! setup retry under way again), a refused answer to a model request puts
-//! it back where it was, and a refused bug report is left for the browser.
-//! A notice in the
-//! conversation ends the wait for the turn it refuses. Any other notice just
+//! refused settings command ends the wait for its report, a refused answer
+//! to a model request puts it back where it was, a refused answer to an
+//! inbox entry or a setup retry (each refused by its own name) offers it
+//! again, and a refused bug report is left for the browser. A notice in
+//! the conversation ends the wait for the turn it refuses. Any other notice just
 //! prints: one that only informs (such as the note PolyWright leaves at
 //! startup) ends no wait, and a warning or an error ends only the wait for
 //! a single reply other than the setup report, since some commands (such as
@@ -81,6 +81,9 @@ const ANSWER_HOW: &str = "Answer with /answer N, or /answer followed by your own
 const NEEDS_OPTION: &str = "This question needs one of its numbered options: /answer N.\n";
 const NO_TASK_INPUT: &str = "No task is waiting for /approve or /deny.\n";
 
+/// Where what is left waiting at the end of the input is answered.
+const AGAIN: &str = "`polywright chat` in this project shows them again to be answered.\n";
+
 /// What a line that should have been a key comes to, when it was not one.
 pub const NO_KEY: &str = "That wasn't a key, so nothing was sent.\n";
 
@@ -122,6 +125,10 @@ pub enum Reply {
     Tasks,
     /// [`Event::Decisions`].
     Decisions,
+    /// [`Event::Inbox`]: the opening's read, so a first piped `/accept`
+    /// finds what waits. One that can't be read sends only a warning,
+    /// which ends this wait as it ends any single reply's.
+    Inbox,
     /// [`Event::ProjectStateReady`].
     StateReady,
     /// [`Event::TaskUpdated`] for this task.
@@ -298,7 +305,7 @@ impl ChatState {
     /// request holds on the user's answer still reads as running; the
     /// request names it, so it doesn't count as moving.
     fn setup_needs_user(&self) -> bool {
-        self.requests.need_user() && !(self.input_over && !self.moving().is_empty())
+        self.requests.holds_setup() && !(self.input_over && !self.moving().is_empty())
     }
 
     /// The steps of setting up that can still move by themselves.
@@ -321,17 +328,23 @@ impl ChatState {
     }
 
     /// What still waits on the user when the input ends while setting up
-    /// does: each thing, and where to answer it. Empty when nothing waits.
+    /// does: what holds setting up, then, in a sentence of its own, what
+    /// else waits (an inbox entry, a draft, an agent to try again), which
+    /// holds nothing up. Empty when nothing waits.
     pub fn left_waiting(&self) -> String {
-        let waiting = self.requests.waiting();
-        if !self.setting_up() || waiting.is_empty() {
-            return String::new();
+        let (holding, also) = (self.requests.waiting(), self.requests.also_waiting());
+        let mut said = Vec::new();
+        if self.setting_up() && !holding.is_empty() {
+            said.push(format!("Setting up waits for you: {}.", holding.join(", ")));
         }
-        format!(
-            "Setting up waits for you: {}. `polywright chat` in this project shows them again \
-             to be answered.\n",
-            waiting.join(", ")
-        )
+        if !also.is_empty() {
+            let also = also.join(", ");
+            said.push(format!("Also waiting for you, holding nothing up: {also}."));
+        }
+        match said.is_empty() {
+            true => String::new(),
+            false => format!("{} {AGAIN}", said.join(" ")),
+        }
     }
 
     /// Whether the project is being set up.
@@ -488,6 +501,7 @@ impl ChatState {
                 self.block(text)
             }
             Event::Inbox(entries) => {
+                self.take_reply(&Reply::Inbox);
                 let text = self.requests.inbox(entries);
                 self.block(text)
             }
@@ -623,7 +637,6 @@ impl ChatState {
             Subject::Settings => {
                 self.take_reply(&Reply::Setup);
                 self.take_reply(&Reply::StateReady);
-                closed = self.requests.settings_refused();
             }
             Subject::Task(task) => {
                 self.take_reply(&Reply::Task(task));
@@ -638,6 +651,8 @@ impl ChatState {
             // does not say which agent.
             Subject::Specialist(proposal) => closed = self.requests.proposal_refused(&proposal),
             Subject::BugReport => closed = self.requests.report_refused(),
+            Subject::InboxEntry(entry) => closed = self.requests.inbox_refused(&entry),
+            Subject::SetupAgent(agent) => closed = self.requests.retry_refused(&agent),
             Subject::Decision(_)
             | Subject::View(_)
             | Subject::Activity(_)

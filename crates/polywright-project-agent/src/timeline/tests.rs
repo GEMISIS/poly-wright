@@ -196,11 +196,17 @@ fn inbox_entries_are_accepted_retargeted_and_rejected() {
     assert_eq!(title(&unit), "Accepted");
     service.inbox_reject("b");
     service.inbox_accept("missing");
+    // An answer to an entry that isn't there is refused by its name.
+    assert_eq!(refused(&unit, "missing"), GONE);
     let left = wait_for(&unit, "the inbox after", |event| match event {
         Event::Inbox(entries) if entries.len() == 1 => Some(entries.clone()),
         _ => None,
     });
     assert_eq!(left[0].id, "c");
+    service.inbox_reject("missing");
+    assert_eq!(refused(&unit, "missing"), GONE);
+    service.inbox_retarget("missing", "x/y");
+    assert_eq!(refused(&unit, "missing"), GONE);
     // A proposal the store refuses stays, and says why.
     let mut bad = entry("d", "x");
     bad.proposal.mutation = Mutation::DeleteItem {
@@ -214,6 +220,11 @@ fn inbox_entries_are_accepted_retargeted_and_rejected() {
         }
         _ => None,
     });
+    let placing = refused(&unit, "d");
+    assert!(
+        placing.starts_with("That output couldn't be placed"),
+        "{placing}"
+    );
     let kept: Vec<String> = inbox::read(root)
         .unwrap()
         .into_iter()
@@ -225,12 +236,31 @@ fn inbox_entries_are_accepted_retargeted_and_rejected() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir_all(&file).unwrap();
     service.emit_inbox();
-    service.inbox_accept("c");
-    service.inbox_reject("c");
-    service.inbox_retarget("c", "x/y");
     let said = wait_for(&unit, "the inbox's trouble", |event| match event {
         Event::Notice { text, .. } if text.contains("the inbox") => Some(text.clone()),
         _ => None,
     });
     assert!(said.starts_with("Could not"), "{said}");
+    // Each answer is refused by name, and so is the inbox it can't send
+    // after: nothing waits on an inbox that never comes.
+    service.inbox_accept("c");
+    assert!(refused(&unit, "c").starts_with("Could not read the inbox"));
+    assert!(refused(&unit, "c").starts_with("Could not read the inbox"));
+    service.inbox_reject("c");
+    assert!(refused(&unit, "c").starts_with("Could not update the inbox"));
+    assert!(refused(&unit, "c").starts_with("Could not read the inbox"));
+    service.inbox_retarget("c", "x/y");
+    assert!(refused(&unit, "c").starts_with("Could not update the inbox"));
+    assert!(refused(&unit, "c").starts_with("Could not read the inbox"));
+}
+
+/// The next refusal about the inbox entry `id`: its words.
+fn refused(unit: &Unit, id: &str) -> String {
+    wait_for(unit, "the entry's refusal", |event| match event {
+        Event::Refused {
+            subject: Subject::InboxEntry(entry),
+            message,
+        } if entry == id => Some(message.clone()),
+        _ => None,
+    })
 }

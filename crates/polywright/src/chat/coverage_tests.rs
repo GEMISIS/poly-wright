@@ -435,7 +435,12 @@ fn filed() -> Vec<Command> {
         included: Vec::new(),
         excluded: Vec::new(),
     };
-    state.report_built(build, Ok((bundle, Vec::new())));
+    let made = super::capability::Report {
+        draft: build.draft.clone(),
+        bundle,
+        files: Vec::new(),
+    };
+    state.report_built(build, Ok(made));
     commands(state.plan(Input::Message("yes".to_string())))
 }
 

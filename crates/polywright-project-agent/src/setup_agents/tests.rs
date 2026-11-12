@@ -556,9 +556,9 @@ fn try_again_designs_a_failed_agent_from_the_same_brief_and_refuses_anything_els
         unit.service.retry_setup_agent(id);
         unit.events().into_iter().find_map(|event| match event {
             Event::Refused {
-                subject: Subject::Settings,
+                subject: Subject::SetupAgent(agent),
                 message,
-            } => Some(message),
+            } if agent == id => Some(message),
             _ => None,
         })
     };
@@ -577,6 +577,16 @@ fn try_again_designs_a_failed_agent_from_the_same_brief_and_refuses_anything_els
         agents_step(&events).unwrap().detail.as_deref(),
         Some("1 of 3 made; still designing Composer; could not make Broken")
     );
+    // That news is the retry's answer: the agent is no longer listed to try
+    // again, which is what ends `polywright chat`'s wait for it.
+    let first = events.iter().find_map(|event| match event {
+        Event::CreationProgress(progress) if progress.step == CreationStep::Agents => {
+            Some(progress.clone())
+        }
+        _ => None,
+    });
+    let ids: Vec<String> = first.unwrap().retries.into_iter().map(|r| r.id).collect();
+    assert!(!ids.contains(&"composer".to_string()), "{ids:?}");
     assert!(unit.service.state().failed_agents.is_empty());
     let started = unit.rig.backend.wait_started(1);
     assert!(
