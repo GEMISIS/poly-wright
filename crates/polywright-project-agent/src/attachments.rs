@@ -20,7 +20,7 @@ use polywright_core::kind::{self, KindCatalog, KindId, KindRef, PartSlot};
 use polywright_core::project_file::{self, PictureLoad};
 use polywright_core::worker::Event;
 use polywright_core::{ConversationId, ItemId, files};
-use serde_json::json;
+use serde_json::{Map, json};
 
 use crate::pictures::{self, MAX_PICTURE_BYTES};
 use crate::service::Service;
@@ -187,6 +187,7 @@ impl Service {
             ));
         }
         let existing = self.store.load_item(&key).ok().flatten();
+        let made = existing.is_none();
         let mut record = existing.unwrap_or_else(|| {
             let mut fresh = ItemRecord::new(key.kind.clone(), key.id.clone());
             fresh.created = Some(Utc::now());
@@ -232,8 +233,20 @@ impl Service {
             None,
         )
         .map_err(|error| format!("PolyWright couldn't save {key}: {error}"))?;
+        // An item it only adds a file to has nothing new left empty.
+        let empty = match made {
+            true => crate::item_tools::left_empty::left_empty(
+                &catalog,
+                key.kind.as_str(),
+                None,
+                &Map::new(),
+            ),
+            false => Vec::new(),
+        };
+        let said = crate::item_tools::left_empty::line(&empty)
+            .map_or_else(String::new, |line| format!("\n{line}"));
         Ok(format!(
-            "Kept {from} as {key}'s {}: {path}. Its record says it came from {from}.",
+            "Kept {from} as {key}'s {}: {path}. Its record says it came from {from}.{said}",
             slot.name
         ))
     }

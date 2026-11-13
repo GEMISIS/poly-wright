@@ -300,7 +300,14 @@ impl Service {
         let file = written.map_or(String::new(), |(part, _)| {
             format!(" Its {} is {}.", part.slot, part.path)
         });
-        Ok(format!("{verb} {key}.{file}"))
+        let empty = left_empty::left_empty(
+            &catalog,
+            key.kind.as_str(),
+            before.as_ref().map(|before| &before.fields),
+            &record.fields,
+        );
+        let said = left_empty::line(&empty).map_or_else(String::new, |line| format!("\n{line}"));
+        Ok(format!("{verb} {key}.{file}{said}"))
     }
 
     /// find_items: the items `args` finds, best first, one a line.
@@ -468,6 +475,8 @@ impl Service {
         Ok((PartRef::describe(&slot.name, path, &blob, registry), bytes))
     }
 }
+
+pub(crate) mod left_empty;
 
 #[cfg(test)]
 mod tests;

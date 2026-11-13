@@ -865,6 +865,147 @@ fields = { type = "object", properties = { name = { type = "string" }, summary =
 }
 
 #[test]
+fn a_kind_lists_the_fields_that_take_one_of_a_fixed_set_of_values() {
+    let tune = kind(
+        r#"
+id = "tune"
+name = "Tune"
+extends = "file"
+fields = { type = "object", properties = { name = { type = "string" }, mood = { type = "string", enum = ["calm", "tense"] }, rank = { type = "integer", enum = [1, 2] }, tempo = { type = "string", enum = ["slow", "fast"], default = "slow" } } }
+"#,
+    );
+    let (catalog, problems) = build(vec![tune, bare("blank")]);
+    assert_eq!(problems, Vec::<String>::new());
+    let choice = |name: &str, values: &[&str]| ChoiceField {
+        name: name.to_owned(),
+        values: values.iter().map(|value| (*value).to_owned()).collect(),
+        several: false,
+    };
+    // By name, not as declared; a number is listed as text; a field
+    // listing no values is no choice.
+    assert_eq!(
+        catalog.choice_fields("tune"),
+        [
+            choice("mood", &["calm", "tense"]),
+            choice("rank", &["1", "2"]),
+            choice("tempo", &["slow", "fast"]),
+        ]
+    );
+    assert!(catalog.choice_fields("blank").is_empty());
+    assert!(catalog.choice_fields("ghost").is_empty());
+    // A field the item holds, or the kind defaults, is not left empty.
+    let given = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let left = |fields| catalog.choices_left_empty("tune", &fields);
+    assert_eq!(
+        left(given(json!({"name": "A"}))),
+        [
+            choice("mood", &["calm", "tense"]),
+            choice("rank", &["1", "2"])
+        ]
+    );
+    assert_eq!(
+        left(given(json!({"mood": "calm", "rank": null, "tempo": null}))),
+        [choice("rank", &["1", "2"])]
+    );
+    assert!(left(given(json!({"mood": "calm", "rank": 2}))).is_empty());
+}
+
+#[test]
+fn choice_fields_come_by_name_with_the_kinds_own_first_and_its_own_winning() {
+    // Declared out of alphabetical order: a schema's properties are read
+    // by name.
+    let zine = kind(
+        r#"
+id = "zine"
+name = "Zine"
+extends = "file"
+fields = { type = "object", properties = { zeta = { type = "string", enum = ["z"] }, alpha = { type = "string", enum = ["a"] }, text = { type = "string", enum = ["own", "mine"] } } }
+"#,
+    );
+    let (catalog, problems) = build(vec![zine]);
+    assert_eq!(problems, Vec::<String>::new());
+    let names: Vec<String> = catalog
+        .choice_fields("zine")
+        .into_iter()
+        .map(|choice| choice.name)
+        .collect();
+    assert_eq!(names, ["alpha", "text", "zeta"]);
+    // A field the kind and the kind it extends both declare is named once,
+    // with the kind's own values, and a field only the parent has follows.
+    // The command kind lists its `category` as an enum.
+    let runner = kind(
+        r#"
+id = "runner"
+name = "Runner"
+extends = "command"
+fields = { type = "object", properties = { category = { type = "string", enum = ["own", "mine"] } } }
+"#,
+    );
+    let (both, problems) = build(vec![runner]);
+    assert_eq!(problems, Vec::<String>::new());
+    let found = both.choice_fields("runner");
+    let own: Vec<&ChoiceField> = found.iter().filter(|c| c.name == "category").collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].values, ["own", "mine"]);
+    assert_eq!(found[0].name, "category");
+}
+
+#[test]
+fn a_list_of_fixed_values_is_a_choice_and_an_empty_list_or_a_null_is_no_value() {
+    // Built from JSON: TOML has no null.
+    let gear: KindDef = serde_json::from_value(json!({
+        "id": "gear",
+        "name": "Gear",
+        "fields": {"type": "object", "properties": {
+            "tags": {"type": "array", "items": {"type": "string", "enum": ["fast", "small"]}},
+            "grade": {"type": ["string", "null"], "enum": ["a", null, "b"]},
+            "mood": {"type": "string", "enum": ["calm"], "default": "calm"},
+            "size": {"type": ["string", "null"], "enum": ["s", "m"], "default": null},
+            "plain": {"type": "array", "items": {"type": "string"}},
+            "via": {"oneOf": [{"type": "string", "enum": ["x"]}]}
+        }}
+    }))
+    .unwrap();
+    let (catalog, problems) = build(vec![gear]);
+    assert_eq!(problems, Vec::<String>::new());
+    let found = catalog.choice_fields("gear");
+    let seen: Vec<(&str, &[String], bool)> = found
+        .iter()
+        .map(|choice| {
+            (
+                choice.name.as_str(),
+                choice.values.as_slice(),
+                choice.several,
+            )
+        })
+        .collect();
+    // A null listed in an enum is not a value; a list with no values
+    // listed, and an enum reached through oneOf, are not choices.
+    assert_eq!(
+        seen,
+        [
+            ("grade", &["a".to_owned(), "b".to_owned()][..], false),
+            ("mood", &["calm".to_owned()][..], false),
+            ("size", &["s".to_owned(), "m".to_owned()][..], false),
+            ("tags", &["fast".to_owned(), "small".to_owned()][..], true),
+        ]
+    );
+    let given = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let left = |fields| -> Vec<String> {
+        catalog
+            .choices_left_empty("gear", &fields)
+            .into_iter()
+            .map(|choice| choice.name)
+            .collect()
+    };
+    // A null default is no value; the default of mood is one.
+    assert_eq!(left(given(json!({}))), ["grade", "size", "tags"]);
+    assert_eq!(left(given(json!({"tags": []}))), ["grade", "size", "tags"]);
+    let full = given(json!({"tags": ["fast"], "grade": "a", "size": "m"}));
+    assert!(left(full).is_empty());
+}
+
+#[test]
 fn a_spelling_guess_is_asked_not_stated_and_a_containing_word_is_one() {
     let (catalog, _) = build(vec![kind(
         r#"
