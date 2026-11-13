@@ -6,9 +6,62 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_core::TaskId;
 use polywright_core::agents::{AgentDetail, AgentTree};
+use polywright_core::report::answer::{self, Read, Shown};
+
+pub(crate) mod said;
+
+use said::Cut;
 
 /// One agent of one task: the task, and the agent's run.
 pub(crate) type AgentKey = (TaskId, String);
+
+/// How many of the last lines of a log a row keeps.
+pub(crate) const TAIL_LINES: usize = 200;
+
+/// The last `lines` lines of `log`.
+pub(crate) fn last_lines(log: &str, lines: usize) -> String {
+    let all: Vec<&str> = log.trim_end().lines().collect();
+    let from = all.len().saturating_sub(lines);
+    all.get(from..).unwrap_or_default().join("\n")
+}
+
+/// An agent's detail as it arrived, read once for its row to draw: its
+/// answer in words and the end of its log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadDetail {
+    /// The detail as the backend sent it; its answer is what Details
+    /// shows, as written.
+    pub(crate) detail: AgentDetail,
+    /// Its answer read ([`answer::read`]), when it handed one in.
+    pub(crate) read: Option<Read>,
+    /// The prose its answer says, whole and cut ([`said::prose`]).
+    pub(crate) prose: Option<Cut<String>>,
+    /// The fields its answer holds, whole and cut ([`said::fields`]).
+    pub(crate) fields: Option<Cut<Shown>>,
+    /// The last [`TAIL_LINES`] lines of its log.
+    pub(crate) tail: String,
+}
+
+impl ReadDetail {
+    /// `detail`, read: everything its row draws, worked out once.
+    pub(crate) fn new(detail: AgentDetail) -> Self {
+        let read = detail
+            .output
+            .as_deref()
+            .filter(|output| !output.trim().is_empty())
+            .map(answer::read);
+        let prose = read.as_ref().and_then(|read| said::prose(&read.answer));
+        let fields = read.as_ref().and_then(|read| said::fields(&read.answer));
+        let tail = last_lines(&detail.log, TAIL_LINES);
+        Self {
+            detail,
+            read,
+            prose,
+            fields,
+            tail,
+        }
+    }
+}
 
 /// What an opened row has read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +69,7 @@ pub(crate) enum DetailState {
     /// Asked for the first time; nothing read yet.
     Loading,
     /// Read.
-    Loaded(AgentDetail),
+    Loaded(Box<ReadDetail>),
     /// It could not be read, for this reason.
     Failed(String),
 }
@@ -87,7 +140,7 @@ impl TaskAgents {
         detail: Result<AgentDetail, String>,
     ) {
         let state = match detail {
-            Ok(detail) => DetailState::Loaded(detail),
+            Ok(detail) => DetailState::Loaded(Box::new(ReadDetail::new(detail))),
             Err(problem) => DetailState::Failed(problem),
         };
         let asking = false;
@@ -186,7 +239,7 @@ mod tests {
         agents.detail_arrived(task(), "w1".to_string(), Ok(read.clone()));
         agents.asked(&task(), "w1");
         let tailing = Detail {
-            state: DetailState::Loaded(read),
+            state: DetailState::Loaded(Box::new(ReadDetail::new(read))),
             asking: true,
         };
         assert_eq!(agents.detail(&task(), "w1"), Some(&tailing));
@@ -217,7 +270,7 @@ mod tests {
         assert_eq!(
             w2,
             Some(Detail {
-                state: DetailState::Loaded(AgentDetail::default()),
+                state: DetailState::Loaded(Box::new(ReadDetail::new(AgentDetail::default()))),
                 asking: false,
             })
         );

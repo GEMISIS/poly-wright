@@ -41,6 +41,18 @@ fn next_frame(ui: &Ui) {
 /// A [`tag`]'s padding, both sides together, around its text.
 pub(crate) const TAG_PADDING: f32 = 16.0;
 
+/// The room a [`tag`] in `tone` keeps for its icon: a danger tag's x.
+fn tag_icon(tone: Tone) -> f32 {
+    if tone == Tone::Danger { 14.0 } else { 0.0 }
+}
+
+/// How wide a [`tag`] of `text` in `tone` is drawn when it has room, so a
+/// row can keep that much for it before laying out what shares its line.
+pub fn tag_width(ui: &Ui, text: &str, tone: Tone) -> f32 {
+    let (galley, _) = fit::line(ui, text, Text::Mono.font(), f32::INFINITY);
+    galley.size().x + TAG_PADDING + tag_icon(tone)
+}
+
 /// A small tinted label in mono type, such as `web app` or `proposed`. A
 /// danger tag carries the x icon, since the danger red sits close to the
 /// accent and a failure is never told by color alone. It stays on one line
@@ -48,7 +60,7 @@ pub(crate) const TAG_PADDING: f32 = 16.0;
 /// "…" and said in full in its tooltip.
 pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
     let p = colors(ui);
-    let icon = if tone == Tone::Danger { 14.0 } else { 0.0 };
+    let icon = tag_icon(tone);
     let room = ui.max_rect().width() - TAG_PADDING - icon;
     let (galley, cut) = fit::line(ui, text, Text::Mono.font(), room);
     let size = vec2(galley.size().x + TAG_PADDING + icon, 20.0);
