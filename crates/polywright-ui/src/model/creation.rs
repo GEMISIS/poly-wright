@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use polywright_core::conversation::CreatorMode;
 use polywright_core::progress::Doing;
-use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, SetupPause, SetupSpend, StepState};
 
 /// The steps every setup shows, in the order they run. A project set up
 /// through its jobs reports its other steps as it starts, and they show
@@ -32,11 +32,14 @@ pub(crate) struct Creation {
     pub(crate) resumed: Option<CreatorMode>,
     /// What its tasks have cost so far, step by step.
     pub(crate) spend: SetupSpend,
-    /// Picked back up, it came to a step that had not started
-    /// ([`polywright_core::Event::CreationPaused`]), and opening a
-    /// project starts none: it waits until the user continues it
+    /// It paused ([`polywright_core::Event::CreationPaused`]): picked back
+    /// up, it came to a step that had not started, and opening a project
+    /// starts none; or its starting setup didn't make it into the project.
+    /// It waits until the user continues it
     /// ([`polywright_core::Command::ContinueSetup`]).
     pub(crate) paused: bool,
+    /// Why it last paused, which its words say.
+    pub(crate) pause: SetupPause,
 }
 
 /// What the creator flow calls `step`.

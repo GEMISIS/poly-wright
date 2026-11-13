@@ -10,7 +10,9 @@ use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
 use polywright_core::launcher::{CardStatus, LauncherCommand, LauncherEvent, ProjectCard};
 use polywright_core::progress::Doing;
-use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
+use polywright_core::worker::{
+    CreationProgress, CreationStep, SetupPause, SetupSpend, StepSpend, StepState,
+};
 use polywright_core::{ActivityKind, Command, Event, Project, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
@@ -386,7 +388,7 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
 /// and paused: it came to a step that had not started.
 fn paused(steps: &[(CreationStep, StepState)]) -> Rig {
     let mut rig = resumed(steps);
-    rig.emit(Event::CreationPaused);
+    rig.emit(Event::CreationPaused(SetupPause::ReadBack));
     rig.harness.run();
     rig
 }
@@ -440,7 +442,7 @@ fn pause_after_the_panels(rig: &mut Rig) {
         StepState::Done,
         Some("2 panels"),
     ));
-    rig.emit(Event::CreationPaused);
+    rig.emit(Event::CreationPaused(SetupPause::ReadBack));
     rig.harness.run();
 }
 
@@ -468,7 +470,7 @@ fn a_setup_picked_back_up_paused_starts_nothing_until_the_user_continues() {
     ));
     // The card says it is paused, how far it came, and has the one action.
     assert!(rig.has_label("Setting up todo-web is paused"));
-    assert!(rig.has_label(generation::paused_note(false)));
+    assert!(rig.has_label(&generation::paused_note(SetupPause::ReadBack, false)));
     assert!(rig.has_label("2 of 5 steps done"));
     assert!(rig.has_label(generation::PAUSED), "its tag");
     assert!(rig.has_label("Project Creator · paused"), "the bar");
@@ -497,7 +499,7 @@ fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
         (Panels, StepState::Running),
         (GapReview, StepState::Pending),
     ]);
-    assert!(rig.has_label(generation::paused_note(true)));
+    assert!(rig.has_label(&generation::paused_note(SetupPause::ReadBack, true)));
     assert!(rig.has_label("3 of 5 steps done"));
     // The way past the card waits: Continue setting up is only here.
     assert!(!rig.has_label(generation::OPEN_EARLY));
@@ -541,7 +543,7 @@ fn a_pause_that_comes_once_the_project_is_open_is_continued_from_the_workspace()
     pause_after_the_panels(&mut rig);
     assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
     assert!(rig.has_label(setup_strip::TITLE));
-    assert!(rig.has_label(paused_rest(false)));
+    assert!(rig.has_label(&paused_rest(SetupPause::ReadBack, false)));
     assert!(rig.notes.shown().is_empty(), "the user is here");
     assert!(!continued(&rig), "showing it asks for nothing");
     rig.click(generation::CONTINUE);
@@ -914,4 +916,69 @@ fn leaving_an_existing_folder_s_interview_keeps_it_for_later_too() {
     rig.harness.run();
     assert!(rig.on_start_page());
     assert_eq!(rig.kept(), 1, "the interview waits in the background");
+}
+
+// ── Paused for its starting setup (issue #326) ──────────────────────────
+
+/// What the Jobs step says while setting up waits for the user, as the
+/// project agent words it.
+const JOBS_WAIT: &str = "Continue setting up to work the commands out from the project as it is.";
+
+/// A window on a new project whose scaffold failed in this session:
+/// setting up paused before its commands.
+fn stopped_for_its_starting_setup() -> Rig {
+    use CreationStep::{GapReview, Jobs, SaveConfig, Scaffold};
+    let failed = StepState::Failed("The project's starting setup wasn't all created.".into());
+    let mut rig = resumed(&[
+        (SaveConfig, StepState::Done),
+        (GapReview, StepState::Pending),
+    ]);
+    rig.emit(progress(Scaffold, failed, Some("failed")));
+    rig.emit(progress(Jobs, StepState::Pending, Some(JOBS_WAIT)));
+    rig.emit(Event::CreationPaused(SetupPause::StartingSetup));
+    rig.harness.run();
+    rig
+}
+
+#[test]
+fn a_setup_paused_for_its_starting_setup_says_what_happened_not_that_polywright_closed() {
+    let _trace = tracing_guard();
+    let mut rig = stopped_for_its_starting_setup();
+    let why = SetupPause::StartingSetup;
+    assert_eq!(rig.project_screen().model.creation.pause, why);
+    assert!(rig.has_label("Setting up todo-web is paused"));
+    assert!(rig.has_label(&generation::paused_note(why, false)));
+    assert!(!rig.has_label(&generation::paused_note(SetupPause::ReadBack, false)));
+    assert!(rig.has_label(generation::CONTINUE));
+    // The Jobs step shows at once, by the action, its words whole
+    // beneath it.
+    assert!(rig.has_label(JOBS_WAIT));
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    // Leaving a project paused this way says it is paused, as any does.
+    let mut rig = stopped_for_its_starting_setup();
+    rig.back();
+    assert!(rig.has_label(SETUP_PAUSED));
+}
+
+#[test]
+fn a_pause_for_the_starting_setup_in_the_workspace_and_out_of_sight_keeps_why() {
+    let _trace = tracing_guard();
+    let why = SetupPause::StartingSetup;
+    let mut rig = designing();
+    rig.click(generation::OPEN_EARLY);
+    rig.harness.run();
+    rig.set_focused(false);
+    rig.emit(Event::CreationPaused(why));
+    rig.harness.run();
+    assert!(rig.has_label(setup_strip::TITLE));
+    // Its designer still runs, so the strip says what carries on.
+    assert!(rig.has_label(&paused_rest(why, true)));
+    let shown = rig.notes.shown();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(
+        shown[0].body,
+        "Its starting setup didn't make it into the project. Open it to continue setting up."
+    );
 }

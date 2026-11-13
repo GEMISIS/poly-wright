@@ -57,6 +57,7 @@ pub(crate) mod records;
 mod restart;
 pub(crate) mod resume;
 pub(crate) mod routing;
+mod scaffold_wait;
 mod setup;
 mod setup_pause;
 mod specialists;

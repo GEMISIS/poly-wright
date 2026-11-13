@@ -4,6 +4,7 @@ use std::io;
 use std::rc::Rc;
 
 use polywright_core::conversation::{ConversationKind, Role};
+use polywright_core::creation::SetupPause;
 use polywright_core::{ConversationId, TurnId};
 
 use super::*;
@@ -1160,7 +1161,7 @@ fn paused_setup(continued: Vec<Event>, steps: Vec<Step>) -> FakeService {
             Command::LoadSetup => vec![Event::Setup(ready_report())],
             Command::OpenConversation => vec![
                 resumed.clone(),
-                Event::CreationPaused,
+                Event::CreationPaused(SetupPause::ReadBack),
                 Event::ConversationOpened {
                     conversation: conversation(),
                     messages: Vec::new(),

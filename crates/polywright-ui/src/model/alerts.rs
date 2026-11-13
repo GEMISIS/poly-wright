@@ -8,7 +8,7 @@
 
 use polywright_core::TaskId;
 use polywright_core::task::TaskRecord;
-use polywright_core::worker::{CreationStep, StepState};
+use polywright_core::worker::{CreationStep, SetupPause, StepState};
 
 use super::creation::Creation;
 
@@ -22,10 +22,11 @@ pub(crate) enum Alert {
         /// Whether a step did not finish.
         gaps: bool,
     },
-    /// Setting the project up is paused: read back after PolyWright
-    /// closed, it came to a step that only the user starts, and waits for
-    /// them to continue it.
-    SetupPaused,
+    /// Setting the project up is paused, and waits for the user to
+    /// continue it: read back after PolyWright closed, it came to a step
+    /// that only the user starts; or its starting setup didn't make it
+    /// into the project.
+    SetupPaused(SetupPause),
     /// A task ended.
     TaskEnded {
         /// The task.

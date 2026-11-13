@@ -356,12 +356,14 @@ pub enum Command {
     /// (no longer listed to try again), or refuses with
     /// [`Subject::SetupAgent`].
     RetrySetupAgent(String),
-    /// Carry on setting the project up, which paused at a step that had
-    /// not started when the project opened ([`Event::CreationPaused`]):
-    /// the setup card's Continue setting up, only ever from the user's
-    /// own gesture. The step that was withheld starts, and the ones
-    /// after it as they would have; their news follows as
-    /// [`Event::CreationProgress`]. Nothing when no setup was read back.
+    /// Carry on setting the project up, which paused
+    /// ([`Event::CreationPaused`]): at a step that had not started when
+    /// the project opened, or before its commands because its starting
+    /// setup didn't make it into the project. The setup card's Continue
+    /// setting up, only ever from the user's own gesture. The step that
+    /// was withheld starts (the commands then from the project as it is),
+    /// and the ones after it as they would have; their news follows as
+    /// [`Event::CreationProgress`]. Nothing when setting up is not paused.
     ContinueSetup,
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
@@ -511,7 +513,7 @@ pub enum Command {
 }
 
 pub use crate::creation::{
-    CreationProgress, CreationStep, SetupSpend, StepRetry, StepSpend, StepState,
+    CreationProgress, CreationStep, SetupPause, SetupSpend, StepRetry, StepSpend, StepState,
 };
 
 /// How prominent a notice is.
@@ -616,14 +618,20 @@ pub enum Event {
         /// What its tasks have cost so far.
         spend: SetupSpend,
     },
-    /// Setting the project up, read back as the project opened
-    /// ([`Event::CreationResumed`]), came to a step that had not
-    /// started. Opening a project is no gesture, so the step is not
-    /// started: setting up is paused there until the user continues it
-    /// ([`Command::ContinueSetup`]), and cannot end before. The runs it
-    /// already had carry on. Said once, when the first step is withheld:
-    /// as the project opens, or when a run that was still going ends.
-    CreationPaused,
+    /// Setting the project up paused, for the reason it carries, until
+    /// the user continues it ([`Command::ContinueSetup`]); it cannot end
+    /// before, and the runs it already had carry on.
+    ///
+    /// - [`SetupPause::ReadBack`]: read back as the project opened
+    ///   ([`Event::CreationResumed`]), it came to a step that had not
+    ///   started. Opening a project is no gesture, so the step is not
+    ///   started. Said once, when the first step is withheld: as the
+    ///   project opens, or when a run that was still going ends.
+    /// - [`SetupPause::StartingSetup`]: in the session it began in, its
+    ///   starting setup didn't make it into the project, so it stopped
+    ///   before working out the project's commands: from the files alone
+    ///   or after landing a kept copy, only the user can say.
+    CreationPaused(SetupPause),
     /// What setting the project up has cost so far changed: one of its
     /// tasks started or ended, or a turn of its conversation was taken.
     SetupSpent(SetupSpend),
@@ -1444,7 +1452,8 @@ mod tests {
                 finished: false,
                 spend: SetupSpend::default(),
             },
-            Event::CreationPaused,
+            Event::CreationPaused(SetupPause::ReadBack),
+            Event::CreationPaused(SetupPause::StartingSetup),
             Event::SetupSpent(SetupSpend::default()),
             Event::CallsSpent(crate::spend::CallLedger::default()),
             Event::CallSpent {
