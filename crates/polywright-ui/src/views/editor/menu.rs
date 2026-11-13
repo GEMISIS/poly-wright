@@ -166,7 +166,7 @@ pub(crate) fn file_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
     )
     .clicked()
     {
-        ctx.ui_state.ask_about(FileContext::whole(path), None);
+        ctx.ui_state.ask_about(super::whole(ctx, path), None);
     }
     let found = ui
         .add_enabled_ui(editable, |ui| {

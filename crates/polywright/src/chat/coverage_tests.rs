@@ -166,6 +166,8 @@ fn event_role(event: &Event) -> Role {
         | Event::FileChanged { .. }
         | Event::FileSaved { .. }
         | Event::FileCompared { .. }
+        | Event::FileOwner { .. }
+        | Event::FileMedia { .. }
         | Event::AttachmentStaged { .. }
         | Event::AttachmentPicture { .. }
         | Event::Browse(_)
@@ -257,6 +259,7 @@ fn command_role(command: &Command) -> Role {
         | Command::CloseFile(_)
         | Command::SaveFile { .. }
         | Command::CompareFile { .. }
+        | Command::LoadFileMedia { .. }
         | Command::AskAboutFile { .. }
         | Command::LoadTimeline
         | Command::UndoEntry { .. }

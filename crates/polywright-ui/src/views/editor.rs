@@ -23,6 +23,7 @@
 
 pub(crate) mod find;
 pub(crate) mod highlight;
+pub(crate) mod media;
 pub(crate) mod menu;
 pub(crate) mod notes;
 pub(crate) mod syntax;
@@ -170,6 +171,10 @@ pub(crate) fn after_frame(egui: &Context, ctx: &mut Ctx<'_>) {
         ctx.ui_state.editor.find = None;
         ctx.ui_state.editor.selection = None;
         ctx.ui_state.editor.shown.clone_from(&showing);
+    }
+    // A picture, sound or video no longer shown lets its textures go.
+    if ctx.panels.file.as_ref().map(|page| &page.path) != showing.as_ref() {
+        ctx.panels.file = None;
     }
     let idle: Vec<String> = ctx
         .model
@@ -432,7 +437,25 @@ pub(crate) fn context(ctx: &Ctx<'_>, path: &str) -> FileContext {
     let text = ctx.model.files.get(path).map(|file| file.text.as_str());
     text.zip(ctx.ui_state.editor.selection)
         .and_then(|(text, range)| menu::selection(path, text, range))
-        .unwrap_or_else(|| FileContext::whole(path))
+        .unwrap_or_else(|| whole(ctx, path))
+}
+
+/// The whole of the file at `path`, as a message is about it. A picture,
+/// sound or video comes with its type and the item part it is, so an ask
+/// about it reaches the agent that makes that part.
+pub(crate) fn whole(ctx: &Ctx<'_>, path: &str) -> FileContext {
+    match ctx
+        .model
+        .files
+        .get(path)
+        .filter(|file| file.media().is_some())
+    {
+        Some(file) => {
+            let part = file.owner.as_ref().map(|owner| owner.part.clone());
+            FileContext::media(path, media::mime(path), part)
+        }
+        None => FileContext::whole(path),
+    }
 }
 
 /// Send `text` to the Project Agent about `file`, opening the drawer on

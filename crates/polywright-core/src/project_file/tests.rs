@@ -147,16 +147,71 @@ fn a_link_inside_the_project_is_followed_both_ways() {
 #[test]
 fn a_file_that_is_not_text_is_binary() {
     let temp = TempProject::new();
-    std::fs::write(temp.path().join("logo.png"), [0x89, b'P', b'N', b'G', 0, 1]).unwrap();
+    std::fs::write(temp.path().join("logo.bin"), [0x89, b'P', b'N', b'G', 0, 1]).unwrap();
     std::fs::write(temp.path().join("latin1.txt"), [b'c', b'a', b'f', 0xE9]).unwrap();
     assert_eq!(
-        read(temp.path(), "logo.png").unwrap().content,
+        read(temp.path(), "logo.bin").unwrap().content,
         FileContent::Binary { size: 6 }
     );
     assert_eq!(
         read(temp.path(), "latin1.txt").unwrap().content,
         FileContent::Binary { size: 4 }
     );
+}
+
+#[test]
+fn a_picture_opens_as_a_picture_not_as_a_binary_note() {
+    let temp = TempProject::new();
+    std::fs::write(temp.path().join("hero.png"), [0x89, b'P', b'N', b'G', 0, 1]).unwrap();
+    std::fs::write(temp.path().join("Theme.MP3"), [b'I', b'D', b'3', 0, 4]).unwrap();
+    std::fs::create_dir(temp.path().join("clips")).unwrap();
+    std::fs::write(temp.path().join("clips/intro.mov"), []).unwrap();
+    let picture = FileContent::Media {
+        size: 6,
+        media: MediaKind::Picture,
+    };
+    assert_eq!(read(temp.path(), "hero.png").unwrap().content, picture);
+    let sound = FileContent::Media {
+        size: 5,
+        media: MediaKind::Sound,
+    };
+    assert_eq!(read(temp.path(), "Theme.MP3").unwrap().content, sound);
+    // An empty one is a video not made yet, not a text file.
+    let video = FileContent::Media {
+        size: 0,
+        media: MediaKind::Video,
+    };
+    assert_eq!(read(temp.path(), "clips/intro.mov").unwrap().content, video);
+}
+
+#[test]
+fn a_text_file_with_a_media_name_opens_as_text() {
+    let temp = TempProject::new();
+    let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n";
+    std::fs::write(temp.path().join("hero.png"), pointer).unwrap();
+    let opened = read(temp.path(), "hero.png").unwrap();
+    assert_eq!(text(opened), pointer);
+}
+
+#[test]
+fn media_is_known_by_its_extension_in_any_case() {
+    assert_eq!(
+        MediaKind::of("art/Hero.PNG"),
+        Some((MediaKind::Picture, "image/png"))
+    );
+    assert_eq!(
+        MediaKind::of("sfx/jump.wav"),
+        Some((MediaKind::Sound, "audio/wav"))
+    );
+    assert_eq!(
+        MediaKind::of("clips/a.m4v"),
+        Some((MediaKind::Video, "video/mp4"))
+    );
+    for other in ["notes.txt", "Makefile", "art.png/readme", "model.glb"] {
+        assert_eq!(MediaKind::of(other), None, "{other}");
+    }
+    let nouns = [MediaKind::Picture, MediaKind::Sound, MediaKind::Video].map(MediaKind::noun);
+    assert_eq!(nouns, ["picture", "sound", "video"]);
 }
 
 #[test]

@@ -41,10 +41,11 @@ use leviath_core::region::EntryContent;
 use leviath_core::region::Volatility::{Grows, Rewritten, Stable};
 use leviath_core::region::{Region, RegionKind};
 use polywright_backend::{SpecialistDefinition, keyed_region, pinned_region, put, route};
-use polywright_core::conversation::FileContext;
+use polywright_core::conversation::{FileContext, FilePart};
 use polywright_core::decision::{DecisionRecord, DecisionStatus};
 use polywright_core::kind;
 use polywright_core::panel;
+use polywright_core::project_file::MediaKind;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::TaskRecord;
@@ -365,6 +366,9 @@ pub(crate) fn file_refs_region(records: &[TranscriptRecord]) -> Option<Region> {
 /// line saying the whole file was open.
 fn file_ref(file: &FileContext) -> String {
     let path = &file.path;
+    if let Some(media) = &file.media {
+        return media_ref(path, media, file.part.as_ref());
+    }
     match file.lines {
         None => format!("The whole of `{path}`, open in the editor; read_file reads it."),
         Some((first, last)) => {
@@ -374,6 +378,30 @@ fn file_ref(file: &FileContext) -> String {
                 "Lines {first}-{last} of `{path}`, selected in the editor:\n{fence}\n{selection}\n{fence}"
             )
         }
+    }
+}
+
+/// What `file_refs` holds of the picture, sound or video `path`, of the
+/// media type `media`: what it is, that read_file can't read it, and what
+/// changes it. As an item's part `part`, that is the agent that makes the
+/// part, by the route a panel's ask about the part takes; else the agent
+/// the work calls for, as anywhere.
+fn media_ref(path: &str, media: &str, part: Option<&FilePart>) -> String {
+    let noun = MediaKind::of(path).map_or("media file", |(kind, _)| kind.noun());
+    let what = format!(
+        "The whole of `{path}`, open in the editor: a {noun} ({media}), which read_file can't \
+         read as text."
+    );
+    match part {
+        Some(FilePart { item, slot }) => format!(
+            "{what} It is the `{slot}` part of the item `{item}`. To change \
+             it, dispatch the agent that makes that part with target `{item}` and slot `{slot}`, \
+             so what it makes lands as that part."
+        ),
+        None => format!(
+            "{what} It is no item's part. Look at it with a tool that reads {noun}s, if yours \
+             do. To change it, pick or propose the agent the work calls for."
+        ),
     }
 }
 

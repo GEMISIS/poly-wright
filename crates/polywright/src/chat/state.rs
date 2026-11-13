@@ -469,6 +469,8 @@ impl ChatState {
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }
             | Event::FileCompared { .. }
+            | Event::FileOwner { .. }
+            | Event::FileMedia { .. }
             | Event::ProviderDone { .. } => String::new(),
         }
     }

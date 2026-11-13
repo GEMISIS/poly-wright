@@ -25,6 +25,7 @@ mod files;
 mod filing;
 mod history;
 mod media;
+mod media_files;
 mod menus;
 mod panel_files;
 mod panels;

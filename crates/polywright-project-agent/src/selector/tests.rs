@@ -156,6 +156,38 @@ fn the_latest_message_the_user_wrote_is_what_is_asked() {
     assert_eq!(asked.text, "this one");
     assert_eq!(asked.panel.as_deref(), Some("board"));
     assert_eq!(asked.attached, vec![key("attachment/drop")]);
+    assert_eq!(asked.part_of, None);
+}
+
+#[test]
+fn the_item_whose_part_a_file_asked_about_is_is_in_focus() {
+    use polywright_core::conversation::{FileContext, FilePart};
+    let sheet = FilePart {
+        item: "character/mira".to_owned(),
+        slot: "sheet".to_owned(),
+    };
+    let about = |part: Option<FilePart>| Message {
+        file: Some(Box::new(FileContext::media(
+            "art/mira.png",
+            "image/png",
+            part,
+        ))),
+        ..user("make her hat red", None, Vec::new())
+    };
+    let asked = Asked::latest(&[record(about(Some(sheet)))]);
+    assert_eq!(asked.part_of, Some(key("character/mira")));
+    let loose = Asked::latest(&[record(about(None))]);
+    assert_eq!(loose.part_of, None);
+    let unit = rig().unit();
+    let focus = unit.service.focus(&asked, &BTreeSet::new());
+    assert_eq!(keys(&focus)[0], "character/mira");
+    let text = entries(&focus);
+    assert!(
+        text[0]
+            .1
+            .contains("the file the user asked about is its part")
+    );
+    assert!(!focus.paths.is_empty(), "its files are sent to be seen");
 }
 
 #[test]

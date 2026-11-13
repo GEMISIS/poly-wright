@@ -125,6 +125,24 @@ pub struct FileContext {
     /// the whole file.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub selection: String,
+    /// For a picture, sound or video, its media type, such as
+    /// `image/png`: the Project Agent can't read it as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<String>,
+    /// The item part the file is, when one is: what changes it is the
+    /// agent that makes that part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<FilePart>,
+}
+
+/// The item part a project file is: the item's key and the part's slot,
+/// such as `sprite/hero` and `sheet`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FilePart {
+    /// The item, as `kind/id`.
+    pub item: String,
+    /// The part's slot.
+    pub slot: String,
 }
 
 /// The most of a selection a message carries, in bytes.
@@ -139,6 +157,8 @@ impl FileContext {
             path: path.to_owned(),
             lines: Some((first, last)),
             selection: selection.get(..end).unwrap_or_default().to_owned(),
+            media: None,
+            part: None,
         }
     }
 
@@ -148,6 +168,18 @@ impl FileContext {
             path: path.to_owned(),
             lines: None,
             selection: String::new(),
+            media: None,
+            part: None,
+        }
+    }
+
+    /// A message about the whole of the picture, sound or video `path`, of
+    /// the media type `media`, which is the item part `part` when one.
+    pub fn media(path: &str, media: &str, part: Option<FilePart>) -> Self {
+        Self {
+            media: Some(media.to_owned()),
+            part,
+            ..Self::whole(path)
         }
     }
 
@@ -685,6 +717,30 @@ mod tests {
         assert_eq!(back, message);
         let whole = serde_json::to_value(FileContext::whole("README.md")).unwrap();
         assert_eq!(whole, serde_json::json!({"path": "README.md"}));
+    }
+
+    #[test]
+    fn a_message_about_a_media_file_keeps_its_type_and_part() {
+        let part = FilePart {
+            item: "sprite/hero".to_owned(),
+            slot: "sheet".to_owned(),
+        };
+        let owned = FileContext::media("art/hero.png", "image/png", Some(part));
+        let json = serde_json::to_value(&owned).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "path": "art/hero.png",
+                "media": "image/png",
+                "part": {"item": "sprite/hero", "slot": "sheet"},
+            })
+        );
+        let back: FileContext = serde_json::from_value(json).unwrap();
+        assert_eq!(back, owned);
+        assert_eq!(owned.label(), "hero.png");
+        let loose = FileContext::media("sfx/jump.wav", "audio/wav", None);
+        assert_eq!(loose.part, None);
+        assert_eq!(loose.lines, None);
     }
 
     #[test]

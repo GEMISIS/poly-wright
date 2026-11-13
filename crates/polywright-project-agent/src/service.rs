@@ -619,12 +619,16 @@ impl Service {
             Command::CloseFile(path) => self.close_file(&path),
             Command::SaveFile { path, text, base } => self.save_file(path, text, &base),
             Command::CompareFile { path, mine, theirs } => self.compare_file(path, &mine, &theirs),
+            Command::LoadFileMedia { path, read, ask } => self.load_file_media(path, read, ask),
             Command::AskAboutFile {
                 conversation,
                 text,
                 file,
                 attachments,
-            } => self.send_attached(&conversation, text, None, Some(file), attachments),
+            } => {
+                let file = self.owned_now(file);
+                self.send_attached(&conversation, text, None, Some(file), attachments);
+            }
             Command::Panel(command) => self.panel(command),
             Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
             Command::UndoEntry { seq, force } => {

@@ -67,6 +67,15 @@ fn counted() -> (Frames, Arc<AtomicUsize>) {
 }
 
 #[test]
+fn a_build_that_reads_no_video_frames_says_so_plainly() {
+    let unit = clips(&[("film", "media/film.mp4", b"one")]);
+    let root = &unit.service.project.root;
+    let frames = Frames::with(Box::new(|_, _, _| Err(FrameError::Unsupported)));
+    let (why, there) = frames.load_path(root, "media/film.mp4", 0).unwrap_err();
+    assert_eq!((why.as_str(), there), (VIDEO_NOT_HERE, true));
+}
+
+#[test]
 fn a_frame_is_decoded_once_per_file_and_time() {
     let unit = clips(&[
         ("film", "media/film.mp4", b"one"),

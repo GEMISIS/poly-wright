@@ -1,5 +1,6 @@
 //! Panels' media asks ([`polywright_core::worker::PanelCommand::LoadPicture`], `LoadFrame`,
-//! `LoadLayer`, `LoadTrack`), each decoded off the UI thread and answered
+//! `LoadLayer`, `LoadTrack`) and the file page's ([`polywright_core::Command::LoadFileMedia`]),
+//! each decoded off the UI thread and answered
 //! with its event.
 //!
 //! - **Bounded.** Decodes run in a [`Lane`] of [`MEDIA_JOBS`]: a gallery
@@ -15,10 +16,12 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use polywright_core::worker::{DecodedImage, Event, PanelEvent, TrackInfo};
+use polywright_core::project_file::{self, PictureLoad};
+use polywright_core::worker::{DecodedImage, Event, FileAsk, FileMedia, PanelEvent, TrackInfo};
 
 use super::jobs::Lane;
 use super::{lock, pictures, track};
+use crate::pictures::MAX_PICTURE_BYTES;
 use crate::service::Service;
 
 /// How many media decodes run at once.
@@ -203,6 +206,58 @@ impl Service {
             ),
             Ask::Layer { item, slot, layer } => (track::layer(model, item, slot, layer), none()),
             Ask::Track { item, slot, .. } => (none(), track::load(root, model, item, slot)),
+        }
+    }
+}
+
+impl Service {
+    /// LoadFileMedia: the file page asks `ask` of the picture, sound or
+    /// video `path`. It is read in turn in the same lane as panels' media,
+    /// and answered with [`Event::FileMedia`] whatever came of it.
+    pub(crate) fn load_file_media(self: &Arc<Self>, path: String, read: u64, ask: FileAsk) {
+        let service = Arc::clone(self);
+        self.panels.media.lane.run(&self.panels.jobs, move || {
+            let got = polywright_core::contain::catch(|| service.read_file_media(&path, ask));
+            let media = got.unwrap_or_else(|panic| {
+                service.hit_bug("reading a file's picture, sound or video", &panic);
+                Err(DECODE_BUG.to_owned())
+            });
+            service.emit(Event::FileMedia {
+                path,
+                read,
+                ask,
+                media,
+            });
+        });
+    }
+
+    /// What reading `ask` of the file `path` comes to. The file is read by
+    /// the editor's rules, as it was opened; one that isn't there says so
+    /// as the editor does.
+    fn read_file_media(&self, path: &str, ask: FileAsk) -> Result<FileMedia, String> {
+        let root = &self.project.root;
+        #[cfg(test)]
+        if let Some(meanwhile) = lock(&self.panels.decoding).clone() {
+            meanwhile();
+        }
+        let missing = || crate::editor::not_there(path);
+        match ask {
+            FileAsk::Picture => {
+                let load = match project_file::read_bytes(root, path, MAX_PICTURE_BYTES) {
+                    Ok(Some(bytes)) => crate::pictures::decode(path, &bytes),
+                    Ok(None) => PictureLoad::Missing,
+                    Err(why) => PictureLoad::Failed(why),
+                };
+                pictures::decoded(load, missing).map(FileMedia::Image)
+            }
+            FileAsk::Track | FileAsk::Frame(_) if !root.join(path).exists() => Err(missing()),
+            FileAsk::Track => track::load_path(root, path, path).map(FileMedia::Track),
+            FileAsk::Frame(at_ms) => self
+                .panels
+                .frames
+                .load_path(root, path, at_ms)
+                .map(FileMedia::Image)
+                .map_err(|(why, _)| why),
         }
     }
 }

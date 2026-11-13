@@ -27,6 +27,7 @@ pub(crate) mod workspace;
 
 use polywright_audio::Cue;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::worker::PanelEvent;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
@@ -302,7 +303,14 @@ impl Model {
             Event::PanelVersionPreview { panel, seq, diff } => {
                 self.panel_versions.previewed(panel, seq, diff.as_deref());
             }
-            Event::Panel(event) => self.panels.apply(event),
+            Event::Panel(event) => {
+                // What names a file's owner may have changed.
+                let owners = matches!(event, PanelEvent::Model(_) | PanelEvent::Listed(_));
+                self.panels.apply(event);
+                if owners {
+                    self.files.owners_again(&self.panels);
+                }
+            }
             Event::Timeline(entries) => self.panels.timeline = Some(entries),
             Event::Inbox(entries) => self.panels.inbox = Some(entries),
             Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
@@ -366,6 +374,13 @@ impl Model {
             }
             Event::FileSaved { path, text } => self.files.saved(&path, text, now),
             Event::FileCompared { path, diff } => self.files.compared(&path, &diff),
+            Event::FileOwner { path, part } => self.files.owner(&path, part, &self.panels),
+            Event::FileMedia {
+                path,
+                read,
+                ask,
+                media,
+            } => self.files.media_read((path, read, ask, media)),
         }
     }
 
@@ -540,6 +555,7 @@ impl Model {
             | Command::CompareFile { .. }
             | Command::StageAttachment { .. }
             | Command::LoadAttachmentPicture { .. }
+            | Command::LoadFileMedia { .. }
             | Command::Panel(_)
             | Command::Browse(_)
             | Command::AgentPage(_) => {}
@@ -662,7 +678,7 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Panel(command) => self.panels.sent(command),
-            Command::StageAttachment { .. } => {}
+            Command::StageAttachment { .. } | Command::LoadFileMedia { .. } => {}
             Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
             Command::AgentPage(command) => self.agent_pages.sent(command),

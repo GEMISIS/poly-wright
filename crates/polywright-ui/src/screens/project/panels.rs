@@ -17,6 +17,7 @@
 //! debounces it into the session file). Nothing here reads the disk.
 
 pub(crate) mod bridge;
+pub(crate) mod file_page;
 pub(crate) mod frames;
 pub(crate) mod host;
 pub(crate) mod media;
@@ -181,6 +182,8 @@ pub(crate) struct PanelViews {
     catalog: Arc<Catalog>,
     /// The window's live previews.
     pub(crate) live: LiveFrames,
+    /// The picture, sound or video the file page shows, when it shows one.
+    pub(crate) file: Option<file_page::FilePage>,
 }
 
 impl Default for PanelViews {
@@ -189,6 +192,7 @@ impl Default for PanelViews {
             pages: BTreeMap::new(),
             catalog: Arc::new(Catalog::builtin()),
             live: LiveFrames::default(),
+            file: None,
         }
     }
 }

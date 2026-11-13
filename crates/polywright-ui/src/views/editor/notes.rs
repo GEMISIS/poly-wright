@@ -182,6 +182,11 @@ pub(crate) fn read_only(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) -> bool {
             "PolyWright shows text files. Open it in another app to see it.",
             true,
         ),
+        // A picture, sound or video is shown as itself, not noted.
+        ReadOnly::Media(media) => {
+            super::media::show(ui, ctx, path, media);
+            return true;
+        }
     };
     let mut actions = |ui: &mut Ui| {
         if Button::secondary(reveal)

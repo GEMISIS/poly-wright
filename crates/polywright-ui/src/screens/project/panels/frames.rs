@@ -155,20 +155,21 @@ impl VideoFrames {
 
     /// The worker decoded the frame `at_ms` into the video in `slot` of
     /// `item` asked at `sha`, or couldn't. An answer for another
-    /// fingerprint than the clip's is an older one, and is dropped.
+    /// fingerprint than the clip's is an older one, and is dropped, as is
+    /// one for a frame not waited on. Returns whether it was taken.
     pub(crate) fn arrived(
         &self,
         egui: &Context,
         (item, slot, sha): (&str, &str, Option<&str>),
         at_ms: u64,
         picture: Result<DecodedImage, String>,
-    ) {
+    ) -> bool {
         let mut clips = self.clips.borrow_mut();
         let Some(clip) = clips.get_mut(&(item.to_owned(), slot.to_owned())) else {
-            return;
+            return false;
         };
         if clip.sha.as_deref() != sha || !matches!(clip.shots.get(&at_ms), Some(Shot::Asked)) {
-            return;
+            return false;
         }
         let image = picture.ok().filter(|image| {
             image.width > 0 && image.rgba.len() == image.width as usize * image.height as usize * 4
@@ -187,6 +188,7 @@ impl VideoFrames {
                 clip.failed = true;
             }
         }
+        true
     }
 
     /// What to ask the worker for.
