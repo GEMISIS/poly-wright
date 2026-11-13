@@ -490,7 +490,8 @@ fn every_project_creator_tool_matches_its_argument_type() {
                       "contract": "sprite_animation@1", "glob": "{id}.png",
                       "spec": {"frame_size": "64x64", "states": [{"name": "idle", "frames": 4}]}});
     holds_item::<ProposedSlot>(&kind["parts"]["items"], slot);
-    let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d"});
+    let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d",
+                      "where": {"role": ["hero", "villain"]}});
     holds_item::<ProposedRef>(&kind["refs"]["items"], link);
     assert_eq!(
         kind["fields"]["items"]["properties"]["type"]["enum"],
@@ -570,7 +571,8 @@ fn proposed_kind() -> Value {
         "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d",
                    "contract": "sprite_animation@1", "glob": "{id}.png",
                    "spec": {"frame_size": "64x64", "states": [{"name": "idle", "frames": 4}]}}],
-        "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d"}],
+        "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d",
+                  "where": {"use": "brand"}}],
         "folder": "art/sprites",
         "discover": "art/sprites/*.png"
     })
@@ -4715,7 +4717,8 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // button's required prompt template: its tags, roots and fallback idiom.
     // A line for how a table sizes its columns and its caption.
     // A line for a part made in segments and joined: shown as its one file.
-    assert!(guide.len() < 20_000, "{} bytes", guide.len());
+    // A line for a list's filter by a value or one of several (#269).
+    assert!(guide.len() < 20_200, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

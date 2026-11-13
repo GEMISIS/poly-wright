@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 
 use crate::backend::StoreError;
 use crate::item::ItemRecord;
-use crate::kind::{KindCatalog, KindDef};
+use crate::kind::{ItemFilter, KindCatalog, KindDef};
 use crate::store::Store;
 
 /// The name similarity at which two items are near duplicates.
@@ -305,6 +305,14 @@ pub struct RefSummary {
     pub kind: Option<String>,
     /// Whether it links many items.
     pub many: bool,
+    /// Which of the kind's items it takes, written `where`: field name
+    /// to a value, or to a list of values; empty takes every one.
+    #[serde(
+        default,
+        rename = "where",
+        skip_serializing_if = "ItemFilter::is_empty"
+    )]
+    pub filter: ItemFilter,
 }
 
 /// One kind, described for an agent.
@@ -362,6 +370,11 @@ pub struct Registry {
     /// The link graph's edges: every declared link, and every link items
     /// have.
     pub links: Vec<LinkSummary>,
+    /// Every ref whose `where` no longer fits the kind it links to, and
+    /// every link that holds an item its ref's `where` doesn't take (the
+    /// item changed since it was linked), in words: kept, and reported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
 }
 
 /// `def` described, with `count` items.
@@ -392,6 +405,7 @@ fn summary(def: &KindDef, count: usize) -> KindSummary {
                 name: link.name.clone(),
                 kind: link.kind.as_ref().map(ToString::to_string),
                 many: link.many,
+                filter: link.filter.clone(),
             })
             .collect(),
         count,
@@ -507,7 +521,13 @@ impl Store {
                 count,
             })
             .collect();
-        Ok(Registry { kinds, links })
+        let mut problems = catalog.where_problems();
+        problems.extend(catalog.link_misfits(&items));
+        Ok(Registry {
+            kinds,
+            links,
+            problems,
+        })
     }
 
     /// The items `query` finds, best first.

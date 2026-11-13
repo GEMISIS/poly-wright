@@ -32,7 +32,7 @@ use panel_spec::{PanelSpec, Source};
 use polywright_backend::{BlobSource, keyed_region};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::{KindCatalog, KindId};
+use polywright_core::kind::{ItemFilter, KindCatalog, KindId};
 use polywright_core::store::TranscriptRecord;
 use serde_json::Value;
 
@@ -224,13 +224,23 @@ pub(crate) fn panel_kinds(
     items.chain(selected).collect()
 }
 
-/// Whether `record` passes `query`: every field it names equals the value
-/// it gives (`id` is the item's id). No query keeps every item.
-pub(crate) fn matches(record: &ItemRecord, query: Option<&serde_json::Map<String, Value>>) -> bool {
+/// Whether `record` passes `query`: every field it names matches as a
+/// panel's item filter matches it ([`ItemFilter::takes`]), a field the
+/// record leaves out having its kind's default in `catalog`; `id` is the
+/// item's id. No query keeps every item.
+pub(crate) fn matches(
+    record: &ItemRecord,
+    query: Option<&serde_json::Map<String, Value>>,
+    catalog: &KindCatalog,
+) -> bool {
     query.is_none_or(|query| {
-        query.iter().all(|(field, want)| match field.as_str() {
-            "id" => want.as_str() == Some(record.id.0.as_str()),
-            _ => record.fields.get(field) == Some(want),
+        query.iter().all(|(field, want)| {
+            let id = Value::String(record.id.0.clone());
+            let got = match field.as_str() {
+                "id" => Some(&id),
+                _ => catalog.field_value(record.kind.as_str(), &record.fields, field),
+            };
+            ItemFilter::takes(want, got)
         })
     })
 }
@@ -374,7 +384,8 @@ impl Service {
         query: Option<&serde_json::Map<String, Value>>,
     ) -> Vec<ItemRecord> {
         let mut items = self.store.load_items(kind).unwrap_or_default();
-        items.retain(|item| matches(item, query));
+        let catalog = self.kinds().map(|(catalog, _)| catalog).unwrap_or_default();
+        items.retain(|item| matches(item, query, &catalog));
         items.truncate(PER_SOURCE);
         items
     }

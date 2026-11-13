@@ -19,7 +19,9 @@ fn each_schema_property_becomes_the_field_that_edits_it() {
             "mood": {"enum": ["calm", "wild"]},
             "tags": {"type": "array", "items": {"enum": ["a", "b"]}},
             "friends": {"type": "array", "items": {"type": "string", "format": "ref:person"}},
-            "best": {"type": "string", "format": "ref:person", "x-link": true},
+            "best": {"type": "string", "format": "ref:person", "x-link": true,
+                     "x-where": {"role": ["lead", "reviewer"]},
+                     "x-where-problem": "This link picks by role boss"},
             "notes": {"type": "array", "items": {"type": "string"}},
             "ratio": {"type": "number", "format": "unit:kg"},
             "blob": {"type": "array", "items": {"type": "object"}},
@@ -55,7 +57,9 @@ fn each_schema_property_becomes_the_field_that_edits_it() {
         FieldKind::Item {
             kind: "person".into(),
             many: true,
-            link: false
+            link: false,
+            filter: Map::new(),
+            problem: None,
         }
     );
     assert_eq!(
@@ -63,7 +67,12 @@ fn each_schema_property_becomes_the_field_that_edits_it() {
         FieldKind::Item {
             kind: "person".into(),
             many: false,
-            link: true
+            link: true,
+            filter: json!({"role": ["lead", "reviewer"]})
+                .as_object()
+                .unwrap()
+                .clone(),
+            problem: Some("This link picks by role boss".into()),
         }
     );
     assert_eq!(by_key(&fields, "notes").kind, FieldKind::Strings);
@@ -118,17 +127,6 @@ fn an_item_with_no_schema_gets_fields_from_its_values() {
     assert_eq!(by_key(&fields, "nested").kind, FieldKind::Unsupported);
     assert_eq!(by_key(&fields, "mixed").kind, FieldKind::Unsupported);
     assert_eq!(by_key(&fields, "alive").label, "Alive");
-}
-
-#[test]
-fn plurals_read_as_english() {
-    assert_eq!(plural("brand asset"), "brand assets");
-    assert_eq!(plural("playtest"), "playtests");
-    assert_eq!(plural("box"), "boxes");
-    assert_eq!(plural("sketch"), "sketches");
-    assert_eq!(plural("story"), "stories");
-    assert_eq!(plural("day"), "days");
-    assert_eq!(plural("y"), "ys");
 }
 
 #[test]
@@ -226,6 +224,8 @@ fn only_simple_kinds_are_cells() {
         kind: "x".into(),
         many: false,
         link: false,
+        filter: Map::new(),
+        problem: None,
     };
     for kind in [
         item,

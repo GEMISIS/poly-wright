@@ -277,6 +277,16 @@ impl FakeHost {
     }
 }
 
+/// Whether `item` matches `filter`: each field equal to the value, or one
+/// of a list; the model's matching, simply.
+fn fake_takes(item: &SliceItem, filter: &Map<String, Value>) -> bool {
+    filter.iter().all(|(field, want)| {
+        let got = item.fields.get(field);
+        let listed = want.as_array().map(Vec::as_slice).unwrap_or_default();
+        got == Some(want) || got.is_some_and(|got| listed.contains(got))
+    })
+}
+
 impl ViewHost for FakeHost {
     fn kind_schema(&self, kind: &str) -> Option<Value> {
         self.schemas.get(kind).cloned()
@@ -286,12 +296,23 @@ impl ViewHost for FakeHost {
         self.extends.get(kind).cloned()
     }
 
-    fn pickable(&self, kind: &str) -> Vec<(String, String)> {
-        self.items
+    fn pickable(&self, kind: &str, filter: &Map<String, Value>) -> Arc<Vec<panel_spec::Pick>> {
+        let picks = self
+            .items
             .values()
             .filter(|item| item.kind == kind)
-            .map(|item| (item.key.clone(), crate::views::item_title(item)))
-            .collect()
+            .map(|item| panel_spec::Pick {
+                key: item.key.clone(),
+                label: crate::views::item_title(item),
+                takes: fake_takes(item, filter),
+            });
+        Arc::new(picks.collect())
+    }
+
+    fn pick_misfit(&self, _kind: &str, filter: &Map<String, Value>, key: &str) -> Option<String> {
+        let item = self.items.get(key)?;
+        let label = crate::views::item_title(item);
+        (!fake_takes(item, filter)).then(|| format!("{label} isn't one it takes"))
     }
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {

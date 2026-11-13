@@ -71,6 +71,17 @@ pub const ANNOTATIONS: &[&str] = &[
 /// item picker, and a change to it is a link added or removed.
 pub const LINK_MARK: &str = "x-link";
 
+/// What says, beside [`LINK_MARK`], which items a link takes: its ref's
+/// `where`, a map of field name to a value or a list of values
+/// (`{"role": ["monster", "boss"]}`). A form offers only the items that
+/// match, and flags a held one that doesn't.
+pub const WHERE_MARK: &str = "x-where";
+
+/// What marks, beside [`WHERE_MARK`], a link whose `where` no longer
+/// fits the kind it links to (that kind changed since): what is wrong, in
+/// a line its picker shows.
+pub const WHERE_PROBLEM_MARK: &str = "x-where-problem";
+
 /// Keywords that constrain a value.
 pub const ASSERTIONS: &[&str] = &[
     "type",
@@ -933,6 +944,25 @@ pub fn humanize(key: &str) -> String {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => key.to_owned(),
     }
+}
+
+/// The plural of a noun phrase, for "No brand assets yet": its last word
+/// takes "es" after s, x, z, ch or sh, "ies" for a consonant then y, and
+/// "s" otherwise.
+pub fn plural(words: &str) -> String {
+    let lower = words.to_lowercase();
+    let ends = |tail: &str| lower.ends_with(tail);
+    if ["s", "x", "z", "ch", "sh"].iter().any(|tail| ends(tail)) {
+        return format!("{words}es");
+    }
+    let mut back = lower.chars().rev();
+    if let (Some('y'), Some(before)) = (back.next(), back.next())
+        && !"aeiou".contains(before)
+    {
+        let stem = words.strip_suffix(['y', 'Y']).unwrap_or(words);
+        return format!("{stem}ies");
+    }
+    format!("{words}s")
 }
 
 #[cfg(test)]

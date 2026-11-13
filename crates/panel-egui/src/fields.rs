@@ -10,8 +10,8 @@
 //! not have its tiles entered, its form showed them as an empty line and
 //! the agent then refused the set for having none.
 
-use panel_spec::schema::LINK_MARK;
-pub use panel_spec::schema::humanize;
+use panel_spec::schema::{LINK_MARK, WHERE_MARK, WHERE_PROBLEM_MARK};
+pub use panel_spec::schema::{humanize, plural};
 use serde_json::{Map, Value};
 
 /// What a field edits.
@@ -43,6 +43,13 @@ pub enum FieldKind {
         /// [`panel_spec::schema::LINK_MARK`]) rather than a field: its
         /// value is what the link points at.
         link: bool,
+        /// Which of the kind's items it takes (its
+        /// [`panel_spec::schema::WHERE_MARK`]): field name to a value, or
+        /// to a list of them; empty takes every one.
+        filter: Map<String, Value>,
+        /// What is wrong with its `where`, when it no longer fits the kind
+        /// it links to ([`panel_spec::schema::WHERE_PROBLEM_MARK`]).
+        problem: Option<String>,
     },
     /// A nested object's fields (one level deep).
     Object(Vec<Field>),
@@ -237,25 +244,6 @@ fn names<'a>(schema: &'a Value, key: &str) -> Vec<&'a str> {
         .unwrap_or_default()
 }
 
-/// The plural of a noun phrase, for "No brand assets yet": its last word
-/// takes "es" after s, x, z, ch or sh, "ies" for a consonant then y, and
-/// "s" otherwise.
-pub fn plural(words: &str) -> String {
-    let lower = words.to_lowercase();
-    let ends = |tail: &str| lower.ends_with(tail);
-    if ["s", "x", "z", "ch", "sh"].iter().any(|tail| ends(tail)) {
-        return format!("{words}es");
-    }
-    let mut back = lower.chars().rev();
-    if let (Some('y'), Some(before)) = (back.next(), back.next())
-        && !"aeiou".contains(before)
-    {
-        let stem = words.strip_suffix(['y', 'Y']).unwrap_or(words);
-        return format!("{stem}ies");
-    }
-    format!("{words}s")
-}
-
 /// Endings of a word in "s" whose "s" is not a plural's to strip
 /// ("Status", "Glass", "Axis", "Series"), or whose singular is not the
 /// word less its "s" ("Entities", "Boxes", "Batches", "Houses").
@@ -317,6 +305,28 @@ fn ref_kind(schema: &Value) -> Option<String> {
     format.strip_prefix("ref:").map(str::to_owned)
 }
 
+/// Whether a property is one of the item's links ([`LINK_MARK`]).
+fn is_link(property: &Value) -> bool {
+    property.get(LINK_MARK) == Some(&Value::Bool(true))
+}
+
+/// Which items a link property takes ([`WHERE_MARK`]); empty for all.
+fn where_of(property: &Value) -> Map<String, Value> {
+    property
+        .get(WHERE_MARK)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// What is wrong with a link property's `where` ([`WHERE_PROBLEM_MARK`]).
+fn where_problem(property: &Value) -> Option<String> {
+    property
+        .get(WHERE_PROBLEM_MARK)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
 /// Whether a string property is prose.
 fn multiline(property: &Value) -> bool {
     property.get("format").and_then(Value::as_str) == Some("textarea")
@@ -341,21 +351,23 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
     if type_name == Some("array")
         && let Some(kind) = property.get("items").and_then(ref_kind)
     {
-        let link = property.get(LINK_MARK) == Some(&Value::Bool(true));
         return FieldKind::Item {
             kind,
             many: true,
-            link,
+            link: is_link(property),
+            filter: where_of(property),
+            problem: where_problem(property),
         };
     }
     if type_name == Some("string")
         && let Some(kind) = ref_kind(property)
     {
-        let link = property.get(LINK_MARK) == Some(&Value::Bool(true));
         return FieldKind::Item {
             kind,
             many: false,
-            link,
+            link: is_link(property),
+            filter: where_of(property),
+            problem: where_problem(property),
         };
     }
     // Rows only at the top: a table needs a line of the form to itself,

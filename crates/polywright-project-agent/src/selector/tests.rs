@@ -401,11 +401,52 @@ fn a_query_keeps_the_items_whose_fields_and_id_it_names() {
     let mut mira = item("character/mira");
     mira.fields.insert("name".to_string(), json!("Mira"));
     let query = |value: Value| value.as_object().cloned();
-    assert!(matches(&mira, None));
+    let catalog = KindCatalog::default();
+    assert!(matches(&mira, None, &catalog));
     assert!(matches(
         &mira,
-        query(json!({"id": "mira", "name": "Mira"})).as_ref()
+        query(json!({"id": "mira", "name": "Mira"})).as_ref(),
+        &catalog
     ));
-    assert!(!matches(&mira, query(json!({"name": "Ana"})).as_ref()));
-    assert!(!matches(&mira, query(json!({"id": "ana"})).as_ref()));
+    assert!(!matches(
+        &mira,
+        query(json!({"name": "Ana"})).as_ref(),
+        &catalog
+    ));
+    assert!(!matches(
+        &mira,
+        query(json!({"id": "ana"})).as_ref(),
+        &catalog
+    ));
+}
+
+#[test]
+fn a_query_reads_a_field_the_item_leaves_out_as_its_kinds_default() {
+    // As a panel bound to items: [person, {role: author}] lists her, the
+    // focus has her too.
+    let person: polywright_core::kind::KindDef = serde_json::from_value(json!({
+        "id": "person", "name": "Person",
+        "fields": {"type": "object", "properties": {
+            "role": {"type": "string", "enum": ["author", "lead"], "default": "author"}
+        }}
+    }))
+    .unwrap();
+    let (catalog, _) = KindCatalog::with_project(vec![person]);
+    let ada = item("person/ada");
+    let query = |value: Value| value.as_object().cloned();
+    assert!(matches(
+        &ada,
+        query(json!({"role": "author"})).as_ref(),
+        &catalog
+    ));
+    assert!(matches(
+        &ada,
+        query(json!({"role": ["lead", "author"]})).as_ref(),
+        &catalog
+    ));
+    assert!(!matches(
+        &ada,
+        query(json!({"role": "lead"})).as_ref(),
+        &catalog
+    ));
 }

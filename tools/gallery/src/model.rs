@@ -26,7 +26,7 @@ use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::{FsStateStore, StateStore};
 use polywright_core::worker::{
     ConflictCard, DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent,
-    TrackInfo,
+    Picks, TrackInfo,
 };
 use serde_json::{Map, Value};
 
@@ -220,24 +220,17 @@ impl Model {
     /// it.
     pub fn snapshot(&self) -> ModelSnapshot {
         let mut snapshot = ModelSnapshot::default();
-        for def in self.store.catalog().unwrap_or_default().kinds() {
+        let catalog = self.store.catalog().unwrap_or_default();
+        for def in catalog.kinds() {
             let view = KindView {
-                schema: def.fields.clone(),
+                schema: catalog.view_schema(def.id.as_str()),
                 policy: def.policy,
                 extends: def.extends.as_ref().map(ToString::to_string),
             };
             snapshot.kinds.insert(def.id.to_string(), view);
         }
-        let mut pickable: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        for record in self.store.backend().load_all_items().unwrap_or_default() {
-            let label = ["title", "name", "label"]
-                .iter()
-                .find_map(|field| record.fields.get(*field).and_then(|v| v.as_str()))
-                .map_or_else(|| record.id.0.clone(), str::to_owned);
-            let items = pickable.entry(record.kind.to_string()).or_default();
-            items.push((record.key().to_string(), label));
-        }
-        snapshot.pickable = pickable;
+        let records = self.store.backend().load_all_items().unwrap_or_default();
+        snapshot.pickable = Picks::new(catalog, &records);
         snapshot.conflicts = self.conflicts.clone();
         snapshot
     }

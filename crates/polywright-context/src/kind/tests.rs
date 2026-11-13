@@ -481,6 +481,7 @@ fn a_kind_linking_to_a_kind_that_was_left_out_is_left_out_too() {
         kind: Some(id("second")),
         many: false,
         description: String::new(),
+        filter: ItemFilter::default(),
     });
     let mut second = bare("second");
     second.refs.push(RefDef {
@@ -488,6 +489,7 @@ fn a_kind_linking_to_a_kind_that_was_left_out_is_left_out_too() {
         kind: Some(id("third")),
         many: false,
         description: String::new(),
+        filter: ItemFilter::default(),
     });
     let (catalog, problems) = build(vec![first, second]);
     assert_eq!(problems.len(), 2, "{problems:?}");
@@ -697,6 +699,7 @@ fn a_kinds_view_schema_shows_its_links_as_item_pickers() {
         kind,
         many: false,
         description: description.into(),
+        filter: ItemFilter::default(),
     };
     level.refs = vec![
         link("tileset", Some(id("tileset")), "The tile set"),

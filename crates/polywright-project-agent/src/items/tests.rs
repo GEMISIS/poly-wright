@@ -697,3 +697,30 @@ fn an_untargeted_dispatch_fills_the_single_handed_item_it_produces() {
         Some("shot/b")
     );
 }
+
+#[test]
+fn a_kind_line_says_which_items_a_link_takes() {
+    let meeting: KindDef = serde_json::from_value(json!({
+        "id": "meeting",
+        "name": "Meeting",
+        "refs": [{"name": "reviewers", "kind": "person", "many": true,
+                  "where": {"role": ["reviewer", "lead"]}}]
+    }))
+    .unwrap();
+    let person: KindDef = serde_json::from_value(json!({
+        "id": "person",
+        "name": "Person",
+        "fields": {"type": "object", "properties": {
+            "role": {"type": "string", "enum": ["author", "reviewer", "lead"]}
+        }}
+    }))
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![person, meeting.clone()]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut text = String::new();
+    kind_line(&mut text, &meeting, &catalog);
+    assert_eq!(
+        text,
+        "- meeting (Meeting); links reviewers to person, many whose role is reviewer or lead\n"
+    );
+}

@@ -108,7 +108,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     );
     model
         .pickable
-        .insert("art".to_owned(), vec![("art/a".to_owned(), "A".to_owned())]);
+        .push("art", "art/a", "A", serde_json::Map::new());
     let going = [panel_spec::Action {
         key: panel_spec::ActionKey::command("command/tests"),
         state: panel_spec::ActionState::Running,
@@ -133,8 +133,12 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         assert_eq!(host.kind_schema("none"), None);
         assert_eq!(host.kind_extends("art").as_deref(), Some("file"));
         assert_eq!(host.kind_extends("none"), None);
-        assert_eq!(host.pickable("art").len(), 1);
-        assert!(host.pickable("none").is_empty());
+        assert_eq!(host.pickable("art", &serde_json::Map::new()).len(), 1);
+        assert!(host.pickable("none", &serde_json::Map::new()).is_empty());
+        assert!(
+            host.pick_misfit("art", &serde_json::Map::new(), "art/a")
+                .is_none()
+        );
         assert_eq!(host.kind_policy("art"), EditPolicy::Locked);
         assert_eq!(host.kind_policy("none"), EditPolicy::Authored);
         assert_eq!(host.image("art/a", "content", 64), None);

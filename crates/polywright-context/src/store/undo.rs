@@ -100,6 +100,36 @@ pub(super) fn undo(
     }
 }
 
+/// Refused, with why in words, when putting `back` in place of `now`
+/// would link an item its ref's `where` doesn't take (it changed since
+/// the link was removed): an undo is asked for, like a click, so it is
+/// refused, and nothing changes.
+fn relinks(
+    backend: &dyn ItemStore,
+    back: &ItemRecord,
+    now: Option<&ItemRecord>,
+) -> Result<(), Refusal> {
+    let catalog = crate::kind::KindCatalog::with_project(backend.load_kinds()?).0;
+    let held = now.map(|now| now.refs.as_slice()).unwrap_or_default();
+    for link in back.refs.iter().filter(|link| !held.contains(link)) {
+        let Some(target) = backend.load_item(&link.key())? else {
+            continue;
+        };
+        if let Some(why) = catalog.misfit(back.kind.as_str(), &link.name, &target) {
+            return Err(Refusal::rejected(
+                ErrorCode::SchemaViolation,
+                format!(
+                    "it would link {} to {} again, which its {} no longer takes: {why}",
+                    back.key(),
+                    target.key(),
+                    link.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Whether `log` records the landing `seq` as undone.
 fn was_undone(log: &Log, seq: u64) -> Result<bool, Refusal> {
     let entries = log.entries()?;
@@ -166,6 +196,7 @@ fn restore(
                 }
                 match record {
                     Some(record) => {
+                        relinks(backend, record, record_now.as_ref())?;
                         let mut back = (**record).clone();
                         back.version = now.unwrap_or(0).max(back.version) + 1;
                         writes.push(Write::Item(Box::new(back)));

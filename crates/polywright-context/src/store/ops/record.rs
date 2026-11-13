@@ -72,6 +72,9 @@ pub(super) fn plan(
             refs.push(link);
         }
     }
+    // A whole record is a fact (a file read back, a landing, a derived
+    // item): a link its ref's `where` doesn't take is kept, and reported
+    // like any held misfit, never a reason to lose the record.
     record.refs = refs;
     ctx.fits(&record)?;
     let follow = match &before {

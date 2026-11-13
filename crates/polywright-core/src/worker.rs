@@ -46,7 +46,7 @@ mod subject;
 pub use browse::{BrowseCommand, BrowseEvent};
 pub use media::{DecodedImage, PreviewSurfaces, TrackInfo};
 pub use panels::{
-    ConflictCard, HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent,
+    ConflictCard, HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, Picks,
     RecordBadge, RunAsk, RunVerdict, SettleOption, SliceRequest, selections_for, slice_key,
 };
 

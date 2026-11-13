@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::kind::{AnimationStorage, KindCatalog, KindId, RefDef};
+use crate::kind::{AnimationStorage, ItemFilter, KindCatalog, KindId, RefDef};
 
 fn slot(name: &str, accepts: &str, contract: Contract, spec: Value) -> PartSlot {
     PartSlot {
@@ -40,6 +40,7 @@ fn level(link: &str) -> KindDef {
             kind: Some(KindId::new("tileset").unwrap()),
             many: false,
             description: String::new(),
+            filter: ItemFilter::default(),
         }],
         ..KindDef::new(KindId::new("level").unwrap(), "Level")
     }

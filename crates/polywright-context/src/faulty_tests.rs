@@ -583,6 +583,21 @@ fn changes() -> Vec<(&'static str, Change)> {
             s.mark_stale_if_changed("character/mira", "sheet").is_ok()
         }),
         ("undo a link", |s| s.undo(5, Actor::User, false).is_ok()),
+        ("undo an unlink", |s| {
+            let unlinked = s
+                .apply(env(Mutation::RemoveLink {
+                    from: "character/tomas".into(),
+                    link: "friends".into(),
+                    to: "character/mira".into(),
+                }))
+                .ok()
+                .and_then(|applied| applied.seq);
+            // The unlink is logged whatever its undo meets.
+            unlinked.is_some_and(|seq| {
+                let _undone = s.undo(seq, Actor::User, false);
+                true
+            })
+        }),
         ("undo a create", |s| s.undo(3, Actor::User, true).is_ok()),
         ("set a bound field", |s| {
             applies(

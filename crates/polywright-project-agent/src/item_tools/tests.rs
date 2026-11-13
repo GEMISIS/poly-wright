@@ -670,3 +670,64 @@ fn a_save_whose_check_copy_cannot_be_made_writes_nothing() {
             .is_none()
     );
 }
+
+#[test]
+fn a_link_its_where_does_not_take_is_refused_with_why() {
+    let rig = Rig::new(Vec::new());
+    let person = r#"
+id = "person"
+name = "Person"
+[fields]
+type = "object"
+properties = { name = { type = "string" }, role = { type = "string", enum = ["author", "reviewer", "lead"] } }
+"#;
+    let meeting = r#"
+id = "meeting"
+name = "Meeting"
+fields = { type = "object", properties = { title = { type = "string" } } }
+[[refs]]
+name = "reviewers"
+kind = "person"
+many = true
+where = { role = ["reviewer", "lead"] }
+"#;
+    for text in [person, meeting] {
+        let kind: KindDef = toml::from_str(text).unwrap();
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    for (id, name, role) in [("ada", "Ada", "author"), ("bo", "Bo", "reviewer")] {
+        unit.service
+            .save_item(&SaveItemArgs {
+                fields: fields(json!({"name": name, "role": role})),
+                ..saving("person", id)
+            })
+            .unwrap();
+    }
+    let refused = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Standup"})),
+            links: links("reviewers", &["person/bo", "person/ada"]),
+            ..saving("meeting", "standup")
+        })
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "PolyWright couldn't save meeting/standup: Reviewers takes a person whose role is \
+         reviewer or lead; Ada's role is author"
+    );
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("meeting/standup"))
+            .unwrap()
+            .is_none()
+    );
+    unit.service
+        .save_item(&SaveItemArgs {
+            links: links("reviewers", &["person/bo"]),
+            ..saving("meeting", "standup")
+        })
+        .unwrap();
+}

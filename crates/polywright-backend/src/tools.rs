@@ -548,6 +548,12 @@ pub struct ProposedRef {
     /// What it links to.
     #[serde(default)]
     pub description: String,
+    /// Which of the kind's items it takes, written `where`, when its
+    /// name is narrower than its kind: field name to a value, or to a list
+    /// meaning any one of them (a list field holding any one), such as `{"role": ["reviewer", "lead"]}`. Left out,
+    /// it takes every item of the kind.
+    #[serde(default, rename = "where", skip_serializing_if = "BTreeMap::is_empty")]
+    pub filter: BTreeMap<String, serde_json::Value>,
 }
 
 /// One step of a proposed workflow: the kinds it works from, the kinds it

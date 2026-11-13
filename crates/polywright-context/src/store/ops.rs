@@ -343,6 +343,18 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Refused as a schema violation, with why in words, unless `kind`'s
+    /// link `link` takes `target` by its `where` ([`KindCatalog::misfit`]).
+    pub fn takes(&self, kind: &str, link: &str, target: &ItemRecord) -> Result<(), Refusal> {
+        match self.catalog.misfit(kind, link, target) {
+            None => Ok(()),
+            Some(why) => Err(Refusal::Rejected(
+                panel_spec::error::PanelError::new(ErrorCode::SchemaViolation, why.clone())
+                    .actual(why),
+            )),
+        }
+    }
+
     /// `record` one version on, changed now by the actor.
     pub fn touched(&self, record: &ItemRecord) -> ItemRecord {
         let mut record = record.clone();
