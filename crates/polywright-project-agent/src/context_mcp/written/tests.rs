@@ -22,6 +22,10 @@ fn an_answer_passes_only_for_a_panel_written_in_this_run_or_one_said_unwritten()
     let reason = refused["reason"].as_str().unwrap();
     assert!(reason.contains("not written in this run"), "{reason}");
     assert!(reason.contains("\"written\": false"), "{reason}");
+    assert!(
+        reason.contains(polywright_agents::NOT_WRITTEN_ANSWER),
+        "{reason}"
+    );
     // Written: it passes.
     mark(staged, "sprites");
     assert_eq!(verdict(staged, named), json!({"ok": true}));

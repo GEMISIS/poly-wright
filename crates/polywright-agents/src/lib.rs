@@ -113,6 +113,11 @@ pub const PANEL_DESIGNER_ID: &str = "panel_designer";
 /// The panel designer's stage that writes one panel, run once per panel by
 /// its fan-out.
 pub const PANEL_WRITER_STAGE: &str = "write_panel";
+/// What a panel writer submits when no write of its panel went through:
+/// the panel's id and title, `written` false, and `why`, the errors left.
+/// Every text that tells a writer to say so quotes this, and its output
+/// schema takes it.
+pub const NOT_WRITTEN_ANSWER: &str = r#"{"id", "title", "written": false, "why"}"#;
 /// The agent creator's id: designs a specialist for one project.
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
 /// The provider scout's id: finds a model that handles some content.

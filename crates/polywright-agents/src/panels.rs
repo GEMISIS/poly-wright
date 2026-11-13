@@ -48,7 +48,9 @@ fn left_out(panel: bool) -> Value {
 
 /// A writer's answer: `{id, title}`, its panel's spec being in the run's
 /// copy of the project, never in the answer; with `left_out` when its
-/// brief asked for something the panel does not include.
+/// brief asked for something the panel does not include. When no write of
+/// the panel went through it is `{id, title, written: false, why}`: `why`
+/// is then required, and the designer's summary names the panel with it.
 pub(crate) fn panel_written() -> Value {
     let text = |description: &str| json!({"type": "string", "description": description});
     json!({
@@ -61,9 +63,19 @@ pub(crate) fn panel_written() -> Value {
                 "description": "The id the brief gives: 1-64 lowercase letters, digits and dashes."
             },
             "title": text("The title the brief gives, shown in the panel list."),
+            "written": {
+                "type": "boolean",
+                "description": "Leave out when a write of the panel went through; false when none did."
+            },
+            "why": text("When written is false: the errors left, in a sentence."),
             "left_out": left_out(false)
         },
         "required": ["id", "title"],
+        "if": {
+            "properties": { "written": { "const": false } },
+            "required": ["written"]
+        },
+        "then": { "required": ["why"] },
         "additionalProperties": false
     })
 }

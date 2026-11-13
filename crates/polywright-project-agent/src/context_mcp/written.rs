@@ -237,7 +237,8 @@ pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
         (false, false) => refused(format!(
             "the panel {id} was not written in this run: items__write_panel_spec never answered \
              \"written\": true for it. Make the edits its errors suggest and write it again; if \
-             it still can't be written, submit {{\"id\", \"title\", \"written\": false, \"why\"}}"
+             it still can't be written, submit {}",
+            polywright_agents::NOT_WRITTEN_ANSWER
         )),
     }
 }
