@@ -78,10 +78,10 @@ use polywright_core::kind::{
 use polywright_core::landing::Workspace;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskStatus};
-use serde_json::Value;
 
 use crate::mend::{Checked, Finding};
 use crate::service::Service;
+use naming::{fill_title, without_strays};
 
 mod animation;
 mod contract;
@@ -89,6 +89,7 @@ mod cutout;
 mod file_edit;
 mod handed_back;
 mod joined;
+mod naming;
 mod pieces;
 
 /// The extension of a file whose type names none.
@@ -1074,33 +1075,6 @@ fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String
         .unwrap_or_else(|| slug(kind.as_str()))
 }
 
-/// `id` as a title to read: "blue-slime" is "Blue slime".
-fn titled(id: &str) -> String {
-    let spaced = id.replace('-', " ");
-    let mut chars = spaced.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-/// Fill `item`'s `title` or `name` field, when its kind has one that is a
-/// string and nothing has filled it, with its id as a title.
-fn fill_title(item: &mut ItemRecord, catalog: &KindCatalog) {
-    let schema = catalog
-        .get(item.kind.as_str())
-        .and_then(|kind| kind.fields.as_ref());
-    let field = ["title", "name"].into_iter().find(|field| {
-        schema.is_some_and(|schema| schema["properties"][*field]["type"] == "string")
-    });
-    if let Some(field) = field
-        && !item.fields.contains_key(field)
-    {
-        item.fields
-            .insert(field.to_owned(), Value::String(titled(&item.id.0)));
-    }
-}
-
 /// `item`'s files, each with its type and size: "art/a.png (image/png,
 /// 32x32)".
 fn kept_files(item: &ItemRecord) -> String {
@@ -1143,6 +1117,9 @@ fn record(
     let now = Utc::now();
     item.created.get_or_insert(now);
     item.updated = Some(now);
+    let base = landing.base(&key);
+    let fed = base.as_ref().ok().cloned().flatten();
+    let left_off = without_strays(&mut item, &base, &landing.catalog, &key);
     let problems = item.problems(&landing.catalog);
     if !problems.is_empty() {
         let problems = problems.join("; ");
@@ -1151,8 +1128,8 @@ fn record(
         ));
         return false;
     }
+    notes.extend(left_off);
     // Placed through the store once the task's files landed.
-    let fed = landing.base(&key).ok().flatten();
     let actor = Actor::Agent {
         id: plan.agent.clone(),
         run: Some(landing.record.id.0.clone()),

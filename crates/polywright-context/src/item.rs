@@ -355,6 +355,37 @@ impl ItemRecord {
     }
 }
 
+impl ItemRecord {
+    /// [`Self::problems`], and a sentence for each field the kind does not
+    /// name that the item adds or changes over `before` (the item as it was
+    /// held, if it was): [`KindCatalog::unknown_fields`]. For a write from
+    /// someone's words; an item read from disk is judged by
+    /// [`Self::problems`], so an older record holding such a field still
+    /// loads and still saves with its other fields changed.
+    pub fn problems_written(
+        &self,
+        catalog: &KindCatalog,
+        before: Option<&ItemRecord>,
+    ) -> Vec<String> {
+        let held = before.map(|held| &held.fields);
+        let unknown = catalog.refused_fields(self.kind.as_str(), &self.fields, held);
+        // A schema that closes its fields already says so of such a field:
+        // the sentence naming the kind's fields stands for it.
+        let mut out: Vec<String> = self.problems(catalog);
+        out.retain(|problem| {
+            !unknown
+                .iter()
+                .any(|refused| problem.starts_with(&format!("its field at \"/{}\" ", refused.name)))
+        });
+        out.extend(
+            unknown
+                .iter()
+                .map(|r| format!("its field {:?} {}", r.name, r.said)),
+        );
+        out
+    }
+}
+
 impl PartRef {
     /// The part filling `slot` with the file at `path`, whose bytes are
     /// `blob`, described by `registry` as Leviath describes a stored part.

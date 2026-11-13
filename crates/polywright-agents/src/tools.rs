@@ -843,7 +843,7 @@ pub(crate) fn save_item() -> ToolSpec {
                 "item": text("The item's id, such as \"biscuit-and-the-box\": an existing item of the kind is changed, and a new id makes one."),
                 "fields": {
                     "type": "object",
-                    "description": "Fields to set, by name, as the kind's fields say; null removes one. Fields left out keep their values."
+                    "description": "Fields to set, by the names the kind gives them (the kinds context lists them; a name the kind lacks is refused); null removes one. Fields left out keep their values."
                 },
                 "links": {
                     "type": "array",

@@ -15,11 +15,9 @@ use crate::backend::is_record_id;
 use crate::ids::ItemId;
 use crate::item::{Annotation, ItemKey, ItemRecord, ItemRef, PartRef, Provenance, detect_mime};
 use crate::kind::KindId;
+use crate::kind::NAMING_FIELDS;
 use crate::kind::contracts::files;
 use crate::registry;
-
-/// The fields an item's readable id is made from, first found first.
-const NAMING_FIELDS: [&str; 3] = ["name", "title", "label"];
 
 /// The longest id made from a name.
 const MAX_NAMED_ID: usize = 48;
@@ -88,7 +86,7 @@ pub(super) fn create(
         };
     }
     ctx.permits(&record, MutationKind::CreateItem)?;
-    ctx.fits(&record)?;
+    ctx.fits_written(None, &record)?;
     let existing = ctx.backend.load_all_items()?;
     let found = registry::duplicates_among(&record, &ctx.catalog, &existing);
     if let Some((best, _)) = found.first() {
@@ -200,7 +198,7 @@ pub(super) fn set_field(
             .map_err(|message| Refusal::rejected(ErrorCode::SchemaViolation, message))?;
         record.fields = fields.as_object().cloned().unwrap_or_default();
     }
-    ctx.fits(&record)?;
+    ctx.fits_written(Some(&before), &record)?;
     let mut written = super::values::follow_fields(ctx, &before, &mut record)?;
     written.push(Write::Item(Box::new(record)));
     Ok(Plan::new(written))

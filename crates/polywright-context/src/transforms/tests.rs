@@ -185,7 +185,7 @@ fn tabulate_makes_a_derived_table_that_recomputes_when_an_input_changes() {
     let table = one(resolve(&t, &p, &inferred).unwrap());
     assert_eq!(
         table.fields["columns"],
-        json!(["age", "name", "role", "town"])
+        json!(["age", "name", "role", "score", "town"])
     );
     // Bad columns are refused.
     let bad = bind(

@@ -2608,3 +2608,124 @@ fn a_list_of_items_filters_by_a_value_or_one_of_several() {
         ["person/ada", "person/dee"]
     );
 }
+
+/// `mutation` as the agent `maker` makes it.
+fn by_agent(mutation: Mutation) -> Envelope {
+    Envelope::new(mutation, agent("r"), Origin::Panel { id: "p".to_owned() })
+}
+
+#[test]
+fn a_create_or_field_edit_naming_a_field_the_kind_lacks_is_refused() {
+    let p = project();
+    let created = p.store.apply(by_agent(Mutation::CreateItem {
+        kind: "character".to_owned(),
+        id: Some("a".to_owned()),
+        fields: fields(json!({"name": "A", "titel": "x"})),
+    }));
+    let refused = created.unwrap_err();
+    assert_eq!(code(&refused), ErrorCode::SchemaViolation);
+    let said = refused.panel_error().message;
+    assert!(
+        said.contains("\"titel\" is not a field of a character"),
+        "{said}"
+    );
+    assert!(
+        said.contains("its fields are age, name, role, score, town"),
+        "{said}"
+    );
+    assert!(
+        p.store
+            .backend()
+            .load_item(&key("character/a"))
+            .unwrap()
+            .is_none()
+    );
+    character(&p.store, "mira", "Mira");
+    let edit = p
+        .store
+        .apply(by_agent(set("character/mira", "/title", json!("x"))))
+        .unwrap_err();
+    assert_eq!(code(&edit), ErrorCode::SchemaViolation);
+    // An old record holding such a field still saves with another changed,
+    // and its own field is left as it was.
+    let mut old = p
+        .store
+        .backend()
+        .load_item(&key("character/mira"))
+        .unwrap()
+        .unwrap();
+    old.fields.insert("area".to_owned(), json!("pond"));
+    p.store.backend().save_item(&old).unwrap();
+    p.store
+        .apply(by_agent(set("character/mira", "/town", json!("Harbor"))))
+        .unwrap();
+    let mira = p
+        .store
+        .backend()
+        .load_item(&key("character/mira"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(mira.fields["area"], "pond");
+    assert_eq!(mira.fields["town"], "Harbor");
+    // The whole fields set at once is judged the same way.
+    let whole = set(
+        "character/mira",
+        "",
+        json!({"name": "Mira", "area": "pond", "zone": 1}),
+    );
+    assert_eq!(
+        code(&p.store.apply(by_agent(whole)).unwrap_err()),
+        ErrorCode::SchemaViolation
+    );
+    let kept = set(
+        "character/mira",
+        "",
+        json!({"name": "Mira", "area": "pond"}),
+    );
+    p.store.apply(by_agent(kept)).unwrap();
+}
+
+#[test]
+fn a_change_by_the_person_or_polywright_is_not_judged_for_fields_the_kind_lacks() {
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    // The person creates an item with a field its kind lacks, as before.
+    create(&p.store, "character", "b", json!({"name": "B", "extra": 1})).unwrap();
+    // A table of items reorders them by writing `/order`: a field a collection
+    // does not declare.
+    p.store
+        .apply(env(Mutation::CreateItem {
+            kind: "collection".to_owned(),
+            id: Some("t1".to_owned()),
+            fields: fields(json!({"title": "One"})),
+        }))
+        .unwrap();
+    let order = || set("collection/t1", "/order", json!(2));
+    p.store.apply(env(order())).unwrap();
+    // The same write by an agent is refused.
+    let refused = p
+        .store
+        .apply(by_agent(set("collection/t1", "/order", json!(3))))
+        .unwrap_err();
+    assert_eq!(code(&refused), ErrorCode::SchemaViolation);
+    // PolyWright itself is not judged either.
+    let system = Envelope::new(order(), Actor::System, Origin::System);
+    p.store.apply(system).unwrap();
+}
+
+#[test]
+fn an_agent_may_clear_a_field_it_holds_that_the_kind_lacks() {
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    let mut old = p
+        .store
+        .backend()
+        .load_item(&key("character/mira"))
+        .unwrap()
+        .unwrap();
+    old.fields.insert("area".to_owned(), json!("pond"));
+    p.store.backend().save_item(&old).unwrap();
+    p.store
+        .apply(by_agent(set("character/mira", "/area", json!(null))))
+        .unwrap();
+}

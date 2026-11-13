@@ -26,6 +26,7 @@ fields:
     role: { type: string }
     age: { type: integer, title: Age (years) }
     town: { type: string }
+    score: { type: number }
 parts:
   - { name: sheet, accepts: ["image/*"] }
   - { name: extras, accepts: ["*/*"], many: true }

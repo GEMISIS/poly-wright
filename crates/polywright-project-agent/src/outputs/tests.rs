@@ -7,6 +7,7 @@ use polywright_core::landing::{FileChange, Lander};
 use polywright_core::task::{TaskDisposition, TaskLanding};
 use polywright_core::{ItemId, TaskId};
 
+use super::naming::{fill_title, titled};
 use super::*;
 use crate::tests::kinds::*;
 use crate::tests::support::*;
@@ -1362,3 +1363,42 @@ fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
 }
 
 mod handed;
+
+#[test]
+fn a_record_lands_without_the_fields_its_kind_does_not_name() {
+    let (unit, _) = rig();
+    let (catalog, _) = unit.service.kinds().unwrap();
+    // A shot has a `title`. The record came back with a field it lacks, and
+    // one it held that the kind lacks, changed.
+    let mut was = ItemRecord::new(kind("shot"), ItemId("x".to_string()));
+    was.fields.insert("title".into(), "Old".into());
+    was.fields.insert("area".into(), "pond".into());
+    let mut item = was.clone();
+    item.fields.insert("title".into(), "New".into());
+    item.fields.insert("area".into(), "lake".into());
+    item.fields.insert("subtitle".into(), "x".into());
+    let said = without_strays(&mut item, &Ok(Some(was)), &catalog, &key("shot/x"));
+    assert_eq!(item.fields["title"], "New");
+    assert_eq!(item.fields["area"], "pond");
+    assert!(!item.fields.contains_key("subtitle"));
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "shot/x was recorded without its field \"area\": it is not a field of a shot"
+        ),
+        "{said:?}"
+    );
+    assert!(said[1].contains("its fields are title"), "{said:?}");
+    // A new item has nothing held: its stray goes.
+    let mut fresh = ItemRecord::new(kind("shot"), ItemId("y".to_string()));
+    fresh.fields.insert("area".into(), "lake".into());
+    let said = without_strays(&mut fresh, &Ok(None), &catalog, &key("shot/y"));
+    assert!(fresh.fields.is_empty());
+    assert_eq!(said.len(), 1);
+    // An item that could not be read is not judged at all.
+    let mut unread = ItemRecord::new(kind("shot"), ItemId("z".to_string()));
+    unread.fields.insert("area".into(), "lake".into());
+    let said = without_strays(&mut unread, &Err("gone".into()), &catalog, &key("shot/z"));
+    assert!(said.is_empty());
+    assert_eq!(unread.fields["area"], "lake");
+}
