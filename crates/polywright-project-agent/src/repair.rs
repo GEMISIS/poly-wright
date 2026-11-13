@@ -44,7 +44,7 @@ mod routes;
 mod wiring;
 
 pub(crate) use needs::own_needs;
-pub(crate) use wiring::{check_made, wiring};
+pub(crate) use wiring::{check_made, check_part, data_kinds, wiring};
 
 /// The fields a region table takes, beside its kind; anything else written
 /// beside a kind word belongs inside the kind.
@@ -1019,13 +1019,13 @@ pub(crate) fn stage_problems(
         let given = stages
             .iter()
             .find(|stage| named(stage) == check)
-            .and_then(|stage| stage["tools"].as_array())
-            .is_some_and(|tools| tools.iter().any(|named| named == tool.as_str()));
+            .is_some_and(|stage| wiring::has_at_launch(stage, &tool));
         if !given {
             problems.push(format!(
                 "Stage '{check}' checks what '{maker}' makes, but isn't given {tool}: a check \
                  stage sees stand-ins for the run's media, and only that tool measures a made \
-                 file and holds it to its part's contract."
+                 file and holds it to its part's contract. A stage that calls tools has every \
+                 items__ tool unless it lists some, then only those it lists."
             ));
         }
     }

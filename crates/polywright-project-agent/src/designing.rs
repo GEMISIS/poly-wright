@@ -394,6 +394,10 @@ impl Service {
         for note in repair::check_made(&mut graph, &stages) {
             tracing::info!(%note, "gave the agent creator's check stage its measure");
         }
+        let data = repair::data_kinds(&produces, &kinds);
+        for note in repair::check_part(&mut graph, &stages, &data) {
+            tracing::info!(%note, "gave the agent creator's data stage its check");
+        }
         keep_asking(&mut graph);
         open_ends(&mut graph);
         repairs.extend(repair::kind_regions(
@@ -615,6 +619,10 @@ impl Service {
         // A check stage measures what the run made, whenever the agent was
         // saved.
         repair::check_made(&mut definition.graph, &specialist.stages);
+        // And a stage that writes or checks a data part holds the file to
+        // its contract, as landing will.
+        let data = repair::data_kinds(&specialist.produces, &kinds);
+        repair::check_part(&mut definition.graph, &specialist.stages, &data);
         if crate::leviath_agents::save::expects_output(&definition.graph) {
             let problems = repair::workflow_problems(&definition.graph);
             if !problems.is_empty() {

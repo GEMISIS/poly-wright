@@ -11,7 +11,7 @@
 //! fails it too ([`failure`]). A run that ends by handing back the files
 //! its media stage made is judged by what lands, not by a verdict.
 
-use polywright_core::report::{CheckedReport, TaskReport};
+use polywright_core::report::{CheckedReport, TaskReport, VERDICT_SCOPE};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use serde_json::{Value, json};
 
@@ -26,18 +26,51 @@ pub(crate) const VERDICT_RULE: &str = "Submit one JSON object, written whole as 
     submit_output's `content`, never as separate arguments; the example shows its shape. \
     `verdict` is what the \
     run's checks came to: `pass` when what the task asked for was made and every check of it \
-    passed, `fail` when a check failed or something it asked for was not made; PolyWright \
-    reads it, and a fail fails the task. `findings` lists what the checks found wrong; \
-    `report` is the report, in the sections below; `beyond_focus` lists each file changed \
-    outside the focus and why.";
+    passed, `fail` when a check of it failed or something it asked for was not made; \
+    PolyWright reads it, and a fail fails the task. `findings` lists what the checks found \
+    wrong; `report` is the report, in the sections below; `beyond_focus` lists each file \
+    changed outside the focus and why.";
+
+/// The rule report stages were held to before [`VERDICT_RULE`] said "a
+/// check of it": a stage saved under it is moved on to the rule, never
+/// given a second one ([`held_instructions`]).
+const OLDER_RULE: &str = "Submit one JSON object, written whole as the text of \
+    submit_output's `content`, never as separate arguments; the example shows its shape. \
+    `verdict` is what the run's checks came to: `pass` when what the task asked for was made \
+    and every check of it passed, `fail` when a check failed or something it asked for was not \
+    made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found \
+    wrong; `report` is the report, in the sections below; `beyond_focus` lists each file \
+    changed outside the focus and why.";
 
 /// What a task comes to when its report gives no verdict.
 pub(crate) const NO_VERDICT: &str = "The agent's report gave no verdict on its own work, so \
     PolyWright can't tell whether it did the job.";
 
+/// A report stage's instructions `said`, led by [`VERDICT_RULE`] and then
+/// [`VERDICT_SCOPE`], what the verdict judges: a stage held before the
+/// scope was said (led by the rule alone, or by [`OLDER_RULE`]) gets the
+/// rule and the scope in its place, never a second rule.
+fn held_instructions(said: &str) -> String {
+    let lead = format!("{VERDICT_RULE} {VERDICT_SCOPE}");
+    match said.trim() {
+        "" => lead,
+        said if said.starts_with(&lead) => said.to_string(),
+        said => {
+            let rest = said.strip_prefix(VERDICT_RULE);
+            let rest = rest.or_else(|| said.strip_prefix(OLDER_RULE));
+            let rest = rest.unwrap_or(said).trim_start();
+            match rest.is_empty() {
+                true => lead,
+                false => format!("{lead} {rest}"),
+            }
+        }
+    }
+}
+
 /// Hold each output stage of `graph` that reports (it declares none of its
 /// own artifacts) to [`CheckedReport`]'s schema, its instructions starting
-/// with [`VERDICT_RULE`]. Whether anything changed.
+/// with [`VERDICT_RULE`] and [`VERDICT_SCOPE`] ([`held_instructions`]).
+/// Whether anything changed.
 pub(crate) fn hold(graph: &mut Value) -> bool {
     let mut changed = false;
     let schema = CheckedReport::schema();
@@ -50,11 +83,7 @@ pub(crate) fn hold(graph: &mut Value) -> bool {
             continue;
         }
         let said = stage["output"]["instructions"].as_str().unwrap_or_default();
-        let instructions = match said.trim() {
-            "" => VERDICT_RULE.to_string(),
-            said if said.starts_with(VERDICT_RULE) => said.to_string(),
-            said => format!("{VERDICT_RULE} {said}"),
-        };
+        let instructions = held_instructions(said);
         let held = json!({
             "format": VERDICT_FORMAT,
             "schema": schema,

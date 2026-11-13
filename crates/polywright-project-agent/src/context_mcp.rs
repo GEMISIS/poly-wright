@@ -12,7 +12,8 @@
 //!   `read_item`, `read_asset` (the composite picture, or its layer stack),
 //!   `describe_part` (a part's contract and spec), `check_made` (a file the
 //!   run's own media stage made, measured and held to a part's contract,
-//!   through the made desk) and `check_model` (the
+//!   through the made desk), `check_part` (a file the run wrote, held so) and
+//!   `check_model` (the
 //!   kind design check, for the model designer).
 //!   Reading an item pins the version the run saw: what it proposes about
 //!   the item is held if the item changes after.
@@ -78,7 +79,7 @@ pub const COMMAND: &str = "context-mcp";
 pub const SERVER: &str = "items";
 
 /// The tools that read.
-pub const READ_TOOLS: [&str; 8] = [
+pub const READ_TOOLS: [&str; 9] = [
     "describe_registry",
     "describe_catalog",
     "find_items",
@@ -86,6 +87,7 @@ pub const READ_TOOLS: [&str; 8] = [
     "read_asset",
     "describe_part",
     "check_made",
+    "check_part",
     "check_model",
 ];
 
@@ -421,6 +423,7 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "read_asset" => read_asset(&run, args),
         "describe_part" => parts::describe_part(&run, args),
         "check_made" => parts::check_made(&run, args, crate::made_desk::MADE_WAIT),
+        "check_part" => parts::check_part(&run, args),
         JOIN_TOOL => join::media_join(&run, args, crate::made_desk::MADE_WAIT),
         "check_panel_spec" => check_panel(&run, args).map(|checked| {
             let clean = checked.errors.is_empty();
@@ -846,16 +849,7 @@ fn stage_all(
 /// them would be refused for a reason the agent can fix; for a possible
 /// duplicate or a held change, which placement settles, what to know.
 fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
-    let mut envelopes: Vec<Envelope> = run
-        .staged
-        .entries()
-        .map_err(failed)?
-        .into_iter()
-        .filter_map(|staged| match staged {
-            Staged::Proposal { envelope, .. } => Some(*envelope),
-            Staged::Record { .. } => None,
-        })
-        .collect();
+    let mut envelopes = parts::staged(run)?;
     let earlier = envelopes.len();
     envelopes.extend(new.iter().cloned());
     let results = run

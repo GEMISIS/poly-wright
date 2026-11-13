@@ -21,6 +21,7 @@ use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
 use serde_json::{Value, json};
 
+use crate::items::{NONE_LINKED, empty_links};
 use crate::service::Service;
 
 /// What the fallback edge tells the media stage.
@@ -185,8 +186,10 @@ impl Service {
     }
 
     /// A line for each item `args` hands or fills that has a record, and
-    /// one for each item it links to that has one.
-    fn brief_lines(&self, args: &DispatchArgs) -> Vec<String> {
+    /// one for each of its links as it is: the item it links to, that the
+    /// item linked has no record, or, for a link its kind has and it
+    /// leaves empty, that none is linked.
+    pub(crate) fn brief_lines(&self, args: &DispatchArgs) -> Vec<String> {
         let mut seen = BTreeSet::new();
         let keys = args
             .items
@@ -196,15 +199,21 @@ impl Service {
             .filter(|key| seen.insert(key.clone()))
             .collect::<Vec<_>>();
         let mut lines = Vec::new();
+        let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
         for key in keys {
             let Some(item) = self.item(&key).ok().flatten() else {
                 continue;
             };
             lines.push(format!("- {}", item_line(&item)));
             for link in &item.refs {
-                if let Some(linked) = self.item(&link.key()).ok().flatten() {
-                    lines.push(format!("  - its {}: {}", link.name, item_line(&linked)));
-                }
+                let linked = match self.item(&link.key()).ok().flatten() {
+                    Some(linked) => item_line(&linked),
+                    None => format!("{}, which has no record", link.key()),
+                };
+                lines.push(format!("  - its {}: {linked}", link.name));
+            }
+            for name in empty_links(catalog.as_ref(), &item) {
+                lines.push(format!("  - its {name}: {NONE_LINKED}"));
             }
         }
         lines

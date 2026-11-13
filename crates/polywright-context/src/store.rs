@@ -48,7 +48,7 @@ mod undo;
 
 pub use ops::record::effects as record_effects;
 pub use ops::text::MAX_FILE_TEXT_BYTES;
-pub use rehearse::rehearse;
+pub use rehearse::{rehearse, rehearsed_item};
 
 /// What to do when an item being created may already exist.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

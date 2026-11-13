@@ -10,7 +10,7 @@ use polywright_context::kind::{KindDef, KindId};
 use polywright_context::testing::Seed;
 use serde_json::{Value, json};
 
-use super::check_made;
+use super::{check_made, check_part};
 use crate::context_mcp::Run;
 use crate::context_mcp::tests::{Fixture, fixture};
 
@@ -359,4 +359,264 @@ fn a_proposal_pointing_a_set_s_part_at_one_picture_is_refused_by_the_one_check()
         assert!(message.contains("/pieces/"), "{name}: {message}");
         assert!(f.staged().is_empty(), "{name} was staged");
     }
+}
+
+#[test]
+fn a_data_file_the_run_wrote_is_held_to_its_part_s_contract_before_it_is_handed_back() {
+    // A stage that writes a data part had no way to hold its file to the
+    // part's contract, so "no parser was run on it" became a finding that
+    // failed a map that held. check_part makes landing's own check.
+    let f = levels();
+    let args = json!({"item": "level/one", "slot": "map", "path": "levels/one-map.json"});
+    wrote(
+        &f,
+        "levels/one-map.json",
+        r#"{"width":3,"height":1,"tileset":"meadow","grid":[["grass",null,null]],"entities":[]}"#,
+    );
+    let (held, error) = f.call("check_part", args.clone());
+    assert!(!error, "{held}");
+    assert_eq!(held["holds"], true);
+    assert_eq!(held["contract"], "tile_map@1");
+    assert_eq!(held["mime"], "application/json");
+    assert_eq!(held["path"], "levels/one-map.json");
+    assert!(held["is"].is_string(), "{held}");
+    assert_eq!(held["errors"], json!([]));
+    // One that breaks it: each problem, where and how to fix it, and
+    // nothing staged, since checking proposes nothing.
+    wrote(
+        &f,
+        "levels/one-map.json",
+        r#"{"width":3,"height":1,"tileset":"meadow","grid":[["grass","lava"]],"entities":[]}"#,
+    );
+    let (broken, error) = f.call("check_part", args);
+    assert!(!error, "{broken}");
+    assert_eq!(broken["holds"], false);
+    let errors = broken["errors"].as_array().unwrap();
+    assert!(errors.len() >= 2, "{broken}");
+    let lava = errors.iter().find(|each| each["actual"] == "\"lava\"");
+    let lava = lava.unwrap_or_else(|| panic!("no problem for the lava cell: {broken}"));
+    assert_eq!(lava["pointer"], "/grid/0/1");
+    assert!(lava["fix"].as_str().unwrap().contains("null"), "{lava}");
+    let short = errors.iter().find(|each| each["pointer"] == "/grid/0");
+    assert_eq!(short.unwrap()["expected"], "3 cells", "{broken}");
+    assert!(f.staged().is_empty());
+    // Not a JSON file at all: one problem, with its fix.
+    wrote(&f, "levels/torn.json", "{\"width\": 3,");
+    let torn = json!({"item": "level/one", "slot": "map", "path": "levels/torn.json"});
+    let (torn, _) = f.call("check_part", torn);
+    assert_eq!(torn["holds"], false, "{torn}");
+}
+
+#[test]
+fn check_part_reads_only_inside_the_run_s_copy_and_only_a_part_with_a_contract() {
+    let f = levels();
+    let check = |path: &str| json!({"item": "level/one", "slot": "map", "path": path});
+    // A path that leaves the copy is refused in words.
+    for outside in ["../secret.json", "/etc/hosts", "levels/../../secret.json"] {
+        let (refusal, error) = f.call("check_part", check(outside));
+        assert!(error, "{outside}: {refusal}");
+        assert_eq!(refusal["error"]["code"], "OutOfScope", "{outside}");
+        let message = refusal["error"]["message"].as_str().unwrap();
+        assert!(message.contains("outside this run's copy"), "{message}");
+    }
+    #[cfg(unix)]
+    {
+        let away = tempfile::tempdir().unwrap();
+        std::fs::write(away.path().join("secret.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(away.path(), f.workspace.path().join("away")).unwrap();
+        let refused = f.refused("check_part", check("away/secret.json"));
+        assert_eq!(refused, "OutOfScope");
+    }
+    // No such file, a folder, a copy that is gone and a run with none.
+    wrote(&f, "levels/keep", "");
+    for missing in ["levels/none.json", "levels"] {
+        assert_eq!(f.refused("check_part", check(missing)), "AssetUnavailable");
+    }
+    f.desk(|desk| desk.workspace = Some(f.root().join("gone")));
+    assert_eq!(
+        f.refused("check_part", check("levels/keep")),
+        "AssetUnavailable"
+    );
+    f.desk(|desk| desk.workspace = None);
+    assert_eq!(
+        f.refused("check_part", check("levels/keep")),
+        "AssetUnavailable"
+    );
+    // A part that names no contract, or whose spec isn't complete, has
+    // nothing to hold the file to.
+    let frame = json!({"item": "shot/opening", "slot": "frame", "path": "levels/keep"});
+    assert_eq!(f.refused("check_part", frame), "BindingUnresolvable");
+    let bare = json!({"item": "tileset/bare", "slot": "tiles", "path": "levels/keep"});
+    assert_eq!(f.refused("check_part", bare), "SchemaViolation");
+    // Its arguments are held to its schema.
+    let typo = json!({"item": "level/one", "slot": "map", "pth": "levels/keep"});
+    assert_eq!(f.refused("check_part", typo), "SchemaViolation");
+}
+
+#[test]
+fn check_part_is_refused_when_the_item_or_the_kinds_cannot_be_read() {
+    let f = levels();
+    // Arguments the tool's schema would refuse are refused by the tool too.
+    let run = Run::open(&f.site).unwrap();
+    let junk = check_part(&run, &json!({"junk": true})).unwrap_err();
+    assert_eq!(junk.code, ErrorCode::SchemaViolation);
+    let dir = f.root().join(".polywright");
+    std::fs::remove_file(dir.join("items/level/one.yaml")).unwrap();
+    std::fs::create_dir_all(dir.join("items/level/one.yaml")).unwrap();
+    let args = json!({"item": "level/one", "slot": "map", "path": "levels/one-map.json"});
+    assert_eq!(f.refused("check_part", args), "MutationNotPermitted");
+    std::fs::remove_dir_all(dir.join("items/level/one.yaml")).unwrap();
+    std::fs::create_dir_all(dir.join("kinds/bad.yaml")).unwrap();
+    let args = json!({"item": "level/two", "slot": "map", "path": "levels/one-map.json"});
+    assert_eq!(f.refused("check_part", args), "MutationNotPermitted");
+}
+
+/// What `check_part` says of `path` as `item`'s `slot`, and what a
+/// proposal pointing the part at it is refused with (its message).
+fn checked_and_proposed(f: &Fixture, item: &str, slot: &str, path: &str) -> (Value, String) {
+    let args = json!({"item": item, "slot": slot, "path": path});
+    let (checked, error) = f.call("check_part", args.clone());
+    assert!(!error, "{checked}");
+    let (refusal, error) = f.call("propose_set_asset", args);
+    assert!(error, "{refusal}");
+    let message = refusal["error"]["message"].as_str().unwrap().to_owned();
+    (checked, message)
+}
+
+#[test]
+fn check_part_refuses_what_a_proposal_refuses_with_the_same_words() {
+    // check_part said `holds: true` of a file the next step refused: it
+    // made the contract check alone, not the whole one a proposal and
+    // landing make.
+    let png = crate::tests::wrong_files::png_of(8, 8);
+    // A whole sheet for a tile sheet's part.
+    let f = levels();
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("tileset/meadow".to_owned());
+        desk.fed.insert("tileset/meadow".to_owned(), 1);
+    });
+    let full = f.workspace.path().join("art/meadow.png");
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, &png).unwrap();
+    let (checked, said) = checked_and_proposed(&f, "tileset/meadow", "tiles", "art/meadow.png");
+    assert_eq!(checked["holds"], false, "{checked}");
+    assert_eq!(checked["problem"], said.as_str());
+    assert!(said.contains("is a tile sheet"), "{said}");
+    assert_eq!(checked["errors"], json!([]));
+    // One picture for a part that keeps a set of them.
+    let f = deck();
+    let full = f.workspace.path().join("made/spring-cover.png");
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, &png).unwrap();
+    let (checked, said) = checked_and_proposed(&f, "deck/spring", "cards", "made/spring-cover.png");
+    assert_eq!(checked["holds"], false, "{checked}");
+    assert!(
+        said.starts_with(checked["problem"].as_str().unwrap()),
+        "{said}"
+    );
+    let first = &checked["errors"][0];
+    assert!(said.contains(first["expected"].as_str().unwrap()), "{said}");
+    assert!(
+        first["pointer"].as_str().unwrap().contains("/pieces/"),
+        "{checked}"
+    );
+}
+
+#[test]
+fn a_sprite_index_is_held_inside_the_sheet_it_names_as_landing_holds_it() {
+    let f = hop();
+    let frames: Vec<Value> = (0..6).map(|n| json!({"x": n * 16, "y": 0})).collect();
+    let index = json!({
+        "frame_size": "16x16", "fps": 8, "sheet": "hop.png",
+        "states": [{"name": "hop", "frames": frames}],
+    });
+    let sheet = crate::tests::wrong_files::png_of(32, 16);
+    wrote(&f, "art/frog/hop.json", &index.to_string());
+    std::fs::write(f.workspace.path().join("art/frog/hop.png"), &sheet).unwrap();
+    let args = json!({"item": "creature/frog", "slot": "sprite", "path": "art/frog/hop.json"});
+    let (checked, error) = f.call("check_part", args);
+    assert!(!error, "{checked}");
+    assert_eq!(checked["holds"], false, "{checked}");
+    // The same problems landing finds, given the sheet's measured size.
+    let catalog =
+        polywright_context::kind::KindCatalog::with_project(crate::tests::wrong_files::hop_kinds())
+            .0;
+    let frog = crate::tests::wrong_files::hop_items()[2].clone();
+    let bytes = index.to_string().into_bytes();
+    let landing = polywright_core::kind::contracts::files::check_file(
+        &catalog,
+        &frog,
+        "sprite",
+        (&bytes, "application/json"),
+        Some((32, 16)),
+        &polywright_core::kind::contracts::files::unlinked,
+    );
+    let Some(Err(landing)) = landing else {
+        panic!("landing holds it")
+    };
+    let errors: Vec<ContractError> = serde_json::from_value(checked["errors"].clone()).unwrap();
+    assert_eq!(errors, landing);
+    assert_eq!(errors[0].expected, "a 16x16 frame inside the 32x16 sheet");
+    // With no sheet beside it to measure, at the project's top, or a
+    // "sheet" that is no picture, or no sheet named, the frames are not
+    // placed, and the index holds.
+    let mut unnamed = index.clone();
+    unnamed.as_object_mut().unwrap().remove("sheet");
+    for (path, doc) in [("hop.json", index.clone()), ("art/frog/hop.json", unnamed)] {
+        wrote(&f, path, &doc.to_string());
+        let args = json!({"item": "creature/frog", "slot": "sprite", "path": path});
+        let (checked, _) = f.call("check_part", args);
+        assert_eq!(checked["holds"], true, "{path}: {checked}");
+    }
+    std::fs::write(f.workspace.path().join("art/frog/hop.png"), "{}").unwrap();
+    wrote(&f, "art/frog/hop.json", &index.to_string());
+    let args = json!({"item": "creature/frog", "slot": "sprite", "path": "art/frog/hop.json"});
+    let (checked, _) = f.call("check_part", args);
+    assert_eq!(checked["holds"], true, "{checked}");
+}
+
+#[test]
+fn a_file_is_held_to_the_item_as_the_run_s_proposals_leave_it() {
+    // The run proposed a narrower level one, and a new level two of its
+    // own size: each map is held to the size its proposals give, as
+    // landing holds it once they are applied, not to the store's.
+    let f = levels();
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("level/one".to_owned());
+        desk.scope.create_kinds.insert("level".to_owned());
+    });
+    let narrow =
+        r#"{"width":2,"height":1,"tileset":"meadow","grid":[["grass",null]],"entities":[]}"#;
+    wrote(&f, "levels/narrow.json", narrow);
+    let check = |item: &str| {
+        let args = json!({"item": item, "slot": "map", "path": "levels/narrow.json"});
+        f.call("check_part", args).0
+    };
+    assert_eq!(check("level/one")["holds"], false);
+    assert_eq!(check("level/two")["holds"], false);
+    let set = json!({"item": "level/one", "path": "/width", "value": 2});
+    let (staged, error) = f.call("propose_set_field", set);
+    assert!(!error, "{staged}");
+    let made = json!({"kind": "level", "id": "two", "fields": {"width": 2}});
+    let (staged, error) = f.call("propose_create", made);
+    assert!(!error, "{staged}");
+    for item in ["level/one", "level/two"] {
+        let checked = check(item);
+        assert_eq!(checked["holds"], true, "{item}: {checked}");
+        assert_eq!(checked["spec"]["width"], 2, "{item}");
+    }
+    // Nothing was placed: the store still has level one as it was.
+    let run = Run::open(&f.site).unwrap();
+    let one = polywright_context::item::ItemKey::parse("level/one").unwrap();
+    let stored = run.store.backend().load_item(&one).unwrap().unwrap();
+    assert_eq!(stored.fields.get("width"), None);
+    // Proposals that can't be read are said, never taken for none.
+    let proposals = run
+        .staged
+        .dir()
+        .join(polywright_context::stage::PROPOSALS_FILE);
+    std::fs::remove_file(&proposals).unwrap();
+    std::fs::create_dir_all(&proposals).unwrap();
+    let args = json!({"item": "level/one", "slot": "map", "path": "levels/narrow.json"});
+    assert_eq!(f.refused("check_part", args), "MutationNotPermitted");
 }

@@ -29,6 +29,19 @@ pub mod answer;
 pub const WHOLE_IN_CONTENT: &str = "Submit one JSON object, written whole as the text of \
     submit_output's `content`, never as separate arguments; the example shows its shape.";
 
+/// What a project agent's verdict judges, and what never fails it by
+/// itself: said once, in its report's schema ([`CheckedReport::schema`])
+/// and in what every dispatch tells its report stage and the part it makes.
+/// Live, a map that held its contract was failed over a link the level did
+/// not have, code that could not read the map yet, and a parser no stage
+/// ran.
+pub const VERDICT_SCOPE: &str = "The verdict judges the part the task asked for, against the \
+    request and the part's stated contract; a part that breaks either fails. Three things never \
+    fail it by themselves: a link the item does not have (make the part without it and say so \
+    in the report); something outside the task's focus, such as code that does not read the \
+    part's format yet or another item's state (say it in the report, never as a finding); and a \
+    check that could not be run (say it was not run).";
+
 /// What a task's run reported, in fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -420,7 +433,7 @@ impl CheckedReport {
                 "verdict": {
                     "type": "string",
                     "enum": ["pass", "fail"],
-                    "description": "pass when what the task asked for was made and every check of it passed; fail when a check failed or something it asked for was not made. A fail fails the task."
+                    "description": format!("pass when what the task asked for was made and every check of it passed; fail when a check of it failed or something it asked for was not made. A fail fails the task. {VERDICT_SCOPE}")
                 },
                 "findings": {
                     "type": "array",

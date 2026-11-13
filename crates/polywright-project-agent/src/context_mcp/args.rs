@@ -294,6 +294,19 @@ pub(super) struct CheckMade {
     pub slot: String,
 }
 
+/// `check_part`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CheckPart {
+    /// The file the run wrote, by its path in the run's copy of the
+    /// project.
+    pub path: String,
+    /// The item whose part it is for.
+    pub item: String,
+    /// The part.
+    pub slot: String,
+}
+
 /// `media_join`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

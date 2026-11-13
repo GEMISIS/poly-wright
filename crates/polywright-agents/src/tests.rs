@@ -2405,16 +2405,74 @@ fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_b
         .iter()
         .find(|stage| stage["name"] == "design")
         .and_then(|stage| stage["system_prompt"].as_str())
-        .expect("a design stage");
+        .expect("a design stage")
+        .replace("\n  ", " ");
     for phrase in [
-        "writes it in the format `task` states for that part",
+        "writes it in the shape the part's contract says",
+        "items__describe_part",
         "Never fix a format of your own for a part",
-        "checks it against that statement in `task`",
+        "items__check_part ({\"path\": <the file it wrote>, \"item\", \"slot\"})",
+        "checks it against that contract, with items__check_part",
         "has an edge back to the stage that makes it",
         "judges nothing anew",
     ] {
         assert!(design.contains(phrase), "says {phrase:?}");
     }
+    // No dispatch states a part's contract in `task`: the creator never
+    // points a stage there for it.
+    assert!(!design.contains("format `task` states"));
+    assert!(!design.contains("statement in `task`"));
+}
+
+#[test]
+fn the_creator_s_checks_and_reports_judge_the_part_asked_for_and_nothing_beyond_it() {
+    // A map that held its contract was failed over a link its level did
+    // not have, code that could not read the map yet, and a parser no
+    // stage ran.
+    let catalog = catalog();
+    let design = stages(&catalog.agent_creator.graph)
+        .iter()
+        .find(|stage| stage["name"] == "design")
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a design stage")
+        .replace("\n  ", " ");
+    for phrase in [
+        "the part the task asked for, against the request and the part's contract",
+        "a part that breaks either fails",
+        "every check and report stage's prompt says so",
+        "a link the item does not have (the part is made without it, and the report says so)",
+        "something outside the task's focus",
+        "never as a finding",
+        "a check the stage could not run (said as not run)",
+        "pass or fail, judged as above",
+        "holds the file it wrote to it with items__check_part",
+    ] {
+        assert!(design.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
+fn the_creator_is_told_the_store_s_tools_come_unlisted_and_listing_one_narrows() {
+    // A design that listed items__check_part beside its own tools would
+    // keep that one store tool alone, and lose describe_part and every
+    // proposal it needs to hand its part back.
+    let catalog = catalog();
+    let design = stages(&catalog.agent_creator.graph)
+        .iter()
+        .find(|stage| stage["name"] == "design")
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a design stage")
+        .replace("\n  ", " ");
+    for phrase in [
+        "come to every stage that calls tools without being listed",
+        "Listing any items__ tool keeps only the ones listed",
+        "a stage lists them only to narrow itself",
+        "The stage has items__check_part",
+        "as a store tool",
+    ] {
+        assert!(design.contains(phrase), "says {phrase:?}");
+    }
+    assert!(!design.contains("Give that stage items__check_part"));
 }
 
 #[test]
