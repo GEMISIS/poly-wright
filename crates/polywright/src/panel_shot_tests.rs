@@ -144,7 +144,12 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
     ];
     let mut last = None;
     for (suffix, scene) in scenes {
-        let png = camera.shoot(&scene, SHOT_SIZE).unwrap();
+        let shot = camera.shoot(&scene, SHOT_SIZE).unwrap();
+        // Each panel settles and fits its window: nothing is measured cut
+        // off.
+        assert!(shot.settled, "{name}{suffix} did not settle");
+        assert!(shot.cut.is_empty(), "{name}{suffix}: {:?}", shot.cut);
+        let png = shot.png;
         let picture = image::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!(picture.dimensions(), (SHOT_SIZE[0], SHOT_SIZE[1]));
         let first = *picture.get_pixel(0, 0);
@@ -365,6 +370,53 @@ fn a_panel_of_many_components_fits_its_window() {
     assert_eq!(picture.dimensions(), (SHOT_SIZE[0], SHOT_SIZE[1]));
 }
 
+#[test]
+fn a_deep_layout_is_drawn_until_it_settles() {
+    // Splits eight deep, alternating across and down: drawn until a frame
+    // measures what the one before did, then measured (draw asserts it).
+    let root = tempfile::tempdir().unwrap();
+    let store = project(root.path());
+    let mut layout = "s8".to_owned();
+    for depth in (0..8).rev() {
+        let direction = ["vertical", "horizontal"][depth % 2];
+        layout = format!("{{ split: {{ direction: {direction}, a: s{depth}, b: {layout} }} }}");
+    }
+    let mut text = format!("panel_id: deep\ntitle: Deep\nlayout: {layout}\ncomponents:\n");
+    for slot in 0..=8 {
+        text.push_str(&format!(
+            "  - slot: s{slot}\n    component: view.field_grid\n    bind: {{ item: \"entry/a\" }}\n"
+        ));
+    }
+    let spec = panel_spec::yaml::parse_panel(&text).unwrap();
+    draw("deep", &spec, &store);
+}
+
+#[test]
+fn a_layout_is_measured_once_a_frame_measures_what_the_one_before_did() {
+    // It settles on its ninth frame, past six: the cuts it settled on.
+    let mut frames = 0;
+    let (cut, settled) = settle(MOST_FRAMES, &mut || {
+        frames += 1;
+        let cut = match frames >= 8 {
+            true => vec!["kept".to_owned()],
+            false => vec![frames.to_string()],
+        };
+        (frames >= 9, cut)
+    });
+    assert_eq!((frames, settled), (9, true));
+    assert_eq!(cut, ["kept"]);
+    // A frame that moved nothing but cut off something new is not yet it.
+    let mut frames = 0;
+    let (cut, settled) = settle(3, &mut || {
+        frames += 1;
+        (true, vec![frames.to_string()])
+    });
+    assert_eq!((cut, settled), (Vec::<String>::new(), false));
+    // One that never settles reports nothing as cut.
+    let (cut, settled) = settle(5, &mut || (false, vec!["moving".to_owned()]));
+    assert_eq!((cut, settled), (Vec::<String>::new(), false));
+}
+
 /// A picture too big for the GPU once panicked in egui while a panel was
 /// drawn, and egui's texture changes, dropped unapplied as that unwound,
 /// panicked again, which ends the process. A bug while drawing fails just
@@ -403,7 +455,7 @@ fn a_panic_while_drawing_fails_just_that_picture() {
         tabs: &[],
         ..scene
     };
-    let png = camera.shoot(&fine, SHOT_SIZE).unwrap();
+    let png = camera.shoot(&fine, SHOT_SIZE).unwrap().png;
     assert!(image::load_from_memory(&png).is_ok());
 }
 
@@ -463,7 +515,7 @@ fn a_scene_opens_the_tabs_it_names() {
             media: &media,
             tabs,
         };
-        let png = camera.shoot(&scene, SHOT_SIZE).unwrap();
+        let png = camera.shoot(&scene, SHOT_SIZE).unwrap().png;
         let picture = image::load_from_memory(&png).unwrap().to_rgba8();
         picture.pixels().any(|pixel| pixel.0 == MAGENTA)
     };

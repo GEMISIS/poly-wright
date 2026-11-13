@@ -106,26 +106,24 @@ fn a_code_editor_over_a_list_gets_room_for_its_code_at_1200_by_800() {
 }
 
 #[test]
-fn a_strip_of_command_cards_takes_only_the_height_it_needs() {
-    // Where the room is short, the strip's least decides its height (in
-    // a taller window it has the template's share).
-    {
-        let size = SIZES[0];
-        let harness = panel_harness(view_of(BUILD, None), build_host(), size);
-        let run = harness
-            .get_all_by_role_and_label(egui::Role::Button, "Run")
-            .next()
-            .expect("a Run button")
-            .rect();
-        // The strip's cards end a card's padding under their Run button
-        // and a little room more, not a canvas's height under it.
-        let card = card_around(&harness, run);
-        let under = card.bottom() - run.bottom();
-        assert!(
-            under < 60.0,
-            "at {size:?} the command's card runs {under} past its Run button: {card:?}"
-        );
-    }
+fn a_command_card_keeps_its_own_height_in_a_strip() {
+    // Each card shows whole (none scrolls), and a command's card is never
+    // stretched to a taller pane beside it: it ends a card's padding and a
+    // little room under its Run button.
+    let size = SIZES[0];
+    let harness = panel_harness(view_of(BUILD, None), build_host(), size);
+    let run = harness
+        .get_all_by_role_and_label(egui::Role::Button, "Run")
+        .next()
+        .expect("a Run button")
+        .rect();
+    let card = card_around(&harness, run);
+    let under = card.bottom() - run.bottom();
+    assert!(
+        (0.0..60.0).contains(&under),
+        "at {size:?} the command's card runs {under} past its Run button: {card:?}"
+    );
+    assert!(crate::cutoff::cut_off(&harness.ctx).is_empty());
 }
 
 /// Live run 13's Playtest & Tuning: a list beside fields over code beside
@@ -247,30 +245,4 @@ fn an_animation_under_its_sheet_shows_whole_with_its_transport() {
             "at {size:?} the stage {stage:?} is not whole over Play {play:?} in {card:?}"
         );
     }
-}
-
-#[test]
-fn a_second_half_that_needs_more_squeezes_the_first_to_its_least() {
-    use crate::panel::{MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights};
-    // Live run 13's sheet over its animation at 1200 x 800.
-    let (first, second) = pane_heights(385.0, 8.0, 0.55, [220.0, 330.0]).unwrap();
-    assert_eq!(first, MIN_SQUEEZED_HEIGHT);
-    assert_eq!(second, 377.0 - MIN_SQUEEZED_HEIGHT);
-    // Asking for no more than the floor leaves the first its share.
-    let (first, _) = pane_heights(600.0, 0.0, 0.2, [0.0, 0.0]).unwrap();
-    assert_eq!(first, MIN_HALF_HEIGHT);
-}
-
-#[test]
-fn a_pane_needs_what_its_view_says_else_what_it_drew_under_controls() {
-    use crate::panel::LEAST_VIEW;
-    use crate::panel::pane_least;
-    // A canvas, or a code editor, says what it needs.
-    assert_eq!(pane_least(Some(300.0), 10.0, Some(40.0)), Some(340.0));
-    assert_eq!(pane_least(Some(20.0), 10.0, None), Some(LEAST_VIEW));
-    // A command's card says nothing: it needs what it drew.
-    assert_eq!(pane_least(None, 60.0, Some(40.0)), Some(100.0));
-    assert_eq!(pane_least(None, 900.0, Some(40.0)), Some(40.0 + LEAST_VIEW));
-    // With nothing said and no controls, the split shares the room.
-    assert_eq!(pane_least(None, 60.0, None), None);
 }

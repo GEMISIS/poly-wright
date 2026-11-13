@@ -283,14 +283,24 @@ impl Stage {
     }
 }
 
+/// What the last frame drawn with `ctx` measured as cut off in its
+/// panels, each in a sentence naming the component
+/// ([`panel_egui::cutoff::cut_off`]).
+pub fn cut_off(ctx: &egui::Context) -> Vec<String> {
+    panel_egui::cutoff::cut_off(ctx)
+        .iter()
+        .map(|cut| format!("{}: {}", cut.panel, cut.words()))
+        .collect()
+}
+
 /// A harness drawing `ui` alone, styled like the app, for the components
-/// scene.
+/// scene: the picture, and what it measured as cut off ([`cut_off`]).
 pub fn render_ui(
     ui_fn: fn(&mut egui::Ui),
     size: (f32, f32),
     theme: Theme,
     scale: f32,
-) -> Result<image::RgbaImage> {
+) -> Result<(image::RgbaImage, Vec<String>)> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(size.0, size.1))
         .with_pixels_per_point(scale)
@@ -312,5 +322,6 @@ pub fn render_ui(
                 .show(ui, ui_fn);
         });
     harness.run_steps(24);
-    harness.render().map_err(anyhow::Error::msg)
+    let image = harness.render().map_err(anyhow::Error::msg)?;
+    Ok((image, cut_off(&harness.ctx)))
 }

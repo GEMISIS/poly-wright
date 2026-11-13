@@ -170,7 +170,7 @@ pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
 pub use panel_host::snapshot as model_snapshot;
-pub use panel_look::{PanelCamera, SHOT_SIZE, Scene, Slices};
+pub use panel_look::{PanelCamera, SHOT_SIZE, Scene, Shot, Slices};
 pub use scene_media::{NoMedia, SceneMedia, StoreMedia};
 pub use turn::MAX_TOOL_ROUNDS;
 

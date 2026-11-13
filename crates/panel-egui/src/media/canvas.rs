@@ -42,9 +42,6 @@ use crate::views::flow;
 pub const MAX_HEIGHT: f32 = 480.0;
 /// The shortest.
 pub const MIN_HEIGHT: f32 = 180.0;
-/// What the well leaves under it, of a room with an end, for the row
-/// under the picture and a pack's buttons: they show without scrolling.
-pub const UNDER: f32 = 120.0;
 /// What a well filling a room with an end leaves under it: its own row
 /// (the readout and zoom buttons). Its packs' controls are pinned under
 /// the room it was given, so they need none of it.
@@ -60,10 +57,13 @@ pub const SHARED: f32 = 0.42;
 
 /// How tall a well of `shape` (width over height) is, `width` wide, in a
 /// room `room` tall (infinite when the room has no end); `alone` when the
-/// picture has the room to itself.
+/// picture has the room to itself. Alone in a room with an end, the well
+/// is as tall as the room leaves over its row, whatever the picture's
+/// shape (fitted and centred in it): a wide sheet in a tall pane left it
+/// blank under a short well. Elsewhere the shape decides, within bounds.
 pub fn well_height(width: f32, shape: f32, room: f32, alone: bool) -> f32 {
     let most = match (room.is_finite(), alone) {
-        (true, true) => (room - FILLED_UNDER).clamp(MIN_FILLED, MAX_HEIGHT),
+        (true, true) => return (room - FILLED_UNDER).max(MIN_FILLED),
         (true, false) => (room * SHARED).clamp(MIN_HEIGHT, MAX_HEIGHT),
         (false, _) => MAX_HEIGHT,
     };
@@ -208,7 +208,9 @@ pub(crate) fn show_picture(
     let (texture, size) = picture;
     let width = ui.available_width();
     let shape = size.map_or(4.0 / 3.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
-    let height = well_height(width, shape, ui.available_height(), cx.fill);
+    // A row under it that wrapped (a narrow pane) takes more than its own.
+    let room = ui.available_height() - (under_row(ui, cx) - FILLED_UNDER);
+    let height = well_height(width, shape, room, cx.fill);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     well(ui, cx.theme, rect);
     let viewport = match (texture, size) {
@@ -249,14 +251,16 @@ pub(crate) fn navigate(ui: &Ui, cx: &ViewCx<'_>, response: &Response, out: &mut 
 }
 
 /// The row under a picture: a readout (its size) and, with navigation,
-/// the zoom buttons.
+/// the zoom buttons. What it and whatever stands between it and the
+/// picture's well (`well`, the well's bottom: why the picture couldn't be
+/// loaded) take is kept for the next frame ([`under_row`]).
 pub(crate) fn controls_row(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
-    readout: Option<String>,
+    (readout, well): (Option<String>, f32),
     out: &mut ViewResponse,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let row = ui.horizontal_wrapped(|ui| {
         if let Some(readout) = readout {
             ui.label(
                 egui::RichText::new(readout)
@@ -277,6 +281,20 @@ pub(crate) fn controls_row(
             out.fit = true;
         }
     });
+    let under = row.response.rect.bottom() - well;
+    crate::view::keep(ui, cx.id.with(UNDER_ROW), under);
+}
+
+/// Where the height the row under a picture took last frame is kept.
+const UNDER_ROW: &str = "under row";
+
+/// What the row under the picture of the view drawing with `cx` takes:
+/// [`FILLED_UNDER`], or more when it wrapped last frame.
+pub(crate) fn under_row(ui: &Ui, cx: &ViewCx<'_>) -> f32 {
+    let took: f32 = ui
+        .data(|data| data.get_temp(cx.id.with(UNDER_ROW)))
+        .unwrap_or(0.0);
+    took.max(FILLED_UNDER)
 }
 
 /// Draw `region` over the picture.
@@ -470,7 +488,7 @@ impl ViewComponent for ImageCanvas {
         let picture = if ui.cursor().top() > noticed {
             0.0
         } else {
-            MIN_FILLED + FILLED_UNDER
+            MIN_FILLED + under_row(ui, cx)
         };
         crate::view::keep_least_height(ui, cx, above + picture);
         let whole = if picture == 0.0 { above } else { 0.0 };
@@ -550,7 +568,7 @@ impl ViewComponent for ImageCanvas {
             }
             readout
         });
-        controls_row(ui, cx, readout, &mut out);
+        controls_row(ui, cx, (readout, response.rect.bottom()), &mut out);
         out
     }
 }

@@ -307,7 +307,14 @@ const LEAST_WIDTH: &str = "least width";
 /// next frame; drawn again when it changed.
 pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
     keep(ui, cx.id.with(LEAST_HEIGHT), height);
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|data| data.insert_temp(cx.id.with(SAID_IN), pass));
 }
+
+/// Where egui's memory keeps the pass a view last said its least height
+/// in: one that says none in a pass (an empty list, a canvas with nothing
+/// picked) has a natural height in it.
+const SAID_IN: &str = "least height said in";
 
 /// Say that the top `height` of the view drawing with `cx` must show
 /// whole (a sprite's notice, with its pointer and fix): the room it
@@ -325,12 +332,13 @@ pub fn keep_least_width(ui: &Ui, cx: &ViewCx<'_>, width: f32) {
     keep(ui, cx.id.with(LEAST_WIDTH), width);
 }
 
-/// Keep `least` at `id` for the next frame, drawing again when it moved.
-fn keep(ui: &Ui, id: Id, least: f32) {
+/// Keep `least` at `id` for the next frame, drawing again (the layout
+/// not settled) when it moved.
+pub(crate) fn keep(ui: &Ui, id: Id, least: f32) {
     let known: Option<f32> = ui.data(|data| data.get_temp(id));
     if known.is_none_or(|known| (known - least).abs() > 0.5) {
         ui.data_mut(|data| data.insert_temp(id, least));
-        ui.ctx().request_repaint();
+        crate::cutoff::moved(ui);
     }
 }
 
@@ -341,8 +349,12 @@ pub fn whole_height(ui: &Ui, id: Id) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// The least height the view of the instance `id` last said it needs.
+/// The least height the view of the instance `id` said it needs, when it
+/// said one in this pass: a view that grows says it every time it draws.
 pub fn least_height(ui: &Ui, id: Id) -> Option<f32> {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let said: Option<u64> = ui.data(|data| data.get_temp(id.with(SAID_IN)));
+    said.filter(|said| *said == pass)?;
     ui.data(|data| data.get_temp(id.with(LEAST_HEIGHT)))
 }
 

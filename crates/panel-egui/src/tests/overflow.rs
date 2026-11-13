@@ -128,7 +128,7 @@ components:
 "#;
 
 #[test]
-fn a_vertical_split_shares_the_room_so_its_bottom_half_is_on_screen() {
+fn a_vertical_split_gives_its_fields_their_height_and_the_list_the_rest() {
     for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
         let harness = panel_harness(view_of(TOP_AND_BOTTOM, None), FakeHost::brand(), size);
         let row = harness
@@ -138,15 +138,19 @@ fn a_vertical_split_shares_the_room_so_its_bottom_half_is_on_screen() {
             .get_text_input("Honolulu shoreline reference")
             .rect();
         assert!(title.top() > row.bottom(), "{title:?} under {row:?}");
+        // The fields show whole, on screen, at the bottom of the window;
+        // the list over them has the rest.
+        let fields = cards(&harness)
+            .into_iter()
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("the fields' card");
         assert!(
-            title.bottom() <= size.y,
-            "at {size:?} the fields start below the fold: {title:?}"
+            fields.bottom() <= size.y && fields.bottom() > size.y - 20.0,
+            "at {size:?} the fields' card is {fields:?}"
         );
-        // The top half takes about its share, not the whole window.
         assert!(
-            title.top() > size.y * 0.35 && title.top() < size.y * 0.7,
-            "at {size:?} the bottom half starts at {}",
-            title.top()
+            crate::cutoff::cut_off(&harness.ctx).is_empty(),
+            "at {size:?}"
         );
     }
 }
@@ -383,14 +387,19 @@ fn an_editor_with_a_row_of_pictures_keeps_save_in_its_pane_at_1200_by_800() {
         });
         harness.run_ok();
         let picture = canvas(&harness);
-        // The pane's end: the animation's card beside it ends there, and
-        // the strip's card starts a gap under it.
+        // The pane's end: its own card ends there (the card beside it
+        // keeps its own height), and the strip's card starts a gap under
+        // it.
         let all = cards(&harness);
         let beside = all
             .iter()
-            .filter(|card| card.left() > picture.right() && card.top() < picture.center().y)
+            .filter(|card| card.contains(picture.center()))
             .map(|card| card.bottom())
             .fold(f32::INFINITY, f32::min);
+        assert!(
+            crate::cutoff::cut_off(&harness.ctx).is_empty(),
+            "at {size:?}"
+        );
         let under = all
             .iter()
             .filter(|card| card.top() > picture.bottom() && card.left() < picture.center().x)
@@ -771,14 +780,16 @@ fn another_component_in_the_header_keeps_a_row_of_its_own() {
 }
 
 #[test]
-fn a_grid_in_a_short_room_keeps_its_rows_natural() {
+fn a_grid_in_a_short_room_gives_each_row_its_least() {
     let size = egui::vec2(1200.0, 300.0);
     let harness = panel_harness(view_of(FILES, None), files_host(), size);
     let first = harness.get_by_label("data/d1.json").rect();
     let below = harness.get_by_label("data/d3.json").rect();
-    // The long scripts in the first row push the second row past them.
-    assert!(below.top() > size.y, "{below:?}");
+    // The long scripts in the first row scroll their own lines; the
+    // second row comes under it, the panel scrolling to it.
+    assert!(below.top() > first.bottom() + 100.0, "{below:?}");
     assert!(first.top() < size.y);
+    assert!(crate::cutoff::cut_off(&harness.ctx).is_empty());
 }
 
 #[test]
@@ -795,15 +806,22 @@ fn a_sound_with_no_transport_named_still_plays() {
 }
 
 #[test]
-fn a_short_music_player_shrinks_its_waveform_to_keep_its_transport() {
+fn a_short_music_player_keeps_its_height_and_the_panel_scrolls_to_it() {
     let size = egui::vec2(1200.0, 400.0);
     let harness = panel_harness(view_of(LIST_OVER_MUSIC, None), music_host(), size);
+    // Its pane is as tall as the player with its transport: nothing of
+    // it is cut, whether it starts on screen or under it.
     let playhead = harness.get_by_label("Playhead").rect();
+    let card = cards(&harness)
+        .into_iter()
+        .filter(|card| card.contains(playhead.center()))
+        .min_by(|a, b| a.height().total_cmp(&b.height()))
+        .expect("the player's card");
     assert!(
-        playhead.bottom() < size.y - 12.0,
-        "the playhead ends at {}, past its pane",
-        playhead.bottom()
+        playhead.bottom() < card.bottom(),
+        "{playhead:?} in {card:?}"
     );
+    assert!(crate::cutoff::cut_off(&harness.ctx).is_empty());
 }
 
 #[test]
@@ -836,52 +854,4 @@ fn a_wide_short_pane_of_fields_shows_them_all() {
             last.bottom()
         );
     }
-}
-
-#[test]
-fn a_scrolled_pane_keeps_its_card_and_scrolls_inside_it() {
-    // Live run 11's Level Editor at 1200 x 800: its fields' pane scrolled
-    // card and all, so the card's top edge left and the fields ran up to
-    // the pane's edge with nothing round them.
-    let size = egui::vec2(700.0, 420.0);
-    let mut harness = panel_harness(view_of(TOP_AND_BOTTOM, None), FakeHost::brand(), size);
-    let lowest = |harness: &Harness<'static, Bench>| {
-        cards(harness)
-            .into_iter()
-            .max_by(|a, b| a.top().total_cmp(&b.top()))
-            .expect("the fields' card")
-    };
-    let card = lowest(&harness);
-    let title = harness
-        .get_text_input("Honolulu shoreline reference")
-        .rect();
-    harness.hover_at(card.center());
-    for _ in 0..8 {
-        harness.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -120.0),
-            modifiers: egui::Modifiers::NONE,
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-        });
-        harness.step();
-    }
-    harness.run_ok();
-    let moved = harness
-        .get_text_input("Honolulu shoreline reference")
-        .rect();
-    assert!(moved.top() < title.top(), "the fields scrolled: {moved:?}");
-    let after = lowest(&harness);
-    assert_eq!(after, card, "the card stays where the pane is");
-    // What scrolls is clipped inside the card.
-    let clipped = harness
-        .output()
-        .shapes
-        .iter()
-        .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
-        .filter(|shape| {
-            shape.clip_rect.top() > card.top() - 1.0 && shape.clip_rect.top() < card.bottom()
-        })
-        .all(|shape| shape.clip_rect.top() >= card.top());
-    assert!(clipped, "text is clipped inside the card");
 }

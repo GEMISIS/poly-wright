@@ -29,6 +29,8 @@ use crate::view::{
 pub const DOC_FIELDS: [&str; 5] = ["text", "body", "content", "description", "notes"];
 /// What the tabs of an editable document say.
 pub const MODES: [&str; 2] = ["Edit", "Preview"];
+/// How many lines a document filling its pane shows at least.
+pub const READ_LINES: f32 = 8.0;
 
 /// `view.text_doc`.
 pub struct TextDoc;
@@ -193,19 +195,34 @@ impl ViewComponent for TextDoc {
         }
         let code = props.str("language").is_some() || is_code_file(slice);
         if let (true, 0, Some(target)) = (editable, mode, source.target.clone()) {
-            // Filling its pane, the editor needs what stands over it and
-            // its rows at least, for the pane to be sized by it: in an
+            // The editor grows: in its pane it needs what stands over it
+            // and its rows at least, for the pane to be sized by it: in an
             // equal share of a stack it showed four lines of code (live
             // run 13's Godot Build & Code).
-            if cx.fill {
-                let rows = ui.text_style_height(&egui::TextStyle::Monospace) * controls::TEXT_ROWS;
-                crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + rows);
-            }
+            let rows = ui.text_style_height(&egui::TextStyle::Monospace) * controls::TEXT_ROWS;
+            crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + rows);
             return edit(ui, cx, &source, target, code, state);
         }
-        match code {
+        let read = |ui: &mut Ui| match code {
             true => code_block(ui, cx.theme, &source.text),
             false => markdown(ui, cx.theme, &source.text),
+        };
+        // Filling its pane, a document grows: it needs a few lines and
+        // scrolls its own past the pane's height.
+        let room = ui.available_height();
+        if cx.fill && room.is_finite() {
+            let lines = ui.text_style_height(&egui::TextStyle::Body) * READ_LINES;
+            crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + lines);
+            egui::ScrollArea::vertical()
+                .id_salt(cx.id.with("read"))
+                .max_height(room.max(lines))
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    read(ui);
+                });
+        } else {
+            read(ui);
         }
         ViewResponse::default()
     }

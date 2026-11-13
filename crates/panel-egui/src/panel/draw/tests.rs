@@ -193,7 +193,7 @@ fn in_a_short_room_side_by_side_panes_take_their_natural_height() {
     let harness = panel_harness(
         view_of(&list_and_cards(), None),
         FakeHost::brand(),
-        egui::vec2(1000.0, MIN_PANE_HEIGHT - 60.0),
+        egui::vec2(1000.0, 180.0),
     );
     assert!(harness.query_all_by_label("Primary logo").count() >= 1);
     assert!(harness.query_by_label("Title").is_some());

@@ -757,7 +757,7 @@ fn with_script(policy: EditPolicy, fields: serde_json::Value) -> FakeHost {
 }
 
 #[test]
-fn a_script_s_editor_fills_its_pane_and_a_stacked_one_keeps_its_cap() {
+fn a_script_s_editor_fills_its_pane_and_under_fields_takes_what_they_leave() {
     // Live run 8's Gameplay Code showed about 14 lines of a script, and
     // empty space under them.
     let beside = "
@@ -780,15 +780,17 @@ components:
     // The pane is the window's height, less the panel's title and the
     // editor's mode tabs.
     assert!(height > size().y * 0.7, "{height}");
-    // Stacked with another component, it keeps to its cap.
+    // Under the fields, it takes what they leave: it runs to the bottom
+    // of the window, the fields whole over it.
     let stacked = beside.replace(
         "layout: { split: { direction: horizontal, ratio: 0.3, a: side, b: code } }",
         "layout: { template: editor, main: [side, code] }",
     );
     let host = with_script(EditPolicy::Authored, json!({"text": "extends Node"}));
     let harness = run(&stacked, host, None);
-    let height = harness.get_text_input("extends Node").rect().height();
-    assert!(height < size().y * 0.5, "{height}");
+    let editor = harness.get_text_input("extends Node").rect();
+    assert!(editor.bottom() > size().y * 0.85, "{editor:?}");
+    assert!(crate::cutoff::cut_off(&harness.ctx).is_empty());
 }
 
 #[test]

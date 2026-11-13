@@ -11,7 +11,7 @@
 use egui::{Rect, Sense, Ui, vec2};
 use panel_spec::slice::ModelSlice;
 
-use crate::media::canvas::{controls_row, navigate, show_picture};
+use crate::media::canvas::{MIN_FILLED, controls_row, navigate, show_picture, under_row};
 use crate::media::timeline::{duration_of, strip};
 use crate::media::{NOT_MADE, file_name, is_made, note, picture_size, slot_file, well};
 use crate::pack::single_item;
@@ -26,6 +26,9 @@ use crate::views::flow;
 pub const WIDESCREEN: f32 = 16.0 / 9.0;
 /// The tallest a surface gets when the room has no end.
 pub const SURFACE_HEIGHT: f32 = 360.0;
+/// The least room a web view grows to fill; in less it is
+/// [`SURFACE_HEIGHT`] tall.
+pub const MIN_WEB: f32 = 200.0;
 /// A video's scrub strip's height.
 pub const STRIP: f32 = 24.0;
 
@@ -198,6 +201,9 @@ impl ViewComponent for PreviewFrame {
             .map(str::to_owned)
             .or(bound)
             .unwrap_or_default();
+        // It grows to its room, as a canvas does: it needs the least well
+        // and the row under it.
+        crate::view::keep_least_height(ui, cx, MIN_FILLED + under_row(ui, cx));
         let texture = cx.host.frame(&FrameRequest {
             kind: SurfaceKind::Preview,
             source: &source,
@@ -226,7 +232,7 @@ impl ViewComponent for PreviewFrame {
             let delta = response.drag_delta();
             out.pan = Some([delta.x, delta.y]);
         }
-        controls_row(ui, cx, None, &mut out);
+        controls_row(ui, cx, (None, response.rect.bottom()), &mut out);
         out
     }
 }
@@ -245,8 +251,10 @@ impl ViewComponent for Web {
         _state: &mut ComponentState,
     ) -> ViewResponse {
         let entry = props.str("entry").unwrap_or_default();
+        // It grows to its room, needing at least [`MIN_WEB`] of it.
+        crate::view::keep_least_height(ui, cx, MIN_WEB);
         let room = ui.available_height();
-        let height = if room.is_finite() && room >= 200.0 {
+        let height = if room.is_finite() && room >= MIN_WEB {
             room
         } else {
             SURFACE_HEIGHT

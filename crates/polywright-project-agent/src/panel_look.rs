@@ -3,8 +3,9 @@
 //!
 //! When a writer asks for a look (`look_panel`, through the look desk:
 //! [`crate::look_desk`]), its spec is drawn by the window's own renderer,
-//! off screen, in a window of [`SHOT_SIZE`], which a panel fits (what
-//! doesn't fit scrolls inside its component). It is drawn twice
+//! off screen, in a window of [`SHOT_SIZE`] (each component at its natural
+//! height, lists taking what is left), with what it holds but doesn't show
+//! measured ([`Shot::cut`]) and told the vision model. It is drawn twice
 //! ([`PanelCamera`]): with its bindings
 //! resolved against the project's items as they are, and with every binding
 //! empty. The picture with items is kept as the panel's preview
@@ -187,8 +188,23 @@ fn side_by_side(parts: Vec<Vec<TabView>>) -> Vec<TabView> {
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
     /// The panel `scene` shows, laid out and drawn in a window of `size`
-    /// (width and height in points), as PNG bytes, or why it could not be.
-    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String>;
+    /// (width and height in points), or why it could not be.
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String>;
+}
+
+/// A panel drawn by a [`PanelCamera`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shot {
+    /// The picture, as PNG bytes.
+    pub png: Vec<u8>,
+    /// What was measured as cut off once its layout settled, each in a
+    /// sentence (`panel_egui::cutoff::Cut::words`): what a component holds
+    /// that it doesn't show.
+    pub cut: Vec<String>,
+    /// Whether its layout settled before it was drawn: when it didn't,
+    /// nothing was measured (`cut` is empty), since what a layout still
+    /// moving cuts off is not the panel's.
+    pub settled: bool,
 }
 
 /// The most tokens the vision model may spend on a critique, its reasoning included:
@@ -541,27 +557,68 @@ impl Service {
 /// its tabs ([`tab_views`]), and with none.
 struct Shots {
     /// With items: which tabs were open, and the picture.
-    populated: Vec<(TabView, Vec<u8>)>,
+    populated: Vec<(TabView, Shot)>,
     /// The kinds its lists of a kind's items showed no items of, drawn
     /// with the project's items ([`note_itemless`]).
     itemless: Vec<String>,
     /// With no items, as it opens.
-    empty: Vec<u8>,
+    empty: Shot,
 }
 
 impl Shots {
-    /// Each picture with its file name, in order: with items, then empty.
-    fn named(&self) -> Vec<(String, &[u8])> {
+    /// Each shot with its file name, in order: with items, then empty.
+    fn shots(&self) -> Vec<(String, &Shot)> {
         let many = self.populated.len() > 1;
         let populated = self.populated.iter().enumerate().map(|(at, (_, shot))| {
             let name = match many {
                 true => format!("with-items-{}.png", at + 1),
                 false => "with-items.png".to_owned(),
             };
-            (name, shot.as_slice())
+            (name, shot)
         });
-        let empty = ("empty.png".to_owned(), self.empty.as_slice());
-        populated.chain([empty]).collect()
+        populated
+            .chain([("empty.png".to_owned(), &self.empty)])
+            .collect()
+    }
+
+    /// Each picture with its file name, in order: with items, then empty.
+    fn named(&self) -> Vec<(String, &[u8])> {
+        self.shots()
+            .into_iter()
+            .map(|(name, shot)| (name, shot.png.as_slice()))
+            .collect()
+    }
+
+    /// What was measured as cut off in the shots, beside them, for the
+    /// vision model; `None` when nothing was.
+    fn cut_words(&self) -> Option<String> {
+        let shots = self.shots();
+        let lines: Vec<String> = shots
+            .iter()
+            .flat_map(|(name, shot)| shot.cut.iter().map(move |cut| format!("- {name}: {cut}")))
+            .collect();
+        let unsettled: Vec<&str> = shots
+            .iter()
+            .filter(|(_, shot)| !shot.settled)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let mut words = String::new();
+        if !lines.is_empty() {
+            words.push_str(&format!(
+                "\n\nMeasured as it was drawn, not judged by eye, these show less than they \
+                 hold:\n{}\nReport each as a blocking finding on its component: what it holds \
+                 is cut off.",
+                lines.join("\n")
+            ));
+        }
+        if !unsettled.is_empty() {
+            words.push_str(&format!(
+                "\n\nIn {} the layout was still moving when it was drawn, so nothing in it was \
+                 measured as cut off: judge it by eye.",
+                unsettled.join(", ")
+            ));
+        }
+        (!words.is_empty()).then_some(words)
     }
 
     /// What the screenshots are, in order, for the vision model.
@@ -688,8 +745,8 @@ impl Look {
         let empty = self.camera.shoot(&bare, SHOT_SIZE).map_err(failed)?;
         let previews = self.root.join(PREVIEWS_DIR);
         let kept = std::fs::create_dir_all(&previews)
-            .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated[0].1))
-            .and_then(|()| std::fs::write(previews.join(format!("{id}-empty.png")), &empty));
+            .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated[0].1.png))
+            .and_then(|()| std::fs::write(previews.join(format!("{id}-empty.png")), &empty.png));
         if let Err(error) = kept {
             tracing::warn!(panel = %id, %error, "a panel's preview could not be kept");
         }
@@ -767,6 +824,7 @@ impl Look {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
         let said = shots.said();
+        let cut = shots.cut_words();
         let itemless = shots.itemless.clone();
         let shots = shots.named();
         let blobs: Vec<(String, Arc<[u8]>)> = shots
@@ -798,6 +856,7 @@ impl Look {
         text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
         text.push_str(&itemless_words(&itemless).unwrap_or_default());
         text.push_str(&caption_words(&self.spec).unwrap_or_default());
+        text.push_str(&cut.unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request

@@ -58,15 +58,17 @@ pub const MIN_FITTED_STAGE: f32 = 32.0;
 /// What an animation filling a room leaves under its stage: its caption.
 pub const STAGE_UNDER: f32 = 24.0;
 
-/// The side of an animation's stage `width` wide in a room `room` tall:
-/// filling the room (`fill`; its controls pinned under it), it shrinks to
-/// leave its caption in view, down to [`MIN_FITTED_STAGE`], so it shows
-/// whole over its controls however short its pane (live run 13's was
-/// cropped to its top 47 points: it kept [`MIN_STAGE`] in less).
+/// The height of an animation's stage `width` wide in a room `room` tall:
+/// filling the room (`fill`; its controls pinned under it), it is as tall
+/// as the room leaves over its caption, the frame fitted in it, down to
+/// [`MIN_FITTED_STAGE`] in a short room, so it shows whole over its
+/// controls however short its pane (live run 13's was cropped to its top
+/// 47 points: it kept [`MIN_STAGE`] in less). Elsewhere it is square, at
+/// most [`STAGE`].
 pub fn stage_side(width: f32, room: f32, fill: bool) -> f32 {
     let side = width.min(STAGE);
     match fill && room.is_finite() {
-        true => side.min((room - STAGE_UNDER).max(MIN_FITTED_STAGE)),
+        true => (room - STAGE_UNDER).max(MIN_FITTED_STAGE),
         false => side,
     }
 }
@@ -536,10 +538,15 @@ impl ViewComponent for SpriteSheet {
         let chosen = shown.as_ref().and_then(|shown| shown.frame);
         let mut clicked = None;
         let theme = cx.theme;
+        // Each frame is a tile of its own size, so a row too narrow for
+        // them all wraps onto the next line instead of running past the
+        // pane's edge.
+        let tile = vec2(TILE, TILE + cx.theme.caption_size * 2.0);
+        let down = egui::Layout::top_down(egui::Align::Min);
         ui.horizontal_wrapped(|ui| {
             for (index, frame) in frames.iter().enumerate() {
                 let response = ui
-                    .vertical(|ui| {
+                    .allocate_ui_with_layout(tile, down, |ui| {
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(TILE, TILE), Sense::click_and_drag());
                         well(ui, theme, rect);

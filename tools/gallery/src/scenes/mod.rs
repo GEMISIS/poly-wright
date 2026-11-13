@@ -27,6 +27,7 @@
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
 //! | `task_agent_page.rs` | one agent open in a finished task: a failed check, files made, other JSON | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
+//! | `fit.rs` | panels fitting their window: media over a long form, a list with a note and busy rows, tabs over a form, a sprite editor over its fields, a panel taller than its window | panels |
 
 mod about;
 mod agent_editing;
@@ -41,6 +42,7 @@ mod creator;
 mod drawer;
 mod editor;
 mod files;
+mod fit;
 mod kit;
 mod landing;
 mod onboarding;
@@ -172,5 +174,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(catalog::scenes());
     scenes.extend(states::scenes());
     scenes.extend(buttons::scenes());
+    scenes.extend(fit::scenes());
     scenes
 }

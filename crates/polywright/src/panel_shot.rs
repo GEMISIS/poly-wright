@@ -1,10 +1,12 @@
 //! Written panels drawn off screen, for their visual check and preview
 //! ([`polywright_project_agent::PanelCamera`]): the panel's spec, its
 //! bindings resolved by the scene, laid out by panel-egui in PolyWright's
-//! own theme and fonts in a window of the size asked for (a panel fits its
-//! window: what doesn't fit scrolls inside its component), with the tabs
+//! own theme and fonts in a window of the size asked for (each component
+//! at its natural height, lists taking what is left, the panel scrolling
+//! when it is taller than the window), with the tabs
 //! the scene opens, then rendered
-//! by egui's wgpu renderer into a texture and read back as PNG.
+//! by egui's wgpu renderer into a texture and read back as PNG, with what
+//! the last frame measured as cut off.
 //!
 //! It runs on the service's blocking pool, never the UI thread, on the
 //! window's own GPU device when it shares one, else on a device of its own
@@ -39,13 +41,9 @@ use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, EditPolicy};
 use pipeui_sys::{Gpu, TARGET_FORMAT, read_rgba, target_texture};
 use polywright_core::worker::TrackInfo;
-use polywright_project_agent::{PanelCamera, Scene};
+use polywright_project_agent::{PanelCamera, Scene, Shot};
 use polywright_ui::theme::{self, Appearance};
 use serde_json::Value;
-
-/// How many frames a picture is laid out over: egui sizes some things
-/// from the frame before (a split's panes, a row's height).
-pub const SETTLE_FRAMES: usize = 4;
 
 /// The page's background, under the panel, as the workspace's dark one.
 const PAGE: wgpu::Color = wgpu::Color {
@@ -91,7 +89,7 @@ impl OffscreenCamera {
 impl PanelCamera for OffscreenCamera {
     /// [`PanelCamera::shoot`]; a panic while drawing is a bug in
     /// PolyWright, and fails just this picture.
-    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String> {
         let drawn = polywright_core::contain::catch(|| self.draw(scene, size));
         drawn.unwrap_or_else(|panic| Err(format!("PolyWright couldn't draw the panel: {panic}")))
     }
@@ -99,10 +97,12 @@ impl PanelCamera for OffscreenCamera {
 
 impl OffscreenCamera {
     /// [`PanelCamera::shoot`], uncaught.
-    fn draw(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn draw(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String> {
         let gpu = self.gpu()?;
-        let (shapes, textures) = lay_out(scene, (size, gpu.max_texture_side()));
-        render(&gpu, &shapes, textures.first(textures.len()), size).and_then(|rgba| png(size, rgba))
+        let (shapes, textures, (cut, settled)) = lay_out(scene, (size, gpu.max_texture_side()));
+        render(&gpu, &shapes, textures.first(textures.len()), size)
+            .and_then(|rgba| png(size, rgba))
+            .map(|png| Shot { png, cut, settled })
     }
 }
 
@@ -304,16 +304,22 @@ impl Drop for Deltas {
     }
 }
 
-/// Lay the panel `scene` shows out in a window of `size`, over
-/// [`SETTLE_FRAMES`] frames, in PolyWright's dark theme, its pictures
-/// uploaded as its views ask for them: the last frame's shapes, and every
-/// texture change the frames made, in order. `largest` is the longest side
-/// a picture on the camera's GPU may have: egui otherwise assumes 2048, and
-/// scales any larger picture down.
+/// Lay the panel `scene` shows out in a window of `size` until it settles
+/// ([`settle`]: egui sizes a split's panes and a row's height from the
+/// frame before), in PolyWright's dark theme, its pictures uploaded as its
+/// views ask for them: the last frame's shapes, every texture change the
+/// frames made, in order, and what it cut off once settled
+/// ([`panel_egui::cutoff::cut_off`]), in words, with whether it settled.
+/// `largest` is the longest side a picture on the camera's GPU may have:
+/// egui otherwise assumes 2048, and scales any larger picture down.
 fn lay_out(
     scene: &Scene<'_>,
     (size, largest): ([u32; 2], usize),
-) -> (Vec<egui::epaint::ClippedPrimitive>, Deltas) {
+) -> (
+    Vec<egui::epaint::ClippedPrimitive>,
+    Deltas,
+    (Vec<String>, bool),
+) {
     let ctx = egui::Context::default();
     theme::install(&ctx, Appearance::Dark);
     let mut view = PanelView::new(
@@ -334,7 +340,7 @@ fn lay_out(
     };
     let mut textures = Deltas::default();
     let mut shapes = Vec::new();
-    for _ in 0..SETTLE_FRAMES {
+    let laid = settle(MOST_FRAMES, &mut || {
         let output = ctx.run_ui(input.clone(), |ui| {
             egui::Frame::central_panel(ui.style()).show(ui, |ui| {
                 view.show(ui, &host);
@@ -342,8 +348,35 @@ fn lay_out(
         });
         textures.push(output.textures_delta);
         shapes = ctx.tessellate(output.shapes, 1.0);
+        let cut = panel_egui::cutoff::cut_off(&ctx)
+            .iter()
+            .map(panel_egui::cutoff::Cut::words)
+            .collect();
+        (panel_egui::cutoff::settled(&ctx), cut)
+    });
+    (shapes, textures, laid)
+}
+
+/// The most frames a picture is laid out over before it is taken as it
+/// is: a layout settles over a frame or two for each level its splits go
+/// down, and real panels nest a few deep.
+pub const MOST_FRAMES: usize = 24;
+
+/// What a layout settled on, drawn by `frame` (which says whether it moved
+/// no measure, and what it cut off, in words) until a frame measures what
+/// the one before it did, at most `most` frames: what was cut off, and
+/// whether it settled. One that never settles says nothing was cut: what
+/// a frame still moving cut off is not the panel's.
+pub fn settle(most: usize, frame: &mut dyn FnMut() -> (bool, Vec<String>)) -> (Vec<String>, bool) {
+    let mut before: Option<Vec<String>> = None;
+    for _ in 0..most {
+        let (still, cut) = frame();
+        if still && before.as_ref() == Some(&cut) {
+            return (cut, true);
+        }
+        before = Some(cut);
     }
-    (shapes, textures)
+    (Vec::new(), false)
 }
 
 /// The view state that opens each tab row at its path on the tab `tabs`

@@ -33,7 +33,7 @@ struct FakeCamera {
 }
 
 impl PanelCamera for FakeCamera {
-    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String> {
         assert_eq!(size, SHOT_SIZE);
         let state = ViewState::default();
         let resolved = scene
@@ -52,8 +52,16 @@ impl PanelCamera for FakeCamera {
         self.tabs.lock().unwrap().push(scene.tabs.to_vec());
         // A failing camera still draws the panel with items.
         match first {
-            true => Ok(b"png".to_vec()),
-            false => self.picture.clone(),
+            true => Ok(Shot {
+                png: b"png".to_vec(),
+                cut: Vec::new(),
+                settled: true,
+            }),
+            false => self.picture.clone().map(|png| Shot {
+                png,
+                cut: Vec::new(),
+                settled: true,
+            }),
         }
     }
 }
@@ -62,7 +70,7 @@ impl PanelCamera for FakeCamera {
 struct BrokenCamera;
 
 impl PanelCamera for BrokenCamera {
-    fn shoot(&self, _: &Scene<'_>, _: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(&self, _: &Scene<'_>, _: [u32; 2]) -> Result<Shot, String> {
         panic!("a bug in the camera")
     }
 }
@@ -993,4 +1001,55 @@ fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
     // The preview is the first tab's.
     let previews = unit.rig.project.root.join(PREVIEWS_DIR);
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
+}
+
+/// A shot of `png` with `cut` measured.
+fn shot(cut: &[&str]) -> Shot {
+    Shot {
+        png: b"png".to_vec(),
+        cut: cut.iter().map(|cut| (*cut).to_owned()).collect(),
+        settled: true,
+    }
+}
+
+#[test]
+fn what_was_measured_as_cut_off_is_told_beside_its_screenshot() {
+    let cut = "Fields (`fields`) is cut off: 120 points of it don't show.";
+    let shots = Shots {
+        populated: vec![
+            (TabView::default(), shot(&[cut])),
+            (TabView::default(), shot(&[])),
+        ],
+        itemless: Vec::new(),
+        empty: shot(&[]),
+    };
+    let words = shots.cut_words().expect("a cut is told");
+    assert!(
+        words.contains(&format!("- with-items-1.png: {cut}")),
+        "{words}"
+    );
+    assert!(words.contains("blocking finding"), "{words}");
+    assert_eq!(shots.named().len(), 3);
+    let whole = Shots {
+        populated: vec![(TabView::default(), shot(&[]))],
+        itemless: Vec::new(),
+        empty: shot(&[]),
+    };
+    assert_eq!(whole.cut_words(), None);
+    // A shot whose layout never settled measured nothing: it is said so,
+    // and nothing in it is asked to be reported.
+    let moving = Shots {
+        populated: vec![(TabView::default(), shot(&[]))],
+        itemless: Vec::new(),
+        empty: Shot {
+            settled: false,
+            ..shot(&[])
+        },
+    };
+    let words = moving.cut_words().expect("an unsettled shot is told");
+    assert!(
+        words.contains("In empty.png the layout was still moving"),
+        "{words}"
+    );
+    assert!(!words.contains("blocking finding"), "{words}");
 }

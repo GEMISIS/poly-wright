@@ -32,6 +32,8 @@ pub const ROW: f32 = 30.0;
 pub const HEADER: f32 = 30.0;
 /// The tallest the rows get before they scroll.
 pub const MAX_ROWS_HEIGHT: f32 = 400.0;
+/// How many rows a table filling its pane shows at least.
+pub const LEAST_ROWS: usize = 4;
 /// A cell's side padding.
 pub const PAD: f32 = 8.0;
 /// The narrowest a column gets.
@@ -400,9 +402,11 @@ impl ViewComponent for Table {
         state: &mut ComponentState,
     ) -> ViewResponse {
         // The note is shown in every state, under the table, and the rows
-        // leave it room.
+        // leave it room: the table's bottom edge, the space after it and
+        // the note's lines.
         let note = caption(ui, cx.theme, props);
-        let reserved = note.as_ref().map_or(0.0, |galley| galley.size().y + INSET);
+        let under = ui.spacing().item_spacing.y + INSET;
+        let reserved = note.as_ref().map_or(0.0, |galley| galley.size().y + under);
         let out = self.table(ui, cx, slice, props, state, reserved);
         if let Some(galley) = note {
             ui.add_space(INSET);
@@ -432,6 +436,7 @@ impl Table {
             return ViewResponse::default();
         };
         let theme = cx.theme;
+        let top = ui.cursor().top();
         let kept = super::with_extensions(items, props);
         let items = kept.as_slice();
         if items.is_empty() {
@@ -475,6 +480,12 @@ impl Table {
                 header_hit =
                     header(ui, cx, columns, &widths, marked).and_then(|at| kept.get(at).copied());
                 let arrange = cx.needs.reorder && sort.is_none();
+                // It grows: in its pane, it needs what stands over its rows,
+                // a few of them, its bottom edge and its note.
+                let few = order.len().min(LEAST_ROWS) as f32 * ROW;
+                let edge = INSET + 1.0;
+                let least = ui.cursor().top() - top + few + edge + reserved;
+                crate::view::keep_least_height(ui, cx, least);
                 let (most, least) =
                     rows_height(cx.fill, ui.available_height() - reserved, order.len());
                 let busy = busy_items(cx);
@@ -702,6 +713,30 @@ pub fn badge_inset(columns: &[Column], widths: &[f32]) -> f32 {
     }
 }
 
+/// The column a running row's badge sits at the end of: the last, or the
+/// one before a numeric last column ([`badge_inset`]).
+pub fn badge_column(columns: &[Column]) -> usize {
+    let last = columns.len().saturating_sub(1);
+    match columns.last() {
+        Some(column) if column.numeric => last.saturating_sub(1),
+        _ => last,
+    }
+}
+
+/// The room a running row's badge takes at the end of its column, a
+/// little space before it included.
+fn badge_room(ui: &Ui, theme: &crate::Theme) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        RUNNING_BADGE.to_owned(),
+        theme.font(theme.caption_size),
+        theme.pending,
+    );
+    galley.size().x + BADGE_CHROME + PAD / 2.0
+}
+
+/// What a running badge adds around its word: its dot and its ends.
+pub const BADGE_CHROME: f32 = 16.0;
+
 /// Where a text of `text_width` starts in `column`'s cell of `width` at
 /// `left`: after its padding, or, for a numeric column, flush right of what
 /// it leaves clear (`gutter`).
@@ -809,9 +844,15 @@ fn row(
     }
     let mut left = rect.left();
     let mut cut = Vec::new();
+    // A running row's badge has its own room at the end of the column it
+    // sits in: that column's text stops short of it.
+    let badge = running.then(|| (badge_column(columns), badge_room(ui, theme)));
     for (place, (column, width)) in columns.iter().zip(widths).enumerate() {
         let text = shown(item, column);
-        let gutter = right_gutter(columns, place);
+        let gutter = match badge {
+            Some((at, room)) if at == place => right_gutter(columns, place) + room,
+            _ => right_gutter(columns, place),
+        };
         let room = width - 2.0 * PAD - gutter;
         let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), room);
         if short {
