@@ -11,7 +11,7 @@ use polywright_core::capability::{
 };
 use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
+use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId, ToolCall};
 
 use crate::BoxFuture;
 
@@ -271,6 +271,9 @@ pub struct Interaction {
     /// For a tool approval: the tool and what it would do, such as
     /// `shell: npm install left-pad`.
     pub tool: Option<String>,
+    /// For a tool approval: the whole call, its name and its arguments as
+    /// they are, when the backend has it. `tool` is its one-line summary.
+    pub call: Option<ToolCall>,
     /// Every answer it offers, by word, in the backend's order, such as
     /// `allow`, `allow-stage`, `allow-run`, `deny` and `deny-feedback` for a
     /// tool approval; empty when the backend does not list them.
@@ -754,6 +757,7 @@ mod tests {
     #[test]
     fn a_request_says_which_answers_it_offers() {
         let request = Interaction {
+            call: None,
             id: "i1".to_string(),
             kind: InteractionKind::ToolApproval,
             prompt: "Allow tool call: `shell`?".to_string(),

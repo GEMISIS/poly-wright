@@ -230,6 +230,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
                 options: Vec::new(),
                 tool: Some("shell: npm test".to_string()),
                 answer_options: scopes(),
+                call: None,
             },
         },
     );
@@ -246,6 +247,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
             // A test run stays in the workspace: no one-way door.
             door: Door::TwoWay,
             options: scopes(),
+            call: None,
         }
     );
     h.next("the waiting status", &|e| {

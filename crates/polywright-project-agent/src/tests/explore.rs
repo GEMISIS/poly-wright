@@ -98,6 +98,7 @@ fn an_existing_project_is_explored_before_its_interview_and_the_creator_reads_th
         options: Vec::new(),
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     };
     let script = FakeTaskScript::Events(vec![
         TaskEvent::NeedsInput {

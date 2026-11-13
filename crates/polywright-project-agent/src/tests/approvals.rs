@@ -9,7 +9,7 @@ use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEv
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::BackendStatus;
-use polywright_core::{Command, Event, Subject, TaskAnswer, TaskId, TaskStatus};
+use polywright_core::{Command, Event, Subject, TaskAnswer, TaskId, TaskStatus, ToolCall};
 use polywright_testkit::wait_until;
 
 use super::support::*;
@@ -63,6 +63,7 @@ fn approval(id: &str, tool: Option<&str>) -> Interaction {
         prompt: "Allow tool call?".to_string(),
         options: Vec::new(),
         tool: tool.map(str::to_string),
+        call: None,
         answer_options: scopes(),
     }
 }
@@ -76,6 +77,7 @@ fn question(id: &str) -> Interaction {
         options: vec!["a.js".to_string(), "b.js".to_string()],
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     }
 }
 
@@ -126,6 +128,35 @@ fn answers_to(h: &Harness, interaction: &str) -> usize {
 
 fn shown(h: &mut Harness, interaction: &str) -> usize {
     h.count(&|e| matches!(e, Event::TaskNeedsInput { interaction: id, .. } if id == interaction))
+}
+
+#[test]
+fn a_long_command_reaches_the_user_whole() {
+    let (mut h, task) = coding(false);
+    let command = (0..30)
+        .map(|n| format!("echo step-{n:02} && sleep 1; true | cat"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(command.chars().count() > 1000);
+    let mut long = approval("i1", Some("shell: echo step-00 && sleep 1; true | cat ..."));
+    long.call = Some(ToolCall {
+        name: "shell".to_string(),
+        arguments: command.clone(),
+    });
+    ask(&h, &task, long);
+    let needs = h.next("the request", &|e| {
+        matches!(e, Event::TaskNeedsInput { .. })
+    });
+    let Event::TaskNeedsInput { call, prompt, .. } = needs else {
+        unreachable!()
+    };
+    let call = call.expect("the whole call");
+    assert_eq!(
+        (call.name.as_str(), call.arguments.as_str()),
+        ("shell", command.as_str())
+    );
+    // The prompt keeps the summary; the dialog's reading takes the whole.
+    assert!(prompt.contains("shell: echo step-00"), "{prompt}");
 }
 
 #[test]

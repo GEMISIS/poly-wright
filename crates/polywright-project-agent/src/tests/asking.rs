@@ -144,6 +144,7 @@ fn database() -> Interaction {
         ],
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     }
 }
 
@@ -234,6 +235,7 @@ fn a_question_nobody_answers_waits_and_the_task_can_still_be_stopped() {
         options: Vec::new(),
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     };
     h.rig.backend.emit(
         &task,

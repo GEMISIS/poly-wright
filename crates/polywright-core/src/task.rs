@@ -663,6 +663,19 @@ pub const COVERS_ONLY: &str = "A later command still asks if it holds a program 
 /// The word of the answer that refuses a tool call and tells the agent why.
 pub const DENY_WITH_NOTE: &str = "deny-feedback";
 
+/// The whole of a tool call a specialist asks to make, as its own data: the
+/// tool's name and the text of its arguments as they are, so a command
+/// keeps its line breaks and nothing is cut. For a write or an edit the
+/// arguments are the path; for a tool with none of the usual ones, the
+/// arguments as JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// The tool's name, such as `bash`.
+    pub name: String,
+    /// What it would run, whole.
+    pub arguments: String,
+}
+
 /// One way a specialist's request can be answered, as the backend lists it:
 /// for a tool approval, [`ALLOW_ONCE`], [`ALLOW_STEP`], [`ALLOW_TASK`],
 /// [`DENY`] and [`DENY_WITH_NOTE`], each only when the request offers it.

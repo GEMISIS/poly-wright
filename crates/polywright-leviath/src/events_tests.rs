@@ -147,6 +147,10 @@ fn questions_become_interactions() {
                 AnswerChoice::new("allow-run", "Allow for the rest of the run"),
                 AnswerChoice::new("deny", "Deny"),
             ],
+            call: Some(polywright_core::ToolCall {
+                name: "shell".into(),
+                arguments: "npm   install\nleft-pad".into(),
+            }),
         }
     );
     for (kind, expected) in [
@@ -166,6 +170,31 @@ fn questions_become_interactions() {
     plain.tool_call = None;
     plain.tool_name = None;
     assert_eq!(interaction(&plain).tool, None);
+}
+
+#[test]
+fn an_approval_carries_the_whole_command() {
+    let command = (0..30)
+        .map(|n| format!("echo step-{n:02} && sleep 1; true | cat"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(command.chars().count() > 1000, "{}", command.len());
+    let mut long = ask(AskKind::ToolApproval);
+    long.tool_call = Some(ToolCallData {
+        tool_name: "bash".into(),
+        raw_arguments: json!({ "command": command }),
+    });
+    let asked = interaction(&long);
+    // The summary stays the short line; the call is the whole.
+    assert!(asked.tool.as_deref().unwrap().ends_with("..."));
+    let call = asked.call.expect("the whole call");
+    assert_eq!(call.name, "bash");
+    assert_eq!(call.arguments, command);
+    // No call, no whole command.
+    long.tool_call = None;
+    assert_eq!(interaction(&long).call, None);
+    // Arguments without a usual key are kept as JSON.
+    assert_eq!(tool_arguments(&json!({ "n": 1 })), "{\"n\":1}");
 }
 
 #[test]

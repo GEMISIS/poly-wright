@@ -178,6 +178,7 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
                 options: Vec::new(),
                 tool: None,
                 answer_options: Vec::new(),
+                call: None,
             },
         },
     );

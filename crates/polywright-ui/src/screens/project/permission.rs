@@ -276,7 +276,7 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
         || "An agent".to_string(),
         |record| agent_name(&record.specialist, ctx.model.agents.list.as_deref()),
     );
-    let mut read = request::read(&request.prompt);
+    let mut read = request::read_call(&request.prompt, request.call.as_ref());
     if let Some(chosen) = state.chosen.get(&current) {
         read.approve = Some(chosen.clone());
     }

@@ -245,6 +245,7 @@ fn permission(stage: &mut Stage) {
         prompt,
         door: Door::OneWay,
         options: fixtures::approval_options(),
+        call: None,
     });
     stage.settle();
 }

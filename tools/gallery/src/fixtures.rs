@@ -600,6 +600,21 @@ pub const SCAFFOLD_COMMAND: &str = "npm pkg set devDependencies.vite=^5.4.10 \
     --no-audit --no-fund && npm test -- --run && npm run build && npx playwright install \
     --with-deps chromium";
 
+/// A setup command of many lines, well past 1,000 characters.
+pub const LONG_COMMAND: &str = r#"set -e
+cd "$PROJECT_DIR" && mkdir -p .cache/setup logs
+npm pkg set devDependencies.vite=^5.4.10 devDependencies.vitest=^2.1.4 devDependencies.@vitejs/plugin-react=^4.3.3
+npm install --no-audit --no-fund 2>&1 | tee logs/install.log | tail -n 20
+npm test -- --run 2>&1 | tee logs/test.log | grep -E 'passed|failed'
+npm run build 2>&1 | tee logs/build.log | tail -n 5
+npx playwright install --with-deps chromium && npx playwright --version | tee logs/playwright.log
+for dir in src/roadmap src/store src/sync src/ui; do ls -la "$dir" | wc -l | xargs echo "$dir files:"; done
+node scripts/check-config.mjs --strict --report .cache/setup/config.json || echo 'config check failed'
+git status --short | head -n 40 | tee .cache/setup/status.txt
+find . -name '*.log' -not -path './node_modules/*' -newer package.json -print0 | xargs -0 wc -c | sort -n | tail -n 10
+curl -fsSL https://registry.npmjs.org/-/ping > .cache/setup/ping.txt; cat .cache/setup/ping.txt
+echo "setup finished at $(date -u +%FT%TZ)" >> logs/setup.log"#;
+
 /// What the project service sends for the task runner's request to use
 /// `tool` with `arguments`: the runner's own question (its copy cut
 /// short), the tool line, and what Allow does.

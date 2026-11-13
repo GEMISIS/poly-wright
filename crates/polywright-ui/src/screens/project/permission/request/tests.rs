@@ -31,6 +31,57 @@ fn a_shell_approval_reads_as_a_command_in_plain_words() {
 }
 
 #[test]
+fn the_whole_call_wins_over_a_cut_summary() {
+    let command = (0..30)
+        .map(|n| format!("echo line-{n:02}; true | cat"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let one_line = command.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = format!("{}...", one_line.chars().take(200).collect::<String>());
+    let call = ToolCall {
+        name: "shell".to_string(),
+        arguments: command.clone(),
+    };
+    let read = read_call(&approval("shell", &cut), Some(&call));
+    let action = read.action.expect("a tool");
+    assert_eq!(action.arguments.as_deref(), Some(command.as_str()));
+    assert_eq!(action.kind, ToolKind::Command);
+    assert!(command.chars().count() > 600);
+    // No call, or one with nothing in it, leaves the prompt's reading.
+    let bare = ToolCall {
+        name: "shell".to_string(),
+        arguments: "  ".to_string(),
+    };
+    for call in [None, Some(&bare)] {
+        let read = read_call(&approval("shell", &cut), call);
+        assert_eq!(read.action.unwrap().arguments, Some(cut.clone()));
+    }
+    // A question has no tool for a call to belong to.
+    assert_eq!(read_call("Which file?", Some(&call)).action, None);
+}
+
+#[test]
+fn a_command_with_quotes_of_its_own_reads_as_the_tool_line() {
+    let command = "cd \"$DIR\" && echo \"a b\" && npm test";
+    let prompt = approval("shell", command);
+    let read = read(&prompt);
+    assert_eq!(read.text, "", "the summary is not a paragraph");
+    let action = read.action.expect("a tool");
+    assert_eq!(action.tool, "shell");
+    assert_eq!(action.arguments.as_deref(), Some(command));
+    let call = ToolCall {
+        name: "shell".to_string(),
+        arguments: format!("set -e\n{command}"),
+    };
+    let read = read_call(&prompt, Some(&call));
+    assert_eq!(read.text, "");
+    assert_eq!(
+        read.action.unwrap().arguments,
+        Some(format!("set -e\n{command}"))
+    );
+}
+
+#[test]
 fn the_question_alone_still_names_the_tool_and_its_arguments() {
     let read = read("Allow tool call: `bash` - `ls -la`?");
     let action = read.action.expect("a tool");

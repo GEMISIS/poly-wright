@@ -16,6 +16,7 @@ fn interaction(kind: InteractionKind, options: &[&str], offers: &[&str]) -> Inte
             .iter()
             .map(|id| AnswerChoice::new(id, &id.replace('-', " ")))
             .collect(),
+        call: None,
     }
 }
 

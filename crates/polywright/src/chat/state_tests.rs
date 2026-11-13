@@ -3,7 +3,7 @@ use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Doo
 use polywright_core::setup::BackendStatus;
 use polywright_core::task::AnswerChoice;
 use polywright_core::task::{COVERS_ONLY, ONLY_ONCE, TaskResult};
-use polywright_core::{ActivityId, DecisionId, TurnId};
+use polywright_core::{ActivityId, DecisionId, ToolCall, TurnId};
 
 use super::super::input::{Input, Scope};
 use super::settle::{NO_FINISHED_TASK, NO_LANDED_TASK};
@@ -85,6 +85,7 @@ fn needs_input(task: &str) -> Event {
         prompt: "run `npm install`?".to_string(),
         door: Door::OneWay,
         options: Vec::new(),
+        call: None,
     }
 }
 
@@ -615,6 +616,7 @@ fn a_question_with_its_own_options_says_how_to_answer_each() {
             AnswerChoice::new("replace", "Replace"),
             AnswerChoice::new("keep", "Keep mine"),
         ],
+        call: None,
     });
     assert_eq!(
         printed,
@@ -632,6 +634,53 @@ fn a_question_with_its_own_options_says_how_to_answer_each() {
             ..
         }
     ));
+}
+
+#[test]
+fn a_command_approval_prints_the_whole_command_under_its_summary() {
+    let mut state = open();
+    let command = (0..30)
+        .map(|n| format!("echo step-{n:02} && sleep 1; true | cat"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let summary: String = command.chars().take(100).collect();
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "int_9".to_string(),
+        prompt: format!(
+            "Allow tool call: `shell`?\nshell: {summary}...\nApprove runs \"shell\" once"
+        ),
+        door: Door::OneWay,
+        options: vec![AnswerChoice::new("allow", "Allow once")],
+        call: Some(ToolCall {
+            name: "shell".to_string(),
+            arguments: command.clone(),
+        }),
+    });
+    assert!(
+        printed.contains("  shell in full:\n    echo step-00"),
+        "{printed}"
+    );
+    for line in command.lines() {
+        assert!(
+            printed.contains(&format!("    {line}\n")),
+            "{line}: {printed}"
+        );
+    }
+    assert!(printed.contains("  /approve"), "{printed}");
+    // A command the prompt already says whole is not printed twice.
+    let again = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "int_10".to_string(),
+        prompt: "Allow tool call: `shell` - `npm test`?\nshell: npm test".to_string(),
+        door: Door::OneWay,
+        options: vec![AnswerChoice::new("allow", "Allow once")],
+        call: Some(ToolCall {
+            name: "shell".to_string(),
+            arguments: "npm test".to_string(),
+        }),
+    });
+    assert!(!again.contains("in full"), "{again}");
 }
 
 #[test]
@@ -728,6 +777,7 @@ fn approval(task: &str, interaction: &str, scopes: &[&str]) -> Event {
         prompt: "shell: npm test".to_string(),
         door: Door::OneWay,
         options,
+        call: None,
     }
 }
 
@@ -835,6 +885,7 @@ fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
         prompt: "continue?".to_string(),
         door: Door::TwoWay,
         options: Vec::new(),
+        call: None,
     });
     assert!(
         text.starts_with("task #abc123 needs your input: continue?\n"),
@@ -1863,6 +1914,7 @@ fn each_scope_says_what_the_backend_says_it_covers() {
         prompt: "shell: node --check app.js && npm test".to_string(),
         door: Door::TwoWay,
         options,
+        call: None,
     });
     // The run scope keeps nothing, so it is not offered; what the step's
     // covers leaves out is said under it.
@@ -1909,6 +1961,7 @@ fn a_step_that_keeps_nothing_points_at_the_task_that_does() {
         prompt: "shell: npm test".to_string(),
         door: Door::TwoWay,
         options,
+        call: None,
     });
     assert!(
         printed.contains("For longer: /approve task (covers: npm test), /approve all."),
@@ -1943,6 +1996,7 @@ fn a_command_leviath_keeps_nothing_of_is_offered_only_once_and_says_why() {
         prompt: "shell: G=/opt/godot; $G --version".to_string(),
         door: Door::TwoWay,
         options,
+        call: None,
     });
     assert_eq!(
         printed,

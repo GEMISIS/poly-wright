@@ -225,6 +225,7 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
                         AnswerChoice::new("yes", "Yes"),
                         AnswerChoice::new("no", "No"),
                     ],
+                    call: None,
                 }
             },
             finished_ok(),
@@ -669,6 +670,7 @@ async fn a_sub_agent_s_question_is_reported_and_its_run_noted_for_the_answer() {
         prompt: "Sub-agent write_panel asks: Allow tool call".into(),
         options: Vec::new(),
         tool: Some("shell".into()),
+        call: None,
         answer_options: Vec::new(),
     };
     let needs = TaskEvent::NeedsInput {
@@ -725,6 +727,7 @@ async fn a_watcher_started_again_finds_a_sub_agent_s_open_request_in_its_read() 
                 prompt: "Sub-agent r2 asks: Allow tool call".into(),
                 options: Vec::new(),
                 tool: Some("shell".into()),
+                call: None,
                 answer_options: Vec::new(),
             },
         }]

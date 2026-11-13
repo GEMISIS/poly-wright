@@ -11,6 +11,7 @@ fn request(offers: &[&str]) -> NeedsInput {
         prompt: "Allow tool call: `shell`?".to_string(),
         door: Door::OneWay,
         options: offers.iter().map(|id| AnswerChoice::new(id, id)).collect(),
+        call: None,
     }
 }
 

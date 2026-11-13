@@ -268,6 +268,7 @@ impl Model {
                 prompt,
                 door,
                 options,
+                call,
             } => {
                 let known = self.tasks.needs_input.get(&task);
                 if known.is_none_or(|old| old.interaction != interaction) {
@@ -284,6 +285,7 @@ impl Model {
                         prompt,
                         door,
                         options,
+                        call,
                     },
                 );
             }
