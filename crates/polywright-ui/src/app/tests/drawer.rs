@@ -311,3 +311,20 @@ fn the_floating_drawer_leaves_the_toolbar_in_reach_under_a_menu_strip() {
     assert!(!rig.project_screen().ui_state.drawer_open);
     assert!(!rig.has_label(CLOSE));
 }
+
+#[test]
+fn the_floating_drawer_draws_in_a_window_too_small_for_it() {
+    let _trace = tracing_guard();
+    // Far under the minimum window (reachable by zooming): neither side of
+    // the sheet may go below nothing, which egui refuses.
+    for size in [egui::vec2(960.0, 120.0), egui::vec2(60.0, 700.0)] {
+        let mut rig = Setup {
+            size,
+            ..Setup::default()
+        }
+        .build()
+        .loaded();
+        rig.harness.run();
+        rig.harness.run();
+    }
+}
