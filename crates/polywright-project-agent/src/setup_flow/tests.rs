@@ -149,3 +149,20 @@ fn each_part_of_setting_up_runs_its_step() {
     assert_eq!(step_of("slice_media_2"), None);
     assert_eq!(step_of("refresh_jobs"), None);
 }
+
+#[test]
+fn the_deriver_is_given_the_accepted_proposal_without_the_designer_s_request() {
+    let mut record = record(CreatorMode::NewProject, &[]);
+    assert_eq!(accepted_proposal(&record), None, "no request kept");
+    record.panels_request = Some("Plan some panels.".to_string());
+    assert_eq!(accepted_proposal(&record), None, "no proposal in it");
+    let lead = crate::generate::ACCEPTED_LEAD;
+    record.panels_request = Some(format!(
+        "{}\n\n{lead}\nName: Notes\nStarting setup: `make test` runs the tests.",
+        crate::generate::STARTING_REQUEST
+    ));
+    assert_eq!(
+        accepted_proposal(&record).as_deref(),
+        Some(format!("{lead}\nName: Notes\nStarting setup: `make test` runs the tests.").as_str())
+    );
+}

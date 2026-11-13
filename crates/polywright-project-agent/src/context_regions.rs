@@ -18,6 +18,7 @@
 //! | `attachments` | keyed, 20 | `attachment/<id>` | 2,000 | grows | what the user attached |
 //! | `file_refs` | keyed, 8 | path, or `path:a-b` | 8,000 | grows | files asked about from the editor |
 //! | `files` | pinned | | 4,000 | rewritten | the project tree |
+//! | `commands` | pinned | | 2,000 | rewritten | the command items, with the panels whose buttons run them, for an agent that dispatches |
 //! | `panels` | keyed | panel id | 3,000 | rewritten | the workspace's panels |
 //! | `tasks` | keyed | task id | 8,000 | rewritten | tasks still going, the latest finished, and task_status |
 //! | `focus` | keyed, 12 | `kind/id` | 3,000 | rewritten | the items the latest message is about, and save_item |
@@ -100,6 +101,10 @@ pub(crate) const RECENT_FILE_REFS: usize = 8;
 pub(crate) const FILES: &str = "files";
 /// The most tokens `files` holds.
 pub(crate) const FILES_TOKENS: usize = 4_000;
+/// The project's command items, and the panels whose buttons run them.
+pub(crate) const COMMANDS: &str = "commands";
+/// The most tokens `commands` holds.
+pub(crate) const COMMANDS_TOKENS: usize = 2_000;
 /// The workspace's panels.
 pub(crate) const PANELS: &str = "panels";
 /// The most tokens `panels` holds.

@@ -132,7 +132,9 @@ pub(crate) fn design(
     }
 }
 
-fn existing() -> (Harness, ConversationId, TaskId) {
+/// An existing project set up in place, guided, with nothing to scaffold:
+/// the harness, the Project Agent's conversation and the job deriver's task.
+pub(crate) fn existing() -> (Harness, ConversationId, TaskId) {
     let mut proposal = game("guide_me");
     proposal["kinds"][0]["discover"] = json!("enemies/*");
     let mut rig = with_designer(creator_rig(vec![calls(vec![call(

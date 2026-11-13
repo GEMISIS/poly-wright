@@ -908,6 +908,7 @@ fn every_agent_lists_the_context_regions_it_is_given() {
         "attachments",
         "file_refs",
         "files",
+        "commands",
         "panels",
         "tasks",
         "focus",
@@ -1107,6 +1108,40 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
     assert!(!text.contains("For a small panel you can write yourself"));
     let read = &tool(&catalog.project_agent.tools, READ_PANEL).description;
     assert!(read.contains("dispatch the panel_designer"), "{read}");
+}
+
+#[test]
+fn the_project_agent_points_at_the_button_that_builds_runs_or_tests() {
+    // Issue #308: asked to run the game, it started a panel task for a
+    // button and printed a shell line; asked to build it, it proposed a
+    // plan of other work.
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        "- `commands`: the project's command items, each with what it runs and the panels whose \
+         buttons run it. Only when it has some.",
+        "When the user asks only for what a command item in `commands` runs, the project as it \
+         is built, started or tested, say which button does it and on which panel, as \
+         `commands` lists it: the press is theirs, behind its approvals.",
+        // Review of #308: "build the game" in a new project means make it.
+        "Work beyond the press, such as making or changing the project or fixing what a run \
+         showed, is a request like any other; when the words could mean either, name the button \
+         and ask which they meant.",
+        "Don't start a task, change a panel, propose a plan or give a shell line for it.",
+        "When no item runs it and the project's files name the line, make the command item and \
+         attach its button in one step, as below; when nothing names one, say so.",
+        "Never run it yourself: the user's press runs it, behind its approvals.",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    // The rule comes before how a command item is made, which it points to.
+    let points = text
+        .find("When the user asks only for what a command item")
+        .unwrap();
+    let makes = text
+        .find("When the user asks for a button that runs something")
+        .unwrap();
+    assert!(points < makes);
 }
 
 #[test]

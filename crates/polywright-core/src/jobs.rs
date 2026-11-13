@@ -86,7 +86,48 @@ pub struct Job {
     pub agents: Vec<String>,
     /// The commands it runs, as the project gives them.
     pub commands: Vec<String>,
+    /// Why it has no command yet, when it is one that runs one (a build,
+    /// a run, the tests) and no project file names its line: "no project
+    /// file names a run line". Empty otherwise.
+    pub no_command: String,
 }
+
+impl Job {
+    /// Why the job has no command yet, or `None` when it has one or needs
+    /// none: the reason the deriver gave ([`Job::no_command`]), else, for a
+    /// job that needs a panel and names nothing a panel could hold (no
+    /// command, kind, file or agent), [`NOTHING_NAMED`]. Such a job came
+    /// back from the deriver of live run 9 with no reason, and planning a
+    /// panel for it made a Run button with nothing to run (issue #308).
+    pub fn commandless(&self) -> Option<&str> {
+        if !self.commands.is_empty() {
+            return None;
+        }
+        match self.no_command.trim() {
+            "" => (self.need == Need::Panel && !self.holds_more()).then_some(NOTHING_NAMED),
+            why => Some(why),
+        }
+    }
+
+    /// Whether the job needs a panel of its own: it needs one, and has a
+    /// command or names something besides it a panel holds (a kind, a file
+    /// or an agent). A job with no command yet that names nothing else
+    /// gets none: its panel would hold only a Run button with nothing to
+    /// run. One that names more keeps its panel, with no Run button.
+    pub fn needs_panel(&self) -> bool {
+        self.need == Need::Panel && (self.commandless().is_none() || self.holds_more())
+    }
+
+    /// Whether the job names a kind, a file or an agent: something a panel
+    /// holds besides a Run button.
+    fn holds_more(&self) -> bool {
+        !(self.kinds.is_empty() && self.files.is_empty() && self.agents.is_empty())
+    }
+}
+
+/// Why a job that needs a panel and names nothing it could hold has no
+/// command, when the deriver gave no reason.
+pub const NOTHING_NAMED: &str = "nothing names the line it runs";
 
 /// The kinds and agents a project had at some point, by id.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,9 +241,9 @@ impl Jobs {
         problems
     }
 
-    /// The jobs that need a panel.
+    /// The jobs that need a panel of their own ([`Job::needs_panel`]).
     pub fn panel_jobs(&self) -> impl Iterator<Item = &Job> {
-        self.jobs.iter().filter(|job| job.need == Need::Panel)
+        self.jobs.iter().filter(|job| job.needs_panel())
     }
 
     /// The list as an agent reads it, one job a line: "- tune-enemy (per
@@ -217,6 +258,9 @@ impl Jobs {
         text
     }
 }
+
+/// How a job that has no command yet says so, before why.
+pub const NO_COMMAND_YET: &str = "No command yet: ";
 
 /// One job in a line.
 fn job_line(job: &Job) -> String {
@@ -242,6 +286,17 @@ fn job_line(job: &Job) -> String {
         if !list.is_empty() {
             let _ = write!(line, " {label}: {}.", list.join(", "));
         }
+    }
+    if let Some(why) = job.commandless() {
+        let why = why.trim_end_matches('.');
+        let planned = match job.needs_panel() {
+            true => "no Run button",
+            false => "no panel or Run button",
+        };
+        let _ = write!(
+            line,
+            " {NO_COMMAND_YET}{why}, so {planned} is planned for it."
+        );
     }
     line
 }

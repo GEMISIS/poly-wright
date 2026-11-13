@@ -237,11 +237,16 @@ Then decide:
   where its items are listed, so the user makes the rest: say so in the
   brief.
 - Each command item `workflow` lists that a job runs gets one Run button
-  (ctl.run), and one only. Buttons show their own live state and say how
+  (ctl.run), and one only, labelled with the command's title (Build,
+  Run tests), on the panel of the job that runs it. Buttons show their own live state and say how
   a run went, and a view.command card bound to the command shows the end
   of its output, so add no status for them, and no view.log of a command
   (that lists the item's changes, not what it printed) unless `request`
   asks for one. A command `workflow` says was not made gets no button.
+  A Run button or view.command card is planned only on a command item
+  `workflow` lists, never on one that isn't there: nothing in this run
+  can make one. A job `jobs` says has no command yet gets no Run button
+  and no command card; it gets no panel either only when `jobs` says so.
 - Limits and gaps (a command not made, a value no code reads, something
   the panel can't show) go in the brief for the writer to report, never
   as text on the panel.

@@ -11,7 +11,120 @@ fn job(id: &str, need: Need) -> Job {
         files: vec!["src/enemy.gd".to_string()],
         agents: vec!["sprite-artist".to_string()],
         commands: vec!["godot --headless".to_string()],
+        no_command: String::new(),
     }
+}
+
+#[test]
+fn a_job_with_no_command_yet_says_why_and_needs_no_panel() {
+    let run = Job {
+        id: "run".to_string(),
+        title: "Run".to_string(),
+        no_command: " no project file names a run line. ".to_string(),
+        ..Job::default()
+    };
+    assert_eq!(run.commandless(), Some("no project file names a run line."));
+    // A job with a command, or one that runs none, has no such reason.
+    let named = Job {
+        id: "start".to_string(),
+        commands: vec!["npm start".to_string()],
+        ..run.clone()
+    };
+    assert_eq!(named.commandless(), None);
+    assert_eq!(job("tune", Need::Panel).commandless(), None);
+    let jobs = Jobs {
+        jobs: vec![run, named, job("tune", Need::Panel)],
+        ..Jobs::default()
+    };
+    let ids: Vec<&str> = jobs.panel_jobs().map(|job| job.id.as_str()).collect();
+    assert_eq!(ids, ["start", "tune"]);
+    assert!(
+        jobs.text().starts_with(
+            "- run (occasional, needs a panel): Run. No command yet: no project file names a \
+             run line, so no panel or Run button is planned for it.\n"
+        ),
+        "{}",
+        jobs.text()
+    );
+}
+
+#[test]
+fn a_job_with_no_command_that_works_on_items_keeps_its_panel_with_no_run_button() {
+    // Review of #308: a playtest that works on levels and starts their
+    // designer lost its panel along with its Run button.
+    let playtest = Job {
+        id: "playtest-level".to_string(),
+        title: "Playtest a level".to_string(),
+        kinds: vec!["level".to_string()],
+        agents: vec!["level-designer".to_string()],
+        no_command: "no project file names a run line".to_string(),
+        ..Job::default()
+    };
+    assert_eq!(
+        playtest.commandless(),
+        Some("no project file names a run line")
+    );
+    assert!(playtest.needs_panel());
+    let files = Job {
+        id: "edit".to_string(),
+        files: vec!["notes.md".to_string()],
+        no_command: "none".to_string(),
+        ..Job::default()
+    };
+    assert!(files.needs_panel(), "a file is something a panel holds");
+    let jobs = Jobs {
+        jobs: vec![playtest],
+        ..Jobs::default()
+    };
+    assert_eq!(jobs.panel_jobs().count(), 1);
+    assert!(
+        jobs.text().ends_with(
+            "Kinds: level. Agents: level-designer. No command yet: no project file names a run \
+             line, so no Run button is planned for it."
+        ),
+        "{}",
+        jobs.text()
+    );
+}
+
+#[test]
+fn a_panel_job_that_names_nothing_has_no_command_even_with_no_reason_given() {
+    // Review of #308: the deriver may leave `no_command` empty; a panel
+    // job naming no command, kind, file or agent is still left out.
+    let bare = Job {
+        id: "run".to_string(),
+        title: "Run".to_string(),
+        ..Job::default()
+    };
+    assert_eq!(bare.commandless(), Some(NOTHING_NAMED));
+    assert!(!bare.needs_panel());
+    // A request to an agent naming nothing is not one.
+    let ask = Job {
+        need: Need::Agent,
+        ..bare.clone()
+    };
+    assert_eq!(ask.commandless(), None);
+    assert!(!ask.needs_panel());
+    let jobs = Jobs {
+        jobs: vec![bare],
+        ..Jobs::default()
+    };
+    assert_eq!(jobs.panel_jobs().count(), 0);
+    assert!(
+        jobs.text().ends_with(
+            "No command yet: nothing names the line it runs, so no panel or Run button is \
+             planned for it."
+        ),
+        "{}",
+        jobs.text()
+    );
+    // A jobs file saved before `no_command` was asked for still reads.
+    let old: Jobs = serde_json::from_str(
+        r#"{"jobs": [{"id": "run", "title": "Run", "need": "panel", "commands": ["make run"]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(old.jobs[0].no_command, "");
+    assert_eq!(old.jobs[0].commandless(), None);
 }
 
 #[test]

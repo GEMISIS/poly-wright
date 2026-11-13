@@ -14,6 +14,7 @@ mod blueprints;
 mod budget;
 mod bug_report;
 mod capabilities;
+mod commands_after_scaffold;
 mod contain;
 mod control;
 mod conversations;

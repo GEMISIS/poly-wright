@@ -290,7 +290,7 @@ impl Service {
             false => Vec::new(),
         };
         let mut workflow = vec![self.workflow_input()];
-        workflow.extend(crate::seed_commands::commands_text(&self.command_items()));
+        workflow.extend(self.commands_input());
         workflow.extend(crate::seed_commands::refused_text(&refused));
         let workflow = workflow.join("\n\n");
         launch.context.extend([

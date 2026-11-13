@@ -343,7 +343,7 @@ fn jobs_that_do_not_read_well_are_kept_with_what_is_wrong() {
         .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
     let unit = unit(rig, Some(deriving));
     let jobs = json!({"jobs": [
-        {"id": "a", "title": "A", "frequency": "daily", "need": "panel"},
+        {"id": "a", "title": "A", "frequency": "daily", "need": "panel", "kinds": ["note"]},
         {"id": "a", "title": "A", "frequency": "daily", "need": "agent"}
     ]});
     let task = ended("j", TaskStatus::Succeeded, &jobs.to_string());
