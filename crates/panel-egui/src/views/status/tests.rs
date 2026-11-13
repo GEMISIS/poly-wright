@@ -240,6 +240,8 @@ fn a_command_s_card_shows_the_end_of_its_output_with_no_click() {
         title: String::new(),
         since_ms: 0,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }];
     let harness = view_harness(Command, bench, size());
     assert!(harness.query_by_label(RUNNING).is_some());
@@ -272,10 +274,83 @@ fn a_command_s_card_shows_the_end_of_its_output_with_no_click() {
         title: String::new(),
         since_ms: 0,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }];
     let harness = view_harness(Command, bench, size());
     assert!(harness.query_by_label(RUNNING_NO_OUTPUT).is_some());
     assert!(harness.query_by_label(NO_OUTPUT).is_none());
+}
+
+/// The build's run going, having printed `output`, on `step`.
+fn going(output: &str, step: Option<panel_spec::RunStep>) -> panel_spec::Action {
+    panel_spec::Action {
+        key: ActionKey::command("command/build"),
+        state: ActionState::Running,
+        title: String::new(),
+        since_ms: 0,
+        said: String::new(),
+        output: output.to_owned(),
+        step,
+    }
+}
+
+#[test]
+fn a_run_going_shows_what_it_printed_so_far_and_its_step() {
+    // Issue #284: the card showed a run's output only once it ended.
+    let last = json!({"status": "succeeded", "run": "run/build-1", "log": "the last run's line"});
+    let card = ModelSlice::Item {
+        item: item(
+            "command",
+            "build",
+            json!({"title": "Build", "argv": ["make", "all"], "last_run": last}),
+        ),
+    };
+    let step = panel_spec::RunStep {
+        at: 1,
+        of: 3,
+        argv: "cmake -S . -B build".into(),
+    };
+    let mut bench = ViewBench::new(card.clone());
+    bench.host.actions = vec![going("-- Configuring\n-- Generating", Some(step))];
+    let mut harness = view_harness(Command, bench, size());
+    assert!(harness.query_by_label(RUNNING).is_some());
+    let caption = "Step 1 of 3: cmake -S . -B build";
+    assert!(harness.query_by_label(caption).is_some());
+    // What it printed takes the last run's place.
+    let live = harness.get_by_label("-- Configuring\n-- Generating").rect();
+    assert!(harness.query_by_label("the last run's line").is_none());
+    harness.get_by_label(caption).hover();
+    harness.run_ok();
+    assert!(harness.query_all_by_label(caption).count() >= 1);
+    // Printed nothing yet, or only blank lines: the last run's, dimmed, in
+    // the same place.
+    for nothing in ["", "\n\n", " \n\t"] {
+        let mut bench = ViewBench::new(card.clone());
+        bench.host.actions = vec![going(nothing, None)];
+        let harness = view_harness(Command, bench, size());
+        let dimmed = harness.get_by_label("the last run's line").rect();
+        assert!((dimmed.top() - live.top()).abs() < 0.5, "{nothing:?}");
+    }
+    let mut bench = ViewBench::new(never_slice());
+    bench.host.actions = vec![going("\n\n", None)];
+    let harness = view_harness(Command, bench, size());
+    assert!(harness.query_by_label(RUNNING_NO_OUTPUT).is_some());
+    // Ended, the same place again.
+    let harness = view_harness(Command, ViewBench::new(card), size());
+    let ended = harness.get_by_label("the last run's line").rect();
+    assert!((ended.top() - live.top()).abs() < 0.5);
+    // Its text is laid out again when it changes, even at the same length
+    // (a full tail that rolls), and only then.
+    let width = 300.0;
+    let key = |text| output_key(Shown::Live(text), width);
+    assert_eq!(key("a\nb"), key("a\nb"));
+    assert_ne!(key("a\nb"), key("b\nc"));
+    let last = Shown::Last {
+        last: None,
+        dim: true,
+    };
+    assert_ne!(output_key(last, width), key(""));
 }
 
 /// A build command that never ran.
@@ -333,6 +408,8 @@ fn a_run_that_just_ended_says_what_happened_in_the_host_s_words() {
         title: String::new(),
         since_ms: 0,
         said: "Built in under a second".into(),
+        output: String::new(),
+        step: None,
     }];
     let harness = view_harness(Command, bench, size());
     assert!(harness.query_by_label("Built in under a second").is_some());
@@ -362,6 +439,8 @@ fn a_run_that_exited_0_saying_errors_reads_failed_and_shows_its_log() {
         title: String::new(),
         since_ms: 0,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }];
     let harness = view_harness(Command, bench, egui::vec2(320.0, 500.0));
     assert!(harness.query_by_label("Failed: 2 error lines").is_some());
@@ -418,6 +497,8 @@ fn a_command_says_how_its_run_just_ended_over_how_it_last_went() {
             title: String::new(),
             since_ms: 0,
             said: String::new(),
+            output: String::new(),
+            step: None,
         }];
         let harness = view_harness(Command, bench, size());
         assert!(harness.query_by_label(word).is_some(), "{word}");

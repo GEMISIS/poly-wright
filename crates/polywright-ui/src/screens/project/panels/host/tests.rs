@@ -115,6 +115,8 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         title: "Tests".to_owned(),
         since_ms: 1,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }];
     {
         let host = UiHost {
@@ -129,7 +131,8 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             actions: &going,
             tasks: &[],
         };
-        assert_eq!(host.actions(), going.to_vec());
+        // Lent as it is kept, never copied.
+        assert!(std::ptr::eq(host.actions(), &going[..]));
         assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
         assert_eq!(host.kind_schema("none"), None);
         assert_eq!(host.kind_extends("art").as_deref(), Some("file"));

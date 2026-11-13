@@ -178,6 +178,8 @@ pub(crate) fn busy_host() -> FakeHost {
         title: String::new(),
         since_ms: 0,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }];
     host
 }

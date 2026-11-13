@@ -44,7 +44,7 @@ pub mod yaml;
 #[cfg(test)]
 mod fixture_tests;
 
-pub use action::{Action, ActionKey, ActionState, ActionTarget};
+pub use action::{Action, ActionKey, ActionState, ActionTarget, RunStep};
 pub use binding::{Binding, ItemRef, Source, TransformStep};
 pub use catalog::{Catalog, ComponentSpec, PackSpec, TransformSpec};
 pub use error::{ErrorCode, PanelError, Severity, Where};

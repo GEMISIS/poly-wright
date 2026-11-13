@@ -222,7 +222,7 @@ impl ViewComponent for Command {
             ui.add(egui::Label::new(text).wrap());
         }
         let actions = cx.host.actions();
-        let reported = action::find(&actions, &ActionKey::command(&item.key));
+        let reported = action::find(actions, &ActionKey::command(&item.key));
         let last = item.fields.get("last_run").filter(|run| run.is_object());
         let live = reported.is_some_and(|action| action.state.is_live());
         // How it goes, in a block of one height whatever it says, so the
@@ -237,7 +237,13 @@ impl ViewComponent for Command {
             match (reported, last, last_status(item)) {
                 (Some(action), _, _) if action.state.is_live() => {
                     live_line(ui, theme, &action.state);
-                    caption_row(ui, theme, "");
+                    // Which of its steps it is on, whole on hover.
+                    let step = action.step.as_ref().map(panel_spec::RunStep::words);
+                    let step = step.unwrap_or_default();
+                    let row = caption_row(ui, theme, &step);
+                    if !step.is_empty() {
+                        row.on_hover_text(step);
+                    }
                 }
                 // Its record says how its newest run went, whole.
                 (_, Some(last), _) => last_run(ui, theme, last),
@@ -265,9 +271,18 @@ impl ViewComponent for Command {
         });
         // The end of what it said, under its status, failed or not, with
         // no click (issue #268: it sat behind a button, and a log pane
-        // showed the item's changes instead). Dimmed while a new run goes:
-        // it is the last run's.
-        output(ui, cx, last, live);
+        // showed the item's changes instead). While a run goes, what it
+        // printed so far as it arrives (issue #284); dimmed until it
+        // prints, the last run's.
+        let printing = reported
+            .filter(|_| live)
+            .map(|action| action.output.as_str())
+            .filter(|output| said_something(output));
+        let shown = match printing {
+            Some(text) => Shown::Live(text),
+            None => Shown::Last { last, dim: live },
+        };
+        output(ui, cx, shown);
         ViewResponse::default()
     }
 }
@@ -306,8 +321,9 @@ pub const NO_OUTPUT: &str = "Its output shows here once it runs.";
 /// What the output block of a run that said nothing says.
 pub const SAID_NOTHING: &str = "It printed nothing.";
 
-/// What the output block of a command running with no earlier output says.
-pub const RUNNING_NO_OUTPUT: &str = "Running. Its output shows here when it ends.";
+/// What the output block of a command running that has printed nothing
+/// yet, with no earlier output to show, says.
+pub const RUNNING_NO_OUTPUT: &str = "Running. Nothing printed yet.";
 
 /// The error lines `last` says it printed.
 fn error_lines(last: Option<&Value>) -> Vec<&str> {
@@ -319,31 +335,66 @@ fn error_lines(last: Option<&Value>) -> Vec<&str> {
         .collect()
 }
 
+/// Whether `log` has something to read: more than blank lines.
+fn said_something(log: &str) -> bool {
+    !log.trim().is_empty()
+}
+
 /// `last`'s log, when it printed any.
 fn printed(last: Option<&Value>) -> Option<&str> {
     last.and_then(|last| last.get("log"))
         .and_then(Value::as_str)
-        .filter(|log| !log.trim().is_empty())
+        .filter(|log| said_something(log))
 }
 
-/// What the output block of `last` is drawn from, `dim` and `width`
-/// wide: the run it is (its item and when it ended), how much it said,
-/// so it is laid out again only when one of those changes.
-fn output_key(last: Option<&Value>, dim: bool, width: f32) -> u64 {
+/// What the output block shows: what a run going has printed so far
+/// ([`panel_spec::Action::output`]), or how the last run ended (`last`),
+/// `dim` while a new run goes that has printed nothing yet.
+#[derive(Debug, Clone, Copy)]
+enum Shown<'a> {
+    /// What the run going printed so far.
+    Live(&'a str),
+    /// The last run's record.
+    Last {
+        /// Its `last_run`, when it ran.
+        last: Option<&'a Value>,
+        /// Whether a new run goes.
+        dim: bool,
+    },
+}
+
+/// What the output block of `shown` is drawn from, `width` wide: the text
+/// a run going printed so far; or the run it is (its item and when it
+/// ended), how much it said and whether it is dimmed. It is laid out again
+/// only when one of those changes.
+fn output_key(shown: Shown<'_>, width: f32) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let field = |name: &str| last.and_then(|last| last.get(name)).and_then(Value::as_str);
-    (field("run"), field("ended"), printed(last).map(str::len)).hash(&mut hasher);
-    (error_lines(last).len(), dim, width.to_bits()).hash(&mut hasher);
+    width.to_bits().hash(&mut hasher);
+    match shown {
+        // Its length alone stays the same once its tail is full and rolls.
+        Shown::Live(text) => text.hash(&mut hasher),
+        Shown::Last { last, dim } => {
+            let field = |name: &str| last.and_then(|last| last.get(name)).and_then(Value::as_str);
+            (field("run"), field("ended"), printed(last).map(str::len)).hash(&mut hasher);
+            (error_lines(last).len(), dim).hash(&mut hasher);
+        }
+    }
     hasher.finish()
 }
 
-/// The end of `last`'s output (its `log`, else its error lines), scrolled
-/// to its end in a block [`output_height`] tall, each error line in the
-/// error color; `dim` while a new run goes. It is laid out once per run
+/// The output block of `shown`, scrolled to its end in a block
+/// [`output_height`] tall: what a run going printed so far, in the usual
+/// colors; else the end of the last run's output (its `log`, else its
+/// error lines), each error line in the error color, all dimmed while a
+/// new run goes that has printed nothing yet. It is laid out once per text
 /// and width ([`output_key`]), not on every frame.
-fn output(ui: &mut Ui, cx: &ViewCx<'_>, last: Option<&Value>, dim: bool) {
+fn output(ui: &mut Ui, cx: &ViewCx<'_>, shown: Shown<'_>) {
     let theme = cx.theme;
+    let (last, dim) = match shown {
+        Shown::Live(_) => (None, false),
+        Shown::Last { last, dim } => (last, dim),
+    };
     let height = output_height(theme);
     egui::Frame::new()
         .fill(theme.inset)
@@ -359,7 +410,11 @@ fn output(ui: &mut Ui, cx: &ViewCx<'_>, last: Option<&Value>, dim: bool) {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let errors = error_lines(last);
-                    if printed(last).is_none() && errors.is_empty() {
+                    let live = match shown {
+                        Shown::Live(text) => Some(text),
+                        Shown::Last { .. } => None,
+                    };
+                    if live.is_none() && printed(last).is_none() && errors.is_empty() {
                         let empty = match (dim, last.is_some()) {
                             (true, _) => RUNNING_NO_OUTPUT,
                             (false, true) => SAID_NOTHING,
@@ -369,14 +424,15 @@ fn output(ui: &mut Ui, cx: &ViewCx<'_>, last: Option<&Value>, dim: bool) {
                         return;
                     }
                     let width = ui.available_width();
-                    let key = output_key(last, dim, width);
+                    let key = output_key(shown, width);
                     let id = cx.id.with("output-galley");
                     let kept: Option<(u64, Arc<Galley>)> = ui.data(|data| data.get_temp(id));
                     let galley = match kept {
                         Some((at, galley)) if at == key => galley,
                         _ => {
-                            let log =
-                                printed(last).map_or_else(|| errors.join("\n"), str::to_owned);
+                            let log = live
+                                .or(printed(last))
+                                .map_or_else(|| errors.join("\n"), str::to_owned);
                             let mut job = output_job(theme, &log, &errors, dim);
                             job.wrap.max_width = width;
                             let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));

@@ -48,6 +48,8 @@ fn action(key: ActionKey, state: ActionState) -> Action {
         title: String::new(),
         since_ms: now_ms() + 60_000,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }
 }
 

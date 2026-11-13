@@ -367,8 +367,8 @@ impl UiHost<'_> {
 }
 
 impl ViewHost for UiHost<'_> {
-    fn actions(&self) -> Vec<Action> {
-        self.actions.to_vec()
+    fn actions(&self) -> &[Action] {
+        self.actions
     }
 
     fn agent_state(&self, agent: &str) -> Option<ActionState> {

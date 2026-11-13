@@ -551,6 +551,8 @@ fn approvals_runs_and_refusals_have_their_controls() {
             title: "Tests".to_owned(),
             since_ms: 1,
             said: String::new(),
+            output: String::new(),
+            step: None,
         }],
     }));
     settle(&mut rig);

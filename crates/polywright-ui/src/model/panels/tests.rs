@@ -235,6 +235,8 @@ fn action(item: &str, state: panel_spec::ActionState) -> Action {
         title: "artist".to_owned(),
         since_ms: 1,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }
 }
 

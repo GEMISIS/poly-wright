@@ -9,6 +9,9 @@
 //!   [`ActionState::Failed`] with why (timed out, its exit code, the last
 //!   line it said on its error stream), or [`ActionState::Stopped`] when
 //!   the user stopped it or denied its approval.
+//!   While a run goes, its action also carries what it printed so far and
+//!   the step it is on ([`Service::run_heard`]), at the pace its runner
+//!   hands them over ([`super::runner::PACE`]).
 //! - **Agent calls** ([`Call`]): what each button started is kept on this
 //!   machine in `.polywright/local/panel-calls.json` (the newest
 //!   [`MAX_CALLS`]), so the states come back after a restart: a task still
@@ -25,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use panel_spec::{Action, ActionKey, ActionState};
+use panel_spec::{Action, ActionKey, ActionState, RunStep};
 use polywright_core::files::write_atomic;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{Event, PanelEvent};
@@ -34,6 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use super::jobs::Lane;
 use super::lock;
+use super::runner::Heard;
 use crate::service::Service;
 
 /// The file, relative to `.polywright/`.
@@ -83,6 +87,15 @@ struct RunEntry {
     action: Action,
 }
 
+/// What a command's run going has said so far.
+#[derive(Debug, Clone, Default)]
+struct Live {
+    /// What it printed ([`Action::output`]).
+    output: String,
+    /// The step it is on ([`Action::step`]).
+    step: Option<RunStep>,
+}
+
 /// The project's buttons' states.
 pub(crate) struct Actions {
     /// The calls' file.
@@ -91,8 +104,16 @@ pub(crate) struct Actions {
     calls: Mutex<Option<Vec<Call>>>,
     /// Each command run's state, by panel and command item.
     runs: Mutex<BTreeMap<(String, String), RunEntry>>,
+    /// What each run going has printed so far and the step it is on, by
+    /// panel and command item, with the run it is: told with its state
+    /// while it runs.
+    live: Mutex<BTreeMap<(String, String), (u64, Live)>>,
     /// What each panel was last sent.
     sent: Mutex<BTreeMap<String, Vec<Action>>>,
+    /// How long the next list built waits before it is sent (tests: a
+    /// change on another thread meanwhile).
+    #[cfg(test)]
+    pub(crate) stall: Mutex<std::time::Duration>,
     /// Where the file is written and the panels told, in order.
     lane: Arc<Lane>,
 }
@@ -110,7 +131,10 @@ impl Actions {
             file: root.join(MARKER_DIR).join(CALLS_FILE),
             calls: Mutex::new(None),
             runs: Mutex::default(),
+            live: Mutex::default(),
             sent: Mutex::default(),
+            #[cfg(test)]
+            stall: Mutex::default(),
             lane: Lane::new("telling the buttons' states", 1),
         }
     }
@@ -137,6 +161,9 @@ impl Actions {
 
     /// Note `run` of `command` on `panel`, titled `title`, in `state`,
     /// having `said` what happened ([`Action::said`]; empty while it goes).
+    /// A run older than the one noted, or one that ended coming back
+    /// live (its end was noted before it was noted going), changes
+    /// nothing.
     fn set_run(
         &self,
         panel: &str,
@@ -146,17 +173,51 @@ impl Actions {
         state: ActionState,
         said: &str,
     ) {
+        let at = (panel.to_owned(), command.to_owned());
+        // The order every reader takes them in ([`Actions::of`]).
+        let mut live = lock(&self.live);
+        let mut runs = lock(&self.runs);
+        if let Some(known) = runs.get(&at) {
+            let ended = known.run == run && !known.action.state.is_live() && state.is_live();
+            if known.run > run || ended {
+                return;
+            }
+        }
+        // Once it ended, what it printed is its record's.
+        if !state.is_live() && live.get(&at).is_some_and(|(going, _)| *going == run) {
+            live.remove(&at);
+        }
         let action = Action {
             key: ActionKey::command(command),
             state,
             title: title.to_owned(),
             since_ms: now_ms(),
             said: said.to_owned(),
+            output: String::new(),
+            step: None,
         };
-        lock(&self.runs).insert(
-            (panel.to_owned(), command.to_owned()),
-            RunEntry { run, action },
-        );
+        runs.insert(at, RunEntry { run, action });
+    }
+
+    /// Note what `run` of `command` on `panel` said as it goes: the step it
+    /// started, or what it printed so far. A run older than the one noted
+    /// changes nothing.
+    fn set_live(&self, panel: &str, command: &str, run: u64, heard: Heard) {
+        let mut live = lock(&self.live);
+        let at = (panel.to_owned(), command.to_owned());
+        // Runs count from 1: a new entry, or one of a run before, starts
+        // afresh.
+        let entry = live.entry(at).or_default();
+        if entry.0 > run {
+            return;
+        }
+        if entry.0 < run {
+            *entry = (run, Live::default());
+        }
+        match heard {
+            Heard::Step(step) => entry.1.step = Some(step),
+            Heard::Output(output) => entry.1.output = output,
+        }
     }
 
     /// The run `command` of `panel` is, when its state is known.
@@ -182,11 +243,22 @@ impl Actions {
     /// the newest agent call of each key that is live or ended lately.
     fn of(&self, panel: &str, now: u64) -> Vec<Action> {
         let mut by_key: BTreeMap<ActionKey, Action> = BTreeMap::new();
-        for ((owner, _), entry) in lock(&self.runs).iter() {
-            if owner == panel {
-                by_key.insert(entry.action.key.clone(), entry.action.clone());
+        let live = lock(&self.live);
+        for (at, entry) in lock(&self.runs).iter() {
+            if at.0 == panel {
+                let mut action = entry.action.clone();
+                // What a run going said, once it is told going.
+                if let Some((_, said)) = live
+                    .get(at)
+                    .filter(|(run, _)| *run == entry.run && action.state == ActionState::Running)
+                {
+                    action.output = said.output.clone();
+                    action.step = said.step.clone();
+                }
+                by_key.insert(action.key.clone(), action);
             }
         }
+        drop(live);
         let calls = lock(&self.calls);
         for call in calls.iter().flatten().filter(|call| call.panel == panel) {
             let recent = now.saturating_sub(call.since_ms) <= RECENT_MS;
@@ -197,6 +269,8 @@ impl Actions {
                     title: call.title.clone(),
                     since_ms: call.since_ms,
                     said: String::new(),
+                    output: String::new(),
+                    step: None,
                 };
                 by_key.insert(call.key.clone(), action);
             } else {
@@ -336,17 +410,34 @@ impl Service {
         self.emit_actions(panel);
     }
 
+    /// The run `run` of the `command` item `command` on `panel` said
+    /// `heard` as it goes: tell the panel, with its state.
+    pub(crate) fn run_heard(&self, panel: &str, command: &str, run: u64, heard: Heard) {
+        self.panels.actions.set_live(panel, command, run, heard);
+        self.emit_actions(panel);
+    }
+
     /// Tell `panel` where its buttons' work stands, when that differs
-    /// from what it was last told (and always the first time).
+    /// from what it was last told (and always the first time). Building
+    /// the list, comparing it and sending it are one step, under the lock
+    /// of what was sent: lists built on two threads (two runs' hand-overs,
+    /// a run's end) reach the panel in the order they were built. Sending
+    /// takes none of the buttons' locks (what [`Service::emit`] runs on
+    /// this thread looks only at task news), and they are always taken
+    /// after it.
     pub(crate) fn emit_actions(&self, panel: &str) {
+        let mut sent = lock(&self.panels.actions.sent);
         let actions = self.panels.actions.of(panel, now_ms());
+        // Tests: the list built, another thread's change on the way.
+        #[cfg(test)]
         {
-            let mut sent = lock(&self.panels.actions.sent);
-            if sent.get(panel) == Some(&actions) {
-                return;
-            }
-            sent.insert(panel.to_owned(), actions.clone());
+            let stall = std::mem::take(&mut *lock(&self.panels.actions.stall));
+            std::thread::sleep(stall);
         }
+        if sent.get(panel) == Some(&actions) {
+            return;
+        }
+        sent.insert(panel.to_owned(), actions.clone());
         self.emit(Event::Panel(PanelEvent::Actions {
             panel: panel.to_owned(),
             actions,
