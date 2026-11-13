@@ -22,9 +22,18 @@
 //! made or edited. Nothing is ever run here: a command runs only from a
 //! press of its Run button, behind its approvals.
 //!
-//! The designer is told the command items there are ([`commands_text`]),
-//! and the gap review finds a job's command's item by any of its lines
-//! ([`command_for`]).
+//! The designer, and the Project Agent in its `commands` context, are
+//! told the command items there are and the panels whose buttons run each
+//! ([`commands_text`]), so asked to build, run or test the project the
+//! agent points at the button; the gap review finds a job's command's item
+//! by any of its lines ([`command_for`]).
+//!
+//! Setting up, the items are made from the jobs just before the panel
+//! designer starts, and the jobs of a project with a scaffold are worked
+//! out once the scaffold is in ([`crate::setup_flow`]): live run 9's jobs,
+//! worked out on an empty tree, named no line, so no item was made.
+
+use std::collections::BTreeMap;
 
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Actor, Envelope, Mutation, Origin};
@@ -402,8 +411,10 @@ pub(crate) fn command_for(text: &str, known: &[Known]) -> Option<String> {
         .map(|(key, _)| key.clone())
 }
 
-/// What the designer is told of `known`: a line each, `None` for none.
-pub(crate) fn commands_text(known: &[Known]) -> Option<String> {
+/// What the designer and the Project Agent are told of `known`: a line
+/// each, with the panels whose Run buttons run it, by `on` (each item's
+/// key to its panels, [`crate::gaps::run_buttons`]); `None` for none.
+pub(crate) fn commands_text(known: &[Known], on: &BTreeMap<String, Vec<String>>) -> Option<String> {
     if known.is_empty() {
         return None;
     }
@@ -414,8 +425,12 @@ pub(crate) fn commands_text(known: &[Known]) -> Option<String> {
                 .cwd
                 .as_ref()
                 .map_or_else(String::new, |cwd| format!(" in {cwd}"));
+            let panels = match on.get(key) {
+                Some(panels) => format!("its button is on {}", panels.join(", ")),
+                None => "on no panel yet".to_owned(),
+            };
             format!(
-                "- {key} ({}): `{}`{folder} [{}]",
+                "- {key} ({}): `{}`{folder} [{}], {panels}",
                 spec.label(),
                 spec.argv.join(" "),
                 spec.category.as_str()
@@ -426,6 +441,18 @@ pub(crate) fn commands_text(known: &[Known]) -> Option<String> {
 }
 
 impl Service {
+    /// What the project's command items run and which panels' buttons run
+    /// them ([`commands_text`]); `None` when it has none.
+    pub(crate) fn commands_input(&self) -> Option<String> {
+        // The panels are read only when there is something to say.
+        let known = self.command_items();
+        if known.is_empty() {
+            return None;
+        }
+        let panels = crate::gaps::project_panels(&self.project.root);
+        commands_text(&known, &crate::gaps::run_buttons(&panels))
+    }
+
     /// The project's command items, each with what it declares; one whose
     /// fields declare nothing runnable is left out.
     pub(crate) fn command_items(&self) -> Vec<Known> {

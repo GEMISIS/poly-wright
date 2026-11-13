@@ -353,17 +353,25 @@ fn a_jobs_command_is_found_by_what_it_runs() {
     );
     assert_eq!(command_for("npm test", &known), None);
     assert_eq!(command_for("a | b", &known), None);
-    let text = commands_text(&known).unwrap();
+    // Each says the panels whose buttons run it, or that none does yet.
+    let on = BTreeMap::from([(
+        "command/test".to_owned(),
+        vec!["Build (build)".to_owned(), "Checks (checks)".to_owned()],
+    )]);
+    let text = commands_text(&known, &on).unwrap();
     assert!(text.starts_with(COMMANDS_LEAD), "{text}");
     assert!(
-        text.contains("- command/test (cargo test): `cargo test` [check]"),
+        text.contains(
+            "- command/test (cargo test): `cargo test` [check], its button is on Build \
+             (build), Checks (checks)"
+        ),
         "{text}"
     );
     assert!(
-        text.contains("- command/web (npm test): `npm test` in web [check]"),
+        text.contains("- command/web (npm test): `npm test` in web [check], on no panel yet"),
         "{text}"
     );
-    assert_eq!(commands_text(&[]), None);
+    assert_eq!(commands_text(&[], &on), None);
 }
 
 /// Mark `path` a program that runs.

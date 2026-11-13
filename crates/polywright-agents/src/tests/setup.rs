@@ -17,7 +17,8 @@ fn full_jobs() -> Value {
             "kinds": ["enemy"],
             "files": ["enemies/slime.toml"],
             "agents": ["sprite-artist"],
-            "commands": ["godot --headless --quit"]
+            "commands": ["godot --headless --quit"],
+            "no_command": ""
         }],
         "notes": "Levels change most."
     })
@@ -122,6 +123,41 @@ fn the_deriver_asks_for_one_job_per_action_with_whole_command_lines() {
 }
 
 #[test]
+fn the_deriver_reads_the_starting_setup_and_says_why_a_job_has_no_command() {
+    // Issue #308: the jobs were worked out on an empty tree, so the run
+    // and test jobs came back with no command and nothing said why.
+    let graph = &catalog().job_deriver.graph;
+    let inputs = graph["inputs"].as_array().expect("inputs");
+    let proposal = inputs
+        .iter()
+        .find(|input| input["name"] == "proposal")
+        .expect("a proposal input");
+    assert_eq!(proposal["binds"][0]["region"], "proposal");
+    let study = prompt_words(designer_stage(graph, "study"));
+    for phrase in [
+        "through `kinds`, `workflow`, `project_map`, `proposal` and the files.",
+        // Review of #308: the proposal is what was asked for, not what
+        // was made.
+        "A line the starting setup in `proposal` names counts when what it runs is in the \
+         files (its script in the package file, its target in the build file, its program \
+         there); where they differ the files win, and with no files to check it against it \
+         counts as it stands.",
+        "when neither the files nor `proposal` name such a line, list no command",
+        "(its `no_command`, such as \"no project file names a run line\")",
+    ] {
+        assert!(study.contains(phrase), "{phrase:?} in {study}");
+    }
+    let jobs = prompt_words(designer_stage(graph, "jobs"));
+    assert!(
+        jobs.contains(
+            "no_command, for a job that runs a command (a build, a run, the tests) and has none, \
+             why in a few words (\"no project file names a run line\"), \"\" for any other job."
+        ),
+        "{jobs}"
+    );
+}
+
+#[test]
 fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
     // Issue #268: four tabs, three cards of one name, three logs and
     // paragraphs of caveats, for a build and a run.
@@ -135,7 +171,12 @@ fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
          conversations have views of their own): plan no table, tab or panel for them unless \
          `request` asks for one.",
         "Each command item `workflow` lists that a job runs gets one Run button (ctl.run), and \
-         one only.",
+         one only, labelled with the command's title (Build, Run tests), on the panel of the \
+         job that runs it.",
+        "A Run button or view.command card is planned only on a command item `workflow` lists, \
+         never on one that isn't there: nothing in this run can make one. A job `jobs` says has \
+         no command yet gets no Run button and no command card; it gets no panel either only \
+         when `jobs` says so.",
         "and no view.log of a command (that lists the item's changes, not what it printed) \
          unless `request` asks for one.",
         "A command `workflow` says was not made gets no button.",
@@ -181,12 +222,21 @@ fn the_jobs_schema_matches_their_type() {
         properties(job),
         value_keys(&serde_json::to_value(&derived.jobs[0]).unwrap())
     );
-    let wrong =
-        json!({"jobs": [{"id": "a", "title": "A", "frequency": "hourly", "need": "panel"}]});
+    let wrong = json!({"jobs": [{"id": "a", "title": "A", "frequency": "hourly", "need": "panel",
+                                  "no_command": ""}]});
     assert!(
         check(&schema, &wrong, "jobs").is_err(),
         "frequencies are closed"
     );
+    // Review of #308: the deriver must say why a job has no command, or
+    // that it doesn't apply ("").
+    assert!(required(job).contains("no_command"), "{job}");
+    let unsaid =
+        json!({"jobs": [{"id": "a", "title": "A", "frequency": "daily", "need": "panel"}]});
+    assert!(check(&schema, &unsaid, "jobs").is_err());
+    let said = json!({"jobs": [{"id": "a", "title": "A", "frequency": "daily", "need": "panel",
+                                "no_command": ""}]});
+    check(&schema, &said, "jobs").expect("\"\" when it doesn't apply");
 }
 
 #[test]

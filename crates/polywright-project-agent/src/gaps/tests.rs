@@ -490,6 +490,96 @@ fn a_job_that_runs_a_command_needs_its_run_button() {
 }
 
 #[test]
+fn a_job_with_no_command_yet_says_why_and_is_asked_no_panel() {
+    // Issue #308: "The job playtest-game needs a panel and has none." went
+    // back to the designer, who planned a Run button on a command item
+    // that didn't exist and that nothing in its run could make.
+    use polywright_core::jobs::{Job, Jobs, Need};
+    use polywright_core::store::StateStore;
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    let run_line = "no project file names a run line.";
+    let jobs = Jobs {
+        jobs: vec![
+            Job {
+                id: "playtest".into(),
+                need: Need::Panel,
+                no_command: run_line.into(),
+                ..Job::default()
+            },
+            // Review of #308: no reason given, and nothing named.
+            Job {
+                id: "run".into(),
+                need: Need::Panel,
+                ..Job::default()
+            },
+            // Review of #308: no command, but levels and their designer:
+            // it keeps its panel, with no Run button.
+            Job {
+                id: "playtest-level".into(),
+                need: Need::Panel,
+                kinds: vec!["level".into()],
+                agents: vec!["level-designer".into()],
+                no_command: run_line.into(),
+                ..Job::default()
+            },
+            Job {
+                id: "tune".into(),
+                need: Need::Panel,
+                kinds: vec!["enemy".into()],
+                ..Job::default()
+            },
+        ],
+        ..Jobs::default()
+    };
+    rig.store.save_jobs(&jobs).unwrap();
+    let unit = rig.unit();
+    let subjects = unit.service.subjects();
+    let why = |job: &str, why: &str| (job.to_string(), why.to_string());
+    assert_eq!(
+        subjects.commandless,
+        [
+            why("playtest", run_line),
+            why("run", polywright_core::jobs::NOTHING_NAMED),
+            why("playtest-level", run_line),
+        ]
+    );
+    let panel_jobs: Vec<&str> = subjects.jobs.iter().map(|(job, _)| job.as_str()).collect();
+    assert_eq!(panel_jobs, ["playtest-level", "tune"]);
+    let found = gaps(&subjects, &[], &BTreeMap::new());
+    assert_eq!(
+        found,
+        [
+            "The agent level-designer can be started from no panel.",
+            "The job playtest has no command yet: no project file names a run line.",
+            "The job run has no command yet: nothing names the line it runs.",
+            "The job playtest-level has no command yet: no project file names a run line.",
+            "The job playtest-level needs a panel and has none.",
+            "The job tune needs a panel and has none.",
+        ]
+    );
+    // Only the jobs that can have a panel go back to the designer.
+    assert_eq!(
+        unplanned(&subjects, &BTreeMap::new()),
+        [
+            "The job playtest-level needs a panel and has none.",
+            "The job tune needs a panel and has none.",
+        ]
+    );
+}
+
+#[test]
+fn the_panels_whose_buttons_run_a_command_are_named_by_its_key() {
+    let on = run_buttons(&specs(&[DASHBOARD, SPRITES]));
+    assert_eq!(
+        on,
+        BTreeMap::from([
+            ("command/build".to_string(), vec!["Dash (dash)".to_string()]),
+            ("command/test".to_string(), vec!["Dash (dash)".to_string()]),
+        ])
+    );
+}
+
+#[test]
 fn a_projects_subjects_name_what_its_agents_make_and_its_jobs_run() {
     use polywright_core::jobs::{Job, Jobs};
     use polywright_core::store::StateStore;
@@ -727,6 +817,17 @@ fn the_notice_says_what_is_uncovered_apart_from_what_is_not_made_yet() {
              with its fix:\n- {absent}"
         )
     );
+    // A job's reason is free text: a reason holding another heading's
+    // words stays under its own (review of #308).
+    let lead = "No button runs these yet. Once the project names the line, ask the Project \
+                Agent for its button:";
+    for why in [
+        "the README names tools/run.sh, which isn't in the project",
+        "its script is not made yet: the scaffold left it out",
+    ] {
+        let line = commandless("run-game", why);
+        assert_eq!(said(&[&line]), format!("{lead}\n- {line}"));
+    }
 }
 
 #[test]

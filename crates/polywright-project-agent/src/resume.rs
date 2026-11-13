@@ -138,8 +138,9 @@ impl Service {
                 return self.never_scaffolded(record);
             }
             // What ran beside the scaffolder and ended while away (the
-            // job deriver) is taken first: it starts no run, and left
-            // untaken it would be waited for once the scaffold lands.
+            // job deriver of a setup begun before the jobs waited for the
+            // scaffold, issue #308) is taken first: it starts no run, and
+            // left untaken it would be waited for once the scaffold lands.
             for (part, task) in &ended {
                 if part != SCAFFOLD_TASK {
                     self.setup_part_ended(part, task);

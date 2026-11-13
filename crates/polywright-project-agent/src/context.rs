@@ -146,6 +146,13 @@ pub(crate) fn request(
         FILES_TOKENS,
         tools::tree(&service.project.root, &LIMITS),
     ));
+    // What the project's buttons run, and where they are: asked to build,
+    // run or test it, the agent points at the button.
+    if dispatches {
+        context.extend(service.commands_input().map(|text| {
+            pinned_region(regions::COMMANDS, Rewritten, regions::COMMANDS_TOKENS, text)
+        }));
+    }
     // Its panels, which it reads through its panel tools, never in
     // `.polywright/`.
     if service.store.exists() {

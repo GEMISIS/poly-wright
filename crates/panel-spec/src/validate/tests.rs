@@ -953,6 +953,25 @@ fn a_run_buttons_command_is_a_command_item() {
     let missing = only(&header("command/tset"));
     assert_eq!(missing.code, ErrorCode::BindingUnresolvable);
     assert_eq!(missing.suggestions, vec!["command/test"]);
+    // It says why: issue #308's designer planned a Run button on a command
+    // item no line had made.
+    assert_eq!(
+        missing.message,
+        "command: there is no command item \"command/tset\""
+    );
+    // A command card bound to an item that isn't there is refused too.
+    let card = "panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n    \
+                component: view.command\n    bind: { item: command/play }\n    controllers: \
+                [ctl.run]\n";
+    let unbound = only(card);
+    assert_eq!(unbound.code, ErrorCode::BindingUnresolvable);
+    assert!(
+        unbound
+            .message
+            .contains("there is no item \"command/play\""),
+        "{}",
+        unbound.message
+    );
     let other = only(&header("doc/readme"));
     assert_eq!(other.code, ErrorCode::ShapeMismatch);
     assert!(other.message.contains("is a doc"), "{}", other.message);
