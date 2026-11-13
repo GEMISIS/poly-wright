@@ -40,6 +40,15 @@
 //! is not read back, and nothing of it is withheld
 //! ([`Service::begin_record`]).
 //!
+//! The pause carries why ([`SetupPause`]). Besides a setup read back
+//! ([`SetupPause::ReadBack`]), one pauses in the session it began: one
+//! whose starting setup didn't make it into the project, before its jobs
+//! ([`SetupPause::StartingSetup`], [`crate::scaffold_wait`]). Only the
+//! user can say how its commands are worked out (from the project as it
+//! is, or after landing a kept copy), so it pauses where they can see
+//! it, and continuing works the jobs out from the project as it is. The
+//! same setup read back pauses as read back, which is true then too.
+//!
 //! An agent the user tries again while paused, or a design they OK, is
 //! their own gesture and runs; what would start after it waits. A start
 //! withheld is not lost by it: the panels of a setup through its jobs,
@@ -53,7 +62,7 @@ use std::sync::{Arc, PoisonError};
 
 use polywright_core::Event;
 use polywright_core::creation::CreationRecord;
-use polywright_core::worker::{CreationStep, StepState};
+use polywright_core::worker::{CreationStep, SetupPause, StepState};
 
 use crate::service::Service;
 use crate::setup_flow::AWAITING_AGENTS;
@@ -70,6 +79,12 @@ pub(crate) enum Pause {
     Armed,
     /// A step was withheld, and the user was told setting up is paused.
     Said,
+    /// The user just continued it, and what comes next is starting:
+    /// nothing is withheld, and a setup whose starting setup isn't in the
+    /// project works its jobs out from the project as it is, whichever
+    /// thread comes to them first: [`Service::pause_here`] does not pause
+    /// it again.
+    Continuing,
 }
 
 impl Service {
@@ -118,6 +133,30 @@ impl Service {
         wanted == Some(true) && self.withhold_noting(&waits)
     }
 
+    /// Pause setting up where it is, read back or not: its starting setup
+    /// isn't in the project, and only the user can say how its commands
+    /// are worked out ([`crate::scaffold_wait`]), so the setup card offers
+    /// Continue setting up. Said once: why, as read back when it was,
+    /// else for its starting setup.
+    ///
+    /// Answers whether setting up is paused there, decided under the
+    /// pause's one lock: while it reads [`Pause::Continuing`] (the user
+    /// just continued) nothing changes, nothing is said, and it is not.
+    pub(crate) fn pause_here(&self) -> bool {
+        let mut pause = self.pause.lock().unwrap_or_else(PoisonError::into_inner);
+        let why = match *pause {
+            Pause::Continuing => return false,
+            Pause::Said => return true,
+            Pause::Armed => SetupPause::ReadBack,
+            Pause::Off => SetupPause::StartingSetup,
+        };
+        *pause = Pause::Said;
+        let project = &self.project.name;
+        tracing::info!(%project, ?why, "setting up is paused before the project's commands");
+        self.emit(Event::CreationPaused(why));
+        true
+    }
+
     /// Whether a step is withheld. When it is, `note` records what of it
     /// waits, and the first time it is said that setting up is paused. The
     /// pause's lock is kept throughout, so a continue at the same moment
@@ -125,35 +164,55 @@ impl Service {
     /// and starts it.
     fn withhold_noting(&self, note: &dyn Fn()) -> bool {
         let mut pause = self.pause.lock().unwrap_or_else(PoisonError::into_inner);
-        if *pause == Pause::Off {
+        if matches!(*pause, Pause::Off | Pause::Continuing) {
             return false;
         }
         note();
         if std::mem::replace(&mut *pause, Pause::Said) == Pause::Armed {
             let project = &self.project.name;
             tracing::info!(%project, "setting up is paused at a step that had not started");
-            self.emit(Event::CreationPaused);
+            self.emit(Event::CreationPaused(SetupPause::ReadBack));
         }
         true
     }
 
-    /// ContinueSetup: the user carries a setup read back on. What was
+    /// ContinueSetup: the user carries a paused setup on. What was
     /// withheld starts now, as it would have: the panel designer when it
     /// waits, the live view client's coder when it is held, then whatever
-    /// the record says comes next. Nothing when none was read back, or it
-    /// was continued already. While the scaffolder still runs (the
-    /// interview has not ended) nothing can start yet: its end carries
-    /// setting up on, with nothing withheld.
+    /// the record says comes next. Nothing when it is not paused, or it
+    /// was continued already. Paused for a starting setup that isn't in
+    /// the project ([`crate::scaffold_wait`]), the jobs are worked out from
+    /// the project as it is: the user asked. While the scaffolder still
+    /// runs (the interview has not ended) nothing can start yet: its end
+    /// carries setting up on, with nothing withheld.
+    ///
+    /// Until what comes next has started the pause reads
+    /// [`Pause::Continuing`], not off: an advance on another thread in
+    /// between (an agent's design ending, say) then works the jobs out
+    /// itself, where it would otherwise pause again before them.
     pub(crate) fn continue_setup(self: &Arc<Self>) {
         let record = {
             let mut pause = self.pause.lock().unwrap_or_else(PoisonError::into_inner);
-            let withheld = std::mem::take(&mut *pause) != Pause::Off;
+            let withheld = *pause != Pause::Off;
+            if withheld {
+                *pause = Pause::Continuing;
+            }
             // Read under the pause's lock ([`Service::withhold_noting`]).
             withheld.then(|| self.creation_record())
         };
-        let found = record
-            .flatten()
-            .and_then(|record| Some((record.agent.clone()?, record)));
+        if record.is_some() {
+            self.continue_from(record.flatten());
+            let mut pause = self.pause.lock().unwrap_or_else(PoisonError::into_inner);
+            if *pause == Pause::Continuing {
+                *pause = Pause::Off;
+            }
+        }
+    }
+
+    /// Start what a continued setup, `record`, withheld, then what comes
+    /// next.
+    fn continue_from(self: &Arc<Self>, record: Option<CreationRecord>) {
+        let found = record.and_then(|record| Some((record.agent.clone()?, record)));
         let Some((agent, record)) = found else {
             return;
         };

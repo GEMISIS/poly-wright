@@ -5,7 +5,7 @@ use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
 };
 use polywright_core::decision::{DecisionCategory, Door, Impact};
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, SetupPause, StepState};
 use polywright_core::{Event, QuestionId, TurnId};
 
 use super::common::{self, Startup};
@@ -26,6 +26,16 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("creator-finished", Launch::Creator, finished),
         Scene::app("creator-paused", Launch::Project, paused),
         Scene::app("workspace-paused", Launch::Project, workspace_paused),
+        Scene::app(
+            "creator-paused-starting-setup",
+            Launch::Creator,
+            paused_for_starting_setup,
+        ),
+        Scene::app(
+            "workspace-paused-starting-setup",
+            Launch::Project,
+            workspace_paused_for_starting_setup,
+        ),
         Scene::app("creation-panels", Launch::Creator, creation_panels),
         Scene::app("setting-up-reading", Launch::Project, reading),
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
@@ -362,7 +372,7 @@ fn paused(stage: &mut Stage) {
     common::answer(stage, Startup::default());
     resumed(stage, StepState::Pending);
     // Its panels had not started: they are withheld, and it pauses there.
-    stage.emit(Event::CreationPaused);
+    stage.emit(Event::CreationPaused(SetupPause::ReadBack));
     stage.settle();
 }
 
@@ -379,7 +389,77 @@ fn workspace_paused(stage: &mut Stage) {
         detail: Some("4 panels".to_string()),
         retries: Vec::new(),
     }));
-    stage.emit(Event::CreationPaused);
+    stage.emit(Event::CreationPaused(SetupPause::ReadBack));
+    stage.settle();
+}
+
+/// What the Jobs step says while a starting setup whose copy was kept is
+/// not in the project.
+const JOBS_LANDABLE: &str = "Land the starting setup's kept copy from its task if you want it, \
+    then continue setting up to work the commands out.";
+
+/// A new project whose scaffolder failed in this session (issue #326):
+/// setting up stops before the project's commands, says why, and offers
+/// Continue setting up; the Jobs step says how it goes on.
+fn paused_for_starting_setup(stage: &mut Stage) {
+    generating(stage);
+    progress(
+        stage,
+        vec![
+            (CreationStep::Agents, StepState::Done, Some("6 agents")),
+            (
+                CreationStep::Scaffold,
+                StepState::Failed(
+                    "The project's starting setup wasn't all created. Ask the Project Agent \
+                     what happened."
+                        .to_string(),
+                ),
+                Some("failed"),
+            ),
+            (CreationStep::Jobs, StepState::Pending, Some(JOBS_LANDABLE)),
+            (CreationStep::GapReview, StepState::Pending, None),
+        ],
+    );
+    stage.emit(Event::CreationPaused(SetupPause::StartingSetup));
+    stage.settle();
+}
+
+/// A new project whose starting setup could not land, opened past the
+/// card while its agents were still being made: the workspace says
+/// setting up is paused for its starting setup, with the action.
+fn workspace_paused_for_starting_setup(stage: &mut Stage) {
+    common::answer(stage, Startup::default());
+    let landing = "The starting setup hasn't fully landed yet: PolyWright couldn't bring this \
+                   task's changes into your project.";
+    let steps = [
+        (CreationStep::SaveConfig, StepState::Done, None),
+        (
+            CreationStep::Agents,
+            StepState::Running,
+            Some("4 of 6 made; still designing Composer, Sprite Artist"),
+        ),
+        (CreationStep::Scaffold, StepState::Done, Some(landing)),
+        (CreationStep::Jobs, StepState::Pending, Some(JOBS_LANDABLE)),
+        (CreationStep::Panels, StepState::Pending, None),
+        (CreationStep::GapReview, StepState::Pending, None),
+    ];
+    stage.emit(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: steps
+            .into_iter()
+            .map(|(step, state, detail)| CreationProgress {
+                step,
+                state,
+                detail: detail.map(str::to_string),
+                retries: Vec::new(),
+            })
+            .collect(),
+        finished: false,
+        spend: Default::default(),
+    });
+    stage.settle();
+    stage.click("Open the project");
+    stage.emit(Event::CreationPaused(SetupPause::StartingSetup));
     stage.settle();
 }
 

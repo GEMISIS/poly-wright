@@ -227,7 +227,7 @@ fn a_setup_read_back_pauses_where_a_step_would_start_and_moves_once_continued() 
     assert_eq!(creation.continued(), Act::Say(NOT_PAUSED.to_string()));
     // Its jobs would start: they wait, which is said with how to go on.
     assert_eq!(
-        creation.pause(),
+        creation.pause(SetupPause::ReadBack),
         "Setting up is paused. PolyWright closed before setting up was over. Nothing \
          new starts until you continue. /continue carries setting up on.\n"
     );
@@ -255,9 +255,9 @@ fn a_paused_setup_follows_the_runs_it_had_and_its_end_lifts_the_pause() {
         false,
         SetupSpend::default(),
     );
-    let note = paused_note(true);
+    let note = paused_note(SetupPause::ReadBack, true);
     assert_eq!(
-        creation.pause(),
+        creation.pause(SetupPause::ReadBack),
         format!("Setting up is paused. {note} {CONTINUE_HOW}\n")
     );
     assert!(creation.in_hand(), "its panel designer still runs");

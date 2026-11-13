@@ -34,7 +34,7 @@ fn open(unit: &Unit) -> Vec<Event> {
 
 /// How many times `events` say setting up is paused.
 fn paused(events: &[Event]) -> usize {
-    let said = |event: &&Event| matches!(event, Event::CreationPaused);
+    let said = |event: &&Event| matches!(event, Event::CreationPaused(_));
     events.iter().filter(said).count()
 }
 

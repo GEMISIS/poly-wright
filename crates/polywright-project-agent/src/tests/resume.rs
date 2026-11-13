@@ -120,7 +120,7 @@ pub(crate) fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
 /// does: nothing of it starts before.
 pub(crate) fn continue_paused(h: &mut Harness) {
     h.until("setting up to pause", &|seen| {
-        seen.iter().any(|e| matches!(e, Event::CreationPaused))
+        seen.iter().any(|e| matches!(e, Event::CreationPaused(_)))
     });
     assert!(h.rig.backend.started().is_empty(), "nothing started");
     h.send(Command::ContinueSetup);
@@ -384,7 +384,7 @@ fn panels_that_had_not_started_start_once_continued() {
             opened(&mut h);
         }
         let all = h.all();
-        let paused = |e: &&Event| matches!(e, Event::CreationPaused);
+        let paused = |e: &&Event| matches!(e, Event::CreationPaused(_));
         assert_eq!(all.iter().filter(paused).count(), usize::from(request));
         assert_eq!(
             progress(&all).last(),

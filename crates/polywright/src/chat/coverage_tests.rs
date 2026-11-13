@@ -56,7 +56,7 @@ use polywright_core::capability::{
 use polywright_core::conversation::{ConversationKind, MessageContent, Role as Speaker};
 use polywright_core::decision::Door;
 use polywright_core::task::TaskDisposition;
-use polywright_core::worker::{PanelCommand, PanelEvent};
+use polywright_core::worker::{PanelCommand, PanelEvent, SetupPause};
 use polywright_core::{
     CapabilityRequestId, ConversationId, SpecialistProposalId, StepState, TaskId,
 };
@@ -111,7 +111,7 @@ fn event_role(event: &Event) -> Role {
         Event::SpecialistProposed { .. } => Role::Asks(&["/accept", "/decline"]),
         Event::Inbox(_) => Role::Asks(&["/accept", "/retarget", "/reject"]),
         Event::BugReportDraft(_) => Role::Asks(&["/report send", "/report drop"]),
-        Event::CreationPaused => Role::Asks(&["/continue"]),
+        Event::CreationPaused(_) => Role::Asks(&["/continue"]),
         Event::CreationProgress(_) | Event::CreationResumed { .. } => Role::Asks(&["/retry"]),
         Event::Panel(PanelEvent::Approval { .. }) => Role::Not(NO_RUNS),
         Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
@@ -378,7 +378,7 @@ fn asking() -> Vec<Event> {
             StepState::Failed("no".to_string()),
             &[("writer", "Writer")],
         )),
-        Event::CreationPaused,
+        Event::CreationPaused(SetupPause::ReadBack),
         Event::TaskUpdated(Box::new(conflicted("task_1", &[("a.txt", "x")], false))),
         Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
     ]
@@ -528,7 +528,10 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ("/retry", typed(vec![failed], &["/retry"])),
         (
             "/continue",
-            typed(vec![Event::CreationPaused], &["/continue"]),
+            typed(
+                vec![Event::CreationPaused(SetupPause::ReadBack)],
+                &["/continue"],
+            ),
         ),
         (
             "/resolve",

@@ -6,6 +6,7 @@
 //! #250), until `/continue` carries it on.
 
 use polywright_core::conversation::ConversationKind;
+use polywright_core::creation::SetupPause;
 use polywright_core::{
     ConversationId, CreationProgress, CreationStep, SpecialistProposalId, StepState,
 };
@@ -382,7 +383,10 @@ fn at_the_end_of_the_input_an_approval_is_named_and_not_waited_past() {
 fn paused(state: &mut ChatState, steps: Vec<CreationProgress>) -> String {
     let read_back = state.apply(resumed(steps, false));
     assert!(state.setup_in_hand(), "until it is over or paused");
-    read_back + state.apply(Event::CreationPaused).as_str()
+    read_back
+        + state
+            .apply(Event::CreationPaused(SetupPause::ReadBack))
+            .as_str()
 }
 
 #[test]
@@ -507,10 +511,36 @@ fn a_setup_read_back_holds_the_wait_until_it_is_paused_or_over() {
         StepState::Done,
     )));
     assert!(!state.done(), "what comes next has not been said");
-    let text = state.apply(Event::CreationPaused);
+    let text = state.apply(Event::CreationPaused(SetupPause::ReadBack));
     assert!(text.starts_with("Setting up is paused. "), "{text}");
     assert!(state.setup_paused());
     assert!(state.done(), "it waits for /continue");
+    assert_eq!(
+        state.left_waiting(),
+        "Setting up is still paused: /continue, in `polywright chat` in this project, carries \
+         it on.\n"
+    );
+}
+
+#[test]
+fn a_setup_paused_for_its_starting_setup_says_what_happened_and_how_to_go_on() {
+    let mut state = ChatState::default();
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Scaffold,
+        StepState::Failed("no".to_string()),
+    )));
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Jobs,
+        StepState::Pending,
+    )));
+    let text = state.apply(Event::CreationPaused(SetupPause::StartingSetup));
+    assert!(text.contains(
+        "Setting up is paused. Setting up stopped before the project's commands: its starting \
+         setup didn't make it into the project. Nothing new starts until you continue. \
+         /continue carries setting up on.\n"
+    ));
+    assert!(!text.contains("PolyWright closed"), "{text}");
+    assert!(state.setup_paused());
     assert_eq!(
         state.left_waiting(),
         "Setting up is still paused: /continue, in `polywright chat` in this project, carries \

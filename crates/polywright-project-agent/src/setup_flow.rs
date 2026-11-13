@@ -11,7 +11,9 @@
 //!    lists the jobs that recur, saved as the project's [`Jobs`], once the
 //!    interview has ended: at once for a project with nothing to scaffold
 //!    (one adopted in place reads its own files), and for one with a
-//!    scaffold once the scaffold is in. A job's commands come only from
+//!    scaffold once the scaffold is in whole: not after one that failed,
+//!    or whose landing is still being settled ([`crate::scaffold_wait`],
+//!    issue #326). A job's commands come only from
 //!    the project's own files and the starting setup the user accepted
 //!    (its `proposal` input), and an empty tree names none: in live run 9
 //!    (issue #308) the jobs, worked out beside the scaffolder, came back
@@ -171,9 +173,19 @@ impl Service {
             return;
         };
         match next(&record) {
-            // Read back, the jobs wait for the user to continue.
-            Next::DeriveJobs if self.withhold() => {}
-            Next::DeriveJobs => self.derive_jobs(&home),
+            Next::DeriveJobs => {
+                // How the scaffold stands, read once for this start
+                // ([`crate::scaffold_wait`]): one not yet in the project
+                // whole holds them.
+                let scaffold = self.scaffold_standing(&record);
+                if self.scaffold_holds(&record, scaffold) {
+                    return;
+                }
+                // Read back, the jobs wait for the user to continue.
+                if !self.withhold() {
+                    self.derive_jobs(&home, scaffold.proposal_counts());
+                }
+            }
             Next::Panels => self.panels_from_jobs(&home, &record),
             Next::Review => self.review_gaps(&home, &record),
             Next::Finish => self.finish_creation(home),
@@ -300,9 +312,13 @@ impl Service {
 
     /// Start the job deriver, on the project as it is (the scaffold in,
     /// when there is one), in `home`, the Project Agent's conversation,
-    /// with the proposal the user accepted ([`accepted_proposal`]): its
-    /// starting setup says what the scaffolder was told to make runnable.
-    pub(crate) fn derive_jobs(self: &Arc<Self>, home: &ConversationId) {
+    /// with the proposal the user accepted ([`accepted_proposal`]) when
+    /// `with_proposal`: its starting setup says what the scaffolder was
+    /// told to make runnable. Only beside the scaffold made from it,
+    /// whole: with its starting setup not in the project (the user
+    /// continued anyway), a line only it names would be counted as it
+    /// stands ([`crate::scaffold_wait`]).
+    pub(crate) fn derive_jobs(self: &Arc<Self>, home: &ConversationId, with_proposal: bool) {
         let args = setup_args(
             &self.catalog.job_deriver.id,
             "Work out the project's jobs",
@@ -312,7 +328,7 @@ impl Service {
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
         ];
-        let record = self.creation_record();
+        let record = self.creation_record().filter(|_| with_proposal);
         let proposal = record.as_ref().and_then(accepted_proposal);
         context.extend(proposal.map(|text| (PROPOSAL_INPUT.to_string(), text)));
         let definition = self.catalog.job_deriver.clone();

@@ -87,6 +87,21 @@ pub enum StepState {
     Skipped,
 }
 
+/// Why setting a project up paused ([`crate::worker::Event::CreationPaused`]):
+/// only the user's Continue setting up carries it on from there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SetupPause {
+    /// It was read back as the project opened, and came to a step that
+    /// had not started: opening a project starts none.
+    #[default]
+    ReadBack,
+    /// Its starting setup didn't make it into the project (the scaffolder
+    /// failed, was stopped or never started, or its files could not land),
+    /// so it stopped before working out the project's commands, in the
+    /// session it began in too.
+    StartingSetup,
+}
+
 /// News about one step of setting a project up.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CreationProgress {
