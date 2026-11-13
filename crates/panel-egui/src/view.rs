@@ -108,6 +108,14 @@ pub trait ViewHost {
         None
     }
 
+    /// Why the picture in `slot` of item `item` could not be loaded, in the
+    /// worker's words, when it was asked for and failed (not while it is
+    /// still on its way): views say so rather than wait on it for good.
+    /// Only looks: asking never starts a load ([`ViewHost::image`] does).
+    fn image_failure(&self, _item: &str, _slot: &str) -> Option<String> {
+        None
+    }
+
     /// The edit policy of `kind`'s items, for a control that has no item
     /// yet (a New button).
     fn kind_policy(&self, _kind: &str) -> EditPolicy {

@@ -27,6 +27,8 @@ use serde_json::Value;
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord, PartStatus as FileStatus};
 use crate::kind::KindCatalog;
+use panel_spec::address::is_inline_json;
+
 use crate::log::LogQuery;
 use crate::store::Store;
 use crate::transforms::Transforms;
@@ -35,9 +37,9 @@ use crate::transforms::Transforms;
 /// for a cycle.
 const MAX_NAMED_DEPTH: usize = 8;
 
-/// The largest JSON part whose content a slice carries, in bytes: a tile
-/// layout or a small table, not a data dump.
-pub const MAX_INLINE_JSON: u64 = 256 * 1024;
+/// The largest JSON part whose content a slice carries, in bytes (defined
+/// beside how an address is read, which depends on it).
+pub use panel_spec::address::MAX_INLINE_JSON;
 
 /// How many tombstones a reference follows to reach its survivor.
 const MAX_TOMBSTONES: usize = 8;
@@ -190,9 +192,7 @@ fn is_project_file(record: &ItemRecord, part: &crate::item::PartRef) -> bool {
 /// bytes in the project at `root`, read; `None` for any other part, or one
 /// that is not there or does not parse.
 fn json_value(root: &Path, part: &crate::item::PartRef) -> Option<Value> {
-    let mime = part.blob.mime_type.as_str();
-    let json = mime == "application/json" || mime.ends_with("+json");
-    if !json || part.blob.size > MAX_INLINE_JSON {
+    if !is_inline_json(part.blob.mime_type.as_str(), part.blob.size) {
         return None;
     }
     let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;

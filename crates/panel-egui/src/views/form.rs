@@ -417,7 +417,9 @@ impl Grid<'_> {
                     .as_deref()
                     .is_some_and(|mime| mime.starts_with("audio/") || mime.starts_with("video/"))
         })?;
-        let runs = self.cx.host.duration_ms(&self.item.key, &part.slot)? as f64;
+        // The exact file chosen, not what the bare slot means.
+        let address = self.item.address_of_part(part);
+        let runs = self.cx.host.duration_ms(&self.item.key, &address)? as f64;
         if length::matches(wanted * unit, runs) {
             return None;
         }

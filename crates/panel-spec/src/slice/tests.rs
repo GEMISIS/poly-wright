@@ -211,8 +211,8 @@ fn slices() {
     item.parts
         .push(SlicePart::made("content", "a.png", "image/png"));
     assert_eq!(item.key, "k/1");
-    assert_eq!(item.part("content").unwrap().status, PartStatus::Made);
-    assert!(item.part("nope").is_none());
+    assert_eq!(item.first_part("content").unwrap().status, PartStatus::Made);
+    assert!(item.first_part("nope").is_none());
     let entry = LogEntry {
         seq: 1,
         at: "2026-10-27T00:00:00Z".into(),
@@ -388,7 +388,10 @@ fn a_slot_of_many_files_shows_its_picture_not_its_index() {
     item.parts
         .push(SlicePart::made("song", "audio/frog.ogg", "audio/ogg"));
     let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
-    assert_eq!(path(item.part("sprite")), Some("art/frog.json".into()));
+    assert_eq!(
+        path(item.first_part("sprite")),
+        Some("art/frog.json".into())
+    );
     assert_eq!(
         path(item.part_of_type("sprite", "image/")),
         Some("art/frog.png".into())
@@ -403,6 +406,7 @@ fn a_slot_of_many_files_shows_its_picture_not_its_index() {
         .retain(|part| part.slot == "song" || part.mime.is_none());
     assert_eq!(path(item.media_part("sprite")), Some("art/frog.bin".into()));
     assert!(item.media_part("none").is_none());
+    assert!(item.part_of_type("none", "image/").is_none());
 }
 
 #[test]
@@ -471,13 +475,13 @@ fn each_file_of_a_slot_that_holds_many_has_its_own_address() {
     set.parts
         .push(SlicePart::made("tiles", "art/c.json", "application/json"));
     let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
-    assert_eq!(path(set.part("tiles#2")), Some("art/b.png".into()));
+    assert_eq!(path(set.first_part("tiles#2")), Some("art/b.png".into()));
     assert_eq!(path(set.media_part("tiles#2")), Some("art/b.png".into()));
     assert_eq!(
         path(set.part_of_type("tiles#3", "image/")),
         Some("art/c.json".into())
     );
-    assert!(set.part("tiles#4").is_none());
+    assert!(set.first_part("tiles#4").is_none());
     // The slot alone names its first picture: that one's address is the
     // slot; the others' their place.
     assert_eq!(set.address(0), Some("tiles".into()));
@@ -506,4 +510,37 @@ fn a_region_or_a_layer_with_a_key_it_doesnt_take_is_refused() {
     let mut typo = layer;
     typo["visble"] = json!(false);
     assert!(serde_json::from_value::<EditLayer>(typo).is_err());
+}
+
+#[test]
+fn a_part_s_address_names_exactly_it_whatever_the_order_of_types() {
+    for sound_first in [true, false] {
+        let mut item = SliceItem::new("voice", "a");
+        let sound = SlicePart::made("take", "a.wav", "audio/wav");
+        let cover = SlicePart::made("take", "a.png", "image/png");
+        let (first, second) = match sound_first {
+            true => (sound, cover),
+            false => (cover, sound),
+        };
+        item.parts = vec![first, second];
+        // The bare slot is the picture; the sound is named by its place.
+        let at = |mime: &str| item.part_of_type("take", mime).unwrap();
+        let sound_at = if sound_first { "take#1" } else { "take#2" };
+        assert_eq!(item.address_of_part(at("audio/")), sound_at);
+        assert_eq!(item.address_of_part(at("image/")), "take");
+        // Each opens the file it was made from.
+        for mime in ["audio/", "image/"] {
+            let part = at(mime);
+            let address = item.address_of_part(part);
+            let opened = item.media_part(&address).map(|opened| opened.path.clone());
+            assert_eq!(opened, Some(part.path.clone()));
+        }
+    }
+    // A part made up for a slot not made yet is its own slot.
+    let item = SliceItem::new("voice", "a");
+    let made_up = SlicePart {
+        slot: "take".into(),
+        ..SlicePart::default()
+    };
+    assert_eq!(item.address_of_part(&made_up), "take");
 }

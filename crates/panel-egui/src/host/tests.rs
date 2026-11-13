@@ -26,6 +26,7 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     assert!(host.raster("k/a", "s").is_none());
     assert!(host.layer_raster("k/a", "s", "l").is_none());
     assert!(host.image_size("k/a", "s").is_none());
+    assert!(host.image_failure("k/a", "s").is_none());
     assert!(host.waveform("k/a", "s", 8).is_none());
     assert!(host.duration_ms("k/a", "s").is_none());
     let request = crate::view::FrameRequest {

@@ -145,6 +145,18 @@ pub fn scenes() -> Vec<Scene> {
             let model = studio::model();
             kit::open(stage, model, &[SPRITE]);
         }),
+        Scene::script("panel-sprite-unloadable", |stage| {
+            let model = studio::model();
+            studio::damaged(&model);
+            let ghost = SPRITE.replace("sprite/slime", "sprite/ghost");
+            kit::open(stage, model, &[&ghost]);
+        }),
+        Scene::script("panel-sprite-one-frame-damaged", |stage| {
+            let model = studio::model();
+            studio::damaged(&model);
+            let walker = SPRITE.replace("sprite/slime", "sprite/walker");
+            kit::open(stage, model, &[&walker]);
+        }),
         Scene::script("panel-level-editor", |stage| {
             let model = studio::model();
             kit::open(stage, model, &[LEVEL]);

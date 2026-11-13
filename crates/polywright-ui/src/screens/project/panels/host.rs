@@ -191,8 +191,8 @@ enum Picture {
         /// Its pixels, for a canvas that composites over it.
         raster: Arc<Raster>,
     },
-    /// The worker could not decode it.
-    Failed,
+    /// The worker could not load it, with its reason, in its words.
+    Failed(String),
 }
 
 /// Each picture by item and slot, with the fingerprint it was asked at.
@@ -224,11 +224,13 @@ impl Pictures {
         if asked.as_deref() != sha {
             return;
         }
-        *entry = match picture.ok().and_then(|image| {
-            let raster = Raster::from_rgba(image.width, image.height, &image.rgba)?;
-            Some((image, raster))
-        }) {
-            Some((image, raster)) => {
+        let ready = picture.and_then(|image| {
+            let raster = Raster::from_rgba(image.width, image.height, &image.rgba)
+                .ok_or_else(|| "Its pixels don't fit its size.".to_owned())?;
+            Ok((image, raster))
+        });
+        *entry = match ready {
+            Ok((image, raster)) => {
                 let size = [image.width as usize, image.height as usize];
                 let pixels = ColorImage::from_rgba_unmultiplied(size, &image.rgba);
                 let name = format!("panel-picture:{item}#{slot}");
@@ -239,19 +241,41 @@ impl Pictures {
                     raster: Arc::new(raster),
                 }
             }
-            None => Picture::Failed,
+            Err(why) => Picture::Failed(why),
         };
     }
 
     /// Forget the pictures whose part the newest slice showing their item
     /// ([`SliceCache::part`]) has at another fingerprint than the one they
-    /// were asked at. A picture no slice shows is kept.
+    /// were asked at, and the ones that failed whenever a slice shows their
+    /// item (a file read mid-write fails once and is fine a moment later):
+    /// each is asked again, at the rate the model changes and never per
+    /// frame. A picture no slice shows is kept.
     pub(crate) fn follow(&mut self, cache: &SliceCache) {
-        self.pictures.borrow_mut().retain(|(item, slot), (sha, _)| {
-            cache
-                .part(item, slot)
-                .is_none_or(|part| part.sha256 == *sha)
-        });
+        self.pictures
+            .borrow_mut()
+            .retain(|(item, slot), (sha, picture)| {
+                let shown = cache.item(item).is_some();
+                if shown && matches!(picture, Picture::Failed(_)) {
+                    return false;
+                }
+                cache
+                    .part(item, slot)
+                    .is_none_or(|part| part.sha256 == *sha)
+            });
+    }
+
+    /// Why the picture in `slot` of `item` failed, when it has: only looks,
+    /// and asks for nothing (a picture never asked for has not failed).
+    fn failure(&self, item: &str, slot: &str) -> Option<String> {
+        match self
+            .pictures
+            .borrow()
+            .get(&(item.to_owned(), slot.to_owned()))
+        {
+            Some((_, Picture::Failed(why))) => Some(why.clone()),
+            _ => None,
+        }
     }
 
     /// The picture in `slot` of `item`, asked for when there is none yet.
@@ -379,8 +403,12 @@ impl ViewHost for UiHost<'_> {
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {
         self.picture(item, slot, |picture| match picture {
             Picture::Ready { texture, .. } => Some(texture.id()),
-            Picture::Asked | Picture::Failed => None,
+            Picture::Asked | Picture::Failed(_) => None,
         })
+    }
+
+    fn image_failure(&self, item: &str, slot: &str) -> Option<String> {
+        self.pictures.failure(item, slot)
     }
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
@@ -393,7 +421,7 @@ impl ViewHost for UiHost<'_> {
     fn raster(&self, item: &str, slot: &str) -> Option<Arc<Raster>> {
         self.picture(item, slot, |picture| match picture {
             Picture::Ready { raster, .. } => Some(Arc::clone(raster)),
-            Picture::Asked | Picture::Failed => None,
+            Picture::Asked | Picture::Failed(_) => None,
         })
     }
 

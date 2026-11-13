@@ -486,9 +486,11 @@ impl ViewComponent for Audio {
             note(ui, cx.theme, rect, NOT_MADE);
             return out;
         }
-        let duration = duration_of(cx, item, &part.slot);
+        // The exact file the view resolved, not what the bare slot means.
+        let address = item.address_of_part(part);
+        let duration = duration_of(cx, item, &address);
         let height = wave_height(ui.available_height(), cx.fill);
-        strip(ui, cx, (&item.key, &part.slot), duration, height, &mut out);
+        strip(ui, cx, (&item.key, &address), duration, height, &mut out);
         ui.label(
             egui::RichText::new(format!(
                 "{} · {} / {}",

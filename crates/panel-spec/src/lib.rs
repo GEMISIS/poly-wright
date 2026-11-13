@@ -17,6 +17,7 @@
 //! crates built on this one.
 
 pub mod action;
+pub mod address;
 pub mod binding;
 pub mod catalog;
 pub mod contract;

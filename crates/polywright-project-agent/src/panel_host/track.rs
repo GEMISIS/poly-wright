@@ -22,6 +22,7 @@ use symphonia::core::io::MediaSource;
 
 use polywright_context::Store;
 use polywright_context::item::ItemKey;
+use polywright_context::kind::animation::files::media_part;
 use polywright_context::measure::sound;
 use polywright_core::project_file;
 use polywright_core::worker::{DecodedImage, TrackInfo};
@@ -38,17 +39,23 @@ const SPAN: usize = 256;
 /// The most boxes looked at while finding a movie's header.
 const MAX_BOXES: usize = 4096;
 
-/// The file in `slot` of the item `item` in `store`: its path. An
-/// address `slot#n` names the slot's `n`th file.
-pub(crate) fn part_path(store: &Store, item: &str, slot: &str) -> Result<String, String> {
+/// The file in `slot` of the item `item` in `store`, in the project at
+/// `root`: its path. The address is read the way the panel's slice reads
+/// it ([`media_part`]): `slot#n` names the slot's `n`th file, a bare slot
+/// the file its views show (a sprite's sheet, not its index).
+pub(crate) fn part_path(
+    root: &Path,
+    store: &Store,
+    item: &str,
+    slot: &str,
+) -> Result<String, String> {
     let key = ItemKey::parse(item).map_err(|error| error.to_string())?;
     let record = store
         .backend()
         .load_item(&key)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("There is no item {item}."))?;
-    record
-        .part_at(slot)
+    media_part(Some(root), &record, slot)
         .map(|at| record.parts[at].path.as_str().to_owned())
         .ok_or_else(|| format!("{item} has no {slot} yet."))
 }
@@ -92,7 +99,7 @@ pub(crate) fn load(
     item: &str,
     slot: &str,
 ) -> Result<TrackInfo, String> {
-    let path = part_path(store, item, slot)?;
+    let path = part_path(root, store, item, slot)?;
     let kind = path
         .rsplit_once('.')
         .map(|(_, kind)| kind.to_ascii_lowercase())

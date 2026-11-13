@@ -351,7 +351,9 @@ fn part_grid<'a>(
             },
         }))
     };
-    let part = item.part(slot).filter(|part| is_made(part));
+    // The first file is what is meant: a tile map's slot holds its one
+    // picture.
+    let part = item.first_part(slot).filter(|part| is_made(part));
     let Some(part) = part else {
         return Err(Unreadable {
             errors: Vec::new(),

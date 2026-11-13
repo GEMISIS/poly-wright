@@ -78,7 +78,7 @@ impl Frames {
         slot: &str,
         at_ms: u64,
     ) -> Result<DecodedImage, String> {
-        let path = part_path(store, item, slot)?;
+        let path = part_path(root, store, item, slot)?;
         let full = project_file::contained(root, &path)
             .map_err(|_| format!("{item}'s {slot} isn't made yet."))?;
         let meta = std::fs::metadata(&full).ok();

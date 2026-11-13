@@ -384,3 +384,20 @@ fn each_of_a_slots_pictures_is_drawn_at_its_own_shape() {
     assert!((tile_shape(cell, Some([128, 16])) - 1.0).abs() < 0.001);
     assert_eq!(tile_shape(cell, None), 1.0);
 }
+
+#[test]
+fn a_poster_is_asked_for_by_the_place_of_the_video_not_the_bare_slot() {
+    use panel_spec::slice::SlicePart;
+    // A slot of [video, audio]: the bare slot means the sound.
+    let mut one = crate::tests::item("clip", "a", json!({"title": "A"}));
+    one.parts
+        .push(SlicePart::made("take", "a.mp4", "video/mp4"));
+    one.parts
+        .push(SlicePart::made("take", "a.wav", "audio/wav"));
+    let slice = ModelSlice::Collection { items: vec![one] };
+    let bench = ViewBench::new(slice).props(json!({"asset": "take"}));
+    let harness = view_harness(Gallery, bench, size());
+    let timed = harness.state().host.timed.borrow().clone();
+    assert!(!timed.is_empty());
+    assert!(timed.iter().all(|ask| ask == "clip/a@take#1"), "{timed:?}");
+}

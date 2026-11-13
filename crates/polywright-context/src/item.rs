@@ -278,19 +278,6 @@ impl ItemRecord {
         })
     }
 
-    /// Where among its parts the file `slot` names is: for an address
-    /// `slot#n` ([`panel_spec::slice::split_slot`]), the slot's `n`th
-    /// file; else the slot's first.
-    pub fn part_at(&self, slot: &str) -> Option<usize> {
-        let (slot, place) = panel_spec::slice::split_slot(slot);
-        let mut in_slot = self
-            .parts
-            .iter()
-            .enumerate()
-            .filter(|(_, part)| part.slot == slot);
-        in_slot.nth(place.unwrap_or(1) - 1).map(|(at, _)| at)
-    }
-
     /// Its provenance, made empty first when it has none.
     pub fn provenance_mut(&mut self) -> &mut Provenance {
         self.provenance.get_or_insert_with(Provenance::default)

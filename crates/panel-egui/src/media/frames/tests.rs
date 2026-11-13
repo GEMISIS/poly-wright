@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use crate::view::ViewHost;
 use egui::{Role, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::slice::{PartStatus, Playback, SlicePart};
@@ -142,6 +145,7 @@ fn which_frame_shows_when() {
         key: String::new(),
         item: String::new(),
         slot: String::new(),
+        picture: true,
         uv: whole(),
         shape: 1.0,
         duration_ms,
@@ -660,4 +664,203 @@ fn a_stage_filling_a_short_room_shrinks_to_leave_its_caption() {
     assert_eq!(stage_side(1000.0, 200.0, true), 200.0 - STAGE_UNDER);
     assert_eq!(stage_side(1000.0, 100.0, true), 100.0 - STAGE_UNDER);
     assert_eq!(stage_side(1000.0, 50.0, true), MIN_FITTED_STAGE);
+}
+
+/// The frog with a host that answers as the worker does: by the address a
+/// view asks for, over the pictures it decodes (the 32 x 32 key pose and,
+/// when `sheet`, the 128 x 64 sheet; never the JSON index).
+fn worker_frog(sheet: bool) -> ViewBench {
+    let mut bench = ViewBench::new(indexed());
+    let ModelSlice::Asset { item, .. } = &bench.slice else {
+        unreachable!()
+    };
+    bench.host.items.insert(item.key.clone(), item.clone());
+    let mut pictures = BTreeMap::from([("art/frog-key.png".to_owned(), [32, 32])]);
+    if sheet {
+        pictures.insert("art/frog.png".to_owned(), [128, 64]);
+    }
+    bench.host.worker = Some(pictures);
+    bench
+}
+
+#[test]
+fn a_sprite_part_s_address_means_the_same_to_the_panel_and_the_worker() {
+    // The bare slot is the sheet to both: the frames are cut from it.
+    let harness = animation(worker_frog(true));
+    assert!(harness.query_all_by_label_contains("of 4").next().is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    let host = &harness.state().host;
+    let asked = host.asked.borrow().clone();
+    assert!(
+        asked.iter().all(|ask| ask == "hero/frog@sprite"),
+        "{asked:?}"
+    );
+    // The numbering is shared too: the key pose is `sprite#2`, the index
+    // `sprite#1` is no picture.
+    assert_eq!(host.image_size("hero/frog", "sprite#2"), Some([32, 32]));
+    assert!(host.image_failure("hero/frog", "sprite#1").is_some());
+    assert!(host.image_failure("hero/frog", "sprite#3").is_none());
+}
+
+#[test]
+fn a_sheet_that_could_not_be_loaded_says_so_instead_of_numbering_frames() {
+    let harness = animation(worker_frog(false));
+    assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+    assert!(
+        harness
+            .query_all_by_label_contains("Frame 1 of")
+            .next()
+            .is_none()
+    );
+    let harness = strip(worker_frog(false));
+    assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+    assert!(harness.query_by_label("Frame 1").is_none());
+    // And once it is there, the strip is its frames.
+    let harness = strip(worker_frog(true));
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    assert!(harness.query_by_label("Frame 1").is_some());
+}
+
+#[test]
+fn a_sprite_whose_sheet_has_not_landed_is_not_made_yet_not_unloadable() {
+    // Only the index is there, so the slot's picture is the index itself.
+    let ModelSlice::Asset { mut item, slot } = indexed() else {
+        unreachable!()
+    };
+    item.parts.truncate(1);
+    let bench = || {
+        let mut bench = ViewBench::new(ModelSlice::Asset {
+            item: item.clone(),
+            slot: slot.clone(),
+        });
+        bench.host.items.insert(item.key.clone(), item.clone());
+        bench.host.worker = Some(BTreeMap::new());
+        bench
+    };
+    let harness = animation(bench());
+    assert!(harness.query_by_label(NOT_MADE).is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    // The strip keeps its cells to click and says why they are empty.
+    let harness = strip(bench());
+    assert!(harness.query_by_label(NOT_MADE).is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    assert!(harness.query_by_label("Frame 1").is_some());
+}
+
+#[test]
+fn one_damaged_file_of_a_sprite_kept_as_files_is_marked_on_its_own() {
+    let mut index = sprite_index();
+    index["storage"] = json!("frames");
+    index["states"] = json!([
+        {"name": "idle", "frames": [{"file": "idle-0.png"}, {"file": "idle-1.png"},
+                                    {"file": "idle-2.png"}, {"file": "idle-3.png"}]},
+        {"name": "hop", "frames": [{"file": "hop-0.png"}, {"file": "hop-1.png"}]}
+    ]);
+    let mut one = hero(index);
+    let mut worker = BTreeMap::new();
+    for name in ["idle-0", "idle-1", "idle-2", "idle-3", "hop-0", "hop-1"] {
+        let path = format!("art/hero/{name}.png");
+        one.parts
+            .push(SlicePart::made("sprite", &path, "image/png"));
+        // The worker could not decode the third.
+        if name != "idle-2" {
+            worker.insert(path, [32, 32]);
+        }
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one.clone(),
+        slot: "sprite".into(),
+    });
+    let slice_item = one.clone();
+    let slice_parts = one.parts.clone();
+    bench.host.items.insert(one.key.clone(), one);
+    bench.host.worker = Some(worker);
+    // Every frame stays: no message over the whole view, a mark on the one.
+    let harness = strip(bench);
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    // The damaged one is called so to a screen reader.
+    let damaged = format!("Frame 3: {COULDNT_LOAD}");
+    for frame in ["Frame 1", damaged.as_str(), "Frame 4"] {
+        assert!(harness.query_by_label(frame).is_some(), "{frame}");
+    }
+    let host = &harness.state().host;
+    let address = |name: &str| {
+        let at = slice_parts
+            .iter()
+            .position(|part| part.path.as_deref() == Some(&format!("art/hero/{name}.png")));
+        slice_item.address(at.unwrap()).unwrap()
+    };
+    assert!(
+        host.image_failure("character/hero", &address("idle-2"))
+            .is_some()
+    );
+    assert!(
+        host.image_failure("character/hero", &address("idle-1"))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_sprite_that_failed_says_why_and_an_index_alone_asks_for_no_picture() {
+    let why = "art/frog.png isn't a picture PolyWright shows.";
+    for harness in [animation(worker_frog(false)), strip(worker_frog(false))] {
+        assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+        assert!(harness.query_by_label(why).is_some());
+    }
+    // Only the index landed: nothing is asked for, for its JSON or its size.
+    let ModelSlice::Asset { mut item, slot } = indexed() else {
+        unreachable!()
+    };
+    item.parts.truncate(1);
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: item.clone(),
+        slot,
+    });
+    bench.host.items.insert(item.key.clone(), item);
+    bench.host.worker = Some(BTreeMap::new());
+    let harness = strip(bench);
+    assert!(harness.state().host.asked.borrow().is_empty());
+}
+
+#[test]
+fn a_frame_that_failed_is_called_so_to_a_screen_reader() {
+    let mut index = sprite_index();
+    index["storage"] = json!("frames");
+    index["states"] = json!([
+        {"name": "idle", "frames": [{"file": "idle-0.png"}, {"file": "idle-1.png"},
+                                    {"file": "idle-2.png"}, {"file": "idle-3.png"}]},
+        {"name": "hop", "frames": [{"file": "hop-0.png"}, {"file": "hop-1.png"}]}
+    ]);
+    let mut one = hero(index);
+    let mut worker = BTreeMap::new();
+    for name in ["idle-0", "idle-1", "idle-2", "idle-3", "hop-0", "hop-1"] {
+        let path = format!("art/hero/{name}.png");
+        one.parts
+            .push(SlicePart::made("sprite", &path, "image/png"));
+        if name != "idle-1" {
+            worker.insert(path, [32, 32]);
+        }
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one.clone(),
+        slot: "sprite".into(),
+    });
+    bench.host.items.insert(one.key.clone(), one);
+    bench.host.worker = Some(worker.clone());
+    let failed = format!("Frame 2: {COULDNT_LOAD}");
+    let harness = strip(bench);
+    assert!(harness.query_by_label("Frame 1").is_some());
+    assert!(harness.query_by_label(&failed).is_some());
+    // The animation names the frame it is on: the second, here.
+    let mut bench = ViewBench::new(harness.state().slice.clone());
+    bench.host.items = harness.state().host.items.clone();
+    bench.host.worker = Some(worker);
+    bench.needs.transport = true;
+    bench.playback = Playback {
+        position_ms: 130,
+        playing: false,
+    };
+    let harness = animation(bench);
+    let line = format!("Frame 2 of 4: {COULDNT_LOAD}");
+    assert!(harness.query_all_by_label_contains(&line).next().is_some());
 }

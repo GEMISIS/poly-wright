@@ -105,6 +105,8 @@ impl ViewComponent for Video {
             return out;
         };
         let part = part.as_ref();
+        // The exact file the view resolved, not what the bare slot means.
+        let address = item.address_of_part(part);
         let made = is_made(part);
         let width = ui.available_width();
         let texture = made
@@ -112,7 +114,7 @@ impl ViewComponent for Video {
                 cx.host.frame(&FrameRequest {
                     kind: SurfaceKind::Video,
                     source: &item.key,
-                    slot: Some(&part.slot),
+                    slot: Some(&address),
                     position_ms: cx.playback.position_ms,
                     playing: cx.playback.playing,
                     max_side: (width * 2.0) as u32,
@@ -123,9 +125,9 @@ impl ViewComponent for Video {
         let label = format!("Video {}", file_name(part));
         let rect = framed(ui, cx, texture, WIDESCREEN, &label, missing);
         if made {
-            out.surface = placed(SurfaceKind::Video, &item.key, Some(&part.slot), rect);
-            let duration = duration_of(cx, item, &part.slot);
-            strip(ui, cx, (&item.key, &part.slot), duration, STRIP, &mut out);
+            out.surface = placed(SurfaceKind::Video, &item.key, Some(&address), rect);
+            let duration = duration_of(cx, item, &address);
+            strip(ui, cx, (&item.key, &address), duration, STRIP, &mut out);
         }
         out
     }
@@ -156,21 +158,22 @@ impl ViewComponent for Model3d {
             framed(ui, cx, None, WIDESCREEN, "3D model", NOT_MADE);
             return out;
         }
+        let address = item.address_of_part(&part);
         let side = (ui.available_width() * 2.0) as u32;
         let texture = cx
             .host
             .frame(&FrameRequest {
                 kind: SurfaceKind::Model,
                 source: &item.key,
-                slot: Some(&part.slot),
+                slot: Some(&address),
                 position_ms: 0,
                 playing: false,
                 max_side: side,
             })
-            .or_else(|| cx.host.image(&item.key, &part.slot, side));
+            .or_else(|| cx.host.image(&item.key, &address, side));
         let missing = format!("3D model {}", file_name(&part));
         let rect = framed(ui, cx, texture, WIDESCREEN, &missing, &missing);
-        out.surface = placed(SurfaceKind::Model, &item.key, Some(&part.slot), rect);
+        out.surface = placed(SurfaceKind::Model, &item.key, Some(&address), rect);
         out
     }
 }

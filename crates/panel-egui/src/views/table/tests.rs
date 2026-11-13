@@ -1093,3 +1093,25 @@ components:
         "the caption is pushed out of the window: {note:?}"
     );
 }
+
+#[test]
+fn a_slots_status_is_that_of_the_part_a_view_of_it_shows() {
+    use panel_spec::slice::SlicePart;
+    // A sprite as recorded: the index and the key made, the sheet not.
+    let mut sprite = item("character", "a", json!({}));
+    let mut index = SlicePart::made("sprite", "a.json", "application/json");
+    index.value = Some(json!({"sheet": "a.png"}));
+    sprite.parts.push(index);
+    sprite
+        .parts
+        .push(SlicePart::made("sprite", "a-key.png", "image/png"));
+    let mut sheet = SlicePart::made("sprite", "a.png", "image/png");
+    sheet.status = PartStatus::Missing;
+    sprite.parts.push(sheet);
+    let key = item("character", "b", json!({}));
+    assert_eq!(cell(&key, "part_status:sprite"), "not made yet");
+    // The sheet is what the slot shows, though two files before it are made.
+    let shown = sprite.media_part("sprite").unwrap().status;
+    assert_eq!(shown, PartStatus::Missing);
+    assert_ne!(cell(&sprite, "part_status:sprite"), "made");
+}
