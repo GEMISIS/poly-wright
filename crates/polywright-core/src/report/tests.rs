@@ -135,6 +135,41 @@ fn each_schema_says_its_type_field_for_field() {
 }
 
 #[test]
+fn the_verdict_says_what_it_judges_and_what_never_fails_it_alone() {
+    let said = CheckedReport::schema()["properties"]["verdict"]["description"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(said.ends_with(VERDICT_SCOPE), "{said}");
+    // It judges the part asked for, by the request and its contract, and a
+    // part that breaks either still fails.
+    for must in [
+        "judges the part the task asked for",
+        "the request and the part's stated contract",
+        "a part that breaks either fails",
+        "a link the item does not have",
+        "make the part without it and say so in the report",
+        "outside the task's focus",
+        "never as a finding",
+        "a check that could not be run",
+        "say it was not run",
+        "A fail fails the task.",
+    ] {
+        assert!(said.contains(must), "{must:?} missing from {said}");
+    }
+    // Nothing in it lets a broken part through, or turns what could not be
+    // checked into a fail.
+    for never in [
+        "unresolved",
+        "blocker",
+        "lenient",
+        "fail when a check could not",
+    ] {
+        assert!(!said.contains(never), "{never:?} in {said}");
+    }
+}
+
+#[test]
 fn each_example_is_an_answer_its_schema_takes() {
     let code = CodeReport::example();
     assert!(CodeReport::parse(&code).is_ok(), "{code}");

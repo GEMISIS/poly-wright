@@ -540,6 +540,11 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   the work goes (a plan, a scope) may also have ask_user_choice,
   ask_user_text and ask_user_confirm, with "allow_blocking_tools": true;
   stages that build, change files or report never ask.
+- The project's store tools (items__describe_part, items__check_part,
+  items__check_made, items__read_item, items__find_items and the
+  items__propose_* tools) come to every stage that calls tools without
+  being listed. Listing any items__ tool keeps only the ones listed, so a
+  stage lists them only to narrow itself to those.
 - "edges": each {"name", "from", "to"}, with a "hint" for the normal way on
   and a "gate" ({"require_regions": [...], "message": "..."}) where a stage
   must write something first. A working stage also has an edge with "when":
@@ -551,25 +556,41 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   from nothing spends money on a generic result. When a media stage is the
   only output stage, the working stages before it have just the gated edge
   and a failed plan fails the run.
-- A stage that writes an item's data part (a tile map, a table, a config)
-  writes it in the format `task` states for that part: PolyWright states
-  each part's contract there on every dispatch (a tile map's cells and its
-  empty cell, a sheet's index). Never fix a format of your own for a part
-  in a prompt, where it can contradict what `task` says. A stage that
-  checks the work checks it against that statement in `task` as well as
-  the brief, and has an edge back to the stage that makes it, so a failure
-  is fixed within the run: the report stage that ends the run cannot send
-  work back, so it reports what the checks found and judges nothing anew.
-  Live run 13's level layout was checked against its brief alone, passed,
-  and its report then failed the task over a contract the check never read.
+- A stage that writes an item's data part (a table, a config, a tile map)
+  writes it in the shape the part's contract says: `kinds` names the
+  contract, and items__describe_part ({"item", "slot"}) gives it as JSON,
+  its spec and its file's schema. Never fix a format of your own for a part
+  in a prompt, where it can contradict the contract. The stage has
+  items__check_part ({"path": <the file it wrote>, "item", "slot"}) as a
+  store tool: it holds the file to the part's contract with the check
+  landing makes and answers each problem with how to fix it. Its prompt
+  says to run it on each file it wrote before it ends. A stage that checks
+  the work checks it against that contract, with items__check_part, as
+  well as the brief, and has an edge back to the stage that makes it, so a
+  failure is fixed within the run: the report stage that ends the run
+  cannot send work back, so it reports what the checks found and judges
+  nothing anew. Live run 13's level layout was checked against its brief
+  alone, passed, and its report then failed the task over a contract the
+  check never read.
+- What a check, and the verdict its report hands back, judge: the part the
+  task asked for, against the request and the part's contract; a part that
+  breaks either fails. Three things never fail it by themselves, and every
+  check and report stage's prompt says so: a link the item does not have
+  (the part is made without it, and the report says so); something outside
+  the task's focus, such as code that does not read the part's format yet
+  or another item's state (said in the report, never as a finding); and a
+  check the stage could not run (said as not run). Never write that an
+  unresolved link, a missing reference or an unmet check is a blocker or a
+  fail.
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
   and "output": {"instructions": "<its sections, in order, and at most
   about 300 words>"}. It has no other tools. PolyWright holds its answer
-  to fields: the checks' `verdict` (pass or fail; a fail fails the task),
-  their `findings`, the `report` in those sections, and `beyond_focus`
-  (each file changed outside the focus, and why). A specialist that makes
-  files ends instead in the output stage that makes them, as below.
+  to fields: the checks' `verdict` (pass or fail, judged as above; a fail
+  fails the task), their `findings`, the `report` in those sections, and
+  `beyond_focus` (each file changed outside the focus, and why). A
+  specialist that makes files ends instead in the output stage that makes
+  them, as below.
 - Nothing names a file of code or a script: an inline graph has no
   directory. Plain ASCII only.
 
@@ -738,7 +759,8 @@ same. Build it as Leviath runs media:
   your own over pieces, and never ask a model for a sheet.
 - A produced part's file holds to its contract and the item's spec, which
   `kinds` names and describe_part gives as JSON: a stage that writes a
-  JSON part (a tile_map@1 map, data@1) writes exactly that shape, and the
+  JSON part (a tile_map@1 map, data@1) writes exactly that shape, holds
+  the file it wrote to it with items__check_part before it ends, and the
   part is refused, with each problem, when it doesn't.
 - Several produced kinds, each with its own media stage: branch from the
   planning stage, one edge to each media stage, each hinted with the kind it

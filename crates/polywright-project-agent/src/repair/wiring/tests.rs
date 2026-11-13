@@ -433,64 +433,116 @@ fn tools_of(graph: &Value, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// `graph` as a run with every grant of a proposing run launches it: the
+/// store's tools given as [`with_context_tools`] gives them.
+fn launched(graph: &Value) -> Value {
+    use crate::context_mcp::{Access, ContextSite, with_context_tools};
+    let mut graph = graph.clone();
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(
+        &mut graph,
+        std::path::Path::new("/bin/pw"),
+        &site,
+        Access::Propose,
+    );
+    graph
+}
+
+/// The store's tools the stage `name` of `graph` has.
+fn store_tools(graph: &Value, name: &str) -> Vec<String> {
+    let prefix = tool_name("");
+    let tools = tools_of(graph, name);
+    tools
+        .into_iter()
+        .filter(|tool| tool.starts_with(&prefix))
+        .collect()
+}
+
+/// Every store tool a proposing run is granted.
+fn every_store_tool() -> Vec<String> {
+    let names = crate::context_mcp::tool_names(crate::context_mcp::Access::Propose);
+    names.into_iter().map(tool_name).collect()
+}
+
 #[test]
-fn a_check_stage_after_a_media_stage_is_given_the_tool_that_measures_what_was_made() {
+fn a_check_stage_after_a_media_stage_has_the_tool_that_measures_what_was_made() {
     // Live run 15's composer verified its tracks from stand-ins: it could
     // measure nothing. The roles and outputs are the declarations', the
     // edges the graph's; nothing is read from the stages' words.
     let composer = composer();
     let mut graph = composer.graph.clone();
-    assert!(!tools_of(&graph, "verify").contains(&check_made_tool()));
     assert_eq!(
         checks_after_makers(&graph, &composer.stages),
         [("verify".to_owned(), "compose".to_owned())]
     );
-    let notes = check_made(&mut graph, &composer.stages);
-    assert_eq!(
-        notes,
-        [
-            "Gave the stage verify, which checks what compose makes, items__check_made: it \
-          measures a made file and holds it to its part's contract."
-        ]
-    );
-    assert!(tools_of(&graph, "verify").contains(&check_made_tool()));
-    for stage in ["brief", "compose", "deliver"] {
-        assert!(
-            !tools_of(&graph, stage).contains(&check_made_tool()),
-            "{stage}"
-        );
-    }
-    // Given once: nothing more to say.
-    assert_eq!(
-        check_made(&mut graph, &composer.stages),
-        Vec::<String>::new()
-    );
-    // A check stage with no tools gets the one; a check reached only
-    // through a stage that makes nothing, or before the maker, gets none.
+    // Its verify stage lists none of the store's tools, so it has them all
+    // at launch, check_made among them: adding it would narrow the stage
+    // to it alone.
+    assert!(check_made(&mut graph, &composer.stages).is_empty());
+    assert_eq!(graph, composer.graph);
+    let stage = |graph: &Value, name: &str| {
+        let stages = graph["stages"].as_array().unwrap();
+        stages
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert!(has_at_launch(&stage(&graph, "verify"), &check_made_tool()));
+    assert_eq!(store_tools(&launched(&graph), "verify"), every_store_tool());
+    // One that lists some of them and not it is given it, once.
     let mut bare = json!({
-        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
+        "stages": [{"name": "plan"}, {"name": "make"},
+                   {"name": "check", "tools": ["read_file", "items__read_item"]},
+                   {"name": "report"}],
         "edges": [edge("made", "make", "check"), edge("checked", "check", "report")],
     });
     let mut declared = composer.stages.clone();
     for (decl, name) in declared.iter_mut().zip(["plan", "make", "check", "report"]) {
         decl.name = name.to_owned();
     }
-    let notes = check_made(&mut bare, &declared);
-    assert_eq!(notes.len(), 1);
-    assert_eq!(tools_of(&bare, "check"), [check_made_tool()]);
+    assert_eq!(
+        check_made(&mut bare, &declared),
+        [
+            "Gave the stage check, which checks what make makes, items__check_made: it measures \
+             a made file and holds it to its part's contract."
+        ]
+    );
+    assert!(check_made(&mut bare, &declared).is_empty());
+    assert_eq!(
+        store_tools(&launched(&bare), "check"),
+        ["items__read_item", "items__check_made"]
+    );
+    // One with no tools, or marked to keep its own, stays as it is.
+    for kept in [
+        json!({"name": "check"}),
+        json!({"name": "check", "tools": []}),
+        json!({"name": "check", "tools": ["items__read_item"], OWN_TOOLS: true}),
+    ] {
+        let mut graph = bare.clone();
+        graph["stages"][2] = kept.clone();
+        assert!(check_made(&mut graph, &declared).is_empty(), "{kept}");
+        assert_eq!(graph["stages"][2], kept);
+        assert!(!has_at_launch(&kept, &check_made_tool()), "{kept}");
+    }
+    // A check reached only through a stage that makes nothing gets none.
     declared[1].outputs.clear();
-    let mut text_only = json!({
-        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
-        "edges": [edge("made", "make", "check")],
-    });
+    let mut text_only = bare.clone();
+    text_only["stages"][2]["tools"] = json!(["items__read_item"]);
+    let before = text_only.clone();
     assert!(check_made(&mut text_only, &declared).is_empty());
+    assert_eq!(text_only, before);
     assert!(checks_after_makers(&json!({}), &[]).is_empty());
     // A check two makers lead to is given the tool once, for the first.
     declared[1].outputs = vec!["audio/*".to_owned()];
     declared[0].role = StageRole::Make;
     declared[0].outputs = vec!["image/*".to_owned()];
     let mut two = json!({
-        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
+        "stages": [{"name": "plan"}, {"name": "make"},
+                   {"name": "check", "tools": ["items__read_item"]}, {"name": "report"}],
         "edges": [edge("drawn", "plan", "check"), edge("made", "make", "check")],
     });
     assert_eq!(
@@ -498,4 +550,109 @@ fn a_check_stage_after_a_media_stage_is_given_the_tool_that_measures_what_was_ma
         [("check".to_owned(), "plan".to_owned())]
     );
     assert_eq!(check_made(&mut two, &declared).len(), 1);
+    // An output stage never has the store's tools.
+    assert!(!has_at_launch(
+        &json!({"name": "report", "mode": "output", "tools": ["read_file"]}),
+        &check_made_tool()
+    ));
+}
+
+/// A live run's level designer, as saved: inspect and design (work),
+/// validate (check) and report, making the level's map, a data part.
+fn level_designer() -> polywright_core::specialist::ProjectSpecialist {
+    let (_, text) = &crate::tests::agent_fixtures::designs()[2];
+    toml::from_str(text).unwrap()
+}
+
+/// The hop game's kinds, as a catalog.
+fn hop_catalog() -> KindCatalog {
+    KindCatalog::with_project(crate::tests::wrong_files::hop_kinds()).0
+}
+
+#[test]
+fn a_stage_that_writes_or_checks_a_data_part_has_the_tool_that_holds_it_and_keeps_the_rest() {
+    // A stage that wrote a map had no way to hold it to its part's
+    // contract, so "no parser was run on it" became a finding. Its stages
+    // list none of the store's tools: each keeps every one at launch,
+    // check_part among them, and the wiring changes nothing.
+    let designer = level_designer();
+    let catalog = hop_catalog();
+    let data = data_kinds(&designer.produces, &catalog);
+    assert_eq!(data.len(), 1);
+    let tool = check_part_tool();
+    assert_eq!(tool, "items__check_part");
+    let mut graph = designer.graph.clone();
+    assert!(check_part(&mut graph, &designer.stages, &data).is_empty());
+    assert_eq!(graph, designer.graph);
+    let run = launched(&graph);
+    for stage in ["inspect", "design", "validate"] {
+        assert_eq!(store_tools(&run, stage), every_store_tool(), "{stage}");
+    }
+    assert!(every_store_tool().contains(&tool));
+    assert_eq!(tools_of(&run, "report"), ["submit_output"]);
+    // A stage that lists two of the store's tools gets check_part beside
+    // them, once; one with no tools, or marked to keep its own, stays as it
+    // is.
+    let stages = graph["stages"].as_array_mut().unwrap();
+    stages[0]["tools"] = json!(["read_file", "items__read_item", "items__describe_part"]);
+    stages[1]["tools"] = json!([]);
+    stages[2]["tools"] = json!(["read_file", "items__read_item"]);
+    stages[2][OWN_TOOLS] = json!(true);
+    let before = graph.clone();
+    let notes = check_part(&mut graph, &designer.stages, &data);
+    assert_eq!(
+        notes,
+        [
+            "Gave the stage inspect, which writes or checks a data part, items__check_part: it \
+             holds a file the run wrote to its part's contract, as landing will."
+        ]
+    );
+    assert!(check_part(&mut graph, &designer.stages, &data).is_empty());
+    assert_eq!(graph["stages"][1], before["stages"][1]);
+    assert_eq!(graph["stages"][2], before["stages"][2]);
+    let run = launched(&graph);
+    assert_eq!(
+        store_tools(&run, "inspect"),
+        [
+            "items__read_item",
+            "items__describe_part",
+            "items__check_part"
+        ]
+    );
+    assert!(tools_of(&run, "design").is_empty());
+    assert_eq!(
+        tools_of(&run, "validate"),
+        ["read_file", "items__read_item"]
+    );
+}
+
+#[test]
+fn only_a_maker_of_data_parts_has_its_stages_given_the_check() {
+    let catalog = hop_catalog();
+    // The composer makes the level's music, not its map: no data part.
+    let composer = composer();
+    assert!(data_kinds(&composer.produces, &catalog).is_empty());
+    let mut graph = composer.graph.clone();
+    assert!(check_part(&mut graph, &composer.stages, &[]).is_empty());
+    assert_eq!(graph, composer.graph);
+    // A stage declared for another kind, or to plan, is left alone.
+    let designer = level_designer();
+    let data = data_kinds(&designer.produces, &catalog);
+    let mut declared = designer.stages.clone();
+    declared[0].kind = Some(composer.produces[0].clone());
+    declared[0].kind.as_mut().unwrap().kind = polywright_core::kind::KindId::new("hero").unwrap();
+    declared[1].role = StageRole::Plan;
+    declared[2].kind = Some(designer.produces[0].clone());
+    let narrowed = json!(["items__read_item"]);
+    let mut bare = json!({"stages": [
+        {"name": "inspect", "tools": narrowed}, {"name": "design", "tools": narrowed},
+        {"name": "validate", "tools": narrowed}, {"name": "report", "mode": "output"}
+    ]});
+    assert_eq!(data_stages(&bare, &declared, &data), ["validate"]);
+    assert_eq!(check_part(&mut bare, &declared, &data).len(), 1);
+    assert_eq!(
+        tools_of(&bare, "validate"),
+        ["items__read_item", "items__check_part"]
+    );
+    assert_eq!(tools_of(&bare, "inspect"), ["items__read_item"]);
 }

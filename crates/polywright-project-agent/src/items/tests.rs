@@ -71,6 +71,7 @@ fn items_are_attached_and_described_with_what_they_link_to() {
         "- shot/opening; fields {\"title\":\"The opening\"}; characters -> character/mira; \
          location -> location/dock\n  - through location: location/dock, which has no record\n\
          - attachment/drop; its content is .polywright/local/blobs/dropped (image/webp)\n\
+         \x20 - through conversation: none linked\n\
          - character/mira; its sheet is art/mira.png (image/png)\n\
          - shot/gone, which has no record"
     );
@@ -93,6 +94,49 @@ fn items_are_attached_and_described_with_what_they_link_to() {
     assert_eq!(plan.from.len(), 4);
     assert_eq!(plan.prompt, "Draw the opening shot's frame");
     assert_eq!(handed.landing().unwrap().items, Some(plan));
+}
+
+#[test]
+fn an_item_s_empty_links_are_said_in_its_items_context() {
+    let unit = rig().unit();
+    let mut closing = item("shot/closing");
+    closing.refs = vec![link("characters", "character/mira")];
+    unit.rig.store.inner.save_item(&closing).unwrap();
+    let args = handing("coder", &["shot/closing"], None);
+    let handed = unit
+        .service
+        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
+        .unwrap();
+    assert_eq!(
+        handed.context.unwrap().1,
+        "- shot/closing; characters -> character/mira\n  - through characters: \
+         character/mira; its sheet is art/mira.png (image/png)\n  - through location: none \
+         linked"
+    );
+}
+
+#[test]
+fn a_link_a_kind_inherits_and_leaves_empty_is_said_too() {
+    // A kind that extends one with a link, and does not declare it again,
+    // still has it: left empty, it is said.
+    let unit = rig().unit();
+    let clip: KindDef = serde_json::from_value(json!({
+        "id": "clip", "name": "Clip", "extends": "attachment"
+    }))
+    .unwrap();
+    unit.rig.store.inner.save_kind(&clip).unwrap();
+    unit.rig.store.inner.save_item(&item("clip/a")).unwrap();
+    let args = handing("coder", &["clip/a"], None);
+    let handed = unit
+        .service
+        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
+        .unwrap();
+    assert_eq!(
+        handed.context.unwrap().1,
+        "- clip/a\n  - through conversation: none linked"
+    );
+    let brief = unit.service.brief_lines(&args);
+    assert_eq!(brief, ["- clip a", "  - its conversation: none linked"]);
 }
 
 #[test]

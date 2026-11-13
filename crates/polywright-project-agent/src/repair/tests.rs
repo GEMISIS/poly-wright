@@ -1026,10 +1026,12 @@ fn a_media_stage_with_no_brief_region_prompts_from_what_leads_into_it() {
 
 #[test]
 fn a_check_stage_after_a_media_stage_without_check_made_is_refused() {
+    // It lists one of the store's tools and not check_made, so at launch it
+    // gets only the one it lists.
     let graph = json!({
         "stages": [
             {"name": "draw", "tools": []},
-            {"name": "check", "tools": ["read_file"]},
+            {"name": "check", "tools": ["read_file", "items__read_item"]},
             {"name": "deliver", "mode": "output", "output": {"format": "markdown"}},
         ],
         "edges": [
@@ -1053,14 +1055,26 @@ fn a_check_stage_after_a_media_stage_without_check_made_is_refused() {
         [
             "Stage 'check' checks what 'draw' makes, but isn't given items__check_made: a check \
           stage sees stand-ins for the run's media, and only that tool measures a made file \
-          and holds it to its part's contract."
+          and holds it to its part's contract. A stage that calls tools has every items__ tool \
+          unless it lists some, then only those it lists."
         ]
     );
-    // Given the tool, by hand or by the wiring, it passes.
+    // Given the tool, by hand or by the wiring, it passes; so does one that
+    // lists none of the store's tools, which gets them all at launch.
     let mut given = graph.clone();
     given["stages"][1]["tools"] = json!(["read_file", "items__check_made"]);
     assert!(stage_problems(&needs, &declared, &given, &[]).is_empty());
-    let mut wired = graph;
+    let mut wired = graph.clone();
     assert_eq!(wiring::check_made(&mut wired, &declared).len(), 1);
     assert!(stage_problems(&needs, &declared, &wired, &[]).is_empty());
+    let mut open = graph.clone();
+    open["stages"][1]["tools"] = json!(["read_file"]);
+    assert!(stage_problems(&needs, &declared, &open, &[]).is_empty());
+    // A check stage that calls no tools gets none at launch: still refused,
+    // and the wiring leaves it as it is rather than make it call tools.
+    let mut bare = graph;
+    bare["stages"][1]["tools"] = json!([]);
+    assert!(wiring::check_made(&mut bare, &declared).is_empty());
+    assert_eq!(bare["stages"][1]["tools"], json!([]));
+    assert_eq!(stage_problems(&needs, &declared, &bare, &[]).len(), 1);
 }

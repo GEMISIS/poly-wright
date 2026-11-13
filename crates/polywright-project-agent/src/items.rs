@@ -291,6 +291,9 @@ impl Service {
         // The items it names go first, then the ones they link to: what was
         // asked for is attached before its references.
         let (mut files, mut linked) = (Vec::new(), Vec::new());
+        // A link its kind has and it leaves empty is said too: an empty
+        // link is known, not an input that went missing.
+        let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
         for key in &keys {
             let Some(item) = self.gather(key, "- ", &mut text, &mut files) else {
                 continue;
@@ -301,6 +304,9 @@ impl Service {
                     let lead = format!("  - through {}: ", link.name);
                     self.gather(&to, &lead, &mut text, &mut linked);
                 }
+            }
+            for name in empty_links(catalog.as_ref(), &item) {
+                let _ = writeln!(text, "  - through {name}: {NONE_LINKED}");
             }
         }
         files.extend(linked);
@@ -608,6 +614,21 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         pieces: None,
         makes: Vec::new(),
     })
+}
+
+/// What a dispatch says of a link an item's kind has and the item leaves
+/// empty.
+pub(crate) const NONE_LINKED: &str = "none linked";
+
+/// The links `item`'s kind declares in `catalog` that `item` leaves empty,
+/// by name, in the kind's order; none when there is no catalog or no such
+/// kind.
+pub(crate) fn empty_links<'a>(catalog: Option<&'a KindCatalog>, item: &ItemRecord) -> Vec<&'a str> {
+    let declared = catalog.and_then(|catalog| catalog.get(item.kind.as_str()));
+    let refs = declared.into_iter().flat_map(|kind| &kind.refs);
+    refs.map(|declared| declared.name.as_str())
+        .filter(|name| !item.refs.iter().any(|link| link.name == *name))
+        .collect()
 }
 
 /// One line about `item` into `text`, after `lead`: its key, its fields,

@@ -97,13 +97,16 @@ fn each_reporting_output_stage_is_held_to_the_verdict_schema_once() {
     assert_eq!(report["schema"], CheckedReport::schema());
     assert_eq!(
         report["instructions"],
-        format!("{VERDICT_RULE} Sections: Made; Checks.")
+        format!("{VERDICT_RULE} {VERDICT_SCOPE} Sections: Made; Checks.")
     );
     // It is told to hand its answer in whole, and shown one.
     assert!(VERDICT_RULE.starts_with(polywright_core::report::WHOLE_IN_CONTENT));
     assert_eq!(report["example"], CheckedReport::example());
     let bare = &graph["stages"][2]["output"];
-    assert_eq!(bare["instructions"], VERDICT_RULE);
+    assert_eq!(
+        bare["instructions"],
+        format!("{VERDICT_RULE} {VERDICT_SCOPE}")
+    );
     assert_eq!(bare["schema"], CheckedReport::schema());
     assert_eq!(graph["stages"][0].get("output"), None);
     assert_eq!(graph["stages"][3]["output"].get("schema"), None);
@@ -118,4 +121,27 @@ fn each_reporting_output_stage_is_held_to_the_verdict_schema_once() {
         CheckedReport::schema()
     );
     assert!(!hold(&mut json!({})));
+}
+
+#[test]
+fn a_report_held_before_the_verdict_s_scope_was_said_gets_it_once() {
+    let lead = format!("{VERDICT_RULE} {VERDICT_SCOPE}");
+    // A saved agent's report, held by the rule alone, gets the scope after
+    // it, its own sections kept, and never a second rule.
+    let older = format!("{VERDICT_RULE} Sections: Made; Checks.");
+    assert_eq!(
+        held_instructions(&older),
+        format!("{lead} Sections: Made; Checks.")
+    );
+    assert_eq!(held_instructions(VERDICT_RULE), lead);
+    assert_eq!(held_instructions(&lead), lead);
+    // One held under the rule's older words ("a check failed") is moved on
+    // to the rule, never given a second one.
+    let oldest = format!("{OLDER_RULE} Sections: Made; Checks.");
+    assert_eq!(
+        held_instructions(&oldest),
+        format!("{lead} Sections: Made; Checks.")
+    );
+    assert!(VERDICT_RULE.contains("`fail` when a check of it failed"));
+    assert!(!OLDER_RULE.contains("a check of it failed"));
 }

@@ -920,12 +920,16 @@ fn a_media_stage_gated_on_its_brief_starts_from_a_seeded_one() {
         "{brief}"
     );
     assert!(brief.contains("shot \"The opening\""), "{brief}");
-    // Mira has a record and is listed; the dock has none and is not.
+    // Mira has a record and is listed; the dock has none, and the brief
+    // says so rather than leaving the link out.
     assert!(
         brief.contains("  - its characters: character mira"),
         "{brief}"
     );
-    assert!(!brief.contains("dock"), "{brief}");
+    assert!(
+        brief.contains("  - its location: location/dock, which has no record"),
+        "{brief}"
+    );
     let declared = request.graph["inputs"].as_array().unwrap();
     let input = declared
         .iter()

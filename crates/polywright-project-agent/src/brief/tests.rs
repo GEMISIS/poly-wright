@@ -1,6 +1,7 @@
 //! Finding the gated media stages, their fallback edges, and the brief
 //! PolyWright drafts for them.
 
+use polywright_context::testing::Seed;
 use polywright_core::item::{ItemKey, ItemRecord};
 use serde_json::{Value, json};
 
@@ -180,17 +181,39 @@ fn a_brief_the_task_already_sends_is_kept_and_items_without_records_are_skipped(
     unit.service.seed_briefs(&args, &mut graph, &mut context);
     assert_eq!(context, [("brief".to_string(), "mine".to_string())]);
     assert_eq!(graph["edges"][1]["name"], "draw_on_seed");
-    // The opening once, with Mira; the closing has no record, the dock
-    // neither, and the text that names no item is skipped.
+    // The opening once, with Mira and its link to the dock, which has no
+    // record; the closing has none either, and the text that names no item
+    // is skipped.
     assert_eq!(
         unit.service.brief_lines(&args),
         [
             "- shot \"The opening\"",
-            "  - its characters: character mira"
+            "  - its characters: character mira",
+            "  - its location: location/dock, which has no record"
         ]
     );
     let mut fresh = Vec::new();
     unit.service
         .seed_briefs(&args, &mut gated_graph(), &mut fresh);
     assert!(fresh[0].1.ends_with("Keep to: no text"), "{}", fresh[0].1);
+}
+
+#[test]
+fn an_item_s_links_are_said_as_they_are_the_empty_ones_included() {
+    // Live, "Draft the map" was told to use the level's linked monsters
+    // while none was linked: an empty link the dispatch never said read
+    // as a missing input, and the agent failed its own map over it.
+    let unit = Rig::new(Vec::new()).unit();
+    with_story(&unit.rig);
+    let store = &unit.rig.store.inner;
+    store.save_item(&record("shot/closing")).unwrap();
+    let args = handing("storyboard-artist", &[], Some("shot/closing"));
+    assert_eq!(
+        unit.service.brief_lines(&args),
+        [
+            "- shot closing",
+            "  - its characters: none linked",
+            "  - its location: none linked"
+        ]
+    );
 }
