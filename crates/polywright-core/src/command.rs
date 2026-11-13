@@ -381,6 +381,46 @@ pub fn error_lines(stdout: &str, stderr: &str, fails_on: &[String], failed: bool
         .collect()
 }
 
+/// How long a run took, in words: `under a second`, `12 s`, `3 min 5 s`.
+pub fn took_words(took: std::time::Duration) -> String {
+    match took.as_secs() {
+        0 => "under a second".to_owned(),
+        secs @ 1..60 => format!("{secs} s"),
+        secs if secs % 60 == 0 => format!("{} min", secs / 60),
+        secs => format!("{} min {} s", secs / 60, secs % 60),
+    }
+}
+
+/// What a run of `spec` that ended `status` after `took` comes to, in a
+/// line its Run button and its card say: "Built in 12 s", "Passed in
+/// 3 s", "Ran for 2 min", or for one that failed its title and `why` (the
+/// first of its error lines, else why it failed): "Build failed: clang++:
+/// error: no input files". A run too short to see still leaves it.
+pub fn outcome_words(
+    spec: &CommandSpec,
+    status: RunStatus,
+    took: std::time::Duration,
+    why: &str,
+) -> String {
+    let label = spec.label();
+    let took = took_words(took);
+    match status {
+        RunStatus::Succeeded => match spec.category {
+            CommandCategory::Make => format!("Built in {took}"),
+            CommandCategory::Check => format!("Passed in {took}"),
+            CommandCategory::Run => format!("Ran for {took}"),
+            _ => format!("Done in {took}"),
+        },
+        RunStatus::Failed => match why.trim() {
+            "" => format!("{label} failed"),
+            why => format!("{label} failed: {why}"),
+        },
+        RunStatus::TimedOut => format!("{label} ran out of time after {took}"),
+        RunStatus::Cancelled => format!("{label} was stopped"),
+        RunStatus::Waiting | RunStatus::Running => format!("{label} is running"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,5 +700,63 @@ mod tests {
         assert!(cut.starts_with("[earlier output cut]\n"));
         assert!(cut.ends_with('x'));
         assert!(cut.len() <= MAX_OUTPUT_BYTES + 32);
+    }
+
+    #[test]
+    fn a_run_s_outcome_says_what_happened_in_words() {
+        use std::time::Duration;
+        let spec = |title: &str, category: CommandCategory| CommandSpec {
+            category,
+            ..workflow::from_text(title, "cmake --build build").unwrap()
+        };
+        let build = spec("build", CommandCategory::Make);
+        let secs = Duration::from_secs;
+        let said = |spec: &CommandSpec, status, took, why| outcome_words(spec, status, took, why);
+        assert_eq!(
+            said(&build, RunStatus::Succeeded, secs(12), ""),
+            "Built in 12 s"
+        );
+        // A run too short to see still says how it went.
+        assert_eq!(
+            said(&build, RunStatus::Succeeded, Duration::from_millis(50), ""),
+            "Built in under a second"
+        );
+        assert_eq!(
+            said(
+                &build,
+                RunStatus::Failed,
+                secs(2),
+                " clang++: error: no input files "
+            ),
+            "Build failed: clang++: error: no input files"
+        );
+        assert_eq!(said(&build, RunStatus::Failed, secs(2), ""), "Build failed");
+        assert_eq!(
+            said(&build, RunStatus::TimedOut, secs(600), ""),
+            "Build ran out of time after 10 min"
+        );
+        assert_eq!(
+            said(&build, RunStatus::Cancelled, secs(1), ""),
+            "Build was stopped"
+        );
+        assert_eq!(
+            said(&build, RunStatus::Running, secs(1), ""),
+            "Build is running"
+        );
+        let tests = spec("test", CommandCategory::Check);
+        assert_eq!(
+            said(&tests, RunStatus::Succeeded, secs(3), ""),
+            "Passed in 3 s"
+        );
+        let run = spec("run", CommandCategory::Run);
+        assert_eq!(
+            said(&run, RunStatus::Succeeded, secs(125), ""),
+            "Ran for 2 min 5 s"
+        );
+        let format = spec("format", CommandCategory::Edit);
+        assert_eq!(
+            said(&format, RunStatus::Succeeded, secs(1), ""),
+            "Done in 1 s"
+        );
     }
 }

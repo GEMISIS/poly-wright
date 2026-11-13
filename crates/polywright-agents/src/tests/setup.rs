@@ -83,6 +83,93 @@ fn the_deriver_only_reads_and_answers_in_json_after_an_open_study() {
 }
 
 #[test]
+fn the_deriver_asks_for_one_job_per_action_with_whole_command_lines() {
+    // Issue #268: one job "Build and run the game" with the commands
+    // `cmake`, `c++` and `run`, and a job for the tasks the app shows.
+    let graph = &catalog().job_deriver.graph;
+    let study = prompt_words(designer_stage(graph, "study"));
+    for phrase in [
+        "One job per action, named by its verb: Build, Run, Test, Export, never \"Build and run\".",
+        "Its commands are the lines one press runs, in the order they run (configure, then \
+         build).",
+        "Each is a whole line that does the job when run as it is from the project root, taken \
+         from the project's own files: a build preset, a script (by its path), a target its \
+         build file defines, a step its README states",
+        "A tool's name alone only when running it alone does the job (`make` in a project with \
+         a Makefile), never one that only prints how to use it (`cmake`, `c++`, `npm`); and \
+         never a guess",
+        "list no command, and say in `jobs_found` which job has none and why",
+        "Give no job to what PolyWright already shows (its tasks, decisions and agents' work",
+    ] {
+        assert!(study.contains(phrase), "{phrase:?} in {study}");
+    }
+    // Its examples come from more than one kind of project.
+    for example in [
+        "`cmake --build --preset debug`",
+        "`npm run dev`",
+        "`./tools/render.sh chapter-3`",
+        "`make docs`",
+    ] {
+        assert!(study.contains(example), "{example}");
+    }
+    let jobs = prompt_words(designer_stage(graph, "jobs"));
+    assert!(
+        jobs.contains("commands the whole lines `jobs_found` holds, none when it found none"),
+        "{jobs}"
+    );
+    assert!(jobs.contains("with each job that has no command and why"));
+    assert!(!jobs.contains("commands exactly as the inputs give them"));
+}
+
+#[test]
+fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
+    // Issue #268: four tabs, three cards of one name, three logs and
+    // paragraphs of caveats, for a build and a run.
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let plan = prompt_words(designer_stage(graph, "plan"));
+    for phrase in [
+        "The fewest controls that do the job: each panel holds what its jobs need and nothing \
+         more",
+        "and so does one about what PolyWright already shows (its tasks, decisions, agents and \
+         conversations have views of their own): plan no table, tab or panel for them unless \
+         `request` asks for one.",
+        "Each command item `workflow` lists that a job runs gets one Run button (ctl.run), and \
+         one only.",
+        "and no view.log of a command (that lists the item's changes, not what it printed) \
+         unless `request` asks for one.",
+        "A command `workflow` says was not made gets no button.",
+        "go in the brief for the writer to report, never as text on the panel.",
+    ] {
+        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
+    }
+    assert!(!plan.contains("Every job that runs a command gets a Run button"));
+    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
+    for phrase in [
+        "Use the fewest controls that do what the brief asks: one Run button per command, no \
+         view.log unless the brief asks for one.",
+        "put it in left_out only, never as text on the panel (no `caption` or `description` \
+         about it)",
+    ] {
+        assert!(writer.contains(phrase), "{phrase:?} in {writer}");
+    }
+    for gone in [
+        "set the table's `caption` prop",
+        "so the note is visible on the panel",
+    ] {
+        assert!(!writer.contains(gone), "{gone}");
+    }
+    // The guide says the same, and its check-runner is one card, no log.
+    let guide = crate::guide::panel_guide();
+    assert!(!guide.contains("caption: \"Owner unavailable"));
+    assert!(guide.contains("never as text on the panel"));
+    let (_, runner) = guide.split_once("\n## check-runner\n").unwrap();
+    let (runner, _) = runner.split_once("\n## ").unwrap_or((runner, ""));
+    assert!(runner.contains("view.command"), "{runner}");
+    assert!(!runner.contains("view.log"), "{runner}");
+}
+
+#[test]
 fn the_jobs_schema_matches_their_type() {
     let schema = answer_schema(&catalog().job_deriver);
     let full = full_jobs();

@@ -135,13 +135,23 @@ impl Actions {
         );
     }
 
-    /// Note `run` of `command` on `panel`, titled `title`, in `state`.
-    fn set_run(&self, panel: &str, command: &str, run: u64, title: &str, state: ActionState) {
+    /// Note `run` of `command` on `panel`, titled `title`, in `state`,
+    /// having `said` what happened ([`Action::said`]; empty while it goes).
+    fn set_run(
+        &self,
+        panel: &str,
+        command: &str,
+        run: u64,
+        title: &str,
+        state: ActionState,
+        said: &str,
+    ) {
         let action = Action {
             key: ActionKey::command(command),
             state,
             title: title.to_owned(),
             since_ms: now_ms(),
+            said: said.to_owned(),
         };
         lock(&self.runs).insert(
             (panel.to_owned(), command.to_owned()),
@@ -186,6 +196,7 @@ impl Actions {
                     state: call.state.clone(),
                     title: call.title.clone(),
                     since_ms: call.since_ms,
+                    said: String::new(),
                 };
                 by_key.insert(call.key.clone(), action);
             } else {
@@ -304,9 +315,24 @@ impl Service {
         title: &str,
         state: ActionState,
     ) {
+        self.run_ended(panel, command, run, title, state, "");
+    }
+
+    /// [`Service::run_changed`], for a run that ended having `said` what
+    /// happened in a line ([`Action::said`]), which its Run button shows
+    /// beside it.
+    pub(crate) fn run_ended(
+        &self,
+        panel: &str,
+        command: &str,
+        run: u64,
+        title: &str,
+        state: ActionState,
+        said: &str,
+    ) {
         self.panels
             .actions
-            .set_run(panel, command, run, title, state);
+            .set_run(panel, command, run, title, state, said);
         self.emit_actions(panel);
     }
 

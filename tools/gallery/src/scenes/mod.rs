@@ -20,7 +20,7 @@
 //! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems | panels |
 //! | `catalog.rs` | one scene per catalog view, with the packs it wears | panels |
 //! | `states.rs` | empty, error, disabled, refused, stale and pending states | panels |
-//! | `buttons.rs` | panels' buttons with their live state: Run, Regenerate, a header row, a header over tabs | panels |
+//! | `buttons.rs` | panels' buttons with their live state: Run, Regenerate, a header row, a header over tabs, a two-button build panel | panels |
 //! | `kit.rs` | opening a panel scene over the seeded model | panels |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |

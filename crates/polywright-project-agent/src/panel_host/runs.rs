@@ -29,7 +29,9 @@ use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
-use polywright_core::command::{CommandSpec, RunStatus, error_lines, log_tail, tail};
+use polywright_core::command::{
+    CommandSpec, RunStatus, error_lines, log_tail, outcome_words, tail,
+};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
@@ -156,6 +158,23 @@ pub(crate) fn ended_state(exit: &Exit, stderr: &str, errors: &[String]) -> Actio
         },
     };
     ActionState::Failed { reason }
+}
+
+/// What a run of `ended` that ended `status`, leaving its button in
+/// `state`, having said `errors`, comes to in a line ([`outcome_words`]):
+/// why it failed is its first error line, else why its button says: a
+/// line the program printed as it printed it, and PolyWright's own
+/// sentence ("It exited with code 2.") in lower case after the title.
+fn said_of(ended: &Ended, status: RunStatus, state: &ActionState, errors: &[String]) -> String {
+    let why = match (errors.first(), state) {
+        (Some(first), _) => first.clone(),
+        (None, ActionState::Failed { reason }) => match reason.strip_prefix("It ") {
+            Some(rest) => format!("it {rest}"),
+            None => reason.clone(),
+        },
+        (None, _) => String::new(),
+    };
+    outcome_words(&ended.spec, status, ended.started.elapsed(), &why)
 }
 
 /// A failure of the panel `panel`'s run, as it shows there.
@@ -382,7 +401,8 @@ impl Service {
             item: item.clone(),
             title,
             activity,
-            fails_on: spec.fails_on.clone(),
+            spec: spec.clone(),
+            started: std::time::Instant::now(),
         };
         let done: runner::Done = Box::new(move |exit, output| {
             // A service gone has no one to tell.
@@ -424,12 +444,14 @@ impl Service {
                 drop(going);
                 runs.free(panel, command);
                 self.close_preview(run);
+                let zero = std::time::Duration::ZERO;
                 let ran = Ran {
                     command,
                     item: &item,
                     status: RunStatus::Failed,
                     exit: None,
                     errors: vec![why.clone()],
+                    said: outcome_words(spec, RunStatus::Failed, zero, &why),
                 };
                 self.record_run(&origin, &ran, "", &why);
                 self.finish_activity(
@@ -447,7 +469,7 @@ impl Service {
                 let failed = ActionState::Failed {
                     reason: why.clone(),
                 };
-                self.run_changed(panel, command, run, &spec.label(), failed);
+                self.run_ended(panel, command, run, &spec.label(), failed, &ran.said);
                 self.refused(panel, vec![run_error(panel, why)]);
             }
         }
@@ -463,13 +485,16 @@ impl Service {
             id: ended.panel.clone(),
         };
         let (stdout, stderr) = (&output.stdout, &output.stderr);
-        let errors = error_lines(stdout, stderr, &ended.fails_on, !exit.success);
+        let errors = error_lines(stdout, stderr, &ended.spec.fails_on, !exit.success);
+        let state = ended_state(exit, stderr, &errors);
+        let status = judged(exit, &errors);
         let run = Ran {
             command: &ended.command,
             item: &ended.item,
-            status: judged(exit, &errors),
+            status,
             exit: exit.code,
             errors: errors.clone(),
+            said: said_of(ended, status, &state, &errors),
         };
         self.record_run(&origin, &run, stdout, stderr);
         let outcome = match (exit.success, errors.len()) {
@@ -485,8 +510,8 @@ impl Service {
             title: ended.title.clone(),
             going: false,
         }));
-        let state = ended_state(exit, stderr, &errors);
-        self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
+        let (panel, title) = (&ended.panel, &ended.title);
+        self.run_ended(panel, &ended.command, ended.run, title, state, &run.said);
     }
 
     /// Record how `run` ended, saying `stdout` and `stderr`: in its item,
@@ -516,6 +541,7 @@ impl Service {
             "ended": ended,
             "errors": run.errors,
             "log": log_tail(stdout, stderr),
+            "said": run.said,
         });
         if let Some(code) = run.exit {
             last["exit"] = json!(code);
@@ -560,6 +586,8 @@ struct Ran<'a> {
     exit: Option<i32>,
     /// The error lines it said ([`error_lines`]).
     errors: Vec<String>,
+    /// What happened, in a line ([`outcome_words`]).
+    said: String,
 }
 
 /// A run that started, as its end needs it.
@@ -576,8 +604,11 @@ struct Ended {
     title: String,
     /// Its activity.
     activity: polywright_core::ActivityId,
-    /// What in its output means it failed ([`CommandSpec::fails_on`]).
-    fails_on: Vec<String>,
+    /// What it runs, and what in its output means it failed
+    /// ([`CommandSpec::fails_on`]).
+    spec: CommandSpec,
+    /// When it started, to say how long it took.
+    started: std::time::Instant,
 }
 
 #[cfg(test)]

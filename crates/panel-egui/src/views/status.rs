@@ -1,7 +1,9 @@
 //! `view.agent_status` and `view.command`: small status views over one
 //! item. They show state, never act: a Run button is `ctl.run`'s.
 
-use egui::{Sense, Ui, vec2};
+use std::sync::Arc;
+
+use egui::{Galley, Sense, Ui, vec2};
 use panel_spec::action::{self, ActionKey, ActionState};
 use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::Value;
@@ -27,7 +29,8 @@ pub const UNKNOWN: &str = "unknown";
 /// `view.agent_status`: an agent's state, as a badge and a line.
 pub struct AgentStatus;
 
-/// `view.command`: a command's title, what it runs and how it last went.
+/// `view.command`: a command's title, what it runs, how it last went and
+/// the end of what it said.
 pub struct Command;
 
 /// The first text among `names` in `item`'s fields.
@@ -194,7 +197,7 @@ impl ViewComponent for Command {
         cx: &ViewCx<'_>,
         slice: &ModelSlice,
         _props: &Props<'_>,
-        state: &mut ComponentState,
+        _state: &mut ComponentState,
     ) -> ViewResponse {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return ViewResponse::default();
@@ -221,47 +224,50 @@ impl ViewComponent for Command {
         let actions = cx.host.actions();
         let reported = action::find(&actions, &ActionKey::command(&item.key));
         let last = item.fields.get("last_run").filter(|run| run.is_object());
+        let live = reported.is_some_and(|action| action.state.is_live());
         // How it goes, in a block of one height whatever it says, so the
         // card (and the pane the split sizes by it) stays put when a run
-        // starts, ends or says its errors: what runs past it scrolls.
-        let height = outcome_height(theme);
-        let mut log = None;
-        egui::ScrollArea::vertical()
-            .id_salt(cx.id.with("outcome"))
-            .max_height(height)
-            .min_scrolled_height(height)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                match (reported.map(|action| &action.state), last_status(item)) {
-                    (Some(state), _) if state.is_live() => {
-                        live_line(ui, theme, state);
-                        return;
-                    }
-                    // Its record says how its newest run went, whole.
-                    _ if last.is_some() => {}
-                    // Ended a moment ago: how, with why it failed on hover.
-                    (Some(state), _) => {
-                        let why = match state {
-                            ActionState::Failed { reason } => reason.as_str(),
-                            _ => state.word(),
-                        };
-                        badge(ui, theme, state.word()).on_hover_text(why);
-                    }
-                    (None, Some(status)) => {
-                        badge(ui, theme, status);
-                    }
-                    (None, None) => {
-                        ui.label(egui::RichText::new(NEVER_RUN).color(theme.text_tertiary));
-                    }
+        // starts, ends or says its errors.
+        let height = outcome_height(theme, ui.spacing());
+        ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
+            ui.set_min_height(height);
+            ui.set_width(ui.available_width());
+            // Every state takes a status row and a caption row, so two cards
+            // side by side keep their outputs and buttons level.
+            match (reported, last, last_status(item)) {
+                (Some(action), _, _) if action.state.is_live() => {
+                    live_line(ui, theme, &action.state);
+                    caption_row(ui, theme, "");
                 }
-                if let Some(last) = last {
-                    log = last_run(ui, theme, last, state);
+                // Its record says how its newest run went, whole.
+                (_, Some(last), _) => last_run(ui, theme, last),
+                // Ended a moment ago: how, with why it failed on hover.
+                (Some(action), None, _) => {
+                    let state = &action.state;
+                    let why = match state {
+                        ActionState::Failed { reason } => reason.as_str(),
+                        _ => state.word(),
+                    };
+                    let said = action.said.as_str();
+                    let words = if said.is_empty() { state.word() } else { said };
+                    status_line(ui, theme, state.word(), words).on_hover_text(why);
+                    caption_row(ui, theme, "");
                 }
-            });
-        if let Some(log) = log {
-            run_log(ui, cx, theme, log);
-        }
+                (None, None, Some(status)) => {
+                    badge(ui, theme, status);
+                    caption_row(ui, theme, "");
+                }
+                (None, None, None) => {
+                    ui.label(egui::RichText::new(NEVER_RUN).color(theme.text_tertiary));
+                    caption_row(ui, theme, "");
+                }
+            }
+        });
+        // The end of what it said, under its status, failed or not, with
+        // no click (issue #268: it sat behind a button, and a log pane
+        // showed the item's changes instead). Dimmed while a new run goes:
+        // it is the last run's.
+        output(ui, cx, last, live);
         ViewResponse::default()
     }
 }
@@ -271,53 +277,144 @@ fn row(size: f32) -> f32 {
     size + 6.0
 }
 
-/// The height of a command card's outcome block: its status row, the
-/// caption under it, [`SHOWN_ERRORS`] lines of errors and the row of the
-/// log's button. The same whether the command never ran, runs now or
-/// ended saying its errors, so what arrives never moves the card's edges
-/// or the panes around it.
-pub fn outcome_height(theme: &Theme) -> f32 {
-    row(theme.body_size)
-        + row(theme.caption_size)
-        + SHOWN_ERRORS as f32 * row(theme.mono_size)
-        + BUTTON_ROW
+/// The height of a command card's outcome block: its status row and the
+/// caption under it. The same whether the command never ran, runs now or
+/// ended, so what arrives never moves the card's edges or the panes
+/// around it.
+pub fn outcome_height(theme: &Theme, spacing: &egui::style::Spacing) -> f32 {
+    // A status row is as tall as a row of controls (its dot and words
+    // sit in one), whichever of the two is taller.
+    let status = spacing.interact_size.y.max(theme.body_size * LINE);
+    status + theme.caption_size * LINE + 2.0 * spacing.item_spacing.y
 }
 
-/// The height the log's button takes in the outcome block.
-pub const BUTTON_ROW: f32 = 28.0;
+/// A line of text's height, as a share of its size.
+const LINE: f32 = 1.4;
 
-/// A run's log on its card, [`LOG_HEIGHT`] tall whatever it holds and
-/// scrolled to its end: lines that arrive fill it, never grow it.
-fn run_log(ui: &mut Ui, cx: &ViewCx<'_>, theme: &Theme, log: &str) {
-    egui::ScrollArea::vertical()
-        .id_salt(cx.id.with("log"))
-        .max_height(LOG_HEIGHT)
-        .min_scrolled_height(LOG_HEIGHT)
-        .auto_shrink([false, false])
-        .stick_to_bottom(true)
+/// How many lines of a run's output its card shows before it scrolls:
+/// the end of it, where a build or a check says how it went.
+pub const OUTPUT_LINES: usize = 8;
+
+/// The height of a command card's output: [`OUTPUT_LINES`] lines, whatever
+/// it holds, so lines that arrive fill it, never grow it.
+pub fn output_height(theme: &Theme) -> f32 {
+    OUTPUT_LINES as f32 * row(theme.mono_size)
+}
+
+/// What the output block of a command that never said anything says.
+pub const NO_OUTPUT: &str = "Its output shows here once it runs.";
+/// What the output block of a run that said nothing says.
+pub const SAID_NOTHING: &str = "It printed nothing.";
+
+/// What the output block of a command running with no earlier output says.
+pub const RUNNING_NO_OUTPUT: &str = "Running. Its output shows here when it ends.";
+
+/// The error lines `last` says it printed.
+fn error_lines(last: Option<&Value>) -> Vec<&str> {
+    last.and_then(|last| last.get("errors"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// `last`'s log, when it printed any.
+fn printed(last: Option<&Value>) -> Option<&str> {
+    last.and_then(|last| last.get("log"))
+        .and_then(Value::as_str)
+        .filter(|log| !log.trim().is_empty())
+}
+
+/// What the output block of `last` is drawn from, `dim` and `width`
+/// wide: the run it is (its item and when it ended), how much it said,
+/// so it is laid out again only when one of those changes.
+fn output_key(last: Option<&Value>, dim: bool, width: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let field = |name: &str| last.and_then(|last| last.get(name)).and_then(Value::as_str);
+    (field("run"), field("ended"), printed(last).map(str::len)).hash(&mut hasher);
+    (error_lines(last).len(), dim, width.to_bits()).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The end of `last`'s output (its `log`, else its error lines), scrolled
+/// to its end in a block [`output_height`] tall, each error line in the
+/// error color; `dim` while a new run goes. It is laid out once per run
+/// and width ([`output_key`]), not on every frame.
+fn output(ui: &mut Ui, cx: &ViewCx<'_>, last: Option<&Value>, dim: bool) {
+    let theme = cx.theme;
+    let height = output_height(theme);
+    egui::Frame::new()
+        .fill(theme.inset)
+        .corner_radius(theme.radius / 2)
+        .inner_margin(egui::Margin::same(theme.gap as i8))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let text = egui::RichText::new(log)
-                .font(theme.mono())
-                .color(theme.text_secondary);
-            ui.add(egui::Label::new(text).wrap());
+            egui::ScrollArea::vertical()
+                .id_salt(cx.id.with("output"))
+                .max_height(height)
+                .min_scrolled_height(height)
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let errors = error_lines(last);
+                    if printed(last).is_none() && errors.is_empty() {
+                        let empty = match (dim, last.is_some()) {
+                            (true, _) => RUNNING_NO_OUTPUT,
+                            (false, true) => SAID_NOTHING,
+                            (false, false) => NO_OUTPUT,
+                        };
+                        ui.label(egui::RichText::new(empty).color(theme.text_tertiary));
+                        return;
+                    }
+                    let width = ui.available_width();
+                    let key = output_key(last, dim, width);
+                    let id = cx.id.with("output-galley");
+                    let kept: Option<(u64, Arc<Galley>)> = ui.data(|data| data.get_temp(id));
+                    let galley = match kept {
+                        Some((at, galley)) if at == key => galley,
+                        _ => {
+                            let log =
+                                printed(last).map_or_else(|| errors.join("\n"), str::to_owned);
+                            let mut job = output_job(theme, &log, &errors, dim);
+                            job.wrap.max_width = width;
+                            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                            ui.data_mut(|data| data.insert_temp(id, (key, galley.clone())));
+                            galley
+                        }
+                    };
+                    ui.add(egui::Label::new(galley));
+                });
         });
 }
 
-/// How many of a run's error lines a command's card shows; the rest are
-/// on hover.
-pub const SHOWN_ERRORS: usize = 3;
+/// `log` as one block of text in the code font: each line it said as an
+/// error (one of `errors`, which may be cut short: a line that starts
+/// with one) in the error color, the rest secondary, all tertiary when
+/// `dim`.
+fn output_job(theme: &Theme, log: &str, errors: &[&str], dim: bool) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let lines: Vec<&str> = log.lines().collect();
+    for (at, line) in lines.iter().enumerate() {
+        let said = line.trim();
+        let error = errors.iter().any(|error| said.starts_with(error));
+        let color = match (dim, error) {
+            (true, _) => theme.text_tertiary,
+            (false, true) => theme.error,
+            (false, false) => theme.text_secondary,
+        };
+        let format = egui::TextFormat::simple(theme.mono(), color);
+        let end = if at + 1 < lines.len() { "\n" } else { "" };
+        job.append(&format!("{line}{end}"), 0.0, format);
+    }
+    job
+}
 
-/// What the button that shows a run's whole log says.
-pub const SHOW_LOG: &str = "Show the log";
-/// What the button that hides it again says.
-pub const HIDE_LOG: &str = "Hide the log";
-/// The tallest a run's log shown on its card gets before it scrolls.
-pub const LOG_HEIGHT: f32 = 220.0;
-
-/// How a run that ended `status` saying `errors` reads on its card: a
-/// failure with error lines says how many ("Failed: 3 error lines", its
-/// exit code 0 or not); anything else its status.
+/// How a run that ended `status` saying `errors` reads on its card when
+/// its record says nothing more: a failure with error lines says how many
+/// ("Failed: 3 error lines", its exit code 0 or not); anything else its
+/// status.
 pub fn status_words(status: &str, errors: usize) -> String {
     match (status, errors) {
         ("failed", 1) => "Failed: 1 error line".to_owned(),
@@ -326,17 +423,23 @@ pub fn status_words(status: &str, errors: usize) -> String {
     }
 }
 
-/// A command's `last_run`: its status ([`status_words`]), its exit code,
-/// when it ended and how many errors it said, then the first
-/// [`SHOWN_ERRORS`] of them (each whole, wrapped) and how many more (every
-/// one on hover), and the button that shows its log on the card
-/// ([`SHOW_LOG`]): the log to show, when it is shown.
-fn last_run<'a>(
-    ui: &mut Ui,
-    theme: &Theme,
-    last: &'a Value,
-    state: &mut ComponentState,
-) -> Option<&'a str> {
+/// A status row: a dot in `status`'s color, then `words` in it, cut to
+/// the card's width (the whole line on hover).
+fn status_line(ui: &mut Ui, theme: &Theme, status: &str, words: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), 5.0, theme.status(status));
+        let text = egui::RichText::new(words).color(theme.status(status));
+        ui.add(egui::Label::new(text).truncate())
+    })
+    .inner
+}
+
+/// A command's `last_run`: what happened in a line (its `said`, else its
+/// status, [`status_words`]), then its exit code, when it ended and how
+/// many errors it said (each one on hover).
+fn last_run(ui: &mut Ui, theme: &Theme, last: &Value) {
     let errors: Vec<&str> = last
         .get("errors")
         .and_then(Value::as_array)
@@ -348,13 +451,11 @@ fn last_run<'a>(
         .get("status")
         .and_then(Value::as_str)
         .unwrap_or("ended");
-    let words = status_words(status, errors.len());
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-        ui.painter()
-            .circle_filled(rect.center(), 5.0, theme.status(status));
-        ui.label(egui::RichText::new(words).color(theme.status(status)));
-    });
+    let words = match last.get("said").and_then(Value::as_str) {
+        Some(said) if !said.is_empty() => said.to_owned(),
+        _ => status_words(status, errors.len()),
+    };
+    status_line(ui, theme, status, &words).on_hover_text(&words);
     let mut said = Vec::new();
     if let Some(code) = last.get("exit").and_then(Value::as_i64) {
         said.push(format!("exit {code}"));
@@ -367,43 +468,25 @@ fn last_run<'a>(
         1 => said.push("1 error".to_owned()),
         n => said.push(format!("{n} errors")),
     }
-    if !said.is_empty() {
-        ui.label(
-            egui::RichText::new(said.join(" · "))
-                .size(theme.caption_size)
-                .color(theme.text_secondary),
-        );
+    // Cut to the card's width, so its outcome block keeps its height: the
+    // whole line, and every error line, on hover.
+    let caption = said.join(" · ");
+    let row = caption_row(ui, theme, &caption);
+    if !caption.is_empty() {
+        let mut hover = vec![caption];
+        hover.extend(errors.iter().map(|line| (*line).to_owned()));
+        row.on_hover_text(hover.join("\n"));
     }
-    for line in errors.iter().take(SHOWN_ERRORS) {
-        let text = egui::RichText::new(*line)
-            .font(theme.mono())
-            .color(theme.error);
-        ui.add(egui::Label::new(text).wrap());
-    }
-    let more = errors.len().saturating_sub(SHOWN_ERRORS);
-    if more > 0 {
-        ui.label(
-            egui::RichText::new(format!("{more} more on hover"))
-                .size(theme.caption_size)
-                .color(theme.text_tertiary),
-        )
-        .on_hover_text(errors.join("\n"));
-    }
-    let log = last
-        .get("log")
-        .and_then(Value::as_str)
-        .filter(|log| !log.is_empty())?;
-    let shown = state.get("log").and_then(Value::as_bool).unwrap_or(false);
-    let label = if shown { HIDE_LOG } else { SHOW_LOG };
-    let style = crate::controls::ButtonStyle::Plain;
-    if crate::controls::button(ui, label, style, true).clicked() {
-        if !state.is_object() {
-            *state = Value::Object(serde_json::Map::new());
-        }
-        state["log"] = Value::Bool(!shown);
-        return (!shown).then_some(log);
-    }
-    shown.then_some(log)
+}
+
+/// The caption row under a command's status: `text`, cut to the card's width, or an empty row of
+/// the same height when it says nothing.
+fn caption_row(ui: &mut Ui, theme: &Theme, text: &str) -> egui::Response {
+    let text = if text.is_empty() { " " } else { text };
+    let text = egui::RichText::new(text)
+        .size(theme.caption_size)
+        .color(theme.text_secondary);
+    ui.add(egui::Label::new(text).truncate())
 }
 
 #[cfg(test)]

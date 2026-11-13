@@ -116,7 +116,11 @@ fn a_runs_output_arriving_moves_nothing_already_on_screen() {
             harness.query_by_label("Failed: 3 error lines").is_some(),
             "at {size:?}"
         );
-        assert!(harness.query_by_label("ERROR: third").is_some());
+        assert!(
+            harness
+                .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: third")
+                .is_some()
+        );
         assert!(
             harness
                 .query_by_label_contains("ran command/check: failed, exit 1, 3 errors")

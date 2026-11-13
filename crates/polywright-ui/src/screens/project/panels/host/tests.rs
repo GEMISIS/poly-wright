@@ -114,6 +114,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         state: panel_spec::ActionState::Running,
         title: "Tests".to_owned(),
         since_ms: 1,
+        said: String::new(),
     }];
     {
         let host = UiHost {

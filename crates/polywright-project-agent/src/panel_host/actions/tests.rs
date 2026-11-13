@@ -69,8 +69,22 @@ fn a_panel_hears_its_runs_and_calls_live_or_ended_lately() {
     std::fs::create_dir_all(root.path().join(MARKER_DIR).join("local")).unwrap();
     std::fs::write(&actions.file, "not json").unwrap();
     assert_eq!(actions.read(), Vec::new(), "a broken file is none");
-    actions.set_run("sprites", "command/tests", 3, "Tests", ActionState::Running);
-    actions.set_run("other", "command/tests", 4, "Tests", ActionState::Running);
+    actions.set_run(
+        "sprites",
+        "command/tests",
+        3,
+        "Tests",
+        ActionState::Running,
+        "",
+    );
+    actions.set_run(
+        "other",
+        "command/tests",
+        4,
+        "Tests",
+        ActionState::Running,
+        "",
+    );
     assert_eq!(actions.run_of("sprites", "command/tests"), Some(3));
     assert_eq!(actions.run_of("sprites", "command/none"), None);
     let now = now_ms();
@@ -93,7 +107,14 @@ fn a_panel_hears_its_runs_and_calls_live_or_ended_lately() {
     lock(&actions.calls).as_mut().unwrap()[1].state = ActionState::Done;
     assert_eq!(actions.of("sprites", now).len(), 1);
     assert_eq!(actions.task_of("sprites", &frog()), None, "not live");
-    actions.set_run("sprites", "command/tests", 3, "Tests", ActionState::Done);
+    actions.set_run(
+        "sprites",
+        "command/tests",
+        3,
+        "Tests",
+        ActionState::Done,
+        "",
+    );
     assert_eq!(actions.run_of("sprites", "command/tests"), None, "ended");
     // Task news changes only the call it is about, once.
     let mut record = task(

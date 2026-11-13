@@ -3724,16 +3724,17 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
     ] {
         assert!(plan.contains(phrase), "the planner says {phrase:?}");
     }
-    // With no kinds or items it plans no item tables or sample rows, but a
-    // task board and checks.
+    // With no kinds or items it plans no item tables or sample rows, but
+    // checks, and no task board: PolyWright shows tasks already.
     for phrase in [
         "When the project keeps no kinds and no items, never plan an item table",
         "a project that is not code (writing, notes, a channel) gets neither",
-        "task-board",
-        "check-runner",
+        "Software gets check-runner",
+        "and no task-board (PolyWright shows the coder's tasks already)",
     ] {
         assert!(plan.contains(phrase), "the planner says {phrase:?}");
     }
+    assert!(!plan.contains("Software gets task-board"), "{plan}");
     // The coder asks about a one-way door before it gives up on it.
     let coder = stage(CODER_ID, "plan");
     assert!(
@@ -4598,7 +4599,9 @@ fn the_panel_guides_buttons_pass_the_check() {
         "{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}",
         "add no status line",
         "never ctl.create",
-        "a job that runs a command gets its Run button",
+        "A job that runs a command gets its Run button, one per command",
+        "the fewest that do the job",
+        "no `view.log` of a command unless asked",
     ] {
         assert!(guide.contains(said), "{said}");
     }
@@ -4635,7 +4638,7 @@ fn the_panel_guide_shows_a_joined_part_as_its_one_file_and_says_its_segments_are
         "view.audio or view.video with `asset: <slot>`",
         "`part_status:<slot>`",
         "No component shows its segments",
-        "`caption`",
+        "left_out",
     ] {
         assert!(line.contains(said), "{said}: {line}");
     }
