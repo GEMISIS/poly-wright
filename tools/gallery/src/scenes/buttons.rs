@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use eframe::egui::Ui;
+use panel_egui::panel::LAYOUT_STATE;
 use panel_egui::{PanelHost, PanelView, Registry, Theme, ViewHost};
 use panel_spec::action::{Action, ActionKey, ActionState};
 use panel_spec::binding::ItemRef;
@@ -82,9 +83,89 @@ components:
     props: { columns: [title, size] }
 "#;
 
+/// A header over two tabs: a New button for the whole panel above the
+/// strip, and under the Sprites tab's strip an agent's status and a
+/// button on the selection only that tab's table fills (`PICK` is what
+/// the scenes put in or leave out of the selection).
+const TABS: &str = r#"
+panel_id: sprites
+title: Sprites
+layout: { tabs: [{ title: Sprites, content: list }, { title: Notes, content: card }] }
+selections:
+  hero: { kind: sprite PICK }
+header:
+  - controllers: [{ pack: ctl.create, kind: sprite, label: "New sprite" }]
+  - component: view.agent_status
+    bind: { item: agent/sprite-artist }
+  - controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: $hero, slot: sheet, prompt: "Draw {{item.title}}'s sheet again", label: "Regenerate" }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [sprite] }
+    props: { columns: [title, size] }
+    controllers: [{ pack: ctl.select, into: hero }]
+  - slot: card
+    component: view.item_card
+    bind: { item: sprite/frog }
+"#;
+
+/// The same header over nested tabs: the Sprites tab holds inner tabs, a
+/// table that fills the selection and a card of one sprite. Only the List
+/// tab shows the selection, so the agent's status and Regenerate sit under
+/// the inner strip, on List alone (`BOTH` makes the card show it too:
+/// then they sit under the outer strip, whichever inner tab is open).
+const NESTED: &str = r#"
+panel_id: nested
+title: Nested
+layout: { tabs: [{ title: Sprites, content: { tabs: [{ title: List, content: list }, { title: Card, content: card }] } }, { title: Notes, content: notes }] }
+selections:
+  hero: { kind: sprite }
+header:
+  - controllers: [{ pack: ctl.create, kind: sprite, label: "New sprite" }]
+  - component: view.agent_status
+    bind: { item: agent/sprite-artist }
+  - controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: $hero, slot: sheet, prompt: "Draw {{item.title}}'s sheet again", label: "Regenerate" }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [sprite] }
+    props: { columns: [title, size] }
+    controllers: [{ pack: ctl.select, into: hero }]
+  - slot: card
+    component: view.item_card
+    bind: { item: sprite/frog }
+  - slot: notes
+    component: view.item_card
+    bind: { item: sprite/beetle }
+"#;
+
 /// The scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
+        Scene {
+            name: "buttons-tab-owner-empty",
+            kind: Kind::Ui(|ui| tabs(ui, 0, "")),
+        },
+        Scene {
+            name: "buttons-tab-owner-picked",
+            kind: Kind::Ui(|ui| tabs(ui, 0, ", default: first")),
+        },
+        Scene {
+            name: "buttons-tab-inner-owner",
+            kind: Kind::Ui(|ui| nested(ui, 0, false)),
+        },
+        Scene {
+            name: "buttons-tab-inner-other",
+            kind: Kind::Ui(|ui| nested(ui, 1, false)),
+        },
+        Scene {
+            name: "buttons-tab-nested-both",
+            kind: Kind::Ui(|ui| nested(ui, 1, true)),
+        },
+        Scene {
+            name: "buttons-tab-other",
+            kind: Kind::Ui(|ui| tabs(ui, 1, "")),
+        },
         Scene {
             name: "buttons-run-states",
             kind: Kind::Ui(runs),
@@ -212,13 +293,19 @@ fn frog() -> ActionKey {
 
 /// Draw the panel `yaml` over the model with `actions`.
 fn draw(ui: &mut Ui, yaml: &str, actions: Vec<Action>) {
+    draw_with(ui, yaml, actions, None);
+}
+
+/// Draw the panel `yaml` over the model with `actions`, from the view
+/// state `saved`.
+fn draw_with(ui: &mut Ui, yaml: &str, actions: Vec<Action>, saved: Option<ViewState>) {
     let spec = parse_panel(yaml).expect("the scene's spec parses");
     let mut view = PanelView::new(
         spec,
         Arc::new(Catalog::builtin()),
         PresetLayers::builtin_ref(),
         Arc::new(Registry::builtin()),
-        None,
+        saved,
     );
     view.set_theme(Theme::for_visuals(ui.visuals()));
     let host = Host {
@@ -226,6 +313,35 @@ fn draw(ui: &mut Ui, yaml: &str, actions: Vec<Action>) {
         actions,
     };
     let _ = view.show(ui, &host);
+}
+
+/// The tabs panel on its tab `open`, the selection `pick` (a `default`
+/// or nothing): the New button and the strip sit in the same place on
+/// each tab, and the agent's status and Regenerate are under the strip on
+/// the tab that shows the selection alone, Regenerate off until a sprite
+/// is picked.
+fn tabs(ui: &mut Ui, open: usize, pick: &str) {
+    let mut saved = ViewState::default();
+    saved
+        .components
+        .insert(LAYOUT_STATE.to_owned(), json!({"tabs": {"root": open}}));
+    draw_with(ui, &TABS.replace("PICK", pick), Vec::new(), Some(saved));
+}
+
+/// The nested tabs panel on the Sprites tab, with its inner tab `inner`
+/// open, and the card showing the selection too when `both`.
+fn nested(ui: &mut Ui, inner: usize, both: bool) {
+    let mut saved = ViewState::default();
+    saved.components.insert(
+        LAYOUT_STATE.to_owned(),
+        json!({"tabs": {"root": 0, "root/tab0": inner}}),
+    );
+    let yaml = if both {
+        NESTED.replace("bind: { item: sprite/frog }", "bind: { item: $hero }")
+    } else {
+        NESTED.to_owned()
+    };
+    draw_with(ui, &yaml, Vec::new(), Some(saved));
 }
 
 /// Run buttons: idle (built before), waiting for approval, running, and

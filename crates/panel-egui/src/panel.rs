@@ -111,6 +111,12 @@ pub struct PanelView {
     /// work without a list.
     kind_items: BTreeMap<String, Arc<ModelSlice>>,
     pending: Vec<PendingCreate>,
+    /// Where each header entry is drawn: placed once, from the layout.
+    places: draw::HeaderPlaces,
+    /// While a header block is drawn, the tab node it is under (or
+    /// `wide`): salts its components' ids, so a copy under another strip
+    /// has its own. Empty otherwise.
+    id_salt: String,
     /// The instances whose Refresh was pressed and whose heavy transform
     /// has produced nothing yet: these show a spinner, the others a calm
     /// "not computed yet" with the button.
@@ -164,6 +170,10 @@ impl PanelView {
             .expand_layout(&spec.layout)
             .map(Arc::new)
             .map_err(|error| error.at(Where::new().panel(&spec.panel_id)));
+        let places = draw::HeaderPlaces::new(&panel_spec::header_scopes(
+            &spec,
+            layout.as_ref().ok().map(|layout| &**layout),
+        ));
         let mut taken = BTreeSet::new();
         let mut instances = Vec::new();
         for (header, list) in [(true, &spec.header), (false, &spec.components)] {
@@ -190,6 +200,8 @@ impl PanelView {
             created: BTreeMap::new(),
             kind_items: BTreeMap::new(),
             pending: Vec::new(),
+            places,
+            id_salt: String::new(),
             refreshing: BTreeSet::new(),
             pane_least: 0.0,
             pane_short: None,

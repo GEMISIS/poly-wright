@@ -146,15 +146,12 @@ pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize
     asked.clamp(1, fit)
 }
 
-/// An agent's status in a header.
-const STATUS: &str = "view.agent_status";
-
 /// What a header entry is, for sharing a row: a button (no component), an
 /// agent's status, or another component (`None`: on its own row).
 fn row_kind(instance: &Instance) -> Option<bool> {
     match instance.component.as_deref() {
         None => Some(false),
-        Some(STATUS) => Some(true),
+        Some(panel_spec::STATUS) => Some(true),
         Some(_) => None,
     }
 }
@@ -192,18 +189,7 @@ impl PanelView {
                 ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
                 states::forget_notices(ui);
                 let header = self.header_now();
-                // A run of buttons (entries with no component: ctl.create,
-                // ctl.invoke, ctl.run) shares one row that wraps when
-                // narrow, as does a run of agents' statuses; any other
-                // component has its own line.
-                for run in header_rows(&header) {
-                    match run {
-                        [one] if row_kind(one).is_none() => {
-                            self.instance(ui, host, one, theme, false, out);
-                        }
-                        blocks => self.button_row(ui, host, blocks, theme, out),
-                    }
-                }
+                self.header_block(ui, host, &header, "wide", theme, out);
                 let body: Vec<Arc<Instance>> = self
                     .instances
                     .iter()
@@ -246,11 +232,14 @@ impl PanelView {
         theme: &Theme,
         out: &mut FrameOutput,
     ) {
+        // The block's own id, so a button drawn under two strips keeps a
+        // width for each.
+        let block = ui.scope_id();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme.group_gap, theme.gap);
             let left = ui.max_rect().left();
             for instance in buttons {
-                let id = Id::unique(("header button", &self.spec.panel_id, &instance.id));
+                let id = block.with(("header button", &instance.id));
                 let last: Option<f32> = ui.data(|data| data.get_temp(id));
                 let x = ui.cursor().min.x;
                 let room = ui.max_rect().right() - x;
@@ -545,87 +534,6 @@ impl PanelView {
             .min(count.saturating_sub(1))
     }
 
-    /// The slots of `layout` (at `path`) on screen: in a tabs node, only
-    /// the open tab's.
-    fn on_screen<'l>(&self, layout: &'l Layout, path: &str, out: &mut Vec<&'l str>) {
-        match layout {
-            Layout::Single(slot) => out.push(slot),
-            Layout::Split(split) => {
-                self.on_screen(&split.a, &format!("{path}/a"), out);
-                self.on_screen(&split.b, &format!("{path}/b"), out);
-            }
-            Layout::Grid(grid) => {
-                for (at, cell) in grid.cells.iter().enumerate() {
-                    self.on_screen(cell, &format!("{path}/{at}"), out);
-                }
-            }
-            Layout::Tabs(tabs) => {
-                let at = self.tab_at(path, tabs.len());
-                if let Some(tab) = tabs.get(at) {
-                    self.on_screen(&tab.content, &format!("{path}/tab{at}"), out);
-                }
-            }
-            Layout::Template { .. } => {}
-        }
-    }
-
-    /// The header's entries to draw now. An entry whose buttons work on
-    /// selections only views in tabs show (`item: $hero`, `select: hero`)
-    /// is drawn while a tab with one of those views is open: on another
-    /// tab, what it would work on is not on screen. An agent's status
-    /// (`view.agent_status` on `agent/<id>`) goes with that agent's
-    /// buttons in the header: drawn while one of them is, always when it
-    /// has none (live run 7's Sound Designer showed on the Music tab).
-    pub(crate) fn header_now(&self) -> Vec<Arc<Instance>> {
-        let header: Vec<&Arc<Instance>> = self
-            .instances
-            .iter()
-            .filter(|instance| instance.header)
-            .collect();
-        let Ok(layout) = &self.layout else {
-            return header.into_iter().cloned().collect();
-        };
-        let placed = layout.slots();
-        let mut shown = Vec::new();
-        self.on_screen(layout, "root", &mut shown);
-        let components = &self.spec.components;
-        let entries = &self.spec.header;
-        let drawn: Vec<bool> = entries
-            .iter()
-            .map(|entry| {
-                let targets = entry.button_targets();
-                let showing: Vec<&str> = components
-                    .iter()
-                    .filter(|view| targets.iter().any(|name| view.shows_selection(name)))
-                    .filter_map(|view| view.slot.as_deref())
-                    .collect();
-                // A view outside the layout is drawn under it, always.
-                showing.is_empty()
-                    || showing
-                        .iter()
-                        .any(|slot| shown.contains(slot) || !placed.contains(slot))
-            })
-            .collect();
-        let with_status = |at: usize| {
-            let Some(agent) = status_of(&entries[at]) else {
-                return drawn[at];
-            };
-            let buttons: Vec<bool> = entries
-                .iter()
-                .zip(&drawn)
-                .filter(|(entry, _)| invokes(entry, agent))
-                .map(|(_, drawn)| *drawn)
-                .collect();
-            buttons.is_empty() || buttons.contains(&true)
-        };
-        header
-            .into_iter()
-            .zip(0..entries.len())
-            .filter(|(_, at)| with_status(*at))
-            .map(|(instance, _)| Arc::clone(instance))
-            .collect()
-    }
-
     /// A row of tabs over the selected one's content.
     fn tabs(
         &mut self,
@@ -649,14 +557,13 @@ impl PanelView {
         }
         ui.add_space(theme.gap);
         if let Some(tab) = tabs.get(at) {
-            self.layout(
-                ui,
-                host,
-                &tab.content,
-                &format!("{path}/tab{at}"),
-                theme,
-                out,
-            );
+            let content = format!("{path}/tab{at}");
+            let own = self.scoped_under(path, at);
+            if !own.is_empty() {
+                self.header_block(ui, host, &own, path, theme, out);
+                ui.add_space(theme.gap);
+            }
+            self.layout(ui, host, &tab.content, &content, theme, out);
         }
     }
 
@@ -797,7 +704,7 @@ impl PanelView {
                 .collect();
             let hint = self.empty_hint(instance);
             let kind = self.bound_kind(instance, host);
-            let id = Id::unique((&self.spec.panel_id, &instance.id));
+            let id = Id::unique((&self.spec.panel_id, &instance.id, &self.id_salt));
             let region = instance
                 .packs
                 .iter()
@@ -1144,25 +1051,9 @@ fn remember(ui: &Ui, id: Id, least: f32) {
     }
 }
 
-/// The agent a header entry shows the status of (`view.agent_status`
-/// bound to `agent/<id>`), by id.
-fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
-    if entry.component.as_deref() != Some(STATUS) {
-        return None;
-    }
-    match entry.bind.as_ref().map(|bind| &bind.source) {
-        Some(Source::Item(panel_spec::binding::ItemRef::Key(key))) => key.strip_prefix("agent/"),
-        _ => None,
-    }
-}
+mod header;
 
-/// Whether a header entry has a button that starts the agent `agent`.
-fn invokes(entry: &panel_spec::ComponentInstance, agent: &str) -> bool {
-    entry
-        .controllers
-        .iter()
-        .any(|pack| pack.started_agent() == Some(agent))
-}
+pub(crate) use header::HeaderPlaces;
 
 #[cfg(test)]
 mod tests;

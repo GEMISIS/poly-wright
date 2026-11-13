@@ -3,7 +3,7 @@
 //! cannot expand.
 
 use egui::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 use super::*;
@@ -569,19 +569,15 @@ fn a_header_button_on_what_only_a_tab_shows_shows_with_that_tab() {
     // A layout that does not expand shows them all.
     let harness = run(&scoped("{ template: nonesuch, main: a }"), 800.0);
     assert_eq!(header_buttons(&harness).len(), 4);
-    // A template left unexpanded puts nothing on screen.
-    let view = view_of(&scoped(layout), None);
-    let template = Layout::Template {
-        template: "editor".into(),
-        slots: std::collections::BTreeMap::new(),
-    };
-    let mut shown = Vec::new();
-    view.on_screen(&template, "root", &mut shown);
-    assert!(shown.is_empty());
+}
+
+/// The ids of `entries`, in order.
+fn ids(entries: Vec<Arc<Instance>>) -> Vec<String> {
+    entries.iter().map(|instance| instance.id.clone()).collect()
 }
 
 #[test]
-fn an_agent_s_status_shows_with_its_buttons() {
+fn an_agent_s_status_is_drawn_with_its_buttons() {
     // Live run 7's Music & Sound Effects: the Sound Designer's status
     // showed on the Music tab, beside none of its buttons.
     let yaml = r#"
@@ -615,25 +611,330 @@ components:
         FakeHost::brand(),
         egui::vec2(800.0, 600.0),
     );
-    let ids = |harness: &egui_kittest::Harness<'static, Bench>| -> Vec<String> {
-        let view = &harness.state().view;
-        view.header_now()
-            .iter()
-            .map(|instance| instance.id.clone())
-            .collect()
+    let view = |harness: &egui_kittest::Harness<'static, Bench>, at: usize| {
+        ids(harness.state().view.scoped_under("root", at))
     };
-    let music = ids(&harness);
-    assert_eq!(music.len(), 4, "{music:?}");
+    let wide =
+        |harness: &egui_kittest::Harness<'static, Bench>| ids(harness.state().view.header_now());
+    // Above the tabs, on every tab: a status with no buttons, and one not
+    // of an agent. Under the strip: the composer's status and button on
+    // Music alone, the designer's on Effects alone.
+    assert_eq!(wide(&harness), ["header[4]", "header[5]"]);
+    assert_eq!(view(&harness, 0), ["header[0]", "header[1]"]);
+    assert_eq!(view(&harness, 1), ["header[2]", "header[3]"]);
+    assert!(harness.query_by_label("Compose").is_some());
+    assert!(harness.query_by_label("Design").is_none());
     harness.get_by_label("Effects").click();
     harness.run_ok();
-    let effects = ids(&harness);
-    assert_eq!(effects.len(), 4, "{effects:?}");
-    // The composer's status and button on Music, the designer's on
-    // Effects; a status with no buttons, and one not of an agent, on both.
-    assert_ne!(music[..2], effects[..2]);
-    assert_eq!(music[2..], effects[2..]);
+    assert_eq!(wide(&harness), ["header[4]", "header[5]"]);
     assert!(harness.query_by_label("Design").is_some());
     assert!(harness.query_by_label("Compose").is_none());
+}
+
+/// Outer tabs Music and Effects; Music holds inner tabs Tracks (a table
+/// that fills `track`, with a card of it when `card`) and Notes; a button
+/// on `track` in the header.
+fn nested(card: bool) -> String {
+    let (tracks, shown) = if card {
+        (
+            "{ split: { direction: vertical, a: list, b: card } }",
+            "$track",
+        )
+    } else {
+        ("list", "brand_asset/icon")
+    };
+    format!(
+        r#"
+panel_id: audio
+title: Audio
+layout:
+  tabs:
+    - title: Music
+      content: {{ tabs: [{{ title: Tracks, content: {tracks} }}, {{ title: Notes, content: notes }}] }}
+    - title: Effects
+      content: effects
+selections:
+  track: {{ kind: brand_asset }}
+header:
+  - controllers: [{{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose, prompt: Go }}]
+components:
+  - slot: list
+    component: view.table
+    bind: {{ items: [brand_asset] }}
+    controllers: [{{ pack: ctl.select, into: track }}]
+  - slot: card
+    component: view.item_card
+    bind: {{ item: {shown} }}
+  - slot: notes
+    component: view.item_card
+    bind: {{ item: brand_asset/icon }}
+  - slot: effects
+    component: view.item_card
+    bind: {{ item: brand_asset/logo }}
+"#
+    )
+}
+
+#[test]
+fn an_entry_stays_under_the_strip_that_tells_its_tabs_apart() {
+    // Only the Tracks tab shows the selection: the inner strip tells
+    // Tracks from Notes, so the button is under it, on Tracks alone.
+    let mut harness = run(&nested(false), 800.0);
+    let compose = |harness: &egui_kittest::Harness<'static, Bench>| {
+        harness
+            .query_by_role_and_label(Role::Button, "Compose")
+            .map(|button| button.rect())
+    };
+    let strip = harness.get_by_label("Tracks").rect();
+    let outer = harness.get_by_label("Music").rect();
+    let button = compose(&harness).expect("on Tracks");
+    assert!(strip.top() > outer.bottom() && button.top() > strip.bottom());
+    harness.get_by_label("Notes").click();
+    harness.run_ok();
+    assert_eq!(compose(&harness), None);
+    harness.get_by_label("Effects").click();
+    harness.run_ok();
+    assert_eq!(compose(&harness), None);
+}
+
+#[test]
+fn an_entry_stays_under_the_outer_strip_while_the_inner_tabs_that_all_show_it_change() {
+    let mut harness = run(
+        &nested(true).replace("content: notes", "content: card"),
+        800.0,
+    );
+    let seen = |harness: &egui_kittest::Harness<'static, Bench>| {
+        (
+            harness
+                .get_by_role_and_label(Role::Button, "Compose")
+                .rect(),
+            harness.get_by_label("Tracks").rect(),
+            harness.get_by_label("Notes").rect(),
+        )
+    };
+    let tracks = seen(&harness);
+    // Under the outer strip, over the inner one.
+    let outer = harness.get_by_label("Music").rect();
+    assert!(tracks.0.top() > outer.bottom() && tracks.0.bottom() < tracks.1.top());
+    harness.get_by_label("Notes").click();
+    harness.run_ok();
+    assert_eq!(seen(&harness), tracks, "the row or the inner strip moved");
+    harness.get_by_label("Effects").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("Compose").is_none());
+}
+
+#[test]
+fn two_tab_rows_that_hold_the_selection_each_keep_their_own_copy() {
+    let yaml = r#"
+panel_id: audio
+title: Audio
+layout:
+  split:
+    direction: vertical
+    a: { tabs: [{ title: One, content: list }, { title: Two, content: other }] }
+    b: { tabs: [{ title: Three, content: other2 }, { title: Four, content: card }] }
+selections:
+  track: { kind: brand_asset }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose, prompt: Go }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: track }]
+  - slot: card
+    component: view.item_card
+    bind: { item: $track }
+  - slot: other
+    component: view.item_card
+    bind: { item: brand_asset/icon }
+  - slot: other2
+    component: view.item_card
+    bind: { item: brand_asset/logo }
+"#;
+    let mut harness = run(yaml, 800.0);
+    let copies = |harness: &egui_kittest::Harness<'static, Bench>| {
+        harness
+            .query_all_by_role_and_label(Role::Button, "Compose")
+            .map(|button| button.rect())
+            .collect::<Vec<_>>()
+    };
+    // Tab One holds the table, tab Four the card: on One alone in the
+    // upper row, and on Four alone in the lower one.
+    assert_eq!(copies(&harness).len(), 1);
+    harness.get_by_label("Four").click();
+    harness.run_ok();
+    let both = copies(&harness);
+    assert_eq!(both.len(), 2);
+    // Switching the lower row's tab leaves the upper copy where it was and
+    // removes only the lower.
+    harness.get_by_label("Three").click();
+    harness.run_ok();
+    assert_eq!(copies(&harness), [both[0]]);
+    // And the other way round.
+    harness.get_by_label("Four").click();
+    harness.get_by_label("Two").click();
+    harness.run_ok();
+    assert_eq!(copies(&harness).len(), 1);
+    assert!(copies(&harness)[0].top() > harness.get_by_label("Three").rect().bottom());
+}
+
+/// A tabs panel: a panel-wide status above the strip, and under it on
+/// the Music tab alone a button working on `track`, which that tab's
+/// table fills, `default` aside.
+fn steady(default: &str) -> String {
+    format!(
+        r#"
+panel_id: audio
+title: Audio
+layout: {{ tabs: [{{ title: Music, content: music }}, {{ title: Effects, content: effects }}] }}
+selections:
+  track: {{ kind: brand_asset{default} }}
+header:
+  - component: view.agent_status
+    bind: {{ item: agent/helper }}
+  - controllers: [{{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose, prompt: Go }}]
+components:
+  - slot: music
+    component: view.table
+    bind: {{ items: [brand_asset] }}
+    controllers: [{{ pack: ctl.select, into: track }}]
+  - slot: effects
+    component: view.item_card
+    bind: {{ item: brand_asset/logo }}
+"#
+    )
+}
+
+#[test]
+fn a_tab_scoped_entry_is_drawn_once_though_nested_views_show_it() {
+    // The Music tab holds a split of a grid and tabs, and both of those
+    // show $track, the tabs in one tab alone: the button is under the
+    // outer strip, once.
+    let yaml = r#"
+panel_id: audio
+title: Audio
+layout:
+  tabs:
+    - title: Music
+      content:
+        split:
+          direction: vertical
+          a: { grid: { rows: 1, cols: 1, cells: [music] } }
+          b: { split: { direction: vertical, a: { tabs: [{ title: Inner, content: inner }] }, b: { tabs: [] } } }
+    - title: Effects
+      content: effects
+selections:
+  track: { kind: brand_asset }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose, prompt: Go }]
+components:
+  - slot: music
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: track }]
+  - slot: inner
+    component: view.item_card
+    bind: { item: $track }
+  - slot: effects
+    component: view.item_card
+    bind: { item: brand_asset/logo }
+"#;
+    let mut harness = run(yaml, 800.0);
+    let compose = |harness: &egui_kittest::Harness<'static, Bench>| {
+        harness
+            .query_all_by_role_and_label(Role::Button, "Compose")
+            .count()
+    };
+    assert_eq!(compose(&harness), 1);
+    let strip = harness.get_by_label("Music").rect();
+    let button = harness.get_by_role_and_label(Role::Button, "Compose");
+    assert!(button.rect().top() > strip.bottom());
+    harness.get_by_label("Effects").click();
+    harness.run_ok();
+    assert_eq!(compose(&harness), 0);
+}
+
+#[test]
+fn copies_of_an_entry_under_panes_of_unequal_width_settle() {
+    // The same button under a narrow and a wide tab row: each copy keeps
+    // its own width, so a settled frame asks for no repaint.
+    let yaml = r#"
+panel_id: audio
+title: Audio
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.25
+    a: { tabs: [{ title: One, content: list }] }
+    b: { tabs: [{ title: Two, content: card }] }
+selections:
+  track: { kind: brand_asset }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose, prompt: Go }]
+  - component: view.item_card
+    bind: { item: brand_asset/icon }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: track }]
+  - slot: card
+    component: view.item_card
+    bind: { item: $track }
+"#;
+    let mut harness = run(yaml, 900.0);
+    harness.run();
+    let copies = harness
+        .query_all_by_role_and_label(Role::Button, "Compose")
+        .count();
+    assert_eq!(copies, 2);
+}
+
+#[test]
+fn the_header_and_the_tab_strip_stay_put_on_every_tab() {
+    for (default, picked) in [("", false), (", default: first", true)] {
+        let mut harness = panel_harness(
+            view_of(&steady(default), None),
+            FakeHost::brand(),
+            egui::vec2(800.0, 600.0),
+        );
+        let compose = |harness: &egui_kittest::Harness<'static, Bench>| {
+            harness
+                .query_by_role_and_label(Role::Button, "Compose")
+                .map(|button| button.rect())
+        };
+        let seen = |harness: &egui_kittest::Harness<'static, Bench>| {
+            (
+                harness.get_by_label("Music").rect(),
+                harness.get_by_label("Effects").rect(),
+            )
+        };
+        let music = seen(&harness);
+        // On its own tab the button is there, off until something is
+        // picked, with what to pick beside it.
+        let button = harness.get_by_role_and_label(Role::Button, "Compose");
+        assert_eq!(button.accesskit_node().is_disabled(), !picked, "{default}");
+        // Under the strip, not above it.
+        assert!(button.rect().top() > music.0.bottom());
+        assert_eq!(
+            harness
+                .query_by_label("Select a brand asset first")
+                .is_some(),
+            !picked
+        );
+        harness.get_by_label("Effects").click();
+        harness.run_ok();
+        // On the other tab it is not drawn, and the strip has not moved.
+        assert_eq!(compose(&harness), None, "{default}");
+        assert!(
+            harness
+                .query_by_label("Select a brand asset first")
+                .is_none()
+        );
+        assert_eq!(seen(&harness), music, "the tab strip moved: {default}");
+    }
 }
 
 #[test]
