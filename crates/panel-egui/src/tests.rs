@@ -136,6 +136,10 @@ pub(crate) struct FakeHost {
     pub timed: std::cell::RefCell<Vec<String>>,
     /// The pictures views drew, as `item@slot`, in order.
     pub asked: std::cell::RefCell<Vec<String>>,
+    /// What is heard of each instance's sound, by instance.
+    pub heard: std::cell::RefCell<BTreeMap<String, crate::playback::Heard>>,
+    /// Why each instance's sound can't be heard, by instance.
+    pub notes: BTreeMap<String, String>,
 }
 
 impl FakeHost {
@@ -368,6 +372,14 @@ impl ViewHost for FakeHost {
     fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
         self.timed.borrow_mut().push(format!("{item}@{slot}"));
         self.durations.get(item).copied()
+    }
+
+    fn heard(&self, instance: &str) -> Option<crate::playback::Heard> {
+        self.heard.borrow().get(instance).copied()
+    }
+
+    fn playback_note(&self, instance: &str) -> Option<String> {
+        self.notes.get(instance).cloned()
     }
 
     fn frame(&self, request: &crate::view::FrameRequest<'_>) -> Option<TextureId> {

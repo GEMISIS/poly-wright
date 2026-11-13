@@ -5220,6 +5220,10 @@ dependencies = [
 [[package]]
 name = "polywright-audio"
 version = "0.1.0"
+dependencies = [
+ "symphonia",
+ "tempfile",
+]
 
 [[package]]
 name = "polywright-backend"
@@ -5246,6 +5250,7 @@ dependencies = [
  "leviath-core",
  "media-frames",
  "panel-spec",
+ "polywright-audio",
  "polywright-testkit",
  "serde",
  "serde_json",

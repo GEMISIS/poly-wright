@@ -6,6 +6,8 @@
 //!   answers `None` and asks the worker after the frame (decoding and file
 //!   reads happen there); the answer is kept with the fingerprint it was
 //!   asked at, and a slice showing another fingerprint asks again.
+//! - **Sound.** The file the worker read for a timeline, when it has
+//!   sound, is what its Play plays ([`listen`], [`crate::sound`]).
 //! - **Previews.** The worker shares the project's live views
 //!   ([`SurfaceRegistry`]) and says which surface each preview of a panel
 //!   shows. A preview's newest frame is copied from its board (only ever
@@ -19,9 +21,13 @@ use std::collections::btree_map::Entry;
 use std::sync::Arc;
 
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
+use panel_egui::{FrameOutput, SurfaceKind};
 use panel_spec::raster::Raster;
+use panel_spec::slice::ViewState;
 use pipeui_surface::SurfaceRegistry;
 use polywright_core::worker::{DecodedImage, PanelCommand, TrackInfo};
+
+use crate::sound::{Has, Place, Sound};
 
 /// One thing asked of the worker, as the window has it.
 #[derive(Debug, Clone)]
@@ -148,9 +154,72 @@ impl Media {
         }
     }
 
+    /// What the timeline of `slot` of `item` has to play, as the worker
+    /// read it: its file's sound (what Play plays), none, or not known
+    /// while the worker reads it. Only looks; never asks.
+    pub(crate) fn sound_of(&self, item: &str, slot: &str) -> Has {
+        // A timeline drawn has asked for its file, so it is always kept.
+        let tracks = self.tracks.borrow();
+        let kept = tracks.get(&(item.to_owned(), slot.to_owned()));
+        kept.map_or(Has::Unknown, |(print, loaded)| match loaded {
+            Loaded::Ready(track) => track.sound.clone().map_or(Has::Silent, |path| {
+                Has::Sound(Sound {
+                    path,
+                    print: print.clone(),
+                })
+            }),
+            Loaded::Asked => Has::Unknown,
+            Loaded::Failed => Has::Silent,
+        })
+    }
+
     /// What to ask the worker for.
     pub(crate) fn take_wanted(&self) -> Vec<PanelCommand> {
         std::mem::take(&mut *self.wanted.borrow_mut())
+    }
+}
+
+/// Say which timelines a frame drew at `place` (a panel, the file page),
+/// with their saved playheads in `state`, and the file each plays, from
+/// `media`. A video playing in a live web view (`web_live`) is heard
+/// there, so it has none here.
+pub(crate) fn listen(
+    egui: &Context,
+    place: &Place,
+    out: &FrameOutput,
+    state: &ViewState,
+    (media, web_live): (&Media, bool),
+) {
+    for shown in &out.sounds {
+        let in_web = web_live
+            && out.surfaces.iter().any(|surface| {
+                surface.kind == SurfaceKind::Video && surface.component == shown.component
+            });
+        let has = match in_web {
+            true => Has::Silent,
+            false => media.sound_of(&shown.item, &shown.slot),
+        };
+        let saved = state
+            .playback
+            .get(&shown.component)
+            .copied()
+            .unwrap_or_default();
+        // The last gesture on it this frame is what it does.
+        let press = out
+            .presses
+            .iter()
+            .rfind(|press| press.component == shown.component)
+            .map(|press| press.press);
+        let owner = (place.clone(), shown.component.clone());
+        crate::sound::drawn(
+            egui,
+            crate::sound::Drawn {
+                owner,
+                saved,
+                has,
+                press,
+            },
+        );
     }
 }
 

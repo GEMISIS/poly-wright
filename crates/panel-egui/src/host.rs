@@ -88,6 +88,32 @@ pub struct FrameOutput {
     /// The rectangles views left this frame for the host to fill or put a
     /// native surface over (a webview, a video player, a live preview).
     pub surfaces: Vec<SurfacePlacement>,
+    /// The sounds the timelines drawn this frame play, for the host to
+    /// play the one whose playhead plays.
+    pub sounds: Vec<SoundShown>,
+    /// The gestures on timelines this frame that move their sound.
+    pub presses: Vec<TimelinePress>,
+}
+
+/// A gesture on a timeline that moves its sound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimelinePress {
+    /// The component instance whose timeline it was.
+    pub component: String,
+    /// What it does to the sound.
+    pub press: crate::playback::Press,
+}
+
+/// A timeline drawn this frame and the file whose sound it plays.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundShown {
+    /// The component instance that drew it; its playhead is the view
+    /// state's [`ViewState::playback`] under this key.
+    pub component: String,
+    /// The item whose file it is.
+    pub item: String,
+    /// The slot the file is in, as the view addressed it.
+    pub slot: String,
 }
 
 impl FrameOutput {

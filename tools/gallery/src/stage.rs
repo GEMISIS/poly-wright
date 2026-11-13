@@ -11,9 +11,10 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Theme};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use polywright_audio::Heard;
 use polywright_core::launcher::{LauncherEndpoint, launcher_channel};
 use polywright_core::{Event, Project, WorkerEndpoint, channel};
-use polywright_ui::{LaunchConfig, PolyWrightApp, Services};
+use polywright_ui::{LaunchConfig, PolyWrightApp, Services, SoundOut};
 
 use crate::scenes::Launch;
 
@@ -39,10 +40,75 @@ impl eframe::Storage for MemoryStorage {
     fn flush(&mut self) {}
 }
 
+/// What the gallery's sound output does with a play.
+#[derive(Clone, Copy)]
+enum Script {
+    /// It plays, heard this far in, in milliseconds.
+    Heard(u64),
+    /// It played to its end, this far in.
+    Ended(u64),
+    /// There is no sound output.
+    Silent,
+}
+
+impl Default for Script {
+    fn default() -> Self {
+        Self::Heard(0)
+    }
+}
+
+/// The app's sound output: a fake, so the gallery never opens a device or
+/// makes a sound. A play is heard where the scene says, ends where it
+/// says, or, on a computer the scene gives no sound output, says so.
+#[derive(Clone, Default)]
+pub struct GallerySound(Arc<Mutex<Script>>);
+
+impl GallerySound {
+    /// A play is heard this far in, in milliseconds.
+    pub fn heard_at(&self, ms: u64) {
+        *self.0.lock().expect("sound") = Script::Heard(ms);
+    }
+
+    /// A play has played to its end, this far in.
+    pub fn ended_at(&self, ms: u64) {
+        *self.0.lock().expect("sound") = Script::Ended(ms);
+    }
+
+    /// There is no sound output: a play says so.
+    pub fn silent(&self) {
+        *self.0.lock().expect("sound") = Script::Silent;
+    }
+}
+
+impl SoundOut for GallerySound {
+    fn ready(&self) -> bool {
+        true
+    }
+
+    fn play(&self, _path: &std::path::Path, _from_ms: u64) -> Result<(), String> {
+        match *self.0.lock().expect("sound") {
+            Script::Silent => Err(polywright_audio::NO_OUTPUT.to_owned()),
+            _ => Ok(()),
+        }
+    }
+
+    fn stop(&self) {}
+
+    fn heard(&self) -> Heard {
+        match *self.0.lock().expect("sound") {
+            Script::Heard(ms) => Heard::Playing(ms),
+            Script::Ended(ms) => Heard::Ended(ms),
+            Script::Silent => Heard::Quiet,
+        }
+    }
+}
+
 /// The app under the camera, its fake project services and its fake
 /// launcher.
 pub struct Stage {
     pub harness: Harness<'static, PolyWrightApp>,
+    /// The app's sound output, for the scene to script.
+    pub sound: GallerySound,
     endpoints: Arc<Mutex<Vec<WorkerEndpoint>>>,
     pub launcher: LauncherEndpoint,
     /// Whether the scene rests the pointer on a control, to show its hover.
@@ -100,6 +166,9 @@ impl Stage {
         if let Some(user) = user {
             launcher_endpoint.emit(polywright_core::launcher::LauncherEvent::UserSetup(user));
         }
+        let sound = GallerySound::default();
+        sound.heard_at(0);
+        let sound_out = Box::new(sound.clone());
         let mut harness = Harness::builder()
             .with_size(egui::vec2(size.0, size.1))
             .with_pixels_per_point(scale)
@@ -117,6 +186,7 @@ impl Stage {
                     native_menu: None,
                     web_panels: None,
                     notifier: None,
+                    sound: sound_out,
                 };
                 let cues = Box::new(|_, _| {});
                 PolyWrightApp::new(&cc.egui_ctx, Some(&storage), config, services, cues)
@@ -125,6 +195,7 @@ impl Stage {
         harness.step();
         Self {
             harness,
+            sound,
             endpoints,
             launcher: launcher_endpoint,
             hovering: false,

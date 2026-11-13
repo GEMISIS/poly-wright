@@ -113,6 +113,8 @@ pub struct PackOutput {
     /// What the pack refused to do itself, for the host's banner: a
     /// prompt template that names something the panel hasn't.
     pub errors: Vec<PanelError>,
+    /// A gesture on the timeline that moves its sound (the transport's).
+    pub press: Option<crate::playback::Press>,
 }
 
 impl PackOutput {

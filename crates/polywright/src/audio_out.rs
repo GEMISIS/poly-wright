@@ -11,12 +11,21 @@
 //! [`PlayerSlot`] ([`publish_player`]). Until it has, the window's
 //! [`cue_sink`] drops every cue: an early click is silent rather than late,
 //! and start-up never waits on synthesis or the device.
+//!
+//! A sound file the user plays goes to the same mixer, through no second
+//! device: the audio thread publishes a [`TrackPlayer`] beside the cue
+//! player ([`publish_tracks`]), whose streams are added to the mixer as
+//! [`TrackSource`]s. The window plays through the [`Speaker`] over it;
+//! with no device, the player says there is no sound output.
 use std::num::NonZero;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use polywright_audio::{Cue, CueBank, Output, PlayRequest, Player};
-use polywright_ui::CueSink;
+use polywright_audio::{
+    Cue, CueBank, Heard, Output, PlayRequest, Player, TrackOutput, TrackPlayer, TrackStream,
+};
+use polywright_ui::{CueSink, SoundOut};
 use rodio::mixer::Mixer;
 use rodio::{ChannelCount, Sample, SampleRate, Source};
 
@@ -122,6 +131,89 @@ fn play(slot: &OnceLock<Player>, cue: Cue, volume: f32) {
     }
 }
 
+/// Where the [`TrackPlayer`] for the sound files the user plays is
+/// published once the background audio thread has opened the device, or
+/// found none. Empty until then.
+pub type TrackSlot = Arc<OnceLock<TrackPlayer>>;
+
+/// What a play says before the audio thread has opened the device (the
+/// window waits for [`SoundOut::ready`] instead of asking).
+pub const NOT_READY: &str = "The sound output isn't ready yet.";
+
+/// One sound file playing: its stream's samples, as the mixer takes them.
+/// It plays at its stream's rate and channels; the mixer converts.
+pub struct TrackSource(pub TrackStream);
+
+impl Iterator for TrackSource {
+    type Item = Sample;
+
+    fn next(&mut self) -> Option<Sample> {
+        self.0.next_sample()
+    }
+}
+
+impl Source for TrackSource {
+    /// The current span (a block, or a frame of silence) holds its rate
+    /// and channels; the next may change them.
+    fn current_span_len(&self) -> Option<usize> {
+        Some(self.0.span_left())
+    }
+
+    fn channels(&self) -> ChannelCount {
+        NonZero::new(self.0.channels()).unwrap_or(MONO)
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        NonZero::new(self.0.rate()).unwrap_or(FALLBACK_RATE)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// A [`TrackOutput`] that adds each stream to `mixer`, beside the cues.
+pub fn track_output(mixer: Mixer) -> TrackOutput {
+    Arc::new(move |stream| mixer.add(TrackSource(stream)))
+}
+
+/// Publish, in `slot`, the player for the sound files the user plays:
+/// through `mixer` when the device opened, else one that says there is no
+/// sound output. A slot that already holds a player keeps it.
+pub fn publish_tracks(slot: &OnceLock<TrackPlayer>, mixer: Option<Mixer>) {
+    let player = match mixer {
+        Some(mixer) => TrackPlayer::new(track_output(mixer)),
+        None => TrackPlayer::silent(),
+    };
+    let _ = slot.set(player);
+}
+
+/// The window's [`SoundOut`]: the player in its slot, once published.
+pub struct Speaker(pub TrackSlot);
+
+impl SoundOut for Speaker {
+    fn ready(&self) -> bool {
+        self.0.get().is_some()
+    }
+
+    fn play(&self, path: &Path, from_ms: u64) -> Result<(), String> {
+        match self.0.get() {
+            Some(player) => player.play(path, from_ms),
+            None => Err(NOT_READY.to_owned()),
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(player) = self.0.get() {
+            player.stop();
+        }
+    }
+
+    fn heard(&self) -> Heard {
+        self.0.get().map_or(Heard::Quiet, TrackPlayer::heard)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +302,98 @@ mod tests {
         cue_sink(slot)(Cue::Done, 1.0);
         assert!(first_mixed.next().is_some());
         assert_eq!(second_mixed.next(), None);
+    }
+
+    /// A mono 16-bit WAV of `frames` frames at the cue rate, each sample
+    /// a quarter-scale ramp step (`frame` / 32768).
+    fn wav(frames: u32) -> Vec<u8> {
+        let data = frames * 2;
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&CUE_SAMPLE_RATE.to_le_bytes());
+        bytes.extend_from_slice(&(CUE_SAMPLE_RATE * 2).to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        for frame in 0..frames {
+            bytes.extend_from_slice(&(frame as i16).to_le_bytes());
+        }
+        bytes
+    }
+
+    /// `frames` frames of [`wav`], written in `folder`.
+    fn wav_file(folder: &tempfile::TempDir, frames: u32) -> std::path::PathBuf {
+        let path = folder.path().join("take.wav");
+        std::fs::write(&path, wav(frames)).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_track_plays_its_samples_at_its_rate_and_channels() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = wav_file(&folder, 64);
+        let (sent, streams) = std::sync::mpsc::channel();
+        let sent = std::sync::Mutex::new(sent);
+        let player = TrackPlayer::new(Arc::new(move |stream| {
+            let _ = sent.lock().unwrap().send(stream);
+        }));
+        player.play(&path, 0).unwrap();
+        let source = TrackSource(streams.recv().unwrap());
+        assert_eq!(source.channels(), MONO);
+        assert_eq!(source.sample_rate().get(), CUE_SAMPLE_RATE);
+        assert_eq!(source.current_span_len(), Some(64), "one block, one span");
+        assert_eq!(source.total_duration(), None);
+        let played: Vec<f32> = source.take(4).collect();
+        assert_eq!(
+            played,
+            [0.0, 1.0 / 32_768.0, 2.0 / 32_768.0, 3.0 / 32_768.0]
+        );
+    }
+
+    #[test]
+    fn tracks_go_to_the_cues_mixer_and_the_speaker_follows_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = wav_file(&folder, 64);
+        let slot: TrackSlot = Arc::new(OnceLock::new());
+        let speaker = Speaker(Arc::clone(&slot));
+        // Before the device opens it isn't ready, and a play says so.
+        assert!(!speaker.ready());
+        assert_eq!(speaker.play(&path, 0), Err(NOT_READY.to_owned()));
+        speaker.stop();
+        assert_eq!(speaker.heard(), Heard::Quiet);
+        let (mixer, mut mixed) = cue_rate_mixer();
+        publish_tracks(&slot, Some(mixer));
+        assert!(speaker.ready());
+        speaker.play(&path, 0).unwrap();
+        // The mixer is handed the stream once its first block is decoded;
+        // so short a file is then decoded whole.
+        slot.get().unwrap().wait();
+        let first: Vec<f32> = mixed.by_ref().take(3).collect();
+        assert_eq!(first, [0.0, 1.0 / 32_768.0, 2.0 / 32_768.0]);
+        assert_eq!(speaker.heard(), Heard::Playing(0));
+        speaker.stop();
+        assert_eq!(speaker.heard(), Heard::Quiet);
+        // A published player is kept.
+        publish_tracks(&slot, None);
+        assert!(speaker.play(&path, 0).is_ok());
+        speaker.stop();
+    }
+
+    #[test]
+    fn with_no_device_a_play_says_there_is_no_sound_output() {
+        let slot: TrackSlot = Arc::new(OnceLock::new());
+        publish_tracks(&slot, None);
+        let speaker = Speaker(slot);
+        let path = std::path::Path::new("take.wav");
+        assert_eq!(
+            speaker.play(path, 0),
+            Err(polywright_audio::NO_OUTPUT.to_owned())
+        );
     }
 
     #[test]

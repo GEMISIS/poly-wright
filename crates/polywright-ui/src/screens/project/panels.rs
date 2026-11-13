@@ -410,19 +410,24 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
                 .set_theme(crate::theme::panel::panel_theme_for(ui.visuals()));
             page.dark = Some(dark);
         }
+        let web_live = crate::web::state(ui.ctx(), |web| web.live);
+        let place = crate::sound::Place::Panel(id.to_owned());
         let host = UiHost {
             panel: id,
             cache: &page.cache,
             pictures: &page.pictures,
             media: &page.media,
             frames: &page.frames,
-            web_live: crate::web::state(ui.ctx(), |web| web.live),
+            web_live,
             live: &ctx.panels.live,
             model: &model,
             actions: &actions,
             tasks: &ctx.model.tasks.records,
+            sound: crate::sound::here(ui.ctx(), &place),
         };
         let mut out = page.view.show(ui, &host);
+        let state = page.view.view_state();
+        media::listen(ui.ctx(), &place, &out, state, (&page.media, web_live));
         page.prompts = prompt_previews(&page.spec, &page.view, &host);
         ctx.panels.live.presented();
         out.errors.extend(page.bridge.take_problems());

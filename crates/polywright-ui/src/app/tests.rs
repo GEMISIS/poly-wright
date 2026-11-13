@@ -37,6 +37,7 @@ mod report;
 mod saved_agents;
 mod screens;
 mod settings;
+mod sound;
 mod start;
 mod task_agent_page;
 mod task_agents;
@@ -195,6 +196,79 @@ impl crate::notify::Notifier for FakeNotifier {
     }
 }
 
+/// What the fake sound output was asked, and what it hears.
+#[derive(Clone, Default)]
+pub(crate) struct SoundLog {
+    /// Every ask, oldest first.
+    pub(crate) asked: Arc<Mutex<Vec<SoundAsk>>>,
+    /// What it hears of the file last played.
+    pub(crate) heard: Arc<Mutex<Option<polywright_audio::Heard>>>,
+    /// Whether it is a computer with no sound output.
+    pub(crate) silent: Arc<Mutex<bool>>,
+    /// Whether its output is still opening.
+    pub(crate) opening: Arc<Mutex<bool>>,
+}
+
+/// One ask of the fake sound output.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SoundAsk {
+    /// Play this file from this far in.
+    Play(std::path::PathBuf, u64),
+    /// Stop.
+    Stop,
+}
+
+impl SoundLog {
+    /// Every ask since the last call.
+    pub(crate) fn take(&self) -> Vec<SoundAsk> {
+        std::mem::take(&mut *self.asked.lock().expect("asked"))
+    }
+
+    /// Hear `heard` from now on.
+    pub(crate) fn hear(&self, heard: polywright_audio::Heard) {
+        *self.heard.lock().expect("heard") = Some(heard);
+    }
+
+    /// Be a computer with no sound output from now on.
+    pub(crate) fn silence(&self) {
+        *self.silent.lock().expect("silent") = true;
+    }
+
+    /// Have the output still opening (`true`) or open.
+    pub(crate) fn opening(&self, opening: bool) {
+        *self.opening.lock().expect("opening") = opening;
+    }
+}
+
+/// A sound output that records what it is asked and never makes a sound.
+struct FakeSound(SoundLog);
+
+impl crate::sound::SoundOut for FakeSound {
+    fn ready(&self) -> bool {
+        !*self.0.opening.lock().expect("opening")
+    }
+
+    fn play(&self, path: &std::path::Path, from_ms: u64) -> Result<(), String> {
+        if *self.0.silent.lock().expect("silent") {
+            return Err(polywright_audio::NO_OUTPUT.to_owned());
+        }
+        let ask = SoundAsk::Play(path.to_path_buf(), from_ms);
+        self.0.asked.lock().expect("asked").push(ask);
+        *self.0.heard.lock().expect("heard") = Some(polywright_audio::Heard::Playing(from_ms));
+        Ok(())
+    }
+
+    fn stop(&self) {
+        self.0.asked.lock().expect("asked").push(SoundAsk::Stop);
+        *self.0.heard.lock().expect("heard") = None;
+    }
+
+    fn heard(&self) -> polywright_audio::Heard {
+        let heard = self.0.heard.lock().expect("heard").clone();
+        heard.unwrap_or(polywright_audio::Heard::Quiet)
+    }
+}
+
 /// What the fake web host was told, and what it says next.
 #[derive(Clone, Default)]
 pub(crate) struct WebLog {
@@ -302,6 +376,8 @@ pub(crate) struct Rig {
     pub(crate) web: WebLog,
     /// What the fake notifier showed, when the setup gave it one.
     pub(crate) notes: NotifyLog,
+    /// What the fake sound output was asked.
+    pub(crate) sound: SoundLog,
     /// The commands drained from the latest service but not yet taken:
     /// the file browser's, and the rest.
     pub(crate) drained: std::cell::RefCell<Drained>,
@@ -405,6 +481,8 @@ impl Setup {
         let cues = Recorder::new();
         let sink_cues = cues.clone();
         let sink: CueSink = Box::new(move |cue, volume| sink_cues.push((cue, volume)));
+        let sound = SoundLog::default();
+        let sound_out = Box::new(FakeSound(sound.clone()));
         let Setup {
             config, storage, ..
         } = self;
@@ -427,6 +505,7 @@ impl Setup {
                     native_menu,
                     web_panels,
                     notifier,
+                    sound: sound_out,
                 };
                 PolyWrightApp::new(&cc.egui_ctx, storage, config, services, sink)
             });
@@ -435,6 +514,7 @@ impl Setup {
             endpoints,
             opened,
             cues,
+            sound,
             menu,
             synced,
             rebuilds,

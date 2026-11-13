@@ -36,6 +36,7 @@ use crate::screens::project::{ProjectMode, ProjectScreen};
 use crate::screens::settings::SettingsSection;
 use crate::screens::start::{self, Created, StartScreen};
 use crate::screens::{Screen, ShellCtx, ShellRequest};
+use crate::sound::{self, SoundOut};
 use crate::theme;
 use crate::views::settings_view::Locations;
 use crate::web::{self, WebPanels};
@@ -80,6 +81,9 @@ pub struct Services {
     /// Desktop notifications, where the system can show them; `None` where
     /// it cannot, and then a toast in the window says what one would have.
     pub notifier: Option<Box<dyn Notifier>>,
+    /// Where the sound files the user plays go: the binary's audio output,
+    /// a fake in tests. Cues go through the [`CueSink`] beside it.
+    pub sound: Box<dyn SoundOut>,
 }
 
 /// What the toast says when the window leaves a project being set up.
@@ -623,6 +627,7 @@ impl eframe::App for PolyWrightApp {
         self.first_frame();
         self.measure(frame_number, frame.info().cpu_usage);
         web::begin(&ctx, self.services.web_panels.is_some());
+        sound::begin(&ctx, self.services.sound.as_ref());
         self.launcher_events(now);
         for url in std::mem::take(&mut self.shell.urls) {
             // A sign-in the user started finishes in the browser.
@@ -672,6 +677,13 @@ impl eframe::App for PolyWrightApp {
         auditioned.extend(self.dialogs(ui, now));
         self.draw_toast(&ctx, now, focused);
         self.web(&ctx, frame, now);
+        // The interface sounds preference doesn't gate it: a file the user
+        // pressed Play on plays.
+        let shown = match &self.screen {
+            Screen::Project(project) => Some(project.project.root.as_path()),
+            Screen::Start(_) => None,
+        };
+        sound::finish(&ctx, self.services.sound.as_ref(), shown);
         let cues = match &mut self.screen {
             Screen::Start(_) => Vec::new(),
             Screen::Project(project) => {
@@ -704,6 +716,11 @@ impl eframe::App for PolyWrightApp {
 
     fn auto_save_interval(&self) -> Duration {
         AUTO_SAVE_INTERVAL
+    }
+
+    /// The window closes: what plays stops with it.
+    fn on_exit(&mut self) {
+        self.services.sound.stop();
     }
 }
 

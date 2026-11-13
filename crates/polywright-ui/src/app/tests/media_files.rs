@@ -23,13 +23,13 @@ use crate::views::editor::media::{OPEN_IN, unreadable};
 
 const PICTURE: &str = "art/hero.png";
 
-const SOUND: &str = "sfx/jump.wav";
+pub(super) const SOUND: &str = "sfx/jump.wav";
 
-const VIDEO: &str = "clips/intro.mp4";
+pub(super) const VIDEO: &str = "clips/intro.mp4";
 
 /// A loaded rig showing `path`, read as a `media` of `size` bytes, the
 /// drawer closed; the commands sent since it was read are left unread.
-fn shown(path: &str, media: MediaKind, size: u64) -> Rig {
+pub(super) fn shown(path: &str, media: MediaKind, size: u64) -> Rig {
     shown_in(Setup::default(), path, media, size)
 }
 
@@ -61,14 +61,19 @@ fn asks(rig: &Rig, path: &str) -> Vec<FileAsk> {
 
 /// Hand the rig what reading `ask` of `path` gave, for the read of it the
 /// page shows (the first, when it isn't open).
-fn read(rig: &mut Rig, path: &str, ask: FileAsk, media: Result<FileMedia, String>) {
+pub(super) fn read(rig: &mut Rig, path: &str, ask: FileAsk, media: Result<FileMedia, String>) {
     let files = &rig.project_screen().model.files;
     let at = files.get(path).map_or(1, |file| file.reads);
     read_at(rig, (path, at), ask, media);
 }
 
 /// Hand the rig what reading `ask` of the `at`th read of `path` gave.
-fn read_at(rig: &mut Rig, (path, at): (&str, u64), ask: FileAsk, media: Result<FileMedia, String>) {
+pub(super) fn read_at(
+    rig: &mut Rig,
+    (path, at): (&str, u64),
+    ask: FileAsk,
+    media: Result<FileMedia, String>,
+) {
     rig.emit(Event::FileMedia {
         path: path.to_owned(),
         read: at,
@@ -139,6 +144,7 @@ fn a_sound_shows_its_waveform_length_and_transport() {
     let track = TrackInfo {
         duration_ms: Some(2_500),
         peaks: vec![0.2, 0.9, 0.4, 0.6],
+        sound: None,
     };
     read(&mut rig, SOUND, FileAsk::Track, Ok(FileMedia::Track(track)));
     assert!(rig.has_label("Timeline, 0:02.5"));
@@ -174,6 +180,7 @@ fn a_video_shows_its_poster_and_transport() {
     let track = TrackInfo {
         duration_ms: Some(4_000),
         peaks: Vec::new(),
+        sound: None,
     };
     read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
     read(&mut rig, VIDEO, FileAsk::Frame(0), Ok(pixels(16, 9)));
@@ -236,6 +243,7 @@ fn a_failure_shows_only_while_the_last_answer_taken_failed() {
     let track = TrackInfo {
         duration_ms: Some(4_000),
         peaks: Vec::new(),
+        sound: None,
     };
     read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
     assert!(!rig.has_label(&said));
@@ -458,6 +466,7 @@ fn the_page_asks_the_view_how_little_room_it_shows_whole_in() {
     let track = TrackInfo {
         duration_ms: Some(4_000),
         peaks: Vec::new(),
+        sound: None,
     };
     read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
     let video = rig.project_screen().panels.file_least();
@@ -510,6 +519,7 @@ fn at_the_smallest_window_a_video_s_and_a_sound_s_controls_lie_inside_the_page()
     let track = TrackInfo {
         duration_ms: Some(4_000),
         peaks: Vec::new(),
+        sound: None,
     };
     read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
     read(&mut rig, VIDEO, FileAsk::Frame(0), Ok(pixels(16, 9)));
@@ -518,6 +528,7 @@ fn at_the_smallest_window_a_video_s_and_a_sound_s_controls_lie_inside_the_page()
     let track = TrackInfo {
         duration_ms: Some(2_500),
         peaks: vec![0.2, 0.9, 0.4, 0.6],
+        sound: None,
     };
     read(&mut rig, SOUND, FileAsk::Track, Ok(FileMedia::Track(track)));
     assert!(controls_in_view(&rig), "the sound's controls");
@@ -530,6 +541,7 @@ fn a_video_with_a_frame_and_then_a_failure_can_still_be_played() {
     let track = TrackInfo {
         duration_ms: Some(4_000),
         peaks: Vec::new(),
+        sound: None,
     };
     read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
     read(&mut rig, VIDEO, FileAsk::Frame(0), Ok(pixels(16, 9)));

@@ -5,6 +5,7 @@
 //! ([`PreviewSurfaces`]).
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use pipeui_surface::SurfaceRegistry;
@@ -28,6 +29,10 @@ pub struct TrackInfo {
     /// Its loudness in equal spans, each 0 to 1; empty when it couldn't be
     /// read (a video, or a sound this build can't decode).
     pub peaks: Vec<f32>,
+    /// The file whose sound was read, where it is on disk, when it has
+    /// sound PolyWright can play: what Play plays. The window never plays
+    /// a path it made up, only the one the worker read.
+    pub sound: Option<PathBuf>,
 }
 
 impl TrackInfo {
@@ -105,6 +110,7 @@ mod tests {
         let track = TrackInfo {
             duration_ms: Some(1_000),
             peaks: vec![0.1, 0.5, 0.2, 0.9],
+            sound: None,
         };
         assert_eq!(track.peaks_in(2), Some(vec![0.5, 0.9]));
         let more = track.peaks_in(8).unwrap();

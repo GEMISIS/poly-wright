@@ -35,6 +35,9 @@ base64 = { workspace = true }
 # rates decoded with Symphonia, videos' sizes and lengths through the
 # OS's decoders, a video handed over as bytes probed from a temporary file.
 symphonia = { workspace = true }
+# A sound is read by the decoder that plays it, so what is measured and
+# what is heard are one reading.
+polywright-audio = { workspace = true }
 media-frames = { workspace = true }
 tempfile = { workspace = true }
 

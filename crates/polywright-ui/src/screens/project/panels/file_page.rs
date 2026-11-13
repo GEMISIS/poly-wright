@@ -195,6 +195,12 @@ impl FilePage {
             self.dark = Some(dark);
         }
         let model = ModelSnapshot::default();
+        // Its timeline, unique to this read of this file: another file, or
+        // this one read afresh, is another, and stops its sound.
+        let place = crate::sound::Place::File {
+            path: self.path.clone(),
+            read: self.reads,
+        };
         let host = FileHost {
             slice: &self.slice,
             inner: UiHost {
@@ -208,11 +214,14 @@ impl FilePage {
                 model: &model,
                 actions: &[],
                 tasks: &[],
+                sound: crate::sound::here(ui.ctx(), &place),
             },
         };
         // Only the view state changes (a zoom, the playhead): nothing to
         // save or send.
-        let _ = self.view.show(ui, &host);
+        let out = self.view.show(ui, &host);
+        let state = self.view.view_state();
+        super::media::listen(ui.ctx(), &place, &out, state, (&self.media, false));
         self.pictures
             .take_wanted(FILE_PANEL)
             .into_iter()
@@ -275,6 +284,14 @@ impl ViewHost for FileHost<'_> {
 
     fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
         self.inner.duration_ms(item, slot)
+    }
+
+    fn heard(&self, instance: &str) -> Option<panel_egui::Heard> {
+        self.inner.heard(instance)
+    }
+
+    fn playback_note(&self, instance: &str) -> Option<String> {
+        self.inner.playback_note(instance)
     }
 
     fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {

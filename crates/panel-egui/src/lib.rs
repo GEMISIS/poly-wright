@@ -56,12 +56,13 @@ pub mod theme;
 pub mod view;
 pub mod views;
 
-pub use host::{FrameOutput, PanelHost, RefreshRequest, Submission};
+pub use host::{FrameOutput, PanelHost, RefreshRequest, SoundShown, Submission, TimelinePress};
 pub use pack::{
     ControllerPack, InvokeRequest, NoScope, PackCx, PackOutput, PendingCreate, RunRequest, Scope,
     SelectionWrite,
 };
 pub use panel::PanelView;
+pub use playback::{Heard, Press};
 pub use registry::Registry;
 pub use theme::Theme;
 pub use view::{

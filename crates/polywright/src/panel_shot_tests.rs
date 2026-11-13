@@ -226,6 +226,7 @@ impl SceneMedia for Made {
         (item == "entry/a").then(|| TrackInfo {
             duration_ms: Some(2_000),
             peaks: vec![0.5, 1.0],
+            sound: None,
         })
     }
 

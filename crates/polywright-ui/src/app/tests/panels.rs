@@ -1096,6 +1096,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             Ok(polywright_core::worker::TrackInfo {
                 duration_ms: Some(3_000),
                 peaks: vec![0.2, 0.9, 0.4],
+                sound: None,
             }),
         ),
         (
@@ -1103,6 +1104,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             Ok(polywright_core::worker::TrackInfo {
                 duration_ms: Some(4_000),
                 peaks: Vec::new(),
+                sound: None,
             }),
         ),
     ] {

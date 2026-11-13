@@ -130,6 +130,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             model: &model,
             actions: &going,
             tasks: &[],
+            sound: Default::default(),
         };
         // Lent as it is kept, never copied.
         assert!(std::ptr::eq(host.actions(), &going[..]));
@@ -176,6 +177,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         assert!(host.image("art/a", "content", 64).is_some());
         assert!(host.image_failure("art/a", "content").is_none());
@@ -208,6 +210,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         assert_eq!(host.image("art/a", "content", 64), None);
     }
@@ -228,6 +231,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert_eq!(host.raster("art/a", "content"), None);
     // Said as failed, not as still coming; a preview's frame is neither.
@@ -282,6 +286,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.layer_raster("art/a", "content", "nope"), None);
@@ -300,6 +305,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
     let track = TrackInfo {
         duration_ms: Some(2_000),
         peaks: vec![0.5, 1.0],
+        sound: None,
     };
     media.track_arrived(("art/a", "take", Some("s1")), Ok(track));
     // Answers for what was never asked are passed over.
@@ -346,6 +352,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.duration_ms("art/a", "take"), None);
@@ -391,6 +398,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     let request = |slot| FrameRequest {
         kind: SurfaceKind::Video,
@@ -532,6 +540,7 @@ fn two_slices_of_one_item_agree_on_its_newest_fingerprint() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         assert_eq!(host.image("art/a", "content", 64), None);
         pictures.follow(&cache);
@@ -578,6 +587,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         (
             host.image("art/a", "content", 64),
@@ -607,6 +617,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
     let track = TrackInfo {
         duration_ms: Some(9),
         peaks: Vec::new(),
+        sound: None,
     };
     pictures.arrived(&egui, ("art/a", "content", Some("1")), Ok(image.clone()));
     media.track_arrived(("art/a", "take", Some("s1")), Ok(track.clone()));
@@ -657,6 +668,7 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
         model: &model,
         actions: &[],
         tasks: &tasks,
+        sound: Default::default(),
     };
     assert_eq!(host.agent_state("painter"), Some(ActionState::Waiting));
     assert_eq!(host.agent_state("nobody"), None);
@@ -753,6 +765,7 @@ fn a_failure_about_items_the_panel_never_shows_is_not_its_agents_state_there() {
         model: &model,
         actions: &[],
         tasks,
+        sound: Default::default(),
     };
     let host = host_of(&cache, &tasks);
     assert_eq!(host.agent_state("pixel-artist"), Some(ActionState::Done));
@@ -807,6 +820,7 @@ fn ask_host<T>(
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     question(&host)
 }
@@ -908,6 +922,7 @@ fn a_video_that_can_not_be_decoded_is_failed_unless_a_web_view_plays_it() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert!(host(false).frames_failed("clip/a", "content"));
     // A live web view plays it whatever the decoder says.

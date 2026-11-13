@@ -415,6 +415,7 @@ fn timeline(frames: &[Frame]) -> Timeline {
     Timeline {
         duration_ms: frames.iter().map(|frame| frame.duration_ms).sum(),
         step_ms: frames.first().map_or(1, |frame| frame.duration_ms),
+        loops: true,
     }
 }
 
