@@ -226,6 +226,8 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             numeric: false,
             size_unit: None,
             files: false,
+            default: None,
+            lead: false,
         },
         Column {
             spec: "t".into(),
@@ -234,6 +236,8 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             numeric: false,
             size_unit: None,
             files: false,
+            default: None,
+            lead: false,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None, false), [0, 1, 2]);
@@ -540,6 +544,8 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         numeric: false,
         size_unit: None,
         files: false,
+        default: None,
+        lead: false,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -624,6 +630,8 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             numeric: false,
             size_unit: None,
             files: false,
+            default: None,
+            lead: false,
         })
         .collect()
 }
@@ -657,6 +665,8 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 numeric: false,
                 size_unit: None,
                 files: false,
+                default: None,
+                lead: false,
             })
             .to_vec(),
         Some(&schema),
@@ -1119,4 +1129,67 @@ fn a_slots_status_is_that_of_the_part_a_view_of_it_shows() {
     let shown = sprite.media_part("sprite").unwrap().status;
     assert_eq!(shown, PartStatus::Missing);
     assert_ne!(cell(&sprite, "part_status:sprite"), "made");
+}
+
+#[test]
+fn a_row_with_nothing_in_its_leading_cell_is_called_by_its_title() {
+    // A theme saved with a title and no name, under a table led by name.
+    let theme = item("theme", "dusk", json!({"title": "Dusk", "mood": "calm"}));
+    let bare = item("theme", "dawn", json!({"mood": "bright"}));
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![theme, bare],
+    });
+    bench.props = json!({"columns": ["name", "mood"]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let harness = view_harness(Table, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Dusk")
+            .is_some()
+    );
+    // With no title either, the id half of its key.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "dawn")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_cell_of_an_unset_field_shows_what_the_form_shows() {
+    let hero = item("hero", "ann", json!({"title": "Ann"}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item: hero.clone() });
+    bench.host.schemas.insert(
+        "hero".into(),
+        json!({"type": "object", "properties": {
+            "title": {"type": "string"},
+            "hp": {"type": "integer", "default": 100, "format": "unit:hp"}
+        }}),
+    );
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &bench.host,
+        id: egui::Id::unique("t"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        kind: Some("hero"),
+    };
+    let items = std::slice::from_ref(&hero);
+    let columns = columns_for(&props(json!({"columns": ["title", "hp"]})), &cx, items);
+    assert_eq!(shown(&hero, &columns[1]), "100 hp");
+    let set = item("hero", "bob", json!({"title": "Bob", "hp": 7}));
+    assert_eq!(shown(&set, &columns[1]), "7 hp");
+    // The form beside it says the same.
+    let harness = view_harness(crate::views::FieldGrid, bench, size());
+    assert!(harness.query_by_label("100 hp").is_some());
 }

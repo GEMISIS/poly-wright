@@ -89,39 +89,77 @@ fn main() -> Result<()> {
     if panels.is_empty() {
         bail!("no panel to draw in {}", args.project.display());
     }
+    let mut failed: Vec<(String, String)> = Vec::new();
     for panel in &panels {
-        for (w, h) in &args.sizes {
-            let size = egui::vec2(*w as f32, *h as f32);
-            let name = format!("{panel}-{w}x{h}");
-            println!("== {name}");
-            let mut harness = project
-                .harness(panel, size, Harness::builder().wgpu())
-                .map_err(anyhow::Error::msg)?;
-            let mut text = listing(&harness).join("\n");
-            shot(&mut harness, &args.out.join(format!("{name}.png")))?;
-            let others: Vec<(String, egui::Rect)> = tabs(&harness).into_iter().skip(1).collect();
-            for (at, (label, rect)) in others.iter().enumerate() {
-                open_tab(&mut harness, rect.center());
-                text.push_str(&format!("\n-- tab {label}\n"));
-                text.push_str(&listing(&harness).join("\n"));
-                shot(
-                    &mut harness,
-                    &args.out.join(format!("{name}-tab{}.png", at + 1)),
-                )?;
-            }
-            scroll_down(&mut harness, size);
-            shot(&mut harness, &args.out.join(format!("{name}-scrolled.png")))?;
-            let listed = args.out.join(format!("{name}.txt"));
-            std::fs::write(&listed, &text)
-                .with_context(|| format!("can't write {}", listed.display()))?;
-            println!(
-                "  {} lines listed, {} tabs",
-                text.lines().count(),
-                others.len() + 1
-            );
-        }
+        // A panel that panics (egui_kittest does, on a widget with no name)
+        // is named with why; the panels after it are still drawn.
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            draw(&project, panel, &args)
+        }));
+        let why = match drawn {
+            Ok(Ok(())) => continue,
+            Ok(Err(error)) => format!("{error:#}"),
+            Err(payload) => payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| {
+                    payload
+                        .downcast_ref::<&str>()
+                        .map(|text| (*text).to_owned())
+                })
+                .unwrap_or_else(|| "it panicked".to_owned()),
+        };
+        println!("!! {panel} failed: {why}");
+        failed.push((panel.clone(), why));
     }
-    println!("{} panels drawn into {}", panels.len(), args.out.display());
+    println!(
+        "{} of {} panels drawn into {}",
+        panels.len() - failed.len(),
+        panels.len(),
+        args.out.display()
+    );
+    if !failed.is_empty() {
+        let listed: Vec<String> = failed
+            .iter()
+            .map(|(panel, why)| format!("  {panel}: {why}"))
+            .collect();
+        bail!("{} panels failed:\n{}", failed.len(), listed.join("\n"));
+    }
+    Ok(())
+}
+
+/// Draw one panel at every size into the output folder.
+fn draw(project: &Project, panel: &str, args: &Args) -> Result<()> {
+    for (w, h) in &args.sizes {
+        let size = egui::vec2(*w as f32, *h as f32);
+        let name = format!("{panel}-{w}x{h}");
+        println!("== {name}");
+        let mut harness = project
+            .harness(panel, size, Harness::builder().wgpu())
+            .map_err(anyhow::Error::msg)?;
+        let mut text = listing(&harness).join("\n");
+        shot(&mut harness, &args.out.join(format!("{name}.png")))?;
+        let others: Vec<(String, egui::Rect)> = tabs(&harness).into_iter().skip(1).collect();
+        for (at, (label, rect)) in others.iter().enumerate() {
+            open_tab(&mut harness, rect.center());
+            text.push_str(&format!("\n-- tab {label}\n"));
+            text.push_str(&listing(&harness).join("\n"));
+            shot(
+                &mut harness,
+                &args.out.join(format!("{name}-tab{}.png", at + 1)),
+            )?;
+        }
+        scroll_down(&mut harness, size);
+        shot(&mut harness, &args.out.join(format!("{name}-scrolled.png")))?;
+        let listed = args.out.join(format!("{name}.txt"));
+        std::fs::write(&listed, &text)
+            .with_context(|| format!("can't write {}", listed.display()))?;
+        println!(
+            "  {} lines listed, {} tabs",
+            text.lines().count(),
+            others.len() + 1
+        );
+    }
     Ok(())
 }
 
