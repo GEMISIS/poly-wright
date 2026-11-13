@@ -19,13 +19,13 @@ use crate::tests::support::{
 
 /// What one shot saw: how many of its components' bindings resolved to
 /// items, and whether the shot's picture was there.
-type Seen = (usize, bool);
+pub(crate) type Seen = (usize, bool);
 
 /// A camera that draws `bytes` for every panel, or fails, and keeps what
 /// each shot saw.
-struct FakeCamera {
+pub(crate) struct FakeCamera {
     picture: Result<Vec<u8>, String>,
-    seen: Mutex<Vec<Seen>>,
+    pub(crate) seen: Mutex<Vec<Seen>>,
     /// The agents each shot's model said can't run.
     blocked: Mutex<Vec<Vec<String>>>,
     /// The tabs each shot opened.
@@ -100,7 +100,7 @@ fn board() -> PanelSpec {
 
 /// The story's project, Mira's sheet a real picture, with a camera that
 /// draws `picture` and a vision model that plays `steps`.
-fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeCamera>) {
+pub(crate) fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeCamera>) {
     let mut rig = Rig::new(steps);
     with_story(&rig);
     let mut png = Vec::new();
@@ -166,12 +166,12 @@ fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
 }
 
 /// The vision model's call of submit_critique with `arguments`.
-fn critiqued(arguments: serde_json::Value) -> Step {
+pub(crate) fn critiqued(arguments: serde_json::Value) -> Step {
     calls(vec![call("look", SUBMIT_CRITIQUE, arguments)])
 }
 
 /// The vision model's critique sending the board back for its badge.
-fn repair() -> Step {
+pub(crate) fn repair() -> Step {
     critiqued(serde_json::json!({
         "ok": false,
         "findings": [{
@@ -186,7 +186,7 @@ fn repair() -> Step {
 }
 
 /// The vision model's critique finding nothing.
-fn good() -> serde_json::Value {
+pub(crate) fn good() -> serde_json::Value {
     serde_json::json!({"ok": true, "findings": [], "summary": "Clear."})
 }
 
@@ -443,14 +443,14 @@ fn a_look_without_a_camera_or_a_spec_is_answered_at_once() {
     let (work, request) = asked(true);
     assert_eq!(
         judged(&unit, work.path(), &request),
-        LookVerdict::unjudged(&request.hash, NO_CAMERA)
+        LookVerdict::unjudged(&request.hash, NO_CAMERA).answering(&request)
     );
     // A panel file that isn't there, or isn't a spec, can't be drawn.
     let (unit, camera) = unit_with_camera();
     let (work, request) = asked(false);
     assert_eq!(
         judged(&unit, work.path(), &request),
-        LookVerdict::unjudged(&request.hash, UNREADABLE)
+        LookVerdict::unjudged(&request.hash, UNREADABLE).answering(&request)
     );
     assert!(camera.seen.lock().unwrap().is_empty());
 }
@@ -495,6 +495,7 @@ fn a_bug_in_a_look_still_answers_its_writer() {
             &request.hash,
             "PolyWright hit a bug looking at it: a bug while the model was called"
         )
+        .answering(&request)
     );
     let mut rig = Rig::new(Vec::new());
     rig.camera = Some(Arc::new(BrokenCamera));

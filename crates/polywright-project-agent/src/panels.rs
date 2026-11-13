@@ -8,7 +8,9 @@
 //! PolyWright reads every panel file the copy changed and holds each to the
 //! run's scope ([`crate::fence::Scope`]) and to the catalog and the model
 //! once more, as the project is now: a spec that no longer checks (a kind
-//! it binds was removed meanwhile, say) is refused and put back. The copy
+//! it binds was removed meanwhile, say) is refused and put back. A panel
+//! that checks and is owed a look its writer didn't take is looked at then
+//! ([`owed`]). The copy
 //! is then fenced ([`crate::fence`]): only the panels added (and docs) land.
 //! The jobs each panel covers come from the designer's answer
 //! ([`PanelsDesigned`]), and are kept with the project's jobs for the gap
@@ -16,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use panel_spec::catalog::Catalog;
 use polywright_backend::tools::{LeftOut, PanelsDesigned};
@@ -24,7 +27,6 @@ use polywright_core::panel::{self, PanelStorage};
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult, TaskStatus};
 
 use crate::fence::PANEL_DIRS;
-use crate::look_desk::{LookFinding, Standing};
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -102,10 +104,30 @@ pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWr
 pub(crate) const UNREPAIRED: &str = "Added unrepaired (its look found these blocking, and no \
     look after a repair found them gone; ask the panel designer to make them):";
 
-/// What the summary says before what an earlier look found blocking a
-/// panel that was written again after its last look.
-pub(crate) const UNLOOKED: &str = "Not looked at again after their last change (an earlier look \
-    found these; the panels check, and may have fixed them):";
+/// What the summary says before each panel that no look judged after its
+/// last change: why, then what an earlier look found blocking it.
+pub(crate) const UNLOOKED: &str = "Not looked at again after their last change, each with why and \
+    what an earlier look found (the panels check, and may have fixed them):";
+
+/// A panel added that no look judged after its last change
+/// ([`crate::look_desk::Standing::Unlooked`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Unlooked {
+    /// Why no look judged it, in a sentence.
+    pub(crate) why: String,
+    /// What an earlier look found blocking it, a line each.
+    pub(crate) found: Vec<String>,
+}
+
+/// How a designer task's run ended, as its panels are gathered
+/// ([`Service::gather_panels`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Ending {
+    /// Whether it was stopped: nothing it did lands, so no look is taken.
+    pub(crate) stopped: bool,
+    /// Its activity, which says while a look is taken as its panels land.
+    pub(crate) activity: Option<polywright_core::ActivityId>,
+}
 
 /// What a designer task's run came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,10 +144,10 @@ pub(crate) struct Gathered {
     /// submitted unrepaired, by id: the panel works, and is flagged in the
     /// summary with what is still to fix.
     pub(crate) unrepaired: BTreeMap<String, Vec<String>>,
-    /// What an earlier look found blocking each panel added that was
-    /// written again after its last look, by id
-    /// ([`crate::look_desk::Standing::Unlooked`]): not known either way.
-    pub(crate) unlooked: BTreeMap<String, Vec<String>>,
+    /// Each panel added that no look judged after its last change, by id:
+    /// not known either way. A look it was owed is taken as it lands
+    /// ([`owed`]), so it is here only when that look couldn't be had.
+    pub(crate) unlooked: BTreeMap<String, Unlooked>,
     /// Where the run's panels are kept.
     pub(crate) storage: PanelStorage,
     /// The panels written that could not be used: their id, and why.
@@ -189,21 +211,24 @@ fn written_panel(change: &FileChange) -> Option<String> {
 }
 
 impl Service {
-    /// For a panel designer task that ended with `result`: the panels its
-    /// writers wrote that it may keep and that check, with its workspace
-    /// fenced and the jobs they cover kept. `None` for any other task.
+    /// For a panel designer task that ended with `result`, as `ending`
+    /// says: the panels its writers wrote that it may keep and that check,
+    /// each looked at once more when it is owed a look ([`owed`]), with its
+    /// workspace fenced and the jobs they cover kept. `None` for any other
+    /// task.
     pub(crate) fn gather_panels(
-        &self,
+        self: &Arc<Self>,
         record: &TaskRecord,
         result: Option<&TaskResult>,
+        ending: &Ending,
     ) -> Option<Gathered> {
         if record.specialist != PANEL_DESIGNER {
             return None;
         }
         let known = self.state().panel_tasks.remove(&record.id);
-        let (storage, scope) = match known {
-            Some(known) => (known.storage, known.scope),
-            None => (self.panel_storage(), self.scope_of(record)),
+        let (storage, scope, looking) = match known {
+            Some(known) => (known.storage, known.scope, known.looking),
+            None => (self.panel_storage(), self.scope_of(record), BTreeSet::new()),
         };
         let mut gathered = Gathered {
             storage,
@@ -223,27 +248,7 @@ impl Service {
                 continue;
             }
             match self.checked_panel(&workspace.dir, &id) {
-                Ok(title) => {
-                    let said = |found: &[LookFinding]| -> Vec<String> {
-                        found.iter().map(LookFinding::said).collect()
-                    };
-                    let polish = crate::look_desk::read_verdict(&workspace.dir, &id)
-                        .map(|verdict| said(verdict.polish_notes()))
-                        .unwrap_or_default();
-                    if !polish.is_empty() {
-                        gathered.polish.insert(id.clone(), polish);
-                    }
-                    match self.standing(&workspace.dir, &id) {
-                        Standing::Clear => {}
-                        Standing::Unrepaired(blocking) => {
-                            gathered.unrepaired.insert(id.clone(), said(&blocking));
-                        }
-                        Standing::Unlooked(found) => {
-                            gathered.unlooked.insert(id.clone(), said(&found));
-                        }
-                    }
-                    gathered.added.push((id, title));
-                }
+                Ok(title) => gathered.added.push((id, title)),
                 Err(why) => gathered.refused.push((id, why)),
             }
         }
@@ -264,6 +269,11 @@ impl Service {
         };
         let mains = crate::context_mcp::mains_of(root, run);
         delivered::hold_mains(&mut gathered, said.as_ref(), mains, &scope.panels, &spec_of);
+        // What their looks came to, for the panels that land, once each has
+        // had the look it is owed.
+        let work = workspace.dir.as_path();
+        self.take_owed_looks((&record.id, work), &gathered.added, ending, &looking);
+        self.read_looks(work, &mut gathered);
         for panel in designed
             .panels
             .into_iter()
@@ -281,7 +291,7 @@ impl Service {
     /// leave it as finally written ([`crate::look_desk::standing`]): its
     /// spec has just checked, so only a look at that very file can call it
     /// unrepaired.
-    fn standing(&self, work: &Path, id: &str) -> Standing {
+    fn standing(&self, work: &Path, id: &str) -> crate::look_desk::Standing {
         let text = std::fs::read_to_string(self.panel_file(work, id)).unwrap_or_default();
         let key = crate::run_docs::RunDocs::new(work).look_key(&text);
         crate::look_desk::standing(work, id, &key)
@@ -290,11 +300,16 @@ impl Service {
     /// The file of the panel `id` written in the workspace at `work`:
     /// committed, else kept on this machine; committed when it is neither.
     fn panel_file(&self, work: &Path, id: &str) -> std::path::PathBuf {
-        let storage = [PanelStorage::Committed, PanelStorage::Local]
+        panel::panel_path(work, self.storage_in(work, id), id)
+    }
+
+    /// Where the panel `id` written in the workspace at `work` is kept, as
+    /// [`Service::panel_file`] finds it.
+    fn storage_in(&self, work: &Path, id: &str) -> PanelStorage {
+        [PanelStorage::Committed, PanelStorage::Local]
             .into_iter()
             .find(|storage| panel::panel_path(work, *storage, id).is_file())
-            .unwrap_or_default();
-        panel::panel_path(work, storage, id)
+            .unwrap_or_default()
     }
 
     /// The title of the panel `id` written in the workspace at `work`, when
@@ -479,7 +494,14 @@ impl Gathered {
         let unlooked: Vec<String> = self
             .unlooked
             .iter()
-            .flat_map(|(id, notes)| notes.iter().map(move |note| format!("- {id}: {note}")))
+            .map(|(id, left)| {
+                let found: String = left
+                    .found
+                    .iter()
+                    .map(|note| format!("\n  - {note}"))
+                    .collect();
+                format!("- {id}: {}{found}", left.why)
+            })
             .collect();
         if !unlooked.is_empty() {
             parts.push(format!("{UNLOOKED}\n{}", unlooked.join("\n")));
@@ -643,6 +665,7 @@ pub(crate) fn join(items: &[&str]) -> String {
 
 pub(crate) mod delivered;
 mod left_out;
+mod owed;
 
 #[cfg(test)]
 mod tests;

@@ -4845,6 +4845,16 @@ fn the_panel_guide_gives_a_diagram_the_width_its_chart_needs() {
 }
 
 #[test]
+fn the_panel_guide_says_where_a_table_s_heading_goes() {
+    // #335: a writer gave a table a `title` twice before finding it takes
+    // none.
+    let guide = guide::panel_guide();
+    let said = "No component has a title of its own: the panel's `title` heads it, or a tab's \
+                `title` where it shares the panel.";
+    assert!(guide.contains(said), "{guide}");
+}
+
+#[test]
 fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write_docs() {
     let catalog = catalog();
     let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;

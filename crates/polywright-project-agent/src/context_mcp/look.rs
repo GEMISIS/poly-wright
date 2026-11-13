@@ -32,28 +32,25 @@ pub(super) fn look_panel(
             format!("there is no panel {id} written yet: write it with write_panel_spec first"),
         )
     })?;
-    let file = polywright_core::panel::from_text(&text)
-        .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
-    let request = LookRequest {
-        hash: crate::run_docs::RunDocs::new(root).look_key(&text),
-        title: file.title,
-        description: file.description,
-        brief,
-        round: 0,
-        repairing: Vec::new(),
-    };
+    let request = LookRequest::for_file(root, &text, brief)
+        .map_err(|error| PanelError::new(ErrorCode::ParseError, error))?;
     Ok(match look_desk::ask(root, &id, &request, wait, LOOK_POLL) {
         Looked::Skipped => {
             let mut answer = json!({"looked": false, "why": LOOKED_ENOUGH});
-            if let Some(left) = look_desk::unrepaired(root, &id) {
-                answer["flagged"] = json!(left);
-                answer["next"] = json!(FLAGGED);
+            let last = look_desk::read_verdict(root, &id);
+            if let Some((verdict, left)) =
+                last.and_then(|last| last.left().map(|left| (last, left)))
+            {
+                stays(&mut answer, &verdict, left);
             }
             answered(answer)
         }
         Looked::Verdict(verdict) => {
             let required = verdict.problems.clone();
             let mut answer = json!(verdict);
+            // What the panel is for is the writer's own words, kept for
+            // the look it may be owed as it lands: never said back.
+            answer.as_object_mut().map(|fields| fields.remove("brief"));
             if !required.is_empty() {
                 answer["required"] = json!(required);
                 answer["next"] = json!(REPAIR_FIRST);
@@ -86,13 +83,20 @@ pub(crate) const LOOK_AGAIN: &str = "Written again after its look: call items__l
 pub(crate) const FLAGGED: &str = "Its looks are spent: the problems in `flagged` stay with the \
     panel, which is added flagged as unrepaired. Submit it.";
 
+/// What a write or a look says once the look after a panel's repair
+/// couldn't judge it, before why.
+pub(crate) const UNCHECKED: &str = "Its look after the repair couldn't judge it, so the problems \
+    in `unchecked` weren't checked again, and no more looks can be had: the panel is added saying \
+    it wasn't looked at again. Submit it. Why the look couldn't judge it:";
+
 /// What a look at a panel whose looks are spent says.
 pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is";
 
 /// `answer`, a clean write of the panel `id` in `root` as `text`, with what
-/// its looks asked: the problems still required when this is the file a
-/// look judged; the ones to check with one more look when its look found
-/// some and may look again; else what stays flagged.
+/// its looks asked: when the look after its repair couldn't judge it, the
+/// problems that weren't checked again; the problems still required when
+/// this is the file a look judged; the ones to check with one more look
+/// when its look found some and may look again; else what stays flagged.
 pub(super) fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
     let Some(verdict) = look_desk::read_verdict(root, id) else {
         return;
@@ -100,19 +104,32 @@ pub(super) fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
     let Some(left) = verdict.left() else {
         return;
     };
-    if verdict.hash == crate::run_docs::RunDocs::new(root).look_key(text) {
+    let judged = verdict.judged != look_desk::Judged::Unjudged;
+    if judged && verdict.hash == crate::run_docs::RunDocs::new(root).look_key(text) {
         answer["required"] = json!(left);
         answer["next"] = json!(STILL_BLOCKED);
         return;
     }
-    let again =
-        verdict.judged == look_desk::Judged::Repair && verdict.round.max(1) < look_desk::MOST_LOOKS;
-    match again {
+    match judged && verdict.looks_left() {
         true => {
             answer["repaired"] = json!(left);
             answer["next"] = json!(LOOK_AGAIN);
         }
-        false => {
+        false => stays(answer, &verdict, left),
+    }
+}
+
+/// `answer` with what stays with a panel no more look can judge, `left`
+/// after its last look, `verdict`: what it found flagged as unrepaired,
+/// or, when that look couldn't judge it, what it was to check again and
+/// why it couldn't.
+fn stays(answer: &mut Value, verdict: &look_desk::LookVerdict, left: Vec<look_desk::LookFinding>) {
+    match verdict.judged {
+        look_desk::Judged::Unjudged => {
+            answer["unchecked"] = json!(left);
+            answer["next"] = json!(format!("{UNCHECKED} {}.", verdict.unjudged_why()));
+        }
+        _ => {
             answer["flagged"] = json!(left);
             answer["next"] = json!(FLAGGED);
         }

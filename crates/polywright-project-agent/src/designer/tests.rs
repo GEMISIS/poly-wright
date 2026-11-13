@@ -191,7 +191,10 @@ fn a_designer_s_desk_names_its_panels_and_its_looks_are_answered_while_it_runs()
     answered(&request.workdir, "board");
     assert_eq!(
         read_verdict(&request.workdir, "board"),
-        Some(LookVerdict::unjudged("h1", crate::panel_look::NO_CAMERA))
+        Some(LookVerdict {
+            round: 1,
+            ..LookVerdict::unjudged("h1", crate::panel_look::NO_CAMERA)
+        })
     );
     // Asked again for the same file as soon as the verdict is seen, it is
     // not looked at again: the request stays, unanswered.

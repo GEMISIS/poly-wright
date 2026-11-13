@@ -547,9 +547,16 @@ impl Check<'_> {
     /// The component's props against its schema.
     fn props(&mut self, component: &ComponentSpec, instance: &ComponentInstance, at: &Where) {
         let props = Value::Object(instance.props.clone());
+        let declared = component.props.get("properties").and_then(Value::as_object);
         for problem in schema::validate(&component.props, &props) {
             let prop = problem.pointer.strip_prefix('/').unwrap_or_default();
-            let error = match crate::catalog::prop_note(&component.id, prop) {
+            // A note says why a component takes no such prop: never of one
+            // it declares.
+            let undeclared = !declared.is_some_and(|names| names.contains_key(prop));
+            let note = undeclared
+                .then(|| crate::catalog::prop_note(&component.id, prop))
+                .flatten();
+            let error = match note {
                 Some(note) => PanelError::new(
                     ErrorCode::SchemaViolation,
                     format!("props{}: {}; {note}", problem.pointer, problem.message),
@@ -582,19 +589,18 @@ impl Check<'_> {
             .chain(named.iter().flat_map(|b| &b.props))
         {
             let Some(schema) = declared.and_then(|map| map.get(key)) else {
-                let takes = match (
-                    crate::catalog::prop_note(&component.id, key),
-                    names.is_empty(),
-                ) {
-                    (Some(note), _) => note.to_owned(),
-                    (None, true) => "takes no props".to_owned(),
-                    (None, false) => format!("takes {}", names.join(", ")),
+                let takes = match names.is_empty() {
+                    true => "no props".to_owned(),
+                    false => names.join(", "),
                 };
+                let note = crate::catalog::prop_note(&component.id, key)
+                    .map(|note| format!("; {note}"))
+                    .unwrap_or_default();
                 self.push(
                     PanelError::new(
                         ErrorCode::SchemaViolation,
                         format!(
-                            "{} has no prop {key:?} for a binding to set; it {takes}",
+                            "{} has no prop {key:?} for a binding to set; it takes {takes}{note}",
                             component.id
                         ),
                     )
