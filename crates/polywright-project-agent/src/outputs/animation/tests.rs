@@ -520,12 +520,20 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
     assert!(moved.notes[0].starts_with("hero's part portrait is no longer animated"));
     assert!(!dir.join(STAGING).exists());
     // A record that can't be read.
+    stage(&dir, &[("key.png", drawn(8))]);
+    unit.rig.store.fail.set("load_item");
+    let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
+    unit.rig.store.fail.clear("load_item");
+    assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));
+    // Nor one the task was given.
     let records = dir.join(".polywright/items/hero");
     std::fs::create_dir_all(&records).unwrap();
     std::fs::write(records.join("knight.yaml"), "not: [yaml").unwrap();
     stage(&dir, &[("key.png", drawn(8))]);
     let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
-    assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));
+    let said = "PolyWright couldn't read what the task was given: hero/knight";
+    assert!(unread.notes[0].starts_with(said), "{:?}", unread.notes);
+    std::fs::remove_file(records.join("knight.yaml")).unwrap();
     // Files that can't be written.
     std::fs::write(dir.join("art"), "").unwrap();
     stage(&dir, &[("key.png", drawn(8))]);

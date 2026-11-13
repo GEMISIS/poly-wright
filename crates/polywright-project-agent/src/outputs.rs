@@ -41,6 +41,10 @@
 //! dispatch's title, which names a button rather than a thing
 //! ([`item_name`]).
 //!
+//! A file that is a part the task was fed (its target's or one it works
+//! from), handed back, is never landed over what the run made: what the
+//! run wrote in its place lands, or nothing does ([`handed_back`]).
+//!
 //! A model picks its own format (Meta's image model answers WebP), so a
 //! picture whose slot keeps none of its format is redrawn as PNG or JPEG
 //! when the slot takes one of those ([`STILL_FORMATS`]).
@@ -63,6 +67,7 @@ use panel_spec::path::ProjectPath;
 use polywright_backend::RunFile;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
+use polywright_core::ItemId;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
@@ -70,10 +75,9 @@ use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
-use polywright_core::landing::{FileChange, Workspace};
+use polywright_core::landing::Workspace;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskStatus};
-use polywright_core::{ItemId, files};
 use serde_json::Value;
 
 use crate::mend::{Checked, Finding};
@@ -82,6 +86,7 @@ use crate::service::Service;
 mod animation;
 mod contract;
 mod cutout;
+mod handed_back;
 mod joined;
 mod pieces;
 
@@ -107,8 +112,8 @@ struct Landing<'a> {
     staged: StagedRun,
     /// The project's model, which its records are made over.
     project: &'a dyn ItemStore,
-    /// The files it added.
-    added: Vec<String>,
+    /// What it was fed, and what landing has done with it.
+    fed: handed_back::Fed,
     /// The project's kinds.
     catalog: KindCatalog,
     /// The project's mime registry.
@@ -202,10 +207,19 @@ impl Service {
                 return Kept::default();
             }
         };
-        let added = match self.lander.changes(workspace) {
-            Ok(changes) => added(&changes),
+        let changes = match self.lander.changes(workspace) {
+            Ok(changes) => changes,
             Err(error) => {
                 let problem = format!("PolyWright couldn't read what the task added: {error}");
+                result.notes.push(problem);
+                return Kept::default();
+            }
+        };
+        let store = FsStateStore::new(&workspace.dir);
+        let fed = match handed_back::Fed::read(&store, plan, &changes) {
+            Ok(fed) => fed,
+            Err(error) => {
+                let problem = format!("PolyWright couldn't read what the task was given: {error}");
                 result.notes.push(problem);
                 return Kept::default();
             }
@@ -215,20 +229,22 @@ impl Service {
             run,
             plan,
             workspace,
-            store: FsStateStore::new(&workspace.dir),
+            fed,
+            store,
             project: self.store.as_ref(),
             staged: StagedRun::new(&self.project.root, &record.id.0),
-            added,
             catalog,
             registry,
         };
         let outputs = result.outputs.clone();
         let mut misnamed = Vec::new();
         let mut checked = Checked::default();
+        let mut unchanged = Vec::new();
         let (mut kept, mut landed, aimed) = self.land_outputs(
             &landing,
             &outputs,
             (&mut result.notes, &mut misnamed, &mut checked),
+            &mut unchanged,
         );
         let (lines, joins) = self.land_joined(&landing, (&mut result.notes, &mut checked));
         kept.extend(lines);
@@ -252,8 +268,8 @@ impl Service {
             landed += drawn.placed;
             kept.push(drawn.line);
         }
-        let missing =
-            (landed == 0 && !plan.makes.is_empty()).then(|| nothing_landed(plan, &outputs));
+        let missing = (landed == 0 && !plan.makes.is_empty())
+            .then(|| nothing_landed(plan, &outputs, &unchanged));
         Kept {
             missing,
             lines: kept,
@@ -268,11 +284,14 @@ impl Service {
     /// said it was (not a picture, which is redrawn to it) is listed in
     /// `misnamed`, as the type said and the type it is. Each part a file
     /// was held to is in `checked`: breaking its contract, or holding.
+    /// Each part the run handed back as it was fed, unchanged, is said in
+    /// `unchanged` ([`handed_back`]).
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
         (notes, misnamed, checked): (&mut Vec<String>, &mut Vec<Misnamed>, &mut Checked),
+        unchanged: &mut Vec<String>,
     ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
         let mut aimed = 0;
@@ -313,17 +332,7 @@ impl Service {
             };
             let one = !slot.many;
             let slot = slot.name.clone();
-            // A slot that keeps one file keeps the first the run made for
-            // it: a second would leave the item's record malformed, and
-            // unrecorded.
-            if one && filled.contains(&(key.clone(), slot.clone())) {
-                notes.push(format!(
-                    "\"{}\" wasn't kept: {key}'s {slot} keeps one file, and an earlier one \
-                     of this run fills it.",
-                    output.name
-                ));
-                continue;
-            }
+            let full = one && filled.contains(&(key.clone(), slot.clone()));
             if !made.contains_key(&key) {
                 match landing.load(&key) {
                     Ok(found) => {
@@ -345,9 +354,12 @@ impl Service {
                 true => None,
                 false => Some(item.parts.as_slice()),
             };
-            let landed_as = self.land_output(landing, output, (&key, &slot, held), mime, checked);
+            let landed_as =
+                self.land_output(landing, output, (&key, &slot, held, full), mime, checked);
+            landing.fed.record(&key, &landed_as);
             match landed_as {
-                Ok(part) => {
+                Ok(file) => {
+                    let part = file.into_part();
                     let real = part.blob.mime_type.to_string();
                     if real != output.mime && !real.starts_with("image/") {
                         misnamed.push(Misnamed {
@@ -356,9 +368,11 @@ impl Service {
                             real,
                         });
                     }
-                    if one {
-                        item.parts.retain(|kept| kept.slot != slot);
-                    }
+                    // A part rewritten, in a slot that holds many,
+                    // replaces the part it was ([`handed_back`]).
+                    let replaced = |path: &ProjectPath| landing.fed.replaced(&key, path);
+                    item.parts
+                        .retain(|kept| kept.slot != slot || (!one && !replaced(&kept.path)));
                     filled.insert((key.clone(), slot.clone()));
                     let plan = landing.plan;
                     let at = plan.target.as_ref() == Some(&key);
@@ -371,7 +385,7 @@ impl Service {
                     item.parts.push(part);
                     landed += 1;
                 }
-                Err(problem) => notes.push(format!("\"{}\" wasn't kept: {problem}", output.name)),
+                Err(unkept) => unkept.say(&output.name, notes, unchanged),
             }
         }
         // An animation says its own ([`Service::land_animation`]).
@@ -380,7 +394,9 @@ impl Service {
             notes.extend(unkept);
         }
         let mut kept = Vec::new();
-        for (key, item) in made {
+        // An item whose every file was handed back unchanged was not made
+        // anew.
+        for (key, item) in made.into_iter().filter(|(key, _)| !landing.fed.idle(key)) {
             let files = kept_files(&item);
             if record(landing, key.clone(), item, notes) {
                 kept.push(format!("Kept as {key}: {files}."));
@@ -394,15 +410,17 @@ impl Service {
     /// `held`, at the first of its paths free ([`Service::free_path`]).
     /// A file the run added elsewhere moves there. The part it makes. A
     /// part with a contract is in `checked` either way: holding, or
-    /// breaking it, with what the check found.
+    /// breaking it, with what the check found. A part the task was fed,
+    /// handed back, is what the run wrote in its place, if anything; a part
+    /// it rewrote is replaced where it was ([`handed_back`]).
     fn land_output(
         &self,
         landing: &Landing<'_>,
         output: &RunOutput,
-        (key, slot, held): (&ItemKey, &str, Option<&[PartRef]>),
+        (key, slot, held, full): (&ItemKey, &str, Option<&[PartRef]>, bool),
         mime: MimeType,
         checked: &mut Checked,
-    ) -> Result<PartRef, String> {
+    ) -> Result<handed_back::Landed, handed_back::Unkept> {
         // A part the run holds is fetched by its hash; a file it handed
         // back, by its name.
         let file = match (&output.sha256, output.part) {
@@ -416,7 +434,20 @@ impl Service {
         };
         // A joined part is in the copy already.
         let joined = joined::staged(&landing.workspace.dir, output);
-        let mut bytes = joined.unwrap_or_else(fetch)?;
+        let fetched = joined.is_none();
+        let bytes = joined.unwrap_or_else(fetch)?;
+        // A part the task was fed, handed back, is what the run wrote in
+        // its place, if anything; a joined part is PolyWright's own.
+        let judge = || landing.fed.judge(landing, output, (key, slot), &bytes);
+        let mut judged = fetched.then(judge).transpose()?.unwrap_or_default();
+        // A slot that keeps one file keeps the first the run made for it:
+        // a second would leave the item's record malformed, and unrecorded.
+        if full {
+            let full =
+                format!("{key}'s {slot} keeps one file, and an earlier one of this run fills it.");
+            return Err(full.into());
+        }
+        let mut bytes = judged.bytes(bytes);
         // What the bytes are, whatever the run called them.
         let sniffed = landing.registry.sniff(&bytes);
         let mut mime = match sniffed.as_ref() {
@@ -484,7 +515,7 @@ impl Service {
                     errors,
                     sha256: None,
                 });
-                return Err(problem);
+                return Err(problem.into());
             }
         }
         let info = landing.registry.info(&mime);
@@ -494,18 +525,14 @@ impl Service {
             .get(kind)
             .and_then(|kind| kind.layout.clone())
             .unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
-        let path = match held {
-            None => layout.path_for(&key.id.0, slot, 1, ext)?,
-            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
+        let path = match (judged.at(&info.extensions), held) {
+            (Some(path), _) => path,
+            (None, None) => layout.path_for(&key.id.0, slot, 1, ext)?,
+            (None, Some(held)) => {
+                self.free_path(landing, output, (key, slot, held), (&layout, ext))?
+            }
         };
-        let dir = &landing.workspace.dir;
-        files::write_atomic(&dir.join(path.as_str()), &bytes)
-            .map_err(|error| format!("PolyWright couldn't write {path}: {error}"))?;
-        let moved = output.path != path.as_str() && landing.added.contains(&output.path);
-        if moved && let Err(error) = std::fs::remove_file(dir.join(&output.path)) {
-            return Err(format!("PolyWright couldn't move {}: {error}", output.path));
-        }
-        Ok(PartRef::detect(slot, path, bytes, &landing.registry))
+        judged.land(landing, (output, slot), (path, bytes))
     }
 
     /// The first path `layout` gives a file of `key`'s `slot` (one that
@@ -665,8 +692,9 @@ fn short(plan: &ItemPlan, aimed: u32) -> Option<String> {
 }
 
 /// Why a task whose `plan` makes media failed when none of it landed, from
-/// the files its run handed back (`outputs`).
-fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
+/// the files its run handed back (`outputs`): when every one was a part it
+/// was fed, handed back unchanged, the words `unchanged` say so.
+fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput], unchanged: &[String]) -> String {
     let made = plan.makes.join(" or ");
     let into = match &plan.target {
         Some(key) => key.to_string(),
@@ -678,6 +706,10 @@ fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
             kinds.collect::<Vec<_>>().join(", ")
         }
     };
+    if !unchanged.is_empty() && unchanged.len() == outputs.len() {
+        let said = unchanged.join("; ");
+        return format!("Nothing landed: {said}, so {into} got no new {made}.");
+    }
     match outputs.len() {
         0 => format!(
             "Nothing landed: the run handed back no file, so {into} got no {made}. Its workflow \
@@ -1114,17 +1146,6 @@ fn record(
             false
         }
     }
-}
-
-/// The paths of the files `changes` added.
-fn added(changes: &[FileChange]) -> Vec<String> {
-    changes
-        .iter()
-        .filter_map(|change| match change {
-            FileChange::Added(path) => Some(path.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// `title` as an item id: lowercase ASCII letters and digits, with `-`
