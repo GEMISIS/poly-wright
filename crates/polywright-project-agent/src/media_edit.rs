@@ -511,6 +511,7 @@ impl Service {
 /// isn't a key.
 fn edit_plan(args: &DispatchArgs, part: &FilePart, mime: &str) -> Option<ItemPlan> {
     ItemKey::parse(&part.item).ok().map(|key| ItemPlan {
+        repairing: args.repairing.clone(),
         agent: MEDIA_EDITOR_ID.to_owned(),
         produces: vec![KindRef {
             kind: key.kind.clone(),

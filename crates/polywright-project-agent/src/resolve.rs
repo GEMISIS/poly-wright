@@ -180,6 +180,7 @@ impl Service {
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         Launch {
             args: DispatchArgs {
+                repairing: None,
                 specialist: CONFLICT_RESOLVER.to_string(),
                 title: format!(
                     "Resolve {count} {} in \"{}\"",

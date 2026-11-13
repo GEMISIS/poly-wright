@@ -383,6 +383,7 @@ fn only_the_edited_file_is_left_changed_in_the_copy() {
 /// The plan of the editor's task on Mira's sheet.
 fn sheet_plan() -> ItemPlan {
     ItemPlan {
+        repairing: None,
         agent: polywright_agents::MEDIA_EDITOR_ID.to_string(),
         produces: vec![polywright_core::kind::KindRef {
             kind: key("character/mira").kind,

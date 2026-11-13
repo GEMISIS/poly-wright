@@ -44,7 +44,7 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::AnimationSpec;
 use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::animation::job::AnimationAsk;
-use polywright_core::task::{ItemPlan, TaskRecord, TaskStatus};
+use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::{ConversationId, TaskId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -89,6 +89,10 @@ pub(crate) struct RepairDiff {
     pub(crate) found: String,
     /// How to fix it, in a sentence.
     pub(crate) repair_hint: String,
+    /// The file it was found in, when the part holds several and the
+    /// problem is one file's; `None` for the part as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) file: Option<String>,
 }
 
 /// A part landing found breaking its contract.
@@ -100,6 +104,9 @@ pub(crate) struct Finding {
     pub(crate) slot: String,
     /// Every problem the check found.
     pub(crate) errors: Vec<ContractError>,
+    /// The name of the file the run handed back that was refused, `None`
+    /// for a part kept as an index.
+    pub(crate) file: Option<String>,
     /// The fingerprint of the file kept despite them (a sprite's index),
     /// `None` when the file was not kept.
     pub(crate) sha256: Option<String>,
@@ -286,6 +293,7 @@ pub(crate) fn diffs(
                 expected: error.expected.clone(),
                 found: error.actual.clone(),
                 repair_hint: hint,
+                file: None,
             }
         })
         .collect()
@@ -389,7 +397,19 @@ fn pattern(repair: &Repair) -> Option<String> {
     let [first, .., last] = repair.failures.as_slice() else {
         return None;
     };
-    if repair.failures.iter().all(|f| f.diffs == first.diffs) {
+    // What was checked, expected and found; the file's name and the hint
+    // don't make a shortfall different.
+    fn told(diff: &RepairDiff) -> (&str, &str, &str) {
+        (&diff.check, &diff.expected, &diff.found)
+    }
+    let same = |a: &Failure, b: &Failure| {
+        a.diffs.len() == b.diffs.len()
+            && a.diffs
+                .iter()
+                .zip(&b.diffs)
+                .all(|(a, b)| told(a) == told(b))
+    };
+    if repair.failures.iter().all(|f| same(f, first)) {
         return Some("Every attempt came back with the same shortfall.".to_owned());
     }
     fn checks(failure: &Failure) -> BTreeSet<&str> {
@@ -401,7 +421,10 @@ fn pattern(repair: &Repair) -> Option<String> {
     }
     let (before, after) = (checks(first), checks(last));
     let fewer = last.diffs.len() < first.diffs.len()
-        && last.diffs.iter().all(|diff| first.diffs.contains(diff));
+        && last
+            .diffs
+            .iter()
+            .all(|diff| first.diffs.iter().any(|before| told(before) == told(diff)));
     if fewer {
         let left: Vec<&str> = after.into_iter().collect();
         return Some(format!(
@@ -452,8 +475,12 @@ pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<
             .diffs
             .iter()
             .map(|diff| {
+                let file = diff
+                    .file
+                    .as_ref()
+                    .map_or_else(String::new, |file| format!(" ({file})"));
                 format!(
-                    "- {}: expected {}, found {}. {}",
+                    "- {}{file}: expected {}, found {}. {}",
                     diff.check, diff.expected, diff.found, diff.repair_hint
                 )
             })
@@ -502,16 +529,43 @@ impl Service {
     /// without landing its part, send it again with the last shortfall
     /// (or report it, when the user stopped it).
     pub(crate) fn mend(self: &Arc<Self>, record: &mut TaskRecord, checked: Checked) {
+        let refused: BTreeSet<String> = checked
+            .findings
+            .iter()
+            .map(|finding| ledger_key(&finding.item, &finding.slot))
+            .collect();
+        // A part that keeps one file and holds a file that passes holds:
+        // the extra file refused is no shortfall. A part that keeps many
+        // is still short of the file refused, so its entry stays.
+        let mut holds = BTreeSet::new();
         for (item, slot) in &checked.sound {
+            let key = ledger_key(item, slot);
+            if refused.contains(&key) {
+                if self.keeps_many(item, slot) {
+                    continue;
+                }
+                holds.insert(key);
+            }
             if self.repairs().release(item, slot).is_some() {
                 self.holds_changed(item);
             }
         }
         let repairing = self.repairs().repairing(&record.id);
-        let mut seen = BTreeSet::new();
+        // Every file refused for one part is one finding of it: a landing
+        // starts one repair per part, however many files broke it.
+        let mut parts: BTreeMap<String, (ItemKey, String, Vec<Finding>)> = BTreeMap::new();
         for finding in checked.findings {
-            seen.insert(ledger_key(&finding.item, &finding.slot));
-            self.found(record, finding);
+            let key = ledger_key(&finding.item, &finding.slot);
+            if holds.contains(&key) {
+                continue;
+            }
+            let part = (finding.item.clone(), finding.slot.clone(), Vec::new());
+            parts.entry(key).or_insert(part).2.push(finding);
+        }
+        let mut seen = BTreeSet::new();
+        for (key, (item, slot, findings)) in parts {
+            seen.insert(key);
+            self.found(record, (&item, &slot), findings);
         }
         // A repair whose part holds now was released above; one whose part
         // was found again was handled with the finding.
@@ -535,25 +589,41 @@ impl Service {
         }
     }
 
-    /// `finding`, found landing `record`: kept on its part's ledger entry
-    /// (a fresh one for a task that is no repair of it), and sent for
-    /// repair or reported.
-    fn found(self: &Arc<Self>, record: &mut TaskRecord, finding: Finding) {
+    /// `findings`, every one found landing `record` for one part: kept on
+    /// that part's ledger entry as one failure, and sent for repair or
+    /// reported. A task that is a repair of the part (its plan says so, or
+    /// the entry lists it) is counted on the entry whatever the entry says
+    /// of which task was sent last; any other task starts a fresh loop.
+    fn found(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        (item, slot): (&ItemKey, &str),
+        findings: Vec<Finding>,
+    ) {
         let plan = record
             .landing
             .as_ref()
             .and_then(|landing| landing.items.clone());
-        let fresh = |plan: Option<&ItemPlan>| -> Result<Repair, String> {
-            let item = &finding.item;
+        // What the part was first asked for, when this task repairs it.
+        let first_ask = plan
+            .as_ref()
+            .filter(|plan| plan.target.as_ref() == Some(item))
+            .filter(|plan| plan.slot.as_deref() == Some(slot))
+            .and_then(|plan| plan.repairing.clone());
+        let fresh = |asked: Option<String>| -> Result<Repair, String> {
             let agent = plan
+                .as_ref()
                 .map(|plan| plan.agent.clone())
                 .or_else(|| self.maker_of(item))
-                .ok_or_else(|| format!("no agent is known to make {item}'s {}", finding.slot))?;
+                .ok_or_else(|| format!("no agent is known to make {item}'s {slot}"))?;
+            let asked = asked
+                .or_else(|| plan.as_ref().map(|plan| plan.prompt.clone()))
+                .unwrap_or_default();
             Ok(Repair {
                 item: item.clone(),
-                slot: finding.slot.clone(),
+                slot: slot.to_owned(),
                 agent,
-                asked: plan.map(|plan| plan.prompt.clone()).unwrap_or_default(),
+                asked,
                 failures: Vec::new(),
                 repairs: Vec::new(),
                 running: false,
@@ -562,32 +632,78 @@ impl Service {
                 conversation: record.conversation.clone(),
             })
         };
-        let held = self.repairs().get(&finding.item, &finding.slot);
+        let held = self.repairs().get(item, slot);
+        let listed = held.as_ref().is_some_and(|held| held.sent(&record.id));
+        // A repair of an ask since replaced is no repair of the part as it
+        // is asked now: it changes nothing and starts nothing.
+        let replaced = held.as_ref().is_some_and(|held| {
+            first_ask
+                .as_deref()
+                .is_some_and(|ask| !listed && ask != held.asked)
+        });
+        if replaced {
+            let result = record.result.get_or_insert_with(Default::default);
+            result.notes.push(format!(
+                "{item}'s {slot} was asked for again since this repair began, so nothing more \
+                 is sent for this one."
+            ));
+            self.save_and_show(record);
+            return;
+        }
         let repair = match held {
-            Some(repair) if repair.sent(&record.id) => Ok(repair),
+            Some(mut held) if listed || first_ask.is_some() => {
+                // Repairing stopped and whoever asked was told: a repair
+                // that lands late adds nothing to say.
+                if held.exhausted {
+                    return;
+                }
+                if !listed {
+                    held.repairs.insert(0, record.id.clone());
+                }
+                Ok(held)
+            }
+            // A repair whose entry is gone starts from what was asked
+            // first, itself the first of the repairs sent.
+            None if first_ask.is_some() => fresh(first_ask).map(|mut repair| {
+                repair.repairs.push(record.id.clone());
+                repair
+            }),
             // A task that is no repair of it asks afresh: a fresh loop.
-            _ => fresh(plan.as_ref()),
+            _ => fresh(None),
         };
         let mut repair = match repair {
             Ok(repair) => repair,
             Err(why) => {
                 let result = record.result.get_or_insert_with(Default::default);
                 result.notes.push(format!(
-                    "{}'s {} breaks its contract and can't be repaired: {why}.",
-                    finding.item, finding.slot
+                    "{item}'s {slot} breaks its contract and can't be repaired: {why}."
                 ));
                 self.save_and_show(record);
                 return;
             }
         };
-        let (contract, spec, index) = self.part_shape(&finding.item, &finding.slot);
-        let diffs = diffs(contract, spec.as_ref(), index.as_ref(), &finding.errors);
-        repair.running = false;
-        repair.sha256 = finding.sha256;
+        let (contract, spec, index) = self.part_shape(item, slot);
+        let mut told = Vec::new();
+        // The fingerprint of the file kept, whichever finding gives it.
+        repair.sha256 = findings.iter().find_map(|finding| finding.sha256.clone());
+        for finding in findings {
+            let mut diffs = diffs(contract, spec.as_ref(), index.as_ref(), &finding.errors);
+            for diff in &mut diffs {
+                diff.file = finding.file.clone();
+            }
+            told.extend(diffs);
+        }
+        // A repair that is not the one still out is recorded and listed;
+        // the one out moves the loop on when it lands.
+        let out = repair.running && repair.repairs.last() != Some(&record.id);
         repair.failures.push(Failure {
             task: record.id.clone(),
-            diffs,
+            diffs: told,
         });
+        if out {
+            return self.repairs().put(repair);
+        }
+        repair.running = false;
         self.next(record, repair);
     }
 
@@ -607,6 +723,15 @@ impl Service {
             }
             Err(why) => self.report(record, repair, Some(why)),
         }
+    }
+
+    /// Whether `item`'s part `slot` keeps many files.
+    fn keeps_many(&self, item: &ItemKey, slot: &str) -> bool {
+        let kinds = self.kinds().ok();
+        let found = kinds
+            .as_ref()
+            .and_then(|(catalog, _)| catalog.slot(item.kind.as_str(), slot));
+        found.is_some_and(|part| part.many)
     }
 
     /// The agent that made `item`, as its record says.
@@ -734,6 +859,7 @@ impl Service {
             .unwrap_or_default();
         args.target = Some(item.to_string());
         args.slot = Some(slot.to_owned());
+        args.repairing = Some(repair.asked.clone());
         args.file = file;
         args.animation = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
         let conversation: ConversationId = record

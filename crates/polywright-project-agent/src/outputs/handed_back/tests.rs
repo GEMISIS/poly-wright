@@ -27,6 +27,7 @@ fn what_a_task_was_fed_is_read_once_and_kept_whatever_its_copy_becomes() {
         .push(part("sheet", "art/mira.png", "image/png", b"mira"));
     store.save_item(&mira).unwrap();
     let plan = ItemPlan {
+        repairing: None,
         agent: "designer".to_owned(),
         produces: Vec::new(),
         from: vec![key("character/mira"), key("character/nobody")],

@@ -265,6 +265,7 @@ impl Service {
         );
         let creator = self.catalog.agent_creator.clone();
         let dispatch = DispatchArgs {
+            repairing: None,
             specialist: creator.id.clone(),
             title: format!("Fix the {} design", id.unwrap_or("agent")),
             task,

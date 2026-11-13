@@ -114,8 +114,17 @@ impl Service {
             RECORD_ASSUMPTION => tools::parse(name, args, schema)
                 .and_then(|args| self.assume(id, args))
                 .map(Some),
-            DISPATCH_SPECIALIST => tools::parse(name, args, schema)
-                .and_then(|args: DispatchArgs| self.dispatch(id, &call.id, args)),
+            DISPATCH_SPECIALIST => {
+                tools::parse(name, args, schema).and_then(|args: DispatchArgs| {
+                    // What marks a task as a repair is PolyWright's own:
+                    // a model's call never sets it.
+                    let args = DispatchArgs {
+                        repairing: None,
+                        ..args
+                    };
+                    self.dispatch(id, &call.id, args)
+                })
+            }
             FOLLOW_UP_TASK => {
                 tools::parse(name, args, schema).and_then(|args| self.follow_up(id, &call.id, args))
             }

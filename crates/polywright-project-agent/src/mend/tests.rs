@@ -59,13 +59,22 @@ fn knight() -> ItemKey {
 /// cheaply, started; with a turn scripted for the report when
 /// `reported`.
 fn animating(reported: bool) -> (Harness, TaskId) {
-    let args = json!({
+    animating_with(reported, json!({}))
+}
+
+/// [`animating`], the model's call carrying `extra` besides its usual
+/// arguments.
+fn animating_with(reported: bool, extra: Value) -> (Harness, TaskId) {
+    let mut args = json!({
         "specialist": "fighter-animator",
         "title": "Animate the knight",
         "task": "Animate the knight in plate armour",
         "target": "fighter/knight",
         "animation": {"budget": "cheap"},
     });
+    args.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
     let mut steps = vec![
         calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
         reply("Started."),
@@ -221,6 +230,7 @@ fn a_sprite_short_of_states_is_held_and_its_agent_is_sent_exactly_the_missing_st
     assert_eq!(
         states,
         &RepairDiff {
+            file: None,
             check: "sprite_animation@1 /states".to_string(),
             expected: "the states idle, run, jump, cast, hurt".to_string(),
             found: "idle, run, cast".to_string(),
@@ -633,6 +643,7 @@ fn a_sprite_s_repair_is_told_which_states_it_lacks_and_how_many_frames_each_has(
     assert_eq!(
         told,
         [RepairDiff {
+            file: None,
             check: "sprite_animation@1 /states".to_string(),
             expected: "the states idle, run, jump, cast, hurt".to_string(),
             found: "idle, run, cast, spin".to_string(),
@@ -729,6 +740,7 @@ fn a_sprite_s_repair_is_told_which_states_it_lacks_and_how_many_frames_each_has(
 #[test]
 fn the_repair_is_asked_for_exactly_the_shortfall_and_what_the_part_was_asked_for() {
     let diff = RepairDiff {
+        file: None,
         check: "sprite_animation@1 /states".to_string(),
         expected: "the states idle, run".to_string(),
         found: "idle".to_string(),
@@ -762,6 +774,7 @@ fn the_repair_is_asked_for_exactly_the_shortfall_and_what_the_part_was_asked_for
 #[test]
 fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in_common() {
     let diff = |check: &str, found: &str| RepairDiff {
+        file: None,
         check: check.to_string(),
         expected: "e".to_string(),
         found: found.to_string(),
@@ -858,6 +871,7 @@ fn ended(id: &str, agent: &str, status: TaskStatus) -> TaskRecord {
     task.id = TaskId(id.to_string());
     task.landing = Some(TaskLanding {
         items: Some(ItemPlan {
+            repairing: None,
             agent: agent.to_string(),
             produces: Vec::new(),
             from: Vec::new(),
@@ -878,6 +892,7 @@ fn ended(id: &str, agent: &str, status: TaskStatus) -> TaskRecord {
 fn found(slot: &str) -> Checked {
     Checked {
         findings: vec![Finding {
+            file: None,
             item: knight(),
             slot: slot.to_string(),
             errors: vec![
@@ -1103,6 +1118,7 @@ fn the_media_editor_s_part_is_repaired_by_the_editor_on_the_models_that_edit_it_
 fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_released() {
     let unit = animating_unit(vec![muse(), brush()]);
     let diffs = vec![RepairDiff {
+        file: None,
         check: "sprite_animation@1 /states".to_string(),
         expected: "the states idle, run, jump, cast, hurt".to_string(),
         found: "idle".to_string(),
@@ -1180,4 +1196,405 @@ fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_
     unit.service.mend(&mut idle, Checked::default());
     assert_eq!(unit.service.repairs().of_item(&knight()), Vec::new());
     assert_eq!(idle.result, None);
+}
+
+// ── One repair per part ───────────────────────────────────────────────
+
+/// A unit that can start the fighter's animator, in the way a repair
+/// does, with its models seen.
+fn repairing_unit() -> Unit {
+    let rig = Rig::new(Vec::new()).with_lander();
+    rig.store.inner.save_kind(&fighter()).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&animator("fighter"))
+        .unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let unit = rig.unit();
+    unit.service.snapshot().unwrap();
+    unit
+}
+
+/// The knight's `slot` found short of states in each of `files`, one
+/// refused file each.
+fn refused(slot: &str, files: &[&str]) -> Checked {
+    let mut checked = found(slot);
+    let one = checked.findings.remove(0);
+    for name in files {
+        let mut finding = one.clone();
+        finding.file = Some((*name).to_owned());
+        checked.findings.push(finding);
+    }
+    checked
+}
+
+/// The task `id` in `conversation`; a repair of the knight's sprite when
+/// `repairing` says what it was first asked.
+fn landed(id: &str, conversation: &ConversationId, repairing: Option<&str>) -> TaskRecord {
+    let mut task = ended(id, "fighter-animator", TaskStatus::Succeeded);
+    task.conversation = Some(conversation.clone());
+    let plan = task.landing.as_mut().unwrap().items.as_mut().unwrap();
+    plan.repairing = repairing.map(str::to_owned);
+    task
+}
+
+/// The repair tasks started so far, as the store keeps them, by title.
+fn titles(unit: &Unit) -> Vec<String> {
+    let records = unit.rig.store.inner.load_tasks().unwrap();
+    let mut titles: Vec<String> = records.into_iter().map(|task| task.title).collect();
+    titles.retain(|title| title.starts_with("Repair "));
+    titles
+}
+
+/// The task the part's ledger entry lists as sent `n`th.
+fn sent(unit: &Unit, n: usize) -> TaskId {
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    held.repairs[n].clone()
+}
+
+const ASKED: &str = "Animate the knight.";
+
+#[test]
+fn two_refused_files_for_one_part_start_one_repair_naming_both() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut task = landed("task_0", &conversation, None);
+    unit.service.mend(
+        &mut task,
+        refused("sprite", &["theme-a.png", "theme-b.png"]),
+    );
+    assert_eq!(titles(&unit), ["Repair fighter/knight's sprite (1 of 3)"]);
+    let request = unit.rig.store.inner.load_tasks().unwrap()[0].clone();
+    assert!(request.instructions.contains("theme-a.png"), "{request:?}");
+    assert!(request.instructions.contains("theme-b.png"), "{request:?}");
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!(held.failures.len(), 1);
+    assert_eq!(held.failures[0].diffs.len(), 2);
+    assert_eq!(held.repairs.len(), 1);
+    assert_eq!(held.asked, ASKED);
+    // The repair task carries what says it is a repair, and what was
+    // first asked.
+    let records = unit.rig.store.inner.load_tasks().unwrap();
+    let record = records
+        .into_iter()
+        .find(|r| r.id == held.repairs[0])
+        .unwrap();
+    let plan = record.landing.unwrap().items.unwrap();
+    assert_eq!(plan.repairing.as_deref(), Some(ASKED));
+}
+
+#[test]
+fn each_repair_that_comes_back_refused_is_counted_and_the_third_ends_in_the_report() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let files = ["theme-a.png", "theme-b.png"];
+    let mut task = landed("task_0", &conversation, None);
+    unit.service.mend(&mut task, refused("sprite", &files));
+    for n in 0..3 {
+        // The repair lands with both files refused again.
+        let id = sent(&unit, n).0;
+        let mut back = landed(&id, &conversation, Some(ASKED));
+        unit.service.mend(&mut back, refused("sprite", &files));
+        let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+        assert_eq!(held.failures.len(), n + 2);
+        assert_eq!(held.asked, ASKED, "never a repair's brief");
+        if n < 2 {
+            let want = format!("Repair fighter/knight's sprite ({} of 3)", n + 2);
+            let all = titles(&unit);
+            assert_eq!(all.len(), n + 2, "{all:?}");
+            assert!(all.contains(&want), "{all:?}");
+            assert!(!held.exhausted);
+        } else {
+            // The third came back: the report, once, and nothing more.
+            assert_eq!(held.repairs.len(), 3);
+            assert!(held.exhausted);
+            assert!(first_note(&back).contains("repairing stopped"));
+            let text = report_text(&held, None, None);
+            for needle in ["theme-a.png", "theme-b.png", "Repair 3 (", ASKED] {
+                assert!(text.contains(needle), "{needle}: {text}");
+            }
+        }
+    }
+    // A repair landing after the report says nothing more.
+    let mut late = landed(&sent(&unit, 0).0, &conversation, Some(ASKED));
+    unit.service.mend(&mut late, refused("sprite", &files));
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!((held.repairs.len(), held.failures.len()), (3, 4));
+    assert_eq!(late.result, None);
+}
+
+/// The old ledger's entry for the knight's sprite: a repair `other` is
+/// the one sent last (and `running` if it says so), with a nested ask.
+fn old_entry(conversation: &ConversationId, other: &str, running: bool) -> Repair {
+    let mut held = entry(running, false, Some("abc"));
+    held.asked = ASKED.to_owned();
+    held.conversation = Some(conversation.clone());
+    held.failures.push(Failure {
+        task: TaskId("task_0".to_owned()),
+        diffs: Vec::new(),
+    });
+    held.repairs.push(TaskId(other.to_owned()));
+    held
+}
+
+#[test]
+fn a_repair_is_counted_whatever_the_ledger_says_was_sent_last() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    // The entry names another repair, which has ended: a repair it lost
+    // track of is counted with it, not taken for a first try.
+    unit.service
+        .repairs()
+        .put(old_entry(&conversation, "task_other", false));
+    let mut back = landed("task_lost", &conversation, Some(ASKED));
+    unit.service
+        .mend(&mut back, refused("sprite", &["a.png", "b.png"]));
+    assert_eq!(titles(&unit), ["Repair fighter/knight's sprite (3 of 3)"]);
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!(held.repairs.len(), 3);
+    assert!(held.repairs.contains(&TaskId("task_lost".to_owned())));
+}
+
+#[test]
+fn a_repair_that_is_not_the_one_out_is_recorded_and_starts_nothing() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    unit.service
+        .repairs()
+        .put(old_entry(&conversation, "task_other", true));
+    let mut back = landed("task_lost", &conversation, Some(ASKED));
+    unit.service
+        .mend(&mut back, refused("sprite", &["a.png", "b.png"]));
+    assert_eq!(titles(&unit), Vec::<String>::new());
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert!(held.running, "the one still out is still out");
+    assert_eq!(held.failures.len(), 2);
+    assert_eq!(held.repairs.last(), Some(&TaskId("task_other".to_owned())));
+    assert!(held.repairs.contains(&TaskId("task_lost".to_owned())));
+    // The one out is still found, and when it lands it moves the loop on.
+    assert!(unit.service.repairs().repairing(&held.repairs[1]).is_some());
+    let mut out = landed("task_other", &conversation, Some(ASKED));
+    unit.service.mend(&mut out, refused("sprite", &["a.png"]));
+    assert_eq!(titles(&unit), ["Repair fighter/knight's sprite (3 of 3)"]);
+}
+
+#[test]
+fn a_repair_whose_entry_is_gone_is_itself_counted() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut alone = landed("task_alone", &conversation, Some(ASKED));
+    unit.service.mend(&mut alone, refused("sprite", &["a.png"]));
+    // The next is the second, and the report would not call it the first.
+    assert_eq!(titles(&unit), ["Repair fighter/knight's sprite (2 of 3)"]);
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!(held.asked, ASKED);
+    assert_eq!(held.repairs.len(), 2);
+    assert_eq!(held.repairs[0], TaskId("task_alone".to_owned()));
+    // A repair of another part is no repair of this one: a fresh loop,
+    // asked as its own task was.
+    unit.service.repairs().release(&knight(), "sprite");
+    let mut other = landed("task_x", &conversation, Some(ASKED));
+    let plan = other.landing.as_mut().unwrap().items.as_mut().unwrap();
+    plan.slot = Some("notes".to_owned());
+    plan.prompt = "Fresh".to_owned();
+    unit.service.mend(&mut other, refused("sprite", &["a.png"]));
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!((held.asked.as_str(), held.repairs.len()), ("Fresh", 1));
+}
+
+#[test]
+fn a_repair_of_an_ask_since_replaced_changes_nothing_and_says_so() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut first = landed("task_0", &conversation, None);
+    unit.service.mend(&mut first, refused("sprite", &["a.png"]));
+    let r1 = sent(&unit, 0);
+    // The part is asked again, and that comes back refused too: a fresh
+    // loop with its own repair.
+    let mut again = landed("task_1", &conversation, None);
+    again
+        .landing
+        .as_mut()
+        .unwrap()
+        .items
+        .as_mut()
+        .unwrap()
+        .prompt = "Another ask".to_owned();
+    unit.service.mend(&mut again, refused("sprite", &["c.png"]));
+    assert_eq!(titles(&unit).len(), 2);
+    let before = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!(before.asked, "Another ask");
+    // The first repair lands refused: nothing is started or changed.
+    let mut stale = landed(&r1.0, &conversation, Some(ASKED));
+    unit.service.mend(&mut stale, refused("sprite", &["a.png"]));
+    assert_eq!(
+        unit.service.repairs().get(&knight(), "sprite").unwrap(),
+        before
+    );
+    assert!(
+        first_note(&stale).contains("was asked for again since"),
+        "{}",
+        first_note(&stale)
+    );
+}
+
+/// The fighter's kind with its sprite keeping many files.
+fn many_sprites() -> KindDef {
+    let text = FIGHTER.replace(
+        "accepts = [\"image/*\"]",
+        "accepts = [\"image/*\"]\nmany = true",
+    );
+    toml::from_str(&text).unwrap()
+}
+
+/// `repairing_unit`, its sprite slot keeping many files when `many`.
+fn unit_keeping(many: bool) -> Unit {
+    let rig = Rig::new(Vec::new()).with_lander();
+    let kind = if many { many_sprites() } else { fighter() };
+    rig.store.inner.save_kind(&kind).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&animator("fighter"))
+        .unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let unit = rig.unit();
+    unit.service.snapshot().unwrap();
+    unit
+}
+
+/// A landing of `task` for the knight's sprite that kept a file that
+/// holds and refused another.
+fn one_holds_one_refused(unit: &Unit, task: &str, repairing: Option<&str>) -> TaskRecord {
+    let conversation = unit.service.open_conversation();
+    let mut task = landed(task, &conversation, repairing);
+    let mut checked = refused("sprite", &["bad.png"]);
+    checked.sound.push((knight(), "sprite".to_owned()));
+    unit.service.mend(&mut task, checked);
+    task
+}
+
+#[test]
+fn a_part_that_keeps_one_file_and_holds_one_that_passes_is_sound_whatever_else_was_refused() {
+    let unit = unit_keeping(false);
+    let conversation = unit.service.open_conversation();
+    let mut first = landed("task_0", &conversation, None);
+    unit.service.mend(&mut first, refused("sprite", &["a.png"]));
+    assert_eq!(titles(&unit).len(), 1);
+    let r1 = sent(&unit, 0);
+    // The repair lands one good file and one refused: released, nothing
+    // more is sent.
+    one_holds_one_refused(&unit, &r1.0, Some(ASKED));
+    assert_eq!(unit.service.repairs().get(&knight(), "sprite"), None);
+    assert_eq!(titles(&unit).len(), 1);
+    // The same from a task that is no repair.
+    one_holds_one_refused(&unit, "task_9", None);
+    assert_eq!(unit.service.repairs().get(&knight(), "sprite"), None);
+    assert_eq!(titles(&unit).len(), 1);
+}
+
+#[test]
+fn a_part_that_keeps_many_files_is_still_short_of_the_one_refused_and_is_counted() {
+    let unit = unit_keeping(true);
+    let conversation = unit.service.open_conversation();
+    let mut first = landed("task_0", &conversation, None);
+    unit.service.mend(&mut first, refused("sprite", &["a.png"]));
+    let r1 = sent(&unit, 0);
+    one_holds_one_refused(&unit, &r1.0, Some(ASKED));
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!(held.repairs.len(), 2, "counted, not started over");
+    assert_eq!(held.failures.len(), 2);
+    let all = titles(&unit);
+    assert!(
+        all.contains(&"Repair fighter/knight's sprite (2 of 3)".to_owned()),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn the_fingerprint_of_the_kept_file_is_whichever_finding_gives_it() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut task = landed("task_0", &conversation, None);
+    let mut checked = refused("sprite", &["a.png", "b.png"]);
+    checked.findings[0].sha256 = Some("kept".to_owned());
+    checked.findings[1].sha256 = None;
+    unit.service.mend(&mut task, checked);
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert_eq!(held.sha256.as_deref(), Some("kept"));
+}
+
+#[test]
+fn two_parts_of_one_item_and_two_items_keep_their_own_counts() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut task = landed("task_0", &conversation, None);
+    let mut both = refused("sprite", &["a.png", "b.png"]);
+    let mut other_part = refused("sprite", &["c.png"]);
+    other_part.findings[0].slot = "portrait".to_owned();
+    let mut other_item = refused("sprite", &["d.png"]);
+    other_item.findings[0].item = key("fighter/squire");
+    both.findings.extend(other_part.findings);
+    both.findings.extend(other_item.findings);
+    unit.service.mend(&mut task, both);
+    // One repair for each of the three parts.
+    assert_eq!(titles(&unit).len(), 3);
+    let counts = |item: &ItemKey, slot: &str| {
+        unit.service
+            .repairs()
+            .get(item, slot)
+            .map(|held| held.repairs.len())
+    };
+    assert_eq!(counts(&knight(), "sprite"), Some(1));
+    assert_eq!(counts(&knight(), "portrait"), Some(1));
+    assert_eq!(counts(&key("fighter/squire"), "sprite"), Some(1));
+    // The knight's sprite is repaired again; the others stay at one.
+    let id = sent(&unit, 0).0;
+    let mut back = landed(&id, &conversation, Some(ASKED));
+    unit.service.mend(&mut back, refused("sprite", &["a.png"]));
+    assert_eq!(counts(&knight(), "sprite"), Some(2));
+    assert_eq!(counts(&knight(), "portrait"), Some(1));
+    assert_eq!(counts(&key("fighter/squire"), "sprite"), Some(1));
+}
+
+#[test]
+fn a_models_call_never_marks_its_task_as_a_repair() {
+    let (h, task) = animating_with(false, json!({"repairing": "sneaky"}));
+    let records = h.rig.store.inner.load_tasks().unwrap();
+    let started = records
+        .into_iter()
+        .find(|record| record.id == task)
+        .unwrap();
+    let plan = started.landing.unwrap().items.unwrap();
+    assert_eq!(plan.target, Some(knight()));
+    assert_eq!(plan.repairing, None);
+    h.stop();
+}
+
+#[test]
+fn attempts_short_the_same_way_under_different_file_names_read_as_the_same_shortfall() {
+    let diff = |check: &str, file: &str| RepairDiff {
+        file: Some(file.to_string()),
+        check: check.to_string(),
+        expected: "e".to_string(),
+        found: "f".to_string(),
+        repair_hint: "h".to_string(),
+    };
+    let failure = |task: &str, diffs: Vec<RepairDiff>| Failure {
+        task: TaskId(task.to_string()),
+        diffs,
+    };
+    let mut held = entry(false, true, None);
+    held.failures = vec![
+        failure("task_0", vec![diff("x", "a.png"), diff("y", "b.png")]),
+        failure("task_1", vec![diff("x", "c.png"), diff("y", "d.png")]),
+    ];
+    assert_eq!(
+        pattern(&held).unwrap(),
+        "Every attempt came back with the same shortfall."
+    );
+    held.failures[1].diffs = vec![diff("y", "e.png")];
+    assert_eq!(
+        pattern(&held).unwrap(),
+        "Later attempts fixed part of it; y remains."
+    );
 }

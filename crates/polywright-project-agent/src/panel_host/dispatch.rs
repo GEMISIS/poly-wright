@@ -247,6 +247,7 @@ impl Service {
         };
         let (count, missing) = pieces_asked(ask, held);
         let args = DispatchArgs {
+            repairing: None,
             specialist: ask.agent.clone(),
             title: task_title.clone(),
             task: task_text(ask),

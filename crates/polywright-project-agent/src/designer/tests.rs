@@ -68,6 +68,7 @@ fn launch(specialist: &str) -> Launch {
     definition.id = specialist.to_string();
     Launch {
         args: DispatchArgs {
+            repairing: None,
             specialist: specialist.to_string(),
             title: "A board".to_string(),
             task: "Change the roadmap and make a board.".to_string(),

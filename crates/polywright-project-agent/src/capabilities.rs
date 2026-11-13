@@ -655,6 +655,7 @@ impl Service {
         let needs = describe_needs(&known.needs);
         self.launch(Launch {
             args: DispatchArgs {
+                repairing: None,
                 specialist: scout.id.clone(),
                 title: "Find a model for this content".to_string(),
                 task: format!(

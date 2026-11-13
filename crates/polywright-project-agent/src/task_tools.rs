@@ -183,6 +183,7 @@ impl Service {
             None => format!("{}\n\n{}", args.task, seed(earlier)),
         };
         let dispatch = DispatchArgs {
+            repairing: None,
             specialist,
             title: args.title,
             task,
