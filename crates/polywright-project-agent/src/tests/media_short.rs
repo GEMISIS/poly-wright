@@ -19,6 +19,12 @@ use super::media_lands::{
 use super::support::*;
 use super::wrong_files::wav;
 
+/// What a refusal up front ends with: who sets the length for the item,
+/// and how it is changed.
+const SET_BY: &str = " sound/whispering-gate-theme's own field `seconds` sets its audio's \
+    seconds: to change it for sound/whispering-gate-theme, save that field, then have its audio \
+    made again.";
+
 /// The second music model, which makes as long a piece as is asked.
 fn pro() -> ModelInfo {
     ModelInfo {
@@ -147,10 +153,10 @@ fn every_maker_set_up_recorded_short_is_refused_up_front_with_three_named() {
     let (said, is_error) = result_of(&h.requests(2)[1], "d");
     assert!(is_error, "{said}");
     assert!(
-        said.ends_with(
+        said.ends_with(&format!(
             "lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 45 s; \
-             lyria-002 makes about 20 s."
-        ),
+             lyria-002 makes about 20 s.{SET_BY}"
+        )),
         "{said}"
     );
     assert!(h.rig.backend.started().is_empty());
@@ -179,7 +185,9 @@ fn an_agent_whose_saved_stage_routes_nothing_is_refused_by_the_stage_a_dispatch_
     assert!(is_error, "{said}");
     assert!(
         said.starts_with("Not started, so nothing was spent: ")
-            && said.ends_with(". lyria-3-clip-preview makes about 30.8 s."),
+            && said.ends_with(&format!(
+                ". lyria-3-clip-preview makes about 30.8 s.{SET_BY}"
+            )),
         "{said}"
     );
     assert!(h.rig.backend.started().is_empty());
@@ -220,12 +228,54 @@ fn every_maker_recorded_short_is_refused_up_front_naming_each_and_what_it_reache
     let (said, is_error) = result_of(&h.requests(2)[1], "d");
     assert!(is_error, "{said}");
     assert!(
-        said.ends_with(
-            "lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 45 s."
-        ),
+        said.ends_with(&format!(
+            "lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 45 s.\
+             {SET_BY}"
+        )),
         "{said}"
     );
     assert!(h.rig.backend.started().is_empty());
+    h.stop();
+}
+
+#[test]
+fn a_repair_refused_for_its_length_reports_who_sets_the_length_once() {
+    // The one music model comes back short: it is recorded, so the repair
+    // is refused before it starts, and the report says who sets the length
+    // once, beside what the attempt was held to, not again in why it
+    // stopped.
+    let models = vec![muse(), lyria()];
+    let only = (composer(), models);
+    let mut h = composing_agent(&timed_sound(), UserSettings::default(), &[], only);
+    let task = h.task_started();
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
+    let report = h.message("the report", &|content| {
+        matches!(content, polywright_core::conversation::MessageContent::Notice { text, .. }
+            if text.contains("could not be made to its contract"))
+    });
+    let polywright_core::conversation::MessageContent::Notice { text, .. } = report.content else {
+        unreachable!();
+    };
+    assert!(
+        text.contains(
+            ": no repair could be sent, and repairing stopped: Not started, so nothing was spent:"
+        ),
+        "{text}"
+    );
+    let set_by = "sound/whispering-gate-theme's own field `seconds` sets its audio's seconds";
+    assert_eq!(text.matches(set_by).count(), 1, "{text}");
+    assert!(
+        text.contains(&format!("What sets the values it is held to:\n- {set_by}")),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "- Change the value on sound/whispering-gate-theme: save its field `seconds` with the \
+             value wanted"
+        ),
+        "{text}"
+    );
     h.stop();
 }
 

@@ -187,7 +187,8 @@ pub(super) fn check_picture(size: (u32, u32), sheet: &SheetSpec) -> Vec<Contract
                 ),
                 format!("{}x{} pixels", size.0, size.1),
             )
-            .fix("remake the tile set: each tile is drawn alone and packed into the grid"),
+            .fix("remake the tile set: each tile is drawn alone and packed into the grid")
+            .held_by(&["tile_size", "tiles"]),
         ],
     }
 }

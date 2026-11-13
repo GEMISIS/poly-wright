@@ -5,6 +5,7 @@
 
 use panel_spec::contract::{Contract, ContractError, FileFacts};
 use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::contracts::feeds::{self, Reader};
 use polywright_core::kind::contracts::files;
 use polywright_core::kind::{KindCatalog, PartSlot, PartSpec};
 
@@ -49,7 +50,9 @@ pub(super) fn holds(
 }
 
 /// Why a file of `record`'s part `slot` was not kept: it breaks the
-/// part's contract, with `errors`, a line each.
+/// part's contract, with `errors`, a line each, then who sets each spec
+/// value they are held to, and how one is changed ([`feeds::told_of`]):
+/// the item's own field, or the kind, for every item.
 pub(super) fn broken(
     catalog: &KindCatalog,
     record: &ItemRecord,
@@ -61,10 +64,11 @@ pub(super) fn broken(
         .and_then(|slot| slot.contract)
         .map(|contract| contract.to_string())
         .unwrap_or_default();
-    format!(
-        "it breaks its contract {contract}:\n{}",
-        panel_spec::contract::lines(errors)
-    )
+    let set_by = feeds::told_of(catalog, record, slot, errors, Reader::Asker);
+    let lines: Vec<String> = std::iter::once(panel_spec::contract::lines(errors))
+        .chain(set_by)
+        .collect();
+    format!("it breaks its contract {contract}:\n{}", lines.join("\n"))
 }
 
 /// What a sound just landed can't be held to by measure: its spec says

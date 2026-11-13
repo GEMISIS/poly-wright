@@ -190,7 +190,7 @@ fn parse(doc: &Value) -> Result<TileMap, Vec<ContractError>> {
 /// The rules no schema says, for `map`.
 fn check(map: &TileMap, spec: &MapSpec, tiles: Option<&[String]>) -> Vec<ContractError> {
     let mut errors = Vec::new();
-    let resize = "start it again at the spec's size, or change the spec's size";
+    let resize = "start it again at the spec's size";
     if (map.width, map.height) != (spec.width, spec.height) {
         errors.push(
             ContractError::new(
@@ -201,7 +201,8 @@ fn check(map: &TileMap, spec: &MapSpec, tiles: Option<&[String]>) -> Vec<Contrac
                 ),
                 format!("one that says {}x{}", map.width, map.height),
             )
-            .fix(resize),
+            .fix(resize)
+            .held_by(&["width", "height"]),
         );
     }
     if map.grid.len() != map.height as usize {
@@ -211,7 +212,8 @@ fn check(map: &TileMap, spec: &MapSpec, tiles: Option<&[String]>) -> Vec<Contrac
                 format!("{} rows", map.height),
                 format!("{} rows", map.grid.len()),
             )
-            .fix(resize),
+            .fix(resize)
+            .held_by(&["height"]),
         );
     }
     for (at, row) in map.grid.iter().enumerate() {
@@ -250,7 +252,11 @@ fn check(map: &TileMap, spec: &MapSpec, tiles: Option<&[String]>) -> Vec<Contrac
                     },
                     format!("{:?}", entity.kind),
                 )
-                .fix("use an entity kind the map's spec names, or add it to the spec"),
+                .fix(match kinds.is_empty() {
+                    true => "remove the entity: the map's spec names none to place",
+                    false => "use an entity kind the map's spec names",
+                })
+                .held_by(&["entities"]),
             );
         }
         if entity.x >= map.width || entity.y >= map.height {

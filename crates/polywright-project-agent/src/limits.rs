@@ -35,6 +35,7 @@ use polywright_core::capability::limits::{
 use polywright_core::capability::overlaps;
 use polywright_core::capability::resolve::{Catalog, bare_id};
 use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::contracts::feeds::{self, Reader};
 use polywright_core::kind::{Contract, KindCatalog, KindDef, PartSlot};
 use polywright_core::specialist::stage_models;
 use polywright_core::task::TaskRecord;
@@ -45,6 +46,32 @@ use crate::designing::Ready;
 use crate::pass_over::{said_seconds, started_on, timed_need};
 use crate::repair;
 use crate::service::Service;
+
+/// Why a task on a sound or clip can't start, before anything is spent
+/// ([`Service::length_refusal`]): what it asks against what the models
+/// connected make, the spec values that is held to (`seconds`), and who
+/// sets each for the item and how one is changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LengthRefusal {
+    /// The refusal, in a sentence or two.
+    pub(crate) said: String,
+    /// The spec values it is held to.
+    pub(crate) held: Vec<String>,
+    /// Who sets each of them, and how one is changed
+    /// ([`feeds::Reader::Asker`]).
+    pub(crate) set_by: Vec<String>,
+}
+
+impl LengthRefusal {
+    /// It whole, as a dispatch is refused with it: the refusal, then who
+    /// sets the length.
+    pub(crate) fn whole(self) -> String {
+        std::iter::once(self.said)
+            .chain(self.set_by)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
 
 /// The part of `def` a task filling its sound or clip makes: the one
 /// named `slot`, else the first that holds a sound or clip.
@@ -140,7 +167,7 @@ impl Service {
         &self,
         target: &str,
         (slot, agent): (Option<&str>, &str),
-    ) -> Option<String> {
+    ) -> Option<LengthRefusal> {
         let key = ItemKey::parse(target).ok()?;
         let limits = Some(self.user_settings().limits).filter(|seen| !seen.is_empty())?;
         let (catalog, registry) = self.kinds().ok()?;
@@ -182,11 +209,17 @@ impl Service {
                 seen.map(|seconds| format!("{model} makes about {} s", said_seconds(seconds)))
             })
             .collect();
-        Some(format!(
-            "Not started, so nothing was spent: {}. {}.",
-            said(&named, &[error]),
-            reached.join("; ")
-        ))
+        let item = key.to_string();
+        let errors = [error];
+        Some(LengthRefusal {
+            said: format!(
+                "Not started, so nothing was spent: {}. {}.",
+                said(&named, &errors),
+                reached.join("; ")
+            ),
+            held: feeds::held_params(errors.iter().map(|error| error.params.as_slice())),
+            set_by: feeds::told(def, (&item, &part.name), &errors, Reader::Asker),
+        })
     }
 
     /// Each sound or clip of the items of `kind` not made yet whose spec

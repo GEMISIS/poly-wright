@@ -66,6 +66,33 @@ fn a_wrong_file_is_refused_with_its_contract_and_the_check_s_findings() {
 }
 
 #[test]
+fn a_file_refused_for_a_spec_value_says_which_field_of_the_item_sets_it() {
+    // Live run 9: a theme came back short, and its notes offered "change
+    // the spec's seconds", which nothing in the app does. The item's own
+    // field sets the length, and the notes say so, naming the item.
+    let (catalog, items) = catalog();
+    let load = |key: &ItemKey| items.iter().find(|item| item.key() == *key).cloned();
+    let one = load(&crate::tests::kinds::key("level/one")).unwrap();
+    let errors = holds(&catalog, &one, "music", (&wav(70.0), "audio/wav"), &load).unwrap_err();
+    let refused = broken(&catalog, &one, "music", &errors);
+    assert!(
+        refused.ends_with(
+            "make it again at the spec's length\nlevel/one's own field `seconds` sets its \
+             music's seconds: to change it for level/one, save that field, then have its music \
+             made again."
+        ),
+        "{refused}"
+    );
+    assert!(!refused.contains("change the spec"), "{refused}");
+    // A problem no spec value is the reason for says nothing more.
+    let unheld = [ContractError::new("", "audio", "a picture")];
+    assert_eq!(
+        broken(&catalog, &one, "music", &unheld),
+        "it breaks its contract audio@1:\nat the whole: expected audio, found a picture"
+    );
+}
+
+#[test]
 fn only_a_looping_sound_is_said_to_be_unmeasured() {
     let part = |contract, spec| PartSpec {
         contract: ContractRef::current(contract),

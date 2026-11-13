@@ -264,5 +264,5 @@ fn an_agent_that_joins_a_part_is_never_refused_its_length() {
     let refused = unit
         .service
         .length_refusal("level/pond-hop", (Some("music"), "nobody"));
-    assert!(refused.is_some_and(|why| why.contains("2 segments")));
+    assert!(refused.is_some_and(|why| why.said.contains("2 segments")));
 }

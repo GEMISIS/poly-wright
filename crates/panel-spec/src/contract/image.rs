@@ -95,7 +95,8 @@ pub(super) fn check_pieces(spec: &Value, names: &[String]) -> Vec<ContractError>
                 "the pieces of the set, named in the spec",
                 "nothing",
             )
-            .fix("give the part's spec its pieces: [{name, look}], one for each picture"),
+            .fix("give the set its pieces: [{name, look}], one for each picture")
+            .held_by(&["pieces"]),
         ];
     }
     let wanted: Vec<&str> = pieces.iter().map(|piece| piece.name.as_str()).collect();
@@ -112,6 +113,7 @@ pub(super) fn check_pieces(spec: &Value, names: &[String]) -> Vec<ContractError>
             .fix(format!(
                 "draw the piece {piece:?} (ask for the missing pieces)"
             ))
+            .held_by(&["pieces"])
         })
         .collect();
     let mut seen = BTreeSet::new();
@@ -126,9 +128,8 @@ pub(super) fn check_pieces(spec: &Value, names: &[String]) -> Vec<ContractError>
                 format!("only the pieces the spec names ({})", wanted.join(", ")),
                 format!("another picture of {name:?}"),
             )
-            .fix(format!(
-                "remove the file of {name:?}, or add the piece to the spec's pieces"
-            )),
+            .fix(format!("remove the file of {name:?}"))
+            .held_by(&["pieces"]),
         );
         extra += 1;
     }
@@ -172,7 +173,8 @@ pub(super) fn check_size(size: (u32, u32), want: (u32, u32)) -> Vec<ContractErro
                 format!("a picture of exactly {}x{} pixels", want.0, want.1),
                 format!("{}x{} pixels", size.0, size.1),
             )
-            .fix("make it again at the spec's size"),
+            .fix("make it again at the spec's size")
+            .held_by(&["width", "height"]),
         ],
     }
 }

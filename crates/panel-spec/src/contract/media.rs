@@ -118,7 +118,8 @@ fn check_length(what: &str, seconds: f64, want: f64) -> Vec<ContractError> {
                     ),
                     format!("one of {seconds:.1} s"),
                 )
-                .fix("make it again at the spec's length, or change the spec's seconds"),
+                .fix("make it again at the spec's length")
+                .held_by(&["seconds"]),
             ]
         }
     }
@@ -142,7 +143,8 @@ pub(super) fn check_clip(spec: &VideoSpec, size: (u32, u32), seconds: f64) -> Ve
                 format!("a clip of exactly {}x{} pixels", spec.width, spec.height),
                 format!("{}x{} pixels", size.0, size.1),
             )
-            .fix("make it again at the spec's size"),
+            .fix("make it again at the spec's size")
+            .held_by(&["width", "height"]),
         );
     }
     if let Some(want) = spec.seconds {
@@ -160,5 +162,6 @@ pub fn not_a_loop() -> ContractError {
         "a sound that loops seamlessly, as its spec says",
         "one whose end doesn't meet its start",
     )
-    .fix("make it again as a seamless loop, or set the spec's loop to false")
+    .fix("make it again as a seamless loop")
+    .held_by(&["loop"])
 }

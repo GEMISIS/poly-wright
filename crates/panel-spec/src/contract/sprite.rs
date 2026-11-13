@@ -240,7 +240,8 @@ pub(super) fn check_sheet(size: (u32, u32), spec: &SpriteSpec) -> Vec<ContractEr
                 ),
                 format!("{}x{} pixels", size.0, size.1),
             )
-            .fix("make the sprite again: a row per state, its frames left to right"),
+            .fix("make the sprite again: a row per state, its frames left to right")
+            .held_by(&["frame_size", "states"]),
         ],
     }
 }
@@ -266,7 +267,8 @@ pub(super) fn check_index(
                 format!("the spec's frame size {}", spec.frame_size),
                 crate::pointer::describe(&doc["frame_size"]),
             )
-            .fix("make the sprite again at the spec's frame size"),
+            .fix("make the sprite again at the spec's frame size")
+            .held_by(&["frame_size"]),
         );
     }
     let states = doc["states"].as_array().map_or(&[][..], Vec::as_slice);
@@ -279,7 +281,8 @@ pub(super) fn check_index(
                 format!("the states {}", want.join(", ")),
                 names.join(", "),
             )
-            .fix("make the sprite's states as its spec lists them"),
+            .fix("make the sprite's states as its spec lists them")
+            .held_by(&["states"]),
         );
     }
     let (fw, fh) = spec.frame().unwrap_or((1, 1));
@@ -291,11 +294,14 @@ pub(super) fn check_index(
             .find(|s| Some(s.name.as_str()) == state["name"].as_str())
             && frames.len() != declared.frames as usize
         {
-            errors.push(ContractError::new(
-                &format!("/states/{at}/frames"),
-                format!("{} frames", declared.frames),
-                format!("{} frames", frames.len()),
-            ));
+            errors.push(
+                ContractError::new(
+                    &format!("/states/{at}/frames"),
+                    format!("{} frames", declared.frames),
+                    format!("{} frames", frames.len()),
+                )
+                .held_by(&["states"]),
+            );
         }
         let Some((width, height)) = sheet else {
             continue;

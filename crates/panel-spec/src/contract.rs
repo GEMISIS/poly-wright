@@ -117,6 +117,13 @@ pub struct ContractError {
     pub actual: String,
     /// How to fix it, in a sentence.
     pub fix: String,
+    /// The spec's parameters whose values a file is held to here, when one
+    /// of them is the reason it is refused (`seconds` for a sound's length,
+    /// `width` and `height` for a picture's size); empty otherwise. Whoever
+    /// knows the kind and the item says who sets each one: the item, by a
+    /// field of its own, or the kind, for every item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
 }
 
 impl ContractError {
@@ -127,6 +134,7 @@ impl ContractError {
             expected: expected.into(),
             actual: actual.into(),
             fix: String::new(),
+            params: Vec::new(),
         }
     }
 
@@ -134,6 +142,13 @@ impl ContractError {
     #[must_use]
     pub fn fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = fix.into();
+        self
+    }
+
+    /// It, held to the spec's `params` ([`ContractError::params`]).
+    #[must_use]
+    pub fn held_by(mut self, params: &[&str]) -> Self {
+        self.params = params.iter().map(|param| (*param).to_owned()).collect();
         self
     }
 
@@ -415,6 +430,19 @@ impl Contract {
         match self {
             Self::TileMap => &["tileset"],
             Self::Data => &["schema"],
+            _ => &[],
+        }
+    }
+
+    /// The other names a kind's field might give its spec's `param`,
+    /// meaning the same: a sound's or clip's `seconds` is its `length` or
+    /// `duration`. An item sets a parameter only by the field its own name
+    /// gives, so a field of one of these names sets nothing, which the
+    /// kind's design check says. Empty for a parameter with no other name.
+    pub fn other_names(self, param: &str) -> &'static [&'static str] {
+        match (self, param) {
+            (Self::Audio | Self::Video, "seconds") => &["length", "duration"],
+            (Self::Audio, "loop") => &["looping", "loops"],
             _ => &[],
         }
     }
@@ -734,7 +762,8 @@ pub fn check(
                             "a picture with a transparent background (an alpha channel)",
                             "one without an alpha channel",
                         )
-                        .fix("make it again on a transparent background, kept as a PNG"),
+                        .fix("make it again on a transparent background, kept as a PNG")
+                        .held_by(&["alpha"]),
                     );
                 }
                 errors

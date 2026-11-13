@@ -121,13 +121,23 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     let refused = unit
         .service
         .length_refusal("level/pond-hop", (Some("music"), "composer"));
+    // It says who sets the length for the item and how it is changed: the
+    // item's own field, never the kind's spec.
+    let set_by = "level/pond-hop's own field `seconds` sets its music's seconds: to change it \
+                  for level/pond-hop, save that field, then have its music made again.";
+    let said = format!(
+        "Not started, so nothing was spent: {}. lyria-3-clip-preview makes about 30.8 s.",
+        finding(60)
+    );
     assert_eq!(
         refused,
-        Some(format!(
-            "Not started, so nothing was spent: {}. lyria-3-clip-preview makes about 30.8 s.",
-            finding(60)
-        ))
+        Some(LengthRefusal {
+            said: said.clone(),
+            held: vec!["seconds".to_owned()],
+            set_by: vec![set_by.to_owned()],
+        })
     );
+    assert_eq!(refused.unwrap().whole(), format!("{said} {set_by}"));
     // The part is found without its slot named: the kind's one sound.
     let refused = unit
         .service
@@ -153,7 +163,8 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     let refused = clips
         .service
         .length_refusal("cutscene/intro", (None, "composer"))
-        .unwrap();
+        .unwrap()
+        .whole();
     assert!(
         refused.contains("cutscene/intro's clip at /seconds: expected a clip of at most 8 s,"),
         "{refused}"
@@ -298,9 +309,16 @@ spec = { seconds = 60, loop = true }
         .length_refusal("tune/theme", (Some("music"), "composer"))
         .unwrap();
     assert!(
-        refused.ends_with(". lyria-3-clip-preview makes about 30.8 s."),
-        "{refused}"
+        refused
+            .said
+            .ends_with(". lyria-3-clip-preview makes about 30.8 s."),
+        "{refused:?}"
     );
+    assert!(refused.whole().ends_with(
+        ". lyria-3-clip-preview makes about 30.8 s. tune/theme's own field `seconds` sets \
+             its music's seconds: to change it for tune/theme, save that field, then have its \
+             music made again."
+    ));
     // A part that asks no length has nothing to refuse.
     let noise = kind_without_length();
     unit.rig.store.inner.save_kind(&noise).unwrap();

@@ -586,7 +586,9 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
         said,
         format!(
             "Not started, so nothing was spent: sound/whispering-gate-theme's audio {finding}. \
-             lyria-3-clip-preview makes about 30.8 s."
+             lyria-3-clip-preview makes about 30.8 s. sound/whispering-gate-theme's own field \
+             `seconds` sets its audio's seconds: to change it for sound/whispering-gate-theme, \
+             save that field, then have its audio made again."
         )
     );
     assert!(

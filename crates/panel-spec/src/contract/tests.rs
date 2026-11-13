@@ -142,6 +142,192 @@ fn an_error_reads_as_a_sentence() {
 }
 
 #[test]
+fn an_error_names_the_spec_values_it_is_held_to_and_reads_without_them() {
+    let short = ContractError::new("", "a sound of about 60 s", "one of 30.8 s")
+        .fix("make it again at the spec's length")
+        .held_by(&["seconds"]);
+    assert_eq!(short.params, vec!["seconds".to_owned()]);
+    // The words are the same: who sets the value is said by whoever knows
+    // the kind and the item.
+    assert_eq!(
+        short.to_string(),
+        "at the whole: expected a sound of about 60 s, found one of 30.8 s. make it again at \
+         the spec's length"
+    );
+    let json = serde_json::to_value(&short).unwrap();
+    assert_eq!(json["params"], json!(["seconds"]));
+    assert_eq!(
+        serde_json::from_value::<ContractError>(json).unwrap(),
+        short
+    );
+    // One held to nothing in particular carries no list, and one written
+    // before it had one reads.
+    let plain = ContractError::new("/a", "a number", "a list");
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("params")
+            .is_none()
+    );
+    let old = json!({"pointer": "/a", "expected": "a number", "actual": "a list", "fix": ""});
+    assert_eq!(serde_json::from_value::<ContractError>(old).unwrap(), plain);
+}
+
+#[test]
+fn no_fix_a_file_is_told_offers_to_change_the_spec() {
+    // A file's fix is what its maker does again: whether the spec's value
+    // changes is the item's or the kind's, said by whoever knows them.
+    // Every contract's file problems, each from a file that breaks it.
+    let offers = [
+        "change the spec",
+        "to the spec",
+        "set the spec",
+        "spec's pieces",
+        "or change",
+    ];
+    let index = json!({"frame_size": "8x8", "fps": 4,
+        "states": [{"name": "run", "frames": [{"x": 0, "y": 0}]},
+                   {"name": "idle", "frames": [{"x": 0, "y": 0}, {"x": 64, "y": 64}]}]});
+    let tile_map = json!({"width": 3, "height": 2, "tileset": "t", "grid": [[null, "lava"]],
+        "entities": [{"kind": "boss", "x": 9, "y": 0}]});
+    let sprite = json!({"frame_size": "4x4", "states": [{"name": "idle", "frames": 1}]});
+    let cases = [
+        (
+            Contract::Image,
+            json!({"width": 4, "height": 4, "alpha": true}),
+            picture_of(2, 2, false),
+        ),
+        (
+            Contract::Image,
+            json!({"width": 4, "height": 4, "pieces": [{"name": "a", "look": "x"}]}),
+            FileFacts::Pieces(vec!["b".into()]),
+        ),
+        (
+            Contract::Image,
+            json!({"width": 4, "height": 4}),
+            FileFacts::Pieces(vec!["b".into()]),
+        ),
+        (
+            Contract::TileSheet,
+            json!({"tile_size": 4, "tiles": [{"name": "a", "shape": "fill"}, {"name": "b", "shape": "fill"}]}),
+            picture_of(1, 1, true),
+        ),
+        (
+            Contract::SpriteAnimation,
+            sprite.clone(),
+            picture_of(1, 1, true),
+        ),
+        (Contract::SpriteAnimation, sprite, FileFacts::Json(index)),
+        (
+            Contract::TileMap,
+            json!({"width": 2, "height": 1, "tileset": "t", "entities": [{"name": "start"}]}),
+            FileFacts::Json(tile_map.clone()),
+        ),
+        (
+            Contract::TileMap,
+            json!({"width": 2, "height": 1, "tileset": "t"}),
+            FileFacts::Json(tile_map),
+        ),
+        (Contract::Values, json!({}), FileFacts::Json(json!([1]))),
+        (
+            Contract::Data,
+            json!({"schema": {"type": "object"}}),
+            FileFacts::Json(json!(1)),
+        ),
+        (
+            Contract::Audio,
+            json!({"seconds": 10, "loop": true}),
+            sound_of(20.0),
+        ),
+        (Contract::Audio, json!({}), picture_of(1, 1, true)),
+        (
+            Contract::Video,
+            json!({"width": 4, "height": 4, "seconds": 10}),
+            clip_of(2, 2, 20.0),
+        ),
+        (Contract::Model3d, json!({}), picture_of(1, 1, true)),
+        (Contract::Text, json!({}), picture_of(1, 1, true)),
+        (Contract::Code, json!({}), picture_of(1, 1, true)),
+    ];
+    let linked = Linked {
+        tiles: Some(vec!["grass".into()]),
+        fields: Some(json!({"type": "object", "properties": {}})),
+        sheet: Some((8, 8)),
+    };
+    let mut all = vec![media::not_a_loop()];
+    for (contract, spec, facts) in cases {
+        let spec = resolve(contract, &[&map(spec)], Need::Make).unwrap();
+        let errors = check(ContractRef::current(contract), &spec, &facts, &linked);
+        assert!(!errors.is_empty(), "{contract:?} {facts:?}");
+        all.extend(errors);
+    }
+    for error in &all {
+        for offer in offers {
+            assert!(!error.fix.contains(offer), "{error}");
+        }
+    }
+    assert_eq!(all[0].fix, "make it again as a seamless loop");
+    assert_eq!(all[0].params, ["loop"]);
+    let found = |expected: &str| {
+        all.iter()
+            .find(|error| error.expected == expected)
+            .unwrap_or_else(|| panic!("{expected}: {all:?}"))
+    };
+    // The picture set's extra file is removed; its pieces are the spec's.
+    let extra = found("only the pieces the spec names (a)");
+    assert_eq!(extra.fix, "remove the file of \"b\"");
+    for error in [extra, found("a picture of the piece \"a\"")] {
+        assert_eq!(error.params, ["pieces"], "{error}");
+    }
+    // An entity of a kind the spec doesn't name is changed to one it
+    // names; with none named, it is removed.
+    let named = found("one of start");
+    assert_eq!(named.fix, "use an entity kind the map's spec names");
+    assert_eq!(named.params, ["entities"]);
+    let none = found("no entities: the spec names none");
+    assert_eq!(
+        none.fix,
+        "remove the entity: the map's spec names none to place"
+    );
+    assert_eq!(none.params, ["entities"]);
+}
+
+#[test]
+fn a_sheet_s_size_and_a_state_s_frames_name_the_values_they_are_held_to() {
+    let tiles = map(
+        json!({"tile_size": 4, "tiles": [{"name": "a", "shape": "fill"}, {"name": "b", "shape": "fill"}]}),
+    );
+    let tiles = resolve(Contract::TileSheet, &[&tiles], Need::Make).unwrap();
+    let sheet = check(
+        ContractRef::current(Contract::TileSheet),
+        &tiles,
+        &picture_of(1, 1, true),
+        &Linked::default(),
+    );
+    assert_eq!(sheet[0].params, ["tile_size", "tiles"]);
+    let sprite = SpriteSpec::of(&json!({"frame_size": "4x4", "fps": 4,
+        "states": [{"name": "idle", "frames": 2}]}))
+    .unwrap();
+    let sized = super::sprite::check_sheet((1, 1), &sprite);
+    assert_eq!(sized[0].params, ["frame_size", "states"]);
+    let index = json!({"frame_size": "4x4", "fps": 4,
+        "states": [{"name": "idle", "frames": [{"x": 0, "y": 0}]}]});
+    let short = check_index(&index, &sprite, None);
+    assert_eq!(short[0].pointer, "/states/0/frames");
+    assert_eq!(short[0].params, ["states"]);
+}
+
+#[test]
+fn a_length_has_other_names_a_field_might_give_it() {
+    for contract in [Contract::Audio, Contract::Video] {
+        assert_eq!(contract.other_names("seconds"), ["length", "duration"]);
+    }
+    assert_eq!(Contract::Audio.other_names("loop"), ["looping", "loops"]);
+    assert!(Contract::Video.other_names("loop").is_empty());
+    assert!(Contract::Image.other_names("width").is_empty());
+}
+
+#[test]
 fn a_spec_and_its_context_are_described_from_its_values() {
     let spec = json!({"width": 64, "alpha": true, "name": "x"});
     assert_eq!(describe(&spec), "alpha true, name x, width 64");
@@ -501,7 +687,8 @@ fn an_image_is_checked_by_its_size_and_transparency() {
                 picture_of(4646, 468, true),
                 Some(
                     ContractError::new("", "a picture of exactly 64x32 pixels", "4646x468 pixels")
-                        .fix("make it again at the spec's size"),
+                        .fix("make it again at the spec's size")
+                        .held_by(&["width", "height"]),
                 ),
             ),
             (
@@ -513,7 +700,8 @@ fn an_image_is_checked_by_its_size_and_transparency() {
                         "a picture with a transparent background (an alpha channel)",
                         "one without an alpha channel",
                     )
-                    .fix("make it again on a transparent background, kept as a PNG"),
+                    .fix("make it again on a transparent background, kept as a PNG")
+                    .held_by(&["alpha"]),
                 ),
             ),
             (
@@ -550,7 +738,8 @@ fn a_tile_sheet_picture_is_checked_against_its_grid() {
                         "a sheet of exactly 32x16 pixels: 2 tiles of 16px, 2 to a row",
                         "4646x468 pixels",
                     )
-                    .fix("remake the tile set: each tile is drawn alone and packed into the grid"),
+                    .fix("remake the tile set: each tile is drawn alone and packed into the grid")
+                    .held_by(&["tile_size", "tiles"]),
                 ),
             ),
             (
@@ -594,11 +783,10 @@ fn a_sprite_s_index_and_sheet_are_checked_against_its_states() {
             (
                 "a state short of its frames",
                 FileFacts::Json(short),
-                Some(ContractError::new(
-                    "/states/1/frames",
-                    "2 frames",
-                    "1 frames",
-                )),
+                Some(
+                    ContractError::new("/states/1/frames", "2 frames", "1 frames")
+                        .held_by(&["states"]),
+                ),
             ),
             (
                 "a sheet of another size",
@@ -609,7 +797,8 @@ fn a_sprite_s_index_and_sheet_are_checked_against_its_states() {
                         "a sheet of exactly 128x64 pixels: 2 states of 4 frames, each 32x32",
                         "128x32 pixels",
                     )
-                    .fix("make the sprite again: a row per state, its frames left to right"),
+                    .fix("make the sprite again: a row per state, its frames left to right")
+                    .held_by(&["frame_size", "states"]),
                 ),
             ),
             (
@@ -691,7 +880,8 @@ fn a_tile_map_is_checked_with_its_linked_tiles() {
                     "grid": [[null, null, null]], "entities": []})),
                 Some(
                     ContractError::new("/grid", "2 rows", "1 rows")
-                        .fix("start it again at the spec's size, or change the spec's size"),
+                        .fix("start it again at the spec's size")
+                        .held_by(&["height"]),
                 ),
             ),
         ],
@@ -836,7 +1026,8 @@ fn a_sound_is_checked_by_its_length_within_the_tolerance() {
                         "a sound of about 60 s (within 10%, 54.0-66.0 s)",
                         "one of 67.0 s",
                     )
-                    .fix("make it again at the spec's length, or change the spec's seconds"),
+                    .fix("make it again at the spec's length")
+                    .held_by(&["seconds"]),
                 ),
             ),
             (
@@ -888,7 +1079,8 @@ fn a_clip_is_checked_by_its_size_and_length() {
                 clip_of(1280, 720, 10.0),
                 Some(
                     ContractError::new("", "a clip of exactly 640x480 pixels", "1280x720 pixels")
-                        .fix("make it again at the spec's size"),
+                        .fix("make it again at the spec's size")
+                        .held_by(&["width", "height"]),
                 ),
             ),
             (
@@ -900,7 +1092,8 @@ fn a_clip_is_checked_by_its_size_and_length() {
                         "a clip of about 10 s (within 10%, 9.0-11.0 s)",
                         "one of 12.0 s",
                     )
-                    .fix("make it again at the spec's length, or change the spec's seconds"),
+                    .fix("make it again at the spec's length")
+                    .held_by(&["seconds"]),
                 ),
             ),
             (
@@ -1162,6 +1355,7 @@ fn a_set_of_pictures_is_exactly_the_spec_s_pieces() {
         vec![
             ContractError::new("/pieces/2", "a picture of the piece \"spine\"", "none")
                 .fix("draw the piece \"spine\" (ask for the missing pieces)")
+                .held_by(&["pieces"])
         ]
     );
     // A picture of no piece, or a second of one, is after the list.

@@ -1070,12 +1070,25 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
          picture, sound or video as it is, keeping the rest, is the media editor's, with \
          `file`. Tell the two apart by what the user asks, and dispatch the agent they name \
          when they name one.",
+        // Live run 9: asked to make a theme 30 seconds, the Project Agent
+        // sent the user to edit the kind's file by hand; the item's own
+        // field sets the length.
+        "A value of a part's spec that an item sets, such as a sound's length or a picture's \
+         size, is changed on that item: the `kinds` context says which of its fields sets each \
+         one (\"each item sets seconds by its field `seconds`\"), so save that field with \
+         save_item, then have the part made again with `target` and `slot`.",
+        "When the kind has no such field for the value, the value is the kind's, the same for \
+         every item: say so, and that changing a kind after setup is not something PolyWright \
+         does yet.",
         "Nothing in PolyWright changes an existing kind yet: when one is at fault, tell the user \
-         what is wrong with it and that they can correct its file in `.polywright/kinds/` or \
-         undo the change to it in History.",
+         what is wrong with it, and that they can undo a change to it in History. Never send \
+         the user to edit anything under `.polywright/` by hand.",
+        "When a report or a refusal lists what can be done, offer the user only those answers, \
+         each one you carry out from their reply.",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
+    assert!(!text.contains("correct its file in `.polywright/kinds/`"));
     assert!(!text.contains("A target that does not exist yet is made with that id"));
     assert!(!text.contains("Never dispatch a specialist to change a kind or an item"));
     assert!(!text.contains("can't be changed here"));

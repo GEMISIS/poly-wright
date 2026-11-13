@@ -25,6 +25,7 @@ use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::contracts::feeds;
 use polywright_core::kind::pieces::PiecesJob;
 use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
@@ -218,9 +219,10 @@ impl Service {
             ));
         }
         // A sound or clip no model connected makes as long as its spec
-        // asks is refused here, before the run is paid for.
+        // asks is refused here, before the run is paid for, saying who sets
+        // its length for the item and how it is changed.
         match self.length_refusal(target, (args.slot.as_deref(), &args.specialist)) {
-            Some(problem) => Err(problem),
+            Some(refusal) => Err(refusal.whole()),
             None => Ok(()),
         }
     }
@@ -665,7 +667,10 @@ pub(crate) fn describe(text: &mut String, item: &ItemRecord, lead: &str) {
 }
 
 /// One line about `kind` into `text`, its links' `where`s worded as
-/// `catalog`'s kinds call their fields.
+/// `catalog`'s kinds call their fields: each part's contract and spec,
+/// with the field of an item that sets each of its values
+/// ([`feeds::feeds_words`]), and any field it keeps that looks like it
+/// sets one and sets nothing ([`feeds::unfed_words`]).
 fn kind_line(text: &mut String, kind: &KindDef, catalog: &KindCatalog) {
     let _ = write!(text, "- {} ({})", kind.id, kind.name);
     if !kind.description.is_empty() {
@@ -685,8 +690,17 @@ fn kind_line(text: &mut String, kind: &KindDef, catalog: &KindCatalog) {
                 let spec = serde_json::Value::Object(slot.spec.clone());
                 let _ = write!(text, ": {}", panel_spec::contract::describe(&spec));
             }
+            // Which field of an item sets each value, so one item's value
+            // is changed on that item, never in the kind.
+            if let Some(feeds) = feeds::feeds_words(kind, slot) {
+                let _ = write!(text, "; {feeds}");
+            }
             text.push(')');
         }
+    }
+    // A field kept that looks like it sets a value and sets nothing.
+    for unfed in feeds::unfed(kind) {
+        let _ = write!(text, "; {}", feeds::unfed_words(&unfed));
     }
     for link in &kind.refs {
         let target = link.kind.as_ref().map_or("any kind", |kind| kind.as_str());
