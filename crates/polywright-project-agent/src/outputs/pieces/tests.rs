@@ -473,16 +473,24 @@ fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lan
     assert_eq!((tile.width(), tile.height()), (32, 32), "kept as drawn");
     // A record that can't be read, in a task of its own.
     let (unit, dir) = rig();
-    let records = dir.join(".polywright/items/tileset");
-    std::fs::create_dir_all(&records).unwrap();
-    std::fs::write(records.join("pond.yaml"), "not: [yaml").unwrap();
     stage(&dir, &[("1.png", drawn(32))]);
+    unit.rig.store.fail.set("load_item");
     let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    unit.rig.store.fail.clear("load_item");
     assert!(
         says(&result.notes, "PolyWright couldn't read tileset/pond"),
         "{:?}",
         result.notes
     );
+    // Nor one the task was given.
+    let (unit, dir) = rig();
+    let records = dir.join(".polywright/items/tileset");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join("pond.yaml"), "not: [yaml").unwrap();
+    stage(&dir, &[("1.png", drawn(32))]);
+    let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    let said = "PolyWright couldn't read what the task was given: tileset/pond";
+    assert!(says(&result.notes, said), "{:?}", result.notes);
 }
 
 #[test]

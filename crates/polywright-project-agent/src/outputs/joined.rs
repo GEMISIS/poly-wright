@@ -115,7 +115,9 @@ impl Service {
                 .slot(key.kind.as_str(), slot)
                 .ok_or_else(|| format!("{} has no part {slot:?}", key.kind))
                 .and_then(|_| {
-                    self.land_output(landing, &output, (&key, slot, None), mime, checked)
+                    self.land_output(landing, &output, (&key, slot, None, false), mime, checked)
+                        .map(super::handed_back::Landed::into_part)
+                        .map_err(super::handed_back::Unkept::said)
                 });
             let part = match kept {
                 Ok(part) => part,

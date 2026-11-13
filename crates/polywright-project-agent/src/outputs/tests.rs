@@ -3,7 +3,7 @@
 use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
-use polywright_core::landing::Lander;
+use polywright_core::landing::{FileChange, Lander};
 use polywright_core::task::{TaskDisposition, TaskLanding};
 use polywright_core::{ItemId, TaskId};
 
@@ -1359,3 +1359,5 @@ fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
     assert!(!said.notes.is_empty());
     assert!(!dir.join(joined).exists());
 }
+
+mod handed;
