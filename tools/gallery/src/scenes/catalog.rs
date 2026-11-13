@@ -10,6 +10,7 @@
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
+//! | `view-table-unnamed` | `view.table` (themes led by a name none holds; defaults for unset fields) | — |
 //! | `view-table-files` | `view.table` (the project's files: path and size) | — |
 //! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
@@ -164,6 +165,40 @@ refs:
     })
 }
 
+/// A table led by `name` over themes saved with a `title` (or nothing but
+/// a mood), and a `hp` that one hero never set (#313): each row says which
+/// item it is, and an unset cell shows the kind's default, as the form does.
+fn unnamed() -> Scene {
+    Scene::script("view-table-unnamed", |stage| {
+        let hero = r#"
+id: hero
+name: Hero
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    hp: { type: integer, default: 100 }
+    mana: { type: integer, default: 50 }
+"#;
+        let theme = r#"
+id: theme
+name: Theme
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    mood: { type: string }
+"#;
+        let model = crate::model::Model::new(&[hero, theme]);
+        model.create("theme", "dusk", json!({"title": "Dusk", "mood": "calm"}));
+        model.create("theme", "dawn", json!({"mood": "bright"}));
+        model.create("hero", "ann", json!({"title": "Ann"}));
+        model.create("hero", "bob", json!({"title": "Bob", "hp": 70, "mana": 20}));
+        let yaml = "panel_id: roster\ntitle: \"Roster\"\nlayout: { split: { direction: vertical, ratio: 0.5, a: themes, b: heroes } }\ncomponents:\n  - slot: themes\n    component: view.table\n    bind: { items: [theme] }\n    props: { columns: [name, mood] }\n  - slot: heroes\n    component: view.table\n    bind: { items: [hero] }\n    props: { columns: [title, hp, mana] }\n";
+        kit::open(stage, model, &[yaml]);
+    })
+}
+
 /// The project's files, listed by path and size: the path says which file
 /// a row is, so the table leads with it and adds no Title column.
 fn files() -> Scene {
@@ -214,6 +249,7 @@ pub fn scenes() -> Vec<Scene> {
             "panel_id: downloads\ntitle: \"Downloads\"\nlayout: { single: list }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [download] }\n    props:\n      columns: [name, size]\n      caption: \"Owner unavailable: the download kind has no owner field\"\n".to_owned(),
         ),
         files(),
+        unnamed(),
         tile_rows(),
         ref_where(),
         scene(

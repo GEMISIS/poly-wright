@@ -80,6 +80,12 @@ pub struct Column {
     /// Whether its rows are files, as the binding says (its kind is `file`
     /// or extends it): a file's name then shows its path.
     pub files: bool,
+    /// What the kind's schema gives a row that has set nothing for it: shown
+    /// as the form shows it ([`with_units`] reads it).
+    pub default: Option<Value>,
+    /// Whether it leads the table: a row with nothing in it is called by its
+    /// title ([`item_title`]) instead, so a row always says which item it is.
+    pub lead: bool,
 }
 
 /// The units a count of bytes is read in, smallest first.
@@ -98,6 +104,7 @@ pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
             let field = fields.iter().find(|field| field.key == column.spec);
             Column {
                 unit: field.and_then(|field| field.unit.clone()),
+                default: field.and_then(|field| field.default.clone()),
                 numeric: field.is_some_and(|field| {
                     matches!(field.kind, FieldKind::Number | FieldKind::Integer)
                 }),
@@ -177,7 +184,11 @@ pub fn with_numbers(columns: Vec<Column>, items: &[SliceItem]) -> Vec<Column> {
 /// 10's Godot table listed bare byte counts).
 pub fn shown(item: &SliceItem, column: &Column) -> String {
     let text = cell_of(item, column);
-    let number = item.fields.get(&column.spec).and_then(Value::as_f64);
+    let number = item
+        .fields
+        .get(&column.spec)
+        .or(column.default.as_ref())
+        .and_then(Value::as_f64);
     match (column.unit.as_deref(), number) {
         (Some("bytes"), Some(bytes)) => match column.size_unit {
             Some(unit) => in_unit(bytes, unit),
@@ -220,7 +231,7 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
         }
         named
     };
-    let columns = specs
+    let columns: Vec<Column> = specs
         .into_iter()
         .map(|spec| Column {
             header: match spec.strip_prefix(PART_STATUS) {
@@ -232,6 +243,16 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             numeric: false,
             size_unit: None,
             files,
+            default: None,
+            lead: false,
+        })
+        .collect();
+    let columns = columns
+        .into_iter()
+        .enumerate()
+        .map(|(at, column)| Column {
+            lead: at == 0,
+            ..column
         })
         .collect();
     let schema = kind_of(cx, items).and_then(|kind| cx.host.kind_schema(kind));
@@ -303,7 +324,15 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem], files: bool) -> Vec<String> {
 /// What `column` shows for `item`, a file's name as its path when the
 /// column's rows are files or the item is one.
 fn cell_of(item: &SliceItem, column: &Column) -> String {
-    cell_as(item, &column.spec, column.files || item.kind == FILE_KIND)
+    let file = column.files || item.kind == FILE_KIND;
+    let text = match (item.fields.get(&column.spec), &column.default) {
+        (None, Some(default)) => value_text(&column.spec, Some(default)),
+        _ => cell_as(item, &column.spec, file),
+    };
+    match column.lead && text.trim().is_empty() {
+        true => item_title(item),
+        false => text,
+    }
 }
 
 /// What a column shows for `item`.
@@ -336,16 +365,21 @@ fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
                 (name, _) => name.unwrap_or_default().to_owned(),
             }
         }
-        _ => match item.fields.get(spec) {
-            Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
-            // A list of objects by how many, as "6 tiles", not as JSON
-            // (live run 2026-11-10's tile sets).
-            Some(Value::Array(rows)) if !rows.is_empty() && rows.iter().all(Value::is_object) => {
-                count_rows(rows.len(), &humanize(spec), None)
-            }
-            Some(value) => json_text(value),
-            None => String::new(),
-        },
+        _ => value_text(spec, item.fields.get(spec)),
+    }
+}
+
+/// What a cell of the field `spec` shows for its `value`, empty for none.
+fn value_text(spec: &str, value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
+        // A list of objects by how many, as "6 tiles", not as JSON
+        // (live run 2026-11-10's tile sets).
+        Some(Value::Array(rows)) if !rows.is_empty() && rows.iter().all(Value::is_object) => {
+            count_rows(rows.len(), &humanize(spec), None)
+        }
+        Some(value) => json_text(value),
+        None => String::new(),
     }
 }
 
