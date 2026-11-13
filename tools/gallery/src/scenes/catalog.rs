@@ -6,6 +6,7 @@
 //! |---|---|---|
 //! | `view-field-grid` | `view.field_grid` | `ctl.field_edit`, `ctl.annotate` |
 //! | `view-field-grid-rows` | `view.field_grid` (a tile set's three tiles as rows) | `ctl.field_edit` |
+//! | `view-field-grid-where` | `view.field_grid` (links that take only some items: none held, two, one flagged) | `ctl.field_edit` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
@@ -30,6 +31,7 @@
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
 
+use panel_spec::slice::Mutation;
 use serde_json::json;
 
 use super::Scene;
@@ -79,6 +81,84 @@ parts:
             "view.field_grid",
             "{ item: tileset/pond }",
             "    controllers: [ctl.field_edit]\n",
+        );
+        kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// Three meetings' forms, whose reviewers are people who review or lead
+/// and whose chair leads (#269: a link offered every item of its kind, and
+/// drew them as if held). The first holds nothing, the second two
+/// reviewers and its chair, the third a reviewer who has since become an
+/// author and a chair who doesn't lead: kept, and flagged.
+fn ref_where() -> Scene {
+    Scene::script("view-field-grid-where", |stage| {
+        let person = r#"
+id: person
+name: Person
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    role: { type: string, enum: [author, reviewer, lead], default: author }
+"#;
+        let meeting = r#"
+id: meeting
+name: Meeting
+fields: { type: object, properties: { title: { type: string } }, x-order: [title] }
+refs:
+  - name: reviewers
+    kind: person
+    many: true
+    description: Who reviews what the meeting decides.
+    where: { role: [reviewer, lead] }
+  - name: chair
+    kind: person
+    description: Who runs it.
+    where: { role: lead }
+"#;
+        let model = crate::model::Model::new(&[person, meeting]);
+        for (id, name, role) in [
+            ("ada", "Ada Okafor", "lead"),
+            ("bo", "Bo Lindqvist", "reviewer"),
+            ("cy", "Cy Park", "reviewer"),
+            ("dee", "Dee Moreau", "reviewer"),
+            ("eli", "Eli Santos", "author"),
+        ] {
+            model.create("person", id, json!({"name": name, "role": role}));
+        }
+        for (id, title) in [
+            ("kickoff", "Kickoff"),
+            ("design-review", "Design review"),
+            ("launch-check", "Launch check"),
+        ] {
+            model.create("meeting", id, json!({"title": title}));
+        }
+        model.link("meeting/design-review", "reviewers", "person/bo");
+        model.link("meeting/design-review", "reviewers", "person/cy");
+        model.link("meeting/design-review", "chair", "person/ada");
+        model.link("meeting/launch-check", "reviewers", "person/dee");
+        model.link("meeting/launch-check", "reviewers", "person/cy");
+        model.link("meeting/launch-check", "chair", "person/ada");
+        // Dee moves to writing, and Ada hands the lead to no one: both are
+        // kept where they are linked, and flagged.
+        for (who, role) in [("person/dee", "author"), ("person/ada", "reviewer")] {
+            model.apply(Mutation::SetField {
+                item: who.to_owned(),
+                path: "/role".to_owned(),
+                value: json!(role),
+            });
+        }
+        let form = |slot: &str, item: &str| {
+            format!(
+                "  - slot: {slot}\n    component: view.field_grid\n    bind: {{ item: meeting/{item} }}\n    props: {{ fields: [title, reviewers, chair] }}\n    controllers: [ctl.field_edit]\n"
+            )
+        };
+        let yaml = format!(
+            "panel_id: meetings\ntitle: \"Meetings\"\nlayout: {{ split: {{ direction: horizontal, ratio: 0.33, a: empty, b: {{ split: {{ direction: horizontal, a: held, b: flagged }} }} }} }}\ncomponents:\n{}{}{}",
+            form("empty", "kickoff"),
+            form("held", "design-review"),
+            form("flagged", "launch-check"),
         );
         kit::open(stage, model, &[&yaml]);
     })
@@ -135,6 +215,7 @@ pub fn scenes() -> Vec<Scene> {
         ),
         files(),
         tile_rows(),
+        ref_where(),
         scene(
             "view-gallery",
             single(

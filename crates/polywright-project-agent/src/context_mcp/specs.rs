@@ -112,7 +112,8 @@ pub(super) fn definition() -> Value {
             "name": {"type": "string"},
             "kind": {"type": "string"},
             "many": {"type": "boolean"},
-            "description": {"type": "string"}
+            "description": {"type": "string"},
+            "where": {"type": "object", "description": "Which of the kind's items it takes: field name to a value, or to a list meaning any one of them (a list field holding any one)."}
         }),
         &["name"],
     );

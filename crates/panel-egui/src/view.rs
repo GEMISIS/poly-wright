@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Id, Rect, TextureId, Ui};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, Playback, Region};
-use panel_spec::{Action, ActionState, EditPolicy, Origin};
+use panel_spec::{Action, ActionState, EditPolicy, Origin, Pick};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
@@ -95,9 +95,21 @@ pub trait ViewHost {
         None
     }
 
-    /// The items of `kind` a ref field can point at, as `(key, label)`.
-    fn pickable(&self, _kind: &str) -> Vec<(String, String)> {
-        Vec::new()
+    /// The items of `kind` a ref field can point at, each marked whether a
+    /// link that takes only the items matching `filter` (its
+    /// [`panel_spec::schema::WHERE_MARK`]; empty for every one) takes it.
+    /// The matching is the model's, not the host's to redo: the app's
+    /// hosts hand it to their model snapshot's picks, which work it out
+    /// once and share it.
+    fn pickable(&self, _kind: &str, _filter: &Map<String, Value>) -> Arc<Vec<Pick>> {
+        Arc::default()
+    }
+
+    /// Why a link whose `where` is `filter` doesn't take the item `key` of
+    /// `kind`, for a held item its picker flags; `None` when it does, or
+    /// the host can't say.
+    fn pick_misfit(&self, _kind: &str, _filter: &Map<String, Value>, _key: &str) -> Option<String> {
+        None
     }
 
     /// A texture for the picture in `slot` of item `item`, at most

@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord, PartStatus as FileStatus};
-use crate::kind::KindCatalog;
+use crate::kind::{ItemFilter, KindCatalog};
 use panel_spec::address::is_inline_json;
 
 use crate::log::LogQuery;
@@ -323,7 +323,10 @@ impl Resolver<'_> {
                 }
                 // Kind by kind, so a backend that projects a core kind
                 // (tasks, agents) answers for it without listing it with
-                // every item.
+                // every item. The filter matches as a ref's `where` does:
+                // a value, or one of a list; the kind's default for a field
+                // an item leaves out.
+                let filter = ItemFilter::from(filter);
                 let mut items = Vec::new();
                 for def in self.catalog.kinds() {
                     if !self.catalog.is_a(def.id.as_str(), kind) {
@@ -338,7 +341,12 @@ impl Resolver<'_> {
                         records
                             .iter()
                             .filter(|i| i.tombstone.is_none())
-                            .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
+                            .filter(|i| {
+                                let value_of = |field: &str| {
+                                    self.catalog.field_value(def.id.as_str(), &i.fields, field)
+                                };
+                                filter.matches(value_of)
+                            })
                             .map(|i| self.slice(i)),
                     );
                 }

@@ -9,7 +9,8 @@ impl KindDef {
     /// Its fields' schema as views are handed it: with each of its links
     /// a field of no name taken yet, marked
     /// [`schema::LINK_MARK`], an item picker of the kind it
-    /// links to (a list of them for a link to many), so a form edits it.
+    /// links to (a list of them for a link to many), so a form edits it;
+    /// with its `where`, when it has one, as [`schema::WHERE_MARK`].
     /// `None` when it has neither fields nor links.
     pub fn view_schema(&self) -> Option<Value> {
         if self.refs.is_empty() {
@@ -39,6 +40,9 @@ impl KindDef {
                 false => one,
             };
             property[schema::LINK_MARK] = Value::Bool(true);
+            if !link.filter.is_empty() {
+                property[schema::WHERE_MARK] = serde_json::json!(link.filter);
+            }
             if !link.description.is_empty() {
                 property["description"] = Value::String(link.description.clone());
             }

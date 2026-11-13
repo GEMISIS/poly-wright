@@ -19,7 +19,8 @@ impl PanelHost for Bare {
 fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     let host = Bare;
     assert!(host.kind_schema("k").is_none());
-    assert!(host.pickable("k").is_empty());
+    assert!(host.pickable("k", &Map::new()).is_empty());
+    assert!(host.pick_misfit("k", &Map::new(), "k/a").is_none());
     assert!(host.image("k/a", "s", 64).is_none());
     assert_eq!(host.kind_policy("k"), EditPolicy::Authored);
     assert!(host.tombstone("k/a").is_none());

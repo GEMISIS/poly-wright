@@ -144,11 +144,15 @@ fn the_host_answers_from_the_model_and_the_project_s_files() {
     assert_eq!(host.kind_extends("hero"), None);
     assert_eq!(host.kind_extends("nothing"), None);
     assert!(
-        host.pickable("hero")
+        host.pickable("hero", &serde_json::Map::new())
             .iter()
-            .any(|(key, _)| key == "hero/hop-the-frog")
+            .any(|pick| pick.key == "hero/hop-the-frog")
     );
-    assert!(host.pickable("nothing").is_empty());
+    assert!(host.pickable("nothing", &serde_json::Map::new()).is_empty());
+    assert!(
+        host.pick_misfit("hero", &serde_json::Map::new(), "hero/hop-the-frog")
+            .is_none()
+    );
     assert_eq!(host.kind_policy("hero"), EditPolicy::Authored);
     assert_eq!(host.kind_policy("nothing"), EditPolicy::Authored);
     // No sound was ever made; a part that is no sound has no timeline.

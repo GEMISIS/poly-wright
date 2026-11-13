@@ -297,6 +297,20 @@ fn stored(item: &SliceItem, field: &Field) -> Value {
     }
 }
 
+/// What a [`FieldKind::Item`] says of the items it points at.
+struct Link<'a> {
+    /// The kind.
+    kind: &'a str,
+    /// Whether it holds many.
+    many: &'a bool,
+    /// Whether it is one of the item's links.
+    link: &'a bool,
+    /// Which of the kind's items it takes.
+    filter: &'a serde_json::Map<String, Value>,
+    /// What is wrong with its `where`, when it no longer fits.
+    problem: Option<&'a str>,
+}
+
 /// One form's drawing context.
 struct Grid<'a> {
     cx: &'a ViewCx<'a>,
@@ -464,13 +478,13 @@ impl Grid<'_> {
     fn shown(&self, field: &Field, value: &Value) -> String {
         match (&field.kind, value) {
             (_, Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
-            (FieldKind::Item { kind, .. }, value) => {
-                let names = self.cx.host.pickable(kind);
+            (FieldKind::Item { kind, filter, .. }, value) => {
+                let names = self.cx.host.pickable(kind, filter);
                 let label = |key: &Value| {
                     names
                         .iter()
-                        .find(|(have, _)| Some(have.as_str()) == key.as_str())
-                        .map_or_else(|| json_text(key), |(_, label)| label.clone())
+                        .find(|pick| Some(pick.key.as_str()) == key.as_str())
+                        .map_or_else(|| json_text(key), |pick| pick.label.clone())
                 };
                 match value {
                     Value::Array(keys) => keys.iter().map(label).collect::<Vec<_>>().join(", "),
@@ -496,9 +510,21 @@ impl Grid<'_> {
     fn input(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
         let id = self.cx.id.with(&field.pointer);
         match &field.kind {
-            FieldKind::Item { kind, many, .. } => {
-                let items = self.cx.host.pickable(kind);
-                self.item(ui, field, id, items, *many, current);
+            FieldKind::Item {
+                kind,
+                many,
+                link,
+                filter,
+                problem,
+            } => {
+                let link = Link {
+                    kind,
+                    many,
+                    link,
+                    filter,
+                    problem: problem.as_deref(),
+                };
+                self.item(ui, field, id, link, current);
             }
             FieldKind::Rows(columns) => self.rows(ui, field, id, columns, current),
             FieldKind::Object(_) | FieldKind::Unsupported => self.read_only(ui, field, current),
@@ -517,19 +543,45 @@ impl Grid<'_> {
         }
     }
 
-    /// An item picker: a dropdown for one (with None), chips for many. A
-    /// key the field holds that no item has shows as missing, never as
-    /// None. With nothing to pick from, one is typed and many are a list.
-    fn item(
-        &mut self,
-        ui: &mut Ui,
-        field: &Field,
-        id: Id,
-        items: Vec<(String, String)>,
-        many: bool,
-        current: &Value,
-    ) {
-        if items.is_empty() {
+    /// An item picker. A link draws what it holds apart from what it can
+    /// add, offering only the items it takes ([`picker`]). Any other ref
+    /// is a dropdown for one (with None) and chips for many; a key it
+    /// holds that no item has shows as missing, never as None, and with
+    /// nothing to pick from, one is typed and many are a list.
+    fn item(&mut self, ui: &mut Ui, field: &Field, id: Id, link: Link<'_>, current: &Value) {
+        let Link {
+            kind,
+            many,
+            link,
+            filter,
+            problem,
+        } = link;
+        let picks = self.cx.host.pickable(kind, filter);
+        let theme = self.cx.theme;
+        if *link {
+            // A link's value is what it points at: its keys, for a link to
+            // many ([`stored`]).
+            let keys = current.as_array().map(Vec::as_slice).unwrap_or_default();
+            let host = self.cx.host;
+            let note = |key: &str| host.pick_misfit(kind, filter, key);
+            let choices = picker::Choices {
+                picks: &picks,
+                note: &note,
+                problem,
+            };
+            // Its own search for each item it is shown for.
+            let id = id.with(&self.item.key);
+            let picked = match (many, current) {
+                (true, _) => picker::many(ui, theme, field, id, &choices, keys),
+                (false, Value::Null) => picker::one(ui, theme, field, id, &choices, None),
+                (false, one) => picker::one(ui, theme, field, id, &choices, Some(one)),
+            };
+            if let Some(value) = picked {
+                self.edited(field, value, true);
+            }
+            return;
+        }
+        if picks.is_empty() {
             let edit = match many {
                 true => control::strings(ui, field, id, Place::Form, current),
                 false => control::text(ui, field, id, Place::Form, current),
@@ -542,8 +594,8 @@ impl Grid<'_> {
             (false, Value::Null) | (true, _) => Vec::new(),
             (false, one) => vec![one.clone()],
         };
-        let mut options: Vec<Value> = items.iter().map(|(key, _)| json!(key)).collect();
-        let mut labels: Vec<String> = items.into_iter().map(|(_, label)| label).collect();
+        let mut options: Vec<Value> = picks.iter().map(|pick| json!(pick.key)).collect();
+        let mut labels: Vec<String> = picks.iter().map(|pick| pick.label.clone()).collect();
         let gone: Vec<Value> = held
             .iter()
             .filter(|value| !options.contains(value))
@@ -553,7 +605,7 @@ impl Grid<'_> {
             labels.push(format!("{} {MISSING}", json_text(&value)));
             options.push(value);
         }
-        if many {
+        if *many {
             let edit = control::chips(ui, field, id, Place::Form, (&labels, &options), &held);
             self.apply(field, edit);
             return;
@@ -577,6 +629,7 @@ impl Grid<'_> {
 }
 
 mod control;
+mod picker;
 mod rows;
 
 #[cfg(test)]

@@ -94,10 +94,9 @@ fn model(store: &Store) -> ModelSnapshot {
         };
         model.kinds.insert(def.id.to_string(), view);
     }
-    model.pickable.insert(
-        "entry".to_owned(),
-        vec![("entry/a".to_owned(), "First".to_owned())],
-    );
+    model
+        .pickable
+        .push("entry", "entry/a", "First", serde_json::Map::new());
     model
 }
 
@@ -266,8 +265,12 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
     assert_eq!(host.kind_schema("ghost"), None);
     assert_eq!(host.kind_extends("entry"), None);
     assert_eq!(host.kind_extends("ghost"), None);
-    assert_eq!(host.pickable("entry").len(), 1);
-    assert!(host.pickable("ghost").is_empty());
+    assert_eq!(host.pickable("entry", &serde_json::Map::new()).len(), 1);
+    assert!(host.pickable("ghost", &serde_json::Map::new()).is_empty());
+    assert!(
+        host.pick_misfit("entry", &serde_json::Map::new(), "entry/a")
+            .is_none()
+    );
     assert_eq!(host.kind_policy("ghost"), EditPolicy::Authored);
     assert_eq!(host.kind_policy("entry"), model.kinds["entry"].policy);
     assert!(host.image("entry/a", "picture", 64).is_some());

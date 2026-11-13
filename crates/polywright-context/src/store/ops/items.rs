@@ -318,15 +318,18 @@ fn has_link(ctx: &Ctx<'_>, kind: &str, link: &str) -> Result<bool, Refusal> {
 }
 
 /// Link `from` to `to` through `link`. Linking what is linked already
-/// changes nothing; a link that takes one item is replaced.
+/// changes nothing; a link that takes one item is replaced; an item the
+/// link's `where` doesn't take is refused, with why.
 pub(super) fn add_link(ctx: &Ctx<'_>, from: &str, link: &str, to: &str) -> Result<Plan, Refusal> {
     let before = ctx.changeable(from, MutationKind::AddLink)?;
     has_link(ctx, before.kind.as_str(), link)?;
-    let target = ctx.live(to)?.key();
+    let record = ctx.live(to)?;
+    let target = record.key();
     let linked = |r: &ItemRef| r.name == link && r.key() == target;
     if before.refs.iter().any(linked) {
         return Ok(Plan::default());
     }
+    ctx.takes(before.kind.as_str(), link, &record)?;
     let single = ctx
         .catalog
         .reference(before.kind.as_str(), link)

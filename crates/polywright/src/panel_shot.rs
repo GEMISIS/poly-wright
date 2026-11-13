@@ -186,13 +186,21 @@ impl ViewHost for SceneHost<'_> {
         self.scene.model.kinds.get(kind)?.extends.clone()
     }
 
-    fn pickable(&self, kind: &str) -> Vec<(String, String)> {
-        self.scene
-            .model
-            .pickable
-            .get(kind)
-            .cloned()
-            .unwrap_or_default()
+    fn pickable(
+        &self,
+        kind: &str,
+        filter: &serde_json::Map<String, Value>,
+    ) -> std::sync::Arc<Vec<panel_spec::Pick>> {
+        self.scene.model.pickable.picks(kind, filter)
+    }
+
+    fn pick_misfit(
+        &self,
+        kind: &str,
+        filter: &serde_json::Map<String, Value>,
+        key: &str,
+    ) -> Option<String> {
+        self.scene.model.pickable.misfit(kind, filter, key)
     }
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<egui::TextureId> {

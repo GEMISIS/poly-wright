@@ -160,7 +160,8 @@ fn a_brand_assets_panel_lists_resolves_edits_and_refreshes() {
     assert_eq!(panel.saved, None);
     // The model snapshot names the kind.
     assert!(model.kinds.contains_key("brand_asset"));
-    assert_eq!(model.pickable["brand_asset"].len(), 2);
+    let empty = serde_json::Map::new();
+    assert_eq!(model.pickable.picks("brand_asset", &empty).len(), 2);
 
     // The table and the details resolve.
     let (table, details) = bindings();

@@ -114,6 +114,14 @@ every part:
   picture's width and height, a map's width, height, its `tileset` (one of
   the kind's one-item refs, to the tile set's kind) and the entities the
   request places on it (start, goal, enemies, pickups).
+A ref is {"name", "kind", "many", "description"}. Whenever its name is
+narrower than its kind, give it a `where`: which of that kind's items it
+takes, by a field of that kind with options: a value, or a list meaning
+any one of them (on a list field, holding any one). A meeting's `reviewers` among `person` items take
+{"role": ["reviewer", "lead"]}; a podcast episode's `background_tracks`
+among `track` items take {"use": "background"}. Without it the ref's
+picker offers every item of the kind, the wrong ones too; add the field
+and its options to the linked kind when it has none to pick by.
 Keep sizes consistent across linked kinds: a map's tiles are its tile
 set's tile_size, a sprite that walks a map is sized to its tiles. Every
 asset the request names is a part with a complete spec. A sound's or

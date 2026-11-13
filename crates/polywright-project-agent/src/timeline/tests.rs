@@ -74,6 +74,82 @@ fn a_panel_edit_shows_in_the_timeline_and_undoes_from_it() {
     });
 }
 
+/// `mutation` from a panel, by the user.
+fn by_user(mutation: Mutation) -> Envelope {
+    let origin = Origin::Panel {
+        id: "meetings".to_owned(),
+    };
+    Envelope::new(mutation, Actor::User, origin)
+}
+
+#[test]
+fn undoing_the_removal_of_a_link_its_where_no_longer_takes_says_why_and_changes_nothing() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    let store = service.model();
+    let person = json!({"name": "Person", "fields": {"type": "object", "properties": {
+        "name": {"type": "string"},
+        "role": {"type": "string", "enum": ["author", "reviewer"]}
+    }}});
+    let meeting = json!({"name": "Meeting", "refs": [
+        {"name": "reviewers", "kind": "person", "many": true, "where": {"role": "reviewer"}}
+    ]});
+    let apply = |mutation: Mutation| store.apply(by_user(mutation)).unwrap();
+    apply(Mutation::RegisterType {
+        kind: "person".into(),
+        definition: person,
+    });
+    apply(Mutation::RegisterType {
+        kind: "meeting".into(),
+        definition: meeting,
+    });
+    for (kind, id, fields) in [
+        ("person", "bo", json!({"name": "Bo", "role": "reviewer"})),
+        ("meeting", "standup", json!({})),
+    ] {
+        apply(Mutation::CreateItem {
+            kind: kind.into(),
+            id: Some(id.into()),
+            fields: fields.as_object().unwrap().clone(),
+        });
+    }
+    let link = |add: bool| {
+        let (from, link, to) = (
+            "meeting/standup".into(),
+            "reviewers".into(),
+            "person/bo".into(),
+        );
+        match add {
+            true => Mutation::AddLink { from, link, to },
+            false => Mutation::RemoveLink { from, link, to },
+        }
+    };
+    apply(link(true));
+    // Bo stops reviewing: the link is kept, flagged; then it is removed.
+    apply(Mutation::SetField {
+        item: "person/bo".into(),
+        path: "/role".into(),
+        value: json!("author"),
+    });
+    let removed = apply(link(false)).seq.unwrap();
+    service.undo_entry(removed, false);
+    let said = wait_for(&unit, "the refusal", |event| match event {
+        Event::Notice { text, .. } if text.starts_with("That change couldn't be undone") => {
+            Some(text.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        said,
+        "That change couldn't be undone: it would link meeting/standup to person/bo again, \
+         which its reviewers no longer takes: Reviewers takes a person whose role is reviewer; \
+         Bo's role is author"
+    );
+    let standup = polywright_context::item::ItemKey::parse("meeting/standup").unwrap();
+    let standup = store.backend().load_item(&standup).unwrap().unwrap();
+    assert!(standup.refs.is_empty(), "{:?}", standup.refs);
+}
+
 #[test]
 fn a_landing_is_logged_and_its_undo_reaches_the_lander() {
     let unit = Rig::new(Vec::new()).unit();

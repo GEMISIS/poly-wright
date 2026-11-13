@@ -565,7 +565,7 @@ impl Service {
             text.push_str("This project has no kinds of its own yet.\n");
         }
         for kind in own.into_iter().chain(core) {
-            kind_line(&mut text, kind);
+            kind_line(&mut text, kind, &catalog);
         }
         text.trim_end().to_string()
     }
@@ -631,8 +631,9 @@ pub(crate) fn describe(text: &mut String, item: &ItemRecord, lead: &str) {
     text.push('\n');
 }
 
-/// One line about `kind` into `text`.
-fn kind_line(text: &mut String, kind: &KindDef) {
+/// One line about `kind` into `text`, its links' `where`s worded as
+/// `catalog`'s kinds call their fields.
+fn kind_line(text: &mut String, kind: &KindDef, catalog: &KindCatalog) {
     let _ = write!(text, "- {} ({})", kind.id, kind.name);
     if !kind.description.is_empty() {
         let _ = write!(text, ": {}", kind.description);
@@ -658,6 +659,11 @@ fn kind_line(text: &mut String, kind: &KindDef) {
         let target = link.kind.as_ref().map_or("any kind", |kind| kind.as_str());
         let many = if link.many { ", many" } else { "" };
         let _ = write!(text, "; links {} to {target}{many}", link.name);
+        // Which of them it takes, so an agent links only those.
+        if !link.filter.is_empty() {
+            let picked = catalog.describe_filter(target, &link.filter);
+            let _ = write!(text, " whose {picked}");
+        }
     }
     if let Some(layout) = &kind.layout {
         let _ = write!(text, "; files go in {}/{}", layout.folder, layout.file);

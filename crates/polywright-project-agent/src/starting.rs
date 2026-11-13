@@ -51,8 +51,8 @@ use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::creation::AgentOutcome;
 use polywright_core::kind::{
-    ContractRef, DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot,
-    RefDef, adopt, contracts, lint,
+    ContractRef, DEFAULT_LAYOUT_FILE, ItemFilter, KindCatalog, KindDef, KindId, KindRef, Layout,
+    PartSlot, RefDef, adopt, contracts, lint,
 };
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA, needs_a_model};
 use polywright_core::store::StoreError;
@@ -619,6 +619,7 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
                 kind: Some(KindId::new(link.kind.trim())?),
                 many: link.many,
                 description: link.description.clone(),
+                filter: ItemFilter(link.filter.clone()),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

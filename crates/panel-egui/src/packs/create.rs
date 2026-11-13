@@ -108,9 +108,9 @@ impl ControllerPack for Create {
                 let schema = cx.host.kind_schema(kind);
                 let taken: Vec<String> = cx
                     .host
-                    .pickable(kind)
-                    .into_iter()
-                    .map(|(_, label)| label)
+                    .pickable(kind, &serde_json::Map::new())
+                    .iter()
+                    .map(|pick| pick.label.clone())
                     .collect();
                 out.mutations.push(Mutation::CreateItem {
                     kind: kind.to_owned(),

@@ -104,12 +104,13 @@ pub enum Source {
     Named(String),
     /// One item.
     Item(ItemRef),
-    /// Every item of a kind whose fields equal `filter`'s values.
+    /// Every item of a kind whose fields match `filter`.
     Items {
         /// The kind.
         kind: String,
-        /// Field values every item must have (`{status: open}`); empty for
-        /// all.
+        /// Field values every item must have (`{status: open}`), or one of
+        /// a list of them (`{status: [open, held]}`; a list field holds
+        /// one), matched as a ref's `where` is; empty for all.
         filter: Map<String, Value>,
     },
     /// The items `from`'s link `link` points at.

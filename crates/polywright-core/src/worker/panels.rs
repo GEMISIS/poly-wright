@@ -40,6 +40,7 @@ use panel_spec::{Action, ActionKey, Binding, EditPolicy, PanelError};
 use serde_json::Value;
 
 use super::{DecodedImage, PreviewSurfaces, TrackInfo};
+pub use picks::Picks;
 
 /// A request to the project's panel host, from a panel on screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -514,8 +515,9 @@ impl HostedPanel {
 pub struct ModelSnapshot {
     /// Each kind, by id.
     pub kinds: BTreeMap<String, KindView>,
-    /// Each kind's items, as `(key, label)`.
-    pub pickable: BTreeMap<String, Vec<(String, String)>>,
+    /// Each kind's items a link's picker may offer, and which of them a
+    /// link takes ([`Picks::picks`]).
+    pub pickable: Picks,
     /// The model conflicts still open, each badged on its item until it
     /// is settled.
     pub conflicts: Vec<ConflictCard>,
@@ -594,6 +596,8 @@ pub fn selections_for(binding: &Binding, state: &ViewState) -> ViewState {
     }
     out
 }
+
+mod picks;
 
 #[cfg(test)]
 mod tests {

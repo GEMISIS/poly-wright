@@ -2370,3 +2370,241 @@ fn a_merge_keeps_the_survivor_s_file_where_its_slot_takes_one() {
     let paths: Vec<&str> = mira.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(paths, ["a.png"]);
 }
+
+/// A team: people, whose role is one of a few, and meetings whose
+/// reviewers are people who review.
+fn team() -> Store {
+    let items = MemoryItems::default();
+    let person = "id: person\nname: Person\nfields:\n  type: object\n  properties:\n    name: \
+                  {type: string}\n    role: {type: string, enum: [author, reviewer, lead], \
+                  default: author}\n";
+    let meeting = "id: meeting\nname: Meeting\nfields: {type: object, properties: {title: \
+                   {type: string}}}\nrefs:\n  - {name: reviewers, kind: person, many: true, \
+                   where: {role: [reviewer, lead]}}\n";
+    for text in [person, meeting] {
+        items
+            .save_kind(&panel_spec::yaml::from_yaml(text).unwrap())
+            .unwrap();
+    }
+    let store = Store::new(Arc::new(items));
+    create(
+        &store,
+        "person",
+        "ada",
+        json!({"name": "Ada", "role": "author"}),
+    )
+    .unwrap();
+    create(
+        &store,
+        "person",
+        "bo",
+        json!({"name": "Bo", "role": "reviewer"}),
+    )
+    .unwrap();
+    create(&store, "meeting", "standup", json!({"title": "Standup"})).unwrap();
+    store
+}
+
+#[test]
+fn a_link_takes_only_the_items_its_where_does_and_says_why_not() {
+    let store = team();
+    link_to(&store, "meeting/standup", "reviewers", "person/bo").unwrap();
+    let refused = link_to(&store, "meeting/standup", "reviewers", "person/ada").unwrap_err();
+    assert_eq!(code(&refused), ErrorCode::SchemaViolation);
+    assert_eq!(
+        refused.panel_error().message,
+        "Reviewers takes a person whose role is reviewer or lead; Ada's role is author"
+    );
+    // A held item whose field changed is kept, linking it again changes
+    // nothing, and the registry reports it.
+    store
+        .apply(env(set("person/bo", "/role", json!("author"))))
+        .unwrap();
+    assert_eq!(
+        link_to(&store, "meeting/standup", "reviewers", "person/bo")
+            .unwrap()
+            .seq,
+        None
+    );
+    assert_eq!(load(&store, "meeting/standup").refs.len(), 1);
+    let registry = store.describe_registry().unwrap();
+    assert_eq!(
+        registry.problems,
+        [
+            "meeting/standup's reviewers holds person/bo, which it doesn't take: Reviewers takes \
+          a person whose role is reviewer or lead; Bo's role is author"
+        ]
+    );
+    let reviewers = registry
+        .kinds
+        .iter()
+        .find(|kind| kind.id == "meeting")
+        .map(|kind| kind.refs[0].filter.clone())
+        .unwrap();
+    assert_eq!(reviewers.0["role"], json!(["reviewer", "lead"]));
+}
+
+#[test]
+fn a_whole_record_read_back_with_a_link_its_where_refuses_is_saved_whole_and_flagged() {
+    // A record applied as a fact (the file watcher's, a landing's) keeps
+    // what it says: its fields and the link, flagged like any held misfit.
+    let store = team();
+    let mut standup = load(&store, "meeting/standup");
+    standup
+        .fields
+        .insert("title".into(), json!("Daily standup"));
+    standup.refs.push(crate::item::ItemRef {
+        name: "reviewers".into(),
+        kind: KindId::new("person").unwrap(),
+        id: crate::ids::ItemId("ada".into()),
+    });
+    store
+        .apply_record(standup, Actor::System, Origin::System, None)
+        .unwrap();
+    let standup = load(&store, "meeting/standup");
+    assert_eq!(standup.fields["title"], json!("Daily standup"));
+    assert_eq!(standup.refs.len(), 1);
+    let problems = store.describe_registry().unwrap().problems;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].ends_with("Ada's role is author"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn undoing_a_links_removal_its_where_no_longer_takes_is_refused_and_changes_nothing() {
+    let store = team();
+    link_to(&store, "meeting/standup", "reviewers", "person/bo").unwrap();
+    store
+        .apply(env(set("person/bo", "/role", json!("author"))))
+        .unwrap();
+    let unlink = |to: &str| Mutation::RemoveLink {
+        from: "meeting/standup".into(),
+        link: "reviewers".into(),
+        to: to.into(),
+    };
+    let removed = store.apply(env(unlink("person/bo"))).unwrap();
+    let refused = store
+        .undo(removed.seq.unwrap(), Actor::User, false)
+        .unwrap_err();
+    assert_eq!(code(&refused), ErrorCode::SchemaViolation);
+    assert_eq!(
+        refused.panel_error().message,
+        "it would link meeting/standup to person/bo again, which its reviewers no longer \
+         takes: Reviewers takes a person whose role is reviewer or lead; Bo's role is author"
+    );
+    assert!(load(&store, "meeting/standup").refs.is_empty());
+    // A link to an item that matches, or is gone, comes back as it was.
+    store
+        .apply(env(set("person/bo", "/role", json!("lead"))))
+        .unwrap();
+    let undone = store
+        .undo(removed.seq.unwrap(), Actor::User, false)
+        .unwrap();
+    assert_eq!(load(&store, "meeting/standup").refs.len(), 1);
+    store.undo(undone.seq.unwrap(), Actor::User, false).unwrap();
+    store
+        .apply(env(Mutation::DeleteItem {
+            item: "person/bo".into(),
+        }))
+        .unwrap();
+    store.undo(removed.seq.unwrap(), Actor::User, true).unwrap();
+    assert_eq!(load(&store, "meeting/standup").refs.len(), 1);
+}
+
+#[test]
+fn a_landing_that_writes_the_linked_items_role_after_the_link_is_saved_and_not_flagged() {
+    let store = team();
+    let lander = agent("land");
+    let mut standup = load(&store, "meeting/standup");
+    standup.refs.push(crate::item::ItemRef {
+        name: "reviewers".into(),
+        kind: KindId::new("person").unwrap(),
+        id: crate::ids::ItemId("ada".into()),
+    });
+    store
+        .apply_record(standup, lander.clone(), Origin::System, None)
+        .unwrap();
+    let mut ada = load(&store, "person/ada");
+    ada.fields.insert("role".into(), json!("lead"));
+    store
+        .apply_record(ada, lander, Origin::System, None)
+        .unwrap();
+    assert_eq!(load(&store, "meeting/standup").refs.len(), 1);
+    assert!(store.describe_registry().unwrap().problems.is_empty());
+}
+
+#[test]
+fn a_kind_saved_with_a_change_that_breaks_anothers_where_is_refused_naming_it() {
+    let store = team();
+    let person = json!({"name": "Person", "fields": {"type": "object", "properties": {
+        "name": {"type": "string"},
+        "role": {"type": "string", "enum": ["author", "editor"]}
+    }}});
+    let refused = store
+        .apply(env(Mutation::RegisterType {
+            kind: "person".into(),
+            definition: person,
+        }))
+        .unwrap_err();
+    let message = refused.panel_error().message;
+    assert!(
+        message.contains("the kind \"meeting\": its ref \"reviewers\" picks by role reviewer"),
+        "{message}"
+    );
+    // A kind's own `where` that doesn't fit is refused too.
+    let meeting = json!({"name": "Meeting", "refs": [
+        {"name": "reviewers", "kind": "person", "many": true, "where": {"rank": "high"}}
+    ]});
+    let refused = store
+        .apply(env(Mutation::RegisterType {
+            kind: "meeting".into(),
+            definition: meeting,
+        }))
+        .unwrap_err();
+    assert!(
+        refused.panel_error().message.contains("picks by \"rank\""),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_list_of_items_filters_by_a_value_or_one_of_several() {
+    let store = team();
+    create(
+        &store,
+        "person",
+        "cy",
+        json!({"name": "Cy", "role": "lead"}),
+    )
+    .unwrap();
+    create(&store, "person", "dee", json!({"name": "Dee"})).unwrap();
+    let listed = |filter: serde_json::Value| -> Vec<String> {
+        let binding = panel_spec::Binding::new(panel_spec::Source::Items {
+            kind: "person".into(),
+            filter: fields(filter),
+        });
+        let slice = store
+            .resolve(
+                &binding,
+                &panel_spec::slice::ViewState::default(),
+                &std::collections::BTreeMap::new(),
+            )
+            .unwrap();
+        let panel_spec::slice::ModelSlice::Collection { items } = slice else {
+            panic!("{slice:?}");
+        };
+        items.into_iter().map(|item| item.key).collect()
+    };
+    assert_eq!(
+        listed(json!({"role": ["reviewer", "lead"]})),
+        ["person/bo", "person/cy"]
+    );
+    assert_eq!(listed(json!({"role": "lead"})), ["person/cy"]);
+    // Dee holds no role: hers is the kind's default.
+    assert_eq!(
+        listed(json!({"role": "author"})),
+        ["person/ada", "person/dee"]
+    );
+}
