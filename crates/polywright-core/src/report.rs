@@ -20,6 +20,8 @@ use polywright_context::bound::reads::ReadSite;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub mod answer;
+
 /// How a schema'd answer is handed in: whole, as the text of the submit
 /// tool's `content`. Live run 15's coder passed the fields as the tool's
 /// own arguments, with prose in `content`, and every submission was
@@ -370,6 +372,16 @@ pub enum Verdict {
     Pass,
     /// A check failed, or something it asked for was not made.
     Fail,
+}
+
+impl Verdict {
+    /// It in words, for a person: "Its own check passed".
+    pub fn said(self) -> &'static str {
+        match self {
+            Self::Pass => "Its own check passed",
+            Self::Fail => "Its own check failed",
+        }
+    }
 }
 
 /// One thing a project agent's check found.

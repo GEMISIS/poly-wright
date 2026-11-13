@@ -10,6 +10,7 @@ use polywright_core::task::TaskRecord;
 use super::Ctx;
 use super::agents::{self, Clock};
 use crate::icons::Icon;
+use crate::model::Model;
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, space};
 use crate::views::common::task_elapsed;
@@ -202,7 +203,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                     });
                 }
             });
-            body(ui, record, &model.tasks, ui_state, &mut out, clock);
+            body(ui, record, model, ui_state, &mut out, clock);
         });
 }
 
@@ -210,12 +211,13 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
 fn body(
     ui: &mut Ui,
     record: &TaskRecord,
-    tasks: &Tasks,
+    model: &Model,
     ui_state: &mut UiState,
     out: &mut Out<'_>,
     clock: Clock,
 ) {
     let p = colors(ui);
+    let tasks = &model.tasks;
     if let Some(request) = tasks.needs_input.get(&record.id) {
         approval(ui, &record.id, request, tasks, ui_state, out);
     }
@@ -234,8 +236,14 @@ fn body(
             .collect();
         markdown(ui, &list.join("\n"));
     }
-    let tree_ui = &mut ui_state.chat.agents;
-    let shown = agents::section(ui, record, tasks, tree_ui, out, clock);
+    let state = agents::Section {
+        tree_ui: &mut ui_state.chat.agents,
+        pictures: &mut ui_state.attachments,
+    };
+    let shown = agents::section(ui, record, model, state, out, clock);
+    if let Some(path) = ui_state.chat.agents.open_file.take() {
+        ui_state.open_file(&path);
+    }
     if let (false, Some(line)) = (shown, sub_agents_line(record.sub_agents)) {
         section(ui, "Sub-agents");
         ui.label(Text::Callout.color(line, p.text_secondary));
@@ -253,10 +261,8 @@ fn body(
         if !result.changed_files.is_empty() {
             ui.add_space(space::S8);
             for file in &result.changed_files {
-                let path = crate::format::truncate_middle(&file.path, 48);
-                if file.change == polywright_core::task::FileChange::Deleted {
-                    ui.label(Text::Mono.color(path, p.text_tertiary));
-                } else if text_link(ui, &path, Text::Mono).clicked() {
+                let open = file.change != polywright_core::task::FileChange::Deleted;
+                if file_line(ui, &file.path, open, PATH_CHARS) {
                     ui_state.open_file(&file.path);
                 }
             }
@@ -298,6 +304,26 @@ fn body(
         });
     }
     ui.add_space(space::S12);
+}
+
+/// The most characters of a path a task's details show; a longer one is
+/// cut in the middle.
+pub(crate) const PATH_CHARS: usize = 48;
+
+/// A file's path, cut in the middle to `chars`: a link that opens it when
+/// `open`, quiet text when it can't be opened (deleted, or not in the
+/// project). Whether the link was clicked.
+pub(crate) fn file_line(ui: &mut Ui, path: &str, open: bool, chars: usize) -> bool {
+    let shown = crate::format::truncate_middle(path, chars);
+    if !open {
+        let p = colors(ui);
+        ui.label(Text::Mono.color(shown, p.text_tertiary))
+            .on_hover_text(path);
+        return false;
+    }
+    text_link(ui, &shown, Text::Mono)
+        .on_hover_text(path)
+        .clicked()
 }
 
 /// What a task's details say about the areas its changes touch, when they

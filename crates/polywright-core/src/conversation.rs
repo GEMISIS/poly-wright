@@ -298,24 +298,24 @@ pub const SUMMARY_CHARS: usize = 200;
 
 /// A task's summary as the chat shows it: a line a person reads, and, when
 /// the summary is an agent's JSON answer, that answer as pretty JSON for a
-/// Details disclosure. What follows the answer's first whole JSON value (a
-/// stray `}`, a closing fence, a note) is passed over, as the agent
-/// creator's own check passes it over. Anything else is shown as it is.
+/// Details disclosure. Where the JSON is, and what may follow it (a stray
+/// `}`, a closing fence, a note), is decided as an agent's page decides it
+/// ([`crate::report::answer::find`]). Broken JSON, such as an answer cut
+/// short, puts its text behind Details. Anything else is shown as it is.
 pub fn shown_summary(summary: &str) -> (String, Option<String>) {
-    let trimmed = summary.trim();
-    let first = || {
-        let mut values = serde_json::Deserializer::from_str(trimmed).into_iter();
-        values.next().and_then(Result::ok)
-    };
-    let json: Option<serde_json::Value> = (trimmed.starts_with('{') || trimmed.starts_with('['))
-        .then(first)
-        .flatten();
-    let Some(value) = json else {
-        return (summary.to_string(), None);
-    };
-    let details = serde_json::to_string_pretty(&value).unwrap_or_default();
-    (one_line(&value), Some(details))
+    use crate::report::answer::{Found, find};
+    match find(summary) {
+        Found::Json { value, .. } => {
+            let details = serde_json::to_string_pretty(&value).unwrap_or_default();
+            (one_line(&value), Some(details))
+        }
+        Found::Broken => (FINISHED.to_string(), Some(summary.trim().to_string())),
+        Found::Text => (summary.to_string(), None),
+    }
 }
+
+/// The line an answer reads as when nothing in it says what it did.
+const FINISHED: &str = "Finished. See Details.";
 
 /// The line a model design (`{verdict, kinds}`, the model designer's
 /// answer) reads as: the kinds it designed, by name, and what its review
@@ -340,9 +340,22 @@ fn kinds_line(value: &serde_json::Value) -> Option<String> {
     Some(format!("Designed {named}; {review}."))
 }
 
-/// The line a JSON answer reads as: a design names its agent, and a model
-/// design its kinds ([`kinds_line`]); otherwise its first summary,
-/// description, title or link.
+/// The line a project agent's checked report reads as: its verdict in
+/// words; and a coder's, its outcome, unless that is blank. `None` for any
+/// other answer.
+fn verdict_line(value: &serde_json::Value) -> Option<String> {
+    match crate::report::answer::report(value)? {
+        crate::report::TaskReport::Checked(report) => Some(format!("{}.", report.verdict.said())),
+        crate::report::TaskReport::Code(report) => {
+            Some(report.outcome).filter(|outcome| !outcome.trim().is_empty())
+        }
+    }
+}
+
+/// The line a JSON answer reads as: a design names its agent, a model
+/// design its kinds ([`kinds_line`]), and a report its verdict or outcome
+/// ([`verdict_line`]); otherwise its first summary, description, title or
+/// link.
 fn one_line(value: &serde_json::Value) -> String {
     let text = |key: &str| {
         value[key]
@@ -353,10 +366,13 @@ fn one_line(value: &serde_json::Value) -> String {
     let line = match (text("name"), value.get("graph"), kinds_line(value)) {
         (Some(name), Some(_), _) => format!("Designed the {name} agent."),
         (_, _, Some(kinds)) => kinds,
-        _ => ["summary", "description", "title", "issue_url", "url"]
-            .into_iter()
-            .find_map(text)
-            .map_or_else(|| "Finished. See Details.".to_string(), str::to_string),
+        _ => match verdict_line(value) {
+            Some(line) => line,
+            None => ["summary", "description", "title", "issue_url", "url"]
+                .into_iter()
+                .find_map(text)
+                .map_or_else(|| FINISHED.to_string(), str::to_string),
+        },
     };
     let first = line.lines().next().unwrap_or_default();
     match first.chars().count() > SUMMARY_CHARS {
@@ -739,6 +755,26 @@ mod tests {
         );
         let unlisted = r#"{"verdict": "approve", "summary": "No kinds."}"#;
         assert_eq!(shown_summary(unlisted).0, "No kinds.");
+        // Issue #265: a project agent's checked report says its verdict,
+        // and the coder's its outcome.
+        let checked =
+            r##"{"verdict": "fail", "findings": [], "report": "# Report", "beyond_focus": []}"##;
+        assert_eq!(shown_summary(checked).0, "Its own check failed.");
+        let code = crate::report::CodeReport::example();
+        assert_eq!(
+            shown_summary(&code).0,
+            "<one sentence: what the change does now>"
+        );
+        // A coder's report with a blank outcome says nothing empty.
+        let mut blank: serde_json::Value = serde_json::from_str(&code).unwrap();
+        blank["outcome"] = " ".into();
+        assert_eq!(shown_summary(&blank.to_string()).0, FINISHED);
+        // A report cut short puts its text behind Details.
+        let cut = "{\n  \"verdict\": \"fa";
+        assert_eq!(
+            shown_summary(cut),
+            (FINISHED.to_string(), Some(cut.to_string()))
+        );
     }
 
     #[test]

@@ -150,12 +150,18 @@ fn caption_strong(text: &str, color: Color32) -> RichText {
 /// Draw `text` as Markdown: paragraphs, headings, lists, quotes, tables,
 /// code and links. A diagram's source shows as code.
 pub(crate) fn markdown(ui: &mut Ui, text: &str) {
+    markdown_headed(ui, text, heading_style);
+}
+
+/// Draw `text` as [`markdown`] does, its headings set as `heading` says:
+/// quieter ones where the text sits inside something else.
+pub(crate) fn markdown_headed(ui: &mut Ui, text: &str, heading: fn(u8) -> Text) {
     let mut diagram = |ui: &mut Ui, _: usize, source: &str| code_block(ui, source);
     markdown_with(
         ui,
         text,
         Prose {
-            heading: heading_style,
+            heading,
             diagram: &mut diagram,
         },
     );
@@ -396,7 +402,7 @@ fn font_mono(style: Text) -> egui::FontId {
 /// A fenced code block: mono, on the inset background, selectable. Lines stay
 /// as written: a line wider than the block scrolls sideways inside it, and
 /// never spills out of it.
-fn code_block(ui: &mut Ui, code: &str) {
+pub(crate) fn code_block(ui: &mut Ui, code: &str) {
     let p = colors(ui);
     egui::Frame::NONE
         .fill(p.inset)

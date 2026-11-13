@@ -14,11 +14,12 @@
 //!
 //! A row says where its agent stands and what it is doing, how long it
 //! has run, and what it worked, used and cost; a row with agents below it
-//! adds theirs in. Opening a row shows the agents below it, what it handed
-//! in and the end of its log, read only while it is open and again each
-//! second while its agent works ([`Command::LoadAgentDetail`]). Stop on a
-//! row asks first, then stops that one agent ([`Command::StopAgent`]): the
-//! task goes on.
+//! adds theirs in. Its time keeps its room, and its name is cut before its
+//! state's chip would reach it. Opening a row shows the agents below it,
+//! and what the agent did in words ([`page`]), read only while it is open
+//! and again each second while its agent works
+//! ([`Command::LoadAgentDetail`]). Stop on a row asks first, then stops
+//! that one agent ([`Command::StopAgent`]): the task goes on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -30,17 +31,21 @@ use polywright_core::task::TaskRecord;
 use polywright_core::{Command, TaskId};
 
 use crate::icons::Icon;
+use crate::model::Model;
 use crate::model::task_agents::{AgentKey, Detail, DetailState};
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::Out;
-use crate::views::messages::markdown;
+use crate::views::attachments::AttachmentsUi;
+use crate::views::landing::Standing;
 use crate::views::task_card::{KEEP_GOING, STOP};
 use crate::widgets::tree::{LINE, guides, indent};
 use crate::widgets::{
-    Confirm, IconButton, Size, TreeRow, confirm_popover_keep, section_label, tag, text_link,
+    Confirm, IconButton, Size, TreeRow, confirm_popover_keep, section_label, tag, tag_width,
     tree_row,
 };
+
+pub(crate) mod page;
 
 /// The section's label.
 pub(crate) const AGENTS: &str = "Agents";
@@ -50,15 +55,6 @@ pub(crate) const READING: &str = "Reading...";
 
 /// What an opened row says when its agent handed nothing in yet.
 pub(crate) const NO_OUTPUT: &str = "Nothing handed in yet.";
-
-/// What an opened row says when its agent's log is empty.
-pub(crate) const NO_LOG: &str = "Nothing in its log yet.";
-
-/// The label over what an agent handed in.
-pub(crate) const HANDED_IN: &str = "Handed in";
-
-/// The label over the end of an agent's log.
-pub(crate) const LOG: &str = "Log";
 
 /// The link that shows the whole of a long answer.
 pub(crate) const SHOW_MORE: &str = "Show more";
@@ -84,18 +80,9 @@ pub(crate) const STOP_AGENT_BODY: &str = "Only this agent stops; the rest of the
 /// How often an open row of an agent at work reads it again, in seconds.
 pub(crate) const TAIL_EVERY: f64 = 1.0;
 
-/// How many of the last lines of a log a row shows.
-pub(crate) const TAIL_LINES: usize = 200;
-
-/// How much of an answer shows before Show more, in characters.
-pub(crate) const SHORT_ANSWER: usize = 600;
-
 /// The height of each line of a row under its first: what it is doing,
 /// and what it spent.
 const SUB_LINE: f32 = 17.0;
-
-/// The tallest the log tail grows before it scrolls.
-const LOG_HEIGHT: f32 = 160.0;
 
 /// What screen readers call Stop on the row of the agent `label`.
 pub(crate) fn stop_agent_name(label: &str) -> String {
@@ -131,6 +118,16 @@ pub(crate) struct TreeUi {
     /// Bring the section into view the next time it is drawn, as the
     /// sub-agents link on a task's card asks.
     pub(crate) reveal: bool,
+    /// A file an open row asked to show, for the drawer to open in the
+    /// editor once the tree is drawn.
+    pub(crate) open_file: Option<String>,
+    /// What each task's run made, read once for where the task stands
+    /// ([`page::Made`]).
+    pub(crate) made: BTreeMap<TaskId, page::MadeList>,
+    /// Where its task stood when each picture it made was last asked for,
+    /// by the picture's SHA-256: a picture that could not be shown is
+    /// asked for again once its task moves on.
+    pub(crate) pictures: BTreeMap<String, Standing>,
 }
 
 /// The time, twice over: egui's, for when to read again, and the wall
@@ -162,11 +159,23 @@ pub(crate) fn opens_at_first(depth: usize, children: usize) -> bool {
 /// Everything a row draws from and sends to.
 struct Draw<'a, 'b> {
     task: &'a TaskId,
+    record: &'a TaskRecord,
     tree: &'a AgentTree,
     tasks: &'a Tasks,
+    model: &'a Model,
+    pictures: &'a mut AttachmentsUi,
     tree_ui: &'a mut TreeUi,
     out: &'a mut Out<'b>,
     clock: Clock,
+}
+
+/// What the Agents section draws with and keeps between frames.
+pub(crate) struct Section<'a> {
+    /// The tree's own state.
+    pub(crate) tree_ui: &'a mut TreeUi,
+    /// The pictures decoded for thumbnails, shared with the conversation's
+    /// attachments.
+    pub(crate) pictures: &'a mut AttachmentsUi,
 }
 
 /// Draw `record`'s Agents section, when its task has agents: whether it
@@ -174,14 +183,16 @@ struct Draw<'a, 'b> {
 pub(crate) fn section(
     ui: &mut Ui,
     record: &TaskRecord,
-    tasks: &Tasks,
-    tree_ui: &mut TreeUi,
+    model: &Model,
+    state: Section<'_>,
     out: &mut Out<'_>,
     clock: Clock,
 ) -> bool {
+    let tasks = &model.tasks;
     let Some(tree) = tasks.agents.tree(&record.id) else {
         return false;
     };
+    let Section { tree_ui, pictures } = state;
     ui.add_space(space::S20);
     if std::mem::take(&mut tree_ui.reveal) {
         ui.scroll_to_cursor(Some(Align::TOP));
@@ -190,8 +201,11 @@ pub(crate) fn section(
     ui.add_space(space::S8);
     let mut draw = Draw {
         task: &record.id,
+        record,
         tree,
         tasks,
+        model,
+        pictures,
         tree_ui,
         out,
         clock,
@@ -349,10 +363,19 @@ fn content(
             if let Some(elapsed) = node.elapsed(wall) {
                 ui.label(Text::MonoSmall.color(duration(elapsed), p.text_tertiary));
             }
+            // What the time and Stop left; the name is cut to leave its
+            // chip room, so the chip never reaches the time.
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
-                ui.add(egui::Label::new(Text::BodyStrong.color(&node.label, p.text)).truncate());
-                tag(ui, node.state.word(), tone(node.state));
+                let (word, tone) = (node.state.word(), tone(node.state));
+                let chip = tag_width(ui, word, tone).min(ui.available_width());
+                let room = (ui.available_width() - chip - space::S8).max(0.0);
+                let name = Layout::left_to_right(Align::Center);
+                ui.allocate_ui_with_layout(egui::vec2(room, LINE), name, |ui| {
+                    let label = Text::BodyStrong.color(&node.label, p.text);
+                    ui.add(egui::Label::new(label).truncate());
+                });
+                tag(ui, word, tone);
             });
         },
     );
@@ -410,15 +433,14 @@ fn stop(ui: &mut Ui, draw: &mut Draw<'_, '_>, node: &AgentNode) {
 }
 
 /// What an open row shows under it, a level in, with the guides running
-/// on: what its agent handed in and the end of its log.
+/// on: what its agent did ([`page`]).
 fn body(ui: &mut Ui, draw: &mut Draw<'_, '_>, key: &AgentKey, node: &AgentNode, depth: usize) {
     tail(ui, draw, key, node);
-    let detail = draw.tasks.agents.detail(&key.0, &key.1);
     let shown = ui.horizontal_top(|ui| {
         ui.add_space(indent(depth + 1) + 20.0);
         ui.vertical(|ui| {
             ui.add_space(space::S4);
-            read(ui, draw.tree_ui, key, detail);
+            read(ui, draw, key, node);
             ui.add_space(space::S8);
         });
     });
@@ -455,25 +477,11 @@ fn tail(ui: &Ui, draw: &mut Draw<'_, '_>, key: &AgentKey, node: &AgentNode) {
     });
 }
 
-/// `text` cut to `max` characters, and whether it was.
-pub(crate) fn shorten(text: &str, max: usize) -> (&str, bool) {
-    match text.char_indices().nth(max) {
-        Some((end, _)) => (text.get(..end).unwrap_or(text), true),
-        None => (text, false),
-    }
-}
-
-/// The last `lines` lines of `log`.
-pub(crate) fn last_lines(log: &str, lines: usize) -> String {
-    let all: Vec<&str> = log.trim_end().lines().collect();
-    let from = all.len().saturating_sub(lines);
-    all.get(from..).unwrap_or_default().join("\n")
-}
-
-/// What an open row read: its agent's answer, cut short until Show more,
-/// and the end of its log, which follows new lines unless scrolled up.
-fn read(ui: &mut Ui, tree_ui: &mut TreeUi, key: &AgentKey, detail: Option<&Detail>) {
+/// What an open row read, shown as [`page::loaded`] says once it is in.
+fn read(ui: &mut Ui, draw: &mut Draw<'_, '_>, key: &AgentKey, node: &AgentNode) {
     let p = colors(ui);
+    let tasks = draw.tasks;
+    let detail: Option<&Detail> = tasks.agents.detail(&key.0, &key.1);
     let detail = match detail.map(|detail| &detail.state) {
         None | Some(DetailState::Loading) => {
             ui.label(Text::Caption.color(READING, p.text_tertiary));
@@ -486,49 +494,7 @@ fn read(ui: &mut Ui, tree_ui: &mut TreeUi, key: &AgentKey, detail: Option<&Detai
         }
         Some(DetailState::Loaded(detail)) => detail,
     };
-    ui.label(Text::Caption.color(HANDED_IN, p.text_tertiary));
-    match detail
-        .output
-        .as_deref()
-        .filter(|output| !output.trim().is_empty())
-    {
-        Some(output) => {
-            let whole = tree_ui.more.contains(key);
-            let (shown, cut) = shorten(output, SHORT_ANSWER);
-            markdown(ui, if whole { output } else { shown });
-            if cut {
-                let label = if whole { SHOW_LESS } else { SHOW_MORE };
-                if text_link(ui, label, Text::Caption).clicked() {
-                    match whole {
-                        true => tree_ui.more.remove(key),
-                        false => tree_ui.more.insert(key.clone()),
-                    };
-                }
-            }
-            if detail.output_cut {
-                ui.label(Text::Caption.color(CUT, p.text_tertiary));
-            }
-        }
-        None => {
-            ui.label(Text::Caption.color(NO_OUTPUT, p.text_tertiary));
-        }
-    }
-    ui.add_space(space::S8);
-    ui.label(Text::Caption.color(LOG, p.text_tertiary));
-    let log = last_lines(&detail.log, TAIL_LINES);
-    if log.is_empty() {
-        ui.label(Text::Caption.color(NO_LOG, p.text_tertiary));
-        return;
-    }
-    egui::ScrollArea::vertical()
-        .id_salt(("polywright-agent-log", key))
-        .max_height(LOG_HEIGHT)
-        .stick_to_bottom(true)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            let text = Text::MonoSmall.color(log, p.text_secondary);
-            ui.add(egui::Label::new(text).wrap());
-        });
+    page::loaded(ui, draw, key, node, detail);
 }
 
 #[cfg(test)]

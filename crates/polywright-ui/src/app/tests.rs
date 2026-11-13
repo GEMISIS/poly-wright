@@ -37,6 +37,7 @@ mod saved_agents;
 mod screens;
 mod settings;
 mod start;
+mod task_agent_page;
 mod task_agents;
 mod tasks;
 mod tell;

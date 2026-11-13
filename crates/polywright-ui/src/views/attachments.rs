@@ -210,7 +210,7 @@ const SHOWN: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// kept at `path`:
 /// made once the worker has decoded it, and asked for the first time it is
 /// wanted. `None` until then, or when it isn't a picture PolyWright shows.
-fn texture(
+pub(crate) fn texture(
     ctx: &egui::Context,
     model: &Model,
     state: &mut AttachmentsUi,
@@ -350,7 +350,7 @@ fn human_size(bytes: u64) -> String {
 }
 
 /// An icon centered on a quiet tile filling `rect`.
-fn tile(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
+pub(crate) fn tile(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
     let p = colors(ui);
     ui.painter()
         .rect_filled(rect, CornerRadius::same(radius::TAG), p.inset);
@@ -360,7 +360,7 @@ fn tile(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
 }
 
 /// `texture` filling `rect`, cropped to its shape, with rounded corners.
-fn thumbnail(ui: &Ui, rect: Rect, texture: &TextureHandle) {
+pub(crate) fn thumbnail(ui: &Ui, rect: Rect, texture: &TextureHandle) {
     let [w, h] = texture.size().map(|side| side as f32);
     let scale = (rect.width() / w).max(rect.height() / h);
     let shown = vec2(rect.width() / (w * scale), rect.height() / (h * scale));

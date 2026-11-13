@@ -25,6 +25,7 @@
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
+//! | `task_agent_page.rs` | one agent open in a finished task: a failed check, files made, other JSON | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 
 mod about;
@@ -52,6 +53,7 @@ mod settings;
 mod setup;
 mod start;
 mod states;
+mod task_agent_page;
 mod task_agents;
 
 use eframe::egui;
@@ -165,6 +167,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
     scenes.extend(task_agents::scenes());
+    scenes.extend(task_agent_page::scenes());
     scenes.extend(files::scenes());
     scenes.extend(catalog::scenes());
     scenes.extend(states::scenes());

@@ -103,10 +103,8 @@ fn a_cost_with_an_unpriced_call_reads_as_at_least_or_unknown() {
 }
 
 #[test]
-fn answers_and_logs_are_cut_where_they_should_be() {
-    assert_eq!(shorten("abcdef", 3), ("abc", true));
-    assert_eq!(shorten("abc", 3), ("abc", false));
-    assert_eq!(shorten("ééé", 2), ("éé", true));
+fn logs_keep_their_last_lines() {
+    use crate::model::task_agents::last_lines;
     assert_eq!(last_lines("a\nb\nc\n", 2), "b\nc");
     assert_eq!(last_lines("a\nb", 5), "a\nb");
     assert_eq!(last_lines("", 5), "");
