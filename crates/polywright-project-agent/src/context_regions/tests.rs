@@ -378,26 +378,30 @@ fn the_file_refs_region_holds_what_the_user_selected() {
 }
 
 #[test]
-fn a_media_file_is_said_to_be_one_with_the_agent_that_changes_it() {
+fn a_media_file_is_said_to_be_one_and_the_part_it_is_leaving_who_changes_it_to_origin() {
     let part = polywright_core::conversation::FilePart {
         item: "sprite/hero".to_owned(),
         slot: "sheet".to_owned(),
     };
     let owned = file_ref(&FileContext::media("art/hero.png", "image/png", Some(part)));
+    // Who changes it is the `origin` line's to say: a change that keeps
+    // the rest is the media editor's, not the part's maker's alone.
     assert_eq!(
         owned,
         "The whole of `art/hero.png`, open in the editor: a picture (image/png), which \
-         read_file can't read as text. It is the `sheet` part of the item `sprite/hero`. To \
-         change it, dispatch the agent that makes that part with target `sprite/hero` and slot \
-         `sheet`, so what it makes lands as that part."
+         read_file can't read as text. It is the `sheet` part of the item `sprite/hero`."
     );
     let loose = file_ref(&FileContext::media("sfx/jump.wav", "audio/wav", None));
     assert_eq!(
         loose,
         "The whole of `sfx/jump.wav`, open in the editor: a sound (audio/wav), which read_file \
          can't read as text. It is no item's part. Look at it with a tool that reads sounds, if \
-         yours do. To change it, pick or propose the agent the work calls for."
+         yours do."
     );
+    for said in [owned, loose] {
+        assert!(!said.contains("agent that makes"), "{said}");
+        assert!(!said.contains("To change it"), "{said}");
+    }
     // A type its name doesn't say is a media file.
     let odd = file_ref(&FileContext::media("clips/take", "video/mp4", None));
     assert!(odd.contains("a media file (video/mp4)"), "{odd}");

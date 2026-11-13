@@ -70,7 +70,7 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "file": {
                     "type": "string",
-                    "description": "Only for the media-editor, and required for it: the one picture, sound or video it changes in place, by its path from the project root, such as \"art/cover.png\". Its changed file lands over it; when it is an item's part, that part is updated."
+                    "description": "Only for the media-editor, and required for it: the one picture, sound or video it changes in place, by its path from the project root, such as \"art/cover.png\". Use it when the user asks to change what is there and keep the rest, an item's part included, whether or not an agent makes that part; making a part again, from its item's fields or new ones, is the work of the agent that makes it, with target and slot. Its changed file lands over it; when it is an item's part, that part is updated."
                 },
                 "inputs": installed::inputs(false),
                 "new_panels": {

@@ -136,8 +136,11 @@ pub(super) fn media_editor() -> AgentSummary {
         stages: Vec::new(),
         id: "media-editor".to_string(),
         name: "Media editor".to_string(),
-        description: "Changes one picture, sound or video in place, as the task asks, when the \
-                      file has no agent of its own that can."
+        description: "Changes one picture, sound or video in place and keeps the rest, an \
+                      item's part included, as the task asks: give it the file (its path) and \
+                      what to change. Making a part again from its item's fields is the work of \
+                      the agent that makes it. It never makes a new file: the result lands over \
+                      the file, kept in History so it can be undone."
             .to_string(),
         built_in: true,
         read_only: false,

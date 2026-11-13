@@ -445,7 +445,7 @@ pub(crate) fn context(ctx: &Ctx<'_>, path: &str) -> FileContext {
 
 /// The whole of the file at `path`, as a message is about it. A picture,
 /// sound or video comes with its type and the item part it is, so an ask
-/// about it reaches the agent that makes that part.
+/// about it reaches its maker or the media editor, as the ask is.
 pub(crate) fn whole(ctx: &Ctx<'_>, path: &str) -> FileContext {
     match ctx
         .model

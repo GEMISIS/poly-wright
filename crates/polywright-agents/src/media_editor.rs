@@ -1,7 +1,10 @@
 //! The media editor: the built-in agent that changes one picture, sound or
-//! video in place, as the user asks, when the file has no agent of its own
-//! that can. Its one stage's model takes the file's type in and gives it
-//! out; what it makes is landed over the file.
+//! video in place and keeps the rest, as the user asks, an item's part
+//! included, whether or not an agent makes that part. Making a part again
+//! stays the work of the agent that makes it: a maker makes from the item's
+//! fields, and has no way to change what is there. Its one stage's model
+//! takes the file's type in and gives it out; what it makes is landed over
+//! the file.
 //!
 //! PolyWright picks its models from Leviath's catalog for each file, models
 //! that take and give the file's type and that its purpose table lets edit
@@ -34,10 +37,10 @@ pub(crate) fn shipped() -> SpecialistDefinition {
     crate::specialists::specialist(
         MEDIA_EDITOR_ID,
         "Media editor",
-        "Changes one picture, sound or video in place, as the task asks, when the file has no \
-         agent of its own that can: give it the file (its path) and what to change. It never \
-         makes a new file. PolyWright runs it on a model that takes the file's type in and gives \
-         it out, and lands the result over the file, kept in History so it can be undone.",
+        "Changes one picture, sound or video in place and keeps the rest, an item's part \
+         included, as the task asks: give it the file (its path) and what to change. Making a \
+         part again from its item's fields is the work of the agent that makes it. It never \
+         makes a new file: the result lands over the file, kept in History so it can be undone.",
         false,
         MEDIA_EDITOR,
     )

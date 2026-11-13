@@ -387,10 +387,10 @@ fn file_ref(file: &FileContext) -> String {
 }
 
 /// What `file_refs` holds of the picture, sound or video `path`, of the
-/// media type `media`: what it is, that read_file can't read it, and what
-/// changes it. As an item's part `part`, that is the agent that makes the
-/// part, by the route a panel's ask about the part takes; else the agent
-/// the work calls for, as anywhere.
+/// media type `media`: what it is, that read_file can't read it, and the
+/// item part it is. Who changes it is left to the `origin` line about it
+/// ([`crate::service::Service::file_line`], which knows the ignore files,
+/// moving pictures and the models set up) and the instructions' rule.
 fn media_ref(path: &str, media: &str, part: Option<&FilePart>) -> String {
     let noun = MediaKind::of(path).map_or("media file", |(kind, _)| kind.noun());
     let what = format!(
@@ -398,14 +398,12 @@ fn media_ref(path: &str, media: &str, part: Option<&FilePart>) -> String {
          read as text."
     );
     match part {
-        Some(FilePart { item, slot }) => format!(
-            "{what} It is the `{slot}` part of the item `{item}`. To change \
-             it, dispatch the agent that makes that part with target `{item}` and slot `{slot}`, \
-             so what it makes lands as that part."
-        ),
+        Some(FilePart { item, slot }) => {
+            format!("{what} It is the `{slot}` part of the item `{item}`.")
+        }
         None => format!(
             "{what} It is no item's part. Look at it with a tool that reads {noun}s, if yours \
-             do. To change it, pick or propose the agent the work calls for."
+             do."
         ),
     }
 }

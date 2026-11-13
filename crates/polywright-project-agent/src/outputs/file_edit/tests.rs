@@ -445,3 +445,211 @@ fn made_item(dir: &Path, text: &str) -> polywright_core::item::ItemRecord {
         .unwrap()
         .unwrap()
 }
+
+/// A unit with the hero kind's animated sprite, the task's workspace open,
+/// and the knight in its copy: a key pose, an idle of two frames and a walk
+/// of three, kept as one sheet beside its index. The knight, and the
+/// sheet's path.
+fn knight_rig() -> (Unit, PathBuf, polywright_core::item::ItemRecord, String) {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    for kind in crate::tests::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let workspace = rig.lander.open(&task()).unwrap();
+    let (knight, sheet) = crate::tests::animation::knight_sheet(&workspace.dir, BLUE);
+    let store = FsStateStore::new(&workspace.dir);
+    std::fs::create_dir_all(store.dir()).unwrap();
+    store.save_item(&knight).unwrap();
+    rig.store.inner.save_item(&knight).unwrap();
+    rig.lander.set_changes(&task(), Vec::new());
+    (rig.unit(), workspace.dir, knight, sheet)
+}
+
+/// The plan of the editor's task on the knight's sprite.
+fn sprite_plan() -> ItemPlan {
+    ItemPlan {
+        produces: vec![polywright_core::kind::KindRef {
+            kind: key("hero/knight").kind,
+            slot: Some("sprite".to_string()),
+        }],
+        target: Some(key("hero/knight")),
+        slot: Some("sprite".to_string()),
+        ..sheet_plan()
+    }
+}
+
+/// The paths of `item`'s parts, in the order the item holds them.
+fn paths(item: &polywright_core::item::ItemRecord) -> Vec<String> {
+    item.parts
+        .iter()
+        .map(|part| part.path.to_string())
+        .collect()
+}
+
+/// Land the editor's change of the knight's `path`, the model answering
+/// `answer`: what was kept, and the notes.
+fn edit_knight(unit: &Unit, path: &str, answer: Vec<u8>) -> (crate::outputs::Kept, Vec<String>) {
+    let record = record(path, "image/png", Some(sprite_plan()));
+    unit.rig.backend.inner.on_run_file(Ok(answer));
+    let mut result = result("Done.", vec![made("image/png")]);
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    (kept, result.notes)
+}
+
+/// The knight's key pose: its picture that is neither its sheet nor its
+/// index.
+fn key_pose(knight: &polywright_core::item::ItemRecord, sheet: &str) -> String {
+    let pose = knight
+        .parts
+        .iter()
+        .find(|part| part.path.as_str() != sheet && part.blob.mime_type.kind() == "image");
+    pose.unwrap().path.as_str().to_owned()
+}
+
+#[test]
+fn an_animated_part_s_key_pose_changed_in_place_is_held_to_the_frame_s_size() {
+    let (unit, dir, knight, sheet) = knight_rig();
+    let pose = key_pose(&knight, &sheet);
+    let sheet_before = std::fs::read(dir.join(&sheet)).unwrap();
+    // At the frame's size, it lands, cut out as the frames its maker
+    // draws are, in its place, the sheet untouched.
+    let (kept, notes) = edit_knight(&unit, &pose, crate::tests::animation::drawn(4));
+    assert_eq!(kept.missing, None, "{notes:?}");
+    assert!(kept.checked.findings.is_empty(), "{notes:?}");
+    let (size, corner) = looked(&dir, &pose);
+    assert_eq!(size, (4, 4));
+    assert_ne!(corner, [255, 255, 255, 255]);
+    assert_ne!(corner, BLUE);
+    assert_eq!(std::fs::read(dir.join(&sheet)).unwrap(), sheet_before);
+    assert_eq!(paths(&made_item(&dir, "hero/knight")), paths(&knight));
+    // Another shape is refused with the frame's size, never the sheet's.
+    let (unit, _, knight, sheet) = knight_rig();
+    let pose = key_pose(&knight, &sheet);
+    let mut wide = image::RgbaImage::from_pixel(8, 4, image::Rgba([255, 255, 255, 255]));
+    wide.put_pixel(4, 2, image::Rgba(ORANGE));
+    let mut out = Cursor::new(Vec::new());
+    wide.write_to(&mut out, ImageFormat::Png).unwrap();
+    let (kept, notes) = edit_knight(&unit, &pose, out.into_inner());
+    assert!(kept.missing.is_some(), "{notes:?}");
+    let said = notes.join("\n");
+    assert!(said.contains("one frame of 4x4 pixels"), "{said}");
+    assert!(said.contains("8x4 pixels"), "{said}");
+    assert!(!said.contains("a sheet of exactly"), "{said}");
+    assert_eq!(kept.checked.findings.len(), 1);
+    // Bytes no reader takes are no frame either.
+    let (unit, _, knight, sheet) = knight_rig();
+    let pose = key_pose(&knight, &sheet);
+    let (kept, notes) = edit_knight(&unit, &pose, b"not a picture".to_vec());
+    assert!(kept.missing.is_some(), "{notes:?}");
+}
+
+#[test]
+fn a_plain_picture_part_changed_in_place_is_still_made_to_fit_its_rules() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let badge = "id = \"badge\"\nname = \"Badge\"\n[[parts]]\nname = \"icon\"\n\
+                 accepts = [\"image/*\"]\ncontract = \"image@1\"\n\
+                 spec = { width = 8, height = 8, alpha = true }\n";
+    rig.store
+        .inner
+        .save_kind(&toml::from_str(badge).unwrap())
+        .unwrap();
+    let workspace = rig.lander.open(&task()).unwrap();
+    let path = "art/star.png";
+    std::fs::create_dir_all(workspace.dir.join("art")).unwrap();
+    std::fs::write(workspace.dir.join(path), picture(8, 8, BLUE)).unwrap();
+    let mut star = crate::tests::kinds::item("badge/star");
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let bytes = picture(8, 8, BLUE);
+    let at = panel_spec::path::ProjectPath::new(path).unwrap();
+    star.parts.push(polywright_core::item::PartRef::detect(
+        "icon", at, bytes, &registry,
+    ));
+    let store = FsStateStore::new(&workspace.dir);
+    std::fs::create_dir_all(store.dir()).unwrap();
+    store.save_item(&star).unwrap();
+    rig.store.inner.save_item(&star).unwrap();
+    rig.lander.set_changes(&task(), Vec::new());
+    let unit = rig.unit();
+    let plan = ItemPlan {
+        produces: vec![polywright_core::kind::KindRef {
+            kind: key("badge/star").kind,
+            slot: Some("icon".to_string()),
+        }],
+        target: Some(key("badge/star")),
+        slot: Some("icon".to_string()),
+        ..sheet_plan()
+    };
+    let record = record(path, "image/png", Some(plan));
+    // The model answers on a white background: it is cut out of it.
+    unit.rig
+        .backend
+        .inner
+        .on_run_file(Ok(crate::tests::animation::drawn(8)));
+    let mut result = result("Done.", vec![made("image/png")]);
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    // Trimmed to what is drawn and scaled to the slot's size: the white
+    // corner the model drew is gone.
+    let (size, corner) = looked(&workspace.dir, path);
+    assert_eq!(size, (8, 8));
+    assert_ne!(corner, [255, 255, 255, 255]);
+}
+
+#[test]
+fn an_animated_sheet_changed_in_place_keeps_its_size_and_its_frames() {
+    let (unit, dir, knight, sheet) = knight_rig();
+    let size = looked(&dir, &sheet).0;
+    let index = polywright_core::kind::animation::files::index_part(&knight, "sprite")
+        .cloned()
+        .unwrap();
+    let indexed = std::fs::read(dir.join(index.path.as_str())).unwrap();
+    let record = record(&sheet, "image/png", Some(sprite_plan()));
+    // The model answers the whole sheet, orange, at its size.
+    unit.rig
+        .backend
+        .inner
+        .on_run_file(Ok(picture(size.0, size.1, ORANGE)));
+    let mut result = result("Done.", vec![made("image/png")]);
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(kept.checked.findings.is_empty(), "{:?}", result.notes);
+    // The one picture it is, at its own size, every frame where it was:
+    // never cut out or scaled to one frame's rules (a flat picture would
+    // leave nothing once cut out).
+    assert_eq!(looked(&dir, &sheet), (size, ORANGE));
+    // The item's record of its frames is as it was, each file in its
+    // place.
+    let item = made_item(&dir, "hero/knight");
+    assert!(item.parts.contains(&index), "{:?}", item.parts);
+    let now = std::fs::read(dir.join(index.path.as_str())).unwrap();
+    assert_eq!(now, indexed);
+    assert_eq!(paths(&item), paths(&knight));
+}
+
+#[test]
+fn an_animated_sheet_changed_to_another_shape_is_refused_by_its_spec() {
+    let (unit, dir, _, sheet) = knight_rig();
+    let size = looked(&dir, &sheet).0;
+    let record = record(&sheet, "image/png", Some(sprite_plan()));
+    // The model answers another shape: it is not scaled to fit.
+    unit.rig
+        .backend
+        .inner
+        .on_run_file(Ok(picture(size.0 * 2, size.1, ORANGE)));
+    let mut result = result("Done.", vec![made("image/png")]);
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert!(kept.missing.is_some(), "{:?}", result.notes);
+    let said = result.notes.join("\n");
+    assert!(said.contains("breaks its contract"), "{said}");
+    assert_eq!(kept.checked.findings.len(), 1);
+}

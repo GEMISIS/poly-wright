@@ -397,43 +397,84 @@ fn the_editor_is_handed_its_one_file_and_for_a_part_the_plan_that_lands_it_there
     );
 }
 
+/// What the Project Agent is told of a part: a change that keeps the rest
+/// is the editor's, making it again its maker's.
+const PART_WORDS: &str = "A change to it that keeps the rest is the media editor's, whether or \
+    not an agent makes that part; making it again, from the item's fields or new ones, is the \
+    work of the agent that makes it, with `target` and `slot`. Tell them apart by what the user \
+    asks, and dispatch the agent they name when they name one.";
+
 #[test]
-fn a_part_s_own_agent_changes_it_when_its_maker_takes_the_file_in() {
-    let unit = story(vec![muse(), crate::tests::kinds::brush()]);
-    let frame = |item: &str| FilePart {
-        item: item.to_owned(),
+fn a_part_whose_maker_takes_pictures_in_is_still_changed_in_place_by_the_editor() {
+    // The storyboard artist draws shots' frames on brush-1, which takes
+    // pictures in: a change that keeps the rest is still the editor's,
+    // and making the frame again stays the artist's.
+    let unit = story(vec![muse(), crate::tests::kinds::brush(), gpt_image()]);
+    let frame = FilePart {
+        item: "shot/opening".to_owned(),
         slot: "frame".to_owned(),
     };
-    // The storyboard artist draws shots' frames on brush-1, which takes
+    let path = "art/shots/opening-frame.png";
+    let said = unit
+        .service
+        .file_line(&FileContext::media(path, "image/png", Some(frame)));
+    assert!(
+        said.contains(&format!(
+            "It is the `frame` part of `shot/opening`. {PART_WORDS}"
+        )),
+        "{said}"
+    );
+    assert!(
+        said.ends_with(&format!(
+            "To change it and keep the rest, dispatch `media-editor` with `file` set to \
+             `{path}`, and what to change in `task`: it changes the file in place, and the \
+             item's part with it."
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("that part's agent's work"), "{said}");
+}
+
+#[test]
+fn a_dispatch_with_a_file_changes_an_animated_part_its_maker_could_make_again() {
+    use crate::tests::animation::{animated_kinds, animator, knight_sheet};
+    use polywright_context::testing::Seed as _;
+    let rig = Rig::new(Vec::new()).with_lander();
+    with_story(&rig);
+    for kind in animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    // The hero animator makes the knight's sprite on brush-1, which takes
     // pictures in.
+    rig.store.inner.save_specialist(&animator("hero")).unwrap();
+    let (knight, sheet) = knight_sheet(&rig.project.root, [0, 0, 255, 255]);
+    rig.store.inner.save_item(&knight).unwrap();
+    let models = vec![muse(), crate::tests::kinds::brush(), gpt_image()];
+    rig.backend.inner.on_models(Ok(models));
+    let unit = rig.unit();
+    let service = Arc::clone(&unit.service);
+    let conversation = service.open_conversation();
+    let mut args = edit_args(Some(&sheet));
+    args.task = "Make the outline two pixels thicker.".to_owned();
+    let began = service.begin_edit((&conversation, "d"), args, After::Report);
+    assert!(matches!(began, Ok(Began::Started(_))), "{began:?}");
+    // The editor runs, on the part, told to keep every frame in its cell.
+    let request = unit.rig.backend.wait_started(1)[0].clone();
+    assert_eq!(request.specialist, MEDIA_EDITOR_ID);
+    let stage = &request.graph["stages"][0];
+    assert_eq!(stage["model"]["models"], json!([{"model": "gpt-image-1"}]));
+    let rule = request.constraints.last().cloned().unwrap_or_default();
     assert!(
-        unit.service
-            .own_agent_takes(&frame("shot/opening"), "image/png")
+        rule.starts_with("The picture is a sheet of 5 frames, each 4x4 pixels"),
+        "{:?}",
+        request.constraints
     );
-    // No agent makes characters' sheets; nothing makes sounds; and a part
-    // that names no item is no one's.
-    let sheet = FilePart {
-        item: "character/mira".to_owned(),
-        slot: "sheet".to_owned(),
-    };
-    assert!(!unit.service.own_agent_takes(&sheet, "image/png"));
-    assert!(
-        !unit
-            .service
-            .own_agent_takes(&frame("shot/opening"), "audio/wav")
-    );
-    assert!(!unit.service.own_agent_takes(&frame("no key"), "image/png"));
-    // The artist's maker takes no pictures in: then it can't change one.
-    let blind = ModelInfo {
-        input_types: vec!["text/*".to_owned()],
-        ..crate::tests::kinds::brush()
-    };
-    let unit = story(vec![muse(), blind]);
-    assert!(
-        !unit
-            .service
-            .own_agent_takes(&frame("shot/opening"), "image/png")
-    );
+    let task = &unit.rig.store.inner.load_tasks().unwrap()[0];
+    let plan = task.landing.as_ref().unwrap().items.clone().unwrap();
+    assert_eq!(plan.agent, MEDIA_EDITOR_ID);
+    assert_eq!(plan.target, Some(key("hero/knight")));
+    assert_eq!(plan.slot.as_deref(), Some("sprite"));
+    assert_eq!(plan.animation, None);
 }
 
 #[test]
@@ -449,32 +490,24 @@ fn the_project_agent_is_told_who_changes_the_file_it_is_asked_about() {
     );
     let text = FileContext::media("notes.md", "text/markdown", None);
     assert_eq!(line(text.clone()), crate::context::file_line(&text));
-    // A part whose own agent can take it: that agent.
-    let frame = FilePart {
-        item: "shot/opening".to_owned(),
-        slot: "frame".to_owned(),
-    };
-    let own = FileContext::media("art/shots/opening-frame.png", "image/png", Some(frame));
-    assert!(line(own).ends_with("what they ask of it is that part's agent's work."));
     // A loose picture: the media editor, named with the file.
     assert_eq!(
         line(FileContext::media("art/cover.png", "image/png", None)),
         format!(
-            "{asked} To change it, dispatch `media-editor` with `file` set to `art/cover.png`, \
-             and what to change in `task`: it changes the file in place."
+            "{asked} To change it and keep the rest, dispatch `media-editor` with `file` set to \
+             `art/cover.png`, and what to change in `task`: it changes the file in place."
         )
     );
-    // A part no agent of the project can take in: the editor, and its part.
+    // A part no agent of the project makes: the editor, and its part.
     let sheet = FilePart {
         item: "character/mira".to_owned(),
         slot: "sheet".to_owned(),
     };
     let said = line(FileContext::media("art/mira.png", "image/png", Some(sheet)));
     assert!(
-        said.contains(
-            "It is the `sheet` part of `character/mira`, and no agent of the project that makes \
-             it takes a image/png file in."
-        ),
+        said.contains(&format!(
+            "It is the `sheet` part of `character/mira`. {PART_WORDS}"
+        )),
         "{said}"
     );
     assert!(said.ends_with("it changes the file in place, and the item's part with it."));

@@ -92,15 +92,19 @@ pub(crate) fn no_model_now(mime: &str) -> String {
 }
 
 /// The rest of the Project Agent's line about `file`, of the type `mime`,
-/// which the media editor changes: its part when it is one, then whom to
-/// dispatch, or, when `found` says no model set up edits it, that nothing
+/// which the media editor changes in place: for a part, which part, and
+/// that making it again is its maker's work; then whom to dispatch for a
+/// change, or, when `found` says no model set up edits it, that nothing
 /// runs and the user is offered one.
 pub(crate) fn routed(file: &FileContext, mime: &str, found: Option<bool>) -> String {
     let path = &file.path;
     let of = file.part.as_ref().map_or_else(String::new, |part| {
         format!(
-            " It is the `{}` part of `{}`, and no agent of the project that makes it takes a \
-             {mime} file in.",
+            " It is the `{}` part of `{}`. A change to it that keeps the rest is the media \
+             editor's, whether or not an agent makes that part; making it again, from the \
+             item's fields or new ones, is the work of the agent that makes it, with `target` \
+             and `slot`. Tell them apart by what the user asks, and dispatch the agent they \
+             name when they name one.",
             part.slot, part.item
         )
     });
@@ -116,8 +120,8 @@ pub(crate) fn routed(file: &FileContext, mime: &str, found: Option<bool>) -> Str
              model can."
         ),
         _ => format!(
-            "{of} To change it, dispatch `{MEDIA_EDITOR_ID}` with `file` set to `{path}`, and \
-             what to change in `task`: {lands}."
+            "{of} To change it and keep the rest, dispatch `{MEDIA_EDITOR_ID}` with `file` set \
+             to `{path}`, and what to change in `task`: {lands}."
         ),
     }
 }

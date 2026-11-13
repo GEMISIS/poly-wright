@@ -12,11 +12,14 @@
 //!   Project Agent is told so ([`editors`]). A file the project's ignore
 //!   files leave out is never one: landing leaves it out too, so a change to
 //!   it could not land or be undone.
-//! - **A part's own agent stays first**: the editor is offered for a file
-//!   that is no item's part, or whose part's agents have no stage whose
-//!   model makes the file's medium and takes the file in
-//!   ([`Service::own_agent_takes`]). The Project Agent hears which in the
-//!   line about the file ([`Service::file_line`]).
+//! - **A change that keeps the rest is the editor's**, for any such file,
+//!   an item's part included, whether or not an agent makes that part:
+//!   a part's maker makes it from the item's fields, and has no way to
+//!   change what is there. Making a part again stays its maker's. The
+//!   Project Agent tells the two apart by what the user asks, as the line
+//!   about the file says ([`Service::file_line`]). The sheet of an animated
+//!   part is changed as the one picture it is, its model told to keep
+//!   every frame in its cell ([`sheet`]).
 //! - **It runs only from the user's ask**, through `dispatch_specialist`
 //!   and the project's autonomy like any agent that makes media
 //!   ([`Service::spends`]). The file is resolved once per dispatch, from the
@@ -37,9 +40,9 @@
 //!     media -- no --> as_any[The Project Agent works as anywhere]
 //!     media -- yes --> kept{"Left out by the ignore files?"}
 //!     kept -- yes --> said[Nothing can change it in place: said]
-//!     kept -- no --> own{"An item's part whose agent's maker takes it in?"}
-//!     own -- yes --> agent[Dispatch the part's agent]
-//!     own -- no --> able{"One model set up takes and gives the type, fit to edit it?"}
+//!     kept -- no --> again{"Asked to make an item's part again?"}
+//!     again -- yes --> agent[Dispatch the agent that makes the part]
+//!     again -- no --> able{"One model set up takes and gives the type, fit to edit it?"}
 //!     able -- yes --> editor[Dispatch media-editor with the file]
 //!     able -- no --> card[Nothing runs: the user is told, and offered a provider]
 //! ```
@@ -60,12 +63,12 @@ use polywright_core::capability::purposes::{self, Fitness};
 use polywright_core::capability::resolve::{bare_id, place};
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{
-    self, CapabilityStatus, ContentNeed, Direction, ModelInfo, handles, medium, overlaps, suits_all,
+    self, CapabilityStatus, ContentNeed, Direction, ModelInfo, handles, medium, suits_all,
 };
 use polywright_core::conversation::{FileContext, FilePart};
 use polywright_core::item::ItemKey;
 use polywright_core::kind::KindRef;
-use polywright_core::specialist::{needs_a_model, stage_models};
+use polywright_core::specialist::needs_a_model;
 use polywright_core::task::{FileEdit, ItemPlan};
 
 use crate::capabilities::{DECLINED_BEFORE, Snapshot, status_words};
@@ -76,6 +79,7 @@ use crate::task_tools::Began;
 use crate::tasks::{After, dispatch_question};
 
 pub(crate) mod frames;
+mod sheet;
 mod words;
 
 pub(crate) use words::{NO_FILE, NOT_ITS_GRAPH, repair_brief};
@@ -235,7 +239,8 @@ impl Service {
     /// or in a folder it never reads, PolyWright's own state and git's
     /// among them), one the project's ignore files leave out, one that
     /// can't be read as a file (a folder), one whose type the registry says
-    /// is text, or a picture that moves ([`frames`]). Only its head is
+    /// is text, a picture that moves ([`frames`]), or a part never changed
+    /// in place ([`Service::part_refusal`]). Only its head is
     /// read, and a picture as far as its format says whether it moves.
     pub(crate) fn edit_file(&self, named: Option<&str>) -> Result<EditFile, String> {
         let named = named.map(str::trim);
@@ -262,6 +267,9 @@ impl Service {
             return Err(words::animated(&path));
         }
         let part = self.file_owner(&path);
+        if let Some(why) = self.part_refusal(&path, mime.as_str(), part.as_ref()) {
+            return Err(format!("{why} Nothing ran."));
+        }
         Ok(EditFile { path, mime, part })
     }
 
@@ -344,6 +352,7 @@ impl Service {
             unverified,
         } = prepared;
         let definition = media_editor(&models, file.mime.as_str());
+        args.constraints.extend(self.sheet_rule(&file));
         args.file = Some(file.path);
         args.target = file.part.as_ref().map(|part| part.item.clone());
         args.slot = file.part.map(|part| part.slot);
@@ -441,44 +450,14 @@ impl Service {
         })
     }
 
-    /// Whether an agent of the project that makes `part`'s kind (that slot,
-    /// or the whole kind) has a stage whose model, as Leviath's catalog
-    /// describes it, makes `mime`'s medium and takes `mime` in: then that
-    /// agent, not the media editor, changes the part.
-    pub(crate) fn own_agent_takes(&self, part: &FilePart, mime: &str) -> bool {
-        let Ok(key) = ItemKey::parse(&part.item) else {
-            return false;
-        };
-        let snapshot = self.models_known();
-        let models = snapshot.as_ref().map_or(&[][..], |snapshot| &snapshot.0);
-        let family = format!("{}/*", medium(mime));
-        let maker = |name: &String| {
-            models.iter().any(|model| {
-                bare_id(&model.model) == name
-                    && model.output_types.iter().any(|out| overlaps(out, &family))
-                    && model.input_types.iter().any(|input| overlaps(input, mime))
-            })
-        };
-        let makes_part = |kind: &KindRef| {
-            kind.kind == key.kind && kind.slot.as_ref().is_none_or(|slot| *slot == part.slot)
-        };
-        self.project_specialists()
-            .iter()
-            .filter(|agent| agent.produces.iter().any(makes_part))
-            .any(|agent| {
-                let stages = stage_models(&agent.graph);
-                stages.iter().any(|stage| stage.models.iter().any(maker))
-            })
-    }
-
     /// The `origin` region's line for a message asked from the editor about
     /// `file`. For a picture, sound or video it says who changes it: none,
-    /// when the project's ignore files leave it out or it is a picture that
-    /// moves; the agent that makes
-    /// its part, when that agent's maker takes the file in
-    /// ([`Service::own_agent_takes`]); else the media editor, named with
-    /// the file; else, in words, that no model set up changes its type,
-    /// and that dispatching the editor anyway offers the user a provider.
+    /// when the project's ignore files leave it out, it is a picture that
+    /// moves, or a part never changed in place ([`Service::part_refusal`]);
+    /// else the media editor, named with the file, for a change that
+    /// keeps the rest, and for a part, the agent that makes it for making
+    /// it again ([`words::routed`]); and when no model set up changes its
+    /// type, that dispatching the editor anyway offers the user a provider.
     pub(crate) fn file_line(&self, file: &FileContext) -> String {
         let Some(mime) = file.media.as_deref() else {
             return crate::context::file_line(file);
@@ -493,9 +472,8 @@ impl Service {
         if frames::file_moves(&self.project.root.join(&file.path)) {
             return format!("{asked} {}", words::animated_line());
         }
-        let part = file.part.as_ref();
-        if part.is_some_and(|part| self.own_agent_takes(part, mime)) {
-            return crate::context::file_line(file);
+        if let Some(why) = self.part_refusal(&file.path, mime, file.part.as_ref()) {
+            return format!("{asked} {why} Never dispatch the media editor for it.");
         }
         let found = self.models_known().map(|snapshot| {
             let editors = editors(mime, &snapshot, &self.unfit_marks());

@@ -71,10 +71,8 @@ use polywright_core::ItemId;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
-use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
-use polywright_core::kind::{
-    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
-};
+use polywright_core::kind::pieces::STAGING as PIECES_STAGING;
+use polywright_core::kind::{DEFAULT_LAYOUT_FILE, KindCatalog, KindId, KindRef, Layout, PartSlot};
 use polywright_core::landing::Workspace;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskStatus};
@@ -90,7 +88,13 @@ mod file_edit;
 mod handed_back;
 mod joined;
 mod naming;
+mod pictures;
 mod pieces;
+
+pub(crate) use contract::packed;
+use file_edit::Held;
+pub(crate) use pictures::redraw;
+use pictures::{draw, made_to_fit, piece_fitted, piece_to_fit, still};
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";
@@ -382,8 +386,15 @@ impl Service {
                     // A part rewritten, in a slot that holds many,
                     // replaces the part it was ([`handed_back`]).
                     let replaced = |path: &ProjectPath| landing.fed.replaced(&key, path);
-                    item.parts
-                        .retain(|kept| kept.slot != slot || (!one && !replaced(&kept.path)));
+                    // The media editor's change takes the place of the one
+                    // file it changed ([`file_edit::place_of`]).
+                    let edit = landing.edited.as_ref().map(|(at, _)| at.as_str());
+                    let edit = edit.filter(|at| *at == output.path);
+                    let place = file_edit::place_of(&item.parts, edit, &slot, &part.path);
+                    if edit.is_none() {
+                        item.parts
+                            .retain(|kept| kept.slot != slot || (!one && !replaced(&kept.path)));
+                    }
                     filled.insert((key.clone(), slot.clone()));
                     let plan = landing.plan;
                     let at = plan.target.as_ref() == Some(&key);
@@ -393,7 +404,10 @@ impl Service {
                         .part_spec(key.kind.as_str(), &slot, &item.fields);
                     let spec = spec.and_then(Result::ok);
                     notes.extend(spec.and_then(|spec| contract::unmeasured(&spec, &slot)));
-                    item.parts.push(part);
+                    match place {
+                        Some(at) => item.parts[at] = part,
+                        None => item.parts.push(part),
+                    }
                     landed += 1;
                 }
                 Err(unkept) => unkept.say(&output.name, notes, unchanged),
@@ -479,11 +493,15 @@ impl Service {
             .flatten()
             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
         let part = landing.catalog.part_spec(kind, slot, &record.fields);
-        let rules = part
-            .and_then(Result::ok)
-            .as_ref()
-            .and_then(PartSpec::picture_rules);
+        let part = part.and_then(Result::ok);
+        // The media editor's change of an animated part's picture is held
+        // as that picture is: its sheet, or one frame ([`file_edit::held`]).
+        let at = (landing.workspace.dir.as_path(), output.path.as_str());
+        let piece = (&record, slot, part.as_ref());
+        let as_edit = edited.and_then(|_| file_edit::held(at, piece, &bytes));
+        let rules = part.as_ref().and_then(PartSpec::picture_rules);
         let rules = rules.or_else(|| found.and_then(PartSlot::image));
+        let rules = rules.filter(|_| as_edit != Some(Held::Sheet));
         // A picture its slot makes demands of is cut out and scaled to
         // them, whatever format it came in, and kept as PNG unless its
         // slot keeps JPEG; one whose slot keeps none of its format is
@@ -508,13 +526,17 @@ impl Service {
         // its spec, the one check every path shares. A sound or clip
         // refused short teaches what its model makes ([`crate::limits`]).
         let load = |key: &ItemKey| landing.load(key).ok().flatten();
-        let holding = contract::holds(
-            &landing.catalog,
-            &record,
-            slot,
-            (&bytes, mime.as_str()),
-            &load,
-        );
+        let holding = match as_edit {
+            Some(Held::Frame(errors)) if errors.is_empty() => Ok(None),
+            Some(Held::Frame(errors)) => Err(errors),
+            _ => contract::holds(
+                &landing.catalog,
+                &record,
+                slot,
+                (&bytes, mime.as_str()),
+                &load,
+            ),
+        };
         match holding {
             Ok(Some(_)) => checked.sound.push((key.clone(), slot.to_owned())),
             Ok(None) => {}
@@ -539,7 +561,9 @@ impl Service {
             .get(kind)
             .and_then(|kind| kind.layout.clone())
             .unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
-        let path = match (judged.at(&info.extensions), held) {
+        // The media editor's change lands where the file it changed is.
+        let edited_at = edited.and_then(|(at, _)| ProjectPath::new(at).ok());
+        let path = match (edited_at.or_else(|| judged.at(&info.extensions)), held) {
             (Some(path), _) => path,
             (None, None) => layout.path_for(&key.id.0, slot, 1, ext)?,
             (None, Some(held)) => {
@@ -927,77 +951,6 @@ pub(crate) fn aimed<'a>(produces: &'a [KindRef], target: Option<&KindId>) -> Vec
         true => produces.iter().collect(),
         false => own,
     }
-}
-
-/// `bytes`, a picture, redrawn as `to` (one of [`STILL_FORMATS`]).
-pub(crate) fn redraw(bytes: &[u8], to: &MimeType) -> Result<Vec<u8>, String> {
-    draw(load(bytes, to)?, to)
-}
-
-/// `bytes` as a picture; `to` is what it was to become.
-fn load(bytes: &[u8], to: &MimeType) -> Result<image::DynamicImage, String> {
-    image::load_from_memory(bytes).map_err(failed(to))
-}
-
-/// What a picture that can't be made `to` says.
-fn failed(to: &MimeType) -> impl Fn(image::ImageError) -> String + '_ {
-    move |error| format!("PolyWright couldn't make it {to}: {error}")
-}
-
-/// `picture` encoded as `to` (one of [`STILL_FORMATS`]).
-fn draw(picture: image::DynamicImage, to: &MimeType) -> Result<Vec<u8>, String> {
-    let (picture, format) = match to.as_str() {
-        "image/jpeg" => (
-            image::DynamicImage::ImageRgb8(picture.to_rgb8()),
-            image::ImageFormat::Jpeg,
-        ),
-        _ => (picture, image::ImageFormat::Png),
-    };
-    let mut out = std::io::Cursor::new(Vec::new());
-    picture
-        .write_to(&mut out, format)
-        .map(|()| out.into_inner())
-        .map_err(failed(to))
-}
-
-/// The format a picture made to fit its rules is kept in: `mime` when it
-/// is one of [`STILL_FORMATS`], else PNG, which keeps a cut-out's
-/// transparency.
-fn still(mime: &MimeType) -> MimeType {
-    match STILL_FORMATS.contains(&mime.as_str()) {
-        true => mime.clone(),
-        false => MimeType::parse(STILL_FORMATS[0]).expect("PNG is a mime type"),
-    }
-}
-
-/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG or JPEG).
-fn made_to_fit(bytes: &[u8], spec: &ImageSpec, to: &MimeType) -> Result<Vec<u8>, String> {
-    let fitted = cutout::fit(&load(bytes, to)?, spec)
-        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
-    draw(fitted, to)
-}
-
-/// `bytes`, a piece of a part that keeps several still pictures, made to
-/// fit `spec` as what it is (`shape`, the word its plan wrote for it) and
-/// kept as `to`: see-through only as a PNG ([`cutout::fit_piece`]).
-fn piece_to_fit(
-    bytes: &[u8],
-    spec: &ImageSpec,
-    (shape, to): (Option<PieceShape>, &MimeType),
-) -> Result<Vec<u8>, String> {
-    draw(piece_fitted(bytes, spec, (shape, to))?, to)
-}
-
-/// `bytes`, a piece, made to fit `spec` as what it is (`shape`) for a file
-/// of the type `to`: see-through only as a PNG ([`cutout::fit_piece`]).
-fn piece_fitted(
-    bytes: &[u8],
-    spec: &ImageSpec,
-    (shape, to): (Option<PieceShape>, &MimeType),
-) -> Result<image::DynamicImage, String> {
-    let clear = to.as_str() == STILL_FORMATS[0];
-    cutout::fit_piece(&load(bytes, to)?, spec, (shape, clear))
-        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))
 }
 
 /// The item `landing`'s `output` of `kind` fills: the plan's target when it

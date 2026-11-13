@@ -17,7 +17,8 @@
 //!   ([`super::handed_back`]): the change is taken as written at the
 //!   part's own path, in the part's own type, so it replaces the part
 //!   there, held to its slot's contract and checks, and the item's record
-//!   is updated.
+//!   is updated, the file in the place it had. An animated part's sheet or
+//!   one frame's picture is held as that picture is ([`held`]).
 //! - **A loose file** is written over itself in the task's workspace,
 //!   before the workspace's changes are read, so it lands with them and
 //!   History can undo it.
@@ -38,8 +39,10 @@ use polywright_core::task::{FileEdit, RunOutput, TaskRecord, TaskResult, TaskSta
 use crate::service::Service;
 
 mod fit;
+mod held;
 
 pub(crate) use fit::fit;
+pub(super) use held::{Held, held, place_of};
 
 /// The change the media editor's run made of an item's part: the part's
 /// path, and the bytes that land there.
