@@ -535,6 +535,27 @@ pub fn workspace() -> WorkspaceManifest {
     }
 }
 
+/// Northstar's panels after a busy quarter: twelve of them.
+pub fn many_panels() -> WorkspaceManifest {
+    let mut workspace = workspace();
+    let more = [
+        ("onboarding", "Onboarding flow"),
+        ("pricing", "Pricing tiers"),
+        ("research", "User research"),
+        ("support", "Support queue"),
+        ("brand", "Brand assets"),
+        ("metrics", "Weekly metrics"),
+        ("hiring", "Hiring plan"),
+        ("sync", "Sync conflicts"),
+        ("ideas", "Ideas backlog"),
+    ];
+    for (id, title) in more {
+        let about = format!("{title} for the Northstar team.");
+        workspace.views.push(view(id, title, &about, ROADMAP, true));
+    }
+    workspace
+}
+
 /// What a user who finished first-run setup has: a key, the task runner,
 /// Balanced autonomy.
 pub fn ready_user() -> polywright_core::launcher::UserSetup {

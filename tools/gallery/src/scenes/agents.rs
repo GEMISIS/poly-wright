@@ -30,6 +30,11 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             page_media_editor,
         ),
+        Scene::app(
+            "specialists-page-many-panels",
+            Launch::Project,
+            page_many_panels,
+        ),
         Scene::app("specialists-page-loading", Launch::Project, page_loading),
         Scene::app("specialists-page-error", Launch::Project, page_error),
         Scene::app("specialists-page-remove", Launch::Project, page_remove),
@@ -184,16 +189,32 @@ fn made() -> Vec<AgentSummary> {
 
 /// Open the project and show the Agents page.
 fn agents_page(stage: &mut Stage) {
+    agents_page_with(stage, fixtures::workspace());
+}
+
+/// Open the project with `workspace`'s panels and show the Agents page,
+/// with one click on its tab.
+fn agents_page_with(stage: &mut Stage, workspace: polywright_core::workspace::WorkspaceManifest) {
     common::answer(
         stage,
         Startup {
-            workspace: fixtures::workspace(),
+            workspace,
             ..Startup::default()
         },
     );
     stage.click("Close the Project Agent");
     stage.harness.run_steps(16);
     stage.click("Agents");
+}
+
+/// The Agents page in a project with twelve panels: the panels scroll in
+/// their own room, and the tabs under them stay whole.
+fn page_many_panels(stage: &mut Stage) {
+    agents_page_with(stage, fixtures::many_panels());
+    let mut list = built_in();
+    list.extend(made());
+    stage.emit(Event::Agents(list));
+    stage.settle();
 }
 
 fn page(stage: &mut Stage) {
@@ -207,8 +228,6 @@ fn page(stage: &mut Stage) {
 /// The built-in agents with the Media editor's card in view.
 fn page_media_editor(stage: &mut Stage) {
     agents_page(stage);
-    // In a small window the first click lands before the page can go.
-    stage.click("Agents");
     stage.emit(Event::Agents(built_in()));
     stage.settle();
     // Down to the card's last line, so the whole card shows.

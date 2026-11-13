@@ -483,18 +483,21 @@ pub(crate) fn send(ctx: &mut Ctx<'_>, text: String, file: FileContext) {
     }
 }
 
-/// The nav's group of open files: the one shown, and those with unsaved
-/// edits, each with its own menu.
-pub(crate) fn nav_group(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+/// The files the nav's open-files group lists: those with unsaved edits,
+/// and the one shown.
+pub(crate) fn nav_listed(ctx: &Ctx<'_>) -> Vec<String> {
     let mut listed: Vec<String> = ctx.model.files.unsaved();
     if let Page::File(path) = &ctx.ui_state.page
         && !listed.contains(path)
     {
         listed.push(path.clone());
     }
-    if listed.is_empty() {
-        return;
-    }
+    listed
+}
+
+/// The nav's group of open files, the `listed` ones ([`nav_listed`]),
+/// under their label, each with its own menu.
+pub(crate) fn nav_group(ui: &mut Ui, ctx: &mut Ctx<'_>, listed: Vec<String>) {
     ui.add_space(space::S12);
     section_label(ui, FILES);
     ui.add_space(space::S8);
@@ -509,6 +512,9 @@ pub(crate) fn nav_group(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ..NavItem::default()
         };
         let row = nav_row(ui, item).on_hover_text(path.as_str());
+        if item.selected {
+            ctx.ui_state.nav_reveal.reveal(&row);
+        }
         if row.clicked() {
             ctx.ui_state.page = page;
         }

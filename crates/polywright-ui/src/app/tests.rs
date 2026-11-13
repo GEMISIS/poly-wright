@@ -27,6 +27,7 @@ mod history;
 mod media;
 mod media_files;
 mod menus;
+mod nav_room;
 mod panel_files;
 mod panels;
 mod permissions;

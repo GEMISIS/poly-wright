@@ -187,9 +187,10 @@ fn page_stage(stage: &mut Stage) {
     stage.settle();
 }
 
+/// The built-in Coder, listed with the project's agent and opened from the
+/// Agents page.
 fn built_in(stage: &mut Stage) {
     agents_page(stage);
-    stage.click("Open Campaign video maker");
     let graph = serde_json::json!({
         "entry": "work",
         "tool_permissions": {"read_file": "allow", "write_file": "allow", "edit_file": "allow",
@@ -234,6 +235,14 @@ fn built_in(stage: &mut Stage) {
         stages: Vec::new(),
         installed: None,
     };
+    stage.emit(Event::Agents(vec![listed(), summary.clone()]));
+    stage.settle();
+    // Its card is under the project's: brought into view before it opens.
+    if let Some(node) = stage.harness.query_all_by_label("Open Coder").next() {
+        node.scroll_to_me();
+    }
+    stage.settle();
+    stage.click("Open Coder");
     let page = AgentPage {
         specialist: coder,
         built_in: true,
@@ -271,8 +280,6 @@ fn missing(stage: &mut Stage) {
 /// file, as its graph ships.
 fn media_editor(stage: &mut Stage) {
     agents_page(stage);
-    // In a small window the first click lands before the page can go.
-    stage.click("Agents");
     stage.emit(Event::Agents(vec![listed(), super::agents::media_editor()]));
     stage.settle();
     // Its card is the last: brought into view before it opens.
