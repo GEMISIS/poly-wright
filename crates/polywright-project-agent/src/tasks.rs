@@ -400,7 +400,7 @@ impl Service {
         // Its items are handed from its copy: what the copy lacks goes as
         // bytes, or is said to be out of reach.
         let found = self.hand_or_plan(&args, &definition.graph, &workspace.dir);
-        let (handed, ask) = match found {
+        let (mut handed, ask) = match found {
             Ok(found) => found,
             Err(problem) => {
                 let _ = self.lander.close(&workspace);
@@ -420,6 +420,11 @@ impl Service {
             ),
             None => (args, None),
         };
+        // A sound or clip asked longer than a model was recorded to make
+        // runs on the next model of the agent's list, and says so.
+        if !planning {
+            self.pass_over_short(&args, &mut graph, &mut handed.plan);
+        }
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
         context.extend(handed.animation.clone());
@@ -845,6 +850,7 @@ impl Service {
             }
         };
         let result = crate::retired::note_retry(result, &live.retry);
+        let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
         let (mut record, result, checked) = self.collect(live.record, status, result);
         if record.resolves.is_some() {
             self.emit(Event::ActivityFinished {

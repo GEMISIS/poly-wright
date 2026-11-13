@@ -229,3 +229,123 @@ fn a_run_drops_the_models_marked_unfit_while_the_stage_keeps_another() {
     missing.stage = "render".to_string();
     assert!(dropped_unfit(&mut graph, &[aimless, missing], &unfit).is_empty());
 }
+
+#[test]
+fn a_run_drops_the_models_recorded_short_of_the_ask_while_one_set_up_can_run() {
+    use polywright_core::capability::limits::{Limits, note_shortfall};
+    let mut limits = Limits::new();
+    note_shortfall(&mut limits, "sora-2", (20.0, 8.0), chrono::Utc::now());
+    let makers = models();
+    let others = ["grok-imagine-video-1.5".to_string()];
+    fn with<'a>(
+        (makers, others): (&'a [ModelInfo], &'a [String]),
+        limits: &'a Limits,
+    ) -> (&'a [ModelInfo], &'a Limits, &'a [String]) {
+        (makers, limits, others)
+    }
+    let set = (makers.as_slice(), others.as_slice());
+    let mut graph = campaign_graph();
+    // Recorded short of 20 s: left out, the next of the list runs.
+    let passed = dropped_short(&mut graph, "generate", with(set, &limits), 20.0).unwrap();
+    assert_eq!(passed.gone, [("sora-2".to_string(), 8000)]);
+    assert_eq!(
+        (passed.stage.as_str(), passed.asked_ms),
+        ("generate", 20_000)
+    );
+    assert_eq!(passed.started, "sora-2-pro");
+    assert_eq!(names(&graph, 1), ["sora-2-pro"]);
+    // An ask it can meet drops nothing.
+    let mut graph = campaign_graph();
+    assert_eq!(
+        dropped_short(&mut graph, "generate", with(set, &limits), 5.0),
+        None
+    );
+    assert_eq!(names(&graph, 1), ["sora-2", "sora-2-pro"]);
+    // Every listed model recorded short: the run goes to the others.
+    note_shortfall(&mut limits, "sora-2-pro", (20.0, 9.0), chrono::Utc::now());
+    let passed = dropped_short(&mut graph, "generate", with(set, &limits), 20.0).unwrap();
+    assert_eq!(passed.started, "grok-imagine-video-1.5");
+    assert_eq!(passed.gone.len(), 2);
+    assert_eq!(names(&graph, 1), ["grok-imagine-video-1.5"]);
+    // With no others to go to, the list is kept.
+    let mut graph = campaign_graph();
+    let none = (makers.as_slice(), &limits, &[][..]);
+    assert_eq!(dropped_short(&mut graph, "generate", none, 20.0), None);
+    assert_eq!(names(&graph, 1), ["sora-2", "sora-2-pro"]);
+    // No such stage, and a stage with no list of models.
+    assert_eq!(
+        dropped_short(&mut graph, "render", with(set, &limits), 20.0),
+        None
+    );
+    graph["stages"][1]["model"] = json!({});
+    assert_eq!(
+        dropped_short(&mut graph, "generate", with(set, &limits), 20.0),
+        None
+    );
+}
+
+#[test]
+fn a_model_set_up_on_two_providers_is_named_once_and_the_places_go_to_distinct_makers() {
+    let mut twice = models();
+    twice.insert(1, model("grok", "sora-2-pro", &["video/*"], true));
+    let (providers, order) = (providers(), order());
+    let catalog = Catalog {
+        models: &twice,
+        providers: &providers,
+        order: &order,
+    };
+    let query = Query {
+        mime: "video/*".to_string(),
+        direction: Direction::Write,
+        purpose: Some("video".to_string()),
+        needs_tools: false,
+        family: None,
+    };
+    let all = |_: &str| true;
+    let marks = UnfitMarks::default();
+    let registry = MimeRegistry::builtin();
+    let found = other_makers(&query, (&catalog, &marks, &registry), &all);
+    let mut distinct = found.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), found.len(), "{found:?}");
+    assert_eq!(found.len(), MAX_FALLBACKS, "{found:?}");
+}
+
+#[test]
+fn other_makers_are_the_best_set_up_for_the_type_that_can_reach() {
+    let (models, providers, order) = (models(), providers(), order());
+    let catalog = Catalog {
+        models: &models,
+        providers: &providers,
+        order: &order,
+    };
+    let registry = MimeRegistry::builtin();
+    let unfit = UnfitMarks::default();
+    let query = |mime: &str, purpose: Option<&str>| Query {
+        mime: mime.to_string(),
+        direction: Direction::Write,
+        purpose: purpose.map(str::to_string),
+        needs_tools: false,
+        family: None,
+    };
+    let all = |_: &str| true;
+    let video = query("video/*", Some("video"));
+    let found = other_makers(&video, (&catalog, &unfit, &registry), &all);
+    assert!(
+        found.len() <= MAX_FALLBACKS && !found.is_empty(),
+        "{found:?}"
+    );
+    assert!(!found.contains(&"veo-3".to_string()), "{found:?}");
+    // What the caller says cannot reach is left out.
+    let no_sora = |name: &str| !name.starts_with("sora");
+    let found = other_makers(&video, (&catalog, &unfit, &registry), &no_sora);
+    assert!(
+        found.iter().all(|name| !name.starts_with("sora")),
+        "{found:?}"
+    );
+    assert!(!found.is_empty());
+    // A type any model writes has no models to rank.
+    let text = query("text/plain", None);
+    assert!(other_makers(&text, (&catalog, &unfit, &registry), &all).is_empty());
+}

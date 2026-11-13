@@ -342,6 +342,33 @@ fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
 }
 
 #[test]
+fn a_refusal_after_a_pass_over_is_laid_to_the_model_the_run_started_on() {
+    use polywright_core::task::{ItemPlan, PassedOver, TaskLanding};
+    let (unit, mut record) = refusing();
+    // The run was started without tunesmith-1, recorded too short, so it
+    // ran on tunesmith-2, which is what its provider refused.
+    let passed = PassedOver {
+        stage: "render".to_string(),
+        asked_ms: 60_000,
+        gone: vec![("tunesmith-1".to_string(), 30_800)],
+        started: "tunesmith-2".to_string(),
+    };
+    let plan = ItemPlan {
+        passed_over: Some(passed),
+        ..ItemPlan::default()
+    };
+    record.landing = Some(TaskLanding {
+        items: Some(plan),
+        ..TaskLanding::default()
+    });
+    unit.service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.is_unfit("tunesmith-2", "music"));
+    assert!(!table.is_unfit("tunesmith-1", "music"));
+}
+
+#[test]
 fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_week() {
     // Live setup 2026-11-10: Google answered a media stage with this. It
     // refuses the stage's shape (it names submit_output), not music: the

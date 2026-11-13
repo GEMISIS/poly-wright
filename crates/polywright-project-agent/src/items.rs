@@ -624,6 +624,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         animation: None,
         pieces: None,
         makes: Vec::new(),
+        passed_over: None,
     })
 }
 

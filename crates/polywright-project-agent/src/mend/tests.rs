@@ -882,6 +882,7 @@ fn ended(id: &str, agent: &str, status: TaskStatus) -> TaskRecord {
             animation: None,
             pieces: None,
             makes: Vec::new(),
+            passed_over: None,
         }),
         ..TaskLanding::default()
     });

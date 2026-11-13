@@ -503,6 +503,7 @@ fn edit_plan(args: &DispatchArgs, part: &FilePart, mime: &str) -> Option<ItemPla
         animation: None,
         pieces: None,
         makes: vec![format!("{}/*", medium(mime))],
+        passed_over: None,
     })
 }
 

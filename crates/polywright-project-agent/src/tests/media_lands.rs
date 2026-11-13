@@ -142,6 +142,17 @@ pub(crate) fn composing_listing(
     settings: UserSettings,
     listed: &[(&str, &[&str])],
 ) -> Harness {
+    composing_agent(sound, settings, listed, (composer(), vec![muse(), lyria()]))
+}
+
+/// [`composing_listing`], the dispatched agent and the models set up as
+/// given.
+pub(crate) fn composing_agent(
+    sound: &str,
+    settings: UserSettings,
+    listed: &[(&str, &[&str])],
+    (agent, models): (ProjectSpecialist, Vec<ModelInfo>),
+) -> Harness {
     let args = json!({
         "specialist": "composer",
         "title": "Slice: sound/whispering-gate-theme",
@@ -159,8 +170,8 @@ pub(crate) fn composing_listing(
     .with_lander();
     let sound: KindDef = toml::from_str(sound).unwrap();
     rig.store.inner.save_kind(&sound).unwrap();
-    rig.store.inner.save_specialist(&composer()).unwrap();
-    rig.backend.inner.on_models(Ok(vec![muse(), lyria()]));
+    rig.store.inner.save_specialist(&agent).unwrap();
+    rig.backend.inner.on_models(Ok(models));
     rig.backend.take_parameters(listed);
     std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
     std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
@@ -177,7 +188,7 @@ pub(crate) fn timed_sound() -> String {
 }
 
 /// [`timed_sound`] asking `seconds`.
-fn timed_sound_of(seconds: u32) -> String {
+pub(crate) fn timed_sound_of(seconds: u32) -> String {
     format!(
         "{}\ncontract = \"audio@1\"\nspec = {{ seconds = {seconds}, loop = true }}\n[layout]{}",
         SOUND.split("[layout]").next().unwrap(),
@@ -574,7 +585,8 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
     assert_eq!(
         said,
         format!(
-            "Not started, so nothing was spent: sound/whispering-gate-theme's audio {finding}."
+            "Not started, so nothing was spent: sound/whispering-gate-theme's audio {finding}. \
+             lyria-3-clip-preview makes about 30.8 s."
         )
     );
     assert!(

@@ -29,7 +29,9 @@ use chrono::Utc;
 use panel_spec::contract::ContractError;
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
 use polywright_context::measure;
-use polywright_core::capability::limits::{self, Ceiling, ceiling_of, exceeds, over_limit};
+use polywright_core::capability::limits::{
+    self, Ceiling, Observed, ceiling_of, exceeds, makers_for, over_limit,
+};
 use polywright_core::capability::overlaps;
 use polywright_core::capability::resolve::{Catalog, bare_id};
 use polywright_core::item::{ItemKey, ItemRecord};
@@ -40,6 +42,7 @@ use serde_json::{Value, json};
 
 use crate::data_parts::said;
 use crate::designing::Ready;
+use crate::pass_over::{said_seconds, started_on, timed_need};
 use crate::repair;
 use crate::service::Service;
 
@@ -56,7 +59,11 @@ pub(crate) fn timed_slot<'a>(def: &'a KindDef, slot: Option<&str>) -> Option<&'a
 /// The length the part `slot` of `record` is made at, as `catalog`
 /// resolves its spec for the item, with its contract; `None` for a part
 /// that is no sound or clip, or whose spec says no length.
-fn asked_length(catalog: &KindCatalog, record: &ItemRecord, slot: &str) -> Option<(Contract, f64)> {
+pub(crate) fn asked_length(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+) -> Option<(Contract, f64)> {
     let kind = record.kind.as_str();
     let spec = catalog
         .part_spec(kind, slot, &record.fields)
@@ -135,7 +142,8 @@ impl Service {
         (slot, agent): (Option<&str>, &str),
     ) -> Option<String> {
         let key = ItemKey::parse(target).ok()?;
-        let (catalog, _) = self.kinds().ok()?;
+        let limits = Some(self.user_settings().limits).filter(|seen| !seen.is_empty())?;
+        let (catalog, registry) = self.kinds().ok()?;
         let def = catalog.get(key.kind.as_str())?;
         let part = timed_slot(def, slot).filter(|part| !self.joins_for(agent, &part.name))?;
         let record = self
@@ -143,12 +151,41 @@ impl Service {
             .ok()
             .flatten()
             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
-        let ceilings = self.ceilings();
-        let error = over_limit_part(&ceilings, &catalog, &record, (def, part))?;
+        let (contract, asked) = asked_length(&catalog, &record, &part.name)?;
+        // The models that make it are those the agent's stage makes it on,
+        // as a task passes models over ([`crate::pass_over`]): from the graph
+        // a dispatch of the agent would run, which routes a saved media
+        // stage that routes nothing, else from the saved one.
+        let needs = self.project_specialist(agent).map(|specialist| {
+            let graph = match self.ready(&specialist) {
+                Ok(Ready::Run(definition)) => definition.graph,
+                _ => specialist.graph.clone(),
+            };
+            repair::stage_needs_for(&specialist, &graph, &catalog, &registry)
+        });
+        let timed = timed_need(&needs.unwrap_or_default(), (def, part));
+        let snapshot = self.snapshot().ok()?;
+        let cast = Catalog {
+            models: &snapshot.0,
+            providers: &snapshot.1,
+            order: &snapshot.2,
+        };
+        let makers = makers_for(&cast, &self.unfit_marks(), &timed.mime, timed.purpose);
+        let ceiling = limits::ceiling(&makers, &limits).filter(|most| exceeds(asked, *most))?;
         let named = format!("{key}'s {}", part.name);
+        let error = over_limit(contract, asked, ceiling);
+        let reached: Vec<String> = makers
+            .iter()
+            .flat_map(|maker| {
+                let model = bare_id(&maker.model);
+                let seen = limits.get(model).and_then(Observed::limit);
+                seen.map(|seconds| format!("{model} makes about {} s", said_seconds(seconds)))
+            })
+            .collect();
         Some(format!(
-            "Not started, so nothing was spent: {}.",
-            said(&named, &[error])
+            "Not started, so nothing was spent: {}. {}.",
+            said(&named, &[error]),
+            reached.join("; ")
         ))
     }
 
@@ -231,12 +268,14 @@ impl Service {
         let stage = repair::stage_needs_for(&specialist, &definition.graph, &kinds, &registry)
             .into_iter()
             .find(|stage| stage.writes.iter().any(|family| overlaps(family, mime)))?;
-        stage_models(&definition.graph)
+        // A run started without models recorded too short for its part
+        // was on the one it started on, not the first its agent lists.
+        let listed = stage_models(&definition.graph)
             .into_iter()
             .filter(|named| named.stage == stage.stage)
             .flat_map(|named| named.models)
-            .next()
-            .map(|model| bare_id(&model).to_string())
+            .next();
+        started_on(task, &stage.stage).or_else(|| listed.map(|model| bare_id(&model).to_string()))
     }
 }
 

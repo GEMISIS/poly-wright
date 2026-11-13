@@ -116,6 +116,7 @@ mod panel_host;
 mod panel_look;
 mod panel_moves;
 mod panels;
+mod pass_over;
 mod pictures;
 mod pieces;
 mod place;

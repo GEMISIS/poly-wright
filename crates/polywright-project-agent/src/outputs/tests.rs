@@ -60,6 +60,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
         animation: None,
         pieces: None,
         makes: Vec::new(),
+        passed_over: None,
     }
 }
 

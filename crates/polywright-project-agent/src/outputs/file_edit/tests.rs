@@ -397,6 +397,7 @@ fn sheet_plan() -> ItemPlan {
         animation: None,
         pieces: None,
         makes: vec!["image/*".to_string()],
+        passed_over: None,
     }
 }
 

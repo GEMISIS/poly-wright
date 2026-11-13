@@ -8,7 +8,7 @@ use polywright_core::item::ItemRecord;
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
-use polywright_core::task::TaskStatus;
+use polywright_core::task::{ItemPlan, TaskStatus};
 use serde_json::json;
 
 use super::*;
@@ -124,7 +124,7 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     assert_eq!(
         refused,
         Some(format!(
-            "Not started, so nothing was spent: {}.",
+            "Not started, so nothing was spent: {}. lyria-3-clip-preview makes about 30.8 s.",
             finding(60)
         ))
     );
@@ -158,6 +158,9 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
         refused.contains("cutscene/intro's clip at /seconds: expected a clip of at most 8 s,"),
         "{refused}"
     );
+    // A part with no ceiling, for another type than the one known, passes
+    // the gap review.
+    assert!(clips.service.subjects().stubs.is_empty());
     // The ceilings say the one thing known: music, 30.8 s.
     let ceilings = unit.service.ceilings();
     let music = ceilings
@@ -249,6 +252,125 @@ fn a_spec_passes_while_a_model_that_could_make_it_has_no_record() {
 }
 
 #[test]
+fn nothing_is_passed_over_for_a_task_with_no_part_that_asks_a_length() {
+    let unit = project(60, vec![muse(), lyria(), lyria_002()], seen_short());
+    let agent = unit.service.project_specialist("composer").unwrap();
+    let ask = |target: Option<&str>, slot: Option<&str>| {
+        let mut args = crate::setup_flow::setup_args("composer", "Compose", String::new());
+        args.target = target.map(str::to_string);
+        args.slot = slot.map(str::to_string);
+        args
+    };
+    let mut graph = agent.graph.clone();
+    let mut plan = Some(ItemPlan::default());
+    let mut pass = |args| unit.service.pass_over_short(&args, &mut graph, &mut plan);
+    pass(ask(Some("no such key"), None));
+    pass(ask(Some("level/pond-hop"), Some("cover")));
+    pass(ask(Some("nokind/x"), None));
+    pass(ask(None, None));
+    assert_eq!(plan, Some(ItemPlan::default()));
+    assert_eq!(graph, agent.graph);
+    // A task with no plan keeps nothing, and a stage-less agent passes none.
+    let mut graph = agent.graph.clone();
+    unit.service
+        .pass_over_short(&ask(Some("level/pond-hop"), None), &mut graph, &mut None);
+    assert_eq!(graph, agent.graph);
+}
+
+#[test]
+fn a_part_that_takes_one_sound_type_first_still_names_the_models_of_the_stage_that_makes_it() {
+    let kind = r#"
+id = "tune"
+name = "Tune"
+description = "A theme."
+[[parts]]
+name = "music"
+accepts = ["audio/mpeg", "audio/*"]
+description = "The theme music."
+contract = "audio@1"
+spec = { seconds = 60, loop = true }
+"#;
+    let unit = project(60, vec![muse(), lyria()], seen_short());
+    let kind: KindDef = toml::from_str(kind).unwrap();
+    unit.rig.store.inner.save_kind(&kind).unwrap();
+    let refused = unit
+        .service
+        .length_refusal("tune/theme", (Some("music"), "composer"))
+        .unwrap();
+    assert!(
+        refused.ends_with(". lyria-3-clip-preview makes about 30.8 s."),
+        "{refused}"
+    );
+    // A part that asks no length has nothing to refuse.
+    let noise = kind_without_length();
+    unit.rig.store.inner.save_kind(&noise).unwrap();
+    assert_eq!(
+        unit.service
+            .length_refusal("noise/rain", (Some("music"), "composer")),
+        None
+    );
+    // Nor does one when the models set up can't be read (the queued answer
+    // before this one is spent first).
+    unit.rig
+        .backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Transport(
+            "reset".to_owned(),
+        )));
+    assert!(unit.service.snapshot().is_ok());
+    assert_eq!(
+        unit.service
+            .length_refusal("tune/theme", (Some("music"), "composer")),
+        None
+    );
+}
+
+/// A kind whose sound asks no length.
+fn kind_without_length() -> KindDef {
+    let kind = r#"
+id = "noise"
+name = "Noise"
+description = "A background sound."
+[[parts]]
+name = "music"
+accepts = ["audio/*"]
+description = "The sound."
+contract = "audio@1"
+spec = { loop = true }
+"#;
+    toml::from_str(kind).unwrap()
+}
+
+#[test]
+fn an_agent_that_waits_for_a_model_is_read_by_its_saved_stage_and_refuses_nothing() {
+    let unplugged = ModelInfo {
+        configured: false,
+        ..lyria()
+    };
+    let unit = project(60, vec![muse(), unplugged], seen_short());
+    assert_eq!(
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
+        None
+    );
+}
+
+#[test]
+fn a_stage_that_makes_no_sound_passes_nothing_over() {
+    let unit = project(60, vec![muse(), lyria(), lyria_002()], seen_short());
+    let mut agent = unit.service.project_specialist("composer").unwrap();
+    agent.graph["stages"][1]["model"]["models"] = json!([{"model": "muse-spark-1.3"}]);
+    unit.rig.store.inner.save_specialist(&agent).unwrap();
+    let mut graph = agent.graph.clone();
+    let mut args = crate::setup_flow::setup_args("composer", "Compose", String::new());
+    args.target = Some("level/pond-hop".to_string());
+    let mut plan = Some(ItemPlan::default());
+    unit.service.pass_over_short(&args, &mut graph, &mut plan);
+    assert_eq!(plan, Some(ItemPlan::default()));
+    assert_eq!(graph, agent.graph);
+}
+
+#[test]
 fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
     let unit = project(600, vec![muse(), lyria()], Limits::new());
     assert_eq!(unit.service.ceilings(), vec![]);
@@ -319,6 +441,45 @@ fn the_model_a_family_was_made_on_is_the_routed_stage_s_first_bare_model() {
     let waiting = project(60, vec![muse(), unplugged], Limits::new());
     task.specialist = "composer".to_string();
     assert_eq!(waiting.service.made_on(&task, "audio/wav"), None);
+}
+
+#[test]
+fn a_task_read_back_from_its_record_was_made_on_the_model_its_record_says_it_started_on() {
+    use polywright_core::task::{PassedOver, TaskLanding};
+    let unit = project(60, vec![muse(), lyria(), lyria_002()], Limits::new());
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    let plan = ItemPlan {
+        passed_over: Some(PassedOver {
+            stage: "compose".to_string(),
+            asked_ms: 60_000,
+            gone: vec![("lyria-3-clip-preview".to_string(), 30_800)],
+            started: "lyria-002".to_string(),
+        }),
+        ..ItemPlan::default()
+    };
+    task.landing = Some(TaskLanding {
+        items: Some(plan),
+        ..TaskLanding::default()
+    });
+    assert_eq!(
+        unit.service.made_on(&task, "audio/wav"),
+        Some("lyria-002".to_string())
+    );
+    // Its shortfall is laid to that model, and the one left out has none.
+    let wav = crate::tests::wrong_files::wav(45.0);
+    unit.service
+        .note_shortfall(&task, (&catalog, &pond, "music"), (&wav, "audio/wav"));
+    let kept = polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
+        .unwrap()
+        .limits;
+    assert_eq!(kept["lyria-002"].made(), Some(45.0));
+    assert!(!kept.contains_key("lyria-3-clip-preview"));
 }
 
 #[test]
