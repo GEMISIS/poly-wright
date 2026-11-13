@@ -409,11 +409,18 @@ fn ask_bar(ui: &mut Ui, ctx: &mut Ctx<'_>, about: &str, panel: Option<&str>) {
         (_, panel) => panel.unwrap_or("").to_string(),
     };
     // A file's ask bar names what it asks about: the selection, if any.
-    let subject = match &ctx.ui_state.page {
-        Page::File(path) => editor::context(ctx, path).label(),
-        _ => about.to_string(),
+    // A picture, sound or video's suggests a change can be asked for.
+    let (subject, media) = match &ctx.ui_state.page {
+        Page::File(path) => {
+            let file = editor::context(ctx, path);
+            (file.label(), file.media.is_some())
+        }
+        _ => (about.to_string(), false),
     };
-    let placeholder = format!("Ask the agent about {subject}…");
+    let placeholder = match media {
+        true => editor::media::ask_hint(&subject),
+        false => format!("Ask the agent about {subject}…"),
+    };
     let mut card = egui::Frame::NONE
         .fill(p.raised)
         .corner_radius(radius::CARD)

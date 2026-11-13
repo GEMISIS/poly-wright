@@ -527,6 +527,8 @@ impl Service {
             })
             .collect();
         self.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+        // An item recorded or removed may change whose part an open file is.
+        self.tell_owners();
     }
 
     /// The bus told of a change: a new generation, and the change handled

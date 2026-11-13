@@ -61,11 +61,11 @@ pub(crate) fn part_path(
 }
 
 /// The sounds' extensions: decoded for their length and loudness.
-const SOUNDS: &[&str] = &["wav", "wave", "mp3", "flac", "ogg", "oga", "aac"];
+pub(crate) const SOUNDS: &[&str] = &["wav", "wave", "mp3", "flac", "ogg", "oga", "aac"];
 
 /// The movies' extensions: the length from the header, the loudness from
 /// the soundtrack.
-const MOVIES: &[&str] = &["mp4", "m4a", "m4v", "mov"];
+pub(crate) const MOVIES: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 
 /// The most files' timelines kept, by fingerprint.
 const MAX_KEPT: usize = 32;
@@ -100,6 +100,14 @@ pub(crate) fn load(
     slot: &str,
 ) -> Result<TrackInfo, String> {
     let path = part_path(root, store, item, slot)?;
+    load_path(root, &path, &format!("{item}'s {slot}"))
+}
+
+/// The sound or video at `path` in the project at `root`, called `named`
+/// when it isn't a place in the project; or why it can't be read. Only a
+/// plain file of a kind PolyWright reads is opened, and each version of
+/// it once.
+pub(crate) fn load_path(root: &Path, path: &str, named: &str) -> Result<TrackInfo, String> {
     let kind = path
         .rsplit_once('.')
         .map(|(_, kind)| kind.to_ascii_lowercase())
@@ -108,8 +116,7 @@ pub(crate) fn load(
     if !movie && !SOUNDS.contains(&kind.as_str()) {
         return Ok(TrackInfo::default());
     }
-    let full =
-        project_file::contained(root, &path).map_err(|why| format!("{item}'s {slot}: {why}."))?;
+    let full = project_file::contained(root, path).map_err(|why| format!("{named}: {why}."))?;
     // A FIFO or a device would block the open or the read for good.
     let meta = std::fs::metadata(&full)
         .ok()

@@ -68,6 +68,8 @@ pub(crate) enum Why {
     Mentioned,
     /// The user attached it.
     Attached,
+    /// The file the user asked about from the editor is its part.
+    FilePart,
     /// The agent saved it since the user last wrote.
     Saved,
     /// The panel the user asked from shows it.
@@ -84,6 +86,7 @@ impl Why {
         match self {
             Self::Mentioned => "the user mentioned it",
             Self::Attached => "the user attached it",
+            Self::FilePart => "the file the user asked about is its part",
             Self::Saved => "you saved it",
             Self::Panel => "the panel the user asked from shows it",
             Self::Linked => "an item in focus links to it",
@@ -104,6 +107,9 @@ pub(crate) struct Asked {
     pub(crate) panel: Option<String>,
     /// The items the agent saved since the message, as keys.
     pub(crate) saved: Vec<ItemKey>,
+    /// The item whose part is the file the message was asked about from
+    /// the editor, when one's is.
+    pub(crate) part_of: Option<ItemKey>,
 }
 
 impl Asked {
@@ -126,11 +132,17 @@ impl Asked {
                 id: attachment.item.clone(),
             })
             .collect();
+        let part_of = message
+            .file
+            .as_ref()
+            .and_then(|file| file.part.as_ref())
+            .and_then(|part| ItemKey::parse(&part.item).ok());
         Self {
             text: text_of(&message).unwrap_or_default(),
             attached,
             panel: message.panel,
             saved: Vec::new(),
+            part_of,
         }
     }
 }
@@ -345,6 +357,10 @@ impl Service {
                 .into_iter()
                 .for_each(|item| add(item, Why::Attached, &mut chosen));
         }
+        let part_of = asked.part_of.as_ref().and_then(|key| self.load(key));
+        part_of
+            .into_iter()
+            .for_each(|item| add(item, Why::FilePart, &mut chosen));
         for key in &asked.saved {
             self.load(key)
                 .into_iter()

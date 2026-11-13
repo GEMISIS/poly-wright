@@ -89,7 +89,7 @@ impl Files {
             FileContent::Text(text) if text.len() <= MAX_TEXT_BYTES => Some((text, false)),
             FileContent::Text(text) => Some((cut(&text), true)),
             FileContent::TooLarge { head, .. } => Some((cut(&head), true)),
-            FileContent::Binary { .. } | FileContent::Missing => None,
+            FileContent::Binary { .. } | FileContent::Media { .. } | FileContent::Missing => None,
         };
         if let Some((text, truncated)) = text {
             record.fields.insert("text".to_owned(), json!(text));

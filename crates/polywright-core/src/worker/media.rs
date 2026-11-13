@@ -1,6 +1,8 @@
 //! What the worker hands the window for drawing: pictures decoded off the
 //! UI thread ([`DecodedImage`]), a sound's or video's length and loudness
-//! ([`TrackInfo`]), and the project's live previews ([`PreviewSurfaces`]).
+//! ([`TrackInfo`]), what the file page asks of a picture, sound or video
+//! ([`FileAsk`], [`FileMedia`]), and the project's live previews
+//! ([`PreviewSurfaces`]).
 
 use std::fmt;
 use std::sync::Arc;
@@ -45,6 +47,33 @@ impl TrackInfo {
             .collect();
         Some(out)
     }
+}
+
+/// What the file page asks of a picture, sound or video file it shows
+/// ([`crate::Command::LoadFileMedia`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileAsk {
+    /// The picture, decoded.
+    Picture,
+    /// The sound's or video's length and loudness.
+    Track,
+    /// The video's still frame this far in, in milliseconds.
+    Frame(u64),
+}
+
+/// Why a video's frames can't be shown on a computer whose build reads
+/// none: the file itself may be fine.
+pub const VIDEO_NOT_HERE: &str =
+    "PolyWright can't show video on this computer yet. The file itself may be fine.";
+
+/// What reading a media file for the file page gave: pixels for a picture
+/// or a frame, or a sound's or video's timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileMedia {
+    /// A picture, or a video's frame.
+    Image(DecodedImage),
+    /// A sound's or video's length and loudness.
+    Track(TrackInfo),
 }
 
 /// The project's live previews: each running app's frames, by surface id.

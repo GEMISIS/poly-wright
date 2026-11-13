@@ -233,10 +233,18 @@ impl Service {
 /// `file`.
 pub(crate) fn file_line(file: &FileContext) -> String {
     let key = regions::file_ref_key(file);
-    format!(
+    let line = format!(
         "The user is asking from the editor, about `{}`: it is in [{FILE_REFS}] → ### [{key}].",
         file.path
-    )
+    );
+    match &file.part {
+        Some(part) => format!(
+            "{line} It is the `{}` part of `{}`: what they ask of it is that part's agent's \
+             work.",
+            part.slot, part.item
+        ),
+        None => line,
+    }
 }
 
 /// The references of everything attached to the user's messages in
