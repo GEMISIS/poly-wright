@@ -326,8 +326,11 @@ fn tree(ui: &mut Ui, ctx: &mut Ctx<'_>, rows: &[Row]) {
     let reveal = reveal(&mut ctx.ui_state.files, rows, rect.height());
     let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
     inner.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    // The rows keep to their room however little the pages leave them,
+    // rather than run on past the nav's foot.
     let scroll = ScrollArea::vertical()
         .id_salt("polywright-files-rows")
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false]);
     let scroll = match reveal {
         Some(offset) => scroll.vertical_scroll_offset(offset),
@@ -357,7 +360,9 @@ fn reveal(files: &mut FilesUi, rows: &[Row], height: f32) -> Option<f32> {
         .position(|row| row.is_entry() && row.path == selected)?;
     files.reveal = false;
     let top = at as f32 * FILE_ROW;
-    Some(files.offset.clamp(top + FILE_ROW - height, top))
+    // In less room than a row, its top shows.
+    let least = (top + FILE_ROW - height).min(top);
+    Some(files.offset.clamp(least, top))
 }
 
 /// One row: a file or folder, the field one is named in, or a quiet

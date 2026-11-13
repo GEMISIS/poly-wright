@@ -436,6 +436,8 @@ fn workspace(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     // menu strip where menus live in the window and the word that setting
     // up is paused take room above it too. The floating drawer fills it.
     let within = ui.available_rect_before_wrap();
+    let page = ctx.ui_state.page.clone();
+    ctx.ui_state.nav_reveal.note(&page);
     if !ctx.ui_state.nav_hidden {
         nav::show(ui, ctx);
     }

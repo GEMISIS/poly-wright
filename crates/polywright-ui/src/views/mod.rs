@@ -242,6 +242,8 @@ pub(crate) struct UiState {
     pub(crate) files: crate::screens::project::files::FilesUi,
     /// The panel being renamed in the nav, if one is.
     pub(crate) renaming: Option<crate::screens::project::nav::Renaming>,
+    /// Whether the nav still owes the page shown a scroll to its row.
+    pub(crate) nav_reveal: crate::screens::project::nav::NavReveal,
     /// What the conversation and the drawer's Tasks tab keep between
     /// frames: chosen options, the reasoning toggle, the task shown.
     pub(crate) chat: conversation::ChatUi,
