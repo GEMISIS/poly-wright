@@ -217,6 +217,7 @@ fn a_fill_is_never_taken_for_a_sheet() {
 
 fn record(job: PiecesJob) -> TaskRecord {
     let plan = ItemPlan {
+        repairing: None,
         agent: "sprite-artist".to_string(),
         produces: Vec::new(),
         from: Vec::new(),

@@ -195,6 +195,7 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
 fn launch(specialist: &str) -> Launch {
     Launch {
         args: DispatchArgs {
+            repairing: None,
             specialist: specialist.to_string(),
             title: "A tests panel".to_string(),
             task: "Show how the tests stand.".to_string(),

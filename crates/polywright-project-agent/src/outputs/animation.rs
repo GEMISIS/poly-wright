@@ -335,6 +335,7 @@ impl crate::service::Service {
                     item: key.clone(),
                     slot: slot.name.clone(),
                     errors,
+                    file: None,
                     sha256: index.map(|part| part.blob.sha256.clone()),
                 });
                 " It doesn't hold to its contract yet, so its agent is repairing it."

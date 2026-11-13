@@ -101,6 +101,7 @@ impl Service {
             return;
         };
         let args = DispatchArgs {
+            repairing: None,
             specialist: CODER.to_string(),
             title: "Add the live view client".to_string(),
             task: client_task(&wanted),

@@ -42,6 +42,7 @@ fn rig() -> (Unit, PathBuf) {
 
 fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
     ItemPlan {
+        repairing: None,
         agent: "storyboard-artist".to_string(),
         produces: produces
             .iter()

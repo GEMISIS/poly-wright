@@ -292,6 +292,7 @@ impl Service {
             Some(problem) => problem,
             None => {
                 let scaffold = DispatchArgs {
+                    repairing: None,
                     specialist: SCAFFOLDER.to_string(),
                     title: format!("Set up {}", args.name),
                     task: args.starting_setup,

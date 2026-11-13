@@ -448,6 +448,7 @@ pub(crate) const MAX_ITEMS: usize = 60;
 /// What a setup task is dispatched with.
 pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> DispatchArgs {
     DispatchArgs {
+        repairing: None,
         specialist: specialist.to_string(),
         title: title.to_string(),
         task,

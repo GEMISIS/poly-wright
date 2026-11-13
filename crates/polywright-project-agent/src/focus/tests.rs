@@ -275,6 +275,7 @@ fn an_old_agent_over_kinds_gets_a_focus_in_words() {
 fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
     Launch {
         args: DispatchArgs {
+            repairing: None,
             specialist: specialist.to_string(),
             title: "Fix the dialog".to_string(),
             task: "Fix the save dialog.".to_string(),

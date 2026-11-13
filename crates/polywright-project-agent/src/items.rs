@@ -613,6 +613,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
     // A count is of the files of that slot: with none, it counts nothing.
     let count = args.count.filter(|_| slot.is_some());
     Ok(ItemPlan {
+        repairing: args.repairing.clone(),
         agent: specialist.id.clone(),
         produces: specialist.produces.clone(),
         from,

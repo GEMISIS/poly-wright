@@ -242,6 +242,7 @@ impl Service {
         };
         self.launch(Launch {
             args: DispatchArgs {
+                repairing: None,
                 specialist: PANEL_DESIGNER.to_string(),
                 title: title.to_string(),
                 task: task.to_string(),

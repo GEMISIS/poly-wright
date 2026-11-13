@@ -525,6 +525,7 @@ impl Service {
                     item: key.clone(),
                     slot: slot.to_owned(),
                     errors,
+                    file: Some(output.name.clone()),
                     sha256: None,
                 });
                 return Err(problem.into());

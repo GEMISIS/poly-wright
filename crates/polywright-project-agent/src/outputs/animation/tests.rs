@@ -42,6 +42,7 @@ fn job(kind_id: &str, ask: &AnimationAsk) -> AnimationJob {
 
 fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
     let plan = ItemPlan {
+        repairing: None,
         agent: "animator".to_string(),
         produces: Vec::new(),
         from: Vec::new(),

@@ -300,6 +300,11 @@ pub struct DispatchArgs {
     /// when it declares one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<String, String>,
+    /// Set by PolyWright alone, for the repair of a part that broke its
+    /// contract: what the part was first asked for. The task's plan keeps
+    /// it, which is how landing knows the task is a repair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repairing: Option<String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -1484,6 +1489,7 @@ mod tests {
         assert_eq!(
             args,
             DispatchArgs {
+                repairing: None,
                 specialist: "coder".to_string(),
                 title: "Add a button".to_string(),
                 task: "Add a clear-done button".to_string(),
@@ -1759,6 +1765,7 @@ mod tests {
     #[test]
     fn arguments_serialize_back_to_what_the_model_sent() {
         let args = DispatchArgs {
+            repairing: None,
             specialist: "coder".to_string(),
             title: "t".to_string(),
             task: "do it".to_string(),

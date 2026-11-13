@@ -4,6 +4,7 @@ use super::*;
 
 fn args(live_view: bool) -> DispatchArgs {
     DispatchArgs {
+        repairing: None,
         specialist: "coder".to_string(),
         title: "Add a live view".to_string(),
         task: "Add the client.".to_string(),

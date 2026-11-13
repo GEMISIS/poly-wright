@@ -387,6 +387,12 @@ pub struct ItemPlan {
     /// run of it that lands none of them did not do its job.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub makes: Vec<String>,
+    /// For the repair of a part that broke its contract: what the part was
+    /// first asked for. This is what says a task is a repair of its
+    /// `target`'s `slot`, so landing counts it as one however the repairs
+    /// ledger has changed since it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repairing: Option<String>,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -1367,6 +1373,7 @@ mod tests {
         let key = |text: &str| ItemKey::parse(text).unwrap();
         record.landing = Some(TaskLanding {
             items: Some(ItemPlan {
+                repairing: None,
                 agent: "storyboard-artist".to_string(),
                 produces: vec![KindRef {
                     kind: crate::kind::KindId::new("shot").unwrap(),
