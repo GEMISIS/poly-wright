@@ -55,11 +55,13 @@ pub struct Row {
     pub open: bool,
 }
 
-/// Where `item` sits in the tree.
+/// Where `item` sits in the tree. A field that gives no segment (empty, or
+/// only slashes) counts as no field, so the item sits under its id.
 pub fn path_of(item: &SliceItem, field: Option<&str>) -> String {
     field
         .and_then(|name| item.fields.get(name))
         .and_then(Value::as_str)
+        .filter(|path| path.split('/').any(|segment| !segment.is_empty()))
         .map(str::to_owned)
         .unwrap_or_else(|| {
             item.key

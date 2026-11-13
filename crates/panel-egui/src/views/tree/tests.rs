@@ -34,6 +34,23 @@ fn an_items_path_is_its_field_else_the_id_half_of_its_key() {
 }
 
 #[test]
+fn an_item_whose_path_field_gives_no_segment_sits_under_its_id() {
+    let items = vec![
+        item("file", "empty", json!({"where": ""})),
+        item("file", "slashes", json!({"where": "//"})),
+        item("file", "normal", json!({"where": "a/b.md"})),
+    ];
+    assert_eq!(path_of(&items[0], Some("where")), "empty");
+    assert_eq!(path_of(&items[1], Some("where")), "slashes");
+    let root = build(&items, Some("where"));
+    let all = rows(&root, &[]);
+    let names: Vec<&str> = all.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["a", "b.md", "empty", "slashes"]);
+    assert_eq!(all[2].key.as_deref(), Some("file/empty"));
+    assert_eq!(all[3].key.as_deref(), Some("file/slashes"));
+}
+
+#[test]
 fn folders_come_first_and_closed_ones_hide_their_children() {
     let root = build(&files(), None);
     let all = rows(&root, &[]);
