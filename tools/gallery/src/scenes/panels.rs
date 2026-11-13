@@ -280,6 +280,8 @@ fn check_runner(stage: &mut Stage) {
             before: Vec::new(),
             category: "check".to_owned(),
             can_remember: true,
+            asked_in: None,
+            panel_title: "Checks".to_owned(),
         },
     }));
     stage.emit(Event::Panel(PanelEvent::Running {

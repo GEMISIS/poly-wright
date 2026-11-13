@@ -19,6 +19,7 @@ pub(crate) mod editor;
 pub(crate) mod graph;
 pub(crate) mod history;
 pub(crate) mod inbox;
+pub(crate) mod job_approval;
 pub(crate) mod key_form;
 pub(crate) mod landing;
 pub(crate) mod messages;

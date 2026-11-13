@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use panel_spec::slice::ModelSlice;
 use panel_spec::{Action, PanelError};
+use polywright_core::ConversationId;
 use polywright_core::inbox::InboxEntry;
 use polywright_core::timeline::TimelineEntry;
 use polywright_core::worker::{
@@ -306,6 +307,25 @@ impl Panels {
             }
         }
         (shown, next)
+    }
+
+    /// The runs the user asked for in the conversation `conversation` that
+    /// wait for their approval ([`RunAsk::asked_in`]), each with its panel,
+    /// in the order they were asked; none with no conversation. They are
+    /// the panels' own: the conversation shows the same approvals, so an
+    /// answer in either place closes both.
+    pub(crate) fn chat_approvals(
+        &self,
+        conversation: Option<&ConversationId>,
+    ) -> Vec<(&str, &RunAsk)> {
+        let mut asks: Vec<(&str, &RunAsk)> = self
+            .approvals
+            .iter()
+            .flat_map(|(panel, asks)| asks.iter().map(move |ask| (panel.as_str(), ask)))
+            .filter(|(_, ask)| conversation.is_some() && ask.asked_in.as_ref() == conversation)
+            .collect();
+        asks.sort_by_key(|(_, ask)| ask.run);
+        asks
     }
 
     /// Show the pending state of `command`: an answered approval shows as

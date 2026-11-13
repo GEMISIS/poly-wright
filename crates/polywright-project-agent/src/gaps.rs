@@ -526,12 +526,24 @@ fn reach(catalog: &Catalog, spec: &PanelSpec, links: &BTreeMap<(String, String),
 /// The panels among `specs` whose Run buttons run each command item, by
 /// its key: each panel's title and id, `Build (build)`.
 pub(crate) fn run_buttons(specs: &[(PanelSpec, String)]) -> BTreeMap<String, Vec<String>> {
+    run_panels(specs)
+        .into_iter()
+        .map(|(key, panels)| {
+            let named = panels
+                .iter()
+                .map(|spec| format!("{} ({})", spec.title, spec.panel_id));
+            (key, named.collect())
+        })
+        .collect()
+}
+
+/// [`run_buttons`], with each panel's spec, in the order of `specs`.
+pub(crate) fn run_panels(specs: &[(PanelSpec, String)]) -> BTreeMap<String, Vec<&PanelSpec>> {
     let catalog = Catalog::builtin();
-    let mut on: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut on: BTreeMap<String, Vec<&PanelSpec>> = BTreeMap::new();
     for (spec, _) in specs {
-        let panel = format!("{} ({})", spec.title, spec.panel_id);
         for key in reach(&catalog, spec, &BTreeMap::new()).runs {
-            on.entry(key).or_default().push(panel.clone());
+            on.entry(key).or_default().push(spec);
         }
     }
     on

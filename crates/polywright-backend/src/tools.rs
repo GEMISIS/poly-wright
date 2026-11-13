@@ -127,6 +127,16 @@ pub const STOP_TASK: &str = "stop_task";
 pub const FOLLOW_UP_TASK: &str = "follow_up_task";
 /// Tell a running specialist task something, to adjust what it is doing.
 pub const MESSAGE_TASK: &str = "message_task";
+/// Start one of the project's jobs, a `command` item, as its panel's Run
+/// button does, behind the same approvals, when the user asks for it.
+pub const RUN_JOB: &str = "run_job";
+
+/// Arguments of [`RUN_JOB`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunJobArgs {
+    /// The `command` item's key, such as `command/test`.
+    pub command: String,
+}
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1154,6 +1164,7 @@ mod tests {
                 STOP_TASK,
                 FOLLOW_UP_TASK,
                 MESSAGE_TASK,
+                RUN_JOB,
             ],
             [
                 "read_file",
@@ -1175,6 +1186,7 @@ mod tests {
                 "stop_task",
                 "follow_up_task",
                 "message_task",
+                "run_job",
             ]
         );
     }
@@ -1256,6 +1268,9 @@ mod tests {
             }
         );
         assert!(serde_json::from_value::<StopTaskArgs>(json!({})).is_err());
+        let job: RunJobArgs = serde_json::from_value(json!({"command": "command/test"})).unwrap();
+        assert_eq!(job.command, "command/test");
+        assert!(serde_json::from_value::<RunJobArgs>(json!({})).is_err());
         let told: MessageTaskArgs =
             serde_json::from_value(json!({"task": "task_1", "message": "use port 3000"})).unwrap();
         assert_eq!(told.message, "use port 3000");

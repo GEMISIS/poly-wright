@@ -24,6 +24,7 @@ mod editor;
 mod files;
 mod filing;
 mod history;
+mod jobs;
 mod media;
 mod media_files;
 mod menus;

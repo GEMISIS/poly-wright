@@ -17,7 +17,9 @@
 //!   the last line it said on its error stream, its exit code) or stopped
 //!   (the user stopped it, or denied it).
 //! - **Gestures only.** Nothing here runs on its own: a run starts from a
-//!   press, or from the user's answer to its approval.
+//!   press, from the user's answer to its approval, or from the user's
+//!   own ask in the conversation ([`super::chat_runs`]), which runs it as
+//!   its panel's run behind the same approvals.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,7 +34,7 @@ use polywright_context::item::ItemKey;
 use polywright_core::command::{CommandSpec, RunStatus, outcome_words};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
-use polywright_core::{ActivityKind, ActivityOutcome};
+use polywright_core::{ActivityKind, ActivityOutcome, ConversationId};
 use serde_json::{Map, json};
 
 use super::approvals::Approvals;
@@ -54,6 +56,29 @@ pub(crate) struct Waiting {
     preview: Option<String>,
 }
 
+/// How asking for a run went, each with the command's title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Started {
+    /// It runs.
+    Began(String),
+    /// It waits for the user's approval.
+    Asked(String),
+    /// It was waiting or going already: nothing more started.
+    Busy {
+        /// The command's title.
+        title: String,
+        /// The panel whose run it is.
+        panel: String,
+        /// Whether it waits for the user's approval, rather than runs.
+        waiting: bool,
+    },
+    /// It can't run, and why: nothing ran and nothing was recorded.
+    Refused(String),
+    /// Its process could not be started, and why: that is recorded as its
+    /// run, failed, and as its command's last run.
+    Failed(String),
+}
+
 /// The project's command runs.
 #[derive(Debug)]
 pub(crate) struct Runs {
@@ -72,6 +97,9 @@ pub(crate) struct Runs {
     /// The commands waiting or going, by panel and command item: a press
     /// while one is starts nothing.
     busy: Mutex<BTreeSet<(String, String)>>,
+    /// The runs the user asked for in a conversation, by number, with
+    /// that conversation: told how each ends, once.
+    pub(super) chats: Mutex<BTreeMap<u64, ConversationId>>,
     /// How long a run's start waits once its process started, before it
     /// is noted going (tests: a process that ends first).
     #[cfg(test)]
@@ -93,6 +121,7 @@ impl Runs {
             going: Mutex::default(),
             stopped: Mutex::default(),
             busy: Mutex::default(),
+            chats: Mutex::default(),
             #[cfg(test)]
             pause: Mutex::default(),
             #[cfg(test)]
@@ -111,6 +140,48 @@ impl Runs {
     /// going: false when it already is.
     fn claim(&self, panel: &str, command: &str) -> bool {
         lock(&self.busy).insert((panel.to_owned(), command.to_owned()))
+    }
+
+    /// [`Runs::claim`] for a run asked for in a conversation: refused
+    /// when the `command` item is waiting or going on any panel, so asking
+    /// never runs a job twice at once, with where it is
+    /// ([`Runs::standing`]).
+    fn claim_alone(&self, panel: &str, command: &str) -> Result<(), (String, bool)> {
+        let mut busy = lock(&self.busy);
+        if let Some(standing) = self.standing_in(&busy, command) {
+            return Err(standing);
+        }
+        busy.insert((panel.to_owned(), command.to_owned()));
+        Ok(())
+    }
+
+    /// Where the `command` item `command` is waiting or going: its panel,
+    /// and whether it waits for the user's approval rather than runs.
+    pub(crate) fn standing(&self, command: &str) -> Option<(String, bool)> {
+        self.standing_in(&lock(&self.busy), command)
+    }
+
+    /// [`Runs::standing`], with the busy commands `busy` held.
+    fn standing_in(
+        &self,
+        busy: &BTreeSet<(String, String)>,
+        command: &str,
+    ) -> Option<(String, bool)> {
+        let (panel, _) = busy.iter().find(|(_, going)| going == command)?;
+        let waiting = lock(&self.waiting)
+            .values()
+            .any(|waits| waits.panel == *panel && waits.command == command);
+        Some((panel.clone(), waiting))
+    }
+
+    /// The runs waiting for approval on panels among `gone`, by number,
+    /// each with its panel.
+    pub(super) fn waiting_on(&self, gone: &[String]) -> Vec<(u64, String)> {
+        lock(&self.waiting)
+            .iter()
+            .filter(|(_, waits)| gone.contains(&waits.panel))
+            .map(|(run, waits)| (*run, waits.panel.clone()))
+            .collect()
     }
 
     /// The `command` item `command` of the panel `panel` is no longer
@@ -205,30 +276,75 @@ impl Service {
     /// preview of `preview` when there is one, or ask first; nothing when
     /// it is waiting or going already (a double press).
     fn run_command_into(self: &Arc<Self>, panel: &str, command: &str, preview: Option<String>) {
+        let _started = self.start_run(panel, command, preview, None);
+    }
+
+    /// Run the `command` item `command` as a run of the panel `panel`, or
+    /// ask first: for a press (`chat` is `None`), whose refusals show on
+    /// the panel, or for the user's ask in the conversation `chat`, whose
+    /// refusals are its answer, which never reuses what "Always allow"
+    /// remembered for the panel's button (that was said of a press) and
+    /// starts nothing while the command is busy on any panel.
+    pub(super) fn start_run(
+        self: &Arc<Self>,
+        panel: &str,
+        command: &str,
+        preview: Option<String>,
+        chat: Option<&ConversationId>,
+    ) -> Started {
+        let refuse = |why: String| {
+            if chat.is_none() {
+                self.refused(panel, vec![run_error(panel, why.clone())]);
+            }
+            Started::Refused(why)
+        };
         let spec = match self.command_spec(command) {
             Ok(spec) => spec,
-            Err(why) => return self.refused(panel, vec![run_error(panel, why)]),
+            Err(why) => return refuse(why),
         };
         // A press is a moment to look again whether its program is there;
         // one that isn't is never asked about or started.
         self.check_agents(Some(&[command.to_owned()]));
         if let Some(why) = self.panels.availability.blocked().get(command) {
-            let why = format!("“{}” can't run: {why}", spec.label());
-            return self.refused(panel, vec![run_error(panel, why)]);
+            return refuse(format!("“{}” can't run: {why}", spec.label()));
         }
         let runs = &self.panels.runs;
-        if !runs.claim(panel, command) {
-            return self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text: format!("“{}” is already running.", spec.label()),
-            });
+        let claimed = match chat {
+            None => match runs.claim(panel, command) {
+                true => Ok(()),
+                false => Err((panel.to_owned(), false)),
+            },
+            Some(_) => runs.claim_alone(panel, command),
+        };
+        if let Err((panel, waiting)) = claimed {
+            if chat.is_none() {
+                self.emit(Event::Notice {
+                    level: NoticeLevel::Info,
+                    text: format!("“{}” is already running.", spec.label()),
+                });
+            }
+            let title = spec.label();
+            return Started::Busy {
+                title,
+                panel,
+                waiting,
+            };
         }
         let run = runs.next.fetch_add(1, Ordering::SeqCst);
+        if let Some(id) = chat {
+            lock(&runs.chats).insert(run, id.clone());
+        }
         let can_remember = !spec.category.is_one_way();
         let hash = spec.template_hash(&runs.root);
-        let remembered = can_remember && runs.approvals.remembered(panel, hash);
+        let remembered = can_remember && chat.is_none() && runs.approvals.remembered(panel, hash);
         match policy::panel_command(&self.preferences(), spec.category, remembered) {
-            Verdict::Proceed => self.begin_run(panel, run, command, &spec, preview.as_deref()),
+            Verdict::Proceed => {
+                let answering = chat.is_some();
+                match self.begin_run(panel, run, command, &spec, (preview.as_deref(), answering)) {
+                    Ok(()) => Started::Began(spec.label()),
+                    Err(not) => not,
+                }
+            }
             Verdict::Ask(_) => {
                 let ask = RunAsk {
                     run,
@@ -242,6 +358,8 @@ impl Service {
                     scripts: spec.scripts(&runs.root),
                     category: spec.category.as_str().to_owned(),
                     can_remember,
+                    asked_in: chat.cloned(),
+                    panel_title: self.panel_title(panel),
                 };
                 let waiting = Waiting {
                     panel: panel.to_owned(),
@@ -256,6 +374,7 @@ impl Service {
                     ask,
                 }));
                 self.run_changed(panel, command, run, &title, ActionState::Waiting);
+                Started::Asked(title)
             }
         }
     }
@@ -297,10 +416,11 @@ impl Service {
                 runs.free(panel, &waiting.command);
                 let title = waiting.spec.label();
                 self.run_changed(panel, &waiting.command, run, &title, ActionState::Stopped);
+                self.never_ran(run, &waiting.spec);
             }
             _ => {
-                let preview = waiting.preview.as_deref();
-                self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
+                let preview = (waiting.preview.as_deref(), false);
+                let _started = self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
             }
         }
     }
@@ -315,6 +435,7 @@ impl Service {
             let title = waiting.spec.label();
             let stopped = ActionState::Stopped;
             self.run_changed(&waiting.panel, &waiting.command, run, &title, stopped);
+            self.never_ran(run, &waiting.spec);
             self.emit(Event::Panel(PanelEvent::ApprovalClosed {
                 panel: panel.to_owned(),
                 run,
@@ -332,7 +453,7 @@ impl Service {
     }
 
     /// The `command` item `key`'s declaration.
-    fn command_spec(&self, key: &str) -> Result<CommandSpec, String> {
+    pub(super) fn command_spec(&self, key: &str) -> Result<CommandSpec, String> {
         let parsed = ItemKey::parse(key).map_err(|error| error.to_string())?;
         let record = self
             .model()
@@ -348,15 +469,18 @@ impl Service {
 
     /// Run `spec` (the command `command`) as `run` of the panel `panel`:
     /// a `run` item, an activity, and the process, launched into a live
-    /// preview of `preview` when there is one.
+    /// preview of `preview` when there is one. Why it could not start, when
+    /// it could not ([`Started::Refused`] or [`Started::Failed`]), said
+    /// where [`Service::not_begun`] says: by the caller alone when
+    /// `answering`.
     fn begin_run(
         self: &Arc<Self>,
         panel: &str,
         run: u64,
         command: &str,
         spec: &CommandSpec,
-        preview: Option<&str>,
-    ) {
+        (preview, answering): (Option<&str>, bool),
+    ) -> Result<(), Started> {
         let origin = Origin::Panel {
             id: panel.to_owned(),
         };
@@ -380,11 +504,15 @@ impl Service {
             Err(refusal) => {
                 self.panels.runs.free(panel, command);
                 let error = refusal.panel_error();
+                let why = error.message.clone();
                 let failed = ActionState::Failed {
-                    reason: error.message.clone(),
+                    reason: why.clone(),
                 };
                 self.run_changed(panel, command, run, &title, failed);
-                return self.refused(panel, vec![error]);
+                let zero = std::time::Duration::ZERO;
+                let said = outcome_words(spec, RunStatus::Failed, zero, &why);
+                self.not_begun(panel, run, answering, error, (&title, &said));
+                return Err(Started::Refused(why));
             }
         };
         let activity = self.announce(title.clone(), ActivityKind::Background, true);
@@ -455,6 +583,7 @@ impl Service {
                 #[cfg(test)]
                 std::thread::sleep(*lock(&runs.noting));
                 self.run_changed(panel, command, run, &spec.label(), ActionState::Running);
+                Ok(())
             }
             Err(why) => {
                 drop(going);
@@ -491,7 +620,9 @@ impl Service {
                     reason: why.clone(),
                 };
                 self.run_ended(panel, command, run, &spec.label(), failed, &ran.said);
-                self.refused(panel, vec![run_error(panel, why)]);
+                let error = run_error(panel, why.clone());
+                self.not_begun(panel, run, answering, error, (&spec.label(), &ran.said));
+                Err(Started::Failed(why))
             }
         }
     }
@@ -533,6 +664,7 @@ impl Service {
         }));
         let (panel, title) = (&ended.panel, &ended.title);
         self.run_ended(panel, &ended.command, ended.run, title, state, &run.said);
+        self.tell_chat(ended.run, title, status, &run.said);
     }
 
     /// Record how `run` ended, having said `said`: in its item (the end of
@@ -585,6 +717,29 @@ impl Service {
             .filter_map(Result::err)
             .collect();
         tracing::debug!(?refused, item = %run.item, "a run's record");
+    }
+
+    /// Say why `run` of the panel `panel` didn't begin, `said` (its
+    /// title and what its button says): a press's on the panel, as
+    /// `error`; a run asked for in a conversation never there, but in
+    /// that conversation, unless the tool that asked for it is
+    /// `answering` with why, which tells it once.
+    fn not_begun(
+        &self,
+        panel: &str,
+        run: u64,
+        answering: bool,
+        error: PanelError,
+        (title, said): (&str, &str),
+    ) {
+        let asked = lock(&self.panels.runs.chats).contains_key(&run);
+        match (asked, answering) {
+            (false, _) => self.refused(panel, vec![error]),
+            (true, true) => {
+                lock(&self.panels.runs.chats).remove(&run);
+            }
+            (true, false) => self.tell_chat(run, title, RunStatus::Failed, said),
+        }
     }
 
     /// End the activity `activity` as `outcome`.

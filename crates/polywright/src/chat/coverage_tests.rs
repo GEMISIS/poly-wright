@@ -26,7 +26,8 @@
 //! | `CreationProgress`, `CreationResumed` (a failed agent) | `/retry` |
 //! | `CreationPaused` | `/continue` |
 //! | `TaskUpdated`, `Tasks` (a file a landing left to the user) | `/resolve`, `/compare` |
-//! | `Panel` (a run waiting for an OK) | not acted on: only a run button pressed in the window raises it |
+//! | `Panel` (a job asked for in the conversation, waiting for an OK) | `/run once`, `/run always`, `/run deny` |
+//! | `Panel` (a pressed run waiting for an OK) | not acted on: it waits on its panel in the window |
 //! | `Workspace` (a proposed panel) | `/accept`, `/decline` |
 //! | every other event | not acted on |
 //!
@@ -44,7 +45,7 @@
 //! | `RetrySetupAgent` | `/retry` |
 //! | `ContinueSetup` | `/continue` |
 //! | `ResolveConflict` | `/resolve` |
-//! | `Panel` (a run's approval) | not acted on: the chat raises no run to answer |
+//! | `Panel` (`Approve`, a job's approval) | `/run once`, `/run always`, `/run deny` |
 //! | `AcceptView`, `RemoveView` | `/accept`, `/decline` |
 //! | loads, `ReadWorkspace`, `SendMessage`, `StopTurn`, `Cancel` | sent by the chat |
 //! | every other command | not acted on |
@@ -56,7 +57,7 @@ use polywright_core::capability::{
 use polywright_core::conversation::{ConversationKind, MessageContent, Role as Speaker};
 use polywright_core::decision::Door;
 use polywright_core::task::TaskDisposition;
-use polywright_core::worker::{PanelCommand, PanelEvent, SetupPause};
+use polywright_core::worker::{PanelCommand, PanelEvent, RunAsk, RunVerdict, SetupPause};
 use polywright_core::{
     CapabilityRequestId, ConversationId, SpecialistProposalId, StepState, TaskId,
 };
@@ -84,12 +85,12 @@ enum Role {
 
 const WINDOW_PAGES: &str = "news for the window's own pages (activity, agents, files, panels, \
     history, spend); nothing in it waits on the user";
-/// Why a panel run's approval is not the chat's: only a run button
-/// pressed in a window raises one (`PanelCommand::Run` and the live
-/// preview's run), and the chat, a service of its own, presses none and
-/// sends no `Command::Panel` at all.
-const NO_RUNS: &str = "only a run button pressed in the window raises a run's approval, and the \
-    chat sends no panel command";
+/// Why a pressed run's approval is not the chat's: a run button pressed in
+/// a window raised it (`PanelCommand::Run` and the live preview's run), and
+/// it waits on that panel. Only a job asked for in the conversation
+/// (`RunAsk::asked_in`) is the chat's to answer, with `/run`.
+const PRESSED: &str = "a run button pressed in the window raised it, and it waits on that panel; \
+    the chat answers only the jobs asked for in the conversation";
 const PRINTED: &str = "printed for the user to read; nothing in it is answered by typing";
 
 /// The role of `event`.
@@ -113,7 +114,10 @@ fn event_role(event: &Event) -> Role {
         Event::BugReportDraft(_) => Role::Asks(&["/report send", "/report drop"]),
         Event::CreationPaused(_) => Role::Asks(&["/continue"]),
         Event::CreationProgress(_) | Event::CreationResumed { .. } => Role::Asks(&["/retry"]),
-        Event::Panel(PanelEvent::Approval { .. }) => Role::Not(NO_RUNS),
+        Event::Panel(PanelEvent::Approval { ask, .. }) if ask.asked_in.is_some() => {
+            Role::Asks(&["/run once", "/run always", "/run deny"])
+        }
+        Event::Panel(PanelEvent::Approval { .. }) => Role::Not(PRESSED),
         Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
         Event::Panel(_) => Role::Not(WINDOW_PAGES),
         Event::Integrations { .. } => Role::Not(
@@ -198,7 +202,11 @@ fn command_role(command: &Command) -> Role {
         Command::RetrySetupAgent(_) => Role::Answers("/retry"),
         Command::ContinueSetup => Role::Answers("/continue"),
         Command::ResolveConflict { .. } => Role::Answers("/resolve"),
-        Command::Panel(PanelCommand::Approve { .. }) => Role::Not(NO_RUNS),
+        Command::Panel(PanelCommand::Approve { verdict, .. }) => Role::Answers(match verdict {
+            RunVerdict::Once => "/run once",
+            RunVerdict::Always => "/run always",
+            RunVerdict::Deny => "/run deny",
+        }),
         Command::AcceptView(_) => Role::Answers("/accept"),
         Command::RemoveView(_) => Role::Answers("/decline"),
         Command::LoadSetup
@@ -381,6 +389,7 @@ fn asking() -> Vec<Event> {
         Event::CreationPaused(SetupPause::ReadBack),
         Event::TaskUpdated(Box::new(conflicted("task_1", &[("a.txt", "x")], false))),
         Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
+        job(9, true),
     ]
 }
 
@@ -546,6 +555,9 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ),
         ("/accept", typed(vec![panel()], &["/accept"])),
         ("/decline", typed(vec![panel()], &["/decline 1"])),
+        ("/run once", typed(vec![job(2, true)], &["/run once"])),
+        ("/run always", typed(vec![job(2, true)], &["/run always 1"])),
+        ("/run deny", typed(vec![job(2, true)], &["/run deny"])),
     ];
     for (typed, sent) in scenarios {
         assert_eq!(sent.len(), 1, "{typed} sends one command: {sent:?}");
@@ -559,6 +571,29 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
     }
 }
 
+/// The run `run` of "Check", waiting on the panel `board`: asked for in the
+/// conversation when `from_chat`, else pressed in the window.
+fn job(run: u64, from_chat: bool) -> Event {
+    Event::Panel(PanelEvent::Approval {
+        panel: "board".to_string(),
+        ask: RunAsk {
+            run,
+            command: "command/1".to_string(),
+            title: "Check".to_string(),
+            argv: vec!["cargo".to_string(), "test".to_string()],
+            before: Vec::new(),
+            cwd: None,
+            env: Default::default(),
+            timeout_s: None,
+            scripts: Vec::new(),
+            category: "check".to_string(),
+            can_remember: true,
+            asked_in: from_chat.then(|| ConversationId("conv_1".to_string())),
+            panel_title: "Play".to_string(),
+        },
+    })
+}
+
 #[test]
 fn every_other_event_and_command_needs_nothing_typed() {
     let quiet = [
@@ -566,22 +601,7 @@ fn every_other_event_and_command_needs_nothing_typed() {
         Event::ProjectStateReady,
         Event::Actions(1),
         Event::Panel(PanelEvent::Listed(Vec::new())),
-        Event::Panel(PanelEvent::Approval {
-            panel: "board".to_string(),
-            ask: polywright_core::worker::RunAsk {
-                run: 1,
-                command: "command/1".to_string(),
-                title: "Check".to_string(),
-                argv: Vec::new(),
-                before: Vec::new(),
-                cwd: None,
-                env: Default::default(),
-                timeout_s: None,
-                scripts: Vec::new(),
-                category: "check".to_string(),
-                can_remember: true,
-            },
-        }),
+        job(1, false),
     ];
     for event in quiet {
         assert!(matches!(event_role(&event), Role::Not(_)), "{event:?}");
@@ -590,19 +610,8 @@ fn every_other_event_and_command_needs_nothing_typed() {
         panel: "board".to_string(),
         command: "command/1".to_string(),
     });
-    let approve = Command::Panel(PanelCommand::Approve {
-        panel: "board".to_string(),
-        run: 1,
-        verdict: polywright_core::worker::RunVerdict::Once,
-    });
     let open = Command::LoadWorkspace;
-    for command in [
-        Command::LoadAgents,
-        Command::LoadTimeline,
-        page,
-        approve,
-        open,
-    ] {
+    for command in [Command::LoadAgents, Command::LoadTimeline, page, open] {
         assert!(
             matches!(command_role(&command), Role::Not(_)),
             "{command:?}"
@@ -611,10 +620,13 @@ fn every_other_event_and_command_needs_nothing_typed() {
 }
 
 #[test]
-fn no_typed_command_sends_a_panel_command() {
-    // What the table says of a run's approval holds only while nothing the
-    // user types reaches a panel: every command, on everything that waits.
-    let waiting = asking();
+fn only_run_answers_a_job_and_only_one_asked_for_in_the_conversation() {
+    // Every command on everything that waits, a pressed run's approval
+    // among it: none but `/run` reaches a panel, and `/run` reaches only
+    // a job asked for in the conversation.
+    let mut waiting = asking();
+    waiting.retain(|event| !matches!(event, Event::Panel(_)));
+    waiting.push(job(1, false));
     let lines = [
         "hello",
         "/answer 1",
@@ -646,10 +658,41 @@ fn no_typed_command_sends_a_panel_command() {
         "/retry",
         "/resolve mine",
         "/compare",
+        "/run once",
+        "/run always 1",
+        "/run deny",
     ];
     for line in lines {
         for command in typed(waiting.clone(), &[line]) {
             assert!(!matches!(command, Command::Panel(_)), "{line}: {command:?}");
         }
     }
+    // A job asked for in the conversation is answered by `/run` alone:
+    // neither a task's answers nor their wider reaches cover it.
+    let mut both = asking();
+    both.push(job(7, true));
+    for line in ["/approve", "/deny", "/approve step", "/approve task"] {
+        for command in typed(both.clone(), &[line]) {
+            assert!(!matches!(command, Command::Panel(_)), "{line}: {command:?}");
+        }
+    }
+    assert_eq!(
+        typed(both.clone(), &["/approve all", "yes", "/run deny"]),
+        [
+            Command::SetRunWithoutAsking(true),
+            Command::Panel(PanelCommand::Approve {
+                panel: "board".to_string(),
+                run: 7,
+                verdict: RunVerdict::Deny,
+            }),
+        ],
+        "still waiting after /approve all"
+    );
+    assert_eq!(
+        typed(vec![job(7, true)], &["/approve", "/deny", "/approve step"])
+            .into_iter()
+            .filter(|command| matches!(command, Command::Panel(_)))
+            .count(),
+        0
+    );
 }

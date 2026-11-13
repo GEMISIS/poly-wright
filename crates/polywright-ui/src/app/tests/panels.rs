@@ -386,6 +386,8 @@ fn ask(run: u64, can_remember: bool) -> RunAsk {
         scripts: Vec::new(),
         category: "check".to_owned(),
         can_remember,
+        asked_in: None,
+        panel_title: "Brand Assets".to_owned(),
     }
 }
 
