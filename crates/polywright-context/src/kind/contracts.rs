@@ -16,7 +16,9 @@
 //! The design check ([`design_errors`]) refuses a part with no contract,
 //! one whose types the contract does not take, and a spec missing what the
 //! kind must give or holding what it does not take; a tile map's tile set
-//! must be a one-item ref to a kind whose part is a tile sheet. Each
+//! must be a one-item ref to a kind whose part is a tile sheet; a field
+//! named like a value of a part's spec that sets nothing is refused with
+//! the name that would set it ([`feeds`]). Each
 //! problem is a [`ContractError`] whose pointer is into the kind
 //! (`/parts/0/spec/tile_size`), with how to fix it. A sound's or clip's
 //! `seconds` is also held to what the models that could make it were seen
@@ -232,6 +234,8 @@ pub fn spec_field(def: &KindDef, slot: &str, param: &str) -> String {
 
 /// `def` with a field for each spec parameter an item of it may give, not
 /// declared already: typed by the contract, its default the kind's value.
+/// One declared already with no default of its own takes the kind's value
+/// as its default, so a form shows what an item that leaves it is made at.
 pub fn with_spec_fields(mut def: KindDef) -> KindDef {
     let mut added = Map::new();
     for slot in &def.parts {
@@ -261,7 +265,11 @@ pub fn with_spec_fields(mut def: KindDef) -> KindDef {
     }
     if let Some(properties) = fields["properties"].as_object_mut() {
         for (name, property) in added {
-            properties.entry(name).or_insert(property);
+            let default = property.get("default").cloned();
+            let declared = properties.entry(name).or_insert(property);
+            if let (Some(own), Some(default)) = (declared.as_object_mut(), default) {
+                own.entry("default").or_insert(default);
+            }
         }
     }
     def
@@ -439,6 +447,7 @@ pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError
          ended, and a join stage that calls items__media_join with them and names this part; \
          or lower seconds to {limit} or less, or connect a model that makes a {what} that long"
     ))
+    .held_by(&["seconds"])
 }
 
 /// The problem with a sound or clip (`contract`) whose spec asks for
@@ -459,6 +468,7 @@ pub fn over_segments(contract: Contract, seconds: f64, limit: f64) -> ContractEr
     .fix(format!(
         "lower seconds to {most} or less, or connect a model that makes a longer {what}"
     ))
+    .held_by(&["seconds"])
 }
 
 /// [`over_segments`] for `slot` of `def`, when it holds a sound or clip
@@ -478,15 +488,19 @@ fn length_error(def: &KindDef, slot: &PartSlot, ceiling: Ceilings<'_>) -> Option
 /// Every problem with `def`'s parts' contracts, its links considered:
 /// each of its slots ([`slot_errors`]), each tile map's tile set a
 /// one-item ref of `def` to a kind `kind_of` finds whose part is a tile
-/// sheet, and each sound's or clip's length within what [`MOST_SEGMENTS`]
+/// sheet, each sound's or clip's length within what [`MOST_SEGMENTS`]
 /// segments of what `ceiling` says one request makes can make
-/// ([`over_segments`]). Pointers are into the kind.
+/// ([`over_segments`]), and no field named like a value of a part's spec
+/// that sets nothing ([`feeds::unfed`]), and each field that does set one
+/// of the contract's type and the kind's value ([`feeds::declared_errors`]).
+/// Pointers are into the kind.
 pub fn design_errors(
     def: &KindDef,
     kind_of: &dyn Fn(&str) -> Option<KindDef>,
     ceiling: Ceilings<'_>,
 ) -> Vec<ContractError> {
-    let mut errors = Vec::new();
+    let mut errors: Vec<ContractError> = feeds::unfed(def).iter().map(feeds::unfed_error).collect();
+    errors.extend(feeds::declared_errors(def));
     for (at, slot) in def.parts.iter().enumerate() {
         let base = format!("/parts/{at}");
         errors.extend(slot_errors(slot).into_iter().map(|e| e.under(&base)));
@@ -555,6 +569,7 @@ fn tileset_problem(
     })
 }
 
+pub mod feeds;
 pub mod files;
 
 #[cfg(test)]

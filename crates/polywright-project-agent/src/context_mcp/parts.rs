@@ -26,6 +26,7 @@ use polywright_context::kind::project_registry;
 use polywright_context::measure;
 use polywright_context::stage::Staged;
 use polywright_core::kind::animation::files as animation;
+use polywright_core::kind::contracts::feeds::{self, Reader};
 use polywright_core::kind::contracts::files;
 use polywright_core::kind::{KindCatalog, PartSpec};
 use serde_json::{Value, json};
@@ -134,6 +135,9 @@ pub(super) fn check_made(
             serde_json::to_string(&media::not_a_loop()).expect("an error is JSON")
         )})
     });
+    // Who sets each value it is held to, never how: the value is not the
+    // run's to change.
+    let set_by = feeds::told_of(&catalog, &record, &slot, &errors, Reader::Run);
     Ok(answered(json!({
         "made": made,
         "contract": spec.contract.to_string(),
@@ -141,6 +145,7 @@ pub(super) fn check_made(
         "is": facts.as_ref().map(FileFacts::describe),
         "holds": errors.is_empty(),
         "errors": errors,
+        "set_by": set_by,
         "unmeasured": unmeasured,
     })))
 }
@@ -189,6 +194,9 @@ pub(super) fn check_part(run: &Run, args: &Value) -> Result<Value, PanelError> {
         Ok(()) => (None, Vec::new()),
         Err(broken) => (Some(broken.what), broken.errors),
     };
+    // Who sets each value it is held to, never how: the value is not the
+    // run's to change.
+    let set_by = feeds::told_of(&catalog, &record, &slot, &errors, Reader::Run);
     Ok(answered(json!({
         "path": path,
         "contract": spec.contract.to_string(),
@@ -198,6 +206,7 @@ pub(super) fn check_part(run: &Run, args: &Value) -> Result<Value, PanelError> {
         "holds": problem.is_none(),
         "problem": problem,
         "errors": errors,
+        "set_by": set_by,
     })))
 }
 

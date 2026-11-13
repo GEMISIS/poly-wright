@@ -28,9 +28,12 @@
 //! ([`Service::with_holds`]). A repeated failure says the request is
 //! wrong, not the run: so the loop ends with a report to whoever asked
 //! ([`Service::report`]), never a fourth try. In a conversation, the report
-//! is posted and the Project Agent is given a turn on it, so it can change
-//! the spec, the agent or the ask, or put it to the user. A fresh task on
-//! the same part (one that is no repair) starts a fresh loop.
+//! is posted and the Project Agent is given a turn on it. The report says
+//! who sets each spec value the part is held to (the item, by a field of
+//! its own, or the kind, for every item) and offers only what PolyWright
+//! carries out from a reply ([`answers`]): the value changed on the item,
+//! the part asked for differently, or left as it is. A fresh task on the
+//! same part (one that is no repair) starts a fresh loop.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -41,9 +44,10 @@ use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 use polywright_context::bus::Changed;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::AnimationSpec;
 use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::animation::job::AnimationAsk;
+use polywright_core::kind::contracts::feeds::{self, Reader};
+use polywright_core::kind::{AnimationSpec, KindDef};
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::{ConversationId, TaskId};
 use serde::{Deserialize, Serialize};
@@ -74,6 +78,26 @@ pub(crate) const REPORT_LEAD: &str =
 /// Why repairing stopped when the user stopped the repair.
 pub(crate) const STOPPED: &str = "its repair was stopped";
 
+/// Why a repair couldn't start, and the spec values that reason is held
+/// to (a length no model connected makes is `seconds`): the report says
+/// who sets each, once, beside the rest it is held to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stop {
+    /// Why, in words.
+    pub(crate) why: String,
+    /// The spec values it is held to.
+    pub(crate) held: Vec<String>,
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Self {
+        Self {
+            why,
+            held: Vec::new(),
+        }
+    }
+}
+
 /// What a repair is told when a problem says nothing of its own fix.
 const MAKE_AS_EXPECTED: &str = "make it exactly as expected";
 
@@ -93,6 +117,10 @@ pub(crate) struct RepairDiff {
     /// problem is one file's; `None` for the part as a whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) file: Option<String>,
+    /// The spec's values it is held to, when one is the reason
+    /// ([`ContractError::params`]): the report says who sets each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) params: Vec<String>,
 }
 
 /// A part landing found breaking its contract.
@@ -294,6 +322,7 @@ pub(crate) fn diffs(
                 found: error.actual.clone(),
                 repair_hint: hint,
                 file: None,
+                params: error.params.clone(),
             }
         })
         .collect()
@@ -446,8 +475,17 @@ fn pattern(repair: &Repair) -> Option<String> {
 /// it stops: what was asked, what it is held to (`context`, the part's
 /// contract and spec), what each attempt came back lacking, the pattern
 /// they make, and that nothing more is sent unless the ask changes. `why`
-/// says why it stopped short of the cap, when it did.
-pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<&str>) -> String {
+/// says why it stopped short of the cap, when it did. Who sets each spec
+/// value the last attempt was held to is said from `def`, the item's kind
+/// ([`feeds::set_by`]), with `also`, the values `why` names (said here and
+/// not in `why`, so once), and then what can be done, each answer one
+/// PolyWright carries out from a reply ([`answers`]).
+pub(crate) fn report_text(
+    repair: &Repair,
+    context: Option<&Value>,
+    why: Option<&str>,
+    (def, also): (Option<&KindDef>, &[String]),
+) -> String {
     let (item, slot, agent) = (&repair.item, &repair.slot, &repair.agent);
     let tried = match repair.repairs.len() {
         0 => "no repair could be sent".to_owned(),
@@ -492,10 +530,64 @@ pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<
     }
     parts.push(format!(
         "The part now shows as breaking its contract, and nothing more is sent to {agent} for \
-         it. Sending the same request again would come back the same: the spec, the agent's \
-         design or what is asked for has to change, or the user decides."
+         it. Sending the same request again would come back the same."
     ));
+    // The values the last attempt was held to, and any the stop itself
+    // names (a length no model makes), each said once.
+    let last = repair.failures.last();
+    let lists = last
+        .into_iter()
+        .flat_map(|failure| failure.diffs.iter().map(|diff| diff.params.as_slice()))
+        .chain(std::iter::once(also));
+    let params = feeds::held_params(lists);
+    let item = item.to_string();
+    let fields: Vec<String> = def
+        .into_iter()
+        .flat_map(|def| params.iter().filter_map(|p| feeds::setter(def, slot, p)))
+        .collect();
+    let set_by = def.map_or_else(Vec::new, |def| {
+        feeds::set_by(def, (&item, slot), &params, Reader::Asker)
+    });
+    if !set_by.is_empty() {
+        parts.push(format!(
+            "What sets the values it is held to:\n- {}",
+            set_by.join("\n- ")
+        ));
+    }
+    parts.push(answers(&item, slot, agent, &fields));
     parts.join("\n\n")
+}
+
+/// What can be done about `item`'s `slot` once repairing it by `agent`
+/// stopped, each something PolyWright carries out from a reply: the
+/// value changed on the item, when `fields` of it set what the part is
+/// held to (saved, then the part made again); the part asked for again,
+/// differently; or left as it is. Nothing that only a person editing a
+/// file could do.
+pub(crate) fn answers(item: &str, slot: &str, agent: &str, fields: &[String]) -> String {
+    let mut offered = Vec::new();
+    if !fields.is_empty() {
+        let named: Vec<String> = fields.iter().map(|field| format!("`{field}`")).collect();
+        let (noun, value) = match named.len() {
+            1 => ("field", "the value"),
+            _ => ("fields", "the values"),
+        };
+        offered.push(format!(
+            "Change the value on {item}: save its {noun} {} with {value} wanted, then have \
+             {agent} make its {slot} again.",
+            feeds::in_words(&named)
+        ));
+    }
+    offered.push(format!(
+        "Ask for it differently: have {agent} make {item}'s {slot} again with a changed request."
+    ));
+    offered.push(format!(
+        "Leave it: nothing more is done, and {item}'s {slot} stays as it is."
+    ));
+    format!(
+        "What can be done, each carried out from a reply, and nothing else:\n- {}",
+        offered.join("\n- ")
+    )
 }
 
 /// The parts a task's landing checked: those it found breaking their
@@ -584,7 +676,7 @@ impl Service {
             diffs,
         });
         match record.status {
-            TaskStatus::Cancelled => self.report(record, repair, Some(STOPPED.to_owned())),
+            TaskStatus::Cancelled => self.report(record, repair, (Some(STOPPED.to_owned()), &[])),
             _ => self.next(record, repair),
         }
     }
@@ -711,7 +803,7 @@ impl Service {
     /// cap is reached or the repair can't start.
     fn next(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair) {
         if repair.repairs.len() as u32 >= MAX_REPAIRS {
-            return self.report(record, repair, None);
+            return self.report(record, repair, (None, &[]));
         }
         match self.start_repair(record, &repair) {
             Ok(task) => {
@@ -721,7 +813,7 @@ impl Service {
                 self.repairs().put(repair);
                 self.holds_changed(&item);
             }
-            Err(why) => self.report(record, repair, Some(why)),
+            Err(stop) => self.report(record, repair, (Some(stop.why), &stop.held)),
         }
     }
 
@@ -805,7 +897,7 @@ impl Service {
         self: &Arc<Self>,
         record: &TaskRecord,
         repair: &Repair,
-    ) -> Result<TaskId, String> {
+    ) -> Result<TaskId, Stop> {
         // The media editor, a built-in, comes before any project agent of
         // its id, as a dispatch takes it: it changes the part's file
         // again, on the models that edit its type now
@@ -823,21 +915,28 @@ impl Service {
                 let definition = self.edit_definition(&edit.path)?;
                 (repair.agent.clone(), definition, Some(edit.path.clone()))
             }
-            (true, None, _) => return Err("its task named no file to change again".to_string()),
+            (true, None, _) => {
+                return Err("its task named no file to change again".to_string().into());
+            }
             (false, _, Some(agent)) => match self.ready(&agent)? {
                 Ready::Run(definition) => (agent.id, *definition, None),
-                Ready::Hold(_) => return Err("it waits for a model that can make it".to_string()),
+                Ready::Hold(_) => {
+                    return Err("it waits for a model that can make it".to_string().into());
+                }
             },
             (false, _, None) => {
-                return Err(format!("there is no agent {:?} any more", repair.agent));
+                return Err(format!("there is no agent {:?} any more", repair.agent).into());
             }
         };
         let (item, slot) = (&repair.item, repair.slot.as_str());
         // A sound or clip no connected model was seen to make at the
         // spec's length would be refused at landing again: nothing is
         // spent on it.
-        if let Some(why) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
-            return Err(why);
+        if let Some(refusal) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
+            return Err(Stop {
+                why: refusal.said,
+                held: refusal.held,
+            });
         }
         let (contract, spec, index) = self.part_shape(item, slot);
         let n = repair.repairs.len() + 1;
@@ -890,7 +989,12 @@ impl Service {
     /// in, the report is posted and the Project Agent takes a turn on it.
     /// The task's card says so too, and the part now reads as breaking its
     /// contract.
-    fn report(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair, why: Option<String>) {
+    fn report(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        mut repair: Repair,
+        (why, held): (Option<String>, &[String]),
+    ) {
         repair.exhausted = true;
         repair.running = false;
         let context = self
@@ -899,7 +1003,11 @@ impl Service {
             .ok()
             .flatten()
             .and_then(|item| self.part_context(&item, &repair.slot));
-        let text = report_text(&repair, context.as_ref(), why.as_deref());
+        let kinds = self.kinds().ok();
+        let def = kinds
+            .as_ref()
+            .and_then(|(catalog, _)| catalog.get(repair.item.kind.as_str()));
+        let text = report_text(&repair, context.as_ref(), why.as_deref(), (def, held));
         let first = text.lines().next().unwrap_or_default().to_owned();
         let result = record.result.get_or_insert_with(Default::default);
         result.notes.push(first.clone());

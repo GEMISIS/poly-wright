@@ -770,15 +770,18 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
         panic!("refused");
     };
     // Live run 7 (2026-11-11) was told to ask the Project Agent to fix the
-    // kind, which nothing in PolyWright does: it says where the kind is kept
-    // and the two ways it changes, and its detail is the contract's lines
-    // alone, never "fill the item's spec fields".
+    // kind, which nothing in PolyWright does: it says the value is the
+    // kind's, for every item, and what is true of changing it (live run 9
+    // sent the user to edit the kind's file by hand, which no one is sent
+    // to do), and its detail is the contract's lines alone, never "fill the
+    // item's spec fields".
     let kind_fault = "The tile set kind's own sheet spec has a problem, so no tile set's sheet \
-                      can be made. The kind is kept in .polywright/kinds/tileset.yaml, and \
-                      nothing in PolyWright changes an existing kind yet: correct it there, or \
-                      undo the change to it in History.\n\nDetails:\nat /tile_size: expected \
-                      something, found nothing";
+                      can be made. Its values are the kind's, the same for every item, and \
+                      changing a kind after setup is not something PolyWright does yet; if a \
+                      change to the kind caused it, undo that change in History.\n\nDetails:\n\
+                      at /tile_size: expected something, found nothing";
     assert_eq!(refused, kind_fault);
+    assert!(!refused.contains(".polywright"), "{refused}");
     // An item with no record has nothing to save values on: live run 7's
     // dispatch on an unsaved tile set is told one thing, to save it and
     // ask again, and nothing about its spec, which was found against an
@@ -1068,6 +1071,7 @@ fn the_plan_runs_one_text_stage_on_the_design_s_plan_model_or_the_open_role() {
     );
     let told = [RepairDiff {
         file: None,
+        params: Vec::new(),
         check: "/tiles/1/name".to_owned(),
         expected: "a name no other tile has".to_owned(),
         found: "\"moss\" again".to_owned(),

@@ -231,6 +231,7 @@ fn a_sprite_short_of_states_is_held_and_its_agent_is_sent_exactly_the_missing_st
         states,
         &RepairDiff {
             file: None,
+            params: vec!["states".to_string()],
             check: "sprite_animation@1 /states".to_string(),
             expected: "the states idle, run, jump, cast, hurt".to_string(),
             found: "idle, run, cast".to_string(),
@@ -368,13 +369,23 @@ fn a_repair_that_still_fails_is_sent_again_with_the_new_shortfall_and_the_third_
     ] {
         assert!(text.contains(said), "{said}:\n{text}");
     }
+    // Who sets the value it is held to, by the item's own field, and only
+    // the answers PolyWright carries out from a reply.
     assert!(
         text.ends_with(
-            "the spec, the agent's design or what is asked for has to change, or the user \
-             decides."
+            "Sending the same request again would come back the same.\n\nWhat sets the values \
+             it is held to:\n- fighter/knight's own fields `states` and `frame_size` set its \
+             sprite's states and frame_size: to change them for fighter/knight, save those \
+             fields, then have its sprite made again.\n\nWhat can be done, each carried out \
+             from a reply, and nothing else:\n- Change the value on fighter/knight: save its \
+             fields `states` and `frame_size` with the values wanted, then have \
+             fighter-animator make its sprite again.\n- Ask for it differently: have \
+             fighter-animator make fighter/knight's sprite again with a changed request.\n- \
+             Leave it: nothing more is done, and fighter/knight's sprite stays as it is."
         ),
         "{text}"
     );
+    assert!(!text.contains("the spec, the agent's design"), "{text}");
     card(&mut h, &third);
     // The Project Agent is given a turn on the report.
     let requests = h.requests(3);
@@ -644,6 +655,7 @@ fn a_sprite_s_repair_is_told_which_states_it_lacks_and_how_many_frames_each_has(
         told,
         [RepairDiff {
             file: None,
+            params: Vec::new(),
             check: "sprite_animation@1 /states".to_string(),
             expected: "the states idle, run, jump, cast, hurt".to_string(),
             found: "idle, run, cast, spin".to_string(),
@@ -741,6 +753,7 @@ fn a_sprite_s_repair_is_told_which_states_it_lacks_and_how_many_frames_each_has(
 fn the_repair_is_asked_for_exactly_the_shortfall_and_what_the_part_was_asked_for() {
     let diff = RepairDiff {
         file: None,
+        params: Vec::new(),
         check: "sprite_animation@1 /states".to_string(),
         expected: "the states idle, run".to_string(),
         found: "idle".to_string(),
@@ -772,9 +785,80 @@ fn the_repair_is_asked_for_exactly_the_shortfall_and_what_the_part_was_asked_for
 }
 
 #[test]
+fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out() {
+    // Live run 9's report offered to change the spec, which nothing in
+    // the app does. It says which field of the item sets a value the part
+    // is held to, which values are the kind's, and offers only answers
+    // PolyWright carries out.
+    let diff = |params: &[&str]| RepairDiff {
+        file: None,
+        params: params.iter().map(|p| (*p).to_owned()).collect(),
+        check: "sprite_animation@1 /frame_size".to_string(),
+        expected: "e".to_string(),
+        found: "f".to_string(),
+        repair_hint: "h".to_string(),
+    };
+    let mut held = entry(false, true, None);
+    held.failures = vec![Failure {
+        task: TaskId("task_0".to_string()),
+        diffs: vec![diff(&["frame_size", "fps"]), diff(&["frame_size"])],
+    }];
+    let def = fighter();
+    let text = report_text(&held, None, None, (Some(&def), &[]));
+    assert!(
+        text.ends_with(
+            "What sets the values it is held to:\n- fighter/knight's own field `frame_size` sets \
+             its sprite's frame_size: to change it for fighter/knight, save that field, then \
+             have its sprite made again.\n- fighter/knight's sprite fps is the fighter kind's, \
+             the same for every item, and changing a kind after setup is not something \
+             PolyWright does yet.\n\nWhat can be done, each carried out from a reply, and \
+             nothing else:\n- Change the value on fighter/knight: save its field `frame_size` \
+             with the value wanted, then have fighter-animator make its sprite again.\n- Ask \
+             for it differently: have fighter-animator make fighter/knight's sprite again with a \
+             changed request.\n- Leave it: nothing more is done, and fighter/knight's sprite \
+             stays as it is."
+        ),
+        "{text}"
+    );
+    // Only the kind's: nothing to change on the item is offered.
+    held.failures[0].diffs = vec![diff(&["fps"])];
+    let text = report_text(&held, None, None, (Some(&def), &[]));
+    assert!(!text.contains("Change the value on"), "{text}");
+    assert!(text.contains("fps is the fighter kind's"), "{text}");
+    // No kind known, or no value held to: no one is said to set anything.
+    let text = report_text(&held, None, None, (None, &[]));
+    assert!(!text.contains("What sets the values"), "{text}");
+    held.failures[0].diffs = vec![diff(&[])];
+    assert!(!report_text(&held, None, None, (Some(&def), &[])).contains("What sets the values"));
+    // A value the reason it stopped is held to is said with the rest, once.
+    let also = ["frame_size".to_owned()];
+    held.failures[0].diffs = vec![diff(&["frame_size"])];
+    let text = report_text(&held, None, Some("no"), (Some(&def), &also));
+    assert_eq!(text.matches("own field `frame_size`").count(), 1, "{text}");
+    held.failures.clear();
+    let text = report_text(&held, None, Some("no"), (Some(&def), &also));
+    assert!(text.contains("own field `frame_size`"), "{text}");
+    // Two fields of the item, in one answer.
+    assert_eq!(
+        answers(
+            "card/ace",
+            "art",
+            "painter",
+            &["width".to_owned(), "height".to_owned()]
+        ),
+        "What can be done, each carried out from a reply, and nothing else:\n- Change the value \
+         on card/ace: save its fields `width` and `height` with the values wanted, then have \
+         painter make its art again.\n- Ask for it differently: have painter make card/ace's \
+         art again with a changed request.\n- Leave it: nothing more is done, and card/ace's \
+         art stays as it is."
+    );
+}
+
+#[test]
 fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in_common() {
     let diff = |check: &str, found: &str| RepairDiff {
         file: None,
+        params: Vec::new(),
         check: check.to_string(),
         expected: "e".to_string(),
         found: found.to_string(),
@@ -789,7 +873,7 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
     held.failures = vec![failure("task_0", both())];
     // One failure and no repair sent: why it stopped, and no pattern.
     assert_eq!(pattern(&held), None);
-    let text = report_text(&held, None, Some("there is no agent"));
+    let text = report_text(&held, None, Some("there is no agent"), (None, &[]));
     assert!(
         text.starts_with(
             "fighter/knight's sprite could not be made to its contract by fighter-animator: no \
@@ -816,7 +900,7 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
         failure("task_3", both()),
     ]);
     let context = json!({"contract": "sprite_animation@1"});
-    let text = report_text(&held, Some(&context), None);
+    let text = report_text(&held, Some(&context), None, (None, &[]));
     assert!(
         text.contains(": 3 repairs were sent, and it still breaks it, so repairing stopped."),
         "{text}"
@@ -841,9 +925,9 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
     held.repairs.truncate(1);
     held.failures.truncate(2);
     assert!(
-        report_text(&held, None, None).contains(": one repair was sent, and it"),
+        report_text(&held, None, None, (None, &[])).contains(": one repair was sent, and it"),
         "{}",
-        report_text(&held, None, None)
+        report_text(&held, None, None, (None, &[]))
     );
     held.failures[1].diffs = vec![diff("b", "1")];
     assert_eq!(
@@ -1120,6 +1204,7 @@ fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_
     let unit = animating_unit(vec![muse(), brush()]);
     let diffs = vec![RepairDiff {
         file: None,
+        params: Vec::new(),
         check: "sprite_animation@1 /states".to_string(),
         expected: "the states idle, run, jump, cast, hurt".to_string(),
         found: "idle".to_string(),
@@ -1310,7 +1395,7 @@ fn each_repair_that_comes_back_refused_is_counted_and_the_third_ends_in_the_repo
             assert_eq!(held.repairs.len(), 3);
             assert!(held.exhausted);
             assert!(first_note(&back).contains("repairing stopped"));
-            let text = report_text(&held, None, None);
+            let text = report_text(&held, None, None, (None, &[]));
             for needle in ["theme-a.png", "theme-b.png", "Repair 3 (", ASKED] {
                 assert!(text.contains(needle), "{needle}: {text}");
             }
@@ -1575,6 +1660,7 @@ fn a_models_call_never_marks_its_task_as_a_repair() {
 fn attempts_short_the_same_way_under_different_file_names_read_as_the_same_shortfall() {
     let diff = |check: &str, file: &str| RepairDiff {
         file: Some(file.to_string()),
+        params: Vec::new(),
         check: check.to_string(),
         expected: "e".to_string(),
         found: "f".to_string(),

@@ -151,7 +151,8 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
             name: "hop.json",
             mime: "application/json",
             bytes: index.to_string().into_bytes(),
-            error: ContractError::new("/states/0/frames", "6 frames", "4 frames"),
+            error: ContractError::new("/states/0/frames", "6 frames", "4 frames")
+                .held_by(&["states"]),
         },
         WrongFile {
             item: "level/one",
@@ -164,7 +165,8 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
                 "a sound of about 60 s (within 10%, 54.0-66.0 s)",
                 "one of 70.0 s",
             )
-            .fix("make it again at the spec's length, or change the spec's seconds"),
+            .fix("make it again at the spec's length")
+            .held_by(&["seconds"]),
         },
         WrongFile {
             item: "portrait/frog",
@@ -173,7 +175,8 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
             mime: "image/png",
             bytes: png_of(48, 48),
             error: ContractError::new("", "a picture of exactly 32x32 pixels", "48x48 pixels")
-                .fix("make it again at the spec's size"),
+                .fix("make it again at the spec's size")
+                .held_by(&["width", "height"]),
         },
         WrongFile {
             item: "level/one",

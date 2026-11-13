@@ -216,6 +216,25 @@ fn answered(f: &Fixture, made: &str, bytes: Option<&[u8]>, error: Option<&str>) 
 }
 
 #[test]
+fn a_run_s_checks_say_a_spec_value_is_never_its_to_change_or_to_offer() {
+    // Live run 9: the composer's question offered to change the spec,
+    // which nothing in the app carries out.
+    let specs = crate::context_mcp::tool_specs(crate::context_mcp::Access::Propose);
+    for name in ["check_made", "check_part"] {
+        let spec = specs.iter().find(|spec| spec["name"] == name).unwrap();
+        let said = spec["description"].as_str().unwrap();
+        assert!(
+            said.ends_with(
+                "`set_by` says who sets each spec value a problem is held to: the item's own \
+                 field, or the kind. Neither is this run's to change, so never offer changing \
+                 one as an answer to a question: report the shortfall."
+            ),
+            "{name}: {said}"
+        );
+    }
+}
+
+#[test]
 fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     // Live run 15's composer could only guess at its track's length: a
     // check stage sees stand-ins. check_made measures the made file and
@@ -232,12 +251,20 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     assert_eq!(checked["is"], "a 70.0 s sound, 1 channels at 8000 Hz");
     let errors: Vec<ContractError> = serde_json::from_value(checked["errors"].clone()).unwrap();
     assert_eq!(errors, [wrong_files()[1].error.clone()]);
+    // Who sets the length is said, naming the item's field, and nothing of
+    // how to change it: it is never the run's to change (live run 9's
+    // composer offered to change the spec).
+    assert_eq!(
+        checked["set_by"],
+        json!(["level/one's own field `seconds` sets its music's seconds."])
+    );
     // A take a little off the length (within 10%) holds.
     answered(&f, "two.wav", Some(&wav(64.0)), None);
     let args = json!({"made": "two.wav", "item": "level/one", "slot": "music"});
     let (near, error) = f.call("check_made", args);
     assert!(!error, "{near}");
     assert_eq!(near["errors"], json!([]));
+    assert_eq!(near["set_by"], json!([]));
     // What can't be measured is said so: the spec says it loops.
     let unmeasured = checked["unmeasured"]["loop"].as_str().unwrap();
     assert!(
@@ -399,7 +426,28 @@ fn a_data_file_the_run_wrote_is_held_to_its_part_s_contract_before_it_is_handed_
     assert!(lava["fix"].as_str().unwrap().contains("null"), "{lava}");
     let short = errors.iter().find(|each| each["pointer"] == "/grid/0");
     assert_eq!(short.unwrap()["expected"], "3 cells", "{broken}");
+    // No spec value is the reason for either: no one is said to set one.
+    assert_eq!(broken["set_by"], json!([]));
     assert!(f.staged().is_empty());
+    // A map of another size: the item's own fields set its size, and the
+    // check says so, naming them and the item.
+    wrote(
+        &f,
+        "levels/one-map.json",
+        r#"{"width":4,"height":1,"tileset":"meadow","grid":[["grass",null,null,null]],"entities":[]}"#,
+    );
+    let wide = json!({"item": "level/one", "slot": "map", "path": "levels/one-map.json"});
+    let (wide, _) = f.call("check_part", wide);
+    assert_eq!(
+        wide["set_by"],
+        json!(["level/one's own fields `width` and `height` set its map's width and height."]),
+        "{wide}"
+    );
+    let said = wide["set_by"][0].as_str().unwrap();
+    assert!(
+        !said.contains("save") && !said.contains("made again"),
+        "{said}"
+    );
     // Not a JSON file at all: one problem, with its fix.
     wrote(&f, "levels/torn.json", "{\"width\": 3,");
     let torn = json!({"item": "level/one", "slot": "map", "path": "levels/torn.json"});

@@ -114,6 +114,18 @@ every part:
   picture's width and height, a map's width, height, its `tileset` (one of
   the kind's one-item refs, to the tile set's kind) and the entities the
   request places on it (start, goal, enemies, pickups).
+- PolyWright gives a kind a field for every value its parts' specs give,
+  under the name the spec reads it from: the parameter's own name
+  (`seconds`, `width`), or `<part>_<parameter>` when two of the kind's
+  parts take a parameter of that name. Each item starts from the spec's
+  value and may set its own. So when the items of a kind differ in a
+  value, such as how long a podcast intro or a game's theme runs, or how
+  big a product photo is, put the value in the part's spec; you need not
+  declare the field. When you do declare one (for its description), use
+  that name, the contract's type for it and no default of its own. Never
+  another word for it (`length`, `duration`), and never a field for a
+  value the spec doesn't give: such a field sets nothing, and check_model
+  refuses it.
 A ref is {"name", "kind", "many", "description"}. Whenever its name is
 narrower than its kind, give it a `where`: which of that kind's items it
 takes, by a field of that kind with options: a value, or a list meaning
