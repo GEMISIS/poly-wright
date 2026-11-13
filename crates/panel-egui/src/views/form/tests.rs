@@ -1,5 +1,5 @@
 use egui::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::EditPolicy;
 use serde_json::json;
 
@@ -469,6 +469,27 @@ fn settling_without_a_change_commits_nothing() {
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
     assert!(edits(&harness).is_empty());
+}
+
+#[test]
+fn a_number_field_with_no_value_and_no_default_is_empty() {
+    // The pet has no age, whose least is 0: it shows empty, not 0, and
+    // settling it as it is commits nothing.
+    let mut harness = view_harness(FieldGrid, pet_bench(), size());
+    let age = |harness: &egui_kittest::Harness<'static, ViewBench>| {
+        harness
+            .get_by_role_and_label(Role::SpinButton, "Age")
+            .accesskit_node()
+            .value()
+    };
+    assert_eq!(age(&harness).as_deref(), Some(""));
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Age")
+        .focus();
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
 }
 
 #[test]

@@ -62,6 +62,15 @@ pub enum FieldKind {
     Unsupported,
 }
 
+impl Field {
+    /// What a field holds: `found`, the value its item or row has for it,
+    /// else its default, else none. One rule for a form's own fields and a
+    /// table's cells.
+    pub fn held<'a>(&'a self, found: Option<&'a Value>) -> Option<&'a Value> {
+        found.or(self.default.as_ref())
+    }
+}
+
 impl FieldKind {
     /// Whether a value of this kind is edited in one cell of a row: text,
     /// a choice, a number, a toggle or a list of strings or chips, not an

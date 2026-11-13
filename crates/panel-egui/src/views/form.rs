@@ -290,8 +290,8 @@ fn stored(item: &SliceItem, field: &Field) -> Value {
                 false => keys.first().map_or(Value::Null, |key| json!(key)),
             }
         }
-        _ => lookup(&item.fields, &field.pointer)
-            .or(field.default.as_ref())
+        _ => field
+            .held(lookup(&item.fields, &field.pointer))
             .cloned()
             .unwrap_or(Value::Null),
     }

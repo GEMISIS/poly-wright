@@ -108,6 +108,18 @@ pub struct NumberSpec<'a> {
 /// A number field or slider; `changed` while the user edits it. With no
 /// label, the field alone (a table's cell, whose header names it).
 pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
+    number_or_unset(ui, spec, value, false)
+}
+
+/// [`number`], showing an empty field rather than `value` when `unset`
+/// (nothing holds a number yet). Typing a number sets it; a field left
+/// empty changes nothing. A slider has no empty look: it rests at `value`.
+pub fn number_or_unset(
+    ui: &mut Ui,
+    spec: &NumberSpec<'_>,
+    value: &mut f64,
+    unset: bool,
+) -> Response {
     let unit = spec.unit.map(|unit| format!(" {unit}")).unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
         let name = (!spec.label.is_empty()).then(|| ui.label(spec.label));
@@ -132,6 +144,10 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                     .range(low..=high)
                     .speed(spec.step.unwrap_or(1.0))
                     .suffix(unit);
+                let field = match unset {
+                    true => field.custom_formatter(|_, _| String::new()),
+                    false => field,
+                };
                 let field = match spec.integer {
                     true => field.fixed_decimals(0),
                     false => field,
