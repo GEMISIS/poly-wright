@@ -211,7 +211,7 @@ fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunRe
         cost: Cost {
             cost_usd: Some("0.25".into()),
             cost_priced_usd: None,
-            unpriced_calls: 0,
+            unknown_calls: 0,
         },
         tree: None,
     }
@@ -226,7 +226,7 @@ fn a_fan_outs_cost_is_its_whole_trees() {
         cost: Cost {
             cost_usd: Some("0.85".into()),
             cost_priced_usd: None,
-            unpriced_calls: 0,
+            unknown_calls: 0,
         },
     });
     assert_eq!(task_result(&run).cost_micros, Some(850_000));
@@ -235,7 +235,7 @@ fn a_fan_outs_cost_is_its_whole_trees() {
         cost: Cost {
             cost_usd: None,
             cost_priced_usd: Some("0.5".into()),
-            unpriced_calls: 1,
+            unknown_calls: 1,
         },
     });
     assert_eq!(task_result(&run).cost_micros, None);

@@ -991,5 +991,8 @@ impl Backend for LeviathBackend {
 mod mock_tests;
 
 #[cfg(test)]
+mod schema_pin_tests;
+
+#[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
