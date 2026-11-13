@@ -129,8 +129,8 @@ pub struct FileContext {
     /// `image/png`: the Project Agent can't read it as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
-    /// The item part the file is, when one is: what changes it is the
-    /// agent that makes that part.
+    /// The item part the file is, when one is: its maker makes it again,
+    /// and the media editor changes it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<FilePart>,
 }

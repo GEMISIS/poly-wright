@@ -8,12 +8,18 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::contracts::files;
 use polywright_core::kind::{KindCatalog, PartSlot, PartSpec};
 
-/// `Err` when `slot` is a tile sheet: it is packed by PolyWright from its
-/// tiles, each drawn alone ([`crate::pieces`]), so a whole sheet a model
+/// Whether `slot` is a tile sheet, which PolyWright packs from its tiles,
+/// each drawn alone ([`crate::pieces`]): a whole sheet is never kept, nor
+/// changed in place ([`crate::media_edit`]).
+pub(crate) fn packed(slot: &PartSlot) -> bool {
+    slot.holds(Contract::TileSheet)
+}
+
+/// `Err` when `slot` is a tile sheet ([`packed`]): a whole sheet a model
 /// drew is refused, whatever its item's spec says (live run 14's 4646x468
 /// strip, sliced by every reader into 1536 "tiles").
 pub(super) fn sheet_refused(slot: &PartSlot) -> Result<(), String> {
-    match slot.holds(Contract::TileSheet) {
+    match packed(slot) {
         true => Err(format!(
             "its {} part is a tile sheet, which PolyWright packs from its tiles, each drawn \
              alone: a whole sheet handed back is never kept",

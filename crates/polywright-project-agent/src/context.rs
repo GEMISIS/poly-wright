@@ -247,8 +247,9 @@ pub(crate) fn asked_line(file: &FileContext) -> String {
 }
 
 /// The `origin` region's line for a message asked from the editor about
-/// `file`, when the agent that makes its part, if it is one, is who
-/// changes it ([`Service::file_line`] decides).
+/// `file`, when it is text, which the agent that makes its part, if it is
+/// one, changes ([`Service::file_line`] says what of a picture, sound or
+/// video).
 pub(crate) fn file_line(file: &FileContext) -> String {
     let line = asked_line(file);
     match &file.part {

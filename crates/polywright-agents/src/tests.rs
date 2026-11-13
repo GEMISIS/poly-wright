@@ -1059,12 +1059,17 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
          or a sprite's states, is planned from the saved item, and its dispatch is refused \
          until the item is saved",
         // A kind's file or an item's record is never a specialist's to
-        // edit; an item's media still comes from its agent, through
-        // `target` ("redraw the forest temple's sheet darker").
+        // edit. An item's media is made again by its agent, through
+        // `target`; a change that keeps the rest is the media editor's
+        // (live run 9: "make the outline two pixels thicker and keep
+        // everything else" went to the maker, which drew a new sheet).
         "Never dispatch a specialist to edit a kind's file or an item's record (its fields and \
          links) under `.polywright/`: change an item's fields and links yourself with \
-         save_item, and its pictures, clips, sounds and models through the agent that makes \
-         them, with `target`.",
+         save_item. Its pictures, clips, sounds and models are made again (from its fields, or \
+         new ones) by the agent that makes them, with `target` and `slot`; a change to a \
+         picture, sound or video as it is, keeping the rest, is the media editor's, with \
+         `file`. Tell the two apart by what the user asks, and dispatch the agent they name \
+         when they name one.",
         "Nothing in PolyWright changes an existing kind yet: when one is at fault, tell the user \
          what is wrong with it and that they can correct its file in `.polywright/kinds/` or \
          undo the change to it in History.",
@@ -1074,6 +1079,7 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
     assert!(!text.contains("A target that does not exist yet is made with that id"));
     assert!(!text.contains("Never dispatch a specialist to change a kind or an item"));
     assert!(!text.contains("can't be changed here"));
+    assert!(!text.contains("through the agent that makes them"));
     let order = |phrase: &str| text.find(phrase).expect(phrase);
     assert!(order("Never dispatch a specialist to edit a kind") < order("# When no specialist"));
     let dispatch = tool(&catalog.project_agent.tools, DISPATCH_SPECIALIST);
