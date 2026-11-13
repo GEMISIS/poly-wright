@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{FileContext, FilePart};
 use polywright_core::project_file::{FileContent, MediaKind};
 use polywright_core::worker::{
@@ -14,7 +15,7 @@ use polywright_core::worker::{
 use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
 
-use super::Rig;
+use super::{Rig, Setup};
 use crate::model::files::owner::owner_line;
 use crate::tests::fixtures::conv;
 use crate::views::Page;
@@ -29,7 +30,12 @@ const VIDEO: &str = "clips/intro.mp4";
 /// A loaded rig showing `path`, read as a `media` of `size` bytes, the
 /// drawer closed; the commands sent since it was read are left unread.
 fn shown(path: &str, media: MediaKind, size: u64) -> Rig {
-    let mut rig = Rig::new().loaded();
+    shown_in(Setup::default(), path, media, size)
+}
+
+/// [`shown`], in the window `setup` makes.
+fn shown_in(setup: Setup, path: &str, media: MediaKind, size: u64) -> Rig {
+    let mut rig = setup.build().loaded();
     rig.click(crate::screens::project::drawer::CLOSE);
     rig.project_screen_mut().ui_state.open_file(path);
     rig.harness.run();
@@ -115,6 +121,10 @@ fn a_damaged_picture_says_why_it_can_not_be_shown() {
     assert!(rig.has_label(panel_egui::media::COULDNT_LOAD));
     assert!(rig.has_label(crate::views::editor::media::OPEN_ELSEWHERE));
     assert!(rig.has_label(why));
+    // A picture that isn't there has nothing to zoom.
+    for zoom in ["Zoom in", "Zoom out", "Fit"] {
+        assert!(!rig.has_label(zoom), "{zoom}");
+    }
     // Not asked again over and over.
     assert_eq!(asks(&rig, PICTURE), [FileAsk::Picture]);
     rig.harness.run();
@@ -133,6 +143,9 @@ fn a_sound_shows_its_waveform_length_and_transport() {
     read(&mut rig, SOUND, FileAsk::Track, Ok(FileMedia::Track(track)));
     assert!(rig.has_label("Timeline, 0:02.5"));
     assert!(rig.has_label_containing("jump.wav"));
+    // The time is said once, beside the transport.
+    assert_eq!(rig.label_count("0:00.0 / 0:02.5"), 1);
+    assert!(rig.has_label("jump.wav"));
     rig.click(panel_egui::packs::transport::PLAY);
     assert!(rig.has_label(panel_egui::packs::transport::PAUSE));
 }
@@ -236,6 +249,16 @@ fn a_video_this_build_can_not_show_says_so_plainly_with_a_way_elsewhere() {
     read(&mut rig, VIDEO, FileAsk::Frame(0), Err(not_here.to_owned()));
     assert!(rig.has_label(not_here));
     assert!(!rig.has_label_containing("couldn't be read"));
+    // Nothing to play or scrub: none of it is offered.
+    for control in [
+        panel_egui::packs::transport::PLAY,
+        panel_egui::packs::transport::BACK,
+        panel_egui::packs::transport::FORWARD,
+        "Playhead",
+    ] {
+        assert!(!rig.has_label(control), "{control}");
+    }
+    assert!(rig.has_label(panel_egui::media::CANT_SHOW));
     rig.click("Show in Files");
     assert_eq!(
         rig.launched_all().last(),
@@ -417,4 +440,117 @@ fn leaving_the_file_lets_its_view_go_and_drops_what_arrives_for_it() {
     assert_eq!(kept(&rig), None);
     read(&mut rig, PICTURE, FileAsk::Picture, Ok(pixels(2, 2)));
     assert_eq!(kept(&rig), None);
+}
+
+#[test]
+fn the_page_asks_the_view_how_little_room_it_shows_whole_in() {
+    let _trace = tracing_guard();
+    // Nothing is drawn yet: the page has been told nothing.
+    let mut rig = shown(PICTURE, MediaKind::Picture, 2048);
+    read(&mut rig, PICTURE, FileAsk::Picture, Ok(pixels(64, 32)));
+    let panels = &rig.project_screen().panels;
+    let picture = panels.file_least();
+    assert!(picture > 100.0, "{picture}");
+    // A video's well, strip and transport need more than a picture's
+    // zoom row does.
+    let mut rig = shown(VIDEO, MediaKind::Video, 1_000_000);
+    read(&mut rig, VIDEO, FileAsk::Frame(0), Ok(pixels(16, 9)));
+    let track = TrackInfo {
+        duration_ms: Some(4_000),
+        peaks: Vec::new(),
+    };
+    read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
+    let video = rig.project_screen().panels.file_least();
+    assert!(video > picture, "{video} {picture}");
+}
+
+/// The smallest window PolyWright allows.
+fn smallest() -> Setup {
+    Setup {
+        size: eframe::egui::vec2(
+            crate::theme::metrics::shell::WINDOW_MIN[0],
+            crate::theme::metrics::shell::WINDOW_MIN[1],
+        ),
+        ..Setup::default()
+    }
+}
+
+/// Whether every slider and button of the page (its scrub strip, its
+/// scrub bar, Play) lies above the ask bar, so nothing of it is scrolled
+/// out of sight.
+fn controls_in_view(rig: &Rig) -> bool {
+    let ask = rig
+        .harness
+        .query_all_by_role(Role::MultilineTextInput)
+        .next()
+        .expect("the ask bar")
+        .rect();
+    let controls = rig
+        .harness
+        .query_all_by_role(Role::Slider)
+        .chain(
+            rig.harness
+                .query_all_by_label(panel_egui::packs::transport::PLAY),
+        )
+        .map(|node| node.rect());
+    let mut any = false;
+    for rect in controls {
+        any = true;
+        if rect.bottom() > ask.top() {
+            return false;
+        }
+    }
+    any
+}
+
+#[test]
+fn at_the_smallest_window_a_video_s_and_a_sound_s_controls_lie_inside_the_page() {
+    let _trace = tracing_guard();
+    let mut rig = shown_in(smallest(), VIDEO, MediaKind::Video, 1_000_000);
+    let track = TrackInfo {
+        duration_ms: Some(4_000),
+        peaks: Vec::new(),
+    };
+    read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
+    read(&mut rig, VIDEO, FileAsk::Frame(0), Ok(pixels(16, 9)));
+    assert!(controls_in_view(&rig), "the video's controls");
+    let mut rig = shown_in(smallest(), SOUND, MediaKind::Sound, 44_100);
+    let track = TrackInfo {
+        duration_ms: Some(2_500),
+        peaks: vec![0.2, 0.9, 0.4, 0.6],
+    };
+    read(&mut rig, SOUND, FileAsk::Track, Ok(FileMedia::Track(track)));
+    assert!(controls_in_view(&rig), "the sound's controls");
+}
+
+#[test]
+fn a_video_with_a_frame_and_then_a_failure_can_still_be_played() {
+    let _trace = tracing_guard();
+    let mut rig = shown(VIDEO, MediaKind::Video, 1_000_000);
+    let track = TrackInfo {
+        duration_ms: Some(4_000),
+        peaks: Vec::new(),
+    };
+    read(&mut rig, VIDEO, FileAsk::Track, Ok(FileMedia::Track(track)));
+    read(&mut rig, VIDEO, FileAsk::Frame(0), Ok(pixels(16, 9)));
+    // A later step fails: the first frame still shows, with its player.
+    rig.click(panel_egui::packs::transport::FORWARD);
+    rig.harness.run();
+    let _ = asks(&rig, VIDEO);
+    read(&mut rig, VIDEO, FileAsk::Frame(100), Err("tail".to_owned()));
+    assert!(!rig.has_label(panel_egui::media::CANT_SHOW));
+    assert!(rig.has_label(panel_egui::packs::transport::PLAY));
+    assert!(rig.has_label("Timeline, 0:04.0"));
+}
+
+#[test]
+fn a_video_that_can_not_be_shown_gives_back_the_room_its_controls_held() {
+    let _trace = tracing_guard();
+    let mut rig = shown_in(smallest(), VIDEO, MediaKind::Video, 1_000);
+    let before = rig.project_screen().panels.file_least();
+    let not_here = polywright_core::worker::VIDEO_NOT_HERE;
+    read(&mut rig, VIDEO, FileAsk::Frame(0), Err(not_here.to_owned()));
+    // Its strip and transport are gone, and so is what they needed.
+    let after = rig.project_screen().panels.file_least();
+    assert!(after < before - 40.0, "{after} {before}");
 }

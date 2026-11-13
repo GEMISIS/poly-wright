@@ -200,10 +200,14 @@ fn a_sound_shows_its_waveform_and_length() {
     bench.host = host;
     bench.needs.transport = true;
     let mut harness = audio(bench);
+    // With a transport, the line under the waveform keeps the name: the
+    // time is the transport's to say.
+    assert!(harness.query_by_label("jump.wav").is_some());
     assert!(
         harness
-            .query_by_label("jump.wav · 0:00.0 / 0:02.0")
-            .is_some()
+            .query_all_by_label_contains("0:00.0 / 0:02.0")
+            .next()
+            .is_none()
     );
     assert!(harness.query_by_label(NO_WAVE).is_none());
     let strip = harness
@@ -319,4 +323,16 @@ fn a_sound_beside_a_cover_is_asked_for_by_its_own_place() {
         let want = format!("voice/a@{address}");
         assert!(timed.iter().all(|ask| *ask == want), "{timed:?}");
     }
+}
+
+#[test]
+fn a_sound_with_no_transport_says_its_time_under_the_waveform() {
+    let mut bench = ViewBench::new(sound(PartStatus::Made));
+    bench.host.durations.insert("sfx/jump".into(), 2000);
+    let harness = audio(bench);
+    assert!(
+        harness
+            .query_by_label("jump.wav · 0:00.0 / 0:02.0")
+            .is_some()
+    );
 }

@@ -111,6 +111,31 @@ fn a_need_moves_when_its_height_or_its_kind_does() {
 }
 
 #[test]
+fn a_filling_panel_s_pane_takes_the_room_only_for_a_view_that_grows() {
+    assert_eq!(root_height(None, 500.0), 500.0);
+    assert_eq!(root_height(Some(grows(200.0)), 500.0), 500.0);
+    assert_eq!(root_height(Some(grows(600.0)), 500.0), 600.0);
+    assert_eq!(root_height(Some(fixed(200.0)), 500.0), 200.0);
+}
+
+#[test]
+fn a_lower_floor_keeps_a_growing_view_at_what_it_says() {
+    use crate::panel::need::pane_least_above;
+    assert_eq!(
+        pane_least_above(64.0, Some(20.0), [10.0, 10.0, 10.0]),
+        grows(64.0)
+    );
+    assert_eq!(
+        pane_least_above(64.0, Some(150.0), [10.0, 10.0, 30.0]),
+        grows(170.0)
+    );
+    assert_eq!(
+        pane_least_above(64.0, None, [10.0, 10.0, 30.0]),
+        fixed(30.0)
+    );
+}
+
+#[test]
 fn needs_add_up_over_and_beside() {
     let over = fixed(100.0).over(grows(50.0), 10.0);
     assert_eq!(over, grows(160.0));

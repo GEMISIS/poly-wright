@@ -30,6 +30,7 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     assert!(host.image_failure("k/a", "s").is_none());
     assert!(host.waveform("k/a", "s", 8).is_none());
     assert!(host.duration_ms("k/a", "s").is_none());
+    assert!(!host.frames_failed("k/a", "s"));
     let request = crate::view::FrameRequest {
         kind: crate::view::SurfaceKind::Web,
         source: "page.html",

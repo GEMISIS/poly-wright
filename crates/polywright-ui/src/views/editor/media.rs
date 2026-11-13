@@ -121,7 +121,8 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str, media: MediaKind)
         .get(path)
         .map(|file| (file.reads, file.owner.clone()))
         .unwrap_or_default();
-    // What doesn't fit (a video's transport in a short window) scrolls.
+    // The view takes the room left under the owner line, or the least it
+    // shows whole in when that is more: then the page scrolls.
     let room = ui.available_height();
     egui::ScrollArea::vertical()
         .id_salt(("polywright-media", path))
@@ -135,7 +136,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str, media: MediaKind)
                 unread(ui, ctx, (path, media), &why);
             }
             let left = room - ui.min_rect().height();
-            let size = vec2(ui.available_width(), left.max(least(media)));
+            let size = vec2(ui.available_width(), left.max(ctx.panels.file_least()));
             let asks = ui
                 .allocate_ui(size, |ui| {
                     ctx.panels.show_file(ui, (path, reads), (media, mime(path)))
@@ -143,17 +144,6 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str, media: MediaKind)
                 .inner;
             ctx.outbox.extend(asks);
         });
-}
-
-/// The least room the file's view of a `media` gets, however short the
-/// window, the rest scrolling: a video's whole poster (at most 360 points
-/// tall), its strip and its transport under it; a picture's or a sound's
-/// least view.
-pub(crate) fn least(media: MediaKind) -> f32 {
-    match media {
-        MediaKind::Video => 600.0,
-        MediaKind::Picture | MediaKind::Sound => 240.0,
-    }
 }
 
 #[cfg(test)]

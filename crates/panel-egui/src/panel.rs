@@ -133,6 +133,18 @@ pub struct PanelView {
     held: BTreeMap<String, held::Held>,
     theme: Arc<Theme>,
     resolves: usize,
+    /// Whether a panel of one component fills the room it is drawn in, as
+    /// a pane does ([`PanelView::fill_room`]).
+    fills: bool,
+    /// What a filling panel needed as it was last drawn filling: what
+    /// stands over its view (its header), and the pane's need. `None`
+    /// until it was, and whenever it was drawn without filling.
+    filled: Option<(f32, need::Need)>,
+    /// The least a view that grows keeps in the pane being drawn.
+    floor: f32,
+    /// The component instances whose view last said it has nothing to
+    /// show ([`ViewResponse::inert`](crate::view::ViewResponse::inert)).
+    inert: BTreeSet<String>,
 }
 
 /// What an item selection's items come from.
@@ -207,7 +219,29 @@ impl PanelView {
             held: BTreeMap::new(),
             theme: Arc::new(Theme::default()),
             resolves: 0,
+            fills: false,
+            filled: None,
+            floor: need::LEAST_VIEW,
+            inert: BTreeSet::new(),
         }
+    }
+
+    /// Whether a panel of one component (layout `Single`, no header) fills
+    /// the room it is drawn in, as a pane of a split does: a view that
+    /// grows (a picture, a video) takes what its controls leave, however
+    /// the room changes, and the panel scrolls once only when the room is
+    /// less than the view's [`least_height`](Self::least_height).
+    pub fn fill_room(&mut self, fills: bool) {
+        self.fills = fills;
+    }
+
+    /// The least height the panel shows whole in, as it was last drawn
+    /// filling its room ([`fill_room`](Self::fill_room)): what stands over
+    /// its view (a header) and what the view says it needs with what
+    /// stands around it. `None` before it was drawn filling, and for a
+    /// panel that doesn't fill (a split, several components).
+    pub fn least_height(&self) -> Option<f32> {
+        self.filled.map(|(over, need)| over + need.least)
     }
 
     /// The look to draw with (dark by default).

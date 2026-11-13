@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use super::super::PanelView;
 use super::super::held;
-use super::super::need::{CARD_CHROME, Need};
+use super::super::need::{CARD_CHROME, LEAST_VIEW, MIN_PINNED_VIEW, Need};
 use super::{LAYOUT_STATE, set_tab};
 use crate::controls;
 use crate::cutoff;
@@ -115,6 +115,18 @@ pub fn pane_widths(total: f32, gap: f32, ratio: f32, least: [f32; 2]) -> (f32, f
     let first = widened(first, least[0], second, least[1]);
     let second = widened(room - first, least[1], first, least[0]);
     (room - second, second)
+}
+
+/// The height of the one pane of a panel that fills its `room`, by what it
+/// needed as last drawn (`known`): a view that grows takes the room, or
+/// its least when that is more; one that doesn't keeps its natural
+/// height; before it was drawn the room is all there is to go on.
+pub fn root_height(known: Option<Need>, room: f32) -> f32 {
+    match known {
+        Some(need) if !need.grows => need.least,
+        Some(need) => room.max(need.least),
+        None => room,
+    }
 }
 
 /// The height of side-by-side panes in `room`: the room, or more when one
@@ -340,6 +352,49 @@ impl PanelView {
         remember(ui, least_id(&self.spec.panel_id, &path, WIDTH), width);
         self.pane_short = outer_short.into_iter().chain(short).reduce(f32::max);
         (child.min_rect().bottom(), need)
+    }
+
+    /// A panel of one component that fills its room (see
+    /// [`PanelView::fill_room`]) drawn as a pane: `room` tall (more, when
+    /// it needs more: the panel then scrolls), its view taking what its
+    /// controls leave; a view that doesn't grow keeps its card at its
+    /// natural height. `over` is what stands over it (the header); `prior` what
+    /// it needed as last drawn. Returns
+    /// whether the panel is one that fills; if not, nothing was drawn.
+    pub(super) fn fill_root(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        (layout, room, over, prior): (&Layout, f32, f32, Option<(f32, Need)>),
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) -> bool {
+        let lone = match layout {
+            Layout::Single(slot) => self.lone_instance(slot),
+            _ => None,
+        };
+        if !self.fills || lone.is_none() || !room.is_finite() {
+            return false;
+        }
+        let known = prior.map(|(_, need)| need);
+        let height = root_height(known, room);
+        let rect = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+        let pane = Pane {
+            rect,
+            layout,
+            path: "root".to_owned(),
+        };
+        // This pane keeps its view at what the view says; panes beside
+        // others keep a comfortable least.
+        self.floor = MIN_PINNED_VIEW;
+        let (_, need) = self.pane_in(ui, host, pane, theme, out);
+        self.floor = LEAST_VIEW;
+        ui.allocate_rect(rect, egui::Sense::hover());
+        if known.is_none_or(|known| known.moved(&need)) {
+            cutoff::moved(ui);
+        }
+        self.filled = Some((over, need));
+        true
     }
 
     /// Which of the `count` tabs at `path` is open.

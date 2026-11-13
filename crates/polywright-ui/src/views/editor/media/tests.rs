@@ -37,9 +37,3 @@ fn the_ask_bar_on_media_suggests_a_change() {
         "Ask for a change to slime.png\u{2026}"
     );
 }
-
-#[test]
-fn a_video_gets_room_for_its_poster_and_transport() {
-    assert!(least(MediaKind::Video) > least(MediaKind::Picture));
-    assert_eq!(least(MediaKind::Sound), least(MediaKind::Picture));
-}

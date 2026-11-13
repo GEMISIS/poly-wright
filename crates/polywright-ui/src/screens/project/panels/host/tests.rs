@@ -881,3 +881,35 @@ fn a_failed_picture_keeps_the_workers_reason_and_is_asked_again_on_a_newer_slice
     pictures.follow(&empty);
     assert!(failure(&empty, &pictures).is_some());
 }
+
+#[test]
+fn a_video_that_can_not_be_decoded_is_failed_unless_a_web_view_plays_it() {
+    let egui = eframe::egui::Context::default();
+    let frames = VideoFrames::default();
+    let at = ("clip/a", "content");
+    frames.frame("p", at, None, (0, Pace::Still));
+    frames.arrived(
+        &egui,
+        ("clip/a", "content", None),
+        0,
+        Err("no decoder".to_owned()),
+    );
+    let cache = SliceCache::default();
+    let (pictures, media, live) = (Pictures::default(), Media::default(), LiveFrames::default());
+    let model = ModelSnapshot::default();
+    let host = |web_live| UiHost {
+        cache: &cache,
+        panel: "p",
+        pictures: &pictures,
+        media: &media,
+        frames: &frames,
+        web_live,
+        live: &live,
+        model: &model,
+        actions: &[],
+        tasks: &[],
+    };
+    assert!(host(false).frames_failed("clip/a", "content"));
+    // A live web view plays it whatever the decoder says.
+    assert!(!host(true).frames_failed("clip/a", "content"));
+}

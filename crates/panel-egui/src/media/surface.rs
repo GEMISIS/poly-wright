@@ -31,6 +31,20 @@ pub const SURFACE_HEIGHT: f32 = 360.0;
 pub const MIN_WEB: f32 = 200.0;
 /// A video's scrub strip's height.
 pub const STRIP: f32 = 24.0;
+/// What a video that can't be shown says in its well.
+pub const CANT_SHOW: &str = "This video can't be shown";
+
+/// How tall a video's well `width` wide is in a room `room` tall, with
+/// `under` left under it (the strip and its gap): alone in a room with an
+/// end (`fill`) it is as tall as the room leaves, down to [`MIN_FILLED`],
+/// the frame fitted in it; else the frame's own shape, at most
+/// [`SURFACE_HEIGHT`].
+pub fn video_height(width: f32, room: f32, fill: bool, under: f32) -> f32 {
+    match fill && room.is_finite() {
+        true => (room - under).max(MIN_FILLED),
+        false => (width / WIDESCREEN).min(SURFACE_HEIGHT),
+    }
+}
 
 /// `view.video`.
 pub struct Video;
@@ -67,10 +81,10 @@ fn framed(
     texture: Option<egui::TextureId>,
     shape: f32,
     label: &str,
-    missing: &str,
+    (missing, height): (&str, Option<f32>),
 ) -> Rect {
     let width = ui.available_width();
-    let height = (width / shape).min(SURFACE_HEIGHT);
+    let height = height.unwrap_or_else(|| (width / shape).min(SURFACE_HEIGHT));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     well(ui, cx.theme, rect);
     match texture {
@@ -124,10 +138,35 @@ impl ViewComponent for Video {
                 })
             })
             .flatten();
-        let missing = if made { file_name(part) } else { NOT_MADE };
+        // Frames that can't be read leave nothing to play or scrub.
+        let failed = made && cx.host.frames_failed(&item.key, &address);
+        out.inert = failed;
+        let missing = match (made, failed) {
+            (false, _) => NOT_MADE,
+            (true, true) => CANT_SHOW,
+            (true, false) => file_name(part),
+        };
         let label = format!("Video {}", file_name(part));
-        let rect = framed(ui, cx, texture, WIDESCREEN, &label, missing);
-        if made {
+        // Under the frame: its strip, when there is one.
+        let under = match made && !failed {
+            true => STRIP + ui.spacing().item_spacing.y,
+            false => 0.0,
+        };
+        // Filling a room with an end it grows to it, as a picture does,
+        // and says the least it keeps; else its natural height speaks.
+        let room = ui.available_height();
+        if cx.fill && room.is_finite() {
+            crate::view::keep_least_height(ui, cx, MIN_FILLED + under);
+        }
+        let height = video_height(width, room, cx.fill, under);
+        let well = framed(ui, cx, texture, WIDESCREEN, &label, (missing, Some(height)));
+        if made && !failed {
+            // A filled well is wider than the frame: the player sits on
+            // the frame, not on the well around it.
+            let rect = match cx.fill {
+                true => crate::media::contained(WIDESCREEN, well),
+                false => well,
+            };
             out.surface = placed(SurfaceKind::Video, &item.key, Some(&address), rect);
             let duration = duration_of(cx, item, &address);
             strip(ui, cx, (&item.key, &address), duration, STRIP, &mut out);
@@ -158,7 +197,7 @@ impl ViewComponent for Model3d {
             return out;
         };
         if !is_made(&part) {
-            framed(ui, cx, None, WIDESCREEN, "3D model", NOT_MADE);
+            framed(ui, cx, None, WIDESCREEN, "3D model", (NOT_MADE, None));
             return out;
         }
         let address = item.address_of_part(&part);
@@ -175,7 +214,7 @@ impl ViewComponent for Model3d {
             })
             .or_else(|| cx.host.image(&item.key, &address, side));
         let missing = format!("3D model {}", file_name(&part));
-        let rect = framed(ui, cx, texture, WIDESCREEN, &missing, &missing);
+        let rect = framed(ui, cx, texture, WIDESCREEN, &missing, (&missing, None));
         out.surface = placed(SurfaceKind::Model, &item.key, Some(&address), rect);
         out
     }
@@ -219,7 +258,7 @@ impl ViewComponent for PreviewFrame {
             (texture, size),
             flow::view_of(state),
             "Live preview",
-            "Not running: start it to see it here",
+            ("Not running: start it to see it here", true),
         );
         out.surface = placed(
             SurfaceKind::Preview,

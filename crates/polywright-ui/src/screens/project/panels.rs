@@ -28,9 +28,7 @@ use std::sync::Arc;
 
 use eframe::egui::{Context, Ui};
 use panel_egui::view::SurfaceKind;
-use panel_egui::{
-    FrameOutput, InvokeRequest, PanelHost, PanelView, RefreshRequest, Registry, Theme,
-};
+use panel_egui::{FrameOutput, InvokeRequest, PanelHost, PanelView, RefreshRequest, Registry};
 use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
 use panel_spec::{Catalog, PanelError, template};
@@ -327,48 +325,6 @@ impl PanelViews {
     }
 }
 
-/// The shell's palette and type scale as the panels' theme, so a panel
-/// looks like the window around it (its accent, its surfaces, its series
-/// hues) in either appearance.
-pub(crate) fn panel_theme(visuals: &eframe::egui::Visuals) -> Theme {
-    use crate::theme::series::{DARK_SERIES, LIGHT_SERIES};
-    let p = crate::theme::palette::palette(visuals);
-    let series = match visuals.dark_mode {
-        true => DARK_SERIES.to_vec(),
-        false => LIGHT_SERIES.to_vec(),
-    };
-    Theme {
-        text: p.text,
-        text_secondary: p.text_secondary,
-        text_tertiary: p.text_tertiary,
-        raised: p.raised,
-        raised_hover: p.raised_hover,
-        inset: p.inset,
-        hairline: p.hairline,
-        border: p.border,
-        accent: p.accent,
-        ok: p.success,
-        info: p.info,
-        warn: p.warning,
-        error: p.danger,
-        pending: p.secondary,
-        series,
-        radius: crate::theme::radius::CARD,
-        gap: space::S8,
-        label_gap: space::S4,
-        field_gap: space::S12,
-        group_gap: space::S16,
-        section_gap: space::S20,
-        card_padding: space::S16,
-        grid_min_cell: 160.0,
-        body_size: Text::Body.size(),
-        mono_size: Text::Mono.size(),
-        caption_size: Text::Caption.size(),
-        heading_size: Text::Headline.size(),
-        title_size: Text::Title.size(),
-    }
-}
-
 /// Draw the panel `panel`, which the worker listed: its problems, its
 /// approvals and runs, its view, and its Spec drawer.
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
@@ -450,7 +406,8 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
     if let Some(page) = ctx.panels.pages.get_mut(id) {
         let dark = ui.visuals().dark_mode;
         if page.dark != Some(dark) {
-            page.view.set_theme(panel_theme(ui.visuals()));
+            page.view
+                .set_theme(crate::theme::panel::panel_theme_for(ui.visuals()));
             page.dark = Some(dark);
         }
         let host = UiHost {

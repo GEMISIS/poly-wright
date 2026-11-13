@@ -3,7 +3,7 @@
 //! agent's flow) and for the file tree's rows, so they look like the rest
 //! of the shell.
 
-use eframe::egui::Context;
+use eframe::egui::{Context, Visuals};
 use panel_egui::Theme;
 
 use super::series::{DARK_SERIES, LIGHT_SERIES};
@@ -11,9 +11,23 @@ use super::{Text, palette, radius, space};
 
 /// The shell's palette and type scale as panel-egui's theme.
 pub fn panel_theme(ctx: &Context) -> Theme {
-    let style = ctx.global_style();
-    let p = palette(&style.visuals);
-    let series = match style.visuals.dark_mode {
+    panel_theme_for(&ctx.global_style().visuals)
+}
+
+/// The shell's palette and type scale as the panels' theme, for the
+/// appearance `visuals` are in, so a panel looks like the window around it
+/// (its accent, its surfaces, its series hues). A panel's wells (a command's
+/// output, code in a text view, a gallery's tiles, a flow's canvas) are
+/// drawn in the theme's `inset` on its `raised` card, so `inset` is a
+/// sunken surface in either appearance: the window's own `inset` is a text
+/// field's colour, which in the light appearance is the card's white.
+pub fn panel_theme_for(visuals: &Visuals) -> Theme {
+    let p = palette(visuals);
+    let inset = match visuals.dark_mode {
+        true => p.inset,
+        false => p.canvas,
+    };
+    let series = match visuals.dark_mode {
         true => DARK_SERIES.to_vec(),
         false => LIGHT_SERIES.to_vec(),
     };
@@ -23,7 +37,7 @@ pub fn panel_theme(ctx: &Context) -> Theme {
         text_tertiary: p.text_tertiary,
         raised: p.raised,
         raised_hover: p.raised_hover,
-        inset: p.inset,
+        inset,
         hairline: p.hairline,
         border: p.border,
         accent: p.accent,

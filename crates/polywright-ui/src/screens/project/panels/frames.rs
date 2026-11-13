@@ -68,6 +68,9 @@ struct Clip {
     shots: BTreeMap<u64, Shot>,
     /// Whether the worker couldn't decode it.
     failed: bool,
+    /// Whether a frame of it was ever decoded: it can be shown then, one
+    /// step failing or not.
+    decoded: bool,
 }
 
 impl Clip {
@@ -181,6 +184,7 @@ impl VideoFrames {
                 let name = format!("panel-frame:{item}#{slot}@{at_ms}");
                 let texture = panel_egui::texture::load(egui, name, pixels, TextureOptions::LINEAR);
                 clip.shots.insert(at_ms, Shot::Ready(texture));
+                clip.decoded = true;
                 clip.trim(at_ms);
             }
             None => {
@@ -189,6 +193,15 @@ impl VideoFrames {
             }
         }
         true
+    }
+
+    /// Whether the worker answered for the video in `slot` of `item` and
+    /// no frame of it was ever decoded: one that showed a frame and then
+    /// failed a step can still be shown.
+    pub(crate) fn failed(&self, (item, slot): (&str, &str)) -> bool {
+        let clips = self.clips.borrow();
+        let clip = clips.get(&(item.to_owned(), slot.to_owned()));
+        clip.is_some_and(|clip| clip.failed && !clip.decoded)
     }
 
     /// What to ask the worker for.

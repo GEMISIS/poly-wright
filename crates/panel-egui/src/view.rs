@@ -170,6 +170,14 @@ pub trait ViewHost {
         None
     }
 
+    /// Whether the video in `slot` of `item` can't be shown at all: none
+    /// of its frames was ever decoded and nothing else plays it (no web
+    /// view over it), so there is nothing to play or scrub. A video that
+    /// showed a frame, or that a live web view plays, is not failed.
+    fn frames_failed(&self, _item: &str, _slot: &str) -> bool {
+        false
+    }
+
     /// Where the panel's buttons' work stands: each command run and agent
     /// call that is starting, waiting, going, or ended a moment ago (an
     /// ended one is shown briefly, then dropped). A button finds its own
@@ -598,6 +606,12 @@ pub struct ViewResponse {
     pub placed: Option<FieldEdit>,
     /// A rectangle left for the host (a webview, a video player).
     pub surface: Option<SurfacePlacement>,
+    /// What the view shows has nothing for the controls that act on it to
+    /// act on (a picture that couldn't be loaded: no zoom, no brush; a
+    /// video with no frames to play): the panel withholds those packs'
+    /// controls from the next frame, and stops a playhead that was
+    /// playing. Said fresh each time the view draws.
+    pub inert: bool,
 }
 
 impl ViewResponse {

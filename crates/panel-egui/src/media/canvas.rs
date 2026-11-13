@@ -46,6 +46,9 @@ pub const MIN_HEIGHT: f32 = 180.0;
 /// (the readout and zoom buttons). Its packs' controls are pinned under
 /// the room it was given, so they need none of it.
 pub const FILLED_UNDER: f32 = 44.0;
+/// What a well filling a room leaves under it when its row isn't drawn (a
+/// picture that couldn't be loaded): the caption saying why.
+pub const CAPTION_UNDER: f32 = 24.0;
 /// The shortest a well filling a room gets, so a short pane keeps the
 /// controls pinned under it in view (live run 10's Pixel Art at 1200 x
 /// 800 pushed Save out of its pane).
@@ -203,13 +206,19 @@ pub(crate) fn show_picture(
     picture: (Option<TextureId>, Option<[u32; 2]>),
     view: ([f32; 2], f32),
     label: &str,
-    missing: &str,
+    (missing, row): (&str, bool),
 ) -> (Response, Option<Viewport>) {
     let (texture, size) = picture;
     let width = ui.available_width();
     let shape = size.map_or(4.0 / 3.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
-    // A row under it that wrapped (a narrow pane) takes more than its own.
-    let room = ui.available_height() - (under_row(ui, cx) - FILLED_UNDER);
+    // A row under it that wrapped (a narrow pane) takes more than its own;
+    // with no row, a caption's room is left instead.
+    let under = if row {
+        under_row(ui, cx)
+    } else {
+        CAPTION_UNDER
+    };
+    let room = ui.available_height() - (under - FILLED_UNDER);
     let height = well_height(width, shape, room, cx.fill);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     well(ui, cx.theme, rect);
@@ -485,18 +494,25 @@ impl ViewComponent for ImageCanvas {
         // under it, so its pane grows to the whole card, the pane under it
         // yielding.
         let above = ui.cursor().top() - top;
+        // Only a part that is made is asked for, so only it can fail. A
+        // picture that couldn't be loaded draws no row under it (nothing
+        // to zoom), only a caption saying why.
+        let failed = made
+            .then(|| cx.host.image_failure(&item.key, &part.slot))
+            .flatten();
+        out.inert = failed.is_some();
+        let under = match failed {
+            Some(_) => CAPTION_UNDER,
+            None => under_row(ui, cx),
+        };
         let picture = if ui.cursor().top() > noticed {
             0.0
         } else {
-            MIN_FILLED + under_row(ui, cx)
+            MIN_FILLED + under
         };
         crate::view::keep_least_height(ui, cx, above + picture);
         let whole = if picture == 0.0 { above } else { 0.0 };
         crate::view::keep_whole_height(ui, cx, whole);
-        // Only a part that is made is asked for, so only it can fail.
-        let failed = made
-            .then(|| cx.host.image_failure(&item.key, &part.slot))
-            .flatten();
         let missing = match (made, &failed) {
             (false, _) => NO_PICTURE,
             (true, Some(_)) => COULDNT_LOAD,
@@ -509,7 +525,7 @@ impl ViewComponent for ImageCanvas {
             (texture, size),
             flow::view_of(state),
             &label,
-            missing,
+            (missing, failed.is_none()),
         );
         // Under the title, the worker's own words for why.
         if let Some(why) = &failed {
@@ -568,7 +584,9 @@ impl ViewComponent for ImageCanvas {
             }
             readout
         });
-        controls_row(ui, cx, (readout, response.rect.bottom()), &mut out);
+        if failed.is_none() {
+            controls_row(ui, cx, (readout, response.rect.bottom()), &mut out);
+        }
         out
     }
 }

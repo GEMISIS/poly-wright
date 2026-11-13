@@ -479,15 +479,21 @@ impl ViewComponent for Audio {
         // A player has a natural height: its pane gives it all of it.
         let height = WAVE;
         strip(ui, cx, (&item.key, &address), duration, height, &mut out);
-        ui.label(
-            egui::RichText::new(format!(
+        // The transport, when there is one, says the time beside its
+        // buttons; said here too it would be said twice.
+        let line = match cx.needs.transport {
+            true => file_name(part).to_owned(),
+            false => format!(
                 "{} · {} / {}",
                 file_name(part),
                 clock(cx.playback.position_ms.min(duration)),
                 clock(duration)
-            ))
-            .size(cx.theme.caption_size)
-            .color(cx.theme.text_secondary),
+            ),
+        };
+        ui.label(
+            egui::RichText::new(line)
+                .size(cx.theme.caption_size)
+                .color(cx.theme.text_secondary),
         );
         out
     }

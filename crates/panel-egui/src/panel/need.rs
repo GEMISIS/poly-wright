@@ -87,10 +87,19 @@ pub(super) fn pinned_room(ui: &Ui, controls: bool, under: Id) -> Option<f32> {
 /// at least [`LEAST_VIEW`]); any other needs its `natural` height, all of
 /// it (more than it took, when it scrolled over its pinned controls).
 pub fn pane_least(said: Option<f32>, taken: f32, natural: f32, whole: f32) -> Need {
+    pane_least_above(LEAST_VIEW, said, [taken, natural, whole])
+}
+
+/// [`pane_least`] with a view that grows kept at least `floor` (a page
+/// that is all one view, in a short window, keeps less than a pane
+/// beside others), `sizes` being what it took, its natural height and
+/// the whole.
+pub fn pane_least_above(floor: f32, said: Option<f32>, sizes: [f32; 3]) -> Need {
+    let [taken, natural, whole] = sizes;
     let around = (whole - taken).max(0.0);
     match said {
         Some(least) => Need {
-            least: around + least.max(LEAST_VIEW),
+            least: around + least.max(floor),
             grows: true,
         },
         None => Need::fixed(around + natural),
