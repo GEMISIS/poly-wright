@@ -25,6 +25,11 @@
 //! layout they were made in: a resize that changes the layout starts it
 //! from rest.
 //!
+//! A chart that opens with part of its width hidden is measured as cut
+//! off for the panel's look ([`CHART`]): how much of it doesn't show, and
+//! whether the whole panel's width would show it. One the user moved or
+//! zoomed is not.
+//!
 //! ```mermaid
 //! flowchart LR
 //!   width[Width of the canvas] --> pick{Author's way too wide, turned less so?}
@@ -47,8 +52,10 @@ mod edges;
 mod laid;
 mod plan;
 mod scale;
+mod unseen;
 
 pub use edges::{BACK, SHOW_ALL};
+pub use unseen::CHART;
 
 /// The least height of its canvas, however small the chart.
 pub const MIN_HEIGHT: f32 = 140.0;
@@ -237,6 +244,21 @@ pub fn draw(
     let theme = cx.theme;
     let floor = scale::floor(theme);
     let laid = laid::laid(ui, theme, chart, cx.id);
+    // In a panel, the width its canvas needs to show the chart whole at the
+    // floor, laid out the narrower of its two ways: said to the split it is
+    // in, so a pane beside it with width to spare gives it that. It depends
+    // on the chart alone, never on the pane, so the layout settles.
+    // With it, what a cut of it is made from (see `report_unseen`).
+    let needs = crate::cutoff::here(ui).map(|here| {
+        let other = laid::size_of(laid.other(ui, theme)).x;
+        (
+            laid::size_of(&laid.author).x.min(other) * floor + MARGIN,
+            here,
+        )
+    });
+    if let Some((needs, _)) = &needs {
+        crate::view::keep_least_width(ui, cx, *needs);
+    }
     let turned = plan::turned(ui, cx, &laid);
     let layout = if turned {
         laid.other(ui, theme)
@@ -315,8 +337,11 @@ pub fn draw(
     for (edge, route) in chart.edges.iter().zip(&layout.edges) {
         edge_line(&painter, theme, edge, route, (&at, scale));
     }
+    // The nodes out of view, wholly or in part.
+    let mut out_of_view = 0;
     for (index, (node, rect)) in chart.nodes.iter().zip(&layout.nodes).enumerate() {
         let rect = Rect::from_min_max(at(rect.min), at(rect.max));
+        out_of_view += usize::from(!area.expand(0.5).contains_rect(rect));
         let key = &keys[index];
         let picked = cx.selected.contains(key);
         let accent = tone(theme, node.tone);
@@ -341,6 +366,16 @@ pub fn draw(
         }
     }
     let hidden = scale::hidden(room, drawn, placed, MARGIN);
+    // Measured as it opens, where it is drawn (a saved pan the clamp
+    // brings to nothing is at rest): a chart the user moved or zoomed is
+    // not cut.
+    let at_rest = pan == Vec2::ZERO && zoom == 1.0;
+    if let (true, true, Some((needs, here))) = (at_rest, hidden.left || hidden.right, needs) {
+        let seen = scale::seen(room.x, MARGIN);
+        let measured = (drawn.x - seen, 1.0 - scale::shown(fit, size.x, seen));
+        let counted = (out_of_view, chart.nodes.len());
+        report_unseen(ui, here, measured, counted, (needs, width));
+    }
     let radius = f32::from(theme.radius);
     let radii = (if band > 0.0 { 0.0 } else { radius }, radius);
     for fade in edges::fades(area, radii, edges::Veil::over(theme.inset), hidden) {
@@ -373,6 +408,31 @@ pub fn draw(
         out.view = Some(([0.0, 0.0], to));
     }
     out
+}
+
+/// Say that the chart drawn now opens with part of its width out of view:
+/// `by` points of it, its `share` of its width, `nodes` of its `of` nodes.
+/// Its canvas needs to be `needs` wide to show it whole, and is `has`
+/// wide. `here` is the panel's view drawing it, as
+/// [`crate::cutoff::here`] says it, with the widest a view of its panel
+/// can be.
+fn report_unseen(
+    ui: &Ui,
+    (cut, panel): (crate::cutoff::Cut, f32),
+    (by, share): (f32, f32),
+    (nodes, of): (usize, usize),
+    (needs, has): (f32, f32),
+) {
+    let unseen = unseen::Unseen {
+        share,
+        by,
+        nodes,
+        of,
+        needs,
+        has,
+        panel,
+    };
+    crate::cutoff::keep(ui, unseen.cut(cut));
 }
 
 /// Say that the title of the node `key` was cut by `by` points though it

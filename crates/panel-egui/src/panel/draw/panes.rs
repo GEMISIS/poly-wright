@@ -523,13 +523,7 @@ impl PanelView {
                 (slots.clone(), format!("The pane of {slots}"))
             }
         };
-        cutoff::Cut {
-            panel: self.spec.panel_id.clone(),
-            component,
-            title,
-            part: None,
-            by: 0.0,
-        }
+        cutoff::Cut::new(&self.spec.panel_id, &component, &title)
     }
 }
 

@@ -537,7 +537,7 @@ fn a_title_cut_only_counts_when_it_fitted_at_full_size() {
 fn a_lost_title_is_reported_against_the_component_that_drew_it() {
     let ctx = egui::Context::default();
     let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
-        crate::cutoff::begin(ui, "flows");
+        crate::cutoff::begin(ui, "flows", 600.0);
         crate::cutoff::enter(ui, "form", "Sign-up");
         report_cut(ui, "N3", None);
         report_cut(ui, "N4", Some(12.0));
@@ -566,7 +566,7 @@ fn a_chart_zoomed_under_the_floor_reports_nothing_cut() {
     let ctx = egui::Context::default();
     let chart = pipeui_graph::parse(&wide(15, 13)).expect("a chart");
     let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
-        crate::cutoff::begin(ui, "flows");
+        crate::cutoff::begin(ui, "flows", 600.0);
         crate::cutoff::enter(ui, "form", "Sign-up");
         let theme = Theme::default();
         let needs = ViewNeeds::default();

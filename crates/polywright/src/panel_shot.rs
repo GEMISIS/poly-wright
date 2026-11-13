@@ -41,7 +41,7 @@ use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, EditPolicy};
 use pipeui_sys::{Gpu, TARGET_FORMAT, read_rgba, target_texture};
 use polywright_core::worker::TrackInfo;
-use polywright_project_agent::{PanelCamera, Scene, Shot};
+use polywright_project_agent::{Measured, PanelCamera, Scene, Shot};
 use polywright_ui::theme::{self, Appearance};
 use serde_json::Value;
 
@@ -318,7 +318,7 @@ fn lay_out(
 ) -> (
     Vec<egui::epaint::ClippedPrimitive>,
     Deltas,
-    (Vec<String>, bool),
+    (Vec<Measured>, bool),
 ) {
     let ctx = egui::Context::default();
     theme::install(&ctx, Appearance::Dark);
@@ -350,11 +350,22 @@ fn lay_out(
         shapes = ctx.tessellate(output.shapes, 1.0);
         let cut = panel_egui::cutoff::cut_off(&ctx)
             .iter()
-            .map(panel_egui::cutoff::Cut::words)
+            .map(measured)
             .collect();
         (panel_egui::cutoff::settled(&ctx), cut)
     });
     (shapes, textures, laid)
+}
+
+/// `cut` as the look reads it: its component, its words, what to do and
+/// whether it blocks.
+pub fn measured(cut: &panel_egui::cutoff::Cut) -> Measured {
+    Measured {
+        component: cut.component.clone(),
+        words: cut.words(),
+        fix: cut.fix.clone(),
+        blocks: cut.blocks,
+    }
 }
 
 /// The most frames a picture is laid out over before it is taken as it
@@ -367,8 +378,11 @@ pub const MOST_FRAMES: usize = 24;
 /// the one before it did, at most `most` frames: what was cut off, and
 /// whether it settled. One that never settles says nothing was cut: what
 /// a frame still moving cut off is not the panel's.
-pub fn settle(most: usize, frame: &mut dyn FnMut() -> (bool, Vec<String>)) -> (Vec<String>, bool) {
-    let mut before: Option<Vec<String>> = None;
+pub fn settle<T: PartialEq>(
+    most: usize,
+    frame: &mut dyn FnMut() -> (bool, Vec<T>),
+) -> (Vec<T>, bool) {
+    let mut before: Option<Vec<T>> = None;
     for _ in 0..most {
         let (still, cut) = frame();
         if still && before.as_ref() == Some(&cut) {

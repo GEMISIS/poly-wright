@@ -4805,6 +4805,33 @@ fn the_panel_guide_says_how_a_diagram_is_made_and_its_binding_passes_the_check()
 }
 
 #[test]
+fn the_panel_guide_gives_a_diagram_the_width_its_chart_needs() {
+    // #315: a diagram given 62% of a panel beside a file tree opened with
+    // its right side hidden, and landed so.
+    let guide = guide::panel_guide();
+    for said in [
+        "The diagram takes the width its chart needs; what sits beside it gets what is left.",
+        "A wide chart goes in its own full-width row, the rest under it",
+        "A chart that opens partly hidden behind \"Show all\" is cut off: its look sends the \
+         panel back.",
+        "Which way it flows is the canvas's.",
+    ] {
+        assert!(guide.contains(said), "{said}");
+    }
+    // The row it shows is a split the check reads.
+    let (_, row) = guide::DIAGRAMS.split_once("the rest under it: `").unwrap();
+    let (row, _) = row.split_once('`').unwrap();
+    let spec = format!(
+        "panel_id: overview\ntitle: Overview\nlayout: {}\ncomponents:\n  - slot: diagram\n    \
+         component: view.diagram\n    bind: {{item: file/docs/overview.md, asset: content}}\n  \
+         - slot: rest\n    component: view.table\n    bind: {{items: [file]}}\n",
+        row.replace("<the rest>", "rest")
+    );
+    let spec = panel_spec::yaml::parse_panel(&spec).unwrap();
+    assert_eq!(spec.layout.slots(), ["diagram", "rest"]);
+}
+
+#[test]
 fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write_docs() {
     let catalog = catalog();
     let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
@@ -5013,8 +5040,9 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // A line for a list's filter by a value or one of several (#269).
     // A short section and a preset for a diagram drawn from a document
     // (#263: nothing told a writer how to make one), and which panel its
-    // document is for.
-    assert!(guide.len() < 21_800, "{} bytes", guide.len());
+    // document is for. A line for the width a diagram takes (#315: one
+    // opened cut beside a file tree, and landed so).
+    assert!(guide.len() < 22_200, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

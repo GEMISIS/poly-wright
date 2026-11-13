@@ -19,10 +19,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             name: "components",
             kind: Kind::Ui(components),
+            shows_cut: false,
         },
         Scene {
             name: "components-type",
             kind: Kind::Ui(type_and_icons),
+            shows_cut: false,
         },
     ]
 }

@@ -44,6 +44,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             name: "progress-long-detail",
             kind: Kind::Ui(long_rows),
+            shows_cut: false,
         },
     ]
 }

@@ -149,62 +149,77 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             name: "buttons-tab-owner-empty",
             kind: Kind::Ui(|ui| tabs(ui, 0, "")),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-tab-owner-picked",
             kind: Kind::Ui(|ui| tabs(ui, 0, ", default: first")),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-tab-inner-owner",
             kind: Kind::Ui(|ui| nested(ui, 0, false)),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-tab-inner-other",
             kind: Kind::Ui(|ui| nested(ui, 1, false)),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-tab-nested-both",
             kind: Kind::Ui(|ui| nested(ui, 1, true)),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-tab-other",
             kind: Kind::Ui(|ui| tabs(ui, 1, "")),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-run-states",
             kind: Kind::Ui(runs),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-regenerate",
             kind: Kind::Ui(regenerate),
+            shows_cut: false,
         },
         Scene {
             name: "buttons-header-row",
             kind: Kind::Ui(header),
+            shows_cut: false,
         },
         Scene {
             name: "build-panel-never-run",
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Never)),
+            shows_cut: false,
         },
         Scene {
             name: "build-panel-running",
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Running)),
+            shows_cut: false,
         },
         Scene {
             name: "build-panel-printing",
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Printing)),
+            shows_cut: false,
         },
         Scene {
             name: "build-panel-failed",
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Failed)),
+            shows_cut: false,
         },
         Scene {
             name: "build-panel-worked",
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Worked)),
+            shows_cut: false,
         },
         Scene {
             name: "build-panel-header-failed",
             kind: Kind::Ui(build_header),
+            shows_cut: false,
         },
     ]
 }

@@ -269,6 +269,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             name: "fit-list-beside-form",
             kind: Kind::Ui(list_beside_form),
+            shows_cut: false,
         },
         Scene::script("fit-tabs-over-form", |stage| {
             kit::open(stage, studio::model(), &[TABS_OVER_FORM]);

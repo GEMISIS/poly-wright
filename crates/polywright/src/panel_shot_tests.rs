@@ -418,6 +418,25 @@ fn a_layout_is_measured_once_a_frame_measures_what_the_one_before_did() {
     assert_eq!((cut, settled), (Vec::<String>::new(), false));
 }
 
+#[test]
+fn a_cut_reaches_the_look_with_its_words_what_to_do_and_whether_it_blocks() {
+    let cut = panel_egui::cutoff::Cut {
+        fix: Some("Give it its own row.".to_owned()),
+        blocks: false,
+        by: 30.0,
+        ..panel_egui::cutoff::Cut::new("arch", "flow", "Modules")
+    };
+    assert_eq!(
+        measured(&cut),
+        Measured {
+            component: "flow".to_owned(),
+            words: "Modules (`flow`) is cut off: 30 points of it don't show.".to_owned(),
+            fix: Some("Give it its own row.".to_owned()),
+            blocks: false,
+        }
+    );
+}
+
 /// A picture too big for the GPU once panicked in egui while a panel was
 /// drawn, and egui's texture changes, dropped unapplied as that unwound,
 /// panicked again, which ends the process. A bug while drawing fails just

@@ -11,6 +11,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Theme};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use panel_egui::cutoff::Cut;
 use polywright_audio::Heard;
 use polywright_core::launcher::{LauncherEndpoint, launcher_channel};
 use polywright_core::{Event, Project, WorkerEndpoint, channel};
@@ -355,12 +356,13 @@ impl Stage {
 }
 
 /// What the last frame drawn with `ctx` measured as cut off in its
-/// panels, each in a sentence naming the component
-/// ([`panel_egui::cutoff::cut_off`]).
-pub fn cut_off(ctx: &egui::Context) -> Vec<String> {
+/// panels and blocking them ([`panel_egui::cutoff::cut_off`]). A cut
+/// accepted as it is (a chart too wide for the whole panel) is no fault of
+/// the panel's.
+pub fn cut_off(ctx: &egui::Context) -> Vec<Cut> {
     panel_egui::cutoff::cut_off(ctx)
-        .iter()
-        .map(|cut| format!("{}: {}", cut.panel, cut.words()))
+        .into_iter()
+        .filter(|cut| cut.blocks)
         .collect()
 }
 
@@ -371,7 +373,7 @@ pub fn render_ui(
     size: (f32, f32),
     theme: Theme,
     scale: f32,
-) -> Result<(image::RgbaImage, Vec<String>)> {
+) -> Result<(image::RgbaImage, Vec<Cut>)> {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(size.0, size.1))
         .with_pixels_per_point(scale)
