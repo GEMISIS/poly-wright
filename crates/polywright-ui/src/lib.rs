@@ -29,6 +29,7 @@ mod model;
 pub mod pace;
 mod prefs;
 mod screens;
+mod sound;
 mod views;
 mod web;
 mod welcome;
@@ -49,6 +50,7 @@ pub use menu::{
 };
 pub use notify::{Notification, NotificationTarget, Notifier};
 pub use screens::settings::SettingsSection;
+pub use sound::SoundOut;
 pub use views::agents::proposal::text as proposal_text;
 pub use views::asks_text;
 pub use views::graph::preview as graph_preview;

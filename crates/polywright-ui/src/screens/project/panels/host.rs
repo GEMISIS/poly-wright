@@ -21,6 +21,8 @@
 //!   fingerprint.
 //! - **Videos' still frames** ([`VideoFrames`]): a poster, a scrub
 //!   position or a thumbnail, decoded on the worker at the playhead's step.
+//! - **Sound** ([`crate::sound::Here`]): where the sound a timeline plays
+//!   is, and why one can't be heard.
 //! - **Live previews** ([`LiveFrames`]): a running preview's newest frame.
 //! - **The model** ([`ModelSnapshot`]): each kind's schema and edit policy,
 //!   and the items a ref field can point at, as the worker last sent them.
@@ -331,6 +333,8 @@ pub(crate) struct UiHost<'a> {
     pub(crate) actions: &'a [Action],
     /// Every task, as the worker last told them: where each agent stands.
     pub(crate) tasks: &'a [TaskRecord],
+    /// What its timelines hear of the sound they play.
+    pub(crate) sound: crate::sound::Here,
 }
 
 impl UiHost<'_> {
@@ -467,6 +471,14 @@ impl ViewHost for UiHost<'_> {
     fn frames_failed(&self, item: &str, slot: &str) -> bool {
         // A live web view plays the video whatever the decoder says.
         !self.web_live && self.frames.failed((item, slot))
+    }
+
+    fn heard(&self, instance: &str) -> Option<panel_egui::Heard> {
+        self.sound.heard.get(instance).copied()
+    }
+
+    fn playback_note(&self, instance: &str) -> Option<String> {
+        self.sound.notes.get(instance).cloned()
     }
 
     fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {

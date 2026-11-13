@@ -1,5 +1,6 @@
 //! Pictures, sounds and videos opened from the file tree: a sprite sheet
-//! that is an item's part, with a way to its panel; a sound; a video; a
+//! that is an item's part, with a way to its panel; a sound, at rest,
+//! playing, and played on a computer with no sound output; a video; a
 //! picture no item owns; and a picture that can't be read.
 
 use std::sync::Arc;
@@ -24,6 +25,13 @@ pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::app("editor-media-owned-picture", Launch::Project, owned_picture),
         Scene::app("editor-media-sound", Launch::Project, sound),
+        Scene::app("editor-media-sound-playing", Launch::Project, sound_playing),
+        Scene::app(
+            "editor-media-sound-no-output",
+            Launch::Project,
+            sound_no_output,
+        ),
+        Scene::app("editor-media-sound-ended", Launch::Project, sound_ended),
         Scene::app("editor-media-video", Launch::Project, video),
         Scene::app(
             "editor-media-unowned-picture",
@@ -172,15 +180,53 @@ fn owned_picture(stage: &mut Stage) {
 }
 
 fn sound(stage: &mut Stage) {
-    let path = "sfx/jump.wav";
-    with_assets(stage, "sfx", &["coin.wav", "jump.wav"]);
+    sound_at(stage, "jump.wav", 1_800);
+}
+
+/// The sound `name` in `sfx/`, `duration_ms` long, opened and read.
+fn sound_at(stage: &mut Stage, name: &str, duration_ms: u64) {
+    let path = format!("sfx/{name}");
+    let path = path.as_str();
+    // The folder holds the sound and one other, so it shows in a small
+    // window too.
+    let mut files = vec!["coin.wav", name];
+    files.sort_unstable();
+    with_assets(stage, "sfx", &files);
     open(stage, path, MediaKind::Sound, 28_800);
     owner(stage, path, None);
     let track = TrackInfo {
-        duration_ms: Some(1_800),
+        duration_ms: Some(duration_ms),
         peaks: art::peaks("jump"),
+        sound: Some(std::path::Path::new(crate::stage::ROOT).join(path)),
     };
     read(stage, path, FileAsk::Track, Ok(FileMedia::Track(track)));
+    stage.drain_commands();
+}
+
+/// The sound, Play pressed, heard a little over halfway.
+fn sound_playing(stage: &mut Stage) {
+    sound(stage);
+    stage.sound.heard_at(1_040);
+    stage.click(panel_egui::packs::transport::PLAY);
+    stage.drain_commands();
+}
+
+/// The sound, sought to its middle and played on a computer with no sound
+/// output: it says so, and the playhead goes on by the clock.
+fn sound_no_output(stage: &mut Stage) {
+    // Long enough that the frames the stage draws leave it mid-sound.
+    sound_at(stage, "ambience.ogg", 40_000);
+    stage.sound.silent();
+    stage.click("Timeline, 0:40.0");
+    stage.click(panel_egui::packs::transport::PLAY);
+    stage.drain_commands();
+}
+
+/// The sound played to its end: the playhead rests there, Play offered.
+fn sound_ended(stage: &mut Stage) {
+    sound(stage);
+    stage.sound.ended_at(1_800);
+    stage.click(panel_egui::packs::transport::PLAY);
     stage.drain_commands();
 }
 
@@ -192,6 +238,7 @@ fn video(stage: &mut Stage) {
     let track = TrackInfo {
         duration_ms: Some(12_400),
         peaks: Vec::new(),
+        sound: None,
     };
     read(stage, path, FileAsk::Track, Ok(FileMedia::Track(track)));
     let frame = art::video_frame(0);
@@ -228,6 +275,7 @@ fn unreadable_video(stage: &mut Stage) {
     let track = TrackInfo {
         duration_ms: Some(12_400),
         peaks: Vec::new(),
+        sound: None,
     };
     read(stage, path, FileAsk::Track, Ok(FileMedia::Track(track)));
     let not_here = polywright_core::worker::VIDEO_NOT_HERE.to_owned();

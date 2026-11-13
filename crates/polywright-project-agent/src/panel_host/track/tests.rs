@@ -314,6 +314,13 @@ fn an_items_file_and_layers_are_read_for_its_panel() {
     assert!(mute.duration_ms.unwrap() > 900 && mute.peaks.is_empty());
     let film = load(root, store, "clip/film", "content").unwrap();
     assert_eq!((film.duration_ms, film.peaks.len()), (Some(4_000), 0));
+    // What has sound names the file read, for Play; the rest none.
+    let at = |path: &str| Some(root.canonicalize().unwrap().join(path));
+    let real = |info: &TrackInfo| info.sound.as_ref().map(|path| path.canonicalize().unwrap());
+    assert_eq!(real(&take), at("audio/take.WAV"));
+    assert_eq!(real(&tune), at("audio/tune.mp3"));
+    assert_eq!(real(&show), at("media/show.mp4"));
+    assert_eq!((mute.sound, film.sound), (None, None));
     assert_eq!(
         load(root, store, "clip/song", "content").unwrap(),
         TrackInfo::default()

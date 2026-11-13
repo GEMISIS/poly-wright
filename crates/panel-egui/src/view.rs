@@ -74,6 +74,10 @@ pub struct Timeline {
     pub duration_ms: u64,
     /// One step (a frame), for stepping.
     pub step_ms: u64,
+    /// Whether it plays round and round (a sprite's frames). One that
+    /// doesn't (a sound, a video, clips in time) plays to its end and
+    /// rests there; Play then starts it over.
+    pub loops: bool,
 }
 
 /// A component's own, disposable view state (a fold, a sort, a pan, a
@@ -161,6 +165,21 @@ pub trait ViewHost {
 
     /// How long the sound or video in `slot` of `item` runs.
     fn duration_ms(&self, _item: &str, _slot: &str) -> Option<u64> {
+        None
+    }
+
+    /// What the host hears of the sound the component instance `instance`
+    /// plays ([`ViewResponse::sound`]): where it is while it plays, or
+    /// where it stopped when it stopped of itself (at its end, or for
+    /// another sound). `None` when no sound plays for it: its playhead
+    /// keeps the clock.
+    fn heard(&self, _instance: &str) -> Option<crate::playback::Heard> {
+        None
+    }
+
+    /// Why the sound the component instance `instance` plays can't be
+    /// heard (there is no sound output), said beside its transport.
+    fn playback_note(&self, _instance: &str) -> Option<String> {
         None
     }
 
@@ -601,6 +620,10 @@ pub struct ViewResponse {
     pub seek: Option<u64>,
     /// How long the content runs, from a timeline view, for the transport.
     pub timeline: Option<Timeline>,
+    /// The file whose sound the timeline plays, as its item and slot: a
+    /// sound, or a video's soundtrack. The host plays it while the
+    /// playhead plays.
+    pub sound: Option<(String, String)>,
     /// An item dragged to a new place in time or space: its position
     /// field's new value, when arranging is wanted.
     pub placed: Option<FieldEdit>,

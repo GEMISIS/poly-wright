@@ -376,6 +376,7 @@ impl Model {
                 track: Ok(TrackInfo {
                     duration_ms: Some(art::SOUND_MS),
                     peaks: art::peaks(item),
+                    sound: None,
                 }),
             }],
             _ => Vec::new(),

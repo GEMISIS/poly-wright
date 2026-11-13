@@ -172,7 +172,8 @@ fn controls_come_back_when_the_view_returns_early_without_saying_anything() {
 fn a_playing_video_that_turns_out_not_to_show_stops() {
     let mut harness = video(video_host(false));
     harness.get_by_label("Play").click();
-    harness.run_ok();
+    // Two frames: run to its end, it would rest there, not playing.
+    harness.run_steps(2);
     assert!(harness.state().view.view_state().playback["media"].playing);
     harness
         .state_mut()

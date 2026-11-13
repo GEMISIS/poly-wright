@@ -9,6 +9,10 @@
 //!   the loudness from the soundtrack, when there is one to decode.
 //! - Anything else has neither: the view says its waveform isn't there
 //!   and falls back to the item's own `duration_ms`.
+//!
+//! What has a waveform has sound that plays: the answer names the file
+//! read ([`TrackInfo::sound`]), and that is the only file the window's
+//! Play plays.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -135,6 +139,11 @@ pub(crate) fn load_path(root: &Path, path: &str, named: &str) -> Result<TrackInf
         true => Ok(movie_info(Box::new(file), &kind)),
         false => decode(Box::new(file), &kind, LIMITS).map_err(|why| format!("{path}: {why}.")),
     };
+    // What has a waveform has sound that plays: this file, as read.
+    let read = read.map(|info| TrackInfo {
+        sound: (!info.peaks.is_empty()).then(|| print.path.clone()),
+        ..info
+    });
     let mut kept = lock(&KEPT);
     kept.push_back((print, read.clone()));
     if kept.len() > MAX_KEPT {
@@ -156,6 +165,7 @@ pub(crate) fn movie_info(mut file: Box<dyn MediaSource>, kind: &str) -> TrackInf
     TrackInfo {
         duration_ms: duration_ms.or(sound.as_ref().and_then(|sound| sound.duration_ms)),
         peaks: sound.map(|sound| sound.peaks).unwrap_or_default(),
+        sound: None,
     }
 }
 
@@ -227,6 +237,7 @@ pub(crate) fn decode(
     Ok(TrackInfo {
         duration_ms: Some(read.ms),
         peaks: fold(&spans),
+        sound: None,
     })
 }
 

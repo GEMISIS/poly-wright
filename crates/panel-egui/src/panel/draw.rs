@@ -347,7 +347,11 @@ impl PanelView {
                 .get(&instance.id)
                 .copied()
                 .unwrap_or_default();
-            let playback = playback::live(ui.ctx(), id.with("clock"), saved);
+            let heard = host.heard(&instance.id);
+            let (playback, rests) = playback::followed(ui.ctx(), id.with("clock"), saved, heard);
+            if rests {
+                self.state.playback.insert(instance.id.clone(), playback);
+            }
             if playback.playing {
                 ui.ctx().request_repaint();
             }
@@ -527,6 +531,13 @@ impl PanelView {
                 surface.component = instance.id.clone();
                 out.surfaces.push(surface);
             }
+            if let Some((item, slot)) = &response.sound {
+                out.sounds.push(crate::host::SoundShown {
+                    component: instance.id.clone(),
+                    item: item.clone(),
+                    slot: slot.clone(),
+                });
+            }
             // A click no pack takes asks the host to open what was
             // clicked (live run 11's Build Progress tasks did nothing).
             if instance.packs.is_empty()
@@ -661,6 +672,11 @@ impl PanelView {
                 });
             }
             out.invokes.extend(output.invoke);
+            out.presses
+                .extend(output.press.map(|press| crate::host::TimelinePress {
+                    component: instance.id.clone(),
+                    press,
+                }));
             out.stops.extend(output.stop);
             out.rechecks.extend(output.recheck);
             out.runs.extend(output.run.map(|run| RunRequest {

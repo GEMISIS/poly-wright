@@ -378,6 +378,7 @@ impl ViewComponent for Lanes {
         out.timeline = Some(Timeline {
             duration_ms,
             step_ms: 100,
+            loops: false,
         });
         out
     }
@@ -435,7 +436,9 @@ pub(crate) fn strip(
     out.timeline = Some(Timeline {
         duration_ms,
         step_ms: 100,
+        loops: false,
     });
+    out.sound = Some((item.to_owned(), slot.to_owned()));
 }
 
 /// How long the file in `slot` of `item` runs: what the host measured of
