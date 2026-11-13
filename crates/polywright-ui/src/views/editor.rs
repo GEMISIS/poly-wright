@@ -331,7 +331,9 @@ fn editor(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
 }
 
 /// A Markdown file as it reads: the app's Markdown, its Mermaid blocks
-/// drawn as graphs, whose nodes open what they link to.
+/// drawn as graphs, whose nodes open what they link to. It reads in a
+/// column no wider than [`READING_WIDTH`](crate::theme::shell::READING_WIDTH)
+/// nor than the page, so a narrow window wraps it rather than cutting it.
 fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
     let text = ctx
         .model
@@ -344,7 +346,8 @@ fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
         .id_salt(("polywright-preview", path))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_max_width(crate::theme::shell::READING_WIDTH);
+            let column = ui.available_width().min(crate::theme::shell::READING_WIDTH);
+            ui.set_max_width(column);
             let mut draw = |ui: &mut Ui, index: usize, source: &str| {
                 let key = Id::unique(("polywright-preview-graph", path, index));
                 asked.extend(graph::show(ui, key, source));

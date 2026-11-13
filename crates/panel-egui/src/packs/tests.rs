@@ -212,6 +212,44 @@ fn fit_puts_the_view_back() {
 }
 
 #[test]
+fn an_exact_view_is_kept_as_asked_and_a_drag_keeps_a_small_zoom() {
+    let theme = crate::theme::Theme::default();
+    let host = FakeHost::default();
+    let decls = std::collections::BTreeMap::new();
+    let attached = panel_spec::PackRef::new("ctl.navigate");
+    let cx = crate::tests::pack_cx(&theme, &host, &attached, &decls, None);
+    let mut state = ViewState::default();
+    let handle = |state: &mut ViewState, response: crate::view::ViewResponse| {
+        Navigate.handle_input(
+            &cx,
+            state,
+            &panel_spec::slice::ModelSlice::Pending,
+            &response,
+        );
+    };
+    // A whole chart shown far under the least zoom a factor keeps.
+    let all = crate::view::ViewResponse {
+        view: Some(([0.0, 0.0], 0.05)),
+        ..Default::default()
+    };
+    handle(&mut state, all);
+    assert_eq!(
+        state.components["main"],
+        json!({"pan": [0.0, 0.0], "zoom": 0.05_f32})
+    );
+    // Dragged from there, it keeps that zoom.
+    let drag = crate::view::ViewResponse {
+        pan: Some([-10.0, 0.0]),
+        ..Default::default()
+    };
+    handle(&mut state, drag);
+    assert_eq!(
+        state.components["main"],
+        json!({"pan": [-10.0, 0.0], "zoom": 0.05_f32})
+    );
+}
+
+#[test]
 fn navigate_without_into_only_moves_the_view() {
     let yaml = GRAPH.replace("{ pack: ctl.navigate, into: node }", "ctl.navigate");
     let mut harness = run(&yaml, host_with_extras(), None);

@@ -1,5 +1,6 @@
-//! The geometry of a flowchart in its canvas: how far it is scaled to fit,
-//! how far it may be moved, and where it ends up when zoomed about a point.
+//! The geometry of a flowchart in its canvas: how far it is scaled to fit
+//! across (height is free), where it is placed, how far it may be moved,
+//! and where it ends up when zoomed about a point.
 //! Pure functions of sizes, so the drawing and the tests share them.
 
 use egui::{Vec2, vec2};
@@ -17,13 +18,12 @@ pub fn floor(theme: &Theme) -> f32 {
     (theme.caption_size / theme.body_size).clamp(0.1, 1.0)
 }
 
-/// The scale that shows a `chart` whole in `room`, by the axis that is
-/// tighter: never above 1 (a small chart is not blown up) and never below
-/// `floor`.
-pub fn fitted(floor: f32, chart: Vec2, room: Vec2) -> f32 {
-    let across = room.x.max(0.0) / chart.x.max(1.0);
-    let down = room.y.max(0.0) / chart.y.max(1.0);
-    across.min(down).min(1.0).max(floor)
+/// The scale that shows a chart `chart` wide whole across a room `room`
+/// wide: never above 1 (a small chart is not blown up) and never below
+/// `floor`. Height is free: a canvas takes the whole height of what it
+/// draws.
+pub fn fitted(floor: f32, chart: f32, room: f32) -> f32 {
+    (room.max(0.0) / chart.max(1.0)).min(1.0).max(floor)
 }
 
 /// How much of `room` the `drawn` chart leaves either side of itself, per
@@ -31,6 +31,20 @@ pub fn fitted(floor: f32, chart: Vec2, room: Vec2) -> f32 {
 /// nothing once it overflows it (it starts at the top or the left).
 pub fn spare(room: Vec2, drawn: Vec2) -> Vec2 {
     ((room - drawn) / 2.0).max(vec2(0.0, 0.0))
+}
+
+/// Where the `drawn` chart's top-left goes in `room`, before any pan:
+/// centred across while it fits across; down, where its top is at rest
+/// (`rest`, its height at zoom 1), centred in a room taller than that, so
+/// a chart zoomed out keeps its top where it was; at the top of an axis it
+/// overflows.
+pub fn place(room: Vec2, drawn: Vec2, rest: f32) -> Vec2 {
+    let down = if drawn.y > room.y {
+        0.0
+    } else {
+        ((room.y - rest) / 2.0).max(0.0)
+    };
+    vec2(spare(room, drawn).x, down)
 }
 
 /// `pan` kept where the `drawn` chart stays in view in `room`: an axis it
@@ -47,10 +61,12 @@ pub fn clamp_pan(pan: Vec2, room: Vec2, drawn: Vec2) -> Vec2 {
     vec2(axis(pan.x, room.x, drawn.x), axis(pan.y, room.y, drawn.y))
 }
 
-/// The scale where the whole `chart` shows in `room` (never above 1): where
-/// zooming out stops.
-pub fn whole(chart: Vec2, room: Vec2) -> f32 {
-    fitted(0.0, chart, room)
+/// The scale where the whole of a chart `chart` wide shows across a room
+/// `room` wide (never above 1): where zooming out stops. Height is free,
+/// so it is judged across alone, and does not follow the canvas's own
+/// height.
+pub fn whole(chart: f32, room: f32) -> f32 {
+    (room.max(0.0) / chart.max(1.0)).min(1.0)
 }
 
 /// A font size for `size` at `scale`: down to a quarter of a point, never
@@ -61,17 +77,85 @@ pub fn sized(size: f32, scale: f32) -> f32 {
 }
 
 /// The pan that keeps the point of the chart under `anchor` (a position in
-/// the room) where it is when the scale goes from `from` to `to`.
+/// the room) where it is when the scale goes from `from` to `to`: the
+/// chart is `chart` at scale 1 and `rest` tall at rest (see [`place`]).
 pub fn zoomed_pan(
     (pan, anchor): (Vec2, Vec2),
     room: Vec2,
-    chart: Vec2,
+    (chart, rest): (Vec2, f32),
     (from, to): (f32, f32),
 ) -> Vec2 {
-    let origin = spare(room, chart * from) + pan;
+    let origin = place(room, chart * from, rest) + pan;
     let under = (anchor - origin) / from;
     let wanted = anchor - under * to;
-    wanted - spare(room, chart * to)
+    wanted - place(room, chart * to, rest)
+}
+
+/// How far across a chart drawn from the start of a room `room` wide can
+/// reach before any of it is hidden: the room, the canvas's `margin` past
+/// its far side, and half a point. [`hidden`] uses the same, so "hides
+/// part" means one thing.
+pub fn seen(room: f32, margin: f32) -> f32 {
+    room + margin + SLACK
+}
+
+/// Half a point: no part of a chart.
+const SLACK: f32 = 0.5;
+
+/// How much of a chart `chart` wide shows across at `floor` in what a
+/// canvas `seen` holds (see [`seen`]): the share of its width, 1 when all
+/// of it shows. Height is free: a canvas takes the whole height of what it
+/// draws.
+pub fn shown(floor: f32, chart: f32, seen: f32) -> f32 {
+    (seen.max(0.0) / (chart * floor).max(1.0)).min(1.0)
+}
+
+/// Whether a chart is drawn the other way (laid out across instead of
+/// down, or down instead of across), by width alone: when, at `floor`,
+/// its `author`'s layout (that wide) hides part of it across what a
+/// canvas `seen` holds and the `other` layout (its width asked for only
+/// then) hides less. The author's way is kept whenever it fits across,
+/// and on a tie. It is decided from these widths alone, so the same pane
+/// always gets the same layout and a resize crosses from one to the other
+/// once.
+pub fn turned(floor: f32, author: f32, other: impl FnOnce() -> f32, seen: f32) -> bool {
+    let theirs = shown(floor, author, seen);
+    theirs < 1.0 && shown(floor, other(), seen) > theirs
+}
+
+/// The edges of its canvas a drawn chart runs past, so hides something
+/// behind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Hidden {
+    /// Something lies past the left edge.
+    pub left: bool,
+    /// Past the right edge.
+    pub right: bool,
+    /// Past the top edge.
+    pub top: bool,
+    /// Past the bottom edge.
+    pub bottom: bool,
+}
+
+impl Hidden {
+    /// Whether any part of the chart is hidden.
+    pub fn any(self) -> bool {
+        self.left || self.right || self.top || self.bottom
+    }
+}
+
+/// The edges a chart `drawn` that big, its top-left at `at` in the room,
+/// runs past: the room is `room` and the canvas `margin` more on each side,
+/// so a chart only in the margin hides nothing. Half a point is no part.
+pub fn hidden(room: Vec2, drawn: Vec2, at: Vec2, margin: f32) -> Hidden {
+    let slack = margin + SLACK;
+    let end = at + drawn;
+    Hidden {
+        left: at.x < -slack,
+        right: end.x > room.x + slack,
+        top: at.y < -slack,
+        bottom: end.y > room.y + slack,
+    }
 }
 
 #[cfg(test)]

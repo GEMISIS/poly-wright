@@ -598,6 +598,10 @@ pub struct ViewResponse {
     pub pan: Option<[f32; 2]>,
     /// The zoom factor the user asked for this frame (1.0 is none).
     pub zoom: Option<f32>,
+    /// The pan and zoom to keep, exactly, when navigation is wanted: a
+    /// chart zoomed by a pinch, or to show all of it (which may go under
+    /// the least zoom a factor is kept to).
+    pub view: Option<([f32; 2], f32)>,
     /// The user asked to fit the content again (no pan, no zoom).
     pub fit: bool,
     /// A finished paint stroke, the pointer's path in the picture's
