@@ -296,13 +296,33 @@ pub(crate) fn ask(
     wait: Duration,
     poll: Duration,
 ) -> Result<Vec<u8>, String> {
-    if run_file(made).is_none() {
-        return Err(format!(
-            "{made:?} is {NOT_MADE}: name a made entry, or its sha256"
-        ));
-    }
-    let id = request_id(made);
+    named_made(made)?;
     post(staged, made)?;
+    wait_answer(staged, made, wait, poll)
+}
+
+/// `Err` saying so when `made` names no made entry nor a sha256.
+fn named_made(made: &str) -> Result<(), String> {
+    match run_file(made) {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{made:?} is {NOT_MADE}: name a made entry, or its sha256"
+        )),
+    }
+}
+
+/// The answer to a request for `made` already left in the desk at `staged`
+/// ([`post`]), waited for up to `wait`, reading every `poll`: the file's
+/// bytes, or `Err` with why there are none. The request is not left again,
+/// so an answer that came in since it was left is the one read.
+pub(crate) fn wait_answer(
+    staged: &Path,
+    made: &str,
+    wait: Duration,
+    poll: Duration,
+) -> Result<Vec<u8>, String> {
+    named_made(made)?;
+    let id = request_id(made);
     let started = Instant::now();
     loop {
         if let Some(answer) = read_answer(staged, &id) {
