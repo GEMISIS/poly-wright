@@ -4,7 +4,7 @@
 
 use polywright_core::decision::Door;
 use polywright_core::task::{ALLOW_ONCE, offers_scope};
-use polywright_core::{AnswerChoice, Command, TaskAnswer, TaskId};
+use polywright_core::{AnswerChoice, Command, TaskAnswer, TaskId, ToolCall};
 
 use super::{ChatState, LEFT_OFF, NO_TASK_INPUT, Plan, Reply, Wait, render};
 
@@ -35,6 +35,7 @@ impl ChatState {
         pending: PendingInput,
         prompt: &str,
         door: Door,
+        call: Option<&ToolCall>,
     ) -> String {
         if self
             .inputs
@@ -62,8 +63,14 @@ impl ChatState {
             ),
             false => words,
         };
+        // The prompt holds a one-line summary of a call; what it would run
+        // is under it whole, unless the prompt already says all of it.
+        let whole = call
+            .filter(|call| !prompt.contains(&call.arguments))
+            .map(whole_call)
+            .unwrap_or_default();
         let text = format!(
-            "task {} needs your input{door}: {prompt}\n  {how}{more}\n",
+            "task {} needs your input{door}: {prompt}\n{whole}  {how}{more}\n",
             render::short_id(&pending.task.0),
         );
         self.inputs.push(pending);
@@ -109,6 +116,17 @@ impl ChatState {
             Wait::Reply(Reply::Setup),
         )
     }
+}
+
+/// The whole of `call`, under a line saying so and indented, so a command
+/// of many lines reads as one block.
+fn whole_call(call: &ToolCall) -> String {
+    let lines: String = call
+        .arguments
+        .lines()
+        .map(|line| format!("    {line}\n"))
+        .collect();
+    format!("  {} in full:\n{lines}", call.name)
 }
 
 /// Whether `input` answers a confirmation yes.

@@ -296,6 +296,7 @@ fn asks_approval(id: &str) -> Event {
         prompt: "shell: npm install".to_string(),
         door: polywright_core::decision::Door::TwoWay,
         options: Vec::new(),
+        call: None,
     }
 }
 

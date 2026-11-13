@@ -44,6 +44,7 @@ fn request(rig: &mut Rig, interaction: &str) -> Vec<ViewportCommand> {
         prompt: "Allow tool call: `shell`?\nshell: npm test".to_string(),
         door: Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     rig.harness.step();
     let commands = attention(rig);

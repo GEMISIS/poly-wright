@@ -219,6 +219,7 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
         options: vec!["a.js".to_string(), "b.js".to_string()],
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     };
     h.rig.backend.emit(
         &task,

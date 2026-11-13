@@ -115,6 +115,7 @@ fn interaction(kind: InteractionKind, options: &[&str]) -> Interaction {
         options: options.iter().map(|o| o.to_string()).collect(),
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     }
 }
 

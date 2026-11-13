@@ -115,6 +115,7 @@ fn confirm(id: &str, prompt: &str) -> polywright_backend::Interaction {
         prompt: prompt.to_string(),
         options: Vec::new(),
         tool: None,
+        call: None,
         answer_options: vec![
             polywright_core::task::AnswerChoice::new("yes", "Yes"),
             polywright_core::task::AnswerChoice::new("no", "No"),

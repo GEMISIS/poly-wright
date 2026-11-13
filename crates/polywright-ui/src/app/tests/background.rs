@@ -510,6 +510,7 @@ fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
         prompt: "Run npm install?".to_string(),
         door: polywright_core::decision::Door::TwoWay,
         options: Vec::new(),
+        call: None,
     });
     rig.harness.run();
     rig.click(crate::screens::project::permission::CLOSE);
@@ -713,6 +714,7 @@ fn a_task_that_ends_or_asks_while_the_window_is_away_is_announced() {
         prompt: "Run npm test?\nmore".to_string(),
         door: polywright_core::decision::Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     rig.harness.run();
     assert!(rig.notes.shown().is_empty());
@@ -723,6 +725,7 @@ fn a_task_that_ends_or_asks_while_the_window_is_away_is_announced() {
         prompt: "Run npm install?".to_string(),
         door: polywright_core::decision::Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     // The same request again is not news.
     rig.emit(Event::TaskNeedsInput {
@@ -731,6 +734,7 @@ fn a_task_that_ends_or_asks_while_the_window_is_away_is_announced() {
         prompt: "Run npm install?".to_string(),
         door: polywright_core::decision::Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     let mut failed = task(
         "t1",

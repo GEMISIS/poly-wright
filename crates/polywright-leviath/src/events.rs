@@ -24,7 +24,7 @@ use polywright_backend::{Interaction, InteractionKind, TaskEvent};
 use polywright_core::TaskId;
 use polywright_core::progress::{sentence, tool_phrase};
 use polywright_core::provider_errors::without_sent_tags;
-use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
+use polywright_core::task::{RunOutput, TaskResult, TaskStatus, ToolCall};
 use serde_json::Value;
 
 use crate::agent_reads::LastTool;
@@ -93,27 +93,39 @@ pub fn interaction(ask: &Ask) -> Interaction {
         (Some(call), _) => Some(tool_summary(&call.tool_name, &call.raw_arguments)),
         (None, name) => name.clone(),
     };
+    let call = ask.tool_call.as_ref().map(|call| ToolCall {
+        name: call.tool_name.clone(),
+        arguments: tool_arguments(&call.raw_arguments),
+    });
     Interaction {
         id: ask.id.clone(),
         kind,
         prompt: ask.prompt.clone(),
         options: ask.options.clone(),
         tool,
+        call,
         answer_options: ask.answer_options.clone(),
+    }
+}
+
+/// The text of a tool call's `arguments` as they are, nothing cut and its
+/// line breaks kept: the one argument [`SUMMARY_KEYS`] prefers, or all of
+/// them as JSON.
+pub fn tool_arguments(arguments: &Value) -> String {
+    let named = arguments
+        .as_object()
+        .and_then(|map| SUMMARY_KEYS.iter().find_map(|key| map.get(*key)?.as_str()));
+    match (named, arguments) {
+        (Some(detail), _) => detail.to_string(),
+        (None, Value::Null) => String::new(),
+        (None, Value::String(text)) => text.clone(),
+        (None, other) => other.to_string(),
     }
 }
 
 /// A tool call in one line, such as `bash: npm install left-pad`.
 pub fn tool_summary(tool: &str, arguments: &Value) -> String {
-    let named = arguments
-        .as_object()
-        .and_then(|map| SUMMARY_KEYS.iter().find_map(|key| map.get(*key)?.as_str()));
-    let detail = match (named, arguments) {
-        (Some(detail), _) => detail.to_string(),
-        (None, Value::Null) => String::new(),
-        (None, Value::String(text)) => text.clone(),
-        (None, other) => other.to_string(),
-    };
+    let detail = tool_arguments(arguments);
     let detail = detail.split_whitespace().collect::<Vec<_>>().join(" ");
     match detail.is_empty() {
         true => tool.to_string(),

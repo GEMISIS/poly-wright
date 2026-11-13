@@ -27,7 +27,9 @@ use crate::project_file::{FileContent, PictureLoad};
 use crate::secret::Secret;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
-use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
+use crate::task::{
+    AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord, ToolCall,
+};
 use crate::workspace::WorkspaceManifest;
 use crate::{
     ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
@@ -740,6 +742,9 @@ pub enum Event {
         /// request answered in words, or by a backend that does not list
         /// them.
         options: Vec<AnswerChoice>,
+        /// For a tool approval, the whole call it would make, when the
+        /// backend gave it; `prompt` holds only a cut-down line of it.
+        call: Option<ToolCall>,
     },
     /// A request a task sent as [`Event::TaskNeedsInput`] is no longer
     /// open: answered elsewhere, timed out or cancelled, or allowed without

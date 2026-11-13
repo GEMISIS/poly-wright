@@ -33,6 +33,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("permission-write", Launch::Project, write),
         Scene::app("approval-only-once", Launch::Project, only_once),
         Scene::app("approval-covers", Launch::Project, covers),
+        Scene::app("approval-long-command", Launch::Project, long_command),
         Scene::app("taskcard-approval", Launch::Project, card_approval),
         Scene::app("taskcard-only-once", Launch::Project, card_only_once),
         Scene::app(
@@ -86,6 +87,7 @@ fn asking_with(
             prompt,
             door,
             options: options(),
+            call: None,
         });
     }
     stage.settle();
@@ -116,6 +118,39 @@ fn covers(stage: &mut Stage) {
         fixtures::leviath_approval_options(Some("npm test"))
     });
     stage.click("More ways to allow");
+}
+
+/// A setup command of many lines, far past the one line a summary keeps:
+/// the dialog shows all of it in its scrolling well, the summary in the
+/// request's own words above it.
+fn long_command(stage: &mut Stage) {
+    let record = waiting("t1", "Set up the project", "coder");
+    let task = record.id.clone();
+    common::answer(
+        stage,
+        Startup {
+            tasks: vec![record],
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+    let one_line = fixtures::LONG_COMMAND
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let summary: String = one_line.chars().take(200).collect();
+    stage.emit(Event::TaskNeedsInput {
+        interaction: "i_t1".to_string(),
+        task,
+        prompt: fixtures::shell_prompt(&format!("{summary}...")),
+        door: Door::OneWay,
+        options: fixtures::approval_options(),
+        call: Some(polywright_core::ToolCall {
+            name: "shell".to_string(),
+            arguments: fixtures::LONG_COMMAND.to_string(),
+        }),
+    });
+    stage.settle();
 }
 
 fn write(stage: &mut Stage) {
@@ -186,6 +221,7 @@ fn card_approval(stage: &mut Stage) {
         prompt: fixtures::shell_prompt("npm install hotkeys-js@3.13.7 --save-exact"),
         door: Door::OneWay,
         options: fixtures::approval_options(),
+        call: None,
     });
     stage.settle();
     stage.click("Decide later");
@@ -209,6 +245,7 @@ fn card_only_once(stage: &mut Stage) {
         prompt: fixtures::shell_prompt("T=/opt/engine/bin/engine; $T --version"),
         door: Door::OneWay,
         options: fixtures::leviath_approval_options(None),
+        call: None,
     });
     stage.settle();
     stage.click("Decide later");

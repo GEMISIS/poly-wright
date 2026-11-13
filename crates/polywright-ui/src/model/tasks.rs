@@ -11,7 +11,7 @@ use polywright_core::landing::LandRecord;
 use polywright_core::progress::Doing;
 use polywright_core::spend::CallLedger;
 use polywright_core::task::TaskRecord;
-use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
+use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus, ToolCall};
 
 use super::task_agents::TaskAgents;
 use crate::detail::AgentView;
@@ -29,6 +29,9 @@ pub(crate) struct NeedsInput {
     /// The answers it offers, by word, in the backend's order, such as
     /// `allow-stage` for the rest of this step.
     pub(crate) options: Vec<AnswerChoice>,
+    /// For a tool, the whole call it would make; `prompt` holds a one-line
+    /// summary of it.
+    pub(crate) call: Option<ToolCall>,
 }
 
 /// Where a message to a running task is.
@@ -424,12 +427,12 @@ fn bullet(line: &str) -> Option<&str> {
         .map(str::trim)
 }
 
-/// The first double-quoted text in `line`, if it has any.
-fn quoted(line: &str) -> Option<String> {
-    let mut parts = line.split('"');
-    parts.next();
-    let inside = parts.next()?;
-    parts.next()?;
+/// The text in `line` from its first double quote to its last, if it has
+/// two and anything between them: a quote inside the text (a command's
+/// own) does not end it.
+pub(crate) fn quoted(line: &str) -> Option<String> {
+    let (before_last, _) = line.rsplit_once('"')?;
+    let (_, inside) = before_last.split_once('"')?;
     (!inside.is_empty()).then(|| inside.to_string())
 }
 

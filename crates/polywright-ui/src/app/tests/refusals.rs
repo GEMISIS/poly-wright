@@ -120,6 +120,7 @@ fn a_refused_answer_to_a_specialist_opens_the_request_again() {
         prompt: "Run npm test?".to_string(),
         door: Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     rig.harness.run();
     // Answered in the drawer, not the permission dialog it opened.

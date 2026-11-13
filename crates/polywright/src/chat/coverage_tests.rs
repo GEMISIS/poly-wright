@@ -367,6 +367,7 @@ fn asking() -> Vec<Event> {
             prompt: "Run it?".to_string(),
             door: Door::OneWay,
             options: Vec::new(),
+            call: None,
         },
         finished_task(TaskDisposition::Pending),
         needed(CapabilityStatus::Unknown),
@@ -474,6 +475,7 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         prompt: "Run it?".to_string(),
         door: Door::OneWay,
         options: Vec::new(),
+        call: None,
     };
     let inbox = || Event::Inbox(vec![inbox_entry("in_1", None, "")]);
     let panel = || Event::Workspace(workspace_with(&[("notes", "Notes", "", false)]));

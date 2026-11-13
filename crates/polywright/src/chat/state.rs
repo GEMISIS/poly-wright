@@ -322,6 +322,7 @@ impl ChatState {
                 prompt,
                 door,
                 options,
+                call,
             } => self.needs_input(
                 PendingInput {
                     task,
@@ -330,6 +331,7 @@ impl ChatState {
                 },
                 &prompt,
                 door,
+                call.as_ref(),
             ),
             Event::TaskInputSettled { interaction, .. } => {
                 self.inputs
