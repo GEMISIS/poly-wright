@@ -257,22 +257,78 @@ pub fn brand(m: &Model) {
 }
 
 /// The slime: one bounce of four frames, as an animated sprite is kept
-/// (its JSON index and the sheet it names, one row of 32 x 32 frames).
+/// (its JSON index, its key pose and the sheet the index names, one row of
+/// 32 x 32 frames, in that order).
 pub fn sprite(m: &Model) {
     let index = json!({
-        "frame_size": "32x32", "fps": 8, "storage": "sheet", "sheet": "slime-sheet.png",
+        "frame_size": "32x32", "fps": 8, "storage": "sheet", "sheet": "slime-sheet.png", "key": "slime-key.png",
         "states": [{"name": "bounce", "loop": true,
                     "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0}, {"x": 64, "y": 0}, {"x": 96, "y": 0}]}]
     });
     m.sprite(
         "slime",
         json!({"name": "Slime", "description": "A slime that bounces in place."}),
-        ("sprites/slime.json", index.to_string().into_bytes()),
-        (
-            "sprites/slime-sheet.png",
-            art::png(&art::sheet(4, art::slime)),
-        ),
+        vec![
+            ("sprites/slime.json", index.to_string().into_bytes()),
+            ("sprites/slime-key.png", art::png(&art::slime(0))),
+            (
+                "sprites/slime-sheet.png",
+                art::png(&art::sheet(4, art::slime)),
+            ),
+        ],
     );
+}
+
+/// Sprites whose pictures are damaged, for the scenes about a picture that
+/// can't be loaded (not in every scene's model): a sheet that is a PNG in
+/// name only, and a sprite kept as four files, one of them damaged.
+pub fn damaged(m: &Model) {
+    let broken = json!({
+        "frame_size": "32x32", "fps": 8, "storage": "sheet", "sheet": "ghost-sheet.png",
+        "states": [{"name": "bounce", "loop": true, "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0}, {"x": 64, "y": 0}, {"x": 96, "y": 0}]}]
+    });
+    m.sprite(
+        "ghost",
+        json!({"name": "Ghost", "description": "A sprite whose sheet is damaged."}),
+        vec![
+            ("sprites/ghost.json", broken.to_string().into_bytes()),
+            ("sprites/ghost-sheet.png", torn_png()),
+        ],
+    );
+    let frames: Vec<_> = (0..4)
+        .map(|n| json!({"file": format!("walker-{n}.png")}))
+        .collect();
+    let kept = json!({
+        "frame_size": "32x32", "fps": 8, "storage": "frames",
+        "states": [{"name": "bounce", "loop": true, "frames": frames}]
+    });
+    let mut files = vec![("sprites/walker.json", kept.to_string().into_bytes())];
+    let names = [
+        "sprites/walker-0.png",
+        "sprites/walker-1.png",
+        "sprites/walker-2.png",
+        "sprites/walker-3.png",
+    ];
+    for (n, name) in names.into_iter().enumerate() {
+        let bytes = match n {
+            2 => torn_png(),
+            _ => art::png(&art::slime(n as u32)),
+        };
+        files.push((name, bytes));
+    }
+    m.sprite(
+        "walker",
+        json!({"name": "Walker", "description": "Four frames kept as files, one damaged."}),
+        files,
+    );
+}
+
+/// A file that starts as a PNG and is cut short: it is a picture that
+/// won't decode.
+fn torn_png() -> Vec<u8> {
+    let mut bytes = art::png(&art::slime(0));
+    bytes.truncate(40);
+    bytes
 }
 
 /// Level 1: a beach, 12 by 8 cells of grass, sand, water and stone, its

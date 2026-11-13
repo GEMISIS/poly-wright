@@ -317,7 +317,7 @@ fn thumbnail_shrinks_a_picture_into_an_image_part() {
     assert!(thumb.derived);
     assert_eq!(thumb.fields["width"], 10);
     assert_eq!(thumb.fields["height"], 5);
-    let part = thumb.part("image").unwrap();
+    let part = thumb.first_part("image").unwrap();
     assert_eq!(part.mime.as_deref(), Some("image/png"));
     let stored = record(&p, &thumb.key);
     let bytes = std::fs::read(p.root().join(stored.parts[0].path.as_str())).unwrap();

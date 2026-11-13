@@ -60,7 +60,7 @@ fn an_item_binding_resolves_to_the_item_or_one_of_its_files() {
         panic!("{slice:?}");
     };
     assert_eq!(mira.version, 2);
-    assert_eq!(mira.part("sheet").unwrap().status, PartStatus::Made);
+    assert_eq!(mira.first_part("sheet").unwrap().status, PartStatus::Made);
     let mut asset = bind(item("character/mira"));
     asset.asset = Some("sheet".into());
     let slice = p.store.resolve(&asset, &view, &none()).unwrap();

@@ -123,6 +123,12 @@ pub(crate) struct FakeHost {
     pub agent_tasks: BTreeMap<String, String>,
     /// Why each agent that can't run can't.
     pub unavailable: BTreeMap<String, String>,
+    /// What the worker holds, when the host answers for pictures the way
+    /// it does ([`FakeHost::worker`]): the size of each picture it can
+    /// decode, by project path.
+    pub worker: Option<BTreeMap<String, [u32; 2]>>,
+    /// The sounds and videos views asked about, as `item@slot`, in order.
+    pub timed: std::cell::RefCell<Vec<String>>,
     /// The pictures views drew, as `item@slot`, in order.
     pub asked: std::cell::RefCell<Vec<String>>,
 }
@@ -239,6 +245,21 @@ impl FakeHost {
         one.version += 1;
     }
 
+    /// The project path the worker opens for the address `slot` of `item`:
+    /// the file the item's own slice shows there ([`SliceItem::media_part`],
+    /// the one reading of an address), and its size when it is a picture
+    /// the worker decodes. `None` when the host answers by maps instead.
+    fn opened(&self, item: &str, slot: &str) -> Option<(Option<String>, Option<[u32; 2]>)> {
+        let pictures = self.worker.as_ref()?;
+        let path = self
+            .items
+            .get(item)
+            .and_then(|one| one.media_part(slot))
+            .and_then(|part| part.path.clone());
+        let size = path.as_ref().and_then(|path| pictures.get(path)).copied();
+        Some((path, size))
+    }
+
     /// What `map` holds for the file in `slot` of `item`: under
     /// `item@slot`, else under the item alone.
     fn of<T: Clone>(map: &BTreeMap<String, T>, item: &str, slot: &str) -> Option<T> {
@@ -275,7 +296,10 @@ impl ViewHost for FakeHost {
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {
         self.asked.borrow_mut().push(format!("{item}@{slot}"));
-        Self::of(&self.images, item, slot)
+        match self.opened(item, slot) {
+            Some((_, size)) => size.map(|_| TextureId::Managed(0)),
+            None => Self::of(&self.images, item, slot),
+        }
     }
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
@@ -290,8 +314,17 @@ impl ViewHost for FakeHost {
         self.layer_rasters.get(layer).cloned()
     }
 
+    fn image_failure(&self, item: &str, slot: &str) -> Option<String> {
+        let (path, size) = self.opened(item, slot)?;
+        let path = path.filter(|_| size.is_none())?;
+        Some(format!("{path} isn't a picture PolyWright shows."))
+    }
+
     fn image_size(&self, item: &str, slot: &str) -> Option<[u32; 2]> {
-        Self::of(&self.sizes, item, slot)
+        match self.opened(item, slot) {
+            Some((_, size)) => size,
+            None => Self::of(&self.sizes, item, slot),
+        }
     }
 
     fn waveform(&self, item: &str, _slot: &str, buckets: usize) -> Option<Vec<f32>> {
@@ -302,11 +335,16 @@ impl ViewHost for FakeHost {
         Some((0..buckets).map(|at| wave[at % wave.len()]).collect())
     }
 
-    fn duration_ms(&self, item: &str, _slot: &str) -> Option<u64> {
+    fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
+        self.timed.borrow_mut().push(format!("{item}@{slot}"));
         self.durations.get(item).copied()
     }
 
     fn frame(&self, request: &crate::view::FrameRequest<'_>) -> Option<TextureId> {
+        let slot = request.slot.unwrap_or_default();
+        self.timed
+            .borrow_mut()
+            .push(format!("{}@{slot}", request.source));
         self.frames.get(request.source).copied()
     }
 

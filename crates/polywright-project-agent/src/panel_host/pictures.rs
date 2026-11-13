@@ -19,7 +19,7 @@ pub(crate) fn load(
     item: &str,
     slot: &str,
 ) -> Result<DecodedImage, String> {
-    let path = part_path(store, item, slot)?;
+    let path = part_path(root, store, item, slot)?;
     match decode::load(root, &path, MAX_PICTURE_BYTES) {
         PictureLoad::Ready(picture) => Ok(DecodedImage {
             width: picture.width,
@@ -30,3 +30,6 @@ pub(crate) fn load(
         PictureLoad::Failed(why) => Err(why),
     }
 }
+
+#[cfg(test)]
+mod tests;

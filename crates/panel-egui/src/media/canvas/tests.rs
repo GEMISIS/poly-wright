@@ -6,6 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::tests::contracts::{SET, SHEET, spec, tile_set};
 use crate::tests::{FakeHost, ViewBench, item, view_harness};
+use crate::view::ViewHost;
 
 const KEY: &str = "art/hero";
 const LABEL: &str = "Hero (hero.png)";
@@ -694,4 +695,110 @@ fn the_row_of_a_slots_pictures_draws_each_at_its_own_shape() {
         (thumbs[0].height() - FILE_THUMB / 2.0).abs() < 0.5,
         "{thumbs:?}"
     );
+}
+
+/// The frog with a host that answers as the worker does: by the address a
+/// view asks for, over the pictures it decodes (the 32 x 32 key pose and,
+/// when `sheet`, the 128 x 64 sheet; never the JSON index).
+fn worker_frog(sheet: bool) -> ViewBench {
+    let mut bench = frog();
+    bench.host.images.clear();
+    bench.host.sizes.clear();
+    let ModelSlice::Asset { item, .. } = &bench.slice else {
+        unreachable!()
+    };
+    bench.host.items.insert(item.key.clone(), item.clone());
+    let mut pictures =
+        std::collections::BTreeMap::from([("art/frog-key.png".to_owned(), [32, 32])]);
+    if sheet {
+        pictures.insert("art/frog.png".to_owned(), [128, 64]);
+    }
+    bench.host.worker = Some(pictures);
+    bench
+}
+
+#[test]
+fn the_canvas_and_its_thumbnails_get_what_the_worker_gives_for_each_address() {
+    let harness = harness(worker_frog(true));
+    // The sheet's cells are cut: the bare slot is the sheet at 128 x 64.
+    assert!(harness.query_by_label_contains("2 of 2").is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    let host = &harness.state().host;
+    // Each file of the row is asked at its own place, and none failed.
+    let asked = host.asked.borrow().clone();
+    for address in ["sprite", "sprite#2"] {
+        assert!(asked.contains(&format!("{FROG}@{address}")), "{asked:?}");
+        assert!(host.image_failure(FROG, address).is_none());
+    }
+}
+
+#[test]
+fn a_sheet_that_could_not_be_loaded_is_said_in_words_on_the_canvas() {
+    let harness = harness(worker_frog(false));
+    assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+    // Its thumbnail is marked, the key pose beside it is drawn.
+    let host = &harness.state().host;
+    assert!(host.image_failure(FROG, "sprite").is_some());
+    assert!(host.image_failure(FROG, "sprite#2").is_none());
+}
+
+#[test]
+fn a_part_not_made_yet_is_not_asked_for_and_never_called_unloadable() {
+    let mut bench = worker_frog(false);
+    let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+        unreachable!()
+    };
+    for part in &mut item.parts {
+        part.status = panel_spec::slice::PartStatus::Missing;
+    }
+    let one = item.clone();
+    bench.host.items.insert(one.key.clone(), one);
+    let harness = harness(bench);
+    assert!(harness.query_all_by_label(NO_PICTURE).next().is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    assert!(harness.state().host.asked.borrow().is_empty());
+}
+
+#[test]
+fn a_canvas_on_an_item_slice_names_the_part_it_chose() {
+    // On an item's slice the canvas shows its first picture, the key pose
+    // of [index, key, sheet]: it asks for that file, not for what the bare
+    // slot means (the sheet).
+    let mut bench = worker_frog(true);
+    let ModelSlice::Asset { item, .. } = bench.slice.clone() else {
+        unreachable!()
+    };
+    bench.slice = ModelSlice::Item { item };
+    let harness = harness(bench);
+    let asked = harness.state().host.asked.borrow().clone();
+    assert!(asked.contains(&format!("{FROG}@sprite#2")), "{asked:?}");
+    assert!(!asked.contains(&format!("{FROG}@sprite")), "{asked:?}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Frog (frog-key.png)")
+            .is_some()
+    );
+}
+
+#[test]
+fn an_index_where_the_sheet_has_not_landed_is_not_asked_for_as_a_picture() {
+    let mut bench = worker_frog(false);
+    let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.parts.truncate(1);
+    let one = item.clone();
+    bench.host.items.insert(one.key.clone(), one);
+    let harness = harness(bench);
+    assert!(harness.query_all_by_label(NO_PICTURE).next().is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    assert!(harness.state().host.asked.borrow().is_empty());
+}
+
+#[test]
+fn a_picture_that_failed_says_why_in_the_workers_words() {
+    let harness = harness(worker_frog(false));
+    let why = "art/frog.png isn't a picture PolyWright shows.";
+    assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+    assert!(harness.query_by_label(why).is_some());
 }

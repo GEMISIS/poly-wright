@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::address::{self, Facts};
 use crate::model::EditPolicy;
 use crate::spec::RegionShape;
 
@@ -211,21 +212,13 @@ impl SliceItem {
         }
     }
 
-    /// The part in `slot` (the first, for a slot that holds many); for an
-    /// address `slot#n`, the slot's `n`th part (see [`split_slot`]).
-    pub fn part(&self, slot: &str) -> Option<&SlicePart> {
-        match split_slot(slot) {
-            (slot, Some(n)) => self.placed(slot, n),
-            (slot, None) => self.parts.iter().find(|part| part.slot == slot),
-        }
-    }
-
-    /// The `n`th part (from 1) of `slot`.
-    fn placed(&self, slot: &str, n: usize) -> Option<&SlicePart> {
-        self.parts
-            .iter()
-            .filter(|part| part.slot == slot)
-            .nth(n.saturating_sub(1))
+    /// The part in `slot` by place only: the slot's first part whatever its
+    /// type (for a slot that holds many), or for an address `slot#n` its
+    /// `n`th ([`address::first`]). For the part a view of the slot shows,
+    /// see [`SliceItem::media_part`].
+    pub fn first_part(&self, slot: &str) -> Option<&SlicePart> {
+        let at = address::first(&self.parts(), slot)?;
+        self.parts.get(at)
     }
 
     /// The address of the part at `at` among its parts: its slot when it
@@ -233,36 +226,60 @@ impl SliceItem {
     /// `slot#n`, its place in the slot. Every file of a slot that holds
     /// many has its own, so a view shows (and edits) each one.
     pub fn address(&self, at: usize) -> Option<String> {
-        self.parts.get(at).map(|part| self.address_of(at, part))
+        let named = address::media_place(&self.parts(), &self.parts.get(at)?.slot);
+        Some(self.address_at(at, named))
     }
 
-    /// The address of `part`, the part at `at`.
-    fn address_of(&self, at: usize, part: &SlicePart) -> String {
-        let named = self
-            .media_part(&part.slot)
-            .is_some_and(|named| std::ptr::eq(named, part));
-        if named {
-            return part.slot.clone();
+    /// The address of the part at `at`, given where its slot alone names.
+    fn address_at(&self, at: usize, named: Option<usize>) -> String {
+        let slot = &self.parts[at].slot;
+        if named == Some(at) {
+            return slot.clone();
         }
         let n = self.parts[..at]
             .iter()
-            .filter(|before| before.slot == part.slot)
+            .filter(|before| before.slot == *slot)
             .count();
-        slot_at(&part.slot, n + 1)
+        slot_at(slot, n + 1)
+    }
+
+    /// The address a view of a part sends the host to name exactly that
+    /// file ([`SliceItem::address`]): the slot alone for the part it
+    /// means, else its `slot#n`, so what the worker opens never depends on
+    /// the order of types in the slot. A part that is none of the item's
+    /// (one made up for a slot not made yet) is its own slot.
+    pub fn address_of_part(&self, part: &SlicePart) -> String {
+        self.parts
+            .iter()
+            .position(|known| std::ptr::eq(known, part))
+            .and_then(|at| self.address(at))
+            .unwrap_or_else(|| part.slot.clone())
     }
 
     /// Each part's address ([`SliceItem::address`]), in part order.
     pub fn addresses(&self) -> Vec<String> {
-        self.parts
-            .iter()
-            .enumerate()
-            .map(|(at, part)| self.address_of(at, part))
-            .collect()
+        let mut named: Vec<(&str, Option<usize>)> = Vec::new();
+        let mut out = Vec::with_capacity(self.parts.len());
+        for (at, part) in self.parts.iter().enumerate() {
+            let slot = part.slot.as_str();
+            let place = match named.iter().find(|(known, _)| *known == slot) {
+                Some((_, place)) => *place,
+                None => {
+                    let place = address::media_place(&self.parts(), slot);
+                    named.push((slot, place));
+                    place
+                }
+            };
+            out.push(self.address_at(at, place));
+        }
+        out
     }
 
     /// The pictures in `slot`, each with its address
     /// ([`SliceItem::address`]), in the slot's order.
     pub fn pictures(&self, slot: &str) -> Vec<(String, &SlicePart)> {
+        // The part the slot alone names, worked out once for the slot.
+        let named = address::media_place(&self.parts(), slot);
         self.parts
             .iter()
             .enumerate()
@@ -273,7 +290,7 @@ impl SliceItem {
                         .as_deref()
                         .is_some_and(|mime| mime.starts_with("image/"))
             })
-            .map(|(at, part)| (self.address_of(at, part), part))
+            .map(|(at, part)| (self.address_at(at, named), part))
             .collect()
     }
 
@@ -282,48 +299,44 @@ impl SliceItem {
     /// it in the same slot. A picture is the sheet the slot's index names
     /// ([`SliceItem::sheet`]), never the key pose beside it.
     pub fn part_of_type(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
-        self.typed(slot, mime).or_else(|| self.part(slot))
+        let at = address::place(&self.parts(), slot, mime)?;
+        self.parts.get(at)
     }
 
     /// The part in `slot` that media views show: its picture (as
     /// [`SliceItem::part_of_type`] finds it), sound, video or model, else
     /// its first.
     pub fn media_part(&self, slot: &str) -> Option<&SlicePart> {
-        MEDIA
-            .iter()
-            .find_map(|mime| self.typed(slot, mime))
-            .or_else(|| self.part(slot))
+        let at = address::media_place(&self.parts(), slot)?;
+        self.parts.get(at)
     }
 
-    /// The part in `slot` of a type starting with `mime`: for a picture,
-    /// the sheet the slot's index names when it is there, else the first;
-    /// for an address `slot#n`, the slot's `n`th part whatever its type.
-    fn typed(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
-        if let (slot, Some(n)) = split_slot(slot) {
-            return self.placed(slot, n);
-        }
-        let sheet = self.sheet(slot).filter(|_| mime.starts_with("image/"));
-        sheet.or_else(|| {
-            self.parts.iter().find(|part| {
-                part.slot == slot
-                    && part
-                        .mime
-                        .as_deref()
-                        .is_some_and(|have| have.starts_with(mime))
-            })
+    /// What is known of each part, in order, for [`crate::address`]: the
+    /// one place an address is read, here and in the worker. Nothing is
+    /// built: each part is read as it is asked about.
+    fn parts<'a>(&'a self) -> address::Parts<impl Fn(usize) -> Facts<'a> + 'a> {
+        address::Parts::new(self.parts.len(), |at| {
+            let part = &self.parts[at];
+            Facts {
+                slot: &part.slot,
+                mime: part.mime.as_deref(),
+                file: part
+                    .path
+                    .as_deref()
+                    .and_then(|path| path.rsplit('/').next()),
+                sheet: part
+                    .value
+                    .as_ref()
+                    .and_then(|value| value.get("sheet")?.as_str()),
+            }
         })
     }
 
     /// The sprite sheet of `slot`: the part its JSON index (a part of the
     /// slot whose read value has a `sheet`) names by file name.
     pub fn sheet(&self, slot: &str) -> Option<&SlicePart> {
-        let in_slot = || self.parts.iter().filter(move |part| part.slot == slot);
-        let name = in_slot().find_map(|part| part.value.as_ref()?.get("sheet")?.as_str())?;
-        in_slot().find(|part| {
-            part.path
-                .as_deref()
-                .is_some_and(|path| path.rsplit('/').next() == Some(name))
-        })
+        let at = address::sheet_place(&self.parts(), slot)?;
+        self.parts.get(at)
     }
 
     /// The JSON index of `slot`: the read value of its part that names a

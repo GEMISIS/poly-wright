@@ -31,8 +31,8 @@ use crate::controls::{self, ButtonStyle};
 use crate::media::frames::{SheetState, sprite_states};
 use crate::media::tileset::{Picture, Sheet};
 use crate::media::{
-    NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made, note,
-    picture_size, well,
+    COULDNT_LOAD, NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made,
+    is_picture, note, picture_size, well,
 };
 use crate::states;
 use crate::view::{ComponentState, FramePick, Props, ViewComponent, ViewCx, ViewResponse};
@@ -221,7 +221,9 @@ pub(crate) fn show_picture(
             Some(viewport)
         }
         _ => {
-            note(ui, cx.theme, rect, missing);
+            // Centred in what of the well is in view: a pane shorter than
+            // the well clips it, and the words must not sit at its far end.
+            note(ui, cx.theme, rect.intersect(ui.clip_rect()), missing);
             None
         }
     };
@@ -431,7 +433,9 @@ impl ViewComponent for ImageCanvas {
                 }
             });
         }
-        let made = is_made(part);
+        // A part that is not a picture (the index, with the sheet not landed
+        // yet) is not asked for as one, and reads as not made.
+        let made = is_made(part) && is_picture(part);
         let texture = made
             .then(|| composite::picture(ui, cx, item, part))
             .flatten();
@@ -471,7 +475,15 @@ impl ViewComponent for ImageCanvas {
         crate::view::keep_least_height(ui, cx, above + picture);
         let whole = if picture == 0.0 { above } else { 0.0 };
         crate::view::keep_whole_height(ui, cx, whole);
-        let missing = if made { LOADING } else { NO_PICTURE };
+        // Only a part that is made is asked for, so only it can fail.
+        let failed = made
+            .then(|| cx.host.image_failure(&item.key, &part.slot))
+            .flatten();
+        let missing = match (made, &failed) {
+            (false, _) => NO_PICTURE,
+            (true, Some(_)) => COULDNT_LOAD,
+            (true, None) => LOADING,
+        };
         let label = format!("{} ({})", crate::views::item_title(item), file_name(part));
         let (response, viewport) = show_picture(
             ui,
@@ -481,6 +493,10 @@ impl ViewComponent for ImageCanvas {
             &label,
             missing,
         );
+        // Under the title, the worker's own words for why.
+        if let Some(why) = &failed {
+            crate::media::frames::caption(ui, cx.theme, why);
+        }
         let sized = |item: &str, slot: &str| cx.host.image_size(item, slot).or(size);
         let sheet = Sheet::of(item, &sized)
             .and_then(Result::ok)
@@ -587,13 +603,26 @@ fn files(
             let (rect, press) =
                 ui.allocate_exact_size(vec2(FILE_THUMB, FILE_THUMB), Sense::click());
             ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
-            if let Some(texture) = cx.host.image(&item.key, address, FILE_THUMB as u32 * 2) {
+            // Only a file that is made is asked for.
+            let made = is_made(part);
+            let texture = made
+                .then(|| cx.host.image(&item.key, address, FILE_THUMB as u32 * 2))
+                .flatten();
+            if let Some(texture) = texture {
                 let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 // At its own shape in the square, never stretched to it.
                 let shape = picture_size(ui, cx, &item.key, address, Some(texture))
                     .map_or(1.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
                 ui.painter()
                     .image(texture, contained(shape, rect), full, Color32::WHITE);
+            } else if made && cx.host.image_failure(&item.key, address).is_some() {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "!",
+                    cx.theme.font(cx.theme.body_size),
+                    cx.theme.warn,
+                );
             }
             let on = *address == shown.slot;
             let stroke = match on {

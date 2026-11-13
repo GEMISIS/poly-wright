@@ -170,6 +170,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             tasks: &[],
         };
         assert!(host.image("art/a", "content", 64).is_some());
+        assert!(host.image_failure("art/a", "content").is_none());
         assert_eq!(host.image_size("art/a", "content"), Some([1, 1]));
     }
     // The same fingerprint keeps it; another drops it.
@@ -221,6 +222,9 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         tasks: &[],
     };
     assert_eq!(host.raster("art/a", "content"), None);
+    // Said as failed, not as still coming; a preview's frame is neither.
+    assert!(host.image_failure("art/a", "content").is_some());
+    assert!(host.image_failure("art/a", "").is_none());
     let _ = BTreeMap::<u8, u8>::new();
 }
 
@@ -603,7 +607,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
     pictures.arrived(&egui, ("art/a", "content", Some("2")), Err("no".to_owned()));
     assert!(matches!(
         pictures.pictures.borrow().values().next(),
-        Some((_, Picture::Failed))
+        Some((_, Picture::Failed(_)))
     ));
     media.track_arrived(("art/a", "take", Some("s2")), Ok(track));
     assert_eq!(ask(&cache, &pictures), (None, Some(9)));
@@ -770,4 +774,102 @@ fn a_failure_about_items_the_panel_never_shows_is_not_its_agents_state_there() {
         host.agent_state("pixel-artist"),
         Some(ActionState::Failed { .. })
     ));
+}
+
+/// A host over `cache` and `pictures`, for one question.
+fn ask_host<T>(
+    cache: &SliceCache,
+    pictures: &Pictures,
+    question: impl FnOnce(&UiHost<'_>) -> T,
+) -> T {
+    let (media, frames, live, model) = (
+        Media::default(),
+        VideoFrames::default(),
+        LiveFrames::default(),
+        ModelSnapshot::default(),
+    );
+    let host = UiHost {
+        panel: "p",
+        cache,
+        pictures,
+        media: &media,
+        frames: &frames,
+        web_live: false,
+        live: &live,
+        model: &model,
+        actions: &[],
+        tasks: &[],
+    };
+    question(&host)
+}
+
+#[test]
+fn asking_whether_a_picture_failed_never_starts_a_load() {
+    let cache = SliceCache::default();
+    let pictures = Pictures::default();
+    let failure = ask_host(&cache, &pictures, |host| {
+        host.image_failure("art/a", "content")
+    });
+    assert_eq!(failure, None);
+    assert!(pictures.take_wanted("p").is_empty(), "nothing was asked");
+    assert!(pictures.pictures.borrow().is_empty(), "no entry was made");
+}
+
+#[test]
+fn a_failed_picture_keeps_the_workers_reason_and_is_asked_again_on_a_newer_slice() {
+    let egui = Context::default();
+    let mut cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    let key = slice_key(&binding, &state);
+    let show = |cache: &mut SliceCache, generation| {
+        let slice = ModelSlice::Collection {
+            items: vec![pictured("a", "s1")],
+        };
+        cache.arrived(generation, vec![(key.clone(), slice)]);
+    };
+    show(&mut cache, 1);
+    let mut pictures = Pictures::default();
+    let image = |cache: &SliceCache, pictures: &Pictures| {
+        ask_host(cache, pictures, |host| host.image("art/a", "content", 64))
+    };
+    assert_eq!(image(&cache, &pictures), None);
+    assert_eq!(pictures.take_wanted("p").len(), 1);
+    let at = ("art/a", "content", Some("s1"));
+    pictures.arrived(&egui, at, Err("a.png is cut short.".to_owned()));
+    let failure = |cache: &SliceCache, pictures: &Pictures| {
+        ask_host(cache, pictures, |host| {
+            host.image_failure("art/a", "content")
+        })
+    };
+    assert_eq!(
+        failure(&cache, &pictures).as_deref(),
+        Some("a.png is cut short.")
+    );
+    // Seen again for the frames that follow: nothing is asked.
+    assert_eq!(image(&cache, &pictures), None);
+    assert!(pictures.take_wanted("p").is_empty());
+    // A newer slice of the item at the same fingerprint: tried again, once.
+    show(&mut cache, 2);
+    pictures.follow(&cache);
+    assert_eq!(failure(&cache, &pictures), None);
+    assert_eq!(image(&cache, &pictures), None);
+    let again = pictures.take_wanted("p");
+    assert_eq!(again.len(), 1);
+    assert!(matches!(
+        &again[0],
+        PanelCommand::LoadPicture { sha256: Some(sha), .. } if sha == "s1"
+    ));
+    // A decode that does not fit its size is a failure with a reason too.
+    let wrong = DecodedImage {
+        width: 2,
+        height: 2,
+        rgba: Arc::from(vec![0u8; 3]),
+    };
+    pictures.arrived(&egui, at, Ok(wrong));
+    assert!(failure(&cache, &pictures).is_some());
+    // A failure no slice shows is kept as it is.
+    let empty = SliceCache::default();
+    pictures.follow(&empty);
+    assert!(failure(&empty, &pictures).is_some());
 }

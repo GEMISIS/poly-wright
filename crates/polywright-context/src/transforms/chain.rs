@@ -91,7 +91,9 @@ fn classify(slice: &ModelSlice) -> Input<'_> {
             (vec![item], None, shapes)
         }
         ModelSlice::Asset { item, slot } => {
-            let mime = item.part(slot).and_then(|p| p.mime.as_deref());
+            // What a view of the bare slot shows (a sprite's sheet), not its
+            // first file (the index).
+            let mime = item.media_part(slot).and_then(|p| p.mime.as_deref());
             let shapes = mime.map(Shape::asset).into_iter().collect();
             (vec![item], Some(slot.as_str()), shapes)
         }
@@ -454,3 +456,6 @@ impl Drop for Landing {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

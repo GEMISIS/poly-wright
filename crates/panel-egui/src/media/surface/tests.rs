@@ -163,3 +163,28 @@ fn a_web_view_leaves_its_room_for_the_host() {
     let harness = view_harness(Web, ViewBench::new(ModelSlice::Pending), vec2(300.0, 120.0));
     assert_eq!(surface_of(&harness).unwrap().rect.height(), SURFACE_HEIGHT);
 }
+
+#[test]
+fn a_video_beside_a_cover_is_asked_for_by_its_own_place() {
+    let mut one = item("clip", "a", json!({}));
+    for (path, mime) in [("a.png", "image/png"), ("a.mp4", "video/mp4")] {
+        one.parts.push(SlicePart::made("content", path, mime));
+    }
+    let slice = ModelSlice::Asset {
+        item: one,
+        slot: "content".into(),
+    };
+    let mut bench = with_frames(slice, &["clip/a"]);
+    bench.host.durations.insert("clip/a".into(), 4000);
+    let harness = draw(Video, bench);
+    let timed = harness.state().host.timed.borrow().clone();
+    assert!(!timed.is_empty());
+    assert!(
+        timed.iter().all(|ask| ask == "clip/a@content#2"),
+        "{timed:?}"
+    );
+    assert_eq!(
+        surface_of(&harness).and_then(|placed| placed.slot),
+        Some("content#2".to_owned())
+    );
+}

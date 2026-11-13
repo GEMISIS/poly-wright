@@ -738,3 +738,25 @@ fn fields_sit_side_by_side_when_wide() {
     assert_eq!(field_columns(608.0, 16.0, 4), 2);
     assert_eq!(field_columns(3000.0, 16.0, 6), MAX_FIELD_COLUMNS);
 }
+
+#[test]
+fn a_length_is_measured_on_the_sound_not_the_cover_beside_it() {
+    use panel_spec::slice::SlicePart;
+    // [audio, cover] in one slot: the bare slot means the cover.
+    let mut bench = track_bench(30_700);
+    let ModelSlice::Item { item } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.parts.clear();
+    item.parts
+        .push(SlicePart::made("audio", "music/loop.mp3", "audio/mpeg"));
+    item.parts
+        .push(SlicePart::made("audio", "music/loop.png", "image/png"));
+    let harness = view_harness(FieldGrid, bench, size());
+    let timed = harness.state().host.timed.borrow().clone();
+    assert!(!timed.is_empty());
+    assert!(
+        timed.iter().all(|ask| ask == "track/loop@audio#1"),
+        "{timed:?}"
+    );
+}

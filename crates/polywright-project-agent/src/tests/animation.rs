@@ -218,7 +218,13 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     ] {
         std::fs::create_dir_all(root.join("art/heroes/knight")).unwrap();
         std::fs::write(root.join(path), &bytes).unwrap();
-        sheet.push(part("sprite", path, "image/png", &bytes));
+        // The index is JSON, the rest pictures: only a JSON the slice can
+        // carry is an index.
+        let mime = match path.ends_with(".json") {
+            true => "application/json",
+            false => "image/png",
+        };
+        sheet.push(part("sprite", path, mime, &bytes));
     }
     knight.parts = sheet;
     rig.store.inner.save_item(&knight).unwrap();

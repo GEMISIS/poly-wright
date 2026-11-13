@@ -312,8 +312,10 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
 /// What the column `spec` shows for `item`, a `file`'s name as its path.
 fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
     if let Some(slot) = spec.strip_prefix(PART_STATUS) {
+        // The part a view of the slot shows (a sprite's sheet, not its
+        // index recorded first).
         return item
-            .part(slot)
+            .media_part(slot)
             .map_or("not made yet", |part| part_status_text(part.status))
             .to_owned();
     }
