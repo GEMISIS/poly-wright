@@ -391,8 +391,10 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
     let unit = Rig::new(Vec::new()).unit();
     let lander = &unit.rig.lander;
     let record = designer_task(None, "Roadmap");
+    // The roadmap panel it added shows docs/roadmap.md.
     let gathered = || Gathered {
         added: vec![("roadmap".to_string(), "Roadmap".to_string())],
+        shown_docs: ["docs/roadmap.md".to_string()].into(),
         ..Gathered::default()
     };
     // Without its workspace, the task says it could not be checked.
@@ -421,6 +423,7 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         &record.id,
         vec![
             Landed::Added("docs/roadmap.md".to_string()),
+            Landed::Added("docs/unshown.md".to_string()),
             Landed::Modified("src/App.tsx".to_string()),
             Landed::Added(".polywright/panels/tests.yaml".to_string()),
             Landed::Modified("package.json".to_string()),
@@ -430,10 +433,12 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
     unit.service.fence(&record, &mut fenced);
     assert_eq!(fenced.reverted, [".polywright/panels/tests.yaml"]);
     assert_eq!(fenced.kept_out, ["package.json", "src/App.tsx"]);
+    // A document no panel that lands shows goes back, named.
+    assert_eq!(fenced.docs_back, ["docs/unshown.md"]);
     assert_eq!(fenced.unfenced, None);
     assert_eq!(
         lander.calls().last().unwrap(),
-        "revert task_d .polywright/panels/tests.yaml package.json src/App.tsx"
+        "revert task_d .polywright/panels/tests.yaml package.json src/App.tsx docs/unshown.md"
     );
 
     // When they cannot be put back, or listed, the task says so.
@@ -474,7 +479,10 @@ fn a_fence_that_cannot_put_back_lands_only_what_it_allows() {
         ],
     );
     lander.fail("revert");
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered {
+        shown_docs: ["docs/roadmap.md".to_string()].into(),
+        ..Gathered::default()
+    };
     unit.service.fence(&record, &mut gathered);
     assert_eq!(gathered.allowed, Some(vec!["docs/roadmap.md".to_string()]));
     gathered.hold(&mut record);

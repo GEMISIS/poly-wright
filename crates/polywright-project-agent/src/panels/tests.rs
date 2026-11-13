@@ -27,7 +27,7 @@ pub(crate) fn shots_spec(id: &str) -> String {
 
 /// A designer's task record, its workspace at `workdir`, asking for the
 /// new panels `new`.
-fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
+pub(crate) fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
     TaskRecord {
         id: TaskId("task_d".to_string()),
         conversation: Some(ConversationId("c1".to_string())),
@@ -56,7 +56,7 @@ fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
 }
 
 /// The story's project, with the panel `locked` it already has.
-fn unit() -> Unit {
+pub(crate) fn unit() -> Unit {
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     let locked = panel::from_text(&shots_spec("locked")).unwrap();
@@ -65,7 +65,7 @@ fn unit() -> Unit {
 }
 
 /// Write `text` as the panel `id`'s file in `work`.
-fn put(work: &Path, id: &str, text: &str) {
+pub(crate) fn put(work: &Path, id: &str, text: &str) {
     let path = panel::panel_path(work, PanelStorage::Committed, id);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
@@ -676,7 +676,7 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     );
 }
 
-fn entry(panel: Option<&str>, what: &str, why: &str) -> LeftOut {
+pub(crate) fn entry(panel: Option<&str>, what: &str, why: &str) -> LeftOut {
     LeftOut::Entry {
         panel: panel.map(str::to_string),
         what: what.to_string(),

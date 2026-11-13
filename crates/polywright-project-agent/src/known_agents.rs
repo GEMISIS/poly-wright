@@ -1,7 +1,10 @@
 //! The model as a panel spec's check sees it, with the agents its buttons
 //! may start: the built-in ones and the project's own. A `ctl.invoke` that
 //! names an agent there is none of is refused when the spec is checked,
-//! not when the user presses it.
+//! not when the user presses it. For a panel designer's run, a document it
+//! wrote under `docs/` in its copy of the project is a file of the
+//! project too ([`KnownAgents::with_docs`]): it lands with the panel that
+//! binds it.
 
 use std::path::Path;
 
@@ -16,12 +19,36 @@ pub(crate) struct KnownAgents<'a> {
     model: &'a dyn ModelInfo,
     /// Every agent a button may start, by id.
     agents: Vec<String>,
+    /// A run's copy of the project and the model read from it, asked about
+    /// the documents under `docs/` the copy has
+    /// ([`crate::run_docs::run_doc`]).
+    docs: Option<(&'a Path, &'a dyn ModelInfo)>,
 }
 
 impl<'a> KnownAgents<'a> {
     /// `model` with `agents`.
     pub(crate) fn new(model: &'a dyn ModelInfo, agents: Vec<String>) -> Self {
-        Self { model, agents }
+        Self {
+            model,
+            agents,
+            docs: None,
+        }
+    }
+
+    /// With the documents under `docs/` in the run's copy at `copy`, as
+    /// `docs` (the model read from the copy) has them.
+    pub(crate) fn with_docs(mut self, copy: &'a Path, docs: &'a dyn ModelInfo) -> Self {
+        self.docs = Some((copy, docs));
+        self
+    }
+
+    /// The model to ask about the item `key`: the copy's, for a document
+    /// the copy has, else the project's.
+    fn about(&self, key: &str) -> &'a dyn ModelInfo {
+        match self.docs {
+            Some((copy, docs)) if crate::run_docs::run_doc(copy, key) => docs,
+            _ => self.model,
+        }
     }
 }
 
@@ -35,7 +62,7 @@ impl ModelInfo for KnownAgents<'_> {
     }
 
     fn item_kind(&self, key: &str) -> Option<String> {
-        self.model.item_kind(key)
+        self.about(key).item_kind(key)
     }
 
     fn item_keys(&self) -> Vec<String> {
@@ -51,7 +78,7 @@ impl ModelInfo for KnownAgents<'_> {
     }
 
     fn item_part_mime(&self, key: &str, slot: &str) -> Option<String> {
-        self.model.item_part_mime(key, slot)
+        self.about(key).item_part_mime(key, slot)
     }
 
     fn agent_kinds(&self, id: &str) -> Option<panel_spec::AgentKinds> {
@@ -155,5 +182,32 @@ mod tests {
         let ids = agents_at(dir.path());
         assert!(ids.iter().any(|id| id == "coder"), "{ids:?}");
         assert_eq!(ids, with_builtin(std::iter::empty()));
+    }
+
+    #[test]
+    fn a_document_in_the_run_s_copy_is_a_file_of_the_project() {
+        let copy = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(copy.path().join("docs")).unwrap();
+        std::fs::write(copy.path().join("docs/map.md"), "# Map\n").unwrap();
+        std::fs::write(copy.path().join("notes.md"), "# Notes\n").unwrap();
+        let docs = crate::context_mcp::core_view(copy.path());
+        let known = KnownAgents::new(&Frog, Vec::new()).with_docs(copy.path(), &docs);
+        assert_eq!(known.item_kind("file/docs/map.md").as_deref(), Some("file"));
+        assert!(
+            known
+                .item_part_mime("file/docs/map.md", "content")
+                .is_some()
+        );
+        // Anything else is the project's to answer.
+        assert_eq!(known.item_kind("sprite/frog").as_deref(), Some("sprite"));
+        for key in [
+            "file/docs/other.md",
+            "file/notes.md",
+            "docs/map.md",
+            "file/docs/../notes.md",
+        ] {
+            assert!(!crate::run_docs::run_doc(copy.path(), key), "{key}");
+            assert_eq!(known.item_kind(key), None, "{key}");
+        }
     }
 }

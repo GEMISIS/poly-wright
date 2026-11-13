@@ -5209,6 +5209,7 @@ name = "polywright-agents"
 version = "0.1.0"
 dependencies = [
  "panel-spec",
+ "pipeui-graph",
  "polywright-backend",
  "polywright-core",
  "serde",
@@ -5366,6 +5367,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "panel-spec",
+ "pipeui-graph",
  "pipeui-surface",
  "pipeui-sys",
  "polywright-agents",

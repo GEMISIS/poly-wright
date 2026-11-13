@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use polywright_context::backend::FsItems;
 use polywright_core::store::{FsStateStore, StateStore};
 
+use super::look::{FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED};
 use super::*;
+use crate::look_desk::{self, panel_hash};
 
 /// The fixture's kinds.
 const KINDS: [&str; 3] = [
@@ -766,7 +768,7 @@ fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() 
 }
 
 /// A clean one-component spec of the panel `id`.
-fn spec(id: &str) -> String {
+pub(crate) fn spec(id: &str) -> String {
     format!(
         "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n    controllers: [ctl.field_edit]\n"
     )
@@ -1398,6 +1400,9 @@ fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_
     for tool in [
         "items__write_panel_spec",
         "items__no_plan",
+        "items__plan_main",
+        "items__write_doc",
+        "items__read_panel_spec",
         "items__check_written",
         "items__find_items",
     ] {

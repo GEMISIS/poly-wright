@@ -5,7 +5,7 @@ use serde_json::json;
 
 use polywright_backend::tools::LeftOut;
 
-use super::{check_written, mark};
+use super::{MAIN_DIR, PlannedMain, check_written, mains_of, mark};
 
 fn verdict(staged: &std::path::Path, answer: serde_json::Value) -> serde_json::Value {
     check_written(staged, &json!({"submission": answer.to_string()}))
@@ -194,4 +194,111 @@ fn what_a_plan_stage_named_is_read_back_as_kind_ids() {
     // A reason that doesn't read is none.
     std::fs::write(staged.dir().join("no_plan.json"), "not json").unwrap();
     assert_eq!(super::no_plan_of(root.path(), "r1"), None);
+}
+
+#[test]
+fn a_plan_records_what_its_panels_are_for_as_one_set_it_may_replace() {
+    let f = super::super::tests::fixture();
+    let locked = polywright_core::panel::from_text(&super::super::tests::spec("locked")).unwrap();
+    polywright_core::panel::write_panel(
+        f.root(),
+        polywright_core::panel::PanelStorage::Committed,
+        &locked,
+    )
+    .unwrap();
+    f.desk(|desk| {
+        desk.panels = vec!["arch".to_owned()];
+        desk.new_panels = 1;
+    });
+    let main = |panel: &str, component: &str, what: &str| json!({"panel": panel, "component": component, "what": what});
+    let record = |mains: Vec<serde_json::Value>| f.call("plan_main", json!({"mains": mains}));
+    let read = || mains_of(f.root(), &f.site.run);
+    let (noted, error) = record(vec![
+        main("arch", " view.diagram ", " the architecture diagram "),
+        main("flows", "view.chart", "the flow chart"),
+    ]);
+    assert!(!error, "{noted}");
+    assert_eq!(noted, json!({"noted": ["arch", "flows"]}));
+    assert_eq!(
+        read()["arch"],
+        PlannedMain {
+            component: "view.diagram".to_string(),
+            what: "the architecture diagram".to_string(),
+        }
+    );
+    // Called again, the set is replaced: an id that changed leaves nothing.
+    let (_, error) = record(vec![main("code-map", "view.diagram", "the map")]);
+    assert!(!error);
+    assert_eq!(read().keys().collect::<Vec<_>>(), ["code-map"]);
+    // A panel the run may not write, a second new one, or a bad id, is
+    // refused, saying which it may; nothing changes.
+    let may = "the panels it may change are arch, and it may create 1 new panel";
+    let two = "this run may create 1 new panel, and the plan names 2 new panels";
+    for (wrong, said) in [
+        (vec![main("locked", "view.diagram", "x")], may),
+        (
+            vec![
+                main("one", "view.diagram", "x"),
+                main("two", "view.diagram", "x"),
+            ],
+            two,
+        ),
+        (vec![main("../x", "view.diagram", "x")], may),
+    ] {
+        let (value, error) = record(wrong);
+        assert!(error, "{value}");
+        assert_eq!(value["error"]["code"], "OutOfScope", "{value}");
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(message.contains(said), "{message}");
+    }
+    assert_eq!(read().keys().collect::<Vec<_>>(), ["code-map"]);
+    let (value, _) = record(vec![main("arch", "view.diagrm", "x")]);
+    assert_eq!(value["error"]["code"], "UnknownComponent");
+    assert_eq!(value["error"]["suggestions"][0], "view.diagram");
+    let (value, _) = record(vec![main("arch", "view.diagram", "  ")]);
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("in a few words")
+    );
+    // Arguments that don't fit are refused before anything is read.
+    let run = super::super::Run::open(&f.site).unwrap();
+    let wrong = super::plan_main(&run, &json!({"mains": 1})).unwrap_err();
+    assert_eq!(wrong.code, panel_spec::error::ErrorCode::SchemaViolation);
+    // An empty set clears it.
+    let (_, error) = record(Vec::new());
+    assert!(!error);
+    assert!(read().is_empty());
+    // A desk with no panel of its own says so.
+    f.desk(|desk| desk.new_panels = 1);
+    let (value, _) = record(vec![main("locked", "view.diagram", "x")]);
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("may change are none")
+    );
+    // What PolyWright reads back: each well-formed record, by panel.
+    let (_, _) = {
+        f.desk(|desk| desk.panels = vec!["arch".to_owned()]);
+        record(vec![main("arch", "view.diagram", "the diagram")])
+    };
+    let kept = polywright_context::stage::StagedRun::new(f.root(), &f.site.run)
+        .dir()
+        .join(MAIN_DIR);
+    std::fs::write(kept.join("broken"), "{").unwrap();
+    std::fs::write(
+        kept.join("Bad Id"),
+        r#"{"component": "view.chart", "what": "x"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(kept.join("folder")).unwrap();
+    assert_eq!(read().keys().collect::<Vec<_>>(), ["arch"]);
+    assert!(mains_of(f.root(), "none").is_empty());
+    // Where it can't be kept, it says so.
+    std::fs::remove_dir_all(&kept).unwrap();
+    std::fs::write(&kept, "a file").unwrap();
+    let (value, _) = record(vec![main("arch", "view.diagram", "x")]);
+    assert_eq!(value["error"]["code"], "MutationNotPermitted", "{value}");
 }

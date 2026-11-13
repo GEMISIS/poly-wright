@@ -71,6 +71,15 @@ pub(crate) const UNCHANGED: &str = "Written as they already were, so nothing cha
 /// includes, each with why, as the designer said.
 pub(crate) const LEFT_OUT: &str = "Not included, though the request asked for it:";
 
+/// What the summary says before the documents put back: no panel that
+/// lands or stands shows them.
+pub(crate) const DOCS_BACK: &str = "Put back documents no panel added or kept shows:";
+
+/// The note on what the plan stage recorded for panels the plan does not
+/// hold, before their ids.
+pub(crate) const STRAY_MAINS: &str = "The plan recorded what these panels are for, but planned \
+    no panel by that id, so it was set aside:";
+
 /// What the summary says when the plan stage found nothing to add, before
 /// why.
 pub(crate) const NOTHING_TO_ADD: &str = "Nothing to add:";
@@ -138,6 +147,19 @@ pub(crate) struct Gathered {
     /// What the request asked for that the panels leave out, each with
     /// why, as their writers said it on the run's desk.
     pub(crate) left_out: Vec<LeftOut>,
+    /// The panels that did not deliver what their plan recorded the
+    /// request is for ([`delivered`]): the task is then not delivered.
+    pub(crate) undelivered: Vec<delivered::Undelivered>,
+    /// The panels the plan stage recorded a main component for that the
+    /// plan does not hold, by id, whose component a panel that lands or
+    /// stands shows: said in a note, never held against it.
+    pub(crate) stray_mains: Vec<String>,
+    /// The documents under `docs/` a panel that lands or stands binds in
+    /// the run's copy, by project path: the only ones that land.
+    pub(crate) shown_docs: BTreeSet<String>,
+    /// The documents put back, since no panel that lands or stands binds
+    /// them.
+    pub(crate) docs_back: Vec<String>,
     /// The panels the run may own: those in its scope, and the new ones it
     /// had room for.
     pub(crate) owned: BTreeSet<String>,
@@ -227,13 +249,21 @@ impl Service {
         }
         // A panel planned for a job but not added still covers it as
         // planned: the gap review reports it, never plans it again.
-        let designed = designed(result).unwrap_or_default();
+        let said = designed(result);
+        let designed = said.clone().unwrap_or_default();
         let (root, run) = (&self.project.root, record.id.0.as_str());
         let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
         (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
         gathered.handed_on = self.hands_on(record, &gathered);
         gathered.left_out = crate::context_mcp::left_out_of(root, run);
+        let spec_of = |id: &str| {
+            // Read just now: gone since, it reads as no spec, so not delivered.
+            let text = std::fs::read_to_string(self.panel_file(&workspace.dir, id));
+            panel_spec::yaml::parse_panel(&text.unwrap_or_default()).ok()
+        };
+        let mains = crate::context_mcp::mains_of(root, run);
+        delivered::hold_mains(&mut gathered, said.as_ref(), mains, &scope.panels, &spec_of);
         for panel in designed
             .panels
             .into_iter()
@@ -253,7 +283,8 @@ impl Service {
     /// unrepaired.
     fn standing(&self, work: &Path, id: &str) -> Standing {
         let text = std::fs::read_to_string(self.panel_file(work, id)).unwrap_or_default();
-        crate::look_desk::standing(work, id, &text)
+        let key = crate::run_docs::RunDocs::new(work).look_key(&text);
+        crate::look_desk::standing(work, id, &key)
     }
 
     /// The file of the panel `id` written in the workspace at `work`:
@@ -275,11 +306,13 @@ impl Service {
         // Read just now: gone since, it reads as an empty spec, refused below.
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let spec = panel_spec::yaml::parse_panel(&text).map_err(|error| error.message)?;
-        let errors = panel_spec::validate::validate(
-            &spec,
-            &Catalog::builtin(),
-            &crate::known_agents::KnownAgents::new(self.model(), self.button_agents()),
-        );
+        // A document the run wrote under docs/ lands with the panel, and a
+        // diagram bound to one must draw.
+        let docs = crate::run_docs::RunDocs::new(work);
+        let model = crate::known_agents::KnownAgents::new(self.model(), self.button_agents());
+        let mut errors =
+            panel_spec::validate::validate(&spec, &Catalog::builtin(), &docs.model(model));
+        errors.extend(docs.diagram_errors(&spec));
         match errors.as_slice() {
             [] => Ok(file.title),
             errors => {
@@ -322,26 +355,54 @@ impl Gathered {
     ///
     /// A panel written outside the run's scope was not added either. A
     /// plan stage that planned nothing for want of kinds failed too, saying
-    /// which; one that found nothing to add succeeded.
+    /// which; one that found nothing to add succeeded. A panel that leaves
+    /// out what the plan recorded the request is for is not among those
+    /// added ([`delivered`]): when no panel is, the task fails saying it,
+    /// after why the run failed when it did; otherwise it succeeds with the
+    /// others, and its summary says what was not delivered.
     pub(crate) fn outcome(&self, status: TaskStatus, result: &mut TaskResult) -> TaskStatus {
+        let undelivered = delivered::not_delivered(&self.undelivered);
+        let gone: BTreeSet<&str> = self
+            .undelivered
+            .iter()
+            .map(|one| one.panel.as_str())
+            .collect();
         let missing = self.refused.iter().chain(&self.unlanded);
+        let missing = missing.filter(|(id, _)| !gone.contains(id.as_str()));
         let mut missing: Vec<String> = missing.map(|(id, why)| format!("{id} ({why})")).collect();
-        let outside = self.outside.iter();
+        let outside = self
+            .outside
+            .iter()
+            .filter(|(id, _)| !gone.contains(id.as_str()));
         missing.extend(outside.map(|(id, why)| format!("{id} (outside this run's scope: {why})")));
+        let none_added =
+            (!missing.is_empty()).then(|| format!("{NONE_ADDED} {}.", missing.join("; ")));
         let kinds = self.no_plan.as_ref().map(needs_kinds);
+        let none = self.added.is_empty();
         match (status, kinds.flatten()) {
-            (TaskStatus::Failed { message }, _) if !self.added.is_empty() => {
+            (TaskStatus::Failed { message }, _) if !none => {
                 result.notes.push(format!("{RUN_ENDED_EARLY}{message}"));
                 TaskStatus::Succeeded
             }
-            (TaskStatus::Succeeded, _) if self.added.is_empty() && !missing.is_empty() => {
+            (TaskStatus::Failed { message }, _) => TaskStatus::Failed {
+                message: [Some(message), undelivered]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            },
+            (TaskStatus::Succeeded, _)
+                if none && (undelivered.is_some() || none_added.is_some()) =>
+            {
                 TaskStatus::Failed {
-                    message: format!("{NONE_ADDED} {}.", missing.join("; ")),
+                    message: [undelivered, none_added]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" "),
                 }
             }
-            (TaskStatus::Succeeded, Some(kinds)) if self.added.is_empty() => {
-                TaskStatus::Failed { message: kinds }
-            }
+            (TaskStatus::Succeeded, Some(kinds)) if none => TaskStatus::Failed { message: kinds },
             (status, _) => status,
         }
     }
@@ -447,6 +508,9 @@ impl Gathered {
         if !self.reverted.is_empty() {
             parts.push(format!("{REVERTED} {}.", self.reverted.join(", ")));
         }
+        if !self.docs_back.is_empty() {
+            parts.push(format!("{DOCS_BACK} {}.", self.docs_back.join(", ")));
+        }
         if !self.kept_out.is_empty() {
             parts.push(format!(
                 "Kept out: {}. {KEPT_OUT}",
@@ -460,6 +524,12 @@ impl Gathered {
         // designer's own words: a run that left a panel unrepaired said all
         // were ready to use.
         parts.extend(self.status(missing.len()));
+        parts.extend(delivered::not_delivered(&self.undelivered));
+        if !self.stray_mains.is_empty() {
+            result
+                .notes
+                .push(format!("{STRAY_MAINS} {}.", self.stray_mains.join(", ")));
+        }
         result.summary = parts.join("\n\n");
     }
 
@@ -571,6 +641,7 @@ pub(crate) fn join(items: &[&str]) -> String {
     }
 }
 
+pub(crate) mod delivered;
 mod left_out;
 
 #[cfg(test)]
