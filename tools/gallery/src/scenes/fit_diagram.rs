@@ -1,12 +1,17 @@
-//! A diagram taking the room its pane gives: a wide left-to-right chart in
-//! three titled groups with labelled edges, and a tall top-down chart, each
-//! alone in a panel and beside a list. Every label is whole at the sizes
-//! the chart fits, and a chart that does not fit starts at its top-left
-//! and moves under the pointer. Each is rendered at every size; the
-//! gallery fails a scene that cuts a node's title.
+//! A diagram laid out for the width it has, its canvas as tall as the
+//! chart (the panel scrolling as a whole to reach the rest): a wide
+//! left-to-right chart in three titled groups with labelled edges, and a
+//! tall top-down chart, each alone in a panel and beside a list. A short
+//! left-to-right chart in a narrow pane, and a long chain beside a list,
+//! are drawn top-down and whole. A launch too wide either way, beside a
+//! list and alone, fades at the edges it runs past and offers "Show all":
+//! shown at rest, used, dragged, and moved to its far end. Each is
+//! rendered at every size; the gallery fails a scene that cuts a node's
+//! title.
 
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::Queryable;
+use panel_egui::views::flow;
 use serde_json::json;
 
 use super::{Scene, kit};
@@ -46,6 +51,45 @@ const TALL: &str = "flowchart TD
   docs --> ship[Ship it]
   ship --> learn[Collect feedback]";
 
+/// Five steps, left to right: too wide for a narrow pane, short enough
+/// top-down.
+const STEPS: &str = "flowchart LR
+  draft[Draft] --> review[Review] --> approve[Approve] --> schedule[Schedule] --> publish[Publish]";
+
+/// Fourteen steps, left to right: too long for a pane either way.
+const LONG: &str = "flowchart LR
+  a[Order placed] --> b[Payment] --> c[Fraud check] --> d[Pick] --> e[Pack]
+  e --> f[Label] --> g[Hand to carrier] --> h[In transit] --> i[Out for delivery]
+  i --> j[Delivered] --> k[Survey] --> l[Review] --> m[Reorder] --> n[Loyal customer]";
+
+/// Too wide either way at every size: a kickoff that fans out to eight
+/// teams (as wide laid out top-down), which meet again for a long run of
+/// steps across.
+const BOTH: &str = "flowchart LR
+  k[Kickoff] --> t1[Design team]
+  k[Kickoff] --> t2[Engineering]
+  k[Kickoff] --> t3[Marketing team]
+  k[Kickoff] --> t4[Sales team]
+  k[Kickoff] --> t5[Support team]
+  k[Kickoff] --> t6[Legal and policy]
+  k[Kickoff] --> t7[Finance team]
+  k[Kickoff] --> t8[Partner team]
+  t1 --> r[Joint review]
+  t2 --> r[Joint review]
+  t3 --> r[Joint review]
+  t4 --> r[Joint review]
+  t5 --> r[Joint review]
+  t6 --> r[Joint review]
+  t7 --> r[Joint review]
+  t8 --> r[Joint review]
+  r --> p[Plan] --> b[Build] --> q[Quality check] --> s[Ship] --> m[Measure] --> l[Learn]";
+
+/// A panel with a list taking most of its width beside the diagram of the
+/// note `note`, in a narrow pane.
+fn narrow(note: &str) -> String {
+    beside_list(note).replace("ratio: 0.3", "ratio: 0.62")
+}
+
 /// A panel with the diagram of the note `note` alone.
 fn alone(note: &str) -> String {
     kit::single(
@@ -69,7 +113,27 @@ fn model() -> crate::model::Model {
     let m = studio::model();
     m.create("note", "wide", json!({"title": "Sign-up", "body": WIDE}));
     m.create("note", "tall", json!({"title": "Release", "body": TALL}));
+    m.create(
+        "note",
+        "steps",
+        json!({"title": "Publishing", "body": STEPS}),
+    );
+    m.create("note", "long", json!({"title": "Orders", "body": LONG}));
+    m.create("note", "both", json!({"title": "Launch", "body": BOTH}));
     m
+}
+
+/// Drag the chart to the left `times` times, from where its "Design team"
+/// node is first (a point on its canvas in view at every size).
+fn drag_across(stage: &mut crate::stage::Stage, times: usize) {
+    let from = stage
+        .harness
+        .get_by_role_and_label(Role::Button, "Design team")
+        .rect()
+        .center();
+    for _ in 0..times {
+        stage.drag(from, from + egui::vec2(-240.0, 0.0));
+    }
 }
 
 /// The scenes.
@@ -87,16 +151,48 @@ pub fn scenes() -> Vec<Scene> {
         Scene::script("fit-diagram-tall-list", |stage| {
             kit::open(stage, model(), &[&beside_list("tall")]);
         }),
-        // Moved by a drag: the part that was out of view shows, and "Fit"
-        // is offered to go back.
+        // Too wide either way, beside a list, moved by a drag: the part that
+        // was out of view shows, and "Back to start" is offered.
         Scene::script("fit-diagram-moved", |stage| {
-            kit::open(stage, model(), &[&beside_list("wide")]);
-            let from = stage
-                .harness
-                .get_by_role_and_label(Role::Button, "Sign-up form")
-                .rect()
-                .center();
-            stage.drag(from, from + egui::vec2(-240.0, -40.0));
+            kit::open(stage, model(), &[&beside_list("both")]);
+            drag_across(stage, 1);
+        }),
+        // Too wide across for its narrow pane, it is drawn top-down there,
+        // whole, the panel scrolling to the rest.
+        Scene::script("fit-diagram-turned", |stage| {
+            kit::open(stage, model(), &[&narrow("steps")]);
+        }),
+        // The common case: a long chain beside a list, drawn top-down and
+        // whole, with nothing hidden and no controls.
+        Scene::script("fit-diagram-long-list", |stage| {
+            kit::open(stage, model(), &[&beside_list("long")]);
+        }),
+        // Too wide either way, beside a list: the right edge fades, and
+        // "Show all" is offered from the first frame.
+        Scene::script("fit-diagram-neither", |stage| {
+            kit::open(stage, model(), &[&beside_list("both")]);
+        }),
+        // "Show all" used there: the whole chart, smaller, its top where it
+        // was, and the way back.
+        Scene::script("fit-diagram-show-all", |stage| {
+            kit::open(stage, model(), &[&beside_list("both")]);
+            stage.click(flow::SHOW_ALL);
+        }),
+        // Alone in a panel, in the flow of the page, and too wide either
+        // way: it fades on the right and offers "Show all" in its band.
+        Scene::script("fit-diagram-both-alone", |stage| {
+            kit::open(stage, model(), &[&alone("both")]);
+        }),
+        // "Show all" used there.
+        Scene::script("fit-diagram-both-alone-show-all", |stage| {
+            kit::open(stage, model(), &[&alone("both")]);
+            stage.click(flow::SHOW_ALL);
+        }),
+        // Moved to its far end across: the left edge fades, and the controls
+        // stay in their band, clear of the chart.
+        Scene::script("fit-diagram-moved-end", |stage| {
+            kit::open(stage, model(), &[&beside_list("both")]);
+            drag_across(stage, 6);
         }),
     ]
 }

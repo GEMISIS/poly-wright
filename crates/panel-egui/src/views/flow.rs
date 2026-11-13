@@ -1,45 +1,78 @@
 //! Drawing a laid-out flowchart: what `view.graph` (items and their links)
 //! and `view.diagram` (Mermaid) share. Nodes are cards, edges are lines
 //! with arrowheads, the layout is `pipeui-graph`'s, deterministic and
-//! layered. The canvas takes the room its pane gives, in both axes, and
-//! the chart is scaled (boxes and every text in them by one scale) to show
-//! whole in it, down to a floor where its text is still readable (the
-//! theme's caption over its body size). A chart that needs less than that
-//! is drawn at the floor, centred on an axis it fits and starting at the
-//! top or left of one it overflows, and is moved on the axes it overflows
-//! by dragging or scrolling, with a "Fit" way back. With `ctl.navigate`
-//! attached it can also be zoomed (pinch): the floor is the fit's, not
-//! the zoom's, and zooming out goes under it, down to where the whole
-//! chart shows (never under [`ZOOM`]'s least).
+//! layered. The chart is scaled (boxes and every text in them by one
+//! scale) to show whole across its canvas, down to a floor where its text
+//! is still readable (the theme's caption over its body size), and never
+//! up.
+//!
+//! Each chart is laid out its author's way and, when that is too wide for
+//! its canvas at the floor, turned (across for down, down for across); the
+//! turned way is drawn when it hides less across. The document is never
+//! changed. Height is free in every canvas (see `plan`): the canvas takes
+//! the whole height of the layout it draws, one that fills a pane at least
+//! its pane's, and the page or panel scrolls as a whole to reach it. So at
+//! rest nothing is hidden above or below.
+//!
+//! A chart too wide both ways is drawn at the floor from its left and
+//! moved by dragging or scrolling. Each edge it runs past fades and is
+//! shaded, and a band along the canvas's top, kept clear of the chart,
+//! offers [`SHOW_ALL`] (the whole chart across, however small) while part
+//! of it is hidden and [`BACK`] once it was moved or zoomed. With
+//! `ctl.navigate` attached it can also be zoomed (pinch), out no further
+//! than the whole chart. Zoomed out, the chart keeps its top where it is
+//! at rest and the canvas follows its height. A pan and zoom belong to the
+//! layout they were made in: a resize that changes the layout starts it
+//! from rest.
+//!
+//! ```mermaid
+//! flowchart LR
+//!   width[Width of the canvas] --> pick{Author's way too wide, turned less so?}
+//!   pick -->|no| author[Author's layout]
+//!   pick -->|yes| turned[Turned layout]
+//!   author --> canvas[Canvas as tall as the chart, and its band]
+//!   turned --> canvas
+//!   canvas --> cut[Fade and shade each edge it runs past]
+//! ```
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use pipeui_graph::{Arrows, Flowchart, Measure, Shape, Size, Stroke as EdgeStroke, Tone};
 use serde_json::{Value, json};
 
-use crate::controls::{self, ButtonStyle};
 use crate::fit;
 use crate::theme::Theme;
 use crate::view::{ComponentState, ViewCx, ViewResponse};
 
+mod edges;
+mod laid;
+mod plan;
 mod scale;
 
-/// The button that brings a moved or zoomed chart back to its fit.
-pub const FIT: &str = "Fit";
+pub use edges::{BACK, SHOW_ALL};
 
-/// The most the least height of a diagram's canvas is: enough to be
-/// useful, not the whole chart.
-pub const LEAST_MAX: f32 = 260.0;
 /// The least height of its canvas, however small the chart.
 pub const MIN_HEIGHT: f32 = 140.0;
-/// The most a diagram zooms in, and the least it zooms out.
+/// The most a diagram zooms in, and the least a zoom factor is kept to
+/// (a chart shown whole goes under it, see [`LEAST_ZOOM`]).
 pub const ZOOM: (f32, f32) = (0.25, 4.0);
+/// The least zoom a chart is kept at: showing the whole of a very big
+/// chart may take it far under [`ZOOM`]'s least.
+pub const LEAST_ZOOM: f32 = 0.001;
 /// The space between the canvas's edge and the diagram.
 pub const MARGIN: f32 = 12.0;
 /// A node's least width and its height with one line.
 pub const NODE: (f32, f32) = (84.0, 34.0);
 
-/// The pan (points) and zoom saved in a component's state.
+/// The pan (points) and zoom saved in a component's state, the zoom
+/// within [`ZOOM`].
 pub fn view_of(state: &ComponentState) -> ([f32; 2], f32) {
+    let (pan, zoom) = chart_view(state);
+    (pan, zoom.clamp(ZOOM.0, ZOOM.1))
+}
+
+/// The pan and zoom saved for a chart: the zoom down to [`LEAST_ZOOM`],
+/// where showing all of it may have put it.
+pub fn chart_view(state: &ComponentState) -> ([f32; 2], f32) {
     let pan = state
         .get("pan")
         .and_then(Value::as_array)
@@ -48,7 +81,7 @@ pub fn view_of(state: &ComponentState) -> ([f32; 2], f32) {
     let zoom = state
         .get("zoom")
         .and_then(Value::as_f64)
-        .map_or(1.0, |zoom| (zoom as f32).clamp(ZOOM.0, ZOOM.1));
+        .map_or(1.0, |zoom| (zoom as f32).clamp(LEAST_ZOOM, ZOOM.1));
     (pan, zoom)
 }
 
@@ -109,31 +142,12 @@ fn tone(theme: &Theme, tone: Option<Tone>) -> Option<Color32> {
     })
 }
 
-/// The canvas's height: its least (a useful part of the chart, said to the
-/// pane like any view that grows), and more when it has room. Alone in a
-/// pane it takes the pane's; else the chart's own at the width it has, no
-/// taller than the window less its card's padding (the rest is reached by
-/// moving the chart). That cap is the window's, not what shows of the page
-/// from here, so the height is the same wherever the page is scrolled.
-fn canvas_height(ui: &Ui, cx: &ViewCx<'_>, size: Vec2, floor: f32, width: f32) -> f32 {
-    let least = (size.y * floor + 2.0 * MARGIN).clamp(MIN_HEIGHT, LEAST_MAX);
-    crate::view::keep_least_height(ui, cx, least);
-    let room = ui.available_height();
-    if cx.fill && room.is_finite() {
-        return room.max(least);
-    }
-    let wide = scale::fitted(floor, size, vec2(width - 2.0 * MARGIN, f32::INFINITY));
-    let natural = size.y * wide + 2.0 * MARGIN;
-    let visible = ui.ctx().content_rect().height() - 2.0 * cx.theme.card_padding;
-    natural.min(visible).max(least)
-}
-
 /// What the user asked of the canvas this frame, and the chart's size and
 /// place as drawn: the pan (inside what it may be) and zoom it ends in.
 struct Steer {
-    /// The canvas.
-    canvas: Rect,
-    /// The room inside its margin.
+    /// Where the room starts: the canvas's corner past its band and margin.
+    inner: Pos2,
+    /// The room inside the band and the margins.
     room: Vec2,
     /// The chart's size at scale 1.
     chart: Vec2,
@@ -171,29 +185,48 @@ impl Steer {
         let mut now = zoom;
         if let (true, Some(pointer)) = (navigate, pointer) {
             let pinch = ui.input(|input| input.zoom_delta());
-            let lowest = (scale::whole(self.chart, self.room) / self.fit).clamp(ZOOM.0, 1.0);
-            now = (zoom * pinch).clamp(lowest.min(zoom), ZOOM.1);
+            now = (zoom * pinch).clamp(self.lowest().min(zoom), ZOOM.1);
             if now != zoom {
                 moved = true;
                 want = scale::zoomed_pan(
-                    (want, pointer - self.canvas.min - MARGINS),
+                    (want, pointer - self.inner),
                     self.room,
-                    self.chart,
+                    (self.chart, self.chart.y * self.fit),
                     (self.fit * zoom, self.fit * now),
                 );
             }
         }
         moved.then(|| (clamp(want, now), now))
     }
+
+    /// The zoom where the whole chart shows, however small (never under
+    /// [`LEAST_ZOOM`], nor over 1): where zooming out stops, and what "Show
+    /// all" asks. Height is free, so it is judged across alone: it does not
+    /// follow the canvas's height, which follows the zoom.
+    fn lowest(&self) -> f32 {
+        (scale::whole(self.chart.x, self.room.x) / self.fit).clamp(LEAST_ZOOM, 1.0)
+    }
 }
 
 /// The margin as a vector: the canvas's corner to the room.
 const MARGINS: Vec2 = Vec2::splat(MARGIN);
 
+/// Whether the layout drawn under `id` is another than last frame's
+/// (`turned` or not), remembering this one. Nothing was drawn before the
+/// first frame, which is no change.
+fn relaid(ui: &Ui, id: egui::Id, turned: bool) -> bool {
+    let key = id.with("flow turned");
+    let before: Option<bool> = ui.data(|data| data.get_temp(key));
+    ui.data_mut(|data| data.insert_temp(key, turned));
+    before.is_some_and(|before| before != turned)
+}
+
 /// Draw `chart`. `keys` gives each node's reported key (the item it is),
 /// by node index. Reports a click on a node (its key) and, with
 /// navigation wanted, the pan and zoom the user asked for; without it, a
-/// pan is kept in `state` here.
+/// pan is kept in `state` here. A pan and zoom belong to the layout they
+/// were made in: when a resize changes the layout, the chart starts from
+/// rest.
 pub fn draw(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
@@ -202,45 +235,63 @@ pub fn draw(
     state: &mut ComponentState,
 ) -> ViewResponse {
     let theme = cx.theme;
-    let layout = pipeui_graph::layout(chart, &|what| measured(ui, theme, what));
-    let size = vec2(layout.size.width, layout.size.height);
     let floor = scale::floor(theme);
-    let (stored, zoom) = view_of(state);
-    let stored = vec2(stored[0], stored[1]);
+    let laid = laid::laid(ui, theme, chart, cx.id);
+    let turned = plan::turned(ui, cx, &laid);
+    let layout = if turned {
+        laid.other(ui, theme)
+    } else {
+        &laid.author
+    };
+    let size = laid::size_of(layout);
+    let mut out = ViewResponse::default();
+    let (stored, mut zoom) = chart_view(state);
+    let mut stored = vec2(stored[0], stored[1]);
+    if relaid(ui, cx.id, turned) && (stored != Vec2::ZERO || zoom != 1.0) {
+        (stored, zoom) = (Vec2::ZERO, 1.0);
+        if cx.needs.navigate {
+            out.fit = true;
+        } else {
+            save_view(state, [0.0, 0.0], 1.0);
+        }
+    }
+    let sizes = edges::sizes(ui);
+    let gap = ui.spacing().item_spacing.x;
+    let (height, band) = plan::height(ui, cx, size, zoom, sizes, gap);
     let width = ui.available_width();
-    let height = canvas_height(ui, cx, size, floor, width);
     let (canvas, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
-    let room = canvas.size() - 2.0 * MARGINS;
-    let fit = scale::fitted(floor, size, room);
+    let area = Rect::from_min_max(canvas.min + vec2(0.0, band), canvas.max);
+    let room = area.size() - 2.0 * MARGINS;
+    let fit = scale::fitted(floor, size.x, room.x);
     let scale = fit * zoom;
     let drawn = size * scale;
     let pan = scale::clamp_pan(stored, room, drawn);
     let steer = Steer {
-        canvas,
+        inner: area.min + MARGINS,
         room,
         chart: size,
         fit,
         now: (pan, zoom),
     };
-    let mut out = ViewResponse::default();
     // The state is written (or the controller told) only by a gesture.
     if let Some((want, zoomed)) = steer.to(ui, &response, cx.needs.navigate) {
         if !cx.needs.navigate {
-            save_view(state, [want.x, want.y], zoom);
-        } else {
-            if want != stored {
-                out.pan = Some([want.x - stored.x, want.y - stored.y]);
-            }
-            if zoomed != zoom {
-                out.zoom = Some(zoomed / zoom);
-            }
+            save_view(state, [want.x, want.y], zoomed);
+        } else if zoomed != zoom {
+            out.view = Some(([want.x, want.y], zoomed));
+        } else if want != stored {
+            out.pan = Some([want.x - stored.x, want.y - stored.y]);
         }
     }
-    let painter = ui.painter().with_clip_rect(canvas);
-    painter.rect_filled(canvas, theme.radius, theme.inset);
-    // Centered in the canvas while it fits, from its top-left when it
-    // doesn't, then where the user moved it.
-    let origin = canvas.min + MARGINS + scale::spare(room, drawn) + pan;
+    ui.painter()
+        .with_clip_rect(canvas)
+        .rect_filled(canvas, theme.radius, theme.inset);
+    let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    // Centred across while it fits, its top where it is at rest (also
+    // when zoomed out), from its top-left on an axis it overflows, then
+    // where the user moved it.
+    let placed = scale::place(room, drawn, size.y * fit) + pan;
+    let origin = area.min + MARGINS + placed;
     let at =
         |point: pipeui_graph::Point| -> Pos2 { origin + vec2(point.x * scale, point.y * scale) };
     for (index, frame) in layout.subgraphs.iter().enumerate() {
@@ -274,7 +325,7 @@ pub fn draw(
         if scale >= floor {
             report_cut(ui, key, by);
         }
-        let hit = canvas.intersect(rect);
+        let hit = area.intersect(rect);
         if hit.is_positive() {
             let node_response = ui.interact(hit, cx.id.with(("node", index)), Sense::click());
             let name = node.title().to_owned();
@@ -289,34 +340,39 @@ pub fn draw(
             }
         }
     }
-    painter.rect_stroke(
+    let hidden = scale::hidden(room, drawn, placed, MARGIN);
+    let radius = f32::from(theme.radius);
+    let radii = (if band > 0.0 { 0.0 } else { radius }, radius);
+    for fade in edges::fades(area, radii, edges::Veil::over(theme.inset), hidden) {
+        painter.add(fade);
+    }
+    ui.painter().with_clip_rect(canvas).rect_stroke(
         canvas,
         theme.radius,
         Stroke::new(1.0, theme.hairline),
         egui::StrokeKind::Inside,
     );
-    if (pan != Vec2::ZERO || zoom != 1.0) && fit_button(ui, canvas).clicked() {
-        out = ViewResponse {
-            fit: cx.needs.navigate,
-            ..out
-        };
-        if !cx.needs.navigate {
-            save_view(state, [0.0, 0.0], 1.0);
-        }
+    if band == 0.0 {
+        return out;
+    }
+    let lowest = steer.lowest();
+    let offer = (hidden.any(), pan != Vec2::ZERO || zoom != 1.0);
+    let places = edges::band(canvas, sizes, gap).0;
+    let to = match edges::buttons(ui, places, canvas, offer) {
+        None => return out,
+        Some(edges::Asked::Back) => 1.0,
+        Some(edges::Asked::ShowAll) => lowest,
+    };
+    // What the button asks for; the controller is told it as one more
+    // gesture when there is one.
+    if !cx.needs.navigate {
+        save_view(state, [0.0, 0.0], to);
+    } else if to == 1.0 {
+        out.fit = true;
+    } else {
+        out.view = Some(([0.0, 0.0], to));
     }
     out
-}
-
-/// The "Fit" button in the canvas's top-right corner, offered once the
-/// chart has been moved or zoomed.
-fn fit_button(ui: &mut Ui, canvas: Rect) -> egui::Response {
-    let corner = canvas.shrink(6.0);
-    let mut at = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(corner)
-            .layout(egui::Layout::top_down(egui::Align::Max)),
-    );
-    controls::button(&mut at, FIT, ButtonStyle::Secondary, true)
 }
 
 /// Say that the title of the node `key` was cut by `by` points though it

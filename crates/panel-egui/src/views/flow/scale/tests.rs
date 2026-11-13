@@ -15,19 +15,16 @@ fn the_floor_is_the_caption_over_the_body_of_the_theme() {
 }
 
 #[test]
-fn a_chart_is_fitted_by_the_tighter_axis_and_never_past_the_floor_or_one() {
-    let chart = vec2(400.0, 800.0);
-    // Wide and short: fitted by its height.
-    assert!((fitted(0.5, chart, vec2(2000.0, 600.0)) - 0.75).abs() < 1e-6);
-    // Narrow and tall: by its width.
-    assert!((fitted(0.5, chart, vec2(300.0, 2000.0)) - 0.75).abs() < 1e-6);
-    // Smaller than the room: not scaled up.
-    assert_eq!(fitted(0.5, chart, vec2(4000.0, 4000.0)), 1.0);
+fn a_chart_is_fitted_across_and_never_past_the_floor_or_one() {
+    // Wider than the room: fitted across.
+    assert!((fitted(0.5, 400.0, 300.0) - 0.75).abs() < 1e-6);
+    // Narrower: not scaled up.
+    assert_eq!(fitted(0.5, 400.0, 4000.0), 1.0);
     // Needing less than the floor: the floor.
-    assert_eq!(fitted(0.8, chart, vec2(40.0, 40.0)), 0.8);
+    assert_eq!(fitted(0.8, 400.0, 40.0), 0.8);
     // An empty chart or a room with nothing in it is no trouble.
-    assert_eq!(fitted(0.8, vec2(0.0, 0.0), vec2(-5.0, 10.0)), 0.8);
-    assert_eq!(fitted(0.8, vec2(0.0, 0.0), vec2(10.0, 10.0)), 1.0);
+    assert_eq!(fitted(0.8, 0.0, -5.0), 0.8);
+    assert_eq!(fitted(0.8, 0.0, 10.0), 1.0);
 }
 
 #[test]
@@ -35,6 +32,22 @@ fn what_is_spare_is_split_and_an_overflow_has_none() {
     assert_eq!(spare(vec2(100.0, 50.0), vec2(60.0, 30.0)), vec2(20.0, 10.0));
     // Past the room on an axis it starts at that axis's beginning.
     assert_eq!(spare(vec2(100.0, 50.0), vec2(60.0, 80.0)), vec2(20.0, 0.0));
+}
+
+#[test]
+fn a_chart_zoomed_out_keeps_its_top_where_it_is_at_rest() {
+    let room = vec2(100.0, 200.0);
+    // At rest, 80 tall in a room 200 tall: centred, its top 60 down.
+    assert_eq!(place(room, vec2(60.0, 80.0), 80.0), vec2(20.0, 60.0));
+    // Zoomed out to 40 tall: still centred across, its top where it was.
+    assert_eq!(place(room, vec2(30.0, 40.0), 80.0), vec2(35.0, 60.0));
+    // In a room that follows it (no taller than at rest): at the top.
+    assert_eq!(
+        place(vec2(100.0, 40.0), vec2(30.0, 40.0), 80.0),
+        vec2(35.0, 0.0)
+    );
+    // Zoomed in past the room: from its top-left.
+    assert_eq!(place(room, vec2(300.0, 400.0), 80.0), vec2(0.0, 0.0));
 }
 
 #[test]
@@ -53,10 +66,10 @@ fn a_pan_keeps_the_chart_in_view_on_each_axis() {
 }
 
 #[test]
-fn zooming_out_stops_where_the_whole_chart_shows() {
-    let room = vec2(100.0, 100.0);
-    assert!((whole(vec2(400.0, 200.0), room) - 0.25).abs() < 1e-6);
-    assert_eq!(whole(vec2(50.0, 50.0), room), 1.0);
+fn zooming_out_stops_where_the_whole_chart_shows_across() {
+    assert!((whole(400.0, 100.0) - 0.25).abs() < 1e-6);
+    assert_eq!(whole(50.0, 100.0), 1.0);
+    assert_eq!(whole(0.0, -3.0), 0.0);
 }
 
 #[test]
@@ -76,8 +89,78 @@ fn a_zoom_keeps_the_point_under_the_anchor_where_it_is() {
     let chart = vec2(100.0, 100.0);
     let anchor = vec2(150.0, 100.0);
     let (from, to) = (1.0, 2.0);
-    let pan = zoomed_pan((vec2(0.0, 0.0), anchor), room, chart, (from, to));
-    let at = |scale: f32, pan| spare(room, chart * scale) + pan;
+    let pan = zoomed_pan((vec2(0.0, 0.0), anchor), room, (chart, 100.0), (from, to));
+    let at = |scale: f32, pan| place(room, chart * scale, 100.0) + pan;
     let under = |scale: f32, pan| (anchor - at(scale, pan)) / scale;
     assert!((under(from, vec2(0.0, 0.0)) - under(to, pan)).length() < 1e-4);
+}
+
+#[test]
+fn what_shows_is_the_share_of_the_chart_s_width_the_canvas_holds_at_the_floor() {
+    assert_eq!(shown(0.5, 200.0, 100.0), 1.0);
+    assert!((shown(0.5, 400.0, 100.0) - 0.5).abs() < 1e-6);
+    // An empty chart shows whole; a canvas with no room shows nothing.
+    assert_eq!(shown(0.5, 0.0, 10.0), 1.0);
+    assert_eq!(shown(0.5, 100.0, -4.0), 0.0);
+}
+
+#[test]
+fn a_chart_is_turned_by_width_alone() {
+    let floor = 0.5;
+    // 1000 wide its author's way, 200 or 1200 the other.
+    let (wide, narrow, wider) = (1000.0, 200.0, 1200.0);
+    // The other fits: turned, at the boundary both ways.
+    assert!(!turned(floor, wide, || narrow, 500.0));
+    assert!(turned(floor, wide, || narrow, 499.9));
+    // Neither fits across: the one that hides less, the author's on a tie.
+    assert!(turned(floor, wider, || wide, 300.0));
+    assert!(!turned(floor, wide, || wider, 300.0));
+    assert!(!turned(floor, wide, || wide, 300.0));
+    // The other way is not asked for when the author's fits.
+    assert!(!turned(floor, wide, || panic!("not needed"), 600.0));
+}
+
+#[test]
+fn hiding_part_means_one_thing_for_the_choice_and_for_the_edges() {
+    let (room, margin) = (vec2(100.0, 100.0), 12.0);
+    for over in [0.0, 6.0, 12.4, 12.6, 20.0, 30.0] {
+        let drawn = vec2(100.0 + over, 50.0);
+        let whole = shown(1.0, drawn.x, seen(room.x, margin)) == 1.0;
+        let cut = hidden(room, drawn, vec2(0.0, 0.0), margin).any();
+        assert_eq!(whole, !cut, "{over}");
+    }
+}
+
+#[test]
+fn the_edges_hidden_are_exactly_the_ones_the_chart_runs_past() {
+    let room = vec2(100.0, 100.0);
+    let none = Hidden::default();
+    // Whole in the room, or only into the margin: nothing.
+    assert_eq!(hidden(room, vec2(80.0, 80.0), vec2(10.0, 10.0), 12.0), none);
+    assert_eq!(
+        hidden(room, vec2(120.0, 120.0), vec2(-10.0, -10.0), 12.0),
+        none
+    );
+    assert!(!none.any());
+    // Wider than the canvas, from its start: the right edge only.
+    let right = hidden(room, vec2(300.0, 80.0), vec2(0.0, 10.0), 12.0);
+    assert_eq!(
+        right,
+        Hidden {
+            right: true,
+            ..none
+        }
+    );
+    assert!(right.any());
+    // Moved to its end, and taller: left, top and bottom.
+    let moved = hidden(room, vec2(300.0, 300.0), vec2(-200.0, -100.0), 12.0);
+    assert_eq!(
+        moved,
+        Hidden {
+            left: true,
+            top: true,
+            bottom: true,
+            right: false
+        }
+    );
 }
