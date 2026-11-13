@@ -139,28 +139,31 @@ fn navigate_pans_zooms_and_picks_into_a_selection() {
         .rect()
         .center();
     harness.hover_at(center);
-    harness.drag_at(center);
     harness.run_ok();
-    for step in [(30.0, 10.0), (60.0, 20.0)] {
-        harness.hover_at(center + egui::vec2(step.0, step.1));
+    for _ in 0..2 {
+        harness.event(egui::Event::Zoom(2.0));
         harness.run_ok();
     }
-    harness.drop_at(center + egui::vec2(60.0, 20.0));
-    harness.run_ok();
-    let here = &harness.state().view.view_state().components["g"];
-    assert!(here["pan"][0].as_f64().unwrap() > 0.0);
+    let zoom = harness.state().view.view_state().components["g"]["zoom"]
+        .as_f64()
+        .unwrap();
+    assert!(zoom > 1.0);
+    // Zoomed in, the graph is more than the canvas shows: a drag moves it.
     let center = harness
         .get_by_role_and_label(Role::Button, "Level One")
         .rect()
         .center();
     harness.hover_at(center);
+    harness.drag_at(center);
     harness.run_ok();
-    harness.event(egui::Event::Zoom(2.0));
+    for step in [(-30.0, -10.0), (-60.0, -20.0)] {
+        harness.hover_at(center + egui::vec2(step.0, step.1));
+        harness.run_ok();
+    }
+    harness.drop_at(center + egui::vec2(-60.0, -20.0));
     harness.run_ok();
-    let zoom = harness.state().view.view_state().components["g"]["zoom"]
-        .as_f64()
-        .unwrap();
-    assert!(zoom > 1.0);
+    let here = &harness.state().view.view_state().components["g"];
+    assert!(here["pan"][0].as_f64().unwrap() < 0.0, "{here}");
     // A click on a node picks it.
     harness
         .get_by_role_and_label(Role::Button, "Level Two")

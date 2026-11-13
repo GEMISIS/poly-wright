@@ -10,6 +10,11 @@ fn size() -> egui::Vec2 {
     egui::vec2(560.0, 520.0)
 }
 
+/// Room for [`EVERYTHING`] whole, at the least scale it is drawn at.
+fn wide() -> egui::Vec2 {
+    egui::vec2(3200.0, 520.0)
+}
+
 /// Every shape, edge style, arrow, label, a subgraph and some tones.
 const EVERYTHING: &str = "flowchart LR
   subgraph S[Group]
@@ -53,7 +58,7 @@ fn the_mermaid_source_is_a_fenced_block_or_the_whole_text() {
 
 #[test]
 fn a_diagram_draws_every_shape_and_reports_a_click_on_a_node() {
-    let mut harness = view_harness(Diagram, ViewBench::new(text(EVERYTHING)), size());
+    let mut harness = view_harness(Diagram, ViewBench::new(text(EVERYTHING)), wide());
     assert!(
         harness
             .query_by_role_and_label(Role::Button, "Box")
@@ -119,6 +124,7 @@ fn a_navigable_diagram_reports_pan_and_zoom() {
         navigate: true,
         ..ViewNeeds::default()
     };
+    // A chart too big for its canvas: a drag moves it toward its end.
     let mut harness = view_harness(Diagram, bench, size());
     let from = harness
         .get_by_role_and_label(Role::Button, "Box")
@@ -127,11 +133,11 @@ fn a_navigable_diagram_reports_pan_and_zoom() {
     harness.hover_at(from);
     harness.drag_at(from);
     harness.run_ok();
-    harness.hover_at(from + egui::vec2(40.0, -20.0));
+    harness.hover_at(from + egui::vec2(-40.0, -20.0));
     harness.run_ok();
-    harness.hover_at(from + egui::vec2(60.0, -30.0));
+    harness.hover_at(from + egui::vec2(-60.0, -30.0));
     harness.run_ok();
-    harness.drop_at(from + egui::vec2(60.0, -30.0));
+    harness.drop_at(from + egui::vec2(-60.0, -30.0));
     harness.run_ok();
     assert!(harness.state().responses.iter().any(|r| r.pan.is_some()));
     harness.hover_at(from);
@@ -188,13 +194,20 @@ fn a_garbled_pan_is_no_pan_and_an_empty_group_is_not_framed() {
 
 #[test]
 fn nodes_panned_out_of_view_are_not_clickable() {
-    let mut bench = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
+    // A chart too big for its canvas, moved as far as it goes: its start
+    // is out of view, its end is not.
+    let mut bench = ViewBench::new(text(EVERYTHING));
     bench.state = json!({"pan": [-5000.0, -5000.0]});
     let harness = view_harness(Diagram, bench, size());
     assert!(
         harness
-            .query_by_role_and_label(Role::Button, "First")
+            .query_by_role_and_label(Role::Button, "Box")
             .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Yellow")
+            .is_some()
     );
 }
 

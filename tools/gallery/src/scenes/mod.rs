@@ -29,6 +29,7 @@
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 //! | `fit.rs` | panels fitting their window: media over a long form, a list with a note and busy rows, tabs over a form, a sprite editor over its fields, a panel taller than its window | panels |
 //! | `media_files.rs` | pictures, sounds and videos opened from the file tree | editor |
+//! | `fit_diagram.rs` | a diagram taking its pane's room: a wide chart in groups and a tall one, alone and beside a list | panels |
 
 mod about;
 mod agent_editing;
@@ -44,6 +45,7 @@ mod drawer;
 mod editor;
 mod files;
 mod fit;
+mod fit_diagram;
 mod kit;
 mod landing;
 mod media_files;
@@ -178,5 +180,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(states::scenes());
     scenes.extend(buttons::scenes());
     scenes.extend(fit::scenes());
+    scenes.extend(fit_diagram::scenes());
     scenes
 }

@@ -79,9 +79,80 @@ fn moved_id() -> Id {
 /// Each panel's cuts: the pass it was drawn in, and what was cut.
 type Kept = BTreeMap<String, (u64, Vec<Cut>)>;
 
+/// The panel being drawn and the component of it whose view is drawing:
+/// its id on the panel (slot) and what it is called.
+#[derive(Clone, Default)]
+struct Current {
+    /// The panel.
+    panel: Option<String>,
+    /// The component's id and title.
+    component: Option<(String, String)>,
+}
+
+/// Where the context keeps what is being drawn.
+fn current_id() -> Id {
+    Id::unique("panel cut off current")
+}
+
+/// Change what is being drawn with `change`.
+fn drawing(ui: &Ui, change: impl FnOnce(&mut Current)) {
+    ui.data_mut(|data| change(data.get_temp_mut_or_default::<Current>(current_id())));
+}
+
+/// Say that the view of the component `component`, called `title`, draws
+/// now.
+pub(crate) fn enter(ui: &Ui, component: &str, title: &str) {
+    drawing(ui, |now| {
+        now.component = Some((component.to_owned(), title.to_owned()));
+    });
+}
+
+/// Say that the view that was drawing is done.
+pub(crate) fn leave(ui: &Ui) {
+    drawing(ui, |now| now.component = None);
+}
+
+/// Say that the panel that began is done: what draws after it is none of
+/// its.
+pub(crate) fn end(ui: &Ui) {
+    drawing(ui, |now| *now = Current::default());
+}
+
+/// Report that `part` of the view drawing now (`The title of node `a``) is
+/// cut by `by`, for a part that cannot say which component it is in.
+/// Nothing when no panel's view is drawing (a diagram in the shell's own
+/// pages).
+pub(crate) fn report_current(ui: &Ui, part: String, by: f32) {
+    let now: Current = ui
+        .data(|data| data.get_temp(current_id()))
+        .unwrap_or_default();
+    if let Current {
+        panel: Some(panel),
+        component: Some((component, title)),
+    } = now
+    {
+        keep(
+            ui,
+            Cut {
+                panel,
+                component,
+                title,
+                part: Some(part),
+                by,
+            },
+        );
+    }
+}
+
 /// Start a frame of `panel`: what it reported before is dropped.
 pub(crate) fn begin(ui: &Ui, panel: &str) {
     let pass = ui.ctx().cumulative_pass_nr();
+    drawing(ui, |now| {
+        *now = Current {
+            panel: Some(panel.to_owned()),
+            component: None,
+        };
+    });
     ui.data_mut(|data| {
         let kept: &mut Kept = data.get_temp_mut_or_default(kept_id());
         kept.insert(panel.to_owned(), (pass, Vec::new()));
@@ -96,7 +167,11 @@ pub(crate) fn report(ui: &Ui, cut: &dyn Fn() -> Cut, holds: f32, shown: f32) {
     if by <= SLACK {
         return;
     }
-    let cut = cut();
+    keep(ui, Cut { by, ..cut() });
+}
+
+/// Keep `cut` for its panel, when the panel began this frame.
+fn keep(ui: &Ui, cut: Cut) {
     let now = ui.ctx().cumulative_pass_nr();
     ui.data_mut(|data| {
         let kept: &mut Kept = data.get_temp_mut_or_default(kept_id());
@@ -104,7 +179,7 @@ pub(crate) fn report(ui: &Ui, cut: &dyn Fn() -> Cut, holds: f32, shown: f32) {
         if let Some((pass, cuts)) = kept.get_mut(&cut.panel)
             && *pass == now
         {
-            cuts.push(Cut { by, ..cut });
+            cuts.push(cut);
         }
     });
 }
