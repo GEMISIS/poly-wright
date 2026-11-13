@@ -250,8 +250,11 @@ apollo-compiler = "1"
 # shared context assembly (`context`) and hydration (`mime::hydrate`) of
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
-# release carries them; deny.toml allows this one git source. At 7adc4008
-# for three provider fixes for specialists' work: a model that answers with
+# release carries them; deny.toml allows this one git source. At 3b41258c,
+# an agent that rewrote a file it was fed has the rewritten file recorded
+# as its output (#1132), where it recorded the fed input; the change is in
+# the worker PolyWright links. An earlier pin brought
+# three provider fixes for specialists' work: a model that answers with
 # a picture or sound and no text is sent the stage's prompt instead of the
 # word "Begin." (#1116); an OpenRouter model that only draws is called on
 # OpenRouter's Images endpoint instead of chat, where it failed (#1117); and
@@ -282,18 +285,18 @@ apollo-compiler = "1"
 # call; and #1099/#1101, which retired `default_provider`: PolyWright relies
 # on `provider_order` being the one routing setting, with an empty order
 # meaning no provider is set up.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "7adc40083068e220b84cbb57078a4759848a23da" }
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "3b41258ce1b36ece680d05ece452ed24280db425" }
 # Leviath's region kinds (polywright-project-agent), and its spawn-time
 # resolver, which polywright-leviath runs in process behind `offline-check`
 # so a test checks a launch the way Leviath checks it.
-leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "7adc40083068e220b84cbb57078a4759848a23da" }
+leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "3b41258ce1b36ece680d05ece452ed24280db425" }
 # Leviath's `ResolveEnv` is an async trait, so the offline check's machine
 # implements it with the crate Leviath declares it with.
 async-trait = "0.1"
 # Leviath's provider implementations, which the Project Agent runs its turns
 # on in process (polywright-llm): the same streaming, failover and reasoning
 # replay a Leviath run uses, over the user's own Leviath credentials.
-leviath-providers = { git = "https://github.com/GEMISIS/leviath", rev = "7adc40083068e220b84cbb57078a4759848a23da" }
+leviath-providers = { git = "https://github.com/GEMISIS/leviath", rev = "3b41258ce1b36ece680d05ece452ed24280db425" }
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,
