@@ -101,6 +101,15 @@ pub fn read_kept<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Li
 /// The media families a length applies to.
 const TIMED: [&str; 2] = ["audio/*", "video/*"];
 
+/// The timed media family (`audio/*` or `video/*`) a part taking `accepts`
+/// makes: the first family any type it takes falls under. `None` for a part
+/// that takes neither.
+pub fn timed_family(accepts: &[String]) -> Option<&'static str> {
+    TIMED
+        .into_iter()
+        .find(|family| accepts.iter().any(|kind| overlaps(family, kind)))
+}
+
 /// Keep in `limits` that `model` made `made` seconds when asked for
 /// `asked`, at `at`, when that is a shortfall and the most the model was
 /// seen to make: a first record, or one longer than the one kept. Whether
@@ -136,7 +145,7 @@ pub fn ceiling(makers: &[ModelInfo], limits: &Limits) -> Option<f64> {
 
 /// The models set up that could make a sound or clip of the family `mime`
 /// for `purpose` ([`makers_of`]), in the catalog's order.
-pub(crate) fn makers_for(
+pub fn makers_for(
     catalog: &Catalog<'_>,
     unfit: &UnfitMarks,
     mime: &str,

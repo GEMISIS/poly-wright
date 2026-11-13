@@ -228,6 +228,7 @@ fn record(job: PiecesJob) -> TaskRecord {
         animation: None,
         pieces: Some(job),
         makes: vec!["image/*".to_string()],
+        passed_over: None,
     };
     TaskRecord {
         id: task(),

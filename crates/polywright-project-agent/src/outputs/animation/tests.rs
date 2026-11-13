@@ -53,6 +53,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         animation: Some(job),
         pieces: None,
         makes: Vec::new(),
+        passed_over: None,
     };
     TaskRecord {
         id: task(),

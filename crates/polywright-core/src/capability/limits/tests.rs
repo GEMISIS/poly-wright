@@ -141,6 +141,18 @@ fn only_a_shortfall_is_noted_by_the_bare_model_and_the_longest_is_kept() {
 }
 
 #[test]
+fn a_part_s_timed_family_is_the_one_its_accepted_types_fall_under() {
+    let takes = |types: &[&str]| types.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        timed_family(&takes(&["audio/mpeg", "audio/wav"])),
+        Some("audio/*")
+    );
+    assert_eq!(timed_family(&takes(&["video/mp4"])), Some("video/*"));
+    assert_eq!(timed_family(&takes(&["image/png"])), None);
+    assert_eq!(timed_family(&[]), None);
+}
+
+#[test]
 fn a_ceiling_needs_every_maker_s_record_and_is_the_longest_of_them() {
     let makers = &models()[..2];
     let mut limits = Limits::new();

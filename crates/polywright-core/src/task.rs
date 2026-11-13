@@ -349,6 +349,24 @@ pub struct RunOutput {
 /// holds here is what it made.
 pub const MADE_REGION: &str = "made";
 
+/// The models a task's run was started without, because each was recorded
+/// as unable to make as long a sound or clip as its part asks
+/// ([`crate::capability::limits`]). Kept with the task, so what it made is
+/// laid to the model it ran on, and its notes say so after a reopen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassedOver {
+    /// The stage of its agent's graph that makes the part.
+    pub stage: String,
+    /// The length its part asked, in milliseconds.
+    pub asked_ms: u64,
+    /// Each model left out, by its bare name, with the most it was recorded
+    /// to make, in milliseconds.
+    pub gone: Vec<(String, u64)>,
+    /// The model the stage started on: the first of its list as the run
+    /// had it that is set up, by its bare name.
+    pub started: String,
+}
+
 /// What a task makes of the files its run hands back, when its agent
 /// produces items of the project's kinds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +411,11 @@ pub struct ItemPlan {
     /// ledger has changed since it started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repairing: Option<String>,
+    /// The models its run was started without for the length its part
+    /// asks, when it was started without any. A record from before it was
+    /// kept has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_over: Option<PassedOver>,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -1400,11 +1423,23 @@ mod tests {
                 animation: None,
                 pieces: None,
                 makes: vec!["image/*".to_string()],
+                passed_over: Some(PassedOver {
+                    stage: "draw".to_string(),
+                    asked_ms: 60_000,
+                    gone: vec![("short-1".to_string(), 30_800)],
+                    started: "long-2".to_string(),
+                }),
             }),
             ..TaskLanding::default()
         });
         let json = serde_json::to_string(&record).unwrap();
         assert_eq!(serde_json::from_str::<TaskRecord>(&json).unwrap(), record);
+        // A plan saved before what was passed over was kept still loads.
+        let old = r#"{"agent":"a","produces":[]}"#;
+        assert_eq!(
+            serde_json::from_str::<ItemPlan>(old).unwrap().passed_over,
+            None
+        );
         let bare: TaskResult = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
         assert_eq!(bare.outputs, vec![]);
         let plan: ItemPlan = serde_json::from_str(r#"{"agent":"a","produces":[]}"#).unwrap();

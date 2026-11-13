@@ -38,6 +38,7 @@ fn what_a_task_was_fed_is_read_once_and_kept_whatever_its_copy_becomes() {
         animation: None,
         pieces: None,
         makes: Vec::new(),
+        passed_over: None,
     };
     let changes = [
         FileChange::Added("levels/new.json".to_owned()),

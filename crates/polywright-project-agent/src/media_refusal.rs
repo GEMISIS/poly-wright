@@ -151,6 +151,11 @@ impl Service {
             .into_iter()
             .find(|stage| stage.stage == last)
             .filter(|stage| !stage.writes.is_empty() && stage.purpose.is_some())?;
+        // A run started without models recorded too short for its part
+        // was on the one it started on ([`crate::pass_over`]).
+        if let Some(model) = crate::pass_over::started_on(record, &stage.stage) {
+            return Some((stage, model));
+        }
         // The graph a dispatch runs, which may re-route what the saved one
         // names. One that would wait ran on nothing, so nothing is to blame.
         let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
