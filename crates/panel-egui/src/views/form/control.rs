@@ -108,6 +108,8 @@ pub fn control(
             let slider = field.slider && place == Place::Form;
             let (response, number) = number_control(ui, field, place.label(field), slider, current);
             place.name(ui, &response);
+            // A number nobody set, left alone, is not an edit.
+            let number = number?;
             Edit::when(number, response.changed(), settled(&response))
         }
         FieldKind::Bool => {
@@ -226,17 +228,20 @@ pub fn strings(
 
 /// A number control for `field`, labelled `label`, a slider when `slider`
 /// (and bounded): its response, and the number it holds now (kept within
-/// the field's bounds, whole for an integer).
+/// the field's bounds, whole for an integer). A number nobody set
+/// (`current` holds none) shows as an empty field, and is `None` until the
+/// user gives it one.
 pub fn number_control(
     ui: &mut Ui,
     field: &Field,
     label: &str,
     slider: bool,
     current: &Value,
-) -> (Response, Value) {
+) -> (Response, Option<Value>) {
     let integer = field.kind == FieldKind::Integer;
     let low = field.min.unwrap_or(f64::NEG_INFINITY);
     let high = field.max.unwrap_or(f64::INFINITY);
+    let unset = current.as_f64().is_none();
     let mut number = current.as_f64().unwrap_or(0.0).clamp(low, high.max(low));
     let spec = NumberSpec {
         label,
@@ -251,9 +256,10 @@ pub fn number_control(
         integer,
         unit: field.unit.as_deref(),
     };
-    let response = controls::number(ui, &spec, &mut number);
+    let response = controls::number_or_unset(ui, &spec, &mut number, unset);
     let number = if integer { number.round() } else { number };
-    (response, number_json(number))
+    let given = !unset || response.changed();
+    (response, given.then(|| number_json(number)))
 }
 
 /// What a multi-select holds once its chips are `picked`: the `chosen`

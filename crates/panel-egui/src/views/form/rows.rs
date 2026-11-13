@@ -315,7 +315,7 @@ impl Table<'_> {
                         ui.spacing_mut().item_spacing.x = spacing;
                         let id = self.id.with(at).with(&column.key);
                         let name = format!("{} {}", column.label, at + 1);
-                        let value = row.get(&column.key).unwrap_or(&Value::Null);
+                        let value = column.held(row.get(&column.key)).unwrap_or(&Value::Null);
                         let edit = control::control(ui, column, id, Place::Cell(&name), value);
                         if let Some(edit) = edit {
                             if edit.changed {

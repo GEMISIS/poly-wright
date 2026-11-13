@@ -6,6 +6,7 @@
 //! |---|---|---|
 //! | `view-field-grid` | `view.field_grid` | `ctl.field_edit`, `ctl.annotate` |
 //! | `view-field-grid-rows` | `view.field_grid` (a tile set's three tiles as rows) | `ctl.field_edit` |
+//! | `view-field-grid-unset-cells` | `view.field_grid` (rows leaving a number, a number with a default and a tick box unset) | `ctl.field_edit` |
 //! | `view-field-grid-where` | `view.field_grid` (links that take only some items: none held, two, one flagged) | `ctl.field_edit` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
@@ -81,6 +82,58 @@ parts:
             "Tile set",
             "view.field_grid",
             "{ item: tileset/pond }",
+            "    controllers: [ctl.field_edit]\n",
+        );
+        kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// A character's states as rows, two of them leaving out what the kind
+/// has a default for or nothing at all (#337): the unset whole number (at
+/// least 1, no default) shows empty, not as its least, the unset number
+/// shows its default, and the unset tick box shows its default of on. The
+/// last row sets them all. A number field of the form, also unset, shows
+/// empty above.
+fn unset_cells() -> Scene {
+    Scene::script("view-field-grid-unset-cells", |stage| {
+        let kind = r#"
+id: character
+name: Character
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    fps: { type: integer, minimum: 1, description: Frames per second of a state with none of its own }
+    states:
+      type: array
+      items:
+        type: object
+        x-order: [name, frames, fps, speed, loop]
+        properties:
+          name: { type: string }
+          frames: { type: integer, minimum: 1 }
+          fps: { type: integer, minimum: 1 }
+          speed: { type: number, default: 1.5 }
+          loop: { type: boolean, default: true }
+"#;
+        let model = crate::model::Model::new(&[kind]);
+        model.create(
+            "character",
+            "hero",
+            json!({
+                "title": "Hero",
+                "states": [
+                    {"name": "idle", "frames": 4},
+                    {"name": "walk", "frames": 6},
+                    {"name": "jump", "frames": 3, "fps": 12, "speed": 2.5, "loop": false}
+                ]
+            }),
+        );
+        let yaml = kit::single(
+            "character-form",
+            "Character",
+            "view.field_grid",
+            "{ item: character/hero }",
             "    controllers: [ctl.field_edit]\n",
         );
         kit::open(stage, model, &[&yaml]);
@@ -251,6 +304,7 @@ pub fn scenes() -> Vec<Scene> {
         files(),
         unnamed(),
         tile_rows(),
+        unset_cells(),
         ref_where(),
         scene(
             "view-gallery",

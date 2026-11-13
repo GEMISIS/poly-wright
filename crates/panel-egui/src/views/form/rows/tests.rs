@@ -538,3 +538,102 @@ fn a_table_counts_a_list_of_objects() {
     assert_eq!(crate::views::table::cell(&item, "empty"), "[]");
     assert_eq!(crate::views::table::cell(&item, "words"), "a");
 }
+
+/// A list of states, as a sprite's: a name, a whole `fps` of at least 1 with
+/// no default, a `rate` defaulting to 8 and a `loop` that defaults to on.
+fn states(list: Value) -> ViewBench {
+    let item = crate::tests::item("sprite", "hero", json!({"states": list}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "sprite".into(),
+        json!({"type": "object", "properties": {"states": {"type": "array", "items": {
+            "type": "object",
+            "x-order": ["name", "fps", "rate", "loop"],
+            "properties": {
+                "name": {"type": "string"},
+                "fps": {"type": "integer", "minimum": 1},
+                "rate": {"type": "number", "default": 8},
+                "loop": {"type": "boolean", "default": true}
+            }
+        }}}}),
+    );
+    bench
+}
+
+fn spin(harness: &egui_kittest::Harness<'static, ViewBench>, name: &str) -> Option<String> {
+    harness
+        .get_by_role_and_label(Role::SpinButton, name)
+        .accesskit_node()
+        .value()
+}
+
+fn two_states() -> Value {
+    json!([{"name": "idle"}, {"name": "walk", "fps": 12, "rate": 2, "loop": false}])
+}
+
+#[test]
+fn a_cell_with_no_value_shows_its_columns_default() {
+    let harness = view_harness(FieldGrid, states(two_states()), size());
+    assert_eq!(spin(&harness, "Rate 1").as_deref(), Some("8"));
+    assert_eq!(spin(&harness, "Rate 2").as_deref(), Some("2"));
+    let on = |name: &str| harness.get_by_label(name).accesskit_node().toggled();
+    assert_eq!(on("Loop 1"), Some(egui::accesskit::Toggled::True));
+    assert_eq!(on("Loop 2"), Some(egui::accesskit::Toggled::False));
+}
+
+#[test]
+fn a_number_cell_with_no_value_and_no_default_is_empty_not_its_minimum() {
+    let harness = view_harness(FieldGrid, states(two_states()), size());
+    assert_eq!(spin(&harness, "Fps 1").as_deref(), Some(""));
+    assert_eq!(spin(&harness, "Fps 2").as_deref(), Some("12"));
+}
+
+#[test]
+fn showing_defaults_and_an_empty_number_commits_nothing() {
+    let mut harness = view_harness(FieldGrid, states(two_states()), size());
+    for name in ["Fps 1", "Rate 1"] {
+        harness
+            .get_by_role_and_label(Role::SpinButton, name)
+            .focus();
+        harness.run_ok();
+        harness.key_press(egui::Key::Enter);
+        harness.run_ok();
+    }
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
+}
+
+#[test]
+fn typing_into_an_empty_number_cell_commits_the_number() {
+    let mut harness = view_harness(FieldGrid, states(two_states()), size());
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 1")
+        .focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 1")
+        .type_text("6");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let states = last(&harness, "/states");
+    assert_eq!(states[0], json!({"name": "idle", "fps": 6}));
+    assert_eq!(states[1], two_states()[1]);
+}
+
+#[test]
+fn emptying_a_number_cell_that_was_set_brings_its_value_back() {
+    // A number can't be unset by emptying it: the old value stays.
+    let mut harness = view_harness(FieldGrid, states(two_states()), size());
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 2")
+        .focus();
+    harness.run_ok();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.key_press(egui::Key::Backspace);
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert_eq!(spin(&harness, "Fps 2").as_deref(), Some("12"));
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
+}
