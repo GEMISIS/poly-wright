@@ -43,9 +43,35 @@ pub struct Cut {
     pub part: Option<String>,
     /// How many points of it don't show.
     pub by: f32,
+    /// How much of it doesn't show, in words, when its points alone don't
+    /// say it plainly (a chart's share of its width); `None` says the
+    /// points.
+    pub how: Option<String>,
+    /// What its panel's writer can do about it, when the measure knows;
+    /// `None` leaves that to whoever reads it.
+    pub fix: Option<String>,
+    /// Whether it sends its panel back to its writer: false for the one
+    /// cut accepted as it is, a chart wider than the whole panel at its
+    /// smallest readable size.
+    pub blocks: bool,
 }
 
 impl Cut {
+    /// Nothing cut yet of the component `component`, called `title`, on
+    /// the panel `panel`: no part, by nothing, and blocking.
+    pub fn new(panel: &str, component: &str, title: &str) -> Self {
+        Self {
+            panel: panel.to_owned(),
+            component: component.to_owned(),
+            title: title.to_owned(),
+            part: None,
+            by: 0.0,
+            how: None,
+            fix: None,
+            blocks: true,
+        }
+    }
+
     /// What is cut off, in a sentence: "The right side in Frames
     /// (`frames`) is cut off: 30 points of it don't show."
     pub fn words(&self) -> String {
@@ -53,11 +79,13 @@ impl Cut {
             .part
             .as_ref()
             .map_or_else(String::new, |part| format!("{part} in "));
+        let how = self
+            .how
+            .clone()
+            .unwrap_or_else(|| format!("{} points of it don't show.", self.by.round()));
         format!(
-            "{part}{} (`{}`) is cut off: {} points of it don't show.",
-            self.title,
-            self.component,
-            self.by.round()
+            "{part}{} (`{}`) is cut off: {how}",
+            self.title, self.component
         )
     }
 }
@@ -87,6 +115,9 @@ struct Current {
     panel: Option<String>,
     /// The component's id and title.
     component: Option<(String, String)>,
+    /// The widest a view of the panel can be: inside a card as wide as
+    /// the panel.
+    widest: f32,
 }
 
 /// Where the context keeps what is being drawn.
@@ -123,34 +154,33 @@ pub(crate) fn end(ui: &Ui) {
 /// Nothing when no panel's view is drawing (a diagram in the shell's own
 /// pages).
 pub(crate) fn report_current(ui: &Ui, part: String, by: f32) {
-    let now: Current = ui
-        .data(|data| data.get_temp(current_id()))
-        .unwrap_or_default();
-    if let Current {
-        panel: Some(panel),
-        component: Some((component, title)),
-    } = now
-    {
-        keep(
-            ui,
-            Cut {
-                panel,
-                component,
-                title,
-                part: Some(part),
-                by,
-            },
-        );
+    if let Some((cut, _)) = here(ui) {
+        let part = Some(part);
+        keep(ui, Cut { part, by, ..cut });
     }
 }
 
-/// Start a frame of `panel`: what it reported before is dropped.
-pub(crate) fn begin(ui: &Ui, panel: &str) {
+/// What a part drawing now would be cut in, for a part that cannot say
+/// which component it is in: nothing cut yet of the component whose view
+/// draws ([`Cut::new`]), and the widest a view of its panel can be. `None`
+/// when no panel's view is drawing (a diagram in the shell's own pages).
+pub(crate) fn here(ui: &Ui) -> Option<(Cut, f32)> {
+    let now: Current = ui
+        .data(|data| data.get_temp(current_id()))
+        .unwrap_or_default();
+    let (panel, (component, title)) = now.panel.zip(now.component)?;
+    Some((Cut::new(&panel, &component, &title), now.widest))
+}
+
+/// Start a frame of `panel`, whose views are at most `widest` wide (one
+/// alone in a row, on its card): what it reported before is dropped.
+pub(crate) fn begin(ui: &Ui, panel: &str, widest: f32) {
     let pass = ui.ctx().cumulative_pass_nr();
     drawing(ui, |now| {
         *now = Current {
             panel: Some(panel.to_owned()),
             component: None,
+            widest,
         };
     });
     ui.data_mut(|data| {
@@ -171,7 +201,7 @@ pub(crate) fn report(ui: &Ui, cut: &dyn Fn() -> Cut, holds: f32, shown: f32) {
 }
 
 /// Keep `cut` for its panel, when the panel began this frame.
-fn keep(ui: &Ui, cut: Cut) {
+pub(crate) fn keep(ui: &Ui, cut: Cut) {
     let now = ui.ctx().cumulative_pass_nr();
     ui.data_mut(|data| {
         let kept: &mut Kept = data.get_temp_mut_or_default(kept_id());

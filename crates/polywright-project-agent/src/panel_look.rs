@@ -24,7 +24,10 @@
 //! table where an editor belongs) sends the panel back to its writer with
 //! the findings as fields; polish (a duplicate heading, emphasis, spacing,
 //! alignment or naming) is kept with the panel in its task's summary for a
-//! later pass.
+//! later pass. What the camera measured as cut off sends the panel back by
+//! the measure alone, whatever the vision model made of it
+//! ([`measured::hold`]); the one cut accepted as it is, a chart too wide for
+//! the whole panel, is kept with its polish.
 //!
 //! The vision model is told what each component on screen takes, by the catalog
 //! ([`shapes`]), and which states are the runtime's: a blocking finding
@@ -67,6 +70,9 @@ use polywright_core::panel::{PanelStorage, panel_path};
 use polywright_core::worker::ModelSnapshot;
 
 mod critique;
+mod measured;
+
+pub use measured::Measured;
 
 use crate::scene_media::{NoMedia, SceneMedia, StoreMedia};
 use crate::service::{BusyGuard, Service};
@@ -197,10 +203,10 @@ pub trait PanelCamera: Send + Sync {
 pub struct Shot {
     /// The picture, as PNG bytes.
     pub png: Vec<u8>,
-    /// What was measured as cut off once its layout settled, each in a
-    /// sentence (`panel_egui::cutoff::Cut::words`): what a component holds
-    /// that it doesn't show.
-    pub cut: Vec<String>,
+    /// What was measured as cut off once its layout settled
+    /// (`panel_egui::cutoff::Cut`): what a component holds that it doesn't
+    /// show.
+    pub cut: Vec<Measured>,
     /// Whether its layout settled before it was drawn: when it didn't,
     /// nothing was measured (`cut` is empty), since what a layout still
     /// moving cuts off is not the panel's.
@@ -239,6 +245,9 @@ Blocking (the panel is sent back for these alone):
 no items, nothing says what to do first.
 - broken: something is drawn broken, or shows an error.
 - unreadable: text can't be read: clipped, cut off, too faint or too small.
+- cut: something measured as cut off (listed after the screenshots), or a diagram whose chart \
+opens with part of it hidden past a faded edge, behind \"Show all\": a chart doesn't scroll \
+inside its component. Never one listed as accepted: no layout shows it whole.
 - overlapping: elements overlap, or one is stretched to fill the window (a badge or a row as \
 tall as the panel).
 - controls: a control the brief asks for is not there, or the primary action is not visible \
@@ -593,10 +602,16 @@ impl Shots {
     /// vision model; `None` when nothing was.
     fn cut_words(&self) -> Option<String> {
         let shots = self.shots();
-        let lines: Vec<String> = shots
-            .iter()
-            .flat_map(|(name, shot)| shot.cut.iter().map(move |cut| format!("- {name}: {cut}")))
-            .collect();
+        let listed = |blocks: bool| -> Vec<String> {
+            shots
+                .iter()
+                .flat_map(|(name, shot)| {
+                    let cuts = shot.cut.iter().filter(move |cut| cut.blocks == blocks);
+                    cuts.map(move |cut| format!("- {name}: {}", cut.words))
+                })
+                .collect()
+        };
+        let (lines, accepted) = (listed(true), listed(false));
         let unsettled: Vec<&str> = shots
             .iter()
             .filter(|(_, shot)| !shot.settled)
@@ -609,6 +624,13 @@ impl Shots {
                  hold:\n{}\nReport each as a blocking finding on its component: what it holds \
                  is cut off.",
                 lines.join("\n")
+            ));
+        }
+        if !accepted.is_empty() {
+            words.push_str(&format!(
+                "\n\nMeasured too, and accepted as they are (no layout of the panel shows them \
+                 whole at a readable size): never report these, nor ask for them to fit:\n{}",
+                accepted.join("\n")
             ));
         }
         if !unsettled.is_empty() {
@@ -681,12 +703,18 @@ pub(crate) fn named_agents(spec: &PanelSpec) -> Vec<String> {
 
 impl Look {
     /// Draw, keep, ask and leave the verdict: one that can't be had is left
-    /// as unjudged, so the writer never waits on it.
+    /// as unjudged, so the writer never waits on it. The measure needs no
+    /// model: a look drawn but not judged is held to what it measured, a
+    /// repair when a cut blocks.
     fn run(self, runtime: &tokio::runtime::Handle) {
         let hash = &self.request.hash;
-        let judged = self.draw().and_then(|shots| self.judge(runtime, &shots));
-        let verdict =
-            judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why).answering(&self.request));
+        let unjudged = |why: String| LookVerdict::unjudged(hash, &why).answering(&self.request);
+        let verdict = match self.draw() {
+            Err(why) => unjudged(why),
+            Ok(shots) => self
+                .judge(runtime, &shots)
+                .unwrap_or_else(|why| measured::hold(unjudged(why), &shots.measured(), &self.spec)),
+        };
         look_desk::write_verdict(&self.work, &self.id, &verdict);
     }
 
@@ -811,6 +839,8 @@ impl Look {
             }
         };
         let verdict = critique.verdict(&self.request, &self.spec);
+        // What was measured blocks whatever the vision model made of it.
+        let verdict = measured::hold(verdict, &shots.measured(), &self.spec);
         let (blocking, polish) = (verdict.problems.len(), verdict.polish.len());
         match blocking {
             0 => tracing::info!(panel = %id, polish, "a written panel looks right"),

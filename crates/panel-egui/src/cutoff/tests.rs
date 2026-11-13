@@ -5,11 +5,8 @@ use super::*;
 /// A cut of `component` on the panel `panel`, with `part`.
 fn cut(panel: &str, component: &str, part: Option<&str>) -> Cut {
     Cut {
-        panel: panel.to_owned(),
-        component: component.to_owned(),
-        title: "Fields".to_owned(),
         part: part.map(str::to_owned),
-        by: 0.0,
+        ..Cut::new(panel, component, "Fields")
     }
 }
 
@@ -39,11 +36,11 @@ fn a_cut_says_what_and_by_how_much() {
 fn only_what_the_last_frame_drew_reports_and_within_slack_is_whole() {
     let ctx = Context::default();
     frame(&ctx, |ui| {
-        begin(ui, "old");
+        begin(ui, "old", 600.0);
         report(ui, &|| cut("old", "a", None), 300.0, 100.0);
     });
     frame(&ctx, |ui| {
-        begin(ui, "new");
+        begin(ui, "new", 600.0);
         report(
             ui,
             &|| panic!("nothing is cut, so nothing is made"),
@@ -81,7 +78,7 @@ fn a_part_that_cannot_say_its_panel_reports_to_the_one_drawing() {
     frame(&ctx, |ui| report_current(ui, "a".to_owned(), 5.0));
     assert_eq!(cut_off(&ctx), Vec::new());
     frame(&ctx, |ui| {
-        begin(ui, "board");
+        begin(ui, "board", 600.0);
         // A panel with no view drawing has no component to name.
         report_current(ui, "nothing".to_owned(), 5.0);
         enter(ui, "form", "Sign-up");

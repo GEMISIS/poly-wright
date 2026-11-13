@@ -96,7 +96,10 @@ impl PanelView {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
                 states::forget_notices(ui);
-                cutoff::begin(ui, &self.spec.panel_id);
+                // A view alone in a row is on a card as wide as the panel:
+                // inside its padding and its edge.
+                let widest = ui.available_width() - 2.0 * (theme.card_padding + 1.0);
+                cutoff::begin(ui, &self.spec.panel_id, widest);
                 let header = self.header_now();
                 self.header_block(ui, host, &header, "wide", theme, out);
                 let body: Vec<Arc<Instance>> = self
@@ -471,12 +474,9 @@ impl PanelView {
                             .auto_shrink([false, true])
                             .show(ui, |ui| view.render(ui, &cx, &slice, &props, &mut state));
                         let (natural, taken) = (shown.content_size.y, shown.inner_rect.height());
-                        let cut = || cutoff::Cut {
-                            panel: self.spec.panel_id.clone(),
-                            component: instance.id.clone(),
-                            title: self.title_of(instance),
-                            part: None,
-                            by: 0.0,
+                        let cut = || {
+                            let title = self.title_of(instance);
+                            cutoff::Cut::new(&self.spec.panel_id, &instance.id, &title)
                         };
                         cutoff::report(ui, &cut, natural, taken);
                         (shown.inner, [taken, natural])

@@ -108,6 +108,10 @@ pub struct Scene {
     pub name: &'static str,
     /// What it draws.
     pub kind: Kind,
+    /// Whether it shows a diagram's chart cut off on purpose (what a
+    /// panel's look sends back to its writer): the chart's own cut is
+    /// listed, and any other cut still fails it.
+    pub shows_cut: bool,
 }
 
 impl Scene {
@@ -116,6 +120,15 @@ impl Scene {
         Self {
             name,
             kind: Kind::Script(Box::new(run)),
+            shows_cut: false,
+        }
+    }
+
+    /// It, showing a panel that cuts something off on purpose.
+    pub fn showing_cut(self) -> Self {
+        Self {
+            shows_cut: true,
+            ..self
         }
     }
 
@@ -128,6 +141,7 @@ impl Scene {
                 prefs: None,
                 run,
             },
+            shows_cut: false,
         }
     }
 
@@ -146,6 +160,7 @@ impl Scene {
                 prefs: Some(prefs),
                 run,
             },
+            shows_cut: false,
         }
     }
 }

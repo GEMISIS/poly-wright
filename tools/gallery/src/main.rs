@@ -144,12 +144,24 @@ fn render(scene: &Scene, args: &Args) -> Result<(usize, Vec<String>)> {
                 .with_context(|| format!("writing {}", path.display()))?;
             println!("  {}", path.display());
             // A panel that shows less than it holds fails the scene, by
-            // what is cut; its picture is kept to look at.
-            if !cut.is_empty() {
+            // what is cut; its picture is kept to look at. A scene showing
+            // a cut on purpose lists its chart's own cut, and fails on any
+            // other.
+            let (meant, failed): (Vec<_>, Vec<_>) = cut.iter().partition(|cut| {
+                scene.shows_cut && cut.part.as_deref() == Some(panel_egui::views::flow::CHART)
+            });
+            for cut in meant {
+                println!("    cuts off, as meant: {}: {}", cut.panel, cut.words());
+            }
+            if !failed.is_empty() {
+                let said: Vec<String> = failed
+                    .iter()
+                    .map(|cut| format!("{}: {}", cut.panel, cut.words()))
+                    .collect();
                 cuts.push(format!(
                     "{} cuts off:\n  {}",
                     path.display(),
-                    cut.join("\n  ")
+                    said.join("\n  ")
                 ));
             }
             written += 1;

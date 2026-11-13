@@ -30,6 +30,8 @@ struct FakeCamera {
     blocked: Mutex<Vec<Vec<String>>>,
     /// The tabs each shot opened.
     tabs: Mutex<Vec<Vec<(String, usize)>>>,
+    /// What every shot measures as cut off.
+    cut: Mutex<Vec<Measured>>,
 }
 
 impl PanelCamera for FakeCamera {
@@ -54,12 +56,12 @@ impl PanelCamera for FakeCamera {
         match first {
             true => Ok(Shot {
                 png: b"png".to_vec(),
-                cut: Vec::new(),
+                cut: self.cut.lock().unwrap().clone(),
                 settled: true,
             }),
             false => self.picture.clone().map(|png| Shot {
                 png,
-                cut: Vec::new(),
+                cut: self.cut.lock().unwrap().clone(),
                 settled: true,
             }),
         }
@@ -115,6 +117,7 @@ fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeC
         seen: Mutex::default(),
         blocked: Mutex::default(),
         tabs: Mutex::default(),
+        cut: Mutex::default(),
     });
     rig.camera = Some(camera.clone());
     (rig.unit(), camera)
@@ -1018,11 +1021,21 @@ fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
 }
 
-/// A shot of `png` with `cut` measured.
+/// A cut of `fields` measured as `words`, blocking or not.
+pub(super) fn measured(words: &str, blocks: bool) -> Measured {
+    Measured {
+        component: "fields".to_owned(),
+        words: words.to_owned(),
+        fix: None,
+        blocks,
+    }
+}
+
+/// A shot of `png` with `cut` measured, each blocking.
 fn shot(cut: &[&str]) -> Shot {
     Shot {
         png: b"png".to_vec(),
-        cut: cut.iter().map(|cut| (*cut).to_owned()).collect(),
+        cut: cut.iter().map(|cut| measured(cut, true)).collect(),
         settled: true,
     }
 }
@@ -1030,20 +1043,29 @@ fn shot(cut: &[&str]) -> Shot {
 #[test]
 fn what_was_measured_as_cut_off_is_told_beside_its_screenshot() {
     let cut = "Fields (`fields`) is cut off: 120 points of it don't show.";
+    let accepted = "The chart in Map (`fields`) is cut off: it is accepted as it is.";
+    let mut both = shot(&[cut]);
+    both.cut.push(measured(accepted, false));
     let shots = Shots {
-        populated: vec![
-            (TabView::default(), shot(&[cut])),
-            (TabView::default(), shot(&[])),
-        ],
+        populated: vec![(TabView::default(), both), (TabView::default(), shot(&[]))],
         itemless: Vec::new(),
         empty: shot(&[]),
     };
     let words = shots.cut_words().expect("a cut is told");
     assert!(
-        words.contains(&format!("- with-items-1.png: {cut}")),
+        words.contains(&format!("- with-items-1.png: {cut}\nReport each")),
         "{words}"
     );
     assert!(words.contains("blocking finding"), "{words}");
+    // What is accepted is told apart, never to be reported.
+    assert!(
+        words.contains(&format!(
+            "accepted as they are (no layout of the panel shows them whole at a readable \
+             size): never report these, nor ask for them to fit:\n- with-items-1.png: {accepted}"
+        )),
+        "{words}"
+    );
+    assert_eq!(shots.measured().len(), 2);
     assert_eq!(shots.named().len(), 3);
     let whole = Shots {
         populated: vec![(TabView::default(), shot(&[]))],
@@ -1067,4 +1089,76 @@ fn what_was_measured_as_cut_off_is_told_beside_its_screenshot() {
         "{words}"
     );
     assert!(!words.contains("blocking finding"), "{words}");
+}
+
+#[test]
+fn a_chart_cut_off_sends_its_panel_back_though_the_vision_model_calls_it_polish() {
+    // #315: the look saw the diagram cut and filed it as polish, and the
+    // panel landed with it. The first write is sent back by the measure;
+    // rewritten so the chart shows whole, the second lands.
+    let as_polish = critiqued(serde_json::json!({
+        "ok": true,
+        "findings": [{
+            "severity": "polish",
+            "component": "main",
+            "action": "rearrange",
+            "problem": "The diagram is wider than its pane.",
+            "fix": "Make the diagram fit the pane on first view."
+        }],
+        "summary": "Usable."
+    }));
+    let (unit, camera) = story(Ok(b"png".to_vec()), vec![as_polish, critiqued(good())]);
+    let chart = Measured {
+        component: "main".to_owned(),
+        words: "The chart in Main (`main`) is cut off: 38% of its width doesn't show across \
+                when it opens."
+            .to_owned(),
+        fix: Some("Give `main` the width its chart needs.".to_owned()),
+        blocks: true,
+    };
+    *camera.cut.lock().unwrap() = vec![chart.clone()];
+    let (work, request) = asked(true);
+    let first = judged(&unit, work.path(), &request);
+    assert_eq!(first.judged, Judged::Repair);
+    assert_eq!(
+        first.problems[0].said(),
+        format!(
+            "`main`: {} Fix: Give `main` the width its chart needs.",
+            chart.words
+        )
+    );
+    assert!(told(&unit, 0).contains(&format!("- with-items.png: {}", chart.words)));
+    // Written again, its chart whole.
+    camera.cut.lock().unwrap().clear();
+    let mut again = request.clone();
+    again.round = 2;
+    again.repairing = first.problems.clone();
+    let second = judged(&unit, work.path(), &again);
+    assert_eq!((second.judged, second.round), (Judged::Good, 2));
+    assert!(second.problems.is_empty());
+    assert!(told(&unit, 1).contains("written again to fix what its last look found blocking"));
+}
+
+#[test]
+fn a_look_the_vision_model_never_answered_still_sends_a_measured_cut_back() {
+    let down = fails(ReasonerError::Transport("down".to_owned()));
+    let (unit, camera) = story(Ok(b"png".to_vec()), vec![down]);
+    let chart = Measured {
+        component: "main".to_owned(),
+        words: "The chart in Main (`main`) is cut off: 38% of its width doesn't show.".to_owned(),
+        fix: None,
+        blocks: true,
+    };
+    *camera.cut.lock().unwrap() = vec![chart.clone()];
+    let (work, request) = asked(true);
+    let verdict = judged(&unit, work.path(), &request);
+    assert_eq!(verdict.judged, Judged::Repair);
+    assert_eq!(verdict.problems.len(), 1);
+    assert_eq!(verdict.problems[0].problem, chart.words);
+    // Its summary still says why the look itself wasn't judged.
+    assert!(
+        verdict.summary.starts_with(crate::look_desk::UNJUDGED),
+        "{}",
+        verdict.summary
+    );
 }

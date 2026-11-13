@@ -5,9 +5,11 @@
 //! left-to-right chart in a narrow pane, and a long chain beside a list,
 //! are drawn top-down and whole. A launch too wide either way, beside a
 //! list and alone, fades at the edges it runs past and offers "Show all":
-//! shown at rest, used, dragged, and moved to its far end. Each is
-//! rendered at every size; the gallery fails a scene that cuts a node's
-//! title.
+//! shown at rest, used, dragged, and moved to its far end. A program's
+//! modules given most of a panel beside a list opens cut in a small window,
+//! and whole in its own row (#315). Each is rendered at every size; the
+//! gallery fails a scene that cuts something off unless it shows a cut on
+//! purpose.
 
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::Queryable;
@@ -84,6 +86,49 @@ const BOTH: &str = "flowchart LR
   t8 --> r[Joint review]
   r --> p[Plan] --> b[Build] --> q[Quality check] --> s[Ship] --> m[Measure] --> l[Learn]";
 
+/// A program's modules in five groups side by side, three layers deep:
+/// too wide for most of a panel either way it is laid out, narrow enough
+/// for all of it.
+const ARCH: &str = "flowchart TD
+  subgraph ui[Interface]
+    shell[App shell] --> views[Panel views]
+  end
+  subgraph core[Core]
+    model[Item model] --> store[Item store]
+  end
+  subgraph agents[Agents]
+    planner[Planner] --> writer[Panel writer]
+  end
+  subgraph io[Files]
+    files[Project files] --> watch[File watcher]
+  end
+  subgraph run[Commands]
+    runner[Command runner] --> output[Live output]
+  end
+  views --> model
+  writer --> store
+  watch --> store
+  output --> views";
+
+/// An architecture panel: the diagram of the note `note` taking 62% of
+/// the width beside a list of assets over a note's fields, as a panel
+/// writer first laid out live run 9's.
+fn arch_beside(note: &str) -> String {
+    format!(
+        "panel_id: arch\ntitle: \"Code Architecture\"\nlayout: {{ split: {{ direction: horizontal, ratio: 0.62, a: flow, b: {{ split: {{ direction: vertical, ratio: 0.5, a: list, b: fields }} }} }} }}\ncomponents:\n  - slot: flow\n    component: view.diagram\n    bind: {{ field: [note/{note}, /body] }}\n    controllers: [ctl.navigate]\n  - slot: list\n    component: view.table\n    bind: {{ items: [brand_asset] }}\n    props: {{ columns: [title, type] }}\n  - slot: fields\n    component: view.field_grid\n    bind: {{ item: note/{note} }}\n    props: {{ fields: [title] }}\n"
+    )
+}
+
+/// The same panel as its look sends it back for: the diagram in its own
+/// full-width row, the list and the fields side by side under it.
+fn arch_row(note: &str) -> String {
+    arch_beside(note)
+        .replace(
+            "split: { direction: horizontal, ratio: 0.62, a: flow, b: { split: { direction: vertical, ratio: 0.5,",
+            "split: { direction: vertical, ratio: 0.6, a: flow, b: { split: { direction: horizontal, ratio: 0.5,",
+        )
+}
+
 /// A panel with a list taking most of its width beside the diagram of the
 /// note `note`, in a narrow pane.
 fn narrow(note: &str) -> String {
@@ -120,6 +165,7 @@ fn model() -> crate::model::Model {
     );
     m.create("note", "long", json!({"title": "Orders", "body": LONG}));
     m.create("note", "both", json!({"title": "Launch", "body": BOTH}));
+    m.create("note", "arch", json!({"title": "Modules", "body": ARCH}));
     m
 }
 
@@ -145,9 +191,13 @@ pub fn scenes() -> Vec<Scene> {
         Scene::script("fit-diagram-tall", |stage| {
             kit::open(stage, model(), &[&alone("tall")]);
         }),
+        // In a small window the list keeps its columns' width and the
+        // chart's pane is too narrow for it: measured as cut, as its look
+        // would send it back.
         Scene::script("fit-diagram-wide-list", |stage| {
             kit::open(stage, model(), &[&beside_list("wide")]);
-        }),
+        })
+        .showing_cut(),
         Scene::script("fit-diagram-tall-list", |stage| {
             kit::open(stage, model(), &[&beside_list("tall")]);
         }),
@@ -187,6 +237,18 @@ pub fn scenes() -> Vec<Scene> {
         Scene::script("fit-diagram-both-alone-show-all", |stage| {
             kit::open(stage, model(), &[&alone("both")]);
             stage.click(flow::SHOW_ALL);
+        }),
+        // #315: a program's modules given 62% of the width beside a list
+        // over fields opens with its right side hidden. The measure
+        // reports it and the panel's look sends it back.
+        Scene::script("fit-diagram-arch-beside", |stage| {
+            kit::open(stage, model(), &[&arch_beside("arch")]);
+        })
+        .showing_cut(),
+        // What the look asks for instead: the diagram in its own row, the
+        // rest under it, the chart whole.
+        Scene::script("fit-diagram-arch-row", |stage| {
+            kit::open(stage, model(), &[&arch_row("arch")]);
         }),
         // Moved to its far end across: the left edge fades, and the controls
         // stay in their band, clear of the chart.
