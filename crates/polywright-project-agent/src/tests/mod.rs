@@ -40,6 +40,7 @@ mod landing;
 pub(crate) mod launch_allows;
 mod leviath_agents;
 mod leviath_review;
+pub(crate) mod media_edit;
 mod media_fallback;
 pub(crate) mod media_lands;
 mod media_purpose;

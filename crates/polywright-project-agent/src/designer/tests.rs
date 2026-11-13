@@ -83,6 +83,7 @@ fn launch(specialist: &str) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         },
         definition,

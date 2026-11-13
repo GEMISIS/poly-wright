@@ -15,7 +15,7 @@ use polywright_core::capability::clarity::{Clarity, marked};
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
 use polywright_core::kind::KindRef;
 use polywright_core::providers;
-use polywright_core::specialist::{Continuation, RegionChoice, stage_models};
+use polywright_core::specialist::{Continuation, RegionChoice, picked_per_task, stage_models};
 use serde_json::Value;
 
 /// The essence of `mime`: lowercase, without parameters or space.
@@ -287,18 +287,24 @@ pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
     words.join(", ")
 }
 
+/// What is said of the model of a stage whose models are named for each
+/// task ([`picked_per_task`]).
+pub(crate) const PICKED: &str = "Picked for each task";
+
 /// Each stage of `graph` with the models it names, such as
-/// `render: muse-image-1.0`; a stage that names none says so. A stage whose
-/// work is open says it runs on the open role's models ([`deeper_note`]).
+/// `render: muse-image-1.0`; a stage that names none says so, or that they
+/// are picked for each task ([`picked_per_task`]). A stage whose work is
+/// open says it runs on the open role's models ([`deeper_note`]).
 pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
     let stages = graph["stages"].as_array().cloned().unwrap_or_default();
     stage_models(graph)
         .into_iter()
         .zip(stages)
         .map(|(stage, def)| {
-            let line = match stage.models.is_empty() {
-                true => format!("{}: no model named", stage.stage),
-                false => format!("{}: {}", stage.stage, shown(&stage.models).join(", ")),
+            let line = match (stage.models.is_empty(), picked_per_task(&def)) {
+                (true, true) => format!("{}: {}", stage.stage, PICKED.to_lowercase()),
+                (true, false) => format!("{}: no model named", stage.stage),
+                (false, _) => format!("{}: {}", stage.stage, shown(&stage.models).join(", ")),
             };
             format!("{line}{}", deeper_note(marked(&def)))
         })

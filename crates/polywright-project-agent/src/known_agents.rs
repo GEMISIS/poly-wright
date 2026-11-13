@@ -99,11 +99,14 @@ pub(crate) fn agents_at(project: &Path) -> Vec<String> {
     with_builtin(own.into_iter().map(|agent| agent.id))
 }
 
-/// The built-in agents' ids, then `own`.
+/// The built-in agents' ids, then `own`. A built-in whose models are picked
+/// for each task (the media editor, which needs a file a button can't
+/// name) is none a button may start.
 fn with_builtin(own: impl Iterator<Item = String>) -> Vec<String> {
     let mut ids: Vec<String> = polywright_agents::catalog()
         .specialists
         .into_iter()
+        .filter(|agent| !agent.models_per_task())
         .map(|agent| agent.id)
         .collect();
     ids.extend(own);

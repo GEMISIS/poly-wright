@@ -25,6 +25,11 @@ pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::app("specialists-page", Launch::Project, page),
         Scene::app("specialists-page-empty", Launch::Project, page_empty),
+        Scene::app(
+            "specialists-page-media-editor",
+            Launch::Project,
+            page_media_editor,
+        ),
         Scene::app("specialists-page-loading", Launch::Project, page_loading),
         Scene::app("specialists-page-error", Launch::Project, page_error),
         Scene::app("specialists-page-remove", Launch::Project, page_remove),
@@ -79,6 +84,7 @@ fn route() -> ModelRoute {
 /// PolyWright's own specialists.
 fn built_in() -> Vec<AgentSummary> {
     let agent = |id: &str, name: &str, description: &str, read_only: bool| AgentSummary {
+        models_note: None,
         stages: Vec::new(),
         id: id.to_string(),
         name: name.to_string(),
@@ -109,13 +115,39 @@ fn built_in() -> Vec<AgentSummary> {
             "Creates a new project's starting setup, for any kind of project.",
             false,
         ),
+        media_editor(),
     ]
+}
+
+/// What the Media editor's card says where a model would be.
+pub(super) const PICKED: &str = "Picked for each file from the models you set up that take its \
+    type in and give it back";
+
+/// The Media editor, as the Agents page lists it: its models picked for
+/// each file.
+pub(super) fn media_editor() -> AgentSummary {
+    AgentSummary {
+        models_note: Some(PICKED.to_string()),
+        stages: Vec::new(),
+        id: "media-editor".to_string(),
+        name: "Media editor".to_string(),
+        description: "Changes one picture, sound or video in place, as the task asks, when the \
+                      file has no agent of its own that can."
+            .to_string(),
+        built_in: true,
+        read_only: false,
+        needs: Vec::new(),
+        route: None,
+        status: None,
+        installed: None,
+    }
 }
 
 /// Specialists made for Northstar.
 fn made() -> Vec<AgentSummary> {
     vec![
         AgentSummary {
+            models_note: None,
             stages: Vec::new(),
             id: "mesh-checker".to_string(),
             name: "Mesh checker".to_string(),
@@ -130,6 +162,7 @@ fn made() -> Vec<AgentSummary> {
             installed: None,
         },
         AgentSummary {
+            models_note: None,
             stages: Vec::new(),
             id: "thumbnailer".to_string(),
             name: "Thumbnail maker".to_string(),
@@ -168,6 +201,20 @@ fn page(stage: &mut Stage) {
     let mut list = built_in();
     list.extend(made());
     stage.emit(Event::Agents(list));
+    stage.settle();
+}
+
+/// The built-in agents with the Media editor's card in view.
+fn page_media_editor(stage: &mut Stage) {
+    agents_page(stage);
+    // In a small window the first click lands before the page can go.
+    stage.click("Agents");
+    stage.emit(Event::Agents(built_in()));
+    stage.settle();
+    // Down to the card's last line, so the whole card shows.
+    if let Some(node) = stage.harness.query_all_by_label(PICKED).next() {
+        node.scroll_to_me();
+    }
     stage.settle();
 }
 

@@ -379,6 +379,7 @@ pub(crate) fn specialist(id: &str, name: &str) -> polywright_core::specialist::P
 /// The Agents list's row for agent `id`.
 pub(crate) fn agent(id: &str, built_in: bool) -> polywright_core::specialist::AgentSummary {
     polywright_core::specialist::AgentSummary {
+        models_note: None,
         id: id.to_string(),
         name: id.to_string(),
         description: String::new(),

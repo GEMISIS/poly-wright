@@ -113,6 +113,7 @@ impl Service {
 /// `agent` as the Agents page lists it.
 fn summary(agent: &BlueprintAgent, copy: LeviathCopy) -> AgentSummary {
     AgentSummary {
+        models_note: None,
         id: agent.name.clone(),
         name: saved_agents::display_name(&agent.name),
         description: agent.description.clone(),

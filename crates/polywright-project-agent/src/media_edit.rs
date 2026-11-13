@@ -1,0 +1,531 @@
+//! The media editor at work: which file it changes, on which models, and
+//! what the Project Agent is told about a picture, sound or video the user
+//! asks about ([`polywright_agents::media_editor`]).
+//!
+//! - **What can be edited** is decided from data, never a list of types: a
+//!   file whose type the mime registry says is not text, which one model
+//!   set up takes in and gives out (for a picture, any picture, since
+//!   PolyWright redraws it in the file's format; for a sound or video, the
+//!   file's own type), and which PolyWright's purpose table lets that model
+//!   edit (`<medium>_edit`, [`purposes::edit_of`]). A model the table knows
+//!   nothing of is used only when no model known to edit is set up, and the
+//!   Project Agent is told so ([`editors`]). A file the project's ignore
+//!   files leave out is never one: landing leaves it out too, so a change to
+//!   it could not land or be undone.
+//! - **A part's own agent stays first**: the editor is offered for a file
+//!   that is no item's part, or whose part's agents have no stage whose
+//!   model makes the file's medium and takes the file in
+//!   ([`Service::own_agent_takes`]). The Project Agent hears which in the
+//!   line about the file ([`Service::file_line`]).
+//! - **It runs only from the user's ask**, through `dispatch_specialist`
+//!   and the project's autonomy like any agent that makes media
+//!   ([`Service::spends`]). The file is resolved once per dispatch, from the
+//!   head of its bytes and its name, by the path the project holds it at
+//!   ([`Service::edit_file`]); a dispatch without one, or with one outside
+//!   the project's rules, is refused in words; one no model set up can run
+//!   starts nothing and raises the request to connect one
+//!   ([`Service::dispatch_edit`], [`Service::begin_edit`]).
+//! - **Its task is handed the file alone** ([`Service::hand_edit`]), by its
+//!   path, its type and size in words, and, for an item's part, a plan that
+//!   lands what the run makes on that part ([`ItemPlan`]). Landing is
+//!   [`crate::outputs`]'s. It runs inline, its graph made for its file, and
+//!   its task says so.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     ask[The user asks to change a file] --> media{"Not text, by the registry?"}
+//!     media -- no --> as_any[The Project Agent works as anywhere]
+//!     media -- yes --> kept{"Left out by the ignore files?"}
+//!     kept -- yes --> said[Nothing can change it in place: said]
+//!     kept -- no --> own{"An item's part whose agent's maker takes it in?"}
+//!     own -- yes --> agent[Dispatch the part's agent]
+//!     own -- no --> able{"One model set up takes and gives the type, fit to edit it?"}
+//!     able -- yes --> editor[Dispatch media-editor with the file]
+//!     able -- no --> card[Nothing runs: the user is told, and offered a provider]
+//! ```
+
+use std::fmt::Write as _;
+use std::io::Read as _;
+use std::path::{Component, Path};
+use std::sync::Arc;
+
+use leviath_core::mime::{MimeRegistry, MimeType, sha256_hex};
+use polywright_agents::MEDIA_EDITOR_ID;
+use polywright_agents::media_editor::{edited_type, media_editor};
+use polywright_backend::tools::DispatchArgs;
+use polywright_backend::{AttachmentContent, SpecialistDefinition, TaskAttachment};
+use polywright_core::ConversationId;
+use polywright_core::TaskId;
+use polywright_core::capability::purposes::{self, Fitness};
+use polywright_core::capability::resolve::{bare_id, place};
+use polywright_core::capability::routing::UnfitMarks;
+use polywright_core::capability::{
+    self, CapabilityStatus, ContentNeed, Direction, ModelInfo, handles, medium, overlaps, suits_all,
+};
+use polywright_core::conversation::{FileContext, FilePart};
+use polywright_core::item::ItemKey;
+use polywright_core::kind::KindRef;
+use polywright_core::specialist::{needs_a_model, stage_models};
+use polywright_core::task::{FileEdit, ItemPlan};
+
+use crate::capabilities::{DECLINED_BEFORE, Snapshot, status_words};
+use crate::conversation::Purpose;
+use crate::items::{ATTACHMENTS, Handed, ITEMS};
+use crate::service::Service;
+use crate::task_tools::Began;
+use crate::tasks::{After, dispatch_question};
+
+pub(crate) mod frames;
+mod words;
+
+pub(crate) use words::{NO_FILE, NOT_ITS_GRAPH, repair_brief};
+
+/// What the media editor is called where a request names what it is for.
+pub(crate) const EDITOR_NAME: &str = "Media editor";
+
+/// How far into a file its type is read from: the head its magic is in.
+const HEAD: u64 = 8 * 1024;
+
+/// The two needs of changing a file of the type `mime`: reading it, and
+/// writing a file PolyWright can keep as it, for its edit's purpose
+/// ([`purposes::edit_of`]), met by one model. Any picture will do, since
+/// PolyWright redraws it in the file's format; a sound or a video must be
+/// the file's own type, since PolyWright converts neither.
+pub(crate) fn needs(mime: &str) -> Vec<ContentNeed> {
+    let medium = medium(mime);
+    let written = match medium.as_str() {
+        "image" => format!("{medium}/*"),
+        _ => mime.to_owned(),
+    };
+    vec![
+        ContentNeed {
+            mime: mime.to_owned(),
+            direction: Direction::Read,
+            why: "it takes the file in".to_owned(),
+            purpose: None,
+        },
+        ContentNeed {
+            mime: written,
+            direction: Direction::Write,
+            why: "it gives the changed file back".to_owned(),
+            purpose: Some(purposes::edit_of(mime)),
+        },
+    ]
+}
+
+/// What the media editor can run on for a file of one type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Editors {
+    /// Models set up that change it, best first, by bare name; and, when
+    /// none is known to be made for it, the words that say so.
+    Found {
+        /// The models, best first.
+        models: Vec<String>,
+        /// Why PolyWright can't vouch for them, when it can't.
+        unverified: Option<String>,
+    },
+    /// None set up does: where its needs stand, for the request to connect
+    /// one.
+    Missing(CapabilityStatus),
+}
+
+/// The models of `snapshot` that change a file of the type `mime` in place,
+/// passing over those `unfit` marks unable to: each set up, taking the type
+/// in and giving it out ([`needs`]), and of a family not known not to edit
+/// it. Those known to edit it come first, by the user's provider order; one
+/// the purpose table knows nothing of is used only when none known to is
+/// set up, and then with words that say so. With none set up, where the
+/// needs stand ([`capability::check`]): a provider to connect, or nothing
+/// known.
+pub(crate) fn editors(mime: &str, snapshot: &Snapshot, unfit: &UnfitMarks) -> Editors {
+    let (models, providers, order) = snapshot;
+    let needs = needs(mime);
+    let purpose = purposes::edit_of(mime);
+    let kept: Vec<ModelInfo> = models
+        .iter()
+        .filter(|model| !unfit.is_unfit(&model.model, &purpose))
+        .cloned()
+        .collect();
+    let mut able: Vec<&ModelInfo> = kept
+        .iter()
+        .filter(|model| model.configured && handles(model, &needs))
+        .collect();
+    able.sort_by_key(|model| (suits_all(model, &needs), place(order, &model.provider)));
+    let Some(best) = able.first() else {
+        return Editors::Missing(capability::check(&needs, &kept, providers, order, false));
+    };
+    let fit = suits_all(best, &needs);
+    let mut names: Vec<String> = Vec::new();
+    for model in able.iter().filter(|model| suits_all(model, &needs) == fit) {
+        let name = bare_id(&model.model).to_owned();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let unverified = (fit == Fitness::Unverified).then(|| words::unverified(&names[0], mime));
+    Editors::Found {
+        models: names,
+        unverified,
+    }
+}
+
+/// The file a dispatch of the media editor changes, as the project holds
+/// it now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EditFile {
+    /// Its path from the project root, as the project holds it: links
+    /// followed, its letters as the disk has them, with `/` separators.
+    pub(crate) path: String,
+    /// Its type, from the head of its bytes, then its name.
+    pub(crate) mime: MimeType,
+    /// The item part it is, when it is one.
+    pub(crate) part: Option<FilePart>,
+}
+
+/// A dispatch of the media editor, resolved once: its file, and the models
+/// that change it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Prepared {
+    /// The file.
+    pub(crate) file: EditFile,
+    /// The models, best first.
+    pub(crate) models: Vec<String>,
+    /// Why PolyWright can't vouch for them, when it can't.
+    pub(crate) unverified: Option<String>,
+}
+
+/// Whether `head`, the start of a file, reads as text: UTF-8, but for a
+/// character cut off at its end.
+fn texty(head: &[u8]) -> bool {
+    match std::str::from_utf8(head) {
+        Ok(_) => true,
+        Err(error) => error.error_len().is_none(),
+    }
+}
+
+/// `path`, made of plain names, joined with `/`.
+fn slashed(path: &Path) -> String {
+    let names = path.components().filter_map(|part| match part {
+        Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+        _ => None,
+    });
+    names.collect::<Vec<_>>().join("/")
+}
+
+/// The first [`HEAD`] bytes of the file at `full`.
+fn head(full: &Path) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    let file = std::fs::File::open(full);
+    file.and_then(|file| file.take(HEAD).read_to_end(&mut head))?;
+    Ok(head)
+}
+
+impl Service {
+    /// The mime registry the media editor reads types by: the project's,
+    /// else Leviath's as last read.
+    pub(crate) fn edit_registry(&self) -> MimeRegistry {
+        self.kinds()
+            .map(|(_, registry)| registry)
+            .unwrap_or_else(|_| self.kept_registry())
+    }
+
+    /// The file `named`, a media editor's dispatch's, or why it can't be
+    /// changed, in words that say what to do: none named, one the Project
+    /// Agent's path rules refuse (absolute, outside the project, missing,
+    /// or in a folder it never reads, PolyWright's own state and git's
+    /// among them), one the project's ignore files leave out, one that
+    /// can't be read as a file (a folder), one whose type the registry says
+    /// is text, or a picture that moves ([`frames`]). Only its head is
+    /// read, and a picture as far as its format says whether it moves.
+    pub(crate) fn edit_file(&self, named: Option<&str>) -> Result<EditFile, String> {
+        let named = named.map(str::trim);
+        let path = named.filter(|path| !path.is_empty());
+        let path = path.ok_or_else(|| NO_FILE.to_owned())?;
+        let (full, shown) = crate::tools::confine(&self.project.root, path)?;
+        // The path as the project holds it, whatever letters or links it
+        // was named by.
+        let root = dunce::canonicalize(&self.project.root).ok();
+        let inside = root
+            .as_deref()
+            .and_then(|root| full.strip_prefix(root).ok());
+        let path = inside.map(slashed).unwrap_or(shown);
+        if polywright_landing::skips(&self.project.root, &path) {
+            return Err(words::ignored(&path));
+        }
+        let head = head(&full).map_err(|error| words::unreadable(&path, &error))?;
+        let registry = self.edit_registry();
+        let mime = registry.resolve_with(None, Some(&path), &head, || texty(&head));
+        if !needs_a_model(mime.as_str(), &registry) {
+            return Err(words::text(&path, &mime));
+        }
+        if frames::file_moves(&full) {
+            return Err(words::animated(&path));
+        }
+        let part = self.file_owner(&path);
+        Ok(EditFile { path, mime, part })
+    }
+
+    /// The media editor's dispatch `args`, resolved once: its file, and the
+    /// models that change it; or, when none set up can, the words that say
+    /// so, the request to connect one raised in `conversation`. Err says
+    /// why the file can't be changed, or why the models can't be read.
+    pub(crate) fn prepare_edit(
+        &self,
+        conversation: &ConversationId,
+        args: &DispatchArgs,
+    ) -> Result<Result<Prepared, String>, String> {
+        let file = self.edit_file(args.file.as_deref())?;
+        let snapshot = self.snapshot()?;
+        Ok(
+            match editors(file.mime.as_str(), &snapshot, &self.unfit_marks()) {
+                Editors::Found { models, unverified } => Ok(Prepared {
+                    file,
+                    models,
+                    unverified,
+                }),
+                Editors::Missing(status) => Err(self.unmet(conversation, &file, status)),
+            },
+        )
+    }
+
+    /// dispatch_specialist for the media editor: resolve its file and
+    /// models once; then, as for any agent that makes media, ask first
+    /// when the user's autonomy says to, or start it and say it started.
+    /// One no model can run is never asked about: the call hears why.
+    pub(crate) fn dispatch_edit(
+        self: &Arc<Self>,
+        (conversation, call): (&ConversationId, &str),
+        mut args: DispatchArgs,
+    ) -> Result<Option<String>, String> {
+        let prepared = match self.prepare_edit(conversation, &args)? {
+            Ok(prepared) => prepared,
+            Err(unmet) => return Ok(Some(unmet)),
+        };
+        args.file = Some(prepared.file.path.clone());
+        if crate::policy::ask_before_dispatch(&self.preferences(), true) {
+            let question = dispatch_question(&args);
+            self.pose(conversation, call, question, Purpose::Dispatch(args));
+            return Ok(None);
+        }
+        let title = args.title.clone();
+        let began = self.begin_prepared((conversation, call), args, After::Report, prepared)?;
+        Ok(Some(began.words(&title)))
+    }
+
+    /// Start the media editor's dispatch `args` for `call`, the user having
+    /// said to: resolved now ([`Service::prepare_edit`]), its result doing
+    /// what `after` says. When no model set up can run it, nothing starts:
+    /// the request to connect one is raised, and the call is told so.
+    pub(crate) fn begin_edit(
+        self: &Arc<Self>,
+        (conversation, call): (&ConversationId, &str),
+        args: DispatchArgs,
+        after: After,
+    ) -> Result<Began, String> {
+        match self.prepare_edit(conversation, &args)? {
+            Ok(prepared) => self.begin_prepared((conversation, call), args, after, prepared),
+            Err(unmet) => Ok(Began::Unmet(unmet)),
+        }
+    }
+
+    /// Start `args`, the media editor's, on what `prepared` resolved: its
+    /// graph made for the file's type on its models, the file named by the
+    /// path the project holds it at, and for a part, the item and slot.
+    fn begin_prepared(
+        self: &Arc<Self>,
+        (conversation, call): (&ConversationId, &str),
+        mut args: DispatchArgs,
+        after: After,
+        prepared: Prepared,
+    ) -> Result<Began, String> {
+        let Prepared {
+            file,
+            models,
+            unverified,
+        } = prepared;
+        let definition = media_editor(&models, file.mime.as_str());
+        args.file = Some(file.path);
+        args.target = file.part.as_ref().map(|part| part.item.clone());
+        args.slot = file.part.map(|part| part.slot);
+        let task = self.begin_call(conversation, call, args, after, definition)?;
+        self.runs_per_file(&task);
+        Ok(match unverified {
+            Some(note) => Began::Noted(task, note),
+            None => Began::Started(task),
+        })
+    }
+
+    /// Record on `task`, the media editor's, how it runs: inline, its
+    /// graph made for its file, never by an installed copy's name.
+    pub(crate) fn runs_per_file(&self, task: &TaskId) {
+        let words = polywright_core::blueprints::inline_words(words::PER_FILE);
+        self.update_task(task, &mut |live| {
+            live.record.runs_as = Some(words.clone());
+            None
+        });
+    }
+
+    /// The media editor for the file at `path`, on the models that change
+    /// its type now, and the item and slot it is, for a repair of what it
+    /// made ([`crate::mend`]); why not, when the file can't be changed or
+    /// no model set up can.
+    pub(crate) fn edit_definition(&self, path: &str) -> Result<SpecialistDefinition, String> {
+        let file = self.edit_file(Some(path))?;
+        let snapshot = self.snapshot()?;
+        let mime = file.mime.as_str();
+        match editors(mime, &snapshot, &self.unfit_marks()) {
+            Editors::Found { models, .. } => Ok(media_editor(&models, mime)),
+            Editors::Missing(_) => Err(words::no_model_now(mime)),
+        }
+    }
+
+    /// No model set up changes `file`'s type: raise the request to connect
+    /// one in `conversation` (`status` says where it stands), and say so.
+    fn unmet(
+        &self,
+        conversation: &ConversationId,
+        file: &EditFile,
+        status: CapabilityStatus,
+    ) -> String {
+        let needs = needs(file.mime.as_str());
+        let words = words::unmet(file, &status_words(&needs, &status));
+        match self.raise(conversation, EDITOR_NAME.to_owned(), needs, status, None) {
+            true => words,
+            false => format!("{words} {DECLINED_BEFORE}"),
+        }
+    }
+
+    /// What the media editor's task on `args`, whose graph is `graph`, is
+    /// handed from its copy of the project at `copy`: the file alone,
+    /// attached by its path; its path, type and size in the `items`
+    /// context; for an item's part (`args`' target and slot), the plan that
+    /// lands what the run makes on that part; and the file its landing
+    /// writes. Its graph must be the one made for its file
+    /// ([`edited_type`]): the editor as it ships is never handed one.
+    pub(crate) fn hand_edit(
+        &self,
+        args: &DispatchArgs,
+        graph: &serde_json::Value,
+        copy: &Path,
+    ) -> Result<Handed, String> {
+        let mime = edited_type(graph).ok_or_else(|| NOT_ITS_GRAPH.to_owned())?;
+        let path = args.file.clone().ok_or_else(|| NO_FILE.to_owned())?;
+        let bytes =
+            std::fs::read(copy.join(&path)).map_err(|error| words::unreadable(&path, &error))?;
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        let attachment = TaskAttachment {
+            name: name.to_owned(),
+            content: AttachmentContent::Path(path.clone()),
+            mime: mime.clone(),
+            sha256: Some(sha256_hex(&bytes)),
+            region: Some(ATTACHMENTS.to_owned()),
+            caption: Some(format!("{path}: the file to change")),
+        };
+        let mut text = format!("- {path} ({mime}, {} bytes), attached", bytes.len());
+        let part = args.target.clone().zip(args.slot.clone());
+        let part = part.map(|(item, slot)| FilePart { item, slot });
+        if let Some(part) = &part {
+            let _ = write!(text, "; it is {}'s {}", part.item, part.slot);
+        }
+        let plan = part.as_ref().and_then(|part| edit_plan(args, part, &mime));
+        let edit = FileEdit {
+            path,
+            mime: mime.clone(),
+        };
+        Ok(Handed {
+            attachments: vec![attachment],
+            context: Some((ITEMS.to_owned(), text)),
+            plan,
+            edit: Some(edit),
+            ..Handed::default()
+        })
+    }
+
+    /// Whether an agent of the project that makes `part`'s kind (that slot,
+    /// or the whole kind) has a stage whose model, as Leviath's catalog
+    /// describes it, makes `mime`'s medium and takes `mime` in: then that
+    /// agent, not the media editor, changes the part.
+    pub(crate) fn own_agent_takes(&self, part: &FilePart, mime: &str) -> bool {
+        let Ok(key) = ItemKey::parse(&part.item) else {
+            return false;
+        };
+        let snapshot = self.models_known();
+        let models = snapshot.as_ref().map_or(&[][..], |snapshot| &snapshot.0);
+        let family = format!("{}/*", medium(mime));
+        let maker = |name: &String| {
+            models.iter().any(|model| {
+                bare_id(&model.model) == name
+                    && model.output_types.iter().any(|out| overlaps(out, &family))
+                    && model.input_types.iter().any(|input| overlaps(input, mime))
+            })
+        };
+        let makes_part = |kind: &KindRef| {
+            kind.kind == key.kind && kind.slot.as_ref().is_none_or(|slot| *slot == part.slot)
+        };
+        self.project_specialists()
+            .iter()
+            .filter(|agent| agent.produces.iter().any(makes_part))
+            .any(|agent| {
+                let stages = stage_models(&agent.graph);
+                stages.iter().any(|stage| stage.models.iter().any(maker))
+            })
+    }
+
+    /// The `origin` region's line for a message asked from the editor about
+    /// `file`. For a picture, sound or video it says who changes it: none,
+    /// when the project's ignore files leave it out or it is a picture that
+    /// moves; the agent that makes
+    /// its part, when that agent's maker takes the file in
+    /// ([`Service::own_agent_takes`]); else the media editor, named with
+    /// the file; else, in words, that no model set up changes its type,
+    /// and that dispatching the editor anyway offers the user a provider.
+    pub(crate) fn file_line(&self, file: &FileContext) -> String {
+        let Some(mime) = file.media.as_deref() else {
+            return crate::context::file_line(file);
+        };
+        if !needs_a_model(mime, &self.edit_registry()) {
+            return crate::context::file_line(file);
+        }
+        let asked = crate::context::asked_line(file);
+        if polywright_landing::skips(&self.project.root, &file.path) {
+            return format!("{asked} {}", words::ignored_line());
+        }
+        if frames::file_moves(&self.project.root.join(&file.path)) {
+            return format!("{asked} {}", words::animated_line());
+        }
+        let part = file.part.as_ref();
+        if part.is_some_and(|part| self.own_agent_takes(part, mime)) {
+            return crate::context::file_line(file);
+        }
+        let found = self.models_known().map(|snapshot| {
+            let editors = editors(mime, &snapshot, &self.unfit_marks());
+            matches!(editors, Editors::Found { .. })
+        });
+        format!("{asked}{}", words::routed(file, mime, found))
+    }
+}
+
+/// The plan of the media editor's task on `args`, whose file is `part`, of
+/// the type `mime`: what its run makes fills that part of that item, and
+/// it owes one file of the file's medium. `None` for a part whose item
+/// isn't a key.
+fn edit_plan(args: &DispatchArgs, part: &FilePart, mime: &str) -> Option<ItemPlan> {
+    ItemKey::parse(&part.item).ok().map(|key| ItemPlan {
+        agent: MEDIA_EDITOR_ID.to_owned(),
+        produces: vec![KindRef {
+            kind: key.kind.clone(),
+            slot: Some(part.slot.clone()),
+        }],
+        from: Vec::new(),
+        target: Some(key),
+        slot: Some(part.slot.clone()),
+        count: None,
+        prompt: args.task.clone(),
+        animation: None,
+        pieces: None,
+        makes: vec![format!("{}/*", medium(mime))],
+    })
+}
+
+#[cfg(test)]
+mod tests;

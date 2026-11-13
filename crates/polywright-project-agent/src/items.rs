@@ -28,7 +28,7 @@ use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::pieces::PiecesJob;
 use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
-use polywright_core::task::{ItemPlan, TaskLanding};
+use polywright_core::task::{FileEdit, ItemPlan, TaskLanding};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -107,13 +107,18 @@ pub(crate) struct Handed {
     /// What an agent that fills a part of several still pictures draws
     /// ([`crate::pieces::inputs`]).
     pub(crate) pieces: Vec<(String, String)>,
+    /// For the media editor, the file it changes in place
+    /// ([`crate::media_edit`]).
+    pub(crate) edit: Option<FileEdit>,
 }
 
 impl Handed {
-    /// The task's landing, holding its plan; `None` without one.
+    /// The task's landing, holding its plan and the file it changes in
+    /// place; `None` with neither.
     pub(crate) fn landing(&self) -> Option<TaskLanding> {
-        self.plan.clone().map(|plan| TaskLanding {
-            items: Some(plan),
+        (self.plan.is_some() || self.edit.is_some()).then(|| TaskLanding {
+            items: self.plan.clone(),
+            edit: self.edit.clone(),
             ..TaskLanding::default()
         })
     }
@@ -237,6 +242,10 @@ impl Service {
         graph: &Value,
         copy: &Path,
     ) -> Result<Handed, Unmade> {
+        // The media editor is handed its one file ([`crate::media_edit`]).
+        if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
+            return self.hand_edit(args, graph, copy).map_err(Unmade::from);
+        }
         let plan = self
             .project_specialist(&args.specialist)
             .filter(|specialist| !specialist.produces.is_empty())
@@ -342,6 +351,7 @@ impl Service {
             guide,
             animation,
             pieces,
+            edit: None,
         })
     }
 

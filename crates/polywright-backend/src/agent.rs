@@ -101,7 +101,9 @@ impl AgentCatalog {
     /// The built-in specialists that run on a backend, each once: the
     /// dispatchable ones, then the agent creator, the provider scout, the
     /// limit scout, the bug filer, the conflict resolver, the job deriver and the model
-    /// designer. A specialist with no graph (`null`) is left out, and so is
+    /// designer. A specialist with no graph (`null`) is left out, so is one
+    /// whose models are named for each task
+    /// ([`SpecialistDefinition::models_per_task`]), and so is
     /// the project explorer, whose graph is sized to each project as it
     /// starts, so it always runs inline.
     pub fn built_ins(&self) -> Vec<&SpecialistDefinition> {
@@ -115,7 +117,7 @@ impl AgentCatalog {
             &self.job_deriver,
             &self.model_designer,
         ]);
-        all.retain(|definition| !definition.graph.is_null());
+        all.retain(|definition| !definition.graph.is_null() && !definition.models_per_task());
         all
     }
 
@@ -161,6 +163,19 @@ pub struct ShippedBlueprint {
 }
 
 impl SpecialistDefinition {
+    /// Whether its models are named for each task rather than in its graph:
+    /// a stage of its graph has its models picked for each task
+    /// ([`polywright_core::specialist::picked_per_task`]). Such a definition
+    /// never runs as it ships, so it is no blueprint
+    /// ([`AgentCatalog::built_ins`]), and only a start that names its
+    /// models runs it.
+    pub fn models_per_task(&self) -> bool {
+        let stages = self.graph["stages"].as_array().into_iter().flatten();
+        stages
+            .into_iter()
+            .any(polywright_core::specialist::picked_per_task)
+    }
+
     /// The blueprint it ships as, at `version`.
     ///
     /// # Errors
@@ -259,6 +274,26 @@ mod tests {
     fn the_built_ins_are_every_backend_specialist_but_the_explorer() {
         let mut catalog = catalog();
         catalog.model_designer.graph = serde_json::Value::Null;
+        // One whose models are named for each task never ships.
+        let mut editor = specialist("media-editor", false);
+        editor.graph = serde_json::json!({"stages": [
+            {"name": "edit", "model": {"models": [], "allow_user_default": false}},
+        ]});
+        assert!(editor.models_per_task());
+        assert!(!catalog.specialists[0].models_per_task());
+        // Models named, or none named with the user's own to fall back on.
+        let named = serde_json::json!({"stages": [
+            {"name": "edit", "model": {"models": [{"model": "m"}]}}, "bare",
+            {"name": "own", "model": {"models": []}},
+        ]});
+        assert!(
+            !SpecialistDefinition {
+                graph: named,
+                ..editor.clone()
+            }
+            .models_per_task()
+        );
+        catalog.specialists.push(editor);
         let ids: Vec<&str> = catalog
             .built_ins()
             .into_iter()

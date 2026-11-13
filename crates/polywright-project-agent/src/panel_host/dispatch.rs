@@ -265,6 +265,7 @@ impl Service {
             slot: scope.as_ref().and(ask.slot.clone()),
             count,
             missing,
+            file: None,
             inputs: Default::default(),
         };
         if let Some(problem) = self.items_problem(&args) {
@@ -310,6 +311,11 @@ impl Service {
         conversation: &ConversationId,
     ) -> Result<SpecialistDefinition, String> {
         if let Some(definition) = self.catalog.specialist(agent) {
+            // One whose models are picked for each file (the media editor)
+            // runs only from a request that names the file.
+            if definition.models_per_task() {
+                return Err(crate::media_edit::NOT_ITS_GRAPH.to_owned());
+            }
             return Ok(definition.clone());
         }
         let Some(specialist) = self.project_specialist(agent) else {

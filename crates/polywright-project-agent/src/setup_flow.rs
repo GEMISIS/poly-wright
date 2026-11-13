@@ -463,6 +463,7 @@ pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> Dispatc
         slot: None,
         count: None,
         missing: false,
+        file: None,
         inputs: Default::default(),
     }
 }

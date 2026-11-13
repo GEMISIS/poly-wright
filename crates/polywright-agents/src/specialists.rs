@@ -400,6 +400,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             SCAFFOLDER,
         )),
         panel_designer(),
+        crate::media_editor::shipped(),
     ]
 }
 

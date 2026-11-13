@@ -282,6 +282,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         };
         let models = self.reader_models(model, &need);

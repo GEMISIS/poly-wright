@@ -223,20 +223,27 @@ impl Service {
             text.push_str(&version_line(self.panel_hash(panel)));
             entries.push(text);
         }
-        entries.extend(file.map(|file| file_line(&file)));
+        entries.extend(file.map(|file| self.file_line(&file)));
         entries.extend(left_out);
         entries
     }
 }
 
-/// The `origin` region's line for a message asked from the editor about
-/// `file`.
-pub(crate) fn file_line(file: &FileContext) -> String {
+/// What the `origin` region's line for a message asked from the editor
+/// about `file` starts with: where the file's reference is.
+pub(crate) fn asked_line(file: &FileContext) -> String {
     let key = regions::file_ref_key(file);
-    let line = format!(
+    format!(
         "The user is asking from the editor, about `{}`: it is in [{FILE_REFS}] → ### [{key}].",
         file.path
-    );
+    )
+}
+
+/// The `origin` region's line for a message asked from the editor about
+/// `file`, when the agent that makes its part, if it is one, is who
+/// changes it ([`Service::file_line`] decides).
+pub(crate) fn file_line(file: &FileContext) -> String {
+    let line = asked_line(file);
     match &file.part {
         Some(part) => format!(
             "{line} It is the `{}` part of `{}`: what they ask of it is that part's agent's \

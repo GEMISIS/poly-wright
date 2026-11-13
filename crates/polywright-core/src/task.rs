@@ -189,11 +189,25 @@ pub struct TaskLanding {
     /// task whose agent produces no kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<ItemPlan>,
+    /// For the media editor's task, the one file it changes in place, set
+    /// when it starts: what its run makes lands over that file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<FileEdit>,
     /// What its card says about the files that stayed behind because they
     /// hold its workspace's own path, such as "Left out 214 generated files
     /// tied to the task's copy (build/…)."; `None` when none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<String>,
+}
+
+/// The one picture, sound or video a media editor's task changes in place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEdit {
+    /// The file, relative to the project root, with `/` separators.
+    pub path: String,
+    /// Its type as its bytes showed when the task started, such as
+    /// `image/png`: what the changed file is kept as.
+    pub mime: String,
 }
 
 /// A file a task and the project both changed, in ways that did not merge.
@@ -1136,6 +1150,10 @@ mod tests {
             fence: Some(vec!["a.css".to_string()]),
             unfenced: Some("the workspace could not be read".to_string()),
             items: None,
+            edit: Some(FileEdit {
+                path: "art/hero.png".to_string(),
+                mime: "image/png".to_string(),
+            }),
             left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
             floor: None,
         });

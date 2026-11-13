@@ -511,6 +511,7 @@ impl Service {
                 slot: None,
                 count: None,
                 missing: false,
+                file: None,
                 inputs: Default::default(),
             },
             definition: self.catalog.conflict_resolver.clone(),

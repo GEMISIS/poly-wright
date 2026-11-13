@@ -235,6 +235,10 @@ impl Service {
         if self.stopped(id) {
             return Err(STOPPED.to_string());
         }
+        // The media editor resolves its file and models once, then asks.
+        if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
+            return self.dispatch_edit((id, call), args);
+        }
         if policy::ask_before_dispatch(&self.preferences(), self.spends(&args.specialist)) {
             self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
             return Ok(None);
@@ -288,6 +292,9 @@ impl Service {
         creator: Option<String>,
     ) -> Result<Began, String> {
         let after = creator.map_or(After::Report, After::Scaffold);
+        if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
+            return self.begin_edit((id, call), args, after);
+        }
         if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
             return self
                 .begin_call(id, call, args, after, definition)

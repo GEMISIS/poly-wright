@@ -328,8 +328,12 @@ pub(crate) fn stand_in_note(agent: &AgentSummary) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join(" · "))
 }
 
-/// The model an agent routes to, in words.
+/// The model an agent routes to, in words; for one whose models are
+/// picked for each task, how they are picked.
 pub(crate) fn model_words(agent: &AgentSummary) -> String {
+    if let Some(note) = &agent.models_note {
+        return note.clone();
+    }
     let route = match &agent.status {
         Some(CapabilityStatus::Available { route }) => Some(route),
         _ => agent.route.as_ref(),

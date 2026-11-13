@@ -19,6 +19,7 @@ fn args(live_view: bool) -> DispatchArgs {
         slot: None,
         count: None,
         missing: false,
+        file: None,
         inputs: Default::default(),
     }
 }

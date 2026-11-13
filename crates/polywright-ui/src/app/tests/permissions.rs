@@ -571,6 +571,7 @@ fn a_request_before_its_task_is_known_still_reads() {
     let _trace = tracing_guard();
     let mut rig = workspace_in(Setup::default(), Vec::new());
     rig.emit(Event::Agents(vec![AgentSummary {
+        models_note: None,
         id: "coder".to_string(),
         name: "Coder".to_string(),
         description: String::new(),

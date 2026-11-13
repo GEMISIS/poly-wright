@@ -996,6 +996,109 @@ fn a_part_whose_repair_cant_start_is_reported_with_why() {
     assert!(held.exhausted);
 }
 
+/// The media editor's task on the picture `art/knight.png`, ended, its
+/// agent `agent`, in a conversation of `unit`'s.
+fn edited(unit: &Unit, agent: &str) -> TaskRecord {
+    let mut task = ended("task_0", agent, TaskStatus::Succeeded);
+    task.conversation = Some(unit.service.open_conversation());
+    let landing = task.landing.as_mut().unwrap();
+    landing.edit = Some(polywright_core::task::FileEdit {
+        path: "art/knight.png".to_string(),
+        mime: "image/png".to_string(),
+    });
+    task
+}
+
+#[test]
+fn the_media_editor_s_part_is_repaired_by_the_editor_on_the_models_that_edit_it_now() {
+    use polywright_agents::MEDIA_EDITOR_ID;
+    let picture = crate::tests::media_edit::picture(4, 4, [9, 9, 9, 255]);
+    let gpt_image = crate::tests::media_edit::gpt_image();
+    // In a copy of the project that holds the file, with a project agent
+    // saved under the editor's id: the built-in comes first.
+    let rig = Rig::new(Vec::new()).with_lander();
+    rig.store.inner.save_kind(&fighter()).unwrap();
+    let mut namesake = animator("fighter");
+    namesake.id = MEDIA_EDITOR_ID.to_string();
+    rig.store.inner.save_specialist(&namesake).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), gpt_image]));
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/knight.png"), &picture).unwrap();
+    let unit = rig.unit();
+    let mut task = edited(&unit, MEDIA_EDITOR_ID);
+    unit.service.mend(&mut task, found("sprite"));
+    let started = unit.rig.backend.wait_started(1)[0].clone();
+    assert_eq!(started.specialist, MEDIA_EDITOR_ID);
+    assert!(
+        started
+            .title
+            .starts_with("Repair fighter/knight's sprite (1 of 3)")
+    );
+    let stage = &started.graph["stages"][0];
+    assert_eq!(stage["name"], "edit");
+    assert_eq!(stage["model"]["models"], json!([{"model": "gpt-image-1"}]));
+    // Its brief is the model's prompt: what was asked, then the shortfall
+    // as a person says it, never JSON or field names.
+    assert_eq!(
+        started.instructions,
+        "Animate the knight.\n\nThe last change fell short: it must be the states idle, run, \
+         jump, cast, hurt, and it came back idle. Make the change again so it holds, and keep \
+         everything else as it is."
+    );
+    let records = unit.rig.store.inner.load_tasks().unwrap();
+    let repair = records.iter().find(|record| record.id != task.id).unwrap();
+    let edit = repair.landing.as_ref().unwrap().edit.as_ref().unwrap();
+    assert_eq!(edit.path, "art/knight.png");
+    assert_eq!(
+        repair.runs_as.as_deref(),
+        Some("inline: its graph and models are made for the file it changes")
+    );
+    // Its copy of the project can't be made: said, and nothing runs.
+    let rig = Rig::new(Vec::new());
+    rig.store.inner.save_kind(&fighter()).unwrap();
+    rig.backend
+        .inner
+        .on_models(Ok(vec![muse(), crate::tests::media_edit::gpt_image()]));
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/knight.png"), &picture).unwrap();
+    rig.lander.fail("open");
+    let unit = rig.unit();
+    let mut task = edited(&unit, MEDIA_EDITOR_ID);
+    unit.service.mend(&mut task, found("sprite"));
+    assert!(
+        first_note(&task).contains("private copy"),
+        "{}",
+        first_note(&task)
+    );
+    // Its task named no file: nothing to change again.
+    let unit = animating_unit(vec![muse()]);
+    let mut task = edited(&unit, MEDIA_EDITOR_ID);
+    task.landing.as_mut().unwrap().edit = None;
+    unit.service.mend(&mut task, found("sprite"));
+    assert!(first_note(&task).ends_with("its task named no file to change again."));
+    // No model edits pictures now: the repair can't start, and says why.
+    let unit = animating_unit(vec![muse()]);
+    let root = &unit.rig.project.root;
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/knight.png"), &picture).unwrap();
+    let mut task = edited(&unit, MEDIA_EDITOR_ID);
+    unit.service.mend(&mut task, found("sprite"));
+    assert!(
+        first_note(&task).ends_with(
+            "repairing stopped: no model set up can change image/png files in place any more."
+        ),
+        "{}",
+        first_note(&task)
+    );
+    // An agent that is gone is gone, whatever file its task changed.
+    let unit = animating_unit(vec![muse()]);
+    let mut task = edited(&unit, "gone");
+    unit.service.mend(&mut task, found("sprite"));
+    assert!(first_note(&task).ends_with("there is no agent \"gone\" any more."));
+}
+
 #[test]
 fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_released() {
     let unit = animating_unit(vec![muse(), brush()]);
