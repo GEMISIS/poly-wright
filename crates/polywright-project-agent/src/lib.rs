@@ -135,6 +135,7 @@ mod reviews;
 mod roles_first;
 mod roots;
 mod routing;
+mod run_docs;
 mod scene_media;
 mod seed_commands;
 mod segments;

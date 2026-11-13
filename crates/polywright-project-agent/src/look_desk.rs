@@ -269,15 +269,16 @@ pub(crate) enum Standing {
 }
 
 /// How the looks at panel `id` in the workspace at `work` leave it as
-/// finally written, `text`: unrepaired only when a look at that very file
-/// found it blocked.
-pub(crate) fn standing(work: &Path, id: &str, text: &str) -> Standing {
+/// finally written, known by `key` (its spec and the documents it binds,
+/// [`crate::run_docs::RunDocs::look_key`]): unrepaired only when a look at
+/// that very panel found it blocked.
+pub(crate) fn standing(work: &Path, id: &str, key: &str) -> Standing {
     let Some(verdict) = read_verdict(work, id) else {
         return Standing::Clear;
     };
     match verdict.left() {
         None => Standing::Clear,
-        Some(left) if verdict.judged == Judged::Repair && verdict.hash == panel_hash(text) => {
+        Some(left) if verdict.judged == Judged::Repair && verdict.hash == key => {
             Standing::Unrepaired(left)
         }
         Some(left) => Standing::Unlooked(left),

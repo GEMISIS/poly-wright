@@ -21,7 +21,12 @@
 # PolyWright adds to the graph when it starts the run, with the run's desk:
 # the panels it may write (the scope lock). Writers write a panel only
 # through items__write_panel_spec, which checks the spec first and writes
-# it into the run's copy of the project; nothing else is written. A clean
+# it into the run's copy of the project, and a diagram's document only
+# through items__write_doc, under docs/, for one panel: what view.diagram
+# draws from it must parse and draw a node, a file the project has is
+# written over only when this run wrote it for that panel or a panel it
+# may change binds it, and it lands only with a panel that binds it;
+# nothing else is written. A clean
 # spec is drawn by PolyWright and its screenshot judged (items__look_panel)
 # before the writer submits.
 #
@@ -47,7 +52,7 @@ entry = "plan"
 # The store's writes this graph lets run unasked: staged on the run's desk
 # and reversible; and the look, which only draws and judges a preview.
 # Leviath lets a graph only tighten, so PolyWright allows these at launch.
-tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__look_panel = "allow", items__no_plan = "allow" }
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__write_doc = "allow", items__look_panel = "allow", items__no_plan = "allow", items__plan_main = "allow" }
 
 [[graph.inputs]]
 name = "task"
@@ -191,10 +196,10 @@ model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 # Planning only reads the items: it names the context tools it uses, so it
 # is given no others (never the writers' write_panel_spec or look_panel).
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__no_plan"]
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__no_plan", "items__plan_main"]
 allow_blocking_tools = true
 max_iterations = 10
-tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading", items__no_plan = "no_plan" }, keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading", items__no_plan = "no_plan", items__plan_main = "reading" }, keep_results = true }
 system_prompt = """
 You plan PolyWright's workspace panels. A panel is a small spec of
 components bound to the project's items, described in `guide`. `task` says
@@ -248,6 +253,14 @@ Then decide:
   the existing panels it names, and create no more new ones than it allows.
   One panel per distinct editor: a sprite editor and a level editor are two.
 - Start each from the preset in `guide` closest to it.
+- When `task` or `request` asks for one particular thing a panel is to show
+  (a diagram, a map, a chart, a timeline), that is the panel's main
+  component, named in its brief. Once the plan's ids are settled, call
+  items__plan_main once with every such panel: {"mains": [{"panel": "<its
+  id>", "component": "<the catalog component that shows it, such as
+  view.diagram>", "what": "<a few words, as the request says it>"}]}. A
+  later call replaces the set. A panel added without its main component
+  is not delivered, whatever else it holds.
 - When the project keeps no kinds and no items, never plan an item table, an
   item editor or sample rows. Software gets check-runner, only for the
   command items `workflow` lists, and no task-board (PolyWright shows the
@@ -354,7 +367,7 @@ model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 # Every store tool a designer run is granted, named, since Leviath calls
 # only a validator the stage is given (and naming one names them all).
-tools = ["context_read", "submit_output", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__read_asset", "items__describe_part", "items__check_made", "items__check_model", "items__check_panel_spec", "items__write_panel_spec", "items__look_panel", "items__check_written"]
+tools = ["context_read", "submit_output", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__read_asset", "items__describe_part", "items__check_made", "items__check_model", "items__check_panel_spec", "items__write_panel_spec", "items__look_panel", "items__check_written", "items__read_panel_spec", "items__write_doc"]
 # Room for its check rounds and up to three looks, each a write and a look.
 max_iterations = 20
 allow_as_worker = true
@@ -370,7 +383,15 @@ is the format, the catalog in brief and the presets.
 1. Start from the preset the brief names, with its params filled from the
    brief: the real kinds and items, never sample ones. Read
    items__describe_catalog for a component's or pack's exact props, and
-   items__find_items or items__describe_registry for the items.
+   items__find_items or items__describe_registry for the items. When the
+   brief changes a panel that exists, read its spec first with
+   items__read_panel_spec {"panel": "<id>"} and change that spec, keeping
+   what the brief does not ask to change. The component the brief names
+   as the panel's main one is what the panel is for: never swap it for a
+   table or text. A diagram's source is a document: write it with
+   items__write_doc first, naming this panel as its "panel", then bind
+   view.diagram to it (`guide`, Diagrams). When the main component can't be made, say so in left_out:
+   the task then reads as not delivered.
 2. Write it with items__write_panel_spec {"spec": "<the YAML>"}. It checks
    the spec first, against `guide`'s Layout and Selections syntax: when it
    answers with errors, each says where, and its `suggestions` hold the

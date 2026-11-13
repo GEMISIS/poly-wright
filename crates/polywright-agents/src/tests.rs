@@ -4685,6 +4685,109 @@ fn the_panel_guides_buttons_pass_the_check() {
 }
 
 #[test]
+fn the_panel_guide_says_how_a_diagram_is_made_and_its_binding_passes_the_check() {
+    use panel_spec::model::{KindInfo, MemoryModel};
+    use panel_spec::shape::Shape;
+    // #263: a request for a diagram got a table, since nothing said how a
+    // diagram's source is written or what view.diagram binds.
+    let guide = guide::panel_guide();
+    for said in [
+        "# Diagrams",
+        "items__write_doc {\"path\": \"docs/<name>.md\", \"panel\": \"<this panel's id>\"",
+        "another panel's document is not yours to write",
+        "one fenced `mermaid` block, the file's text as below, nothing around it",
+        "the answer counts the nodes and edges drawn",
+        "a refusal gives the line, column and what would be right",
+        "`bind: {item: file/docs/<name>.md, asset: content}`",
+        "Its look must find nodes and edges drawn, never a blank",
+        "\n## diagram\n",
+    ] {
+        assert!(guide.contains(said), "{said}");
+    }
+    // Its example is a document's whole text, as it is written, with no
+    // wrapper a writer could copy around it (a wrapped document's diagram
+    // is read as code): what the view draws from it parses.
+    let (_, example) = guide::DIAGRAMS
+        .split_once("A document's whole text:\n\n")
+        .unwrap();
+    assert!(!example.contains("````"), "{example}");
+    let source = pipeui_graph::source_of(example);
+    assert_eq!(source.before, 2);
+    let chart = pipeui_graph::parse(&source.text).unwrap();
+    assert_eq!((chart.nodes.len(), chart.edges.len()), (3, 2));
+    // Its examples are not all of one kind of project.
+    let examples = [
+        "a program's modules",
+        "a book's plot threads",
+        "a team's hand-offs",
+    ];
+    assert!(
+        examples
+            .iter()
+            .all(|example| guide::DIAGRAMS.contains(example))
+    );
+    // The binding it shows checks against a document of the project.
+    let spec = "panel_id: overview\ntitle: Overview\nlayout: diagram\ncomponents:\n  - slot: diagram\n    component: view.diagram\n    bind: {item: file/docs/overview.md, asset: content}\n";
+    let spec = panel_spec::yaml::parse_panel(spec).unwrap();
+    let model = MemoryModel::new()
+        .with_kind(
+            "file",
+            KindInfo::new(Shape::any_record()).part("content", "*/*"),
+        )
+        .with_item("file/docs/overview.md")
+        .with_item_part("file/docs/overview.md", "content", "text/markdown");
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    assert_eq!(
+        panel_spec::validate::validate(&spec, &catalog, &model),
+        Vec::new()
+    );
+}
+
+#[test]
+fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write_docs() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let tools = |stage: &str| designer_stage(graph, stage)["tools"].clone();
+    let has = |stage: &str, tool: &str| {
+        tools(stage)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|named| named == tool)
+    };
+    assert!(has("plan", "items__plan_main"));
+    assert!(!has("plan", "items__write_doc"));
+    assert!(has(PANEL_WRITER_STAGE, "items__write_doc"));
+    assert!(has(PANEL_WRITER_STAGE, "items__read_panel_spec"));
+    // The document write goes unasked like the spec's: it lands with the
+    // task, and History can undo it.
+    let permissions = &graph["tool_permissions"];
+    assert_eq!(permissions["items__write_doc"], "allow");
+    assert_eq!(permissions["items__plan_main"], "allow");
+    assert_eq!(permissions["write_file"], "deny");
+    assert_eq!(permissions["shell"], "deny");
+    let plan = prompt_words(designer_stage(graph, "plan"));
+    for said in [
+        "that is the panel's main component, named in its brief",
+        "Once the plan's ids are settled, call items__plan_main once with every such panel",
+        "A later call replaces the set.",
+        "A panel added without its main component is not delivered, whatever else it holds.",
+    ] {
+        assert!(plan.contains(said), "{said:?} in {plan}");
+    }
+    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
+    for said in [
+        "read its spec first with items__read_panel_spec",
+        "keeping what the brief does not ask to change",
+        "never swap it for a table or text",
+        "write it with items__write_doc first, naming this panel as its \"panel\", then bind view.diagram to it",
+        "the task then reads as not delivered",
+    ] {
+        assert!(writer.contains(said), "{said:?} in {writer}");
+    }
+}
+
+#[test]
 fn the_panel_guide_shows_a_joined_part_as_its_one_file_and_says_its_segments_are_not_shown() {
     let guide = guide::panel_guide();
     let line = guide
@@ -4754,6 +4857,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         "item-clip-timeline",
         "task-board",
         "check-runner",
+        "diagram",
     ] {
         assert!(guide.contains(&format!("\n## {preset}\n")), "{preset}");
     }
@@ -4779,7 +4883,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // A line for how a table sizes its columns and its caption.
     // A line for a part made in segments and joined: shown as its one file.
     // A line for a list's filter by a value or one of several (#269).
-    assert!(guide.len() < 20_200, "{} bytes", guide.len());
+    // A short section and a preset for a diagram drawn from a document
+    // (#263: nothing told a writer how to make one), and which panel its
+    // document is for.
+    assert!(guide.len() < 21_800, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

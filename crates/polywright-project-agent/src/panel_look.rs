@@ -704,8 +704,14 @@ impl Look {
         model.unavailable = service.panels.availability.blocked();
         let named = self.spec.bindings.clone();
         let itemless = Mutex::new(Vec::new());
+        // A document the run wrote under docs/ is read from its copy, where
+        // it is until it lands.
+        let docs = crate::run_docs::RunDocs::new(&self.work);
         let slices = |binding: &Binding, state: &ViewState| {
-            let at = (service.model(), service.transforms());
+            let at = (
+                docs.store_for(binding, &named, service.model()),
+                service.transforms(),
+            );
             let slice = crate::panel_host::resolve(at, binding, state, &named);
             note_itemless(&itemless, binding, &named, &slice);
             slice

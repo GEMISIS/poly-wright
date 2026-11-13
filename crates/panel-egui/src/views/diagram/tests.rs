@@ -57,6 +57,32 @@ fn the_mermaid_source_is_a_fenced_block_or_the_whole_text() {
 }
 
 #[test]
+fn the_source_drawn_is_the_one_a_document_s_markdown_holds() {
+    // The rule is pipeui-graph's, which a document is checked by before it
+    // is written: it reads the same block Markdown shows as a diagram.
+    let markdown = |text: &str| {
+        crate::mdparse::parse(text)
+            .into_iter()
+            .find_map(|block| match block {
+                crate::mdparse::Block::Diagram(source) => Some(source),
+                _ => None,
+            })
+            .unwrap_or_else(|| text.to_owned())
+    };
+    for text in [
+        "flowchart TD\nA-->B",
+        "Intro\n\n```mermaid\nflowchart TD\nA-->B\n```\n\nOutro",
+        "```mermaid\nflowchart LR\nA-->B\n```\n```MERMAID\nflowchart TD\nC-->D\n```",
+        "```rust\nfn main() {}\n```\nplain text",
+        "> ```mermaid\n> flowchart TD\n\n```mermaid\nflowchart TD\nE-->F\n```",
+        "```mermaid\nflowchart TD\nG-->H",
+        "````markdown\n# Map\n```mermaid\nflowchart TD\nA-->B\n```\n````",
+    ] {
+        assert_eq!(mermaid_of(text), markdown(text), "{text:?}");
+    }
+}
+
+#[test]
 fn a_diagram_draws_every_shape_and_reports_a_click_on_a_node() {
     let mut harness = view_harness(Diagram, ViewBench::new(text(EVERYTHING)), wide());
     assert!(

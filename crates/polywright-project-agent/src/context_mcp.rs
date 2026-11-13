@@ -35,8 +35,12 @@
 //!   project, only for the panels the run was given and as many new ones
 //!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
 //!   a written panel and judge its screenshot, and waits for the verdict
-//!   (the look desk). A panel designer's run ([`Access::Design`])
-//!   gets these and the reading tools, and proposes nothing.
+//!   (the look desk). `read_panel_spec` reads a panel's spec as it is, and
+//!   `write_doc` writes a text document under `docs/` (a diagram's
+//!   Mermaid source, each diagram parsed first) in the run's copy
+//!   (the `docs` module); the plan stage records with `plan_main` what a panel is
+//!   for. A panel designer's run ([`Access::Design`]) gets these and the
+//!   reading tools, and proposes nothing.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -55,7 +59,7 @@ use polywright_core::item::projected::WithCore;
 use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
 
-use crate::look_desk::{self, LOOK_POLL, LOOK_WAIT, LookRequest, Looked, panel_hash};
+use crate::look_desk::LOOK_WAIT;
 use crate::spec_fixes::{Rounds, coach};
 
 /// The MCP version answered when a client offers none.
@@ -115,6 +119,9 @@ pub const WRITTEN_TOOL: &str = "check_written";
 /// The panel designer's plan stage's way to plan nothing, saying why.
 pub const NO_PLAN_TOOL: &str = "no_plan";
 
+/// The panel designer's plan stage's record of what a panel is for.
+pub const MAIN_TOOL: &str = "plan_main";
+
 /// The slice run's one write.
 pub const REPLACE_TOOL: &str = "propose_replacement";
 
@@ -169,7 +176,14 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
             names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS).chain(&[JOIN_TOOL]))
         }
         Access::Design => {
-            let own = [&NO_PLAN_TOOL, &WRITTEN_TOOL, &LOOK_TOOL];
+            let own = [
+                &NO_PLAN_TOOL,
+                &WRITTEN_TOOL,
+                &LOOK_TOOL,
+                &MAIN_TOOL,
+                &READ_SPEC_TOOL,
+                &DOC_TOOL,
+            ];
             names.extend(PANEL_TOOLS.iter().chain(own));
         }
     }
@@ -376,7 +390,7 @@ impl Run {
 /// only, and listed with the rest, so a writer finds `agent/<id>` and a
 /// spec bound to it checks. A proposal about one is refused: its kind is
 /// locked.
-fn core_view(project: &Path) -> Store {
+pub(crate) fn core_view(project: &Path) -> Store {
     let state: Arc<dyn polywright_core::store::StateStore> =
         Arc::new(polywright_core::store::FsStateStore::new(project));
     let view = WithCore::new(state, leviath_core::mime::MimeRegistry::builtin()).listing_core();
@@ -435,6 +449,9 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "write_panel_spec" => write_panel(&run, args),
         WRITTEN_TOOL => Ok(answered(written::check_written(run.staged.dir(), args))),
         NO_PLAN_TOOL => written::no_plan(run.staged.dir(), args).map(answered),
+        MAIN_TOOL => written::plan_main(&run, args).map(answered),
+        DOC_TOOL => docs::write_doc(&run, args),
+        READ_SPEC_TOOL => docs::read_panel_spec(&run, args),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
@@ -933,10 +950,21 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
     let errors = match panel_spec::yaml::parse_panel(&text) {
         Ok(spec) => {
             let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());
-            let model = crate::known_agents::KnownAgents::new(&run.store, agents);
+            // A document the run wrote in its copy is a file a spec binds,
+            // and a diagram bound to one must draw.
+            let docs = run
+                .desk
+                .workspace
+                .as_deref()
+                .map(crate::run_docs::RunDocs::new);
+            let mut model = crate::known_agents::KnownAgents::new(&run.store, agents);
+            if let Some(docs) = &docs {
+                model = docs.model(model);
+            }
             let options = panel_spec::ValidateOptions::default();
             let mut found = panel_spec::validate_all(&spec, &Catalog::builtin(), &model, &options);
             found.extend(crate::apply_buttons::notes(&spec, &run.store));
+            found.extend(docs.iter().flat_map(|docs| docs.diagram_errors(&spec)));
             coach(Some(&spec), found)
         }
         Err(error) => coach(None, vec![error]),
@@ -1028,6 +1056,43 @@ fn may_write(run: &Run, copy: &Path, id: &str) -> Option<PanelError> {
     )
 }
 
+/// Why the run may not write anything for the panel `id`, or `Ok` when it
+/// may: a panel its desk names, or a new one (no panel of the project's)
+/// when its desk lets it create any.
+fn writable(run: &Run, id: &str) -> Result<(), PanelError> {
+    if run.desk.panels.iter().any(|panel| panel == id) {
+        return Ok(());
+    }
+    let existing = panel_ids(&run.store.root().unwrap_or_default());
+    let new = polywright_core::panel::valid_panel_id(id) && !existing.contains(id);
+    if new && run.desk.new_panels > 0 {
+        return Ok(());
+    }
+    let may = match run.desk.panels.is_empty() {
+        true => "none".to_string(),
+        false => run.desk.panels.join(", "),
+    };
+    Err(PanelError::new(
+        ErrorCode::OutOfScope,
+        format!(
+            "{id:?} is not a panel this run may write: the panels it may change are {may}, and \
+             it may create {}",
+            new_panels(run.desk.new_panels)
+        ),
+    )
+    .actual(id.to_owned()))
+}
+
+/// `count` new panels, in words: "no new panels", "1 new panel", "2 new
+/// panels".
+fn new_panels(count: usize) -> String {
+    match count {
+        0 => "no new panels".to_string(),
+        1 => "1 new panel".to_string(),
+        count => format!("{count} new panels"),
+    }
+}
+
 /// write_panel_spec: a clean spec for one of the run's panels, written in
 /// its copy of the project.
 fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
@@ -1063,121 +1128,19 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
     Ok(answered(notes_next(answer)))
 }
 
-/// look_panel: have the panel the run wrote drawn and judged, and wait up
-/// to `wait` for the verdict ([`look_desk::ask`]). A panel judged once
-/// already is not looked at again.
-fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Value, PanelError> {
-    let args::Look { panel: id, brief } = args::parse(args)?;
-    if !polywright_core::panel::valid_panel_id(&id) {
-        return Err(PanelError::new(
-            ErrorCode::SchemaViolation,
-            format!("{id:?} is not a panel id"),
-        ));
-    }
-    let root = copy(run)?;
-    let path = polywright_core::panel::panel_path(root, storage(&run.desk), &id);
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        PanelError::new(
-            ErrorCode::BindingUnresolvable,
-            format!("there is no panel {id} written yet: write it with write_panel_spec first"),
-        )
-    })?;
-    let file = polywright_core::panel::from_text(&text)
-        .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
-    let request = LookRequest {
-        hash: panel_hash(&text),
-        title: file.title,
-        description: file.description,
-        brief,
-        round: 0,
-        repairing: Vec::new(),
-    };
-    Ok(match look_desk::ask(root, &id, &request, wait, LOOK_POLL) {
-        Looked::Skipped => {
-            let mut answer = json!({"looked": false, "why": LOOKED_ENOUGH});
-            if let Some(left) = look_desk::unrepaired(root, &id) {
-                answer["flagged"] = json!(left);
-                answer["next"] = json!(FLAGGED);
-            }
-            answered(answer)
-        }
-        Looked::Verdict(verdict) => {
-            let required = verdict.problems.clone();
-            let mut answer = json!(verdict);
-            if !required.is_empty() {
-                answer["required"] = json!(required);
-                answer["next"] = json!(REPAIR_FIRST);
-            }
-            answered(answer)
-        }
-    })
-}
-
-/// What a look that found problems says to do next.
-pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in \
-    `required`, write the panel again with items__write_panel_spec, then call \
-    items__look_panel once more. That look checks each of them again: the panel counts as \
-    repaired only when it finds them gone. A panel submitted with them is added flagged as \
-    unrepaired.";
-
-/// What a write says when the panel it wrote is still the one a look found
-/// problems in.
-pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in: \
-    make each change in `required` and write it again before you submit.";
-
-/// What a write says once a panel a look found problems in is written
-/// again, and may be looked at once more.
-pub(crate) const LOOK_AGAIN: &str = "Written again after its look: call items__look_panel once \
-    more. It checks each problem in `repaired` again, and the panel counts as repaired only \
-    when none is left.";
-
-/// What a write says once a panel's looks are spent and its last one found
-/// problems.
-pub(crate) const FLAGGED: &str = "Its looks are spent: the problems in `flagged` stay with the \
-    panel, which is added flagged as unrepaired. Submit it.";
-
-/// What a look at a panel whose looks are spent says.
-pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is";
-
-/// `answer`, a clean write of the panel `id` in `root` as `text`, with what
-/// its looks asked: the problems still required when this is the file a
-/// look judged; the ones to check with one more look when its look found
-/// some and may look again; else what stays flagged.
-fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
-    let Some(verdict) = look_desk::read_verdict(root, id) else {
-        return;
-    };
-    let Some(left) = verdict.left() else {
-        return;
-    };
-    if verdict.hash == panel_hash(text) {
-        answer["required"] = json!(left);
-        answer["next"] = json!(STILL_BLOCKED);
-        return;
-    }
-    let again =
-        verdict.judged == look_desk::Judged::Repair && verdict.round.max(1) < look_desk::MOST_LOOKS;
-    match again {
-        true => {
-            answer["repaired"] = json!(left);
-            answer["next"] = json!(LOOK_AGAIN);
-        }
-        false => {
-            answer["flagged"] = json!(left);
-            answer["next"] = json!(FLAGGED);
-        }
-    }
-}
-
 mod args;
+pub(crate) mod docs;
 mod join;
+mod look;
 mod model;
 mod parts;
 mod specs;
 mod written;
+pub(crate) use docs::{DOC_TOOL, READ_SPEC_TOOL};
 pub(crate) use join::{JOIN_TOOL, JOINED};
+use look::{look_panel, with_look};
 pub use specs::{is_read_tool, is_two_way_tool};
-pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
+pub use written::{NoPlan, PlannedMain, left_out_of, mains_of, no_plan_of, was_written};
 
 #[cfg(test)]
 pub(crate) mod tests;

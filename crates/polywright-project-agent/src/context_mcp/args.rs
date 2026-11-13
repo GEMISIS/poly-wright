@@ -337,6 +337,46 @@ pub(super) struct Look {
     pub brief: String,
 }
 
+/// `write_doc`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Doc {
+    /// Where, under `docs/`.
+    pub path: String,
+    /// The document's text.
+    pub text: String,
+    /// The panel it is for, by id.
+    pub panel: String,
+}
+
+/// `read_panel_spec`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PanelId {
+    /// The panel's id.
+    pub panel: String,
+}
+
+/// `plan_main`: every main of the plan.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Mains {
+    /// Each panel's, once.
+    pub mains: Vec<Main>,
+}
+
+/// One panel's main component, in `plan_main`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Main {
+    /// The panel's id.
+    pub panel: String,
+    /// The catalog component that shows what the request is for.
+    pub component: String,
+    /// What it is, as the request names it.
+    pub what: String,
+}
+
 /// `check_model`: a model, or the model designer's whole answer.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

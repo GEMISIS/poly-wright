@@ -6,6 +6,8 @@ use super::*;
 use crate::catalog::Catalog;
 use crate::error::ErrorCode;
 use crate::fixture_tests::model;
+use crate::model::KindInfo;
+use crate::shape::Shape;
 use crate::validate::validate;
 
 fn params(value: Value) -> Map<String, Value> {
@@ -26,7 +28,7 @@ fn the_builtin_presets_load() {
     assert_eq!(presets.bundle_layer("nope"), None);
     let described = presets.describe();
     assert_eq!(described["templates"].as_array().unwrap().len(), 3);
-    assert_eq!(described["bundles"].as_array().unwrap().len(), 9);
+    assert_eq!(described["bundles"].as_array().unwrap().len(), 10);
 }
 
 #[test]
@@ -191,11 +193,20 @@ fn every_builtin_bundle_expands_to_a_clean_spec() {
         ("item-clip-timeline", json!({"item": "clip_track/main"})),
         ("task-board", json!({})),
         ("check-runner", json!({"command": "command/test"})),
+        ("diagram", json!({"doc": "file/docs/overview.md"})),
     ];
     for (id, values) in cases {
         let expansion = presets.expand_bundle(id, &params(values)).unwrap();
         let spec = expansion.into_spec("from-bundle", id);
-        let errors = validate(&spec, &Catalog::builtin(), &model());
+        // A document is a project file, its text its content.
+        let model = model()
+            .with_kind(
+                "file",
+                KindInfo::new(Shape::any_record()).part("content", "*/*"),
+            )
+            .with_item("file/docs/overview.md")
+            .with_item_part("file/docs/overview.md", "content", "text/markdown");
+        let errors = validate(&spec, &Catalog::builtin(), &model);
         assert_eq!(errors, vec![], "{id}");
         let text = crate::yaml::to_canonical_yaml(&spec);
         assert_eq!(crate::yaml::parse_panel(&text).unwrap(), spec, "{id}");

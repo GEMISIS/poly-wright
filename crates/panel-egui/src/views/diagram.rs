@@ -8,7 +8,6 @@
 use egui::Ui;
 use panel_spec::slice::ModelSlice;
 
-use crate::mdparse::{self, Block};
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::flow;
@@ -21,15 +20,10 @@ pub const NO_DIAGRAM: &str = "Nothing to draw yet";
 pub struct Diagram;
 
 /// The Mermaid source in `text`: its first fenced block if it is
-/// Markdown with one, else all of it.
+/// Markdown with one, else all of it, by the rule a document is checked by
+/// before it is written ([`pipeui_graph::source_of`]).
 pub fn mermaid_of(text: &str) -> String {
-    mdparse::parse(text)
-        .into_iter()
-        .find_map(|block| match block {
-            Block::Diagram(source) => Some(source),
-            _ => None,
-        })
-        .unwrap_or_else(|| text.to_owned())
+    pipeui_graph::source_of(text).text
 }
 
 impl ViewComponent for Diagram {

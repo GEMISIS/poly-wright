@@ -1,8 +1,8 @@
 //! Whole panels: the Brand Assets master-detail (the first asset, a row
 //! picked, then a region dragged out), a sprite editor, a level editor, a
 //! check runner with its approval, the outputs Inbox, History's timeline,
-//! a panel whose spec has problems with its Spec drawer open, and
-//! Settings > Workspace.
+//! a panel whose spec has problems with its Spec drawer open, a diagram
+//! drawn from a Markdown document under `docs/`, and Settings > Workspace.
 
 use chrono::{Duration, Utc};
 use eframe::egui::{self, accesskit::Role};
@@ -53,6 +53,51 @@ components:
     bind: { item: $asset }
     controllers: [ctl.field_edit]
 "#;
+
+/// A diagram panel bound to a document under `docs/`, as a panel
+/// designer writes one: the document's fenced `mermaid` block drawn.
+const DIAGRAM_DOC: &str = r#"
+panel_id: architecture-doc
+title: "Architecture"
+description: "How the app's parts connect, from docs/architecture.md."
+layout: { single: diagram }
+components:
+  - slot: diagram
+    component: view.diagram
+    bind: { item: file/docs/architecture.md, asset: content }
+    controllers: [ctl.navigate]
+"#;
+
+/// The document it draws: a line on what it shows, then a dozen nodes in
+/// three groups.
+const ARCHITECTURE_DOC: &str = "# How Northstar fits together
+
+The app, its sync service and the stores they share. Each arrow is a call.
+
+```mermaid
+flowchart LR
+  subgraph app[Desktop app]
+    shell[Shell] --> plans[Plan list]
+    shell --> editor[Plan editor]
+    shell --> search[Search]
+    editor --> quick[Quick add]
+  end
+  subgraph data[Storage]
+    local[(Local store)]
+    cloud[(Cloud backup)]
+  end
+  subgraph service[Sync service]
+    api[API] --> auth[Sign-in]
+    api --> merge[Merger]
+  end
+  plans --> local
+  editor --> local
+  search --> local
+  local --> api
+  merge --> cloud
+  merge --> phone[Phone app]
+```
+";
 
 /// A sprite editor: the sheet on the canvas, its frames as a strip and
 /// the bounce playing under, the sprite's fields beside.
@@ -156,6 +201,11 @@ pub fn scenes() -> Vec<Scene> {
             studio::damaged(&model);
             let walker = SPRITE.replace("sprite/slime", "sprite/walker");
             kit::open(stage, model, &[&walker]);
+        }),
+        Scene::script("panel-diagram-doc", |stage| {
+            let model = studio::model();
+            model.file("docs/architecture.md", ARCHITECTURE_DOC.as_bytes());
+            kit::open(stage, model, &[DIAGRAM_DOC]);
         }),
         Scene::script("panel-level-editor", |stage| {
             let model = studio::model();

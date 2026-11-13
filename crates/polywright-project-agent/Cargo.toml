@@ -37,6 +37,9 @@ symphonia = { workspace = true }
 media-frames = { workspace = true }
 # Pictures handed to and from a run's context tools.
 base64 = { workspace = true }
+# The Mermaid parser view.diagram draws with, which a designer's documents
+# are checked against before they are written.
+pipeui-graph = { workspace = true }
 # Live app views: the app view protocol's host, and the protocol text a
 # task writes an app's client from.
 pipeui-surface = { workspace = true }

@@ -232,3 +232,19 @@ bundles:
           component: view.command
           bind: { item: "${command}" }
           controllers: [ctl.run]
+
+  diagram:
+    summary: "A Mermaid diagram drawn from a document: the fenced mermaid block of a Markdown file (file/docs/<name>.md)"
+    params:
+      type: object
+      required: [doc]
+      properties:
+        doc: { type: string, description: "the document's item key, such as file/docs/overview.md" }
+      additionalProperties: false
+    spec:
+      layout: { single: diagram }
+      components:
+        - slot: diagram
+          component: view.diagram
+          bind: { item: "${doc}", asset: content }
+          controllers: [ctl.navigate]

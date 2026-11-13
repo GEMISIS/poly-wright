@@ -230,14 +230,24 @@ impl Service {
         };
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
         let (mut kept, mut reverted, mut kept_out) = (Vec::new(), Vec::new(), Vec::new());
+        let mut docs_back = Vec::new();
         for path in changes.iter().map(|change| changed_file(change).path) {
             match fenced(&path, &written) {
+                // A document lands only with a panel that shows it.
+                Fenced::Kept if path.starts_with(DOCS) && !gathered.shown_docs.contains(&path) => {
+                    docs_back.push(path)
+                }
                 Fenced::Kept => kept.push(path),
                 Fenced::Panel => reverted.push(path),
                 Fenced::Out => kept_out.push(path),
             }
         }
-        let back: Vec<String> = reverted.iter().chain(&kept_out).cloned().collect();
+        let back: Vec<String> = reverted
+            .iter()
+            .chain(&kept_out)
+            .chain(&docs_back)
+            .cloned()
+            .collect();
         if back.is_empty() {
             return;
         }
@@ -245,6 +255,7 @@ impl Service {
             Ok(()) => {
                 gathered.reverted = reverted;
                 gathered.kept_out = kept_out;
+                gathered.docs_back = docs_back;
             }
             Err(error) => {
                 gathered.unfenced = Some(error.to_string());

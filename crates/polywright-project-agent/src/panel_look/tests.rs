@@ -420,6 +420,21 @@ fn the_judge_is_told_runtime_and_empty_states_are_not_the_specs_to_fix() {
 }
 
 #[test]
+fn a_look_draws_a_document_the_run_wrote_from_its_copy() {
+    // #263: a diagram's document is in the writer's copy until the task
+    // lands, so its look reads it there, not from the project.
+    let yaml = "panel_id: board\ntitle: Board\nlayout: map\ncomponents:\n  - slot: map\n    component: view.diagram\n    bind: { item: file/docs/map.md, asset: content }\n";
+    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![critiqued(good())]);
+    let (work, request) = asked_of(Some(yaml));
+    std::fs::create_dir_all(work.path().join("docs")).unwrap();
+    let doc = "# Map\n\n```mermaid\nflowchart TD\n  a --> b\n```\n";
+    std::fs::write(work.path().join("docs/map.md"), doc).unwrap();
+    judged(&unit, work.path(), &request);
+    assert_eq!(camera.seen.lock().unwrap()[0].0, 1);
+    assert!(!unit.rig.project.root.join("docs/map.md").exists());
+}
+
+#[test]
 fn a_look_without_a_camera_or_a_spec_is_answered_at_once() {
     let unit = Rig::new(Vec::new()).unit();
     let (work, request) = asked(true);
