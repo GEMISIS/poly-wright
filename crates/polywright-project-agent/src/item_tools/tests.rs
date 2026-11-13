@@ -731,3 +731,101 @@ where = { role = ["reviewer", "lead"] }
         })
         .unwrap();
 }
+
+#[test]
+fn a_field_the_kind_does_not_name_is_refused_with_the_kinds_fields() {
+    let unit = story();
+    let refused = |args: SaveItemArgs| unit.service.save_item(&args).unwrap_err();
+    // A scene calls its name `title`: `name` is the usual mistake.
+    let said = refused(SaveItemArgs {
+        fields: fields(json!({"name": "Pilot"})),
+        ..saving("scene", "pilot")
+    });
+    assert_eq!(
+        said,
+        "scene/pilot wouldn't fit its kind: its field \"name\" is not a field of a scene, \
+         which calls it \"title\" (its fields are title)."
+    );
+    // A close spelling is suggested, and a stranger just lists the fields.
+    let said = refused(SaveItemArgs {
+        fields: fields(json!({"titel": "Pilot", "area": "pond"})),
+        ..saving("scene", "pilot")
+    });
+    assert!(said.contains("did you mean \"title\"?"));
+    assert!(said.contains("\"area\" is not a field of a scene (its fields are title)"));
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
+    // Its own field saves.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Pilot"})),
+            ..saving("scene", "pilot")
+        })
+        .unwrap();
+    // A kind with no fields schema takes any.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"anything": 1})),
+            ..saving("note", "n")
+        })
+        .unwrap();
+}
+
+#[test]
+fn an_old_record_with_an_unknown_field_loads_and_saves_again() {
+    let unit = story();
+    let mut old = ItemRecord::new(
+        polywright_core::kind::KindId::new("scene").unwrap(),
+        polywright_core::ItemId("old".to_string()),
+    );
+    old.fields = fields(json!({"title": "Old", "area": "pond"}));
+    unit.rig.store.inner.save_item(&old).unwrap();
+    assert_eq!(load(&unit, "scene/old").fields["area"], "pond");
+    // Another field changes: the one it never named is kept as it was.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Older"})),
+            ..saving("scene", "old")
+        })
+        .unwrap();
+    let kept = load(&unit, "scene/old");
+    assert_eq!(kept.fields["title"], "Older");
+    assert_eq!(kept.fields["area"], "pond");
+    // Changing it is refused; nulling it drops it.
+    let changed = SaveItemArgs {
+        fields: fields(json!({"area": "lake"})),
+        ..saving("scene", "old")
+    };
+    assert!(unit.service.save_item(&changed).is_err());
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"area": null})),
+            ..saving("scene", "old")
+        })
+        .unwrap();
+    assert!(!load(&unit, "scene/old").fields.contains_key("area"));
+}
+
+#[test]
+fn a_kind_that_takes_more_fields_keeps_taking_them() {
+    let rig = Rig::new(Vec::new());
+    let open = r#"
+id = "bag"
+name = "Bag"
+fields = { type = "object", properties = { name = { type = "string" } }, additionalProperties = true }
+"#;
+    let kind: KindDef = toml::from_str(open).unwrap();
+    rig.store.inner.save_kind(&kind).unwrap();
+    let unit = rig.unit();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"name": "A", "extra": 1})),
+            ..saving("bag", "a")
+        })
+        .unwrap();
+}

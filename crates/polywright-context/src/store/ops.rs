@@ -326,7 +326,29 @@ impl<'a> Ctx<'a> {
 
     /// Refused as a schema violation unless `record` fits its kind.
     pub fn fits(&self, record: &ItemRecord) -> Result<(), Refusal> {
-        let problems = record.problems(&self.catalog);
+        self.refuse(record, record.problems(&self.catalog))
+    }
+
+    /// [`Self::fits`], and for a change by an agent also refused for a field
+    /// the kind does not name that `record` adds or changes over `before`
+    /// ([`KindCatalog::unknown_fields`]): a field already held stays, so an
+    /// older record can still be saved. A change by the person, or by
+    /// PolyWright itself, is not judged so: a built-in control writes
+    /// fields (an order, a start time) a kind need not declare.
+    pub fn fits_written(
+        &self,
+        before: Option<&ItemRecord>,
+        record: &ItemRecord,
+    ) -> Result<(), Refusal> {
+        if !matches!(self.actor, Actor::Agent { .. }) {
+            return self.fits(record);
+        }
+        let problems = record.problems_written(&self.catalog, before);
+        self.refuse(record, problems)
+    }
+
+    /// Refused as a schema violation naming `problems`, unless there are none.
+    fn refuse(&self, record: &ItemRecord, problems: Vec<String>) -> Result<(), Refusal> {
         match problems.is_empty() {
             true => Ok(()),
             false => Err(Refusal::Rejected(

@@ -254,7 +254,7 @@ impl Service {
             record.parts.push(part.clone());
         }
         record.updated = Some(Utc::now());
-        let problems = record.problems(&catalog);
+        let problems = record.problems_written(&catalog, before.as_ref());
         if !problems.is_empty() {
             return Err(format!(
                 "{key} wouldn't fit its kind: {}.",

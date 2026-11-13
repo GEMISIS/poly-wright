@@ -785,3 +785,152 @@ fn the_command_kind_says_a_declared_fails_on_is_the_only_criterion() {
         "{said}"
     );
 }
+
+#[test]
+fn a_kind_names_its_fields_unless_it_takes_more() {
+    let open = kind(
+        r#"
+id = "bag"
+name = "Bag"
+fields = { type = "object", properties = { name = { type = "string" } }, additionalProperties = true }
+"#,
+    );
+    let shut = kind(
+        r#"
+id = "tag"
+name = "Tag"
+fields = { type = "object", properties = { label = { type = "string" }, mood = { type = "string" } }, additionalProperties = false }
+"#,
+    );
+    let (catalog, problems) = build(vec![character(), scene(), open, shut, bare("blank")]);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(catalog.field_names("character"), Some(vec!["name".into()]));
+    assert_eq!(
+        catalog.field_names("tag"),
+        Some(vec!["label".into(), "mood".into()])
+    );
+    // More allowed, nothing said, or no such kind: nothing is closed.
+    assert_eq!(catalog.field_names("bag"), None);
+    assert_eq!(catalog.field_names("blank"), None);
+    assert_eq!(catalog.field_names("ghost"), None);
+    let given = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let now = given(json!({"title": "A", "mood": "calm", "zzz": 1}));
+    // A title-like word is pointed at the kind's own, a close spelling at
+    // its field, and a stranger only gets the list.
+    assert_eq!(
+        catalog.unknown_fields("tag", &now, None),
+        [
+            "its field \"title\" is not a field of a tag, which calls it \"label\" \
+             (its fields are label, mood)",
+            "its field \"zzz\" is not a field of a tag (its fields are label, mood)",
+        ]
+    );
+    let near = given(json!({"moood": "calm"}));
+    assert_eq!(
+        catalog.unknown_fields("tag", &near, None),
+        ["its field \"moood\" is not a field of a tag \
+          (its fields are label, mood; did you mean \"mood\"?)"]
+    );
+    // What the item held already, as it was, is not judged again.
+    let held = given(json!({"title": "A", "zzz": 1}));
+    assert_eq!(catalog.unknown_fields("tag", &held, Some(&held)).len(), 0);
+    let changed = given(json!({"title": "B", "zzz": 1}));
+    assert_eq!(
+        catalog.unknown_fields("tag", &changed, Some(&held)).len(),
+        1
+    );
+    assert!(catalog.unknown_fields("bag", &now, None).is_empty());
+}
+
+#[test]
+fn a_kind_extending_a_core_kind_names_the_fields_of_both() {
+    let doc = kind(
+        r#"
+id = "doc"
+name = "Doc"
+extends = "file"
+fields = { type = "object", properties = { name = { type = "string" }, summary = { type = "string" } } }
+"#,
+    );
+    let (catalog, problems) = build(vec![doc]);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(
+        catalog.field_names("doc"),
+        Some(
+            ["name", "summary", "path", "size", "text", "truncated"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+}
+
+#[test]
+fn a_spelling_guess_is_asked_not_stated_and_a_containing_word_is_one() {
+    let (catalog, _) = build(vec![kind(
+        r#"
+id = "clip"
+name = "Clip"
+fields = { type = "object", properties = { subtitle = { type = "string" } } }
+"#,
+    )]);
+    let given = json!({"title": "A"}).as_object().unwrap().clone();
+    // `title` is a naming word, but the kind has no such field: it is only
+    // near `subtitle`.
+    let said = catalog.unknown_fields("clip", &given, None);
+    assert_eq!(
+        said,
+        [
+            "its field \"title\" is not a field of a clip (its fields are subtitle; \
+          did you mean \"subtitle\"?)"
+        ]
+    );
+}
+
+#[test]
+fn a_kind_with_no_fields_of_its_own_is_open_whatever_its_parts_specs_add() {
+    let (catalog, problems) = build(vec![kind(
+        r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 16, height = 16 }
+"#,
+    )]);
+    assert_eq!(problems, Vec::<String>::new());
+    // The kind got a fields schema of its spec fields alone.
+    assert!(catalog.get("level").unwrap().fields.is_some());
+    assert_eq!(catalog.field_names("level"), None);
+    // With a field of its own, it closes, and the spec fields count as named.
+    let (catalog, _) = build(vec![kind(
+        r#"
+id = "level"
+name = "Level"
+fields = { type = "object", properties = { title = { type = "string" } } }
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 16, height = 16 }
+"#,
+    )]);
+    let names = catalog.field_names("level").unwrap();
+    assert!(
+        names.contains(&"title".to_owned()) && names.len() > 1,
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_schema_that_composes_others_does_not_close_its_kind() {
+    for word in ["allOf", "anyOf", "oneOf"] {
+        let text = format!(
+            "id = \"mix\"\nname = \"Mix\"\nfields = {{ type = \"object\", properties = {{ name = {{ type = \"string\" }} }}, {word} = [{{ properties = {{ extra = {{ type = \"string\" }} }} }}] }}\n"
+        );
+        let (catalog, problems) = build(vec![kind(&text)]);
+        assert_eq!(problems, Vec::<String>::new(), "{word}");
+        assert_eq!(catalog.field_names("mix"), None, "{word}");
+    }
+}
