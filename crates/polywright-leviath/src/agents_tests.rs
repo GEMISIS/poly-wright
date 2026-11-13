@@ -373,7 +373,7 @@ fn a_tree_read_fills_in_what_no_frame_carries() {
     let mut root = agent("r1", None, "RUNNING");
     root["treeStatus"] = json!({
         "rollup": { "promptTokens": 9000, "completionTokens": 1000 },
-        "cost": { "costUsd": null, "costPricedUsd": "0.5", "unpricedCalls": 1 },
+        "cost": { "costUsd": null, "costPricedUsd": "0.5", "unknownCalls": 1 },
         "workingSecs": 700, "workingNow": 2,
     });
     let read = fetched(
@@ -715,7 +715,7 @@ async fn a_polled_run_s_tree_is_read_and_sent_between_reads() {
 fn a_subtree_priced_whole_has_a_whole_cost() {
     let status: TreeStatus = serde_json::from_value(json!({
         "rollup": { "promptTokens": 1, "completionTokens": 2 },
-        "cost": { "costUsd": "0.25", "costPricedUsd": "0.25", "unpricedCalls": 0 },
+        "cost": { "costUsd": "0.25", "costPricedUsd": "0.25", "unknownCalls": 0 },
         "workingSecs": 5, "workingNow": 0,
     }))
     .expect("a tree status");

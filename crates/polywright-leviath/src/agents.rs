@@ -34,7 +34,7 @@ pub const TREE: &str = "query PolywrightTree($id: ID!, $below: RunInput!, $after
     ...PolywrightAgent
     treeStatus {
       rollup { promptTokens completionTokens }
-      cost { costUsd costPricedUsd unpricedCalls }
+      cost { costUsd costPricedUsd unknownCalls }
       workingSecs workingNow
     }
   }
@@ -56,7 +56,7 @@ fragment PolywrightAgent on RunOutput {
   startedAt updatedAt workingSecs
   active { bankedSecs since }
   usage { promptTokens completionTokens }
-  cost { costUsd costPricedUsd unpricedCalls }
+  cost { costUsd costPricedUsd unknownCalls }
 }";
 
 /// What a run handed in, and the end of its current stage's log.
@@ -644,8 +644,9 @@ fn read_into(node: &mut AgentNode, run: &AgentRun, parent: Option<String>, item:
     node.cost_micros = cost.and_then(|cost| usd(cost.cost_usd.as_ref()));
     let priced = cost.and_then(|cost| usd(cost.cost_priced_usd.as_ref()));
     node.priced_micros = priced.unwrap_or(0);
-    // Leviath's rule: no whole cost means some call went unpriced.
-    node.unpriced = cost.is_some_and(|cost| cost.cost_usd.is_none() || cost.unpriced_calls > 0);
+    // Leviath's rule: no whole cost means some call's cost is unknown. A call
+    // still in flight is not unknown, so `costIsExact` is not read.
+    node.unpriced = cost.is_some_and(Cost::is_unknown);
 }
 
 /// What [`TREE`] read of a run's subtree, as read at `read_at`.
@@ -662,7 +663,7 @@ fn subtree(status: &TreeStatus, read_at: u64) -> SubtreeTotals {
             .saturating_add(status.rollup.completion_tokens),
         cost_micros: usd(cost.cost_usd.as_ref()),
         priced_micros: usd(cost.cost_priced_usd.as_ref()).unwrap_or(0),
-        unpriced: cost.cost_usd.is_none() || cost.unpriced_calls > 0,
+        unpriced: cost.is_unknown(),
     }
 }
 

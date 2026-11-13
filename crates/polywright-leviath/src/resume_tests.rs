@@ -234,7 +234,7 @@ fn tree_reply() -> Reply {
             "blueprintName": "build_panel", "status": "RUNNING", "error": null,
             "currentStage": null, "waitReason": null, "startedAt": 100, "updatedAt": 160,
             "workingSecs": 0, "active": null, "usage": null,
-            "cost": { "costUsd": "0.01", "costPricedUsd": "0.01", "unpricedCalls": 0 },
+            "cost": { "costUsd": "0.01", "costPricedUsd": "0.01", "unknownCalls": 0 },
         })
     };
     data(json!({
