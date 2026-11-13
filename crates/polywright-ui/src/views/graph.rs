@@ -38,8 +38,15 @@ pub(crate) fn show_chart(ui: &mut Ui, key: Id, chart: &Flowchart) -> Option<Stri
         kind: None,
     };
     let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
-    let mut state = Value::Null;
-    flow::draw(ui, &cx, chart, &keys, &mut state).clicked
+    // Where the chart was moved to lives with the chart, between frames.
+    let held = key.with("view");
+    let before: Value = ui.data(|data| data.get_temp(held)).unwrap_or(Value::Null);
+    let mut state = before.clone();
+    let clicked = flow::draw(ui, &cx, chart, &keys, &mut state).clicked;
+    if state != before {
+        ui.data_mut(|data| data.insert_temp(held, state));
+    }
+    clicked
 }
 
 /// Draw the Mermaid `source` under `key`, or say why it can't be drawn.

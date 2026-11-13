@@ -123,6 +123,7 @@ impl PanelView {
                         }
                     }
                 }
+                cutoff::end(ui);
             });
     }
 
@@ -433,6 +434,7 @@ impl PanelView {
                     state = Value::Object(view);
                 }
                 let props = Props::new(&instance.props);
+                cutoff::enter(ui, &instance.id, &self.title_of(instance));
                 (response, drawn) = match pinned {
                     // A view taller than the room it is left scrolls in
                     // it, so the controls pinned under it stay in view
@@ -462,6 +464,7 @@ impl PanelView {
                         (response, [taken; 2])
                     }
                 };
+                cutoff::leave(ui);
                 // What it is short of the width it needs, for the split
                 // beside it to widen its pane by.
                 if alone && let Some(width) = crate::view::least_width(ui, id) {

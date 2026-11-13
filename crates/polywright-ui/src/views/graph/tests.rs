@@ -75,6 +75,37 @@ fn the_gallery_s_preview_draws_a_graph() {
 }
 
 #[test]
+fn a_chart_too_big_for_its_canvas_keeps_where_it_was_moved_to() {
+    let nodes: Vec<String> = (0..14).map(|at| format!("N{at}")).collect();
+    let chart = pipeui_graph::parse(&format!("flowchart LR\n  {}", nodes.join(" --> "))).unwrap();
+    let mut harness = crate::tests::themed(
+        move |ui, _: &mut ()| {
+            show_chart(ui, Id::unique("polywright-moved-test"), &chart);
+        },
+        (),
+    );
+    harness.run();
+    assert!(harness.query_by_label("Fit").is_none());
+    let from = harness
+        .get_by_role_and_label(Role::Button, "N0")
+        .rect()
+        .center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    for step in [-80.0, -160.0] {
+        harness.hover_at(from + eframe::egui::vec2(step, 0.0));
+        harness.run();
+    }
+    harness.drop_at(from + eframe::egui::vec2(-160.0, 0.0));
+    harness.run();
+    // Moved, and still moved on the frames after.
+    assert!(harness.query_by_label("Fit").is_some());
+    harness.run();
+    assert!(harness.query_by_label("Fit").is_some());
+}
+
+#[test]
 fn a_chart_reports_the_node_clicked() {
     let chart = pipeui_graph::parse("flowchart LR\n  a[Alpha] --> b[Beta]").unwrap();
     let mut harness = crate::tests::themed(

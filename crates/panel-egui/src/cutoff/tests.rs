@@ -73,3 +73,31 @@ fn a_frame_that_moved_a_measure_has_not_settled() {
     frame(&ctx, |_| {});
     assert!(settled(&ctx));
 }
+
+#[test]
+fn a_part_that_cannot_say_its_panel_reports_to_the_one_drawing() {
+    let ctx = Context::default();
+    // Outside any panel, nothing is kept.
+    frame(&ctx, |ui| report_current(ui, "a".to_owned(), 5.0));
+    assert_eq!(cut_off(&ctx), Vec::new());
+    frame(&ctx, |ui| {
+        begin(ui, "board");
+        // A panel with no view drawing has no component to name.
+        report_current(ui, "nothing".to_owned(), 5.0);
+        enter(ui, "form", "Sign-up");
+        report_current(ui, "The title of node `a`".to_owned(), 7.0);
+        leave(ui);
+        report_current(ui, "after".to_owned(), 5.0);
+        enter(ui, "form", "Sign-up");
+        end(ui);
+        report_current(ui, "after the panel".to_owned(), 5.0);
+    });
+    let cuts = cut_off(&ctx);
+    assert_eq!(cuts.len(), 1, "{cuts:?}");
+    assert_eq!(
+        (cuts[0].panel.as_str(), cuts[0].component.as_str()),
+        ("board", "form")
+    );
+    assert_eq!(cuts[0].title, "Sign-up");
+    assert_eq!(cuts[0].by, 7.0);
+}
