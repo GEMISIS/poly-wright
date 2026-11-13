@@ -30,6 +30,7 @@ use crate::view::{
 pub(crate) mod contracts;
 mod map_starts;
 mod master_detail;
+mod media_fill;
 pub(crate) mod media_panels;
 mod overflow;
 mod panel_fit;
@@ -117,6 +118,8 @@ pub(crate) struct FakeHost {
     pub durations: BTreeMap<String, u64>,
     /// Surface frames, by source.
     pub frames: BTreeMap<String, TextureId>,
+    /// The videos whose frames can't be read, by source.
+    pub frames_failed: std::collections::BTreeSet<String>,
     /// Where the buttons' work stands.
     pub actions: Vec<panel_spec::Action>,
     /// Where each agent stands by its newest task.
@@ -335,6 +338,10 @@ impl ViewHost for FakeHost {
 
     fn layer_raster(&self, _item: &str, _slot: &str, layer: &str) -> Option<Arc<Raster>> {
         self.layer_rasters.get(layer).cloned()
+    }
+
+    fn frames_failed(&self, item: &str, _slot: &str) -> bool {
+        self.frames_failed.contains(item)
     }
 
     fn image_failure(&self, item: &str, slot: &str) -> Option<String> {

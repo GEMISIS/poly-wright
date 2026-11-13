@@ -33,6 +33,7 @@ fn pack(
         params,
         writes_selection: false,
         selects_region: false,
+        acts_on_view: false,
         may_invoke: false,
         may_run: false,
     }
@@ -41,6 +42,12 @@ fn pack(
 /// `pack`, also usable on its own as a header button.
 fn standalone(mut pack: PackSpec) -> PackSpec {
     pack.standalone = true;
+    pack
+}
+
+/// `pack`, whose controls act on what its component shows.
+fn on_view(mut pack: PackSpec) -> PackSpec {
+    pack.acts_on_view = true;
     pack
 }
 
@@ -138,14 +145,14 @@ pub fn packs() -> Vec<PackSpec> {
     );
     web_bridge.emits_from_params = true;
     vec![
-        selecting(pack(
+        on_view(selecting(pack(
             "ctl.navigate",
             "Pan, zoom and pick; with into: it writes the picked item to a selection",
             &NAVIGABLE,
             &[],
             None,
             into(false),
-        )),
+        ))),
         pack(
             "ctl.field_edit",
             "Edit fields in place",
@@ -225,7 +232,7 @@ pub fn packs() -> Vec<PackSpec> {
             Some(one_of(vec![Shape::Document, record()])),
             field("field:text", "The text field it edits"),
         ),
-        pack(
+        on_view(pack(
             "ctl.pixel_edit",
             "Paint on a working copy in layers; Save to file commits",
             &["view.image_canvas"],
@@ -241,8 +248,8 @@ pub fn packs() -> Vec<PackSpec> {
             ],
             Some(Shape::asset("image/*")),
             none(),
-        ),
-        pack(
+        )),
+        on_view(pack(
             "ctl.transport",
             "Play, pause and scrub",
             &[
@@ -256,7 +263,7 @@ pub fn packs() -> Vec<PackSpec> {
             &[],
             None,
             none(),
-        ),
+        )),
         pack(
             "ctl.tile_paint",
             "Paint a tile map's cells with its tiles",

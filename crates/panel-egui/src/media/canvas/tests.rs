@@ -805,3 +805,34 @@ fn a_picture_that_failed_says_why_in_the_workers_words() {
     assert!(harness.query_by_label(COULDNT_LOAD).is_some());
     assert!(harness.query_by_label(why).is_some());
 }
+
+#[test]
+fn a_picture_that_failed_offers_no_zoom_row() {
+    let mut failed = worker_frog(false);
+    failed.needs.navigate = true;
+    let shown = harness(failed);
+    assert!(shown.query_by_label(COULDNT_LOAD).is_some());
+    for label in [ZOOM_OUT, ZOOM_IN, FIT] {
+        assert!(shown.query_by_label(label).is_none(), "{label}");
+    }
+    // One that loaded keeps it.
+    let mut loaded = worker_frog(true);
+    loaded.needs.navigate = true;
+    let shown = harness(loaded);
+    assert!(shown.query_by_label(ZOOM_IN).is_some());
+}
+
+#[test]
+fn a_failed_picture_fills_its_room_down_to_its_reason_and_no_row() {
+    // The window is 500 tall; the well leaves room for the reason under
+    // it and nothing else (no row is drawn for it).
+    let mut failed = worker_frog(false);
+    failed.fill = true;
+    let shown = harness(failed);
+    let why = shown.get_by_label("art/frog.png isn't a picture PolyWright shows.");
+    let bottom = why.rect().bottom();
+    assert!(
+        (500.0 - 2.0 * CAPTION_UNDER..=500.0).contains(&bottom),
+        "{bottom}"
+    );
+}

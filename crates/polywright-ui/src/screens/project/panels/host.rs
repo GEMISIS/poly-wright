@@ -464,6 +464,11 @@ impl ViewHost for UiHost<'_> {
         self.track(item, slot)?.duration_ms
     }
 
+    fn frames_failed(&self, item: &str, slot: &str) -> bool {
+        // A live web view plays the video whatever the decoder says.
+        !self.web_live && self.frames.failed((item, slot))
+    }
+
     fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {
         match request.kind {
             SurfaceKind::Preview => self

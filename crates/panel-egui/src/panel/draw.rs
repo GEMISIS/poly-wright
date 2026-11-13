@@ -10,12 +10,12 @@
 use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
-use panel_spec::slice::ModelSlice;
+use panel_spec::slice::{ModelSlice, Playback};
 use panel_spec::spec::Layout;
 use panel_spec::{Source, Where};
 use serde_json::{Map, Value, json};
 
-use super::need::{Need, pane_least, pinned_room};
+use super::need::{Need, pane_least_above, pinned_room};
 use super::{Instance, PanelView};
 use crate::cutoff;
 use crate::enforce::{Bound, apply_write, enforce};
@@ -86,6 +86,9 @@ impl PanelView {
     pub(super) fn draw(&mut self, ui: &mut Ui, host: &dyn PanelHost, out: &mut FrameOutput) {
         let theme = Arc::clone(&self.theme);
         let theme: &Theme = &theme;
+        let room = ui.available_height();
+        // What it needed last frame, which only a frame drawn filling renews.
+        let prior = self.filled.take();
         egui::ScrollArea::vertical()
             .id_salt(("panel", &self.spec.panel_id))
             .auto_shrink([false, false])
@@ -104,7 +107,16 @@ impl PanelView {
                     .collect();
                 match self.layout.clone() {
                     Ok(layout) => {
-                        self.layout(ui, host, &layout, "root", theme, out);
+                        let over = ui.cursor().top() - ui.min_rect().top();
+                        if !self.fill_root(
+                            ui,
+                            host,
+                            (&layout, room - over, over, prior),
+                            theme,
+                            out,
+                        ) {
+                            self.layout(ui, host, &layout, "root", theme, out);
+                        }
                         let placed = layout.slots();
                         for instance in &body {
                             let in_layout = instance
@@ -281,7 +293,7 @@ impl PanelView {
     }
 
     /// The inside of an instance, and what it needs of its height: its
-    /// view's need (see [`pane_least`]) with what stands around it.
+    /// view's need (see [`super::need::pane_least`]) with what stands around it.
     fn instance_body(
         &mut self,
         ui: &mut Ui,
@@ -346,11 +358,19 @@ impl PanelView {
                 instances: &self.instances,
                 host,
             };
+            // What the view said last time it drew: when it had nothing
+            // to show, the controls that act on it are not offered. A
+            // frame it did not draw (a problem, a wait) clears it.
+            let inert_key = format!("{}/{}", self.id_salt, instance.id);
+            let inert = self.inert.remove(&inert_key);
             let wanted: Vec<usize> = instance
                 .packs
                 .iter()
                 .enumerate()
                 .filter(|(_, attached)| {
+                    if inert && attached.spec.acts_on_view {
+                        return false;
+                    }
                     let cx = PackCx {
                         theme,
                         host,
@@ -465,6 +485,25 @@ impl PanelView {
                     }
                 };
                 cutoff::leave(ui);
+                // Drawn without the controls that act on it: what the pane
+                // held for it while they were there is let go, and its
+                // need measured afresh.
+                if inert {
+                    self.held.remove(&instance.id);
+                }
+                if response.inert {
+                    self.inert.insert(inert_key.clone());
+                    // Nothing to play: a playhead that was playing stops,
+                    // with no Pause left to press.
+                    if playback.playing {
+                        let stopped = Playback {
+                            position_ms: playback.position_ms,
+                            playing: false,
+                        };
+                        self.state.playback.insert(instance.id.clone(), stopped);
+                        ui.ctx().request_repaint();
+                    }
+                }
                 // What it is short of the width it needs, for the split
                 // beside it to widen its pane by.
                 if alone && let Some(width) = crate::view::least_width(ui, id) {
@@ -563,7 +602,9 @@ impl PanelView {
             (said, drawn)
         });
         let ((said, [taken, natural]), whole) = (drawn.inner, drawn.response.rect.height());
-        pane_least(said, taken, natural, whole)
+        // A panel that is all one view, filling its room, keeps it at what
+        // the view says; a pane beside others keeps a comfortable least.
+        pane_least_above(self.floor, said, [taken, natural, whole])
     }
 
     /// What to say when a component has nothing to show.

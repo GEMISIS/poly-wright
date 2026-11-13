@@ -120,13 +120,15 @@ impl FilePage {
         (media, mime): (MediaKind, &str),
         catalog: Arc<Catalog>,
     ) -> Self {
-        let view = PanelView::new(
+        let mut view = PanelView::new(
             spec(media),
             catalog,
             PresetLayers::builtin_ref(),
             Arc::new(Registry::builtin()),
             None,
         );
+        // The view takes the room the page has, at any window size.
+        view.fill_room(true);
         Self {
             path: path.to_owned(),
             reads,
@@ -188,7 +190,8 @@ impl FilePage {
     pub(crate) fn show(&mut self, ui: &mut Ui, live: &LiveFrames) -> Vec<Command> {
         let dark = ui.visuals().dark_mode;
         if self.dark != Some(dark) {
-            self.view.set_theme(super::panel_theme(ui.visuals()));
+            self.view
+                .set_theme(crate::theme::panel::panel_theme_for(ui.visuals()));
             self.dark = Some(dark);
         }
         let model = ModelSnapshot::default();
@@ -277,6 +280,10 @@ impl ViewHost for FileHost<'_> {
     fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {
         self.inner.frame(request)
     }
+
+    fn frames_failed(&self, item: &str, slot: &str) -> bool {
+        self.inner.frames_failed(item, slot)
+    }
 }
 
 impl PanelHost for FileHost<'_> {
@@ -320,6 +327,13 @@ impl PanelViews {
             .file
             .get_or_insert_with(|| FilePage::new(path, reads, media, Arc::clone(catalog)));
         page.show(ui, &self.live)
+    }
+
+    /// The least height the view of the file shows whole in, as the view
+    /// last drew; nothing before it has drawn.
+    pub(crate) fn file_least(&self) -> f32 {
+        let least = self.file.as_ref().and_then(|page| page.view.least_height());
+        least.unwrap_or(0.0)
     }
 
     /// Why the picture, sound or video at `path`, read for the `reads`th

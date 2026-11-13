@@ -123,6 +123,11 @@ pub struct PackSpec {
     /// rather than items.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub selects_region: bool,
+    /// Whether its controls act on what its component shows (zoom, the
+    /// drawing tools, play and scrub): withheld when the component has
+    /// nothing to show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acts_on_view: bool,
     /// Whether it may ask an agent to work (an agent button); the host
     /// drops an agent request from any other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

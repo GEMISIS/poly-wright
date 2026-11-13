@@ -246,3 +246,14 @@ fn names_are_read_from_a_propertys_format() {
     assert!(marked(&catalog.pack("ctl.arrange").unwrap().params, "field").is_some());
     assert!(marked(&catalog.transform("tf.tabulate").unwrap().params, "columns").is_some());
 }
+
+#[test]
+fn only_the_packs_whose_controls_act_on_what_a_view_shows_say_so() {
+    let catalog = Catalog::builtin();
+    let acting: Vec<&str> = PACKS
+        .iter()
+        .copied()
+        .filter(|id| catalog.pack(id).is_some_and(|pack| pack.acts_on_view))
+        .collect();
+    assert_eq!(acting, ["ctl.navigate", "ctl.pixel_edit", "ctl.transport"]);
+}

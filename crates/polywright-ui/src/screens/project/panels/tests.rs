@@ -98,10 +98,10 @@ fn an_agent_button_asks_with_everything_it_was_given() {
 fn panels_take_the_shell_s_palette_in_either_appearance() {
     use crate::theme::palette::palette_of;
     use eframe::egui::Theme as Appearance;
-    let dark = panel_theme(&eframe::egui::Visuals::dark());
+    let dark = crate::theme::panel::panel_theme_for(&eframe::egui::Visuals::dark());
     assert_eq!(dark.accent, palette_of(Appearance::Dark).accent);
     assert_eq!(dark.series[0], crate::theme::series::DARK_SERIES[0]);
-    let light = panel_theme(&eframe::egui::Visuals::light());
+    let light = crate::theme::panel::panel_theme_for(&eframe::egui::Visuals::light());
     assert_eq!(light.raised, palette_of(Appearance::Light).raised);
     assert_eq!(light.series[0], crate::theme::series::LIGHT_SERIES[0]);
 }
@@ -126,4 +126,20 @@ fn a_problem_details_its_suggestions_place_and_code() {
     assert!(said.ends_with("Code: UnknownPack"), "{said}");
     let bare = PanelError::new(ErrorCode::ParseError, "bad");
     assert_eq!(details(&bare).unwrap(), "Code: ParseError");
+}
+
+#[test]
+fn a_panel_s_well_is_sunken_against_its_card_in_either_appearance() {
+    for visuals in [
+        eframe::egui::Visuals::dark(),
+        eframe::egui::Visuals::light(),
+    ] {
+        let theme = crate::theme::panel::panel_theme_for(&visuals);
+        assert_ne!(theme.inset, theme.raised);
+    }
+}
+
+#[test]
+fn a_page_with_no_file_drawn_asks_nothing_of_a_view() {
+    assert_eq!(PanelViews::default().file_least(), 0.0);
 }
