@@ -64,6 +64,7 @@ fn review_opens_the_dialog_where_asked_or_where_it_was() {
 
 fn summary(id: &str, name: &str) -> AgentSummary {
     AgentSummary {
+        models_note: None,
         id: id.to_string(),
         name: name.to_string(),
         description: String::new(),

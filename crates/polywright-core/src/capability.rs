@@ -332,6 +332,13 @@ pub fn overlaps(pattern: &str, need: &str) -> bool {
     matches(pattern, need) || (essence(need).ends_with("/*") && matches(need, pattern))
 }
 
+/// The medium of `mime`: its first half, in lowercase, without parameters
+/// or surrounding space (`image` for ` Image/PNG; q=1`).
+pub fn medium(mime: &str) -> String {
+    let essence = essence(mime);
+    essence.split('/').next().unwrap_or_default().to_owned()
+}
+
 /// `mime` without parameters or surrounding space, in lowercase.
 fn essence(mime: &str) -> String {
     let bare = mime.split(';').next().unwrap_or_default();
@@ -560,6 +567,7 @@ pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
 
 pub mod choices;
 pub mod clarity;
+pub mod formats;
 pub mod limits;
 pub mod lookup;
 pub mod purposes;

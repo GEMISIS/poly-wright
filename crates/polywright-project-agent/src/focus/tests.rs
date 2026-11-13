@@ -290,6 +290,7 @@ fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         },
         definition: SpecialistDefinition {

@@ -86,6 +86,7 @@ use crate::service::Service;
 mod animation;
 mod contract;
 mod cutout;
+mod file_edit;
 mod handed_back;
 mod joined;
 mod pieces;
@@ -118,6 +119,9 @@ struct Landing<'a> {
     catalog: KindCatalog,
     /// The project's mime registry.
     registry: MimeRegistry,
+    /// The media editor's change of an item's part: its path, and the
+    /// bytes that land there ([`file_edit`]).
+    edited: file_edit::Edited,
 }
 
 impl Landing<'_> {
@@ -174,6 +178,11 @@ impl Service {
         status: &TaskStatus,
         result: &mut TaskResult,
     ) -> Kept {
+        // The media editor's change goes where its file is first.
+        let edited = match self.land_edit(record, status, result) {
+            Ok(edited) => edited,
+            Err(missing) => return Kept::missing(missing),
+        };
         let plan = record
             .landing
             .as_ref()
@@ -225,6 +234,7 @@ impl Service {
             }
         };
         let landing = Landing {
+            edited,
             record,
             run,
             plan,
@@ -435,7 +445,9 @@ impl Service {
         // A joined part is in the copy already.
         let joined = joined::staged(&landing.workspace.dir, output);
         let fetched = joined.is_none();
-        let bytes = joined.unwrap_or_else(fetch)?;
+        let edited = landing.edited.as_ref().filter(|(at, _)| *at == output.path);
+        let bytes =
+            joined.unwrap_or_else(|| edited.map_or_else(fetch, |(_, bytes)| Ok(bytes.clone())))?;
         // A part the task was fed, handed back, is what the run wrote in
         // its place, if anything; a joined part is PolyWright's own.
         let judge = || landing.fed.judge(landing, output, (key, slot), &bytes);
@@ -597,6 +609,14 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
+    /// What a task that made none of what it owes kept: nothing, and why.
+    fn missing(why: String) -> Self {
+        Self {
+            missing: Some(why),
+            ..Self::default()
+        }
+    }
+
     /// Say on `result`'s summary what the task's files were kept as, once
     /// it has succeeded (`status`): a task that failed lands nothing, so
     /// it says nothing was kept. What the run said of its files is what

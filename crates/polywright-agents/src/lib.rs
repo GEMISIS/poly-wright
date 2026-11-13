@@ -47,6 +47,13 @@
 //! through PolyWright's context tools and answering with `{id, title}`; and
 //! it ends with a [`polywright_backend::tools::PanelsDesigned`].
 //!
+//! The media editor ([`media_editor`]) is the one dispatchable specialist
+//! whose model is not a role's: it changes one picture, sound or video in
+//! place, its one stage running on the models PolyWright finds take the
+//! file's type in and give it out, and what its model makes is the change.
+//! It takes no media, maintained files or panel, and its `items` input
+//! describes its one file, attached in its own region.
+//!
 //! Five more graphs are not dispatchable, and answer in JSON rather than
 //! Markdown, each against a schema written to match its type in
 //! [`polywright_backend::tools`]: the agent creator, which designs a project
@@ -78,6 +85,7 @@ pub mod diagram;
 mod explorer;
 pub mod guide;
 mod instructions;
+pub mod media_editor;
 pub mod media_reader;
 mod model;
 pub mod model_tools;
@@ -128,6 +136,9 @@ pub const MODEL_DESIGNER_ID: &str = "model-designer";
 /// The media reader's id: reads a picture or recording for a heavy
 /// transform.
 pub const MEDIA_READER_ID: &str = "media-reader";
+/// The media editor's id: changes one picture, sound or video in place
+/// ([`media_editor`]).
+pub const MEDIA_EDITOR_ID: &str = "media-editor";
 /// One more input of the panel designer: the jobs that recur in the project
 /// and its real items ([`polywright_core::jobs`]), in words.
 pub const JOBS_INPUT: &str = "jobs";

@@ -344,6 +344,7 @@ fn guide_me_asks_before_running_a_specialist() {
         slot: None,
         count: None,
         missing: false,
+        file: None,
         inputs: Default::default(),
     };
     let question = dispatch_question(&args);

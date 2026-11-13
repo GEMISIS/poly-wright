@@ -1,0 +1,114 @@
+# PolyWright's media editor: changes one picture, sound or video in place,
+# as the task asks, sent to Leviath as an inline run graph.
+#
+# edit (one output stage)
+#
+# It makes nothing new and touches no other file: every tool that reads,
+# writes or runs anything is denied for the whole graph, and its one stage
+# is offered submit_output alone. The file comes as an attachment, and what
+# the model makes is routed to the `made` region, the stage's artifacts,
+# which PolyWright lands over the file. PolyWright sets the stage's models,
+# by bare name, to those Leviath's catalog says take the file's type in and
+# give it out, and its routing, artifacts and attachments to the file's
+# own type.
+
+[graph]
+title = "PolyWright media editor"
+description = "Changes one picture, sound or video in place, as the task asks"
+entry = "edit"
+edges = []
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to change in the attached file."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "What the change must not do, one per line."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "How to tell the change is done, one point per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "The user's latest messages, for intent."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted, in words. The media editor never asks."
+binds = [{ region = "autonomy" }]
+
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The file to change: its path, its type and size, and the item part it is, when it is one. The file itself is in `attachments`."
+binds = [{ region = "items" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "edit_rules", kind = "pinned", budget = "1%", volatility = "stable", seed = { literal = "Edit the attached file as follows, and change nothing else: keep its subject, framing, size and proportions, style, length and timing as they are, so it reads as the same file with this change made." } },
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The media editor needs a task: what to change.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "2%", volatility = "stable", description = "The file to change. The file itself is in `attachments`.", describe_in_prompt = true },
+    { name = "attachments", kind = "pinned", budget = "40%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*"], description = "The file to change, as it is now.", describe_in_prompt = true },
+    { name = "made", kind = "pinned", budget = "2%", volatility = "grows", accepts = ["image/*", "audio/*", "video/*"], description = "The changed file, for PolyWright to land over the old one." },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20, eviction = { bulk = 10 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+[[graph.stages]]
+name = "edit"
+description = "Change the attached file as the task asks, and hand the changed file back"
+# PolyWright names the models, bare, from Leviath's catalog: those that take
+# the file's type in and give it out.
+model = { models = [], allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+# Each iteration is a paid generation.
+max_iterations = 2
+allow_complete = true
+# A model that makes media reads one prompt: the edit rules and what to
+# change, never the manifest or the other regions.
+prompt_regions = ["edit_rules", "task", "constraints"]
+output_routing = { "image/*" = "made", "audio/*" = "made", "video/*" = "made" }
+# What the model makes is never written over the file it was given, whatever
+# the user's own Leviath setting: PolyWright lands it, and reads the file
+# as it was first.
+output = { format = "markdown", instructions = "One short sentence on what was changed.", overwrite_artifacts = false, artifacts = [{ name = "image", mime_type = "image/*", required = false, description = "The changed picture." }, { name = "audio", mime_type = "audio/*", required = false, description = "The changed sound." }, { name = "video", mime_type = "video/*", required = false, description = "The changed video." }] }
+system_prompt = """
+You are PolyWright's media editor. The file in `attachments` is one
+picture, sound or video of the user's project; `task` says what to change
+in it. Change that and only that: keep everything else about the file as
+it is (its subject, framing, size and proportions, style, length and
+timing), so the result reads as the same file with the change made. Make
+the same kind of file you were given, never a new one from scratch and
+never several. Never ask anything.
+
+Hand the changed file back once. When it is accepted, you are done: end
+your turn with a short reply and no tool call. Never submit the same
+answer again."""

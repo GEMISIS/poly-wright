@@ -5375,6 +5375,7 @@ dependencies = [
  "pipeui-graph",
  "pipeui-surface",
  "pipeui-sys",
+ "png",
  "polywright-agents",
  "polywright-backend",
  "polywright-context",

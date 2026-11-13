@@ -132,6 +132,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         };
         let after = After::Design(Box::new(args));
@@ -425,6 +426,9 @@ impl Service {
             .specialists
             .iter()
             .map(|specialist| AgentSummary {
+                // One whose models are picked for each task says so where
+                // its model would be.
+                models_note: models_note(specialist),
                 id: specialist.id.clone(),
                 name: specialist.name.clone(),
                 description: specialist.description.clone(),
@@ -477,6 +481,7 @@ impl Service {
                 })
                 .unwrap_or_default();
             let mut summary = AgentSummary {
+                models_note: None,
                 id: specialist.id,
                 name: specialist.name,
                 description: specialist.description,
@@ -847,6 +852,13 @@ pub(crate) fn as_definition(specialist: &ProjectSpecialist) -> SpecialistDefinit
         read_only: specialist.read_only,
         graph,
     }
+}
+
+/// How `definition`'s models are picked, when it names none of its own
+/// ([`SpecialistDefinition::models_per_task`]): the media editor's.
+pub(crate) fn models_note(definition: &SpecialistDefinition) -> Option<String> {
+    let note = polywright_agents::media_editor::MODELS_NOTE;
+    definition.models_per_task().then(|| note.to_owned())
 }
 
 #[cfg(test)]

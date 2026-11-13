@@ -122,6 +122,15 @@ pub fn normalize(purpose: &str) -> String {
     purpose.trim().to_ascii_lowercase().replace(['-', ' '], "_")
 }
 
+/// The purpose of changing a file of the type `mime` in place, keeping its
+/// type: `<medium>_edit`, the medium being the type's first half, so
+/// `image/png` is `image_edit` and `audio/wav` is `audio_edit`. A model
+/// the table knows nothing of for it is unverified, like any purpose.
+pub fn edit_of(mime: &str) -> String {
+    let medium = super::medium(mime);
+    normalize(&format!("{medium}_edit"))
+}
+
 /// Whether the glob `pattern` (`*` stands for anything) covers `text`.
 fn glob(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');

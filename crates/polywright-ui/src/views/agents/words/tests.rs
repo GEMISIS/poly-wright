@@ -178,6 +178,8 @@ fn a_model_listed_pinned_and_bare_reads_as_one_model_by_its_bare_name() {
             {"model": "claude-opus-5"}
         ]}},
         {"name": "bare"},
+        {"name": "edit", "model": {"models": [], "allow_user_default": false}},
+        {"name": "empty", "model": {"models": []}},
         {"name": "dig", "clarity": "open", "model": {"models": [{"model": "muse-spark-1.3"}]}},
         {"name": "think", "clarity": "by_task", "model": {"models": [{"model": "muse-spark-1.3"}]}},
         {"name": "do", "clarity": "defined", "model": {"models": [{"model": "muse-spark-1.3"}]}}
@@ -189,6 +191,8 @@ fn a_model_listed_pinned_and_bare_reads_as_one_model_by_its_bare_name() {
             "render: gpt-image-2".to_string(),
             "odd: muse-spark-1.3, claude-opus-5".to_string(),
             "bare: no model named".to_string(),
+            "edit: picked for each task".to_string(),
+            "empty: no model named".to_string(),
             "dig: muse-spark-1.3 (open work: the open role's models)".to_string(),
             "think: muse-spark-1.3 (the open role's models for an ambiguous task)".to_string(),
             "do: muse-spark-1.3".to_string(),

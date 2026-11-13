@@ -272,6 +272,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "slot": "frame",
             "count": 6,
             "missing": true,
+            "file": "art/cover.png",
             "inputs": {"topic": "tidiness"}
         }),
     );
@@ -1617,7 +1618,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn the_specialists_are_the_contracted_four() {
+fn the_specialists_are_the_contracted_five() {
     let catalog = catalog();
     let found: Vec<(&str, &str, bool)> = catalog
         .specialists
@@ -1631,6 +1632,7 @@ fn the_specialists_are_the_contracted_four() {
             (INVESTIGATOR_ID, "Investigator", true),
             (SCAFFOLDER_ID, "Project setup", false),
             (PANEL_DESIGNER_ID, "Panel designer", false),
+            (MEDIA_EDITOR_ID, "Media editor", false),
         ]
     );
     assert_eq!(catalog.specialist("nobody"), None);
@@ -1642,7 +1644,10 @@ fn the_specialists_are_the_contracted_four() {
 #[test]
 fn every_graph_is_a_well_formed_inline_graph() {
     let catalog = catalog();
-    for s in &catalog.specialists {
+    // The media editor's model and types are set per task, from the file
+    // it changes: its own tests hold it ([`crate::media_editor`]).
+    let text = catalog.specialists.iter();
+    for s in text.filter(|s| s.id != MEDIA_EDITOR_ID) {
         let graph = &s.graph;
         let id = &s.id;
         assert!(graph.is_object(), "{id}: an object");
@@ -3669,6 +3674,8 @@ fn every_stage_of_every_graph_uses_its_authored_model_order() {
     let catalog = catalog();
     let mut all = every_graph(&catalog);
     all.push(&catalog.conflict_resolver);
+    // The media editor's models are the file's, set per task.
+    all.retain(|s| s.id != MEDIA_EDITOR_ID);
     for s in all {
         for stage in stages(&s.graph) {
             assert!(

@@ -280,6 +280,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         };
         let started = match self.run_problem() {
@@ -681,7 +682,8 @@ impl Service {
 
 impl Service {
     /// Whether a run of the agent `id` spends money on what it makes: a
-    /// project agent with a stage that makes media.
+    /// project agent with a stage that makes media. The media editor always
+    /// does, and its dispatch asks so itself ([`Service::dispatch_edit`]).
     pub(crate) fn spends(&self, id: &str) -> bool {
         let Some(specialist) = self.project_specialist(id) else {
             return false;

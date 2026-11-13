@@ -559,3 +559,10 @@ fn a_key_page_is_known_for_the_big_providers() {
         assert!(!guide.key_name.is_empty());
     }
 }
+
+#[test]
+fn a_type_s_medium_is_its_first_half_in_lowercase() {
+    assert_eq!(medium(" Image/PNG; q=1"), "image");
+    assert_eq!(medium("audio/wav"), "audio");
+    assert_eq!(medium(""), "");
+}

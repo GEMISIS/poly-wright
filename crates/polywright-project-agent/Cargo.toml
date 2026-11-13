@@ -68,6 +68,8 @@ polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 # An image layer's picture, as a page or a panel hands it over.
 base64 = { workspace = true }
+# An animated PNG, which the picture library reads but cannot write.
+png = { workspace = true }
 
 [lints]
 workspace = true

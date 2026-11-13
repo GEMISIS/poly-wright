@@ -492,6 +492,7 @@ pub(crate) fn agent_page(
     specialist: polywright_core::specialist::ProjectSpecialist,
 ) -> polywright_core::agent_page::AgentPage {
     let summary = polywright_core::specialist::AgentSummary {
+        models_note: None,
         description: specialist.description.clone(),
         read_only: specialist.read_only,
         ..agent(&specialist.id, &specialist.name)
@@ -512,6 +513,7 @@ pub(crate) fn agent_page(
 /// check.
 pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentSummary {
     polywright_core::specialist::AgentSummary {
+        models_note: None,
         id: id.to_string(),
         name: name.to_string(),
         description: format!("{name} does one thing well."),

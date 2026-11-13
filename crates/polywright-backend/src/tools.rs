@@ -291,6 +291,10 @@ pub struct DispatchArgs {
     /// keeping those it has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// For the media editor: the one picture, sound or video it changes in
+    /// place, by its path from the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// For an agent installed in Leviath: values for the inputs it
     /// declares, by name, beside the task, which goes in its `task` input
     /// when it declares one.
@@ -1495,6 +1499,7 @@ mod tests {
                 slot: None,
                 count: None,
                 missing: false,
+                file: None,
                 inputs: Default::default(),
             }
         );
@@ -1774,6 +1779,7 @@ mod tests {
             slot: Some("frame".to_string()),
             count: None,
             missing: true,
+            file: None,
             inputs: Default::default(),
         };
         let back: DispatchArgs =

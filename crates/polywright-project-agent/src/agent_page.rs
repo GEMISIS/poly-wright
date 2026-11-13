@@ -349,7 +349,7 @@ fn built_in(definition: &SpecialistDefinition) -> ProjectSpecialist {
         produces: Vec::new(),
         regions: Vec::new(),
         route: None,
-        model_reason: String::new(),
+        model_reason: crate::specialists::models_note(definition).unwrap_or_default(),
         graph: definition.graph.clone(),
         stages: Vec::new(),
         roles: definition.roles.clone(),

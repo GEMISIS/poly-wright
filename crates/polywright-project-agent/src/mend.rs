@@ -681,12 +681,31 @@ impl Service {
         record: &TaskRecord,
         repair: &Repair,
     ) -> Result<TaskId, String> {
-        let agent = self
-            .project_specialist(&repair.agent)
-            .ok_or_else(|| format!("there is no agent {:?} any more", repair.agent))?;
-        let definition = match self.ready(&agent)? {
-            Ready::Run(definition) => *definition,
-            Ready::Hold(_) => return Err("it waits for a model that can make it".to_string()),
+        // The media editor, a built-in, comes before any project agent of
+        // its id, as a dispatch takes it: it changes the part's file
+        // again, on the models that edit its type now
+        // ([`crate::media_edit`]).
+        let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
+        let edit = record
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.edit.as_ref());
+        let agent = (!editor)
+            .then(|| self.project_specialist(&repair.agent))
+            .flatten();
+        let (id, definition, file) = match (editor, edit, agent) {
+            (true, Some(edit), _) => {
+                let definition = self.edit_definition(&edit.path)?;
+                (repair.agent.clone(), definition, Some(edit.path.clone()))
+            }
+            (true, None, _) => return Err("its task named no file to change again".to_string()),
+            (false, _, Some(agent)) => match self.ready(&agent)? {
+                Ready::Run(definition) => (agent.id, *definition, None),
+                Ready::Hold(_) => return Err("it waits for a model that can make it".to_string()),
+            },
+            (false, _, None) => {
+                return Err(format!("there is no agent {:?} any more", repair.agent));
+            }
         };
         let (item, slot) = (&repair.item, repair.slot.as_str());
         // A sound or clip no connected model was seen to make at the
@@ -698,8 +717,13 @@ impl Service {
         let (contract, spec, index) = self.part_shape(item, slot);
         let n = repair.repairs.len() + 1;
         let title = format!("Repair {item}'s {slot} ({n} of {MAX_REPAIRS})");
-        let task = repair_prompt(item, slot, contract, &repair.last_diffs(), &repair.asked);
-        let mut args = setup_args(&agent.id, &title, task);
+        let diffs = repair.last_diffs();
+        // The editor's model reads its brief as its one prompt: no JSON.
+        let task = match editor {
+            true => crate::media_edit::repair_brief(&repair.asked, &diffs),
+            false => repair_prompt(item, slot, contract, &diffs, &repair.asked),
+        };
+        let mut args = setup_args(&id, &title, task);
         args.constraints = record.constraints.clone();
         let plan = record
             .landing
@@ -710,6 +734,7 @@ impl Service {
             .unwrap_or_default();
         args.target = Some(item.to_string());
         args.slot = Some(slot.to_owned());
+        args.file = file;
         args.animation = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
         let conversation: ConversationId = record
             .conversation
@@ -717,7 +742,7 @@ impl Service {
             .or_else(|| repair.conversation.clone())
             .ok_or_else(|| "its task belongs to no conversation".to_string())?;
         let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
-        self.launch_task(Launch {
+        let task = self.launch_task(Launch {
             args,
             definition,
             conversation,
@@ -727,7 +752,11 @@ impl Service {
             allow: Vec::new(),
             filing: false,
             resolving: None,
-        })
+        })?;
+        if editor {
+            self.runs_per_file(&task);
+        }
+        Ok(task)
     }
 
     /// Repairing `repair`'s part has stopped (`why`, or the cap): tell
