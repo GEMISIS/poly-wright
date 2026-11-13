@@ -135,6 +135,18 @@ fn buttons_on_different_tabs_selections_never_show_together() {
 }
 
 #[test]
+fn buttons_on_different_inner_tabs_never_show_together_but_one_inner_tab_does() {
+    // Each is under the inner strip, on its own inner tab.
+    let nested = "{tabs: [{title: X, content: {tabs: [{title: L, content: a}, {title: T, \
+                  content: b}]}}]}";
+    assert_eq!(notes(&panel(nested, CHANGE_BOTH)), vec![]);
+    // Both views in one inner tab: the buttons are on screen together.
+    let together = "{tabs: [{title: X, content: {tabs: [{title: L, content: {split: {direction: \
+                    horizontal, a: a, b: b}}}]}}]}";
+    assert_eq!(notes(&panel(together, CHANGE_BOTH)).len(), 1);
+}
+
+#[test]
 fn what_a_view_shows_of_a_selection_and_what_a_button_works_on() {
     let bound = |yaml: &str| ComponentInstance {
         bind: Some(serde_norway::from_str::<crate::binding::Binding>(yaml).unwrap()),

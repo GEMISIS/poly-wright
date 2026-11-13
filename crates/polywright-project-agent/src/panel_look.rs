@@ -93,10 +93,11 @@ pub struct Scene<'a> {
 }
 
 /// One way a panel with tabs is drawn for its look: which tab each of its
-/// tab rows shows. A panel's header draws an entry that works on a tab's
-/// selection only while that tab is open, so a look at its first tab alone
-/// never sees the others' buttons (live run 8 sent music-and-sfx back for
-/// a Sound Designer header that its Sound Effects tab shows).
+/// tab rows shows. A panel draws an agent's status and buttons that work
+/// on a tab's selection under the strip of the tabs that show it, on
+/// those tabs alone, so a look at its first tab alone never sees the
+/// others' buttons (live run 8 sent music-and-sfx back for a Sound
+/// Designer header that its Sound Effects tab shows).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TabView {
     /// The open tabs' titles, outermost first.
@@ -577,10 +578,11 @@ impl Shots {
         }
         format!(
             "The panel has tabs, and one screenshot with items for each, in this order:\n{}\n\
-             then one empty, on its first tab. Its header shows an entry (an agent's status, its \
-             buttons) that works on a tab's selection only while that tab is open: judge each \
-             header entry on its tab's screenshot, and the panel across all of them; what any \
-             tab shows is not missing.",
+             then one empty, on its first tab. What is above the tab strip is there on every \
+             tab. A tab's own agent status and buttons (those that work on a selection only \
+             that tab shows) sit under the strip of the tabs that show it, on those tabs alone, \
+             and such a button is off until something is picked: judge each tab on its own \
+             screenshot, and the panel across all of them; what any tab shows is not missing.",
             tabs.join("\n")
         )
     }
