@@ -132,6 +132,34 @@ fn a_request_waits_for_its_answer_and_reads_the_file_or_the_refusal() {
 }
 
 #[test]
+fn a_request_already_left_is_waited_for_not_asked_again() {
+    let staged = tempfile::tempdir().unwrap();
+    let dir = staged.path();
+    let short = Duration::from_millis(1);
+    let name = "one.wav";
+    // Asking after a refusal came in clears it and asks anew.
+    post(dir, name).unwrap();
+    answer(dir, name, None, Some("not made yet"));
+    assert!(ask(dir, name, Duration::ZERO, short).is_err());
+    assert!(read_answer(dir, &request_id(name)).is_none());
+    assert_eq!(requests(dir).len(), 1, "asked anew");
+    // Waiting reads the refusal and leaves no request.
+    answer(dir, name, None, Some("not made yet"));
+    let said = wait_answer(dir, name, Duration::ZERO, short).unwrap_err();
+    assert_eq!(said, "not made yet");
+    assert!(requests(dir).is_empty());
+    // Or the file, and nothing is cleared.
+    answer(dir, name, Some(&wav(0.5)), None);
+    assert_eq!(wait_answer(dir, name, short, short).unwrap(), wav(0.5));
+    assert!(read_answer(dir, &request_id(name)).is_some());
+    // No answer in time is said so; a path is refused.
+    let late = wait_answer(dir, "two.wav", Duration::ZERO, short).unwrap_err();
+    assert_eq!(late, "\"two.wav\" wasn't fetched in time");
+    let path = wait_answer(dir, "made/x.wav", short, short).unwrap_err();
+    assert!(path.contains(NOT_MADE), "{path}");
+}
+
+#[test]
 fn the_requests_are_those_not_answered_yet_in_order() {
     let staged = tempfile::tempdir().unwrap();
     let dir = staged.path();

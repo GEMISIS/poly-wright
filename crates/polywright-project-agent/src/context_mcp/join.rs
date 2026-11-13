@@ -148,11 +148,12 @@ pub(super) fn media_join(run: &Run, args: &Value, wait: Duration) -> Result<Valu
     let staged = run.staged.dir();
     // Every request first, so the service fetches them together; a request
     // that can't be left is asked again, and said, below.
-    for made in &segments {
-        let _ = made_desk::post(staged, made);
-    }
+    let left: Vec<bool> = segments
+        .iter()
+        .map(|made| made_desk::post(staged, made).is_ok())
+        .collect();
     let scratch = staged.join(scratch_name(&slot));
-    let fetched = fetch(run, &segments, (&scratch, media, extension), wait);
+    let fetched = fetch(run, (&segments, &left), (&scratch, media, extension), wait);
     let report = fetched.and_then(|files| {
         let out = copy.join(format!("{folder}/{slot}.{extension}"));
         join::join(media, &files, &out, target)
@@ -175,7 +176,7 @@ pub(super) fn media_join(run: &Run, args: &Value, wait: Duration) -> Result<Valu
 /// say what they are, while the system reads a clip by its name.
 fn fetch(
     run: &Run,
-    segments: &[String],
+    (segments, left): (&[String], &[bool]),
     (scratch, media, extension): (&std::path::Path, Media, &str),
     wait: Duration,
 ) -> Result<Vec<PathBuf>, PanelError> {
@@ -186,7 +187,15 @@ fn fetch(
     let types = registry(run);
     let mut files = Vec::new();
     for (at, made) in segments.iter().enumerate() {
-        let bytes = made_desk::ask(run.staged.dir(), made, wait, MADE_POLL).map_err(|why| {
+        // A request the join left (`left`) is waited for, not asked again:
+        // asking clears an answer that has come in since.
+        let staged = run.staged.dir();
+        let bytes = if left[at] {
+            made_desk::wait_answer(staged, made, wait, MADE_POLL)
+        } else {
+            made_desk::ask(staged, made, wait, MADE_POLL)
+        }
+        .map_err(|why| {
             refused(
                 ErrorCode::AssetUnavailable,
                 format!("segment {}: {why}", at + 1),
