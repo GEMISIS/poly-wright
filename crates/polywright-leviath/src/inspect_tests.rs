@@ -195,6 +195,45 @@ async fn a_run_s_files_are_fetched_from_its_byte_routes() {
 }
 
 #[tokio::test]
+async fn a_run_s_stored_parts_are_listed_from_its_blob_route() {
+    let (mock, client) = mock().await;
+    let listing = json!({ "items": [
+        { "sha256": "ab".repeat(32), "mime_type": "audio/mpeg", "name": "take.mp3",
+          "size": 9, "tokens": 1, "regions": ["made"], "stored": true },
+        { "sha256": "cd".repeat(32), "mime_type": "audio/mpeg",
+          "size": 9, "tokens": 1, "regions": ["made"] },
+        { "sha256": "ef".repeat(32), "mime_type": "audio/mpeg", "name": "lost.mp3",
+          "size": 9, "tokens": 1, "regions": ["made"], "stored": false }
+    ] });
+    mock.on_get("/api/runs/run_1/blobs", 200, listing.to_string().as_bytes())
+        .on_get("/api/runs/run_2/blobs", 404, b"no run run_2")
+        .on_get("/api/runs/run_3/blobs", 200, b"not json");
+    let parts = run_parts(&client, "run_1", T).await.expect("parts");
+    let held: Vec<(String, Option<String>)> =
+        parts.into_iter().map(|p| (p.sha256, p.name)).collect();
+    assert_eq!(
+        held,
+        [
+            ("ab".repeat(32), Some("take.mp3".to_string())),
+            ("cd".repeat(32), None)
+        ]
+    );
+    assert_eq!(
+        run_parts(&client, "run_2", T).await,
+        Err(BackendError::NotFound("no run run_2".into()))
+    );
+    let bad = run_parts(&client, "run_3", T).await;
+    assert!(matches!(bad, Err(BackendError::Unavailable(_))), "{bad:?}");
+    let nowhere = Client::new(Endpoint {
+        url: "http://127.0.0.1:1".into(),
+        token: Secret::new("token".into()),
+        subscriptions: false,
+    });
+    let lost = run_parts(&nowhere, "run_1", T).await;
+    assert!(matches!(lost, Err(BackendError::Transport(_))), "{lost:?}");
+}
+
+#[tokio::test]
 async fn a_segment_outside_the_made_region_is_fetched_by_its_hash_and_never_an_output() {
     // A join stage's segments sit in a region of their own: the run's
     // stored parts serve any part its context holds by its hash, whatever

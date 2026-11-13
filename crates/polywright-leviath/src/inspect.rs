@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use polywright_backend::{BackendError, RunFile, StageTime};
+use polywright_backend::{BackendError, RunFile, RunPart, StageTime};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -216,6 +216,65 @@ pub async fn run_file(
             GqlError::Http { status: 404, body } => BackendError::NotFound(body),
             other => backend_error(other),
         })
+}
+
+/// One entry of the sidecar's `/api/runs/{id}/blobs` listing.
+#[derive(Debug, Deserialize)]
+struct BlobEntry {
+    /// The store's key.
+    sha256: String,
+    /// The type the bytes were stored as.
+    mime_type: String,
+    /// The name the part carries, when its context gave it one.
+    #[serde(default)]
+    name: Option<String>,
+    /// Whether the bytes are on disk; a part named but not kept is not. An
+    /// entry that doesn't say is taken as kept.
+    #[serde(default = "kept")]
+    stored: bool,
+}
+
+/// What a listing entry that doesn't say whether it is stored is taken as.
+const fn kept() -> bool {
+    true
+}
+
+/// The sidecar's `/api/runs/{id}/blobs` listing.
+#[derive(Debug, Deserialize)]
+struct BlobListing {
+    /// The parts, first appearance first.
+    items: Vec<BlobEntry>,
+}
+
+/// The parts `run` holds in store, mid-run too, from
+/// `/api/runs/{id}/blobs`: unlike a run's artifacts, which are those of its
+/// final answer, this lists every part its context holds now. A run the
+/// sidecar does not have is [`BackendError::NotFound`].
+pub async fn run_parts(
+    client: &Client,
+    run: &str,
+    timeout: Duration,
+) -> Result<Vec<RunPart>, BackendError> {
+    let path = format!("/api/runs/{}/blobs", segment(run));
+    let body = client
+        .get_bytes(&path, timeout)
+        .await
+        .map_err(|error| match error {
+            GqlError::Http { status: 404, body } => BackendError::NotFound(body),
+            other => backend_error(other),
+        })?;
+    let listing: BlobListing = serde_json::from_slice(&body)
+        .map_err(|error| BackendError::Unavailable(format!("the run's parts: {error}")))?;
+    Ok(listing
+        .items
+        .into_iter()
+        .filter(|entry| entry.stored)
+        .map(|entry| RunPart {
+            sha256: entry.sha256,
+            name: entry.name,
+            mime_type: entry.mime_type,
+        })
+        .collect())
 }
 
 /// The error for a run Leviath does not have.

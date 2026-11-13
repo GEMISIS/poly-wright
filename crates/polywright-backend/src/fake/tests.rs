@@ -385,6 +385,26 @@ async fn a_run_s_files_are_missing_until_scripted() {
 }
 
 #[tokio::test]
+async fn a_run_holds_no_parts_until_scripted() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert_eq!(backend.run_parts("run_1".to_string()).await, Ok(vec![]));
+    let part = crate::RunPart {
+        sha256: "ab".repeat(32),
+        name: Some("take.mp3".to_string()),
+        mime_type: "audio/mpeg".to_string(),
+    };
+    backend.on_run_parts(Ok(vec![part.clone()]));
+    assert_eq!(backend.run_parts("run_1".to_string()).await, Ok(vec![part]));
+    assert_eq!(
+        backend.calls(),
+        [
+            FakeBackendCall::RunParts("run_1".to_string()),
+            FakeBackendCall::RunParts("run_1".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_fake_backend_survives_poisoned_locks() {
     let backend = FakeBackend::new(
         ready(),

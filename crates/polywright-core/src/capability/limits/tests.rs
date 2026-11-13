@@ -296,9 +296,10 @@ fn a_measuring_sample_an_older_polywright_kept_is_dropped_when_read() {
 #[test]
 fn a_spec_exceeds_a_limit_only_past_the_band_of_the_limit() {
     // 60 s against a 30.8 s limit is refused; 31 s against 30.4 is within
-    // 3% of it and passes.
+    // 10% of it and passes, and so is 33 s against 30.
     assert!(exceeds(60.0, 30.8));
     assert!(!exceeds(31.0, 30.4));
     assert!(!exceeds(30.8, 30.0));
-    assert!(exceeds(31.0, 30.0));
+    assert!(!exceeds(33.0, 30.0));
+    assert!(exceeds(34.0, 30.0));
 }

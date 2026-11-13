@@ -14,8 +14,8 @@ use polywright_core::{MessageDelivery, TaskId};
 use crate::{
     Backend, BackendError, BlueprintAgent, BoxFuture, CredentialError, CredentialProvider,
     InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
-    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnFailure,
-    TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    RunFile, RunPart, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent,
+    TurnFailure, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -134,6 +134,8 @@ pub enum FakeBackendCall {
         /// The file.
         file: RunFile,
     },
+    /// `run_parts`, with the run.
+    RunParts(String),
     /// `agent_detail`, with the run.
     AgentDetail(String),
     /// `blueprints`, with the names asked about.
@@ -202,6 +204,8 @@ pub type ProgressReply = Result<String, BackendError>;
 pub type WithdrawalReply = Result<bool, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
+/// What `run_parts` answers.
+pub type RunPartsReply = Result<Vec<RunPart>, BackendError>;
 /// What `blueprints` answers.
 pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
 /// What `installed_agents` answers.
@@ -240,6 +244,7 @@ struct Replies {
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
     files: VecDeque<RunFileReply>,
+    parts: VecDeque<RunPartsReply>,
     blueprints: VecDeque<BlueprintsReply>,
     install_blueprint: VecDeque<DoneReply>,
     update_blueprint: VecDeque<DoneReply>,
@@ -451,6 +456,12 @@ impl FakeBackend {
     /// Queue an answer for `run_file`.
     pub fn on_run_file(&self, reply: RunFileReply) -> &Self {
         self.replies().files.push_back(reply);
+        self
+    }
+
+    /// Queue an answer for `run_parts`; none queued, a run holds no parts.
+    pub fn on_run_parts(&self, reply: RunPartsReply) -> &Self {
+        self.replies().parts.push_back(reply);
         self
     }
 
@@ -757,6 +768,12 @@ impl Backend for FakeBackend {
         let missing = Err(BackendError::NotFound(format!("{run_id} has no {file:?}")));
         self.record(FakeBackendCall::RunFile { run_id, file });
         let reply = next(&mut self.replies().files, missing);
+        Box::pin(async move { reply })
+    }
+
+    fn run_parts(&self, run_id: String) -> BoxFuture<'_, RunPartsReply> {
+        self.record(FakeBackendCall::RunParts(run_id));
+        let reply = next(&mut self.replies().parts, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 

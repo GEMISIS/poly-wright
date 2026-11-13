@@ -141,6 +141,17 @@ pub enum RunFile {
     Blob(String),
 }
 
+/// One stored part a run holds, as its listing shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPart {
+    /// The part's SHA-256, the key it is fetched by ([`RunFile::Blob`]).
+    pub sha256: String,
+    /// The name its context gave it, when it did.
+    pub name: Option<String>,
+    /// The type it was stored as.
+    pub mime_type: String,
+}
+
 /// Something that happened to a running task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskEvent {
@@ -633,6 +644,9 @@ pub trait Backend: Send + Sync {
         run_id: String,
         file: RunFile,
     ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>>;
+    /// The parts the run `run_id` holds in store, mid-run too, in the order
+    /// they first appeared. A part whose bytes were not kept is left out.
+    fn run_parts(&self, run_id: String) -> BoxFuture<'_, Result<Vec<RunPart>, BackendError>>;
     /// Whether the backend keeps installed blueprints, which a task can be
     /// started by name ([`TaskRequest::blueprint`]). One that does not runs
     /// every graph inline, and the blueprint methods are never called.

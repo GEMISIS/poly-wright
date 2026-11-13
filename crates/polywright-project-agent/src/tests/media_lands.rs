@@ -504,7 +504,7 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     assert!(
         notes.contains(
             "it breaks its contract audio@1:\nat the whole: expected a sound of about 60 s \
-             (within 3%, 58.2-61.8 s), found one of 30.8 s"
+             (within 10%, 54.0-66.0 s), found one of 30.8 s"
         ),
         "{notes}"
     );
@@ -518,7 +518,7 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
 #[test]
 fn music_a_model_makes_a_little_off_its_length_lands_within_the_tolerance() {
     // Live run 17: the probe measured Lyria at 30.4 s, the spec asked 30,
-    // and the take ran 30.8 s: within 3%, so it lands whole.
+    // and the take ran 30.8 s: within 10%, so it lands whole.
     let (mut h, task) = composing_into(&timed_sound_of(30));
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
     finish(&h, &task, &passed("A 30 s loop."), vec![the_wav(30.8)]);

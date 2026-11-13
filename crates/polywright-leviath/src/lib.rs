@@ -901,6 +901,17 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn run_parts(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::RunPart>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::run_parts(&live.client, &run_id, timeout).await
+        })
+    }
+
     fn agent_detail(&self, run_id: String) -> BoxFuture<'_, Result<AgentDetail, BackendError>> {
         Box::pin(async move {
             let live = self.live().await?;
