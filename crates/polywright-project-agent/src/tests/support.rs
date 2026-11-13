@@ -911,6 +911,13 @@ impl Backend for TestBackend {
         self.inner.run_file(run_id, file)
     }
 
+    fn run_parts(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::RunPart>, BackendError>> {
+        self.inner.run_parts(run_id)
+    }
+
     fn agent_detail(
         &self,
         run_id: String,
@@ -2020,4 +2027,32 @@ pub(crate) fn block_staged(unit: &Unit, task: &str) {
 pub(crate) fn passed_report(report: &str) -> String {
     serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
         .to_string()
+}
+
+/// Answer the made request for `made` in the staged folder `dir` as the
+/// service would, once it is asked: `bytes` as the file, or `error` as why
+/// there is none. An answer left before the ask is cleared by it, so a
+/// test plays the service from another thread.
+pub(crate) fn serve_when_asked(
+    dir: PathBuf,
+    made: &str,
+    bytes: Option<Vec<u8>>,
+    error: Option<String>,
+) {
+    use crate::made_desk::{MadeAnswer, request_id, requests, write_answer};
+    let made = made.to_owned();
+    std::thread::spawn(move || {
+        let id = request_id(&made);
+        for _ in 0..10_000 {
+            if requests(&dir).iter().any(|(asked, _)| *asked == id) {
+                let answer = MadeAnswer {
+                    made: made.clone(),
+                    error,
+                };
+                write_answer(&dir, &id, &answer, bytes.as_deref());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
 }

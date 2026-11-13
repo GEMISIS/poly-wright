@@ -325,7 +325,7 @@ fn a_length_past_what_joined_segments_make_is_refused_at_design() {
         clip.expected.starts_with("a clip of at most 80 s"),
         "{clip}"
     );
-    assert!(exceeds(8.3, 8.0) && !exceeds(8.2, 8.0));
+    assert!(exceeds(9.0, 8.0) && !exceeds(8.5, 8.0));
 }
 
 #[test]

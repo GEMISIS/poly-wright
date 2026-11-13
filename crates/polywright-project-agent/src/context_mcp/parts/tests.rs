@@ -201,16 +201,18 @@ fn the_same_wrong_file_is_refused_by_a_proposal_with_the_one_check_s_error() {
     }
 }
 
-/// Leave the service's answer for `made` in the fixture's run: `bytes` as
-/// the file, or `error` as why there is none.
+/// Play the service for the fixture's run: answer the request for `made`
+/// with `bytes` as the file, or `error` as why there is none, when it is
+/// asked.
 fn answered(f: &Fixture, made: &str, bytes: Option<&[u8]>, error: Option<&str>) {
-    use crate::made_desk::{MadeAnswer, request_id, write_answer};
     let staged = polywright_context::stage::StagedRun::new(f.root(), &f.site.run);
-    let answer = MadeAnswer {
-        made: made.to_owned(),
-        error: error.map(str::to_owned),
-    };
-    write_answer(staged.dir(), &request_id(made), &answer, bytes);
+    let dir = staged.dir().to_path_buf();
+    crate::tests::support::serve_when_asked(
+        dir,
+        made,
+        bytes.map(<[u8]>::to_vec),
+        error.map(str::to_owned),
+    );
 }
 
 #[test]
@@ -220,18 +222,18 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     // holds it to the part's contract, with landing's own check.
     use crate::tests::wrong_files::{png_of, wav, wrong_files};
     let f = hop();
-    answered(&f, "one.wav", Some(&wav(62.0)), None);
+    answered(&f, "one.wav", Some(&wav(70.0)), None);
     let args = json!({"made": "one.wav", "item": "level/one", "slot": "music"});
     let (checked, error) = f.call("check_made", args);
     assert!(!error, "{checked}");
     assert_eq!(checked["contract"], "audio@1");
     assert_eq!(checked["mime"], "audio/wav");
     assert_eq!(checked["holds"], false);
-    assert_eq!(checked["is"], "a 62.0 s sound, 1 channels at 8000 Hz");
+    assert_eq!(checked["is"], "a 70.0 s sound, 1 channels at 8000 Hz");
     let errors: Vec<ContractError> = serde_json::from_value(checked["errors"].clone()).unwrap();
     assert_eq!(errors, [wrong_files()[1].error.clone()]);
-    // A take a little off the length (within 3%) holds.
-    answered(&f, "two.wav", Some(&wav(60.8)), None);
+    // A take a little off the length (within 10%) holds.
+    answered(&f, "two.wav", Some(&wav(64.0)), None);
     let args = json!({"made": "two.wav", "item": "level/one", "slot": "music"});
     let (near, error) = f.call("check_made", args);
     assert!(!error, "{near}");

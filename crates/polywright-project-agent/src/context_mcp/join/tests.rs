@@ -38,20 +38,26 @@ fn hop() -> Fixture {
     f
 }
 
-/// Leave the service's answer for `made` in the fixture's run: `bytes`, or
-/// why there are none.
+/// The service's answer for `made` in the fixture's run: a file is left
+/// at once (one asked for by its sha256 is kept), a refusal is given when
+/// it is asked, since asking clears it.
 fn made(f: &Fixture, made: &str, bytes: Result<Vec<u8>, &str>) {
     let staged = StagedRun::new(f.root(), &f.site.run);
-    let answer = MadeAnswer {
-        made: made.to_owned(),
-        error: bytes.as_ref().err().map(|why| (*why).to_owned()),
-    };
-    write_answer(
-        staged.dir(),
-        &request_id(made),
-        &answer,
-        bytes.ok().as_deref(),
-    );
+    match bytes {
+        Ok(bytes) => {
+            let answer = MadeAnswer {
+                made: made.to_owned(),
+                error: None,
+            };
+            write_answer(staged.dir(), &request_id(made), &answer, Some(&bytes));
+        }
+        Err(why) => crate::tests::support::serve_when_asked(
+            staged.dir().to_path_buf(),
+            made,
+            None,
+            Some(why.to_owned()),
+        ),
+    }
 }
 
 /// `seconds` of a quiet tone at 8000 Hz, as a WAV.

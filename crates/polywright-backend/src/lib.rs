@@ -23,7 +23,7 @@ pub use agent::{AgentCatalog, AgentDefinition, ShippedBlueprint, SpecialistDefin
 pub use backend::{
     AttachmentContent, Backend, BackendError, BlueprintAgent, BlueprintRef, InstalledBlueprint,
     Interaction, InteractionAnswer, InteractionKind, McpServer, MimeRows, Parameters, Providers,
-    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    RunFile, RunPart, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
     github_server,
 };
 pub use credentials::{

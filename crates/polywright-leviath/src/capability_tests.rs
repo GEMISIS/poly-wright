@@ -166,6 +166,9 @@ async fn reads_go_to_the_window_s_own_sidecar() {
             .await,
         Ok(b"\x89PNG".to_vec())
     );
+    rig.mock
+        .on_get("/api/runs/run_s/blobs", 200, br#"{"items":[]}"#);
+    assert_eq!(backend.run_parts("run_s".into()).await, Ok(vec![]));
     let detail = backend.agent_detail("run_w".into()).await.expect("detail");
     assert_eq!(detail.log, "checking\n");
     assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
@@ -208,6 +211,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .map(drop),
     );
     unavailable(backend.stage_times("run_1".into()).await.map(drop));
+    unavailable(backend.run_parts("run_1".into()).await.map(drop));
     unavailable(
         backend
             .run_file("run_1".into(), RunFile::Blob("ab".into()))

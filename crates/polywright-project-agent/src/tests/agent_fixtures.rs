@@ -268,7 +268,7 @@ fn the_composer_s_verify_stage_measures_the_track_its_run_made() {
     // task's desk while it runs, fetches it from the run as landing would,
     // and the tool holds it to the music's contract.
     let task = started[0].task.clone();
-    h.rig.backend.inner.on_run_file(Ok(wav(62.0)));
+    h.rig.backend.inner.on_run_file(Ok(wav(70.0)));
     h.rig.backend.emit(
         &task,
         polywright_backend::TaskEvent::Accepted {
