@@ -661,6 +661,8 @@ fn a_stage_filling_a_short_room_shrinks_to_leave_its_caption() {
     assert_eq!(stage_side(1000.0, f32::INFINITY, true), STAGE);
     assert_eq!(stage_side(200.0, 900.0, false), 200.0);
     assert_eq!(stage_side(1000.0, 200.0, false), STAGE);
+    // Filling a tall room it takes all of it, past its square.
+    assert_eq!(stage_side(200.0, 900.0, true), 900.0 - STAGE_UNDER);
     assert_eq!(stage_side(1000.0, 200.0, true), 200.0 - STAGE_UNDER);
     assert_eq!(stage_side(1000.0, 100.0, true), 100.0 - STAGE_UNDER);
     assert_eq!(stage_side(1000.0, 50.0, true), MIN_FITTED_STAGE);

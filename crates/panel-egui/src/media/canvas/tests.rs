@@ -37,6 +37,9 @@ fn a_well_leaves_room_under_it_for_its_controls() {
     assert_eq!(well_height(2000.0, 1.0, f32::INFINITY, false), MAX_HEIGHT);
     // A room with an end keeps the controls under the well in view.
     assert_eq!(well_height(800.0, 1.0, 500.0, true), 500.0 - FILLED_UNDER);
+    // Alone in it, a wide picture's well is as tall as the room leaves,
+    // past the most the shape would get, not a strip with blank under it.
+    assert_eq!(well_height(800.0, 4.0, 900.0, true), 900.0 - FILLED_UNDER);
     // Sharing the room, it takes its share and what follows starts in view.
     assert_eq!(well_height(800.0, 1.0, 500.0, false), 500.0 * SHARED);
     // Filling a short room, it shrinks to keep what is pinned under it

@@ -26,12 +26,17 @@
 //!   in [`FrameOutput::surfaces`]; playback is view state
 //!   ([`panel_spec::ViewState::playback`]), advanced by [`playback`].
 //!
+//! - [`cutoff::cut_off`] lists what the last frame drew smaller than it
+//!   holds (outside a collection scrolling its own rows), for tests, the
+//!   gallery and the designer's look step.
+//!
 //! Views never hold a store; packs never write one. Nothing here blocks:
 //! pictures come from the host as textures (uploaded through [`texture`],
 //! which scales one larger than the GPU takes), and a panel never
 //! overflows sideways.
 
 pub mod controls;
+pub mod cutoff;
 pub mod enforce;
 pub mod fields;
 pub mod fit;

@@ -190,6 +190,9 @@ impl ViewComponent for Log {
         let mut newest: Vec<_> = entries.iter().collect();
         newest.sort_by_key(|entry| std::cmp::Reverse(entry.seq));
         let mut out = ViewResponse::default();
+        // It grows: in its pane it needs a few entries.
+        let few = newest.len().min(super::table::LEAST_ROWS) as f32 * ROW;
+        crate::view::keep_least_height(ui, cx, few);
         let height = log_height(cx.fill, ui.available_height(), newest.len());
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("entries"))

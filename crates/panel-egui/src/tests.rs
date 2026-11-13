@@ -32,6 +32,8 @@ mod map_starts;
 mod master_detail;
 pub(crate) mod media_panels;
 mod overflow;
+mod panel_fit;
+mod room_sizing;
 mod run13_layouts;
 mod stable_layout;
 mod tile_maps;

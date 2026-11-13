@@ -283,15 +283,6 @@ fn clips_on_the_same_lane_share_it() {
     assert_eq!(a.top(), b.top());
 }
 
-#[test]
-fn a_waveform_filling_a_short_room_shrinks_to_leave_its_caption() {
-    assert_eq!(wave_height(f32::INFINITY, true), WAVE);
-    assert_eq!(wave_height(80.0, false), WAVE);
-    assert_eq!(wave_height(500.0, true), WAVE);
-    assert_eq!(wave_height(100.0, true), 100.0 - WAVE_UNDER);
-    assert_eq!(wave_height(20.0, true), MIN_WAVE);
-}
-
 /// An item `voice/a` whose `take` slot holds `files` (path, type), in order.
 fn mixed(files: &[(&str, &str)]) -> ViewBench {
     let mut one = item("voice", "a", json!({}));

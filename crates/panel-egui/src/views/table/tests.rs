@@ -832,9 +832,14 @@ fn a_numeric_last_column_keeps_a_gutter_and_the_badge_goes_left_of_it() {
     assert_eq!(right_gutter(&columns, 1), 0.0);
     // The running badge sits left of a numeric last column, never on it.
     assert_eq!(badge_inset(&columns, &[200.0, 80.0, 90.0]), 0.0);
+    assert_eq!(badge_column(&columns), 2);
     columns.pop();
     assert_eq!(badge_inset(&columns, &[200.0, 80.0]), 80.0);
     assert_eq!(badge_inset(&[], &[]), 0.0);
+    // Its column's text stops short of it: the one before the number.
+    assert_eq!(badge_column(&columns), 0);
+    assert_eq!(badge_column(&columns[1..]), 0);
+    assert_eq!(badge_column(&[]), 0);
 }
 
 #[test]

@@ -166,7 +166,10 @@ impl ViewComponent for Tree {
         let mut out = ViewResponse::default();
         let mut toggled = None;
         // Like a table's rows: filling its pane it runs to the bottom,
-        // else it stops at its rows, at most [`MAX_HEIGHT`].
+        // else it stops at its rows, at most [`MAX_HEIGHT`]. It grows: in
+        // its pane it needs a few rows.
+        let few = list.len().min(super::table::LEAST_ROWS) as f32 * ROW;
+        crate::view::keep_least_height(ui, cx, few);
         let (most, least) = match cx.fill && ui.available_height().is_finite() {
             true => (
                 ui.available_height().max(ROW),

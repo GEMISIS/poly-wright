@@ -32,21 +32,8 @@ pub const LABELS: f32 = 96.0;
 pub const RULER: f32 = 18.0;
 /// A waveform's height.
 pub const WAVE: f32 = 96.0;
-/// The shortest a waveform is drawn: a strip filling a short room keeps
-/// its waveform down to this.
+/// The shortest strip a waveform's peaks are drawn in.
 pub const MIN_WAVE: f32 = 48.0;
-/// What a waveform filling a room leaves under it: its caption.
-pub const WAVE_UNDER: f32 = 24.0;
-
-/// The height of a sound's waveform in a room `room` tall: filling it
-/// (`fill`; its controls pinned under it), it shrinks to leave its caption
-/// in view, down to [`MIN_WAVE`]; else [`WAVE`].
-pub fn wave_height(room: f32, fill: bool) -> f32 {
-    match fill && room.is_finite() {
-        true => (room - WAVE_UNDER).clamp(MIN_WAVE, WAVE),
-        false => WAVE,
-    }
-}
 /// The shortest timeline drawn.
 pub const MIN_DURATION: u64 = 1_000;
 /// Where clips snap when dragged.
@@ -489,7 +476,8 @@ impl ViewComponent for Audio {
         // The exact file the view resolved, not what the bare slot means.
         let address = item.address_of_part(part);
         let duration = duration_of(cx, item, &address);
-        let height = wave_height(ui.available_height(), cx.fill);
+        // A player has a natural height: its pane gives it all of it.
+        let height = WAVE;
         strip(ui, cx, (&item.key, &address), duration, height, &mut out);
         ui.label(
             egui::RichText::new(format!(

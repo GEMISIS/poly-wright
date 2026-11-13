@@ -1,22 +1,23 @@
 //! Drawing a [`PanelView`]: the header row, the layout, and each
 //! component with its packs.
 //!
-//! Layouts take their natural height inside the panel's own vertical
-//! scroll and never more than the room's width: a horizontal split
-//! stacks when its halves would be too narrow, a grid drops columns,
-//! views wrap or cut their text, and nothing scrolls sideways.
+//! Layouts are sized by what their content needs ([`panes`]) inside the
+//! panel's own vertical scroll, and never more than the room's width: a
+//! horizontal split stacks when its halves would be too narrow, a grid
+//! drops columns, views wrap or cut their text, and nothing scrolls
+//! sideways. Each node says what it needs ([`Need`]) as it is drawn.
 
 use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
 use panel_spec::slice::ModelSlice;
-use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
+use panel_spec::spec::Layout;
 use panel_spec::{Source, Where};
 use serde_json::{Map, Value, json};
 
-use super::need::{CARD_CHROME, LEAST_VIEW, pane_least, pinned_room};
+use super::need::{Need, pane_least, pinned_room};
 use super::{Instance, PanelView};
-use crate::controls;
+use crate::cutoff;
 use crate::enforce::{Bound, apply_write, enforce};
 use crate::fields::{humanize, plural};
 use crate::host::{FrameOutput, PanelHost, RefreshRequest, Submission};
@@ -26,95 +27,6 @@ use crate::states;
 use crate::theme::Theme;
 use crate::view::{Props, SHARED, ViewCx, ViewNeeds, ViewResponse, panel_origin};
 use crate::views::card;
-
-/// The narrowest a pane of a split is allowed to be before it stacks.
-pub const MIN_PANE: f32 = 220.0;
-/// The narrowest a cell of a grid gets.
-pub const MIN_CELL: f32 = 220.0;
-
-/// The width a side-by-side pane is given before the other gets less:
-/// a list of rows reads poorly narrower than this.
-pub const COMFORTABLE_PANE: f32 = 320.0;
-/// What side-by-side panes leave under them, for their cards' edges.
-pub const PANE_INSET: f32 = 4.0;
-/// The shortest a room is for each side-by-side pane to scroll on its own;
-/// in less, the panes take their natural height in the panel's scroll.
-pub const MIN_PANE_HEIGHT: f32 = 240.0;
-
-/// One pane of a split: where it goes, how high it scrolls (none: it
-/// takes its natural height), what it shows and its path in the layout.
-struct Pane<'l> {
-    rect: egui::Rect,
-    scroll: Option<f32>,
-    layout: &'l Layout,
-    path: String,
-}
-
-/// The least height of each half of a vertical split before it stacks.
-pub const MIN_HALF_HEIGHT: f32 = 180.0;
-
-/// The heights of a vertical split's two panes in `room` with `gap`
-/// between, `ratio` going to the first, each at least
-/// [`MIN_HALF_HEIGHT`]; none when the room has no finite height or too
-/// little for two. A pane that needs more than its share (`least`, each
-/// pane's: an editor's pinned controls over the least of its view) takes
-/// it from the other, as far as the other keeps its own least; when both
-/// can't, the second (under, and so the one to fall out of view) wins,
-/// squeezing the first down to [`MIN_SQUEEZED_HEIGHT`] (live run 13's
-/// animation under its sheet, at 1200 x 800, was cropped with its
-/// transport out of its pane while the sheet kept 180 points).
-pub fn pane_heights(room: f32, gap: f32, ratio: f32, least: [f32; 2]) -> Option<(f32, f32)> {
-    let left = room - gap;
-    if !left.is_finite() || left < MIN_HALF_HEIGHT * 2.0 {
-        return None;
-    }
-    let most = left - MIN_HALF_HEIGHT;
-    let a = least[0].clamp(MIN_HALF_HEIGHT, most);
-    let b = least[1].clamp(MIN_HALF_HEIGHT, left - MIN_SQUEEZED_HEIGHT);
-    let floor = MIN_HALF_HEIGHT.min(left - b);
-    let share = left * ratio.clamp(0.1, 0.9);
-    let first = share.max(a).min(left - b).clamp(floor, most);
-    // A first pane that needs more than [`MIN_HALF_HEIGHT`] leaves the
-    // second (a sprite's whole notice over its pinned controls) takes it
-    // from a second that needs less, down to [`MIN_SQUEEZED_HEIGHT`].
-    let kept = least[1].max(MIN_SQUEEZED_HEIGHT);
-    let first = match least[0] > most {
-        true => first.max(least[0].min(left - kept)),
-        false => first,
-    };
-    Some((first, left - first))
-}
-
-/// The least the first half of a vertical split keeps when the second
-/// needs more than [`MIN_HALF_HEIGHT`] leaves it.
-pub const MIN_SQUEEZED_HEIGHT: f32 = 120.0;
-
-/// The widths of a horizontal split's two panes in `total` with `gap`
-/// between, `ratio` going to the first: a pane short of
-/// [`COMFORTABLE_PANE`] takes it from the other while that one keeps as
-/// much. A pane that needs more than its share (`least`, each pane's: a
-/// table's columns, see [`crate::views::table::least_width`]) takes it
-/// from the other, as far as the other keeps its own need and
-/// [`MIN_PANE`]; when both need more than there is, each keeps its share
-/// (live run 15's Level Maps at 1200 x 800: a five-column table in a 0.3
-/// pane dropped its last column and cut its cells while the pane beside
-/// it had slack).
-pub fn pane_widths(total: f32, gap: f32, ratio: f32, least: [f32; 2]) -> (f32, f32) {
-    let room = total - gap;
-    let share = room * ratio.clamp(0.1, 0.9);
-    let comfortable = COMFORTABLE_PANE.min(room / 2.0);
-    let first = share.clamp(comfortable, (room - comfortable).max(comfortable));
-    let second = room - first;
-    // What a pane that `has` less than it `needs` takes from the other's
-    // slack over its own need.
-    let widened = |has: f32, needs: f32, other: f32, other_needs: f32| {
-        let slack = other - other_needs.max(MIN_PANE);
-        has + (needs - has).clamp(0.0, slack.max(0.0))
-    };
-    let first = widened(first, least[0], second, least[1]);
-    let second = widened(room - first, least[1], first, least[0]);
-    (room - second, second)
-}
 
 /// Where the layout keeps its own view state (which tab each tab row
 /// shows) among the components' states: a key no instance id can be
@@ -137,13 +49,6 @@ pub fn set_tab(slot: &mut Value, path: &str, at: usize) {
     tabs.insert(path.to_owned(), json!(at));
     layout.insert("tabs".to_owned(), Value::Object(tabs));
     *slot = Value::Object(layout);
-}
-
-/// How many columns of at least `least` fit in `width` with `gap`
-/// between, at most `asked`, at least one.
-pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize {
-    let fit = (((width + gap) / (least + gap)).floor() as usize).max(1);
-    asked.clamp(1, fit)
 }
 
 /// What a header entry is, for sharing a row: a button (no component), an
@@ -188,6 +93,7 @@ impl PanelView {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
                 states::forget_notices(ui);
+                cutoff::begin(ui, &self.spec.panel_id);
                 let header = self.header_now();
                 self.header_block(ui, host, &header, "wide", theme, out);
                 let body: Vec<Arc<Instance>> = self
@@ -253,13 +159,14 @@ impl PanelView {
                     .width();
                 if last.is_none_or(|known| (known - width).abs() > 0.5) {
                     ui.data_mut(|data| data.insert_temp(id, width));
-                    ui.ctx().request_repaint();
+                    cutoff::moved(ui);
                 }
             }
         });
     }
 
-    /// One layout node; `path` names it for its view state (tabs).
+    /// One layout node; `path` names it for its view state (tabs). What it
+    /// needs of its height.
     fn layout(
         &mut self,
         ui: &mut Ui,
@@ -268,19 +175,25 @@ impl PanelView {
         path: &str,
         theme: &Theme,
         out: &mut FrameOutput,
-    ) {
+    ) -> Need {
         match layout {
             // Templates are expanded before drawing; one left over says so
             // instead of leaving a blank.
-            Layout::Template { template, .. } => states::error(
-                ui,
-                theme,
-                &panel_spec::PanelError::new(
-                    panel_spec::ErrorCode::LayoutSlotMismatch,
-                    format!("the {template} template here was not expanded, so it cannot be drawn"),
-                )
-                .expected("templates expanded by the presets before drawing"),
-            ),
+            Layout::Template { template, .. } => {
+                let top = ui.cursor().top();
+                states::error(
+                    ui,
+                    theme,
+                    &panel_spec::PanelError::new(
+                        panel_spec::ErrorCode::LayoutSlotMismatch,
+                        format!(
+                            "the {template} template here was not expanded, so it cannot be drawn"
+                        ),
+                    )
+                    .expected("templates expanded by the presets before drawing"),
+                );
+                Need::fixed(ui.cursor().top() - top)
+            }
             Layout::Single(slot) => self.slot(ui, host, slot, theme, out),
             Layout::Split(split) => self.split(ui, host, split, path, theme, out),
             Layout::Tabs(tabs) => self.tabs(ui, host, tabs, path, theme, out),
@@ -288,16 +201,12 @@ impl PanelView {
         }
     }
 
-    /// The components that fill `slot`, stacked.
-    fn slot(
-        &mut self,
-        ui: &mut Ui,
-        host: &dyn PanelHost,
-        slot: &str,
-        theme: &Theme,
-        out: &mut FrameOutput,
-    ) {
-        self.slot_filling(ui, host, slot, theme, false, out);
+    /// What `instance` is called, for a person: its `title` prop, else
+    /// its slot (or place) in words.
+    pub(super) fn title_of(&self, instance: &Instance) -> String {
+        Props::new(&instance.props)
+            .str("title")
+            .map_or_else(|| humanize(&instance.id), str::to_owned)
     }
 
     /// The one component in `slot`, when it holds just one.
@@ -315,313 +224,24 @@ impl PanelView {
             .collect()
     }
 
-    /// The components that fill `slot`, stacked; with `fill`, a lone one
-    /// takes the room's height.
-    fn slot_filling(
+    /// The components that fill `slot`, stacked, each at its natural
+    /// height (a lone one in a pane is drawn by the pane, filling it).
+    /// What they need.
+    fn slot(
         &mut self,
         ui: &mut Ui,
         host: &dyn PanelHost,
         slot: &str,
         theme: &Theme,
-        fill: bool,
         out: &mut FrameOutput,
-    ) {
-        let here = self.in_slot(slot);
-        let fill = fill && here.len() == 1;
-        for instance in &here {
-            self.framed(ui, host, instance, theme, fill, out);
+    ) -> Need {
+        let gap = ui.spacing().item_spacing.y;
+        let mut need: Option<Need> = None;
+        for instance in &self.in_slot(slot) {
+            let one = self.framed(ui, host, instance, theme, out);
+            need = Some(need.map_or(one, |above| above.over(one, gap)));
         }
-    }
-
-    /// Two layouts side by side, or one over the other, each in its own
-    /// pane; stacked at their natural heights when the room is too
-    /// narrow (side by side) or too short (one over the other).
-    ///
-    /// Side by side, each pane gets the room's height, as a single slot
-    /// would: a pane given none squeezes its scrolling views (a text
-    /// editor, a long table) to their least. One over the other, the first
-    /// gets up to its share and the second what is left, so the second is
-    /// on screen however long the first is (live run 9's Pixel Art strip
-    /// and fields started below the fold). With room enough, each pane
-    /// scrolls on its own, so a long detail never pushes the list (or its
-    /// own controls) out of the window.
-    fn split(
-        &mut self,
-        ui: &mut Ui,
-        host: &dyn PanelHost,
-        split: &Split,
-        path: &str,
-        theme: &Theme,
-        out: &mut FrameOutput,
-    ) {
-        let gap = theme.group_gap;
-        // A hair is left under the panes so their cards' bottom edges
-        // show inside the panel's own scroll.
-        let room = ui.available_height() - PANE_INSET;
-        let total = ui.available_width();
-        let ratio = split.ratio as f32;
-        // What each half said it needs last frame, along the split.
-        let least = |axis: &str| {
-            ["a", "b"].map(|half| {
-                let id = least_id(&self.spec.panel_id, &format!("{path}/{half}"), axis);
-                ui.data(|data| data.get_temp(id)).unwrap_or(0.0)
-            })
-        };
-        let panes = match split.direction {
-            Direction::Horizontal => {
-                let (first, second) = pane_widths(total, gap, ratio, least(WIDTH));
-                (first >= MIN_PANE && second >= MIN_PANE).then_some((first, second))
-            }
-            Direction::Vertical => pane_heights(room, gap, ratio, least(HEIGHT)),
-        };
-        let Some((first, second)) = panes else {
-            self.layout(ui, host, &split.a, &format!("{path}/a"), theme, out);
-            self.layout(ui, host, &split.b, &format!("{path}/b"), theme, out);
-            return;
-        };
-        let top = ui.cursor().min;
-        let bottom = match split.direction {
-            Direction::Horizontal => {
-                let scroll = (room.is_finite() && room >= MIN_PANE_HEIGHT).then_some(room);
-                let a = Pane {
-                    rect: egui::Rect::from_min_size(top, vec2(first, room)),
-                    scroll,
-                    layout: &split.a,
-                    path: format!("{path}/a"),
-                };
-                let left = top.x + first + gap;
-                let b = Pane {
-                    rect: egui::Rect::from_min_size(egui::pos2(left, top.y), vec2(second, room)),
-                    scroll,
-                    layout: &split.b,
-                    path: format!("{path}/b"),
-                };
-                let a = self.pane_in(ui, host, a, theme, out);
-                a.max(self.pane_in(ui, host, b, theme, out))
-            }
-            Direction::Vertical => {
-                let a = Pane {
-                    rect: egui::Rect::from_min_size(top, vec2(total, first)),
-                    scroll: Some(first),
-                    layout: &split.a,
-                    path: format!("{path}/a"),
-                };
-                // What the first pane didn't use goes to the second.
-                let below = self.pane_in(ui, host, a, theme, out) + gap;
-                let height = top.y + room - below;
-                let b = Pane {
-                    rect: egui::Rect::from_min_size(egui::pos2(top.x, below), vec2(total, height)),
-                    scroll: Some(height),
-                    layout: &split.b,
-                    path: format!("{path}/b"),
-                };
-                self.pane_in(ui, host, b, theme, out)
-            }
-        };
-        ui.advance_cursor_after_rect(egui::Rect::from_min_max(
-            top,
-            egui::pos2(top.x + total, bottom),
-        ));
-    }
-
-    /// Draw a pane of a split, clipped to its width (a pane whose content
-    /// can't shrink to fit, such as a strip of frames or a row of buttons,
-    /// is cut at its edge, never pushing the other pane past the room)
-    /// and, given a scroll height, scrolling on its own within it; the
-    /// bottom of what it drew.
-    fn pane_in(
-        &mut self,
-        ui: &mut Ui,
-        host: &dyn PanelHost,
-        pane: Pane<'_>,
-        theme: &Theme,
-        out: &mut FrameOutput,
-    ) -> f32 {
-        let Pane {
-            rect,
-            scroll,
-            layout,
-            path,
-        } = pane;
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(&path)
-                .max_rect(rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        let clip = ui.clip_rect();
-        child.set_clip_rect(egui::Rect::from_x_y_ranges(
-            rect.left().max(clip.left())..=rect.right().min(clip.right()),
-            clip.y_range(),
-        ));
-        child.set_width(rect.width());
-        // What the pane needs at least, for the split to size it next
-        // frame; a pane in it counts towards its own and this one's.
-        let outer = std::mem::take(&mut self.pane_least);
-        let outer_short = self.pane_short.take();
-        // A pane of one component keeps its card where the pane is and
-        // scrolls inside it: scrolled with the card, its edge left and
-        // what scrolled ran up to the pane's edge bare (live run 11's
-        // Level Editor fields).
-        let lone = match layout {
-            Layout::Single(slot) => self.lone_instance(slot),
-            _ => None,
-        };
-        match (scroll, lone) {
-            (Some(_), Some(instance)) => {
-                card(&mut child, theme, |ui| {
-                    let inner = ui.available_height().max(0.0);
-                    ui.set_min_height(inner);
-                    egui::ScrollArea::vertical()
-                        .id_salt(("pane", &path))
-                        .max_height(inner)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            self.instance_body(ui, host, &instance, theme, true, out);
-                        });
-                });
-            }
-            (Some(height), None) => {
-                egui::ScrollArea::vertical()
-                    .id_salt(("pane", &path))
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(&mut child, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.pane(ui, host, layout, &path, theme, out);
-                    });
-            }
-            (None, _) => self.pane(&mut child, host, layout, &path, theme, out),
-        }
-        let least = std::mem::replace(&mut self.pane_least, 0.0);
-        self.pane_least = outer.max(least);
-        remember(ui, least_id(&self.spec.panel_id, &path, HEIGHT), least);
-        // The width it needs: its own, and what its view is short of it.
-        let short = self.pane_short.take();
-        let width = short.map_or(0.0, |short| rect.width() + short);
-        remember(ui, least_id(&self.spec.panel_id, &path, WIDTH), width);
-        self.pane_short = outer_short.into_iter().chain(short).reduce(f32::max);
-        child.min_rect().bottom()
-    }
-
-    /// One pane of a side-by-side split: a lone component in it fills the
-    /// pane's height (a list runs to the bottom); anything else is laid
-    /// out as usual.
-    fn pane(
-        &mut self,
-        ui: &mut Ui,
-        host: &dyn PanelHost,
-        layout: &Layout,
-        path: &str,
-        theme: &Theme,
-        out: &mut FrameOutput,
-    ) {
-        match layout {
-            Layout::Single(slot) => self.slot_filling(ui, host, slot, theme, true, out),
-            _ => self.layout(ui, host, layout, path, theme, out),
-        }
-    }
-
-    /// Which of the `count` tabs at `path` is open.
-    fn tab_at(&self, path: &str, count: usize) -> usize {
-        self.state
-            .components
-            .get(LAYOUT_STATE)
-            .and_then(|layout| layout.get("tabs")?.get(path))
-            .and_then(Value::as_u64)
-            .map_or(0, |at| at as usize)
-            .min(count.saturating_sub(1))
-    }
-
-    /// A row of tabs over the selected one's content.
-    fn tabs(
-        &mut self,
-        ui: &mut Ui,
-        host: &dyn PanelHost,
-        tabs: &[Tab],
-        path: &str,
-        theme: &Theme,
-        out: &mut FrameOutput,
-    ) {
-        let mut at = self.tab_at(path, tabs.len());
-        let labels: Vec<String> = tabs.iter().map(|tab| tab.title.clone()).collect();
-        let id = Id::unique(("tabs", &self.spec.panel_id, path));
-        if controls::tabs(ui, id, &labels, &mut at).changed() {
-            let layout = self
-                .state
-                .components
-                .entry(LAYOUT_STATE.to_owned())
-                .or_insert(Value::Null);
-            set_tab(layout, path, at);
-        }
-        ui.add_space(theme.gap);
-        if let Some(tab) = tabs.get(at) {
-            let content = format!("{path}/tab{at}");
-            let own = self.scoped_under(path, at);
-            if !own.is_empty() {
-                self.header_block(ui, host, &own, path, theme, out);
-                ui.add_space(theme.gap);
-            }
-            self.layout(ui, host, &tab.content, &content, theme, out);
-        }
-    }
-
-    /// Cells in rows, as many columns as fit. In a room with an end, the
-    /// rows share it, each cell a pane that scrolls on its own, so a long
-    /// cell never pushes the next row below the fold (live run 10's Code
-    /// & Data tab); in a room too short for that, each row takes its
-    /// natural height.
-    fn grid(
-        &mut self,
-        ui: &mut Ui,
-        host: &dyn PanelHost,
-        grid: &Grid,
-        path: &str,
-        theme: &Theme,
-        out: &mut FrameOutput,
-    ) {
-        let gap = theme.group_gap;
-        let width = ui.available_width();
-        let across = columns_that_fit(grid.cols.max(1) as usize, width, gap, MIN_CELL);
-        let cell = (width - gap * (across - 1) as f32) / across as f32;
-        let rows = grid.cells.len().div_ceil(across);
-        if let Some(height) = row_height(ui.available_height() - PANE_INSET, gap, rows) {
-            let top = ui.cursor().min;
-            let mut bottom = top.y;
-            for (at, layout) in grid.cells.iter().enumerate() {
-                let (row, column) = ((at / across) as f32, (at % across) as f32);
-                let min = top + vec2(column * (cell + gap), row * (height + gap));
-                let pane = Pane {
-                    rect: egui::Rect::from_min_size(min, vec2(cell, height)),
-                    scroll: Some(height),
-                    layout,
-                    path: format!("{path}/{at}"),
-                };
-                bottom = bottom.max(self.pane_in(ui, host, pane, theme, out));
-            }
-            ui.advance_cursor_after_rect(egui::Rect::from_min_max(
-                top,
-                egui::pos2(top.x + width, bottom),
-            ));
-            return;
-        }
-        for (row, cells) in grid.cells.chunks(across).enumerate() {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (column, layout) in cells.iter().enumerate() {
-                    ui.allocate_ui_with_layout(
-                        vec2(cell, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(cell);
-                            let at = row * across + column;
-                            self.layout(ui, host, layout, &format!("{path}/{at}"), theme, out);
-                        },
-                    );
-                }
-            });
-        }
+        need.unwrap_or_default()
     }
 
     /// One component instance: its problems, its view, its packs' inputs
@@ -636,34 +256,31 @@ impl PanelView {
         out: &mut FrameOutput,
     ) {
         if framed {
-            self.framed(ui, host, instance, theme, false, out);
+            self.framed(ui, host, instance, theme, out);
         } else {
             self.instance_body(ui, host, instance, theme, false, out);
         }
     }
 
-    /// An instance on a card; with `fill`, the card and the view in it
-    /// take the room's height.
+    /// An instance on a card, at its natural height; the card's height.
     fn framed(
         &mut self,
         ui: &mut Ui,
         host: &dyn PanelHost,
         instance: &Arc<Instance>,
         theme: &Theme,
-        fill: bool,
         out: &mut FrameOutput,
-    ) {
-        card(ui, theme, |ui| {
-            if fill {
-                // What is left of the room: inside the card, which already
-                // stands its padding and outline off the room's edges.
-                ui.set_min_height(ui.available_height().max(0.0));
-            }
-            self.instance_body(ui, host, instance, theme, fill, out);
+    ) -> Need {
+        let drawn = ui.scope(|ui| {
+            card(ui, theme, |ui| {
+                self.instance_body(ui, host, instance, theme, false, out);
+            });
         });
+        Need::fixed(drawn.response.rect.height())
     }
 
-    /// The inside of an instance.
+    /// The inside of an instance, and what it needs of its height: its
+    /// view's need (see [`pane_least`]) with what stands around it.
     fn instance_body(
         &mut self,
         ui: &mut Ui,
@@ -672,14 +289,14 @@ impl PanelView {
         theme: &Theme,
         fill: bool,
         out: &mut FrameOutput,
-    ) {
-        ui.push_id(&instance.id, |ui| {
+    ) -> Need {
+        let drawn = ui.push_id(&instance.id, |ui| {
             for problem in &instance.problems {
                 states::error(ui, theme, problem);
             }
             if let Some(error) = &instance.fatal {
                 states::error(ui, theme, error);
-                return;
+                return (None, [0.0; 2]);
             }
             let registry = Arc::clone(&self.registry);
             // Every instance was resolved before drawing; the placeholder
@@ -758,12 +375,13 @@ impl PanelView {
             // height, from the last frame) and fits itself to that.
             let alone = fill;
             let under = id.with("controls under");
-            let pinned = pinned_room(ui, theme, alone && !wanted.is_empty(), under);
+            let pinned = pinned_room(ui, alone && !wanted.is_empty(), under);
             let fill = (fill && wanted.is_empty()) || pinned.is_some();
             let mut response = ViewResponse::default();
-            // How tall the view drew this frame: what it needs, when it
-            // says none and doesn't grow to its room.
-            let mut drawn = 0.0;
+            // How tall the view drew this frame: the height it took, and
+            // its natural height (more, when it scrolls over its pinned
+            // controls).
+            let mut drawn = [0.0; 2];
             // A heavy transform with nothing yet waits on a person: only
             // their press starts it, and until then nothing runs, so it
             // says so calmly instead of showing a spinner.
@@ -817,7 +435,8 @@ impl PanelView {
                 let props = Props::new(&instance.props);
                 (response, drawn) = match pinned {
                     // A view taller than the room it is left scrolls in
-                    // it, so the controls pinned under it stay in view.
+                    // it, so the controls pinned under it stay in view
+                    // (and it is cut off: its pane was sized short).
                     Some(height) => {
                         let height = height.max(crate::view::whole_height(ui, id));
                         let shown = egui::ScrollArea::vertical()
@@ -825,21 +444,22 @@ impl PanelView {
                             .max_height(height)
                             .auto_shrink([false, true])
                             .show(ui, |ui| view.render(ui, &cx, &slice, &props, &mut state));
-                        // One that took all of it grows to its room.
-                        let filled = shown.content_size.y >= height - 1.0;
-                        (
-                            shown.inner,
-                            if filled {
-                                LEAST_VIEW
-                            } else {
-                                shown.content_size.y
-                            },
-                        )
+                        let (natural, taken) = (shown.content_size.y, shown.inner_rect.height());
+                        let cut = || cutoff::Cut {
+                            panel: self.spec.panel_id.clone(),
+                            component: instance.id.clone(),
+                            title: self.title_of(instance),
+                            part: None,
+                            by: 0.0,
+                        };
+                        cutoff::report(ui, &cut, natural, taken);
+                        (shown.inner, [taken, natural])
                     }
                     None => {
                         let start = ui.cursor().top();
                         let response = view.render(ui, &cx, &slice, &props, &mut state);
-                        (response, ui.cursor().top() - start)
+                        let taken = (ui.min_rect().bottom() - start).max(0.0);
+                        (response, [taken; 2])
                     }
                 };
                 // What it is short of the width it needs, for the split
@@ -894,7 +514,6 @@ impl PanelView {
                 ));
             }
             let said = crate::view::least_height(ui, id);
-            let mut controls_height = None;
             if !wanted.is_empty() {
                 // A button in the header's row sits in it as it is.
                 if !(instance.header && instance.component.is_none()) {
@@ -927,19 +546,7 @@ impl PanelView {
                 });
                 if alone {
                     let height = controls.response.rect.height() + theme.gap;
-                    remember(ui, under, height);
-                    controls_height = Some(height);
-                }
-            }
-            // What it drew counts once per subject and width (`held`):
-            // output that arrives for the same item scrolls in the pane
-            // instead of re-sizing the split around it.
-            if alone {
-                let subject = super::held::subject(&slice);
-                let width = ui.available_width();
-                let drawn = super::held::drawn(&mut self.held, &instance.id, subject, width, drawn);
-                if let Some(least) = pane_least(said, drawn, controls_height) {
-                    self.pane_least = self.pane_least.max(least + CARD_CHROME);
+                    panes::remember(ui, under, height);
                 }
             }
             let bound = Bound {
@@ -950,7 +557,10 @@ impl PanelView {
             if moved {
                 ui.ctx().request_repaint();
             }
+            (said, drawn)
         });
+        let ((said, [taken, natural]), whole) = (drawn.inner, drawn.response.rect.height());
+        pane_least(said, taken, natural, whole)
     }
 
     /// What to say when a component has nothing to show.
@@ -1024,36 +634,14 @@ impl PanelView {
     }
 }
 
-/// The height each of `rows` rows of a grid gets in `room` with `gap`
-/// between: an equal share, when that is at least [`MIN_HALF_HEIGHT`];
-/// none in a room with no end or too short.
-pub fn row_height(room: f32, gap: f32, rows: usize) -> Option<f32> {
-    let share = (room - gap * rows.saturating_sub(1) as f32) / rows.max(1) as f32;
-    (share.is_finite() && share >= MIN_HALF_HEIGHT).then_some(share)
-}
-
-/// The axis of a pane's least kept under [`least_id`]: its height.
-const HEIGHT: &str = "height";
-/// The axis of a pane's least kept under [`least_id`]: its width.
-const WIDTH: &str = "width";
-
-/// Where the least `axis` of the pane at `path` of `panel` is kept.
-fn least_id(panel: &str, path: &str, axis: &str) -> Id {
-    Id::unique(("pane least", panel, path, axis))
-}
-
-/// Keep `least` at `id` for the next frame, drawing again when it moved.
-fn remember(ui: &Ui, id: Id, least: f32) {
-    let known: Option<f32> = ui.data(|data| data.get_temp(id));
-    if known.is_none_or(|known| (known - least).abs() > 0.5) {
-        ui.data_mut(|data| data.insert_temp(id, least));
-        ui.ctx().request_repaint();
-    }
-}
-
 mod header;
+mod panes;
 
 pub(crate) use header::HeaderPlaces;
+pub use panes::{
+    COMFORTABLE_PANE, MIN_CELL, MIN_PANE, PANE_INSET, UNKNOWN_PANE, columns_that_fit, pane_heights,
+    pane_widths, row_heights, side_height,
+};
 
 #[cfg(test)]
 mod tests;

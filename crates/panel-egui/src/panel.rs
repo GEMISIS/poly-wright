@@ -19,8 +19,11 @@ pub mod held;
 mod need;
 mod scope;
 
-pub use draw::{LAYOUT_STATE, MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights, set_tab};
-pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, pane_least};
+pub use draw::{
+    COMFORTABLE_PANE, LAYOUT_STATE, MIN_CELL, MIN_PANE, PANE_INSET, UNKNOWN_PANE, columns_that_fit,
+    pane_heights, pane_widths, row_heights, set_tab, side_height,
+};
+pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, Need, pane_least};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -121,15 +124,12 @@ pub struct PanelView {
     /// has produced nothing yet: these show a spinner, the others a calm
     /// "not computed yet" with the button.
     refreshing: BTreeSet<String>,
-    /// While a pane is drawn, the least height it needs: an editor's
-    /// pinned controls and the least of its view (see `draw::pane_in`).
-    pane_least: f32,
     /// While a pane is drawn, how much more width than it has the view
     /// alone in it needs (a table's columns); negative when it has slack,
     /// `None` when it says nothing (see `draw::pane_in`).
     pane_short: Option<f32>,
-    /// What each view alone in a pane drew, held for the split to size
-    /// its pane by ([`held`]): a new view of the spec starts with none.
+    /// What each component alone in a pane needs, held for the split to
+    /// size its pane by ([`held`]): a new view of the spec starts with none.
     held: BTreeMap<String, held::Held>,
     theme: Arc<Theme>,
     resolves: usize,
@@ -203,7 +203,6 @@ impl PanelView {
             places,
             id_salt: String::new(),
             refreshing: BTreeSet::new(),
-            pane_least: 0.0,
             pane_short: None,
             held: BTreeMap::new(),
             theme: Arc::new(Theme::default()),
