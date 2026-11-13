@@ -53,6 +53,17 @@ fn check(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
             return Err(format!("{at}: expected {kind}, got {value}"));
         }
     }
+    if let Some(only) = schema.get("const")
+        && only != value
+    {
+        return Err(format!("{at}: {value} is not {only}"));
+    }
+    if let Some(when) = schema.get("if")
+        && check(when, value, at).is_ok()
+        && let Some(then) = schema.get("then")
+    {
+        check(then, value, at)?;
+    }
     if let Some(options) = schema.get("enum").and_then(Value::as_array)
         && !options.contains(value)
     {
@@ -4483,6 +4494,8 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         BTreeSet::from([
             "id".to_string(),
             "title".to_string(),
+            "written".to_string(),
+            "why".to_string(),
             "left_out".to_string()
         ])
     );
@@ -4792,6 +4805,73 @@ fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write
     ] {
         assert!(writer.contains(said), "{said:?} in {writer}");
     }
+}
+
+/// The object the shape `{"id", "title", "written": false, "why"}` names:
+/// a key with a value is that value, a bare key is a sample string.
+fn object_of_shape(shape: &str) -> Value {
+    let inner = shape.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut object = Map::new();
+    for part in inner.split(',') {
+        let (key, value) = part.split_once(':').unwrap_or((part, ""));
+        let key = key.trim().trim_matches('"');
+        let value = match value.trim() {
+            "" => json!(format!("a sample {key}")),
+            other => serde_json::from_str(other).expect("a JSON value"),
+        };
+        object.insert(key.to_string(), value);
+    }
+    Value::Object(object)
+}
+
+#[test]
+fn every_way_a_panel_writer_is_told_to_answer_fits_the_schema_it_is_given() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let writer = designer_stage(graph, PANEL_WRITER_STAGE);
+    let schema = &writer["output"]["schema"];
+    // Each text that tells the writer how to say a panel was not written
+    // quotes the one shape, and the schema takes it.
+    let instructions = writer["output"]["instructions"].as_str().unwrap();
+    let prompt = prompt_words(writer);
+    for text in [instructions, prompt.as_str()] {
+        assert!(text.contains(NOT_WRITTEN_ANSWER), "{text}");
+    }
+    let said = object_of_shape(NOT_WRITTEN_ANSWER);
+    assert_eq!(said["written"], false);
+    check(schema, &said, "answer").unwrap();
+    // Without why it is refused; a written panel needs no `written`; what
+    // was accepted before still is.
+    let mut bare = said.clone();
+    bare.as_object_mut().unwrap().remove("why");
+    assert!(check(schema, &bare, "answer").unwrap_err().contains("why"));
+    let written = json!({"id": "levels", "title": "Levels"});
+    check(schema, &written, "answer").unwrap();
+    let mut flagged = written.clone();
+    flagged["written"] = json!(true);
+    check(schema, &flagged, "answer").unwrap();
+    let mut left_out = written;
+    left_out["left_out"] = json!([{"what": "type", "why": "the item kind has no type field"}]);
+    check(schema, &left_out, "answer").unwrap();
+    // The schema stays closed.
+    let mut extra = said;
+    extra["note"] = json!("x");
+    assert!(check(schema, &extra, "answer").is_err());
+}
+
+#[test]
+fn the_designers_summary_takes_a_panel_not_written_with_its_reason() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let summary = designer_stage(graph, "summary");
+    let prompt = prompt_words(summary);
+    assert!(prompt.contains("written false, goes in failed, with why"));
+    let schema = &summary["output"]["schema"];
+    let said = json!({
+        "panels": [{"id": "maps", "title": "Maps"}],
+        "failed": [{"id": "levels", "why": "the item kind has no type field"}]
+    });
+    check(schema, &said, "summary").unwrap();
 }
 
 #[test]

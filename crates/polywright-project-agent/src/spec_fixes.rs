@@ -234,7 +234,7 @@ impl Rounds {
         let next = match left {
             0 => {
                 "No rounds of fixes are left: make exactly the suggested edits and write the \
-                 panel once more. If it still fails, submit {id, title, written: false, why} \
+                 panel once more. If it still fails, submit {\"id\", \"title\", \"written\": false, \"why\"} \
                  (why: the errors left, in a sentence) and stop."
             }
             _ => "Make exactly the suggested edits, then write the panel again.",
