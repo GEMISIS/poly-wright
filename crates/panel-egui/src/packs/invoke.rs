@@ -38,7 +38,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::Ui;
-use panel_spec::action::{self, ActionKey, ActionState};
+use panel_spec::action::{self, Action, ActionKey, ActionState};
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{ErrorCode, ItemRef, PanelError, Where, template};
 use serde_json::{Value, json};
@@ -101,10 +101,15 @@ pub fn now_ms() -> u64 {
 
 /// Where the work keyed `key` stands, as this pack shows it: starting
 /// while a press it made is not heard of yet (forgotten once the host
-/// reports it, or after [`PRESS_TIMEOUT`]), else what the host reports.
-pub fn live_state(cx: &PackCx<'_>, state: &mut ViewState, key: &ActionKey) -> Option<ActionState> {
-    let actions = cx.host.actions();
-    let reported = action::find(&actions, key);
+/// reports it, or after [`PRESS_TIMEOUT`]), else what the host reports
+/// among its `actions`.
+pub fn live_state(
+    cx: &PackCx<'_>,
+    actions: &[Action],
+    state: &mut ViewState,
+    key: &ActionKey,
+) -> Option<ActionState> {
+    let reported = action::find(actions, key);
     let draft = pack_state(state, cx);
     let wanted = serde_json::to_value(key).unwrap_or_default();
     let pressed = draft
@@ -152,15 +157,28 @@ enum Whose {
     Shown,
 }
 
+/// The most characters of what a run said ([`panel_spec::Action::said`])
+/// a header button shows beside it; the whole line is on hover.
+pub const SAID_CHARS: usize = 80;
+
+/// `said` cut to [`SAID_CHARS`] characters, with an ellipsis when cut.
+pub fn said_short(said: &str) -> String {
+    match said.char_indices().nth(SAID_CHARS) {
+        Some((at, _)) => format!("{}…", said.get(..at).unwrap_or(said).trim_end()),
+        None => said.to_owned(),
+    }
+}
+
 /// The button `label` (off with `missing` as its reason when that says
 /// why), with its work's `live` state beside it: a spinner while it
 /// starts or goes, a caption while it waits, Stop while there is
-/// something to stop, and how it ended once it did.
+/// something to stop, and how it ended once it did, in the host's words
+/// when it `said` them ("Built in 12 s"), else in one.
 fn live_button(
     ui: &mut Ui,
     cx: &PackCx<'_>,
     (label, missing): (&str, Option<&str>),
-    live: Option<&ActionState>,
+    (live, said): (Option<&ActionState>, &str),
     whose: Whose,
 ) -> Drawn {
     let theme = cx.theme;
@@ -198,8 +216,14 @@ fn live_button(
             (Some(ActionState::Waiting), _) => {
                 caption(ui, WAITING_YOU, theme.warn);
             }
+            (Some(ActionState::Done), _) if !said.is_empty() => {
+                caption(ui, &said_short(said), theme.ok).on_hover_text(said);
+            }
             (Some(ActionState::Done), _) => {
                 caption(ui, DONE, theme.ok);
+            }
+            (Some(ActionState::Failed { .. }), _) if !said.is_empty() => {
+                caption(ui, &said_short(said), theme.error).on_hover_text(said);
             }
             (Some(ActionState::Failed { reason }), _) => {
                 caption(ui, FAILED, theme.error).on_hover_text(reason);
@@ -316,7 +340,7 @@ impl ControllerPack for Invoke {
             pieces: cx.attached.param_str("pieces").map(str::to_owned),
         };
         let key = request.key();
-        let live = live_state(cx, state, &key);
+        let live = live_state(cx, &cx.host.actions(), state, &key);
         let unavailable = cx.host.agent_unavailable(&agent);
         let missing = if agent.is_empty() {
             Some("This button names no agent".to_owned())
@@ -330,7 +354,7 @@ impl ControllerPack for Invoke {
             None
         };
         let shown = (label.as_str(), missing.as_deref());
-        let drawn = live_button(ui, cx, shown, live.as_ref(), Whose::Agent);
+        let drawn = live_button(ui, cx, shown, (live.as_ref(), ""), Whose::Agent);
         if drawn.pressed
             && let Some(template) = &template
         {
@@ -396,7 +420,11 @@ impl ControllerPack for Run {
             .or_else(|| single_item(slice).map(|(item, _)| item.key.clone()));
         let label = cx.attached.param_str("label").unwrap_or(RUN);
         let key = ActionKey::command(target.as_deref().unwrap_or_default());
-        let live = target.as_ref().and_then(|_| live_state(cx, state, &key));
+        // One look at the host's actions a frame, for its state and its words.
+        let actions = cx.host.actions();
+        let live = target
+            .as_ref()
+            .and_then(|_| live_state(cx, &actions, state, &key));
         let unavailable = target
             .as_deref()
             .and_then(|command| cx.host.command_unavailable(command));
@@ -411,7 +439,8 @@ impl ControllerPack for Run {
             None => Whose::Shown,
         };
         let shown = (label, missing.as_deref());
-        let drawn = live_button(ui, cx, shown, live.as_ref(), whose);
+        let said = action::find(&actions, &key).map_or("", |action| action.said.as_str());
+        let drawn = live_button(ui, cx, shown, (live.as_ref(), said), whose);
         // Once its program is there, a press asks again; nothing runs.
         let check = unavailable.is_some()
             && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();

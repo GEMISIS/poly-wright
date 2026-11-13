@@ -1,7 +1,10 @@
 //! Panels' buttons with their live state, drawn straight from their specs
 //! over a small in-memory host: Run buttons idle, waiting for approval,
 //! running and failed; a Regenerate button running on one sprite while
-//! the other's is idle; and a header row of buttons that wraps.
+//! the other's is idle; a header row of buttons that wraps; and a build
+//! panel of two buttons, Build and Run, before a run, mid-run, after a
+//! build that failed and after one that worked, each card showing the end
+//! of what its command printed and each header button what happened.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -178,7 +181,164 @@ pub fn scenes() -> Vec<Scene> {
             name: "buttons-header-row",
             kind: Kind::Ui(header),
         },
+        Scene {
+            name: "build-panel-never-run",
+            kind: Kind::Ui(|ui| build_panel(ui, Stage::Never)),
+        },
+        Scene {
+            name: "build-panel-running",
+            kind: Kind::Ui(|ui| build_panel(ui, Stage::Running)),
+        },
+        Scene {
+            name: "build-panel-failed",
+            kind: Kind::Ui(|ui| build_panel(ui, Stage::Failed)),
+        },
+        Scene {
+            name: "build-panel-worked",
+            kind: Kind::Ui(|ui| build_panel(ui, Stage::Worked)),
+        },
+        Scene {
+            name: "build-panel-header-failed",
+            kind: Kind::Ui(build_header),
+        },
     ]
+}
+
+/// A build panel as the designer is asked for one: a Build and a Run
+/// button, each on its command's card, which shows how its last run went
+/// and the end of what it printed.
+const BUILD: &str = r#"
+panel_id: build
+title: Build
+layout: { split: { direction: horizontal, a: build, b: run } }
+components:
+  - slot: build
+    component: view.command
+    bind: { item: command/build }
+    controllers: [{ pack: ctl.run, label: "Build" }]
+  - slot: run
+    component: view.command
+    bind: { item: command/run }
+    controllers: [{ pack: ctl.run, label: "Run" }]
+"#;
+
+/// The same two buttons in the header, each saying beside it what
+/// happened, over the two cards.
+const BUILD_HEADER: &str = r#"
+panel_id: build
+title: Build
+layout: { split: { direction: horizontal, a: build, b: run } }
+header:
+  - controllers: [{ pack: ctl.run, command: command/build, label: "Build" }]
+  - controllers: [{ pack: ctl.run, command: command/run, label: "Run" }]
+components:
+  - slot: build
+    component: view.command
+    bind: { item: command/build }
+  - slot: run
+    component: view.command
+    bind: { item: command/run }
+"#;
+
+/// Where the build panel's scene is.
+#[derive(Clone, Copy)]
+enum Stage {
+    /// Neither command has run.
+    Never,
+    /// The build is going, the run never ran.
+    Running,
+    /// The build failed: the end of its output shows the error.
+    Failed,
+    /// The build worked and the game ran.
+    Worked,
+}
+
+/// What a failed build printed.
+const FAILED_LOG: &str = "-- Configuring done (0.4s)\n-- Generating done (0.0s)\n\
+-- Build files have been written to: build\n\
+[1/4] Building CXX object CMakeFiles/game.dir/src/main.cpp.o\n\
+[2/4] Building CXX object CMakeFiles/game.dir/src/player.cpp.o\n\
+FAILED: CMakeFiles/game.dir/src/player.cpp.o\n\
+src/player.cpp:42:5: error: use of undeclared identifier 'jumpSpeed'\n\
+1 error generated.\nninja: build stopped: subcommand failed.";
+
+/// The error line a failed build said.
+const FAILED_ERROR: &str = "src/player.cpp:42:5: error: use of undeclared identifier 'jumpSpeed'";
+
+/// The build panel's two commands at `stage`.
+fn build_model(stage: Stage) -> BTreeMap<String, SliceItem> {
+    let mut build = json!({"title": "Build", "argv": ["cmake", "--build", "--preset", "debug"]});
+    let mut run = json!({"title": "Run", "argv": ["./build/debug/game"]});
+    match stage {
+        Stage::Never | Stage::Running => {}
+        Stage::Failed => {
+            build["last_run"] = json!({
+                "status": "failed", "exit": 1, "ended": "2026-11-12T16:42:00+00:00",
+                "errors": [FAILED_ERROR], "log": FAILED_LOG,
+                "said": format!("Build failed: {FAILED_ERROR}")
+            });
+        }
+        Stage::Worked => {
+            build["last_run"] = json!({
+                "status": "succeeded", "exit": 0, "ended": "2026-11-12T16:44:10+00:00",
+                "errors": [], "said": "Built in 12 s",
+                "log": "[1/4] Building CXX object CMakeFiles/game.dir/src/main.cpp.o\n\
+                        [2/4] Building CXX object CMakeFiles/game.dir/src/player.cpp.o\n\
+                        [3/4] Building CXX object CMakeFiles/game.dir/src/level.cpp.o\n\
+                        [4/4] Linking CXX executable game"
+            });
+            run["last_run"] = json!({
+                "status": "succeeded", "exit": 0, "ended": "2026-11-12T16:45:02+00:00",
+                "errors": [], "said": "Ran for 48 s",
+                "log": "Window 1280x720 opened\nLevel 1 loaded: 3 enemies, 12 coins\nQuit"
+            });
+        }
+    }
+    [item("command", "build", build), item("command", "run", run)]
+        .into_iter()
+        .map(|item| (item.key.clone(), item))
+        .collect()
+}
+
+/// A command's ended state, as its host reports it with what it said.
+fn ended(id: &str, state: ActionState, said: &str) -> Action {
+    Action {
+        said: said.to_owned(),
+        ..at(ActionKey::command(&format!("command/{id}")), state, id)
+    }
+}
+
+/// The build panel at `stage`.
+fn build_panel(ui: &mut Ui, stage: Stage) {
+    let actions = match stage {
+        Stage::Running => vec![at(
+            ActionKey::command("command/build"),
+            ActionState::Running,
+            "Build",
+        )],
+        _ => Vec::new(),
+    };
+    draw_model(ui, BUILD, build_model(stage), actions);
+}
+
+/// The build panel with its buttons in the header, just after the build
+/// failed and the run before it worked.
+fn build_header(ui: &mut Ui) {
+    let mut model = build_model(Stage::Worked);
+    let failed = build_model(Stage::Failed);
+    model.insert("command/build".into(), failed["command/build"].clone());
+    let why = FAILED_ERROR.to_owned();
+    let actions = vec![
+        ended(
+            "build",
+            ActionState::Failed {
+                reason: why.clone(),
+            },
+            &format!("Build failed: {why}"),
+        ),
+        ended("run", ActionState::Done, "Ran for 48 s"),
+    ];
+    draw_model(ui, BUILD_HEADER, model, actions);
 }
 
 /// An in-memory host: items by key, and its buttons' work.
@@ -279,6 +439,7 @@ fn at(key: ActionKey, state: ActionState, title: &str) -> Action {
         state,
         title: title.to_owned(),
         since_ms: 0,
+        said: String::new(),
     }
 }
 
@@ -299,6 +460,23 @@ fn draw(ui: &mut Ui, yaml: &str, actions: Vec<Action>) {
 /// Draw the panel `yaml` over the model with `actions`, from the view
 /// state `saved`.
 fn draw_with(ui: &mut Ui, yaml: &str, actions: Vec<Action>, saved: Option<ViewState>) {
+    draw_over(ui, yaml, model(), actions, saved);
+}
+
+/// Draw the panel `yaml` over `items` with `actions`.
+fn draw_model(ui: &mut Ui, yaml: &str, items: BTreeMap<String, SliceItem>, actions: Vec<Action>) {
+    draw_over(ui, yaml, items, actions, None);
+}
+
+/// Draw the panel `yaml` over `items` with `actions`, from the view state
+/// `saved`.
+fn draw_over(
+    ui: &mut Ui,
+    yaml: &str,
+    items: BTreeMap<String, SliceItem>,
+    actions: Vec<Action>,
+    saved: Option<ViewState>,
+) {
     let spec = parse_panel(yaml).expect("the scene's spec parses");
     let mut view = PanelView::new(
         spec,
@@ -308,10 +486,7 @@ fn draw_with(ui: &mut Ui, yaml: &str, actions: Vec<Action>, saved: Option<ViewSt
         saved,
     );
     view.set_theme(Theme::for_visuals(ui.visuals()));
-    let host = Host {
-        items: model(),
-        actions,
-    };
+    let host = Host { items, actions };
     let _ = view.show(ui, &host);
 }
 

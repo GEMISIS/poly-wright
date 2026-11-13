@@ -207,9 +207,14 @@ files under `.polywright/` in all: the inputs carry the rest. Never assume
 the project is code.
 
 Then decide:
+- The fewest controls that do the job: each panel holds what its jobs need
+  and nothing more, so a build is a Build button and a Run button, not
+  tabs, cards and logs. Leave out what no job asks for.
 - Every job in `jobs` that needs a panel is covered by one panel; a panel may
   cover several jobs of one stage. A job that is only a request to an agent
-  needs none.
+  needs none, and so does one about what PolyWright already shows (its
+  tasks, decisions, agents and conversations have views of their own):
+  plan no table, tab or panel for them unless `request` asks for one.
 - Every kind of the project's own is editable in some panel (a component
   bound to it with an editing pack), and every agent that makes items can be
   started where its items are edited (ctl.invoke, view.agent_status): a
@@ -226,9 +231,15 @@ Then decide:
   several of (three levels, five songs), gets a New button (ctl.create)
   where its items are listed, so the user makes the rest: say so in the
   brief.
-- Every job that runs a command gets a Run button (ctl.run) for the command
-  item `workflow` lists that runs it. Buttons show their own live state
-  (running, waiting for approval, failed), so add no status for them.
+- Each command item `workflow` lists that a job runs gets one Run button
+  (ctl.run), and one only. Buttons show their own live state and say how
+  a run went, and a view.command card bound to the command shows the end
+  of its output, so add no status for them, and no view.log of a command
+  (that lists the item's changes, not what it printed) unless `request`
+  asks for one. A command `workflow` says was not made gets no button.
+- Limits and gaps (a command not made, a value no code reads, something
+  the panel can't show) go in the brief for the writer to report, never
+  as text on the panel.
 - Tasks, agents, panels, decisions and conversations are read-only: a task
   is made by an agent button, never by ctl.create.
 - When `request` names gaps a review found, plan only new panels that close
@@ -238,9 +249,10 @@ Then decide:
   One panel per distinct editor: a sprite editor and a level editor are two.
 - Start each from the preset in `guide` closest to it.
 - When the project keeps no kinds and no items, never plan an item table, an
-  item editor or sample rows. Software gets task-board (bound to the built-in
-  `coder`) and check-runner, only for the command items `workflow`
-  lists; a project that is not code (writing, notes, a channel) gets neither.
+  item editor or sample rows. Software gets check-runner, only for the
+  command items `workflow` lists, and no task-board (PolyWright shows the
+  coder's tasks already); a project that is not code (writing, notes, a
+  channel) gets neither.
 
 A panel can only bind kinds the project keeps. When `task` or `request`
 needs a kind of item that items__describe_registry does not list (levels
@@ -374,13 +386,15 @@ is the format, the catalog in brief and the presets.
    narrow and right-aligned, the text columns take the rest): show sizes in
    one unit (a field with `format: unit:bytes` is read as KB or MB; never
    mix bytes and KB in text), and give the panel a `title` that says what
-   it lists. When the panel cannot include something the brief asked for,
-   set the table's `caption` prop (constant text shown under it, such as
-   "Owner unavailable: the file kind has no owner field") so the note is
-   visible on the panel, not only in `description`; the same line also goes
-   in left_out. When the brief names an agent as not available, the panel
-   gets no button (ctl.invoke), no view.agent_status and no caption about
-   it, since it may be made later: add it to left_out only, what being the
+   it lists. Use the fewest controls that do what the brief asks: one Run
+   button per command, no view.log unless the brief asks for one. When the
+   panel cannot include something the brief asked for, or the brief names
+   a limit or a gap, put it in left_out only, never as text on the panel
+   (no `caption` or `description` about it): the panel is for the work,
+   the report for what is missing. When the brief names an agent as not
+   available, the panel gets no button (ctl.invoke), no
+   view.agent_status and no caption about it, since it may be made
+   later: add it to left_out only, what being the
    agent's id and why the reason the brief gives.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its

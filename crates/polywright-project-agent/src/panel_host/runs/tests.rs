@@ -455,8 +455,54 @@ fn a_failed_run_says_why_on_its_button() {
             reason: "no such file".to_owned()
         }
     );
+    // Its button says what happened in words, with the error's first line
+    // (issue #268: a run too short to see seemed to do nothing).
+    assert_eq!(failed.said, "Run bad failed: no such file");
+    assert_eq!(
+        last_run(&unit, "bad")["said"],
+        "Run bad failed: no such file"
+    );
     press(&unit, "good");
-    state_told(&unit, "good", "done");
+    let done = state_told(&unit, "good", "done");
+    assert_eq!(done.said, "Passed in under a second");
+    assert_eq!(last_run(&unit, "good")["said"], "Passed in under a second");
+}
+
+#[test]
+fn a_run_that_failed_saying_no_error_line_says_why_its_button_does() {
+    let ended = Ended {
+        panel: "checks".to_owned(),
+        run: 1,
+        command: "command/build".to_owned(),
+        item: "run/build-1".to_owned(),
+        title: "Build".to_owned(),
+        activity: polywright_core::ActivityId(1),
+        spec: polywright_core::command::workflow::from_text("build", "make all").unwrap(),
+        started: std::time::Instant::now(),
+    };
+    let failed = |reason: &str| ActionState::Failed {
+        reason: reason.to_owned(),
+    };
+    let said = |state: &ActionState| said_of(&ended, RunStatus::Failed, state, &[]);
+    assert_eq!(
+        said(&failed("It exited with code 2.")),
+        "Build failed: it exited with code 2."
+    );
+    assert_eq!(said(&failed("")), "Build failed");
+    // A line the program printed goes in as it printed it.
+    assert_eq!(
+        said(&failed("CMake Error at CMakeLists.txt:3")),
+        "Build failed: CMake Error at CMakeLists.txt:3"
+    );
+    let first = ["error: one".to_owned(), "error: two".to_owned()];
+    assert_eq!(
+        said_of(&ended, RunStatus::Failed, &failed("x"), &first),
+        "Build failed: error: one"
+    );
+    assert_eq!(
+        said_of(&ended, RunStatus::Succeeded, &ActionState::Done, &[]),
+        "Built in under a second"
+    );
 }
 
 #[test]

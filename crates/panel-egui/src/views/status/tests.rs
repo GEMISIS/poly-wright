@@ -143,42 +143,199 @@ fn a_command_shows_its_last_runs_status_exit_code_and_error_lines() {
             }}),
         ),
     };
-    let harness = view_harness(Command, ViewBench::new(slice), egui::vec2(240.0, 400.0));
+    let mut harness = view_harness(Command, ViewBench::new(slice), egui::vec2(240.0, 400.0));
     assert!(harness.query_by_label(NEVER_RUN).is_none());
     assert!(harness.query_by_label("succeeded").is_some());
-    assert!(
-        harness
-            .query_by_label("exit 0 · Oct 29 14:57 · 4 errors")
-            .is_some()
-    );
-    for line in [
-        "ERROR: No loader found for resource: res://art/hero.png",
-        "SCRIPT ERROR: Invalid assignment of property 'loop'.",
-        "ERROR: third",
-    ] {
-        assert!(harness.query_by_label(line).is_some(), "{line}");
-    }
-    assert!(harness.query_by_label("ERROR: fourth").is_none());
-    assert!(harness.query_by_label("1 more on hover").is_some());
+    let caption = "exit 0 · Oct 29 14:57 · 4 errors";
+    assert!(harness.query_by_label(caption).is_some());
+    // A record with no log shows its error lines as its output, each one.
+    let errors = "ERROR: No loader found for resource: res://art/hero.png\n\
+                  SCRIPT ERROR: Invalid assignment of property 'loop'.\n\
+                  ERROR: third\nERROR: fourth";
+    assert!(harness.query_by_label(errors).is_some());
+    harness.get_by_label(caption).hover();
+    harness.run_ok();
+    assert!(harness.query_all_by_label(errors).count() >= 1);
     // The whole command line shows, wrapped in the card.
     let whole = argv.join(" ");
     let line = harness.get_by_label(&whole).rect();
     assert!(line.right() <= 240.0, "{line:?}");
     // One that couldn't start says its one error; one that says nothing
-    // says nothing more.
+    // says nothing more, and that it printed nothing.
     for (last, said) in [
         (
             json!({"status": "failed", "errors": ["godot isn't there"]}),
             Some("1 error"),
         ),
-        (json!({"status": "cancelled"}), None),
+        (json!({"status": "cancelled", "log": " \n"}), None),
     ] {
+        let printed = last.get("errors").is_some();
         let slice = ModelSlice::Item {
             item: item("command", "c", json!({"argv": ["x"], "last_run": last})),
         };
         let harness = view_harness(Command, ViewBench::new(slice), size());
         assert_eq!(harness.query_by_label("1 error").is_some(), said.is_some());
+        assert_eq!(harness.query_by_label(SAID_NOTHING).is_none(), printed);
     }
+}
+
+#[test]
+fn a_command_s_card_shows_the_end_of_its_output_with_no_click() {
+    // Issue #268: the output sat behind "Show the log", and a run too
+    // short to see seemed to do nothing.
+    let log = (1..=40)
+        .map(|n| format!("[{n}/40] Building CXX object src/part{n}.cpp.o"))
+        .chain(["clang++: error: no input files".to_owned()])
+        .collect::<Vec<_>>()
+        .join("\n");
+    let last = json!({
+        "status": "failed", "exit": 1,
+        "errors": ["clang++: error: no input files"],
+        "log": log,
+        "said": "Build failed: clang++: error: no input files"
+    });
+    let card = |last: &serde_json::Value| ModelSlice::Item {
+        item: item(
+            "command",
+            "build",
+            json!({"title": "Build", "argv": ["cmake", "--build", "build"], "last_run": last}),
+        ),
+    };
+    let harness = view_harness(Command, ViewBench::new(card(&last)), size());
+    assert!(
+        harness
+            .query_by_label("Build failed: clang++: error: no input files")
+            .is_some()
+    );
+    // The whole log is there, scrolled to its end: its last line shows.
+    let shown = harness.get_by_label(&log).rect();
+    assert!(shown.height() > output_height(&crate::theme::Theme::light()));
+    let job = output_job(
+        &crate::theme::Theme::light(),
+        &log,
+        &["clang++: error: no input files"],
+        false,
+    );
+    let colors: Vec<egui::Color32> = job.sections.iter().map(|s| s.format.color).collect();
+    let theme = crate::theme::Theme::light();
+    assert_eq!(colors.last(), Some(&theme.error));
+    assert_eq!(colors[0], theme.text_secondary);
+    assert_eq!(job.text, log);
+    let dim = output_job(&theme, "a\nb", &["a"], true);
+    assert!(
+        dim.sections
+            .iter()
+            .all(|s| s.format.color == theme.text_tertiary)
+    );
+    // An error line kept cut short still colors the whole line it starts.
+    let long = format!("error: {}", "x".repeat(400));
+    let cut: String = long.chars().take(300).collect();
+    let job = output_job(&theme, &format!("ok\n{long}"), &[cut.as_str()], false);
+    assert_eq!(job.sections[1].format.color, theme.error);
+    // While a new run goes, the last one's output stays, dimmed.
+    let mut bench = ViewBench::new(card(&last));
+    bench.host.actions = vec![panel_spec::Action {
+        key: ActionKey::command("command/build"),
+        state: ActionState::Running,
+        title: String::new(),
+        since_ms: 0,
+        said: String::new(),
+    }];
+    let harness = view_harness(Command, bench, size());
+    assert!(harness.query_by_label(RUNNING).is_some());
+    assert!(harness.query_by_label(&log).is_some());
+    // One that worked says so in words, and what it printed.
+    let worked = json!({"status": "succeeded", "exit": 0, "log": "[2/2] Linking CXX executable game", "said": "Built in 12 s"});
+    let harness = view_harness(Command, ViewBench::new(card(&worked)), size());
+    assert!(harness.query_by_label("Built in 12 s").is_some());
+    assert!(
+        harness
+            .query_by_label("[2/2] Linking CXX executable game")
+            .is_some()
+    );
+    // Never run: where its output will be.
+    let never = ModelSlice::Item {
+        item: item(
+            "command",
+            "build",
+            json!({"title": "Build", "argv": ["make", "all"]}),
+        ),
+    };
+    let harness = view_harness(Command, ViewBench::new(never), size());
+    assert!(harness.query_by_label(NEVER_RUN).is_some());
+    assert!(harness.query_by_label(NO_OUTPUT).is_some());
+    // Running with nothing printed before: what is true now.
+    let mut bench = ViewBench::new(never_slice());
+    bench.host.actions = vec![panel_spec::Action {
+        key: ActionKey::command("command/build"),
+        state: ActionState::Running,
+        title: String::new(),
+        since_ms: 0,
+        said: String::new(),
+    }];
+    let harness = view_harness(Command, bench, size());
+    assert!(harness.query_by_label(RUNNING_NO_OUTPUT).is_some());
+    assert!(harness.query_by_label(NO_OUTPUT).is_none());
+}
+
+/// A build command that never ran.
+fn never_slice() -> ModelSlice {
+    ModelSlice::Item {
+        item: item(
+            "command",
+            "build",
+            json!({"title": "Build", "argv": ["make", "all"]}),
+        ),
+    }
+}
+
+#[test]
+fn a_narrow_card_cuts_its_caption_and_keeps_its_height() {
+    // Two cards side by side stay level however long the caption is.
+    let last = json!({
+        "status": "failed", "exit": 1, "ended": "2026-11-12T16:42:00+00:00",
+        "errors": ["e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "e9", "e10", "e11"],
+        "log": "e1"
+    });
+    let card = ModelSlice::Item {
+        item: item(
+            "command",
+            "build",
+            json!({"title": "Build", "argv": ["make", "all"], "last_run": last}),
+        ),
+    };
+    let narrow = egui::vec2(120.0, 400.0);
+    let mut harness = view_harness(Command, ViewBench::new(card), narrow);
+    let caption = "exit 1 · Nov 12 16:42 · 11 errors";
+    let row = harness.get_by_label(caption).rect();
+    assert!(row.right() <= 120.5, "{row:?}");
+    let never = view_harness(Command, ViewBench::new(never_slice()), narrow);
+    let output = |h: &egui_kittest::Harness<'_, _>, text: &str| h.get_by_label(text).rect().top();
+    assert!((output(&harness, "e1") - output(&never, NO_OUTPUT)).abs() < 0.5);
+    harness.get_by_label(caption).hover();
+    harness.run_ok();
+    assert!(harness.query_by_label_contains("e11").is_some());
+}
+
+#[test]
+fn a_run_that_just_ended_says_what_happened_in_the_host_s_words() {
+    let slice = ModelSlice::Item {
+        item: item(
+            "command",
+            "build",
+            json!({"title": "Build", "argv": ["make", "all"]}),
+        ),
+    };
+    let mut bench = ViewBench::new(slice);
+    bench.host.actions = vec![panel_spec::Action {
+        key: ActionKey::command("command/build"),
+        state: ActionState::Done,
+        title: String::new(),
+        since_ms: 0,
+        said: "Built in under a second".into(),
+    }];
+    let harness = view_harness(Command, bench, size());
+    assert!(harness.query_by_label("Built in under a second").is_some());
 }
 
 #[test]
@@ -204,25 +361,17 @@ fn a_run_that_exited_0_saying_errors_reads_failed_and_shows_its_log() {
         },
         title: String::new(),
         since_ms: 0,
+        said: String::new(),
     }];
-    let mut harness = view_harness(Command, bench, egui::vec2(320.0, 500.0));
+    let harness = view_harness(Command, bench, egui::vec2(320.0, 500.0));
     assert!(harness.query_by_label("Failed: 2 error lines").is_some());
     assert!(harness.query_by_label("exit 0 · 2 errors").is_some());
-    assert!(
-        harness
-            .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: b")
-            .is_none()
-    );
-    harness.get_by_label(SHOW_LOG).click();
-    harness.run();
+    // Its log shows at once, under its status.
     assert!(
         harness
             .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: b")
             .is_some()
     );
-    harness.get_by_label(HIDE_LOG).click();
-    harness.run();
-    assert!(harness.query_by_label(SHOW_LOG).is_some());
     assert_eq!(status_words("succeeded", 0), "succeeded");
     assert_eq!(status_words("failed", 1), "Failed: 1 error line");
     assert_eq!(status_words("failed", 0), "failed");
@@ -268,6 +417,7 @@ fn a_command_says_how_its_run_just_ended_over_how_it_last_went() {
             state,
             title: String::new(),
             since_ms: 0,
+            said: String::new(),
         }];
         let harness = view_harness(Command, bench, size());
         assert!(harness.query_by_label(word).is_some(), "{word}");

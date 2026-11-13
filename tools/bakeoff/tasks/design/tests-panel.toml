@@ -11,7 +11,7 @@ Design a Tests panel for this todo-list app: the test command with its Run butto
 """
 files = ["samples/todo-web/package.json"]
 judge_notes = """
-A strong answer: view.command bound to command/test with ctl.run, a view.log of that command's runs (bind: {log: {item: command/test}}), and a ctl.invoke for agent developer on file/todo-js with a quoted Mustache prompt that names the failing tests. The check-runner preset (editor template, main + bottom) fits exactly. Adding a separate status line for the buttons, or an "apply" button, is a fault.
+A strong answer: view.command bound to command/test with ctl.run, a view.log of that command's runs (bind: {log: {item: command/test}}), and a ctl.invoke for agent developer on file/todo-js with a quoted Mustache prompt that names the failing tests. The check-runner preset gives the command's card; the log the prompt asks for goes under it (editor template, main + bottom). Adding a separate status line for the buttons, or an "apply" button, is a fault.
 """
 
 [[rubric]]

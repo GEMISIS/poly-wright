@@ -124,6 +124,11 @@ pub struct Action {
     /// When it came to stand there, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub since_ms: u64,
+    /// What happened, in a line, once it ended ("Built in 12 s", "Build
+    /// failed: no input files"); empty while it goes, or when the host
+    /// says nothing more than its state.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub said: String,
 }
 
 /// The action keyed `key` among `actions`, if there is one.
@@ -148,6 +153,7 @@ mod tests {
             state,
             title: String::new(),
             since_ms: 0,
+            said: String::new(),
         }
     }
 

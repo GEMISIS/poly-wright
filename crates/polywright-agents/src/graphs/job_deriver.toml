@@ -116,6 +116,19 @@ For each job the user will do again and again, settle:
   request to an agent is all it takes;
 - the kinds, files, agents and commands it touches, by the ids and paths
   the inputs give.
+One job per action, named by its verb: Build, Run, Test, Export, never
+"Build and run". Its commands are the lines one press runs, in the order
+they run (configure, then build). Each is a whole line that does the job
+when run as it is from the project root, taken from the project's own
+files: a build preset, a script (by its path), a target its build file
+defines, a step its README states (`cmake --build --preset debug`,
+`npm run dev`, `./tools/render.sh chapter-3`, `make docs`). A tool's name
+alone only when running it alone does the job (`make` in a project with
+a Makefile), never one that only prints how to use it (`cmake`, `c++`,
+`npm`); and never a guess: when the files name no such line, list no
+command, and say in `jobs_found` which job has none and why. Give no
+job to what PolyWright already shows (its tasks, decisions and agents'
+work have views of their own).
 Cover every kind and every agent the project has: each is part of some
 job. An agent `workflow` marks "(not available: ...)" or "(not wanted:
 ...)" is not one the project has: give it no job, and no job only it was
@@ -159,9 +172,11 @@ Hand back the jobs from `jobs_found`, as one JSON object (submit_output):
   "frequency", "need", "kinds", "files", "agents", "commands"}: id in
   lowercase letters, digits and dashes; title in a few words; what in a
   sentence; frequency one of constant, daily, weekly, per_item or
-  occasional; need "panel" or "agent"; the rest lists of ids, paths and
-  commands exactly as the inputs give them.
-- notes: what the user should know, in a sentence or two; "" otherwise.
+  occasional; need "panel" or "agent"; kinds, files and agents lists of
+  ids and paths exactly as the inputs give them; commands the whole lines
+  `jobs_found` holds, none when it found none.
+- notes: what the user should know, in a sentence or two, with each job
+  that has no command and why; "" otherwise.
 If `error_report` says the study was cut off, hand back what was found and
 say so in notes.
 

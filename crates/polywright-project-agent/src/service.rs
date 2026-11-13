@@ -153,6 +153,10 @@ pub(crate) struct State {
     /// How many answers to yes-or-no questions were kept this session: the
     /// number of the latest ([`crate::model_registry::Confirmed`]).
     pub(crate) answers_kept: u64,
+    /// What the user was last told of the commands seeding refused
+    /// ([`crate::seed_commands::refused_text`]), so the same notice is
+    /// not said again on each designer launch.
+    pub(crate) refused_told: Option<String>,
 }
 
 /// Counts work in flight; dropping it marks the work done.

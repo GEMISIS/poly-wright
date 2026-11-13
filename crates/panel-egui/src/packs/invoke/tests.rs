@@ -47,6 +47,7 @@ fn action(key: ActionKey, state: ActionState) -> Action {
         state,
         title: String::new(),
         since_ms: now_ms() + 60_000,
+        said: String::new(),
     }
 }
 
@@ -298,6 +299,45 @@ fn a_run_button_waits_runs_and_stops_and_its_command_says_so() {
     h.state_mut().view.refresh();
     h.run_ok();
     assert!(h.query_all_by_label(RUNNING).count() == 2);
+}
+
+#[test]
+fn a_header_run_button_says_what_happened_beside_it() {
+    // Issue #268: a run too short to see left a button that seemed to do
+    // nothing. Its line stays once it ended.
+    let test = ActionKey::command("command/test");
+    let ended = |state: ActionState, said: &str| {
+        let mut host = runner_host();
+        host.actions = vec![Action {
+            said: said.to_owned(),
+            ..action(test.clone(), state)
+        }];
+        harness(RUNNER, host, None)
+    };
+    let mut h = ended(ActionState::Done, "Passed in under a second");
+    // Beside the header button, and on the card under its status.
+    assert_eq!(h.query_all_by_label("Passed in under a second").count(), 2);
+    assert!(h.query_by_label(DONE).is_none());
+    let long = format!("Build failed: {}", "x".repeat(120));
+    h = ended(ActionState::Failed { reason: "x".into() }, &long);
+    let shown = said_short(&long);
+    assert!(shown.ends_with('…') && shown.chars().count() == SAID_CHARS + 1);
+    assert_eq!(
+        h.query_all_by_label(&long).count(),
+        1,
+        "the card says it whole"
+    );
+    h.get_by_label(&shown).hover();
+    h.run_ok();
+    assert_eq!(
+        h.query_all_by_label(&long).count(),
+        2,
+        "and the button on hover"
+    );
+    assert_eq!(said_short("Built in 12 s"), "Built in 12 s");
+    // A host that says nothing more: its state in one word.
+    let h = ended(ActionState::Done, "");
+    assert!(h.query_by_label(DONE).is_some());
 }
 
 #[test]

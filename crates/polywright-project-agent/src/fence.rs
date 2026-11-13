@@ -269,18 +269,19 @@ impl Service {
         texts.extend(args.constraints.iter().map(String::as_str));
         let scope = self.designer_scope(&texts);
         // Setting up, the project's commands are made items first, so its
-        // panels' Run buttons can name them.
-        if self
+        // panels' Run buttons can name them; the designer is told those
+        // refused too, so its report says so.
+        let refused = match self
             .creation_record()
             .is_some_and(|record| !record.finished)
         {
-            self.seed_commands();
-        }
-        let commands = crate::seed_commands::commands_text(&self.command_items());
-        let workflow = match commands {
-            Some(commands) => format!("{}\n\n{commands}", self.workflow_input()),
-            None => self.workflow_input(),
+            true => self.seed_commands().1,
+            false => Vec::new(),
         };
+        let mut workflow = vec![self.workflow_input()];
+        workflow.extend(crate::seed_commands::commands_text(&self.command_items()));
+        workflow.extend(crate::seed_commands::refused_text(&refused));
+        let workflow = workflow.join("\n\n");
         launch.context.extend([
             ("scope".to_string(), scope.words()),
             (

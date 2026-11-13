@@ -550,6 +550,7 @@ fn approvals_runs_and_refusals_have_their_controls() {
             state: panel_spec::ActionState::Done,
             title: "Tests".to_owned(),
             since_ms: 1,
+            said: String::new(),
         }],
     }));
     settle(&mut rig);

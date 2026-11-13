@@ -218,7 +218,7 @@ bundles:
           controllers: [ctl.field_edit, ctl.annotate]
 
   check-runner:
-    summary: "A command with its Run button and the log of its runs"
+    summary: "A command with its Run button: how its last run went and the end of what it printed"
     params:
       type: object
       required: [command]
@@ -226,12 +226,9 @@ bundles:
         command: { type: string, description: "the command item's key" }
       additionalProperties: false
     spec:
-      layout: { template: editor, main: command, bottom: runs }
+      layout: { single: command }
       components:
         - slot: command
           component: view.command
           bind: { item: "${command}" }
           controllers: [ctl.run]
-        - slot: runs
-          component: view.log
-          bind: { log: { item: "${command}", limit: 50 } }
