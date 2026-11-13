@@ -2,7 +2,8 @@
 //! over a small in-memory host: Run buttons idle, waiting for approval,
 //! running and failed; a Regenerate button running on one sprite while
 //! the other's is idle; a header row of buttons that wraps; and a build
-//! panel of two buttons, Build and Run, before a run, mid-run, after a
+//! panel of two buttons, Build and Run, before a run, mid-run (before it
+//! printed, and printing on one of its steps), after a
 //! build that failed and after one that worked, each card showing the end
 //! of what its command printed and each header button what happened.
 
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use eframe::egui::Ui;
 use panel_egui::panel::LAYOUT_STATE;
 use panel_egui::{PanelHost, PanelView, Registry, Theme, ViewHost};
-use panel_spec::action::{Action, ActionKey, ActionState};
+use panel_spec::action::{Action, ActionKey, ActionState, RunStep};
 use panel_spec::binding::ItemRef;
 use panel_spec::presets::PresetLayers;
 use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
@@ -190,6 +191,10 @@ pub fn scenes() -> Vec<Scene> {
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Running)),
         },
         Scene {
+            name: "build-panel-printing",
+            kind: Kind::Ui(|ui| build_panel(ui, Stage::Printing)),
+        },
+        Scene {
             name: "build-panel-failed",
             kind: Kind::Ui(|ui| build_panel(ui, Stage::Failed)),
         },
@@ -247,6 +252,9 @@ enum Stage {
     Never,
     /// The build is going, the run never ran.
     Running,
+    /// The build is going, on the second of its three steps, and has
+    /// printed lines; the game ran before.
+    Printing,
     /// The build failed: the end of its output shows the error.
     Failed,
     /// The build worked and the game ran.
@@ -262,6 +270,16 @@ FAILED: CMakeFiles/game.dir/src/player.cpp.o\n\
 src/player.cpp:42:5: error: use of undeclared identifier 'jumpSpeed'\n\
 1 error generated.\nninja: build stopped: subcommand failed.";
 
+/// What a build going has printed so far, both of its streams.
+const PRINTING_LOG: &str = "-- Configuring done (0.4s)\n-- Generating done (0.0s)\n\
+-- Build files have been written to: build\n\
+[1/6] Building CXX object CMakeFiles/game.dir/src/main.cpp.o\n\
+[2/6] Building CXX object CMakeFiles/game.dir/src/player.cpp.o\n\
+src/player.cpp:17:9: warning: unused variable 'speed' [-Wunused-variable]\n\
+[3/6] Building CXX object CMakeFiles/game.dir/src/level.cpp.o\n\
+[4/6] Building CXX object CMakeFiles/game.dir/src/enemy.cpp.o\n\
+[5/6] Building CXX object CMakeFiles/game.dir/src/audio.cpp.o";
+
 /// The error line a failed build said.
 const FAILED_ERROR: &str = "src/player.cpp:42:5: error: use of undeclared identifier 'jumpSpeed'";
 
@@ -271,6 +289,15 @@ fn build_model(stage: Stage) -> BTreeMap<String, SliceItem> {
     let mut run = json!({"title": "Run", "argv": ["./build/debug/game"]});
     match stage {
         Stage::Never | Stage::Running => {}
+        // The run before this one worked: its log waits under what the
+        // build prints now.
+        Stage::Printing => {
+            run["last_run"] = json!({
+                "status": "succeeded", "exit": 0, "ended": "2026-11-12T16:45:02+00:00",
+                "errors": [], "said": "Ran for 48 s",
+                "log": "Window 1280x720 opened\nLevel 1 loaded: 3 enemies, 12 coins\nQuit"
+            });
+        }
         Stage::Failed => {
             build["last_run"] = json!({
                 "status": "failed", "exit": 1, "ended": "2026-11-12T16:42:00+00:00",
@@ -316,6 +343,19 @@ fn build_panel(ui: &mut Ui, stage: Stage) {
             ActionState::Running,
             "Build",
         )],
+        Stage::Printing => vec![Action {
+            output: PRINTING_LOG.to_owned(),
+            step: Some(RunStep {
+                at: 2,
+                of: 3,
+                argv: "cmake --build --preset debug".to_owned(),
+            }),
+            ..at(
+                ActionKey::command("command/build"),
+                ActionState::Running,
+                "Build",
+            )
+        }],
         _ => Vec::new(),
     };
     draw_model(ui, BUILD, build_model(stage), actions);
@@ -348,8 +388,8 @@ struct Host {
 }
 
 impl ViewHost for Host {
-    fn actions(&self) -> Vec<Action> {
-        self.actions.clone()
+    fn actions(&self) -> &[Action] {
+        &self.actions
     }
 }
 
@@ -440,6 +480,8 @@ fn at(key: ActionKey, state: ActionState, title: &str) -> Action {
         title: title.to_owned(),
         since_ms: 0,
         said: String::new(),
+        output: String::new(),
+        step: None,
     }
 }
 

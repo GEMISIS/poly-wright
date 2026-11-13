@@ -37,12 +37,182 @@ fn spec(argv: &[&str]) -> CommandSpec {
     }
 }
 
+/// What hears nothing a run says as it goes.
+fn deaf() -> Hear {
+    Box::new(|_| {})
+}
+
 /// Start `spec` and wait for how it ended.
 fn run(rig: &Rig, spec: &CommandSpec) -> (Arc<Stop>, mpsc::Receiver<(Exit, Output)>) {
+    let (stop, _, ended) = listened(rig, spec);
+    (stop, ended)
+}
+
+/// Start `spec`, hearing what it says as it goes, and wait for how it
+/// ended.
+fn listened(
+    rig: &Rig,
+    spec: &CommandSpec,
+) -> (
+    Arc<Stop>,
+    mpsc::Receiver<Heard>,
+    mpsc::Receiver<(Exit, Output)>,
+) {
+    let (said, heard) = mpsc::channel();
+    // A test that only waits for the end lets go of what it hears.
+    let hear: Hear = Box::new(move |what| drop(said.send(what)));
     let (sent, ended) = mpsc::channel();
     let done: Done = Box::new(move |exit, output| sent.send((exit, output)).unwrap());
-    let stop = start(rig.temp.path(), &[], spec, &rig.jobs, done).unwrap();
-    (stop, ended)
+    let stop = start(rig.temp.path(), &[], spec, &rig.jobs, hear, done).unwrap();
+    (stop, heard, ended)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_says_each_step_as_it_starts_then_hands_over_its_log() {
+    let rig = rig();
+    let mut script = spec(&["sh", "-c", "echo game; echo oops >&2"]);
+    script.before = vec![
+        vec!["sh".into(), "-c".into(), "echo configured".into()],
+        vec!["sh".into(), "-c".into(), "echo built >&2".into()],
+    ];
+    let (_, heard, done) = listened(&rig, &script);
+    let (exit, output) = ended(&done);
+    assert!(exit.success, "{output:?}");
+    let heard: Vec<Heard> = heard.try_iter().collect();
+    let steps: Vec<RunStep> = heard
+        .iter()
+        .filter_map(|said| match said {
+            Heard::Step(step) => Some(step.clone()),
+            Heard::Output(_) => None,
+        })
+        .collect();
+    let step = |at, argv: &str| RunStep {
+        at,
+        of: 3,
+        argv: argv.to_owned(),
+    };
+    assert_eq!(
+        steps,
+        [
+            step(1, "sh -c echo configured"),
+            step(2, "sh -c echo built >&2"),
+            step(3, "sh -c echo game; echo oops >&2"),
+        ]
+    );
+    // The last it handed over is the log it ended with, in the order its
+    // lines came, both streams together.
+    let Some(Heard::Output(last)) = heard.last() else {
+        panic!("{heard:?}");
+    };
+    assert_eq!(*last, output.log);
+    assert!(
+        output.log.starts_with("configured\nbuilt\n"),
+        "{}",
+        output.log
+    );
+    assert!(output.log.contains("game") && output.log.contains("oops"));
+    assert_eq!(output.stdout, "configured\ngame\n");
+    assert_eq!(output.stderr, "built\noops\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_with_no_steps_says_none_and_a_quiet_one_hands_nothing_over() {
+    let rig = rig();
+    let (_, heard, done) = listened(&rig, &spec(&["true"]));
+    let (exit, output) = ended(&done);
+    assert!(exit.success);
+    assert_eq!(output.log, "");
+    assert_eq!(heard.try_iter().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_goes_on_hands_over_what_it_printed_while_it_runs() {
+    let rig = rig();
+    let script = spec(&["sh", "-c", "echo first; sleep 30"]);
+    let (stop, heard, done) = listened(&rig, &script);
+    let first = heard.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(first, Heard::Output("first".to_owned()));
+    stop.cancel();
+    let (exit, output) = ended(&done);
+    assert!(exit.cancelled);
+    assert_eq!(output.log, "first");
+    assert_eq!(heard.try_iter().count(), 0, "nothing more was printed");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_it_prints_past_its_time_limit_is_handed_over_as_it_comes() {
+    // Past its limit its group is stopped. A process of its own outside
+    // the group still holds the pipe: once its parent is gone (stopped at
+    // the limit) it prints, and lets go only when the test, having heard
+    // it, says so. Each wait has a bound of its own, so a failing run ends.
+    let rig = rig();
+    let script = "use POSIX; $| = 1; my $parent = $$; \
+                  if (fork() == 0) { setsid(); my $n = 0; \
+                  select(undef, undef, undef, 0.05) while kill(0, $parent) && $n++ < 400; \
+                  print \"late\\n\"; $n = 0; \
+                  select(undef, undef, undef, 0.05) until -e 'go' || $n++ > 400; \
+                  exit 0 } sleep 30";
+    let mut late = spec(&["perl", "-e", script]);
+    late.timeout_s = Some(1);
+    let (_, heard, done) = listened(&rig, &late);
+    // Heard while the run still goes: it can't end before the file is
+    // there.
+    let first = heard.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(first, Heard::Output("late".to_owned()));
+    assert!(done.try_recv().is_err(), "it still goes");
+    std::fs::write(rig.temp.path().join("go"), "").unwrap();
+    let (exit, output) = ended(&done);
+    assert!(exit.timed_out, "{exit:?}");
+    assert_eq!(output.log, "late");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_step_says_so_in_the_log_it_hands_over() {
+    let rig = rig();
+    let mut script = spec(&["sh", "-c", "echo never"]);
+    script.before = vec![vec!["sh".into(), "-c".into(), "printf half; exit 4".into()]];
+    let (_, heard, done) = listened(&rig, &script);
+    let (exit, output) = ended(&done);
+    assert!(!exit.success);
+    let said = "half\nerror: `sh -c printf half; exit 4`, run before the command, failed";
+    assert_eq!(output.log, said);
+    let last = heard.try_iter().last();
+    assert_eq!(last, Some(Heard::Output(said.to_owned())));
+}
+
+#[test]
+fn the_pacer_hands_over_only_what_changed_at_most_once_per_pace() {
+    let start = Instant::now();
+    let mut pacer = Pacer::default();
+    assert!(!pacer.due(0, start), "nothing printed, nothing to send");
+    assert!(pacer.due(1, start), "the first line goes at once");
+    pacer.sent(1, start);
+    assert!(!pacer.due(1, start + PACE * 4), "nothing changed");
+    assert!(!pacer.due(2, start + PACE / 2), "too soon");
+    assert!(pacer.due(2, start + PACE));
+    // A burst of thousands of lines over a second, offered after every
+    // line, is a handful of hand-overs.
+    let mut pacer = Pacer::default();
+    let mut log = RunOutput::new(&[]);
+    let mut sent = 0;
+    for n in 0..5_000u32 {
+        log.push(Stream::Out, format!("line {n}\n").as_bytes());
+        let now = start + Duration::from_micros(200) * n;
+        if pacer.due(log.log().changes(), now) {
+            pacer.sent(log.log().changes(), now);
+            sent += 1;
+        }
+    }
+    assert!((4..=5).contains(&sent), "{sent}");
+    // The last of it always goes at the end.
+    assert!(pacer.changed(log.log().changes()));
+    pacer.sent(log.log().changes(), start);
+    assert!(!pacer.changed(log.log().changes()));
 }
 
 fn ended(ended: &mpsc::Receiver<(Exit, Output)>) -> (Exit, Output) {
@@ -177,17 +347,17 @@ fn a_run_that_cant_start_says_why() {
     let rig = rig();
     let done = || -> Done { Box::new(|_, _| panic!("nothing ran")) };
     let empty = spec(&[]);
-    let error = start(rig.temp.path(), &[], &empty, &rig.jobs, done()).unwrap_err();
+    let error = start(rig.temp.path(), &[], &empty, &rig.jobs, deaf(), done()).unwrap_err();
     assert!(error.contains("names no program"), "{error}");
     let missing = spec(&["polywright-no-such-program"]);
-    let error = start(rig.temp.path(), &[], &missing, &rig.jobs, done()).unwrap_err();
+    let error = start(rig.temp.path(), &[], &missing, &rig.jobs, deaf(), done()).unwrap_err();
     assert!(
         error.starts_with("polywright-no-such-program couldn't start"),
         "{error}"
     );
     let mut elsewhere = spec(&["true"]);
     elsewhere.cwd = Some("../outside".to_owned());
-    assert!(start(rig.temp.path(), &[], &elsewhere, &rig.jobs, done()).is_err());
+    assert!(start(rig.temp.path(), &[], &elsewhere, &rig.jobs, deaf(), done()).is_err());
 }
 
 #[cfg(unix)]
@@ -219,7 +389,7 @@ fn a_program_installed_as_an_app_is_there_and_runs_from_its_bundle() {
     );
     let (sent, done) = mpsc::channel();
     let told: Done = Box::new(move |exit, output| sent.send((exit, output)).unwrap());
-    start(root, &[apps], &godot, &rig.jobs, told).unwrap();
+    start(root, &[apps], &godot, &rig.jobs, deaf(), told).unwrap();
     let (exit, output) = ended(&done);
     assert!(exit.success, "{output:?}");
     assert_eq!(output.stdout, "from the app: --path\n");

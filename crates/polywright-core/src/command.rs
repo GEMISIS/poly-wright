@@ -21,7 +21,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod errors;
+pub mod log;
+pub mod output;
 pub mod workflow;
+
+pub use errors::{ErrorScan, MAX_SCANNED_BYTES, error_lines};
+pub use log::{LogTail, MAX_LOG_LINES, Stream};
+pub use output::{Decoder, Finished, RunOutput};
 
 use panel_spec::hash::ContentHash;
 use serde::{Deserialize, Serialize};
@@ -273,26 +280,29 @@ pub fn tail(text: &str) -> String {
     if text.len() <= MAX_OUTPUT_BYTES {
         return text.to_owned();
     }
-    let from = text.len() - MAX_OUTPUT_BYTES;
-    let start = text
-        .char_indices()
-        .map(|(at, _)| at)
-        .find(|at| *at >= from)
-        .unwrap_or(text.len());
-    let kept = text.get(start..).unwrap_or_default();
-    format!("[earlier output cut]\n{kept}")
+    format!("{CUT_NOTE}{}", end_at_char(text, MAX_OUTPUT_BYTES))
 }
 
-/// The most lines of its last run's log a command keeps.
-pub const MAX_LOG_LINES: usize = 200;
+/// What a stream cut to its end starts with.
+pub const CUT_NOTE: &str = "[earlier output cut]\n";
 
-/// A run's log, as its command keeps it for its card: what it said on its
-/// output stream, then on its error stream, their last
-/// [`MAX_LOG_LINES`] lines (its run item keeps the rest).
-pub fn log_tail(stdout: &str, stderr: &str) -> String {
-    let lines: Vec<&str> = stdout.lines().chain(stderr.lines()).collect();
-    let kept = &lines[lines.len().saturating_sub(MAX_LOG_LINES)..];
-    kept.join("\n")
+/// The end of `text`, at most `max` bytes, starting at a character: from
+/// the first character at or past `max` bytes from its end.
+pub fn end_at_char(text: &str, max: usize) -> &str {
+    let from = text.len().saturating_sub(max);
+    let start = (from..=text.len())
+        .find(|at| text.is_char_boundary(*at))
+        .unwrap_or(text.len());
+    text.get(start..).unwrap_or_default()
+}
+
+/// The start of `text`, at most `max` bytes, ending at a character.
+pub fn start_at_char(text: &str, max: usize) -> &str {
+    let end = (0..=max.min(text.len()))
+        .rev()
+        .find(|at| text.is_char_boundary(*at))
+        .unwrap_or(0);
+    text.get(..end).unwrap_or_default()
 }
 
 /// The most error lines a command keeps of its last run.
@@ -328,58 +338,6 @@ pub const EXIT_NOTICE_HAS: [&str; 7] = [
     "were not cleaned up when closing the scene",
     "leaksanitizer: detected memory leaks",
 ];
-
-/// The error lines of a run that said `stdout` and `stderr`, in order. A
-/// command that declares what means it failed (`fails_on`) has each line
-/// of either stream holding one of those, and only those. One that
-/// declares none has the lines its error stream says are errors: starting
-/// with `error`, `fatal`, `panic` or `traceback` in any case (`ERROR:
-/// ...`, `error[E0425]: ...`, a Python traceback), or saying ` error:`,
-/// ` error[` (`SCRIPT ERROR: ...`) or `panicked at`, or being what an
-/// engine reports as it exits with something left behind
-/// ([`EXIT_NOTICE_STARTS`], [`EXIT_NOTICE_HAS`]); never the trace lines
-/// under them, and never its output stream, where a tool may print the
-/// word in passing (a test named for it). A run that `failed` saying
-/// none of those gives its error stream's last line, which is where a
-/// failure says why. At most [`MAX_ERROR_LINES`], each cut to
-/// [`MAX_ERROR_CHARS`] characters.
-pub fn error_lines(stdout: &str, stderr: &str, fails_on: &[String], failed: bool) -> Vec<String> {
-    let says_error = |lower: &str| {
-        ["error", "fatal", "panic", "traceback"]
-            .iter()
-            .any(|word| lower.starts_with(word))
-            || [" error:", " error[", "panicked at"]
-                .iter()
-                .any(|said| lower.contains(said))
-            || EXIT_NOTICE_STARTS
-                .iter()
-                .any(|said| lower.starts_with(said))
-            || EXIT_NOTICE_HAS.iter().any(|said| lower.contains(said))
-    };
-    let mut lines = stderr
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
-    let mut errors: Vec<&str> = match fails_on.is_empty() {
-        true => lines
-            .clone()
-            .filter(|line| says_error(&line.to_lowercase()))
-            .collect(),
-        false => {
-            let out = stdout.lines().map(str::trim);
-            let declared = |line: &&str| fails_on.iter().any(|said| line.contains(said.as_str()));
-            out.chain(lines.clone()).filter(declared).collect()
-        }
-    };
-    if errors.is_empty() && failed {
-        errors.extend(lines.next_back());
-    }
-    errors
-        .into_iter()
-        .take(MAX_ERROR_LINES)
-        .map(|line| line.chars().take(MAX_ERROR_CHARS).collect())
-        .collect()
-}
 
 /// How long a run took, in words: `under a second`, `12 s`, `3 min 5 s`.
 pub fn took_words(took: std::time::Duration) -> String {
@@ -532,15 +490,6 @@ mod tests {
         ] {
             assert_eq!(error_lines("", line, &[], false), [line], "{line}");
         }
-    }
-
-    #[test]
-    fn a_runs_log_keeps_its_last_lines_output_then_errors() {
-        assert_eq!(log_tail("a\nb\n", "c\n"), "a\nb\nc");
-        let many = "x\n".repeat(MAX_LOG_LINES) + "last";
-        let kept = log_tail(&many, "");
-        assert_eq!(kept.lines().count(), MAX_LOG_LINES);
-        assert!(kept.ends_with("last"));
     }
 
     #[test]

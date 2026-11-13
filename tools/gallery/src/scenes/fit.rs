@@ -289,8 +289,8 @@ struct Host {
 }
 
 impl ViewHost for Host {
-    fn actions(&self) -> Vec<Action> {
-        self.actions.clone()
+    fn actions(&self) -> &[Action] {
+        &self.actions
     }
 }
 
@@ -357,6 +357,8 @@ fn list_beside_form(ui: &mut Ui) {
             title: "brand-asset-maker on 2 items".to_owned(),
             since_ms: 0,
             said: String::new(),
+            output: String::new(),
+            step: None,
         }],
     };
     let _ = view.show(ui, &host);

@@ -173,9 +173,11 @@ pub trait ViewHost {
     /// Where the panel's buttons' work stands: each command run and agent
     /// call that is starting, waiting, going, or ended a moment ago (an
     /// ended one is shown briefly, then dropped). A button finds its own
-    /// by its key; status views and badges read them too.
-    fn actions(&self) -> Vec<Action> {
-        Vec::new()
+    /// by its key; status views and badges read them too. Lent, not
+    /// copied: a run going carries what it printed, and views read the
+    /// list every frame.
+    fn actions(&self) -> &[Action] {
+        &[]
     }
 
     /// Where the agent `agent` stands, by its newest task wherever it was

@@ -371,8 +371,8 @@ impl ViewHost for FakeHost {
         self.frames.get(request.source).copied()
     }
 
-    fn actions(&self) -> Vec<panel_spec::Action> {
-        self.actions.clone()
+    fn actions(&self) -> &[panel_spec::Action] {
+        &self.actions
     }
 
     fn agent_state(&self, agent: &str) -> Option<panel_spec::ActionState> {

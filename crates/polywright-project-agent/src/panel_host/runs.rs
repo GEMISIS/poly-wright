@@ -29,9 +29,7 @@ use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
-use polywright_core::command::{
-    CommandSpec, RunStatus, error_lines, log_tail, outcome_words, tail,
-};
+use polywright_core::command::{CommandSpec, RunStatus, outcome_words};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
@@ -78,6 +76,10 @@ pub(crate) struct Runs {
     /// is noted going (tests: a process that ends first).
     #[cfg(test)]
     pub(crate) pause: Mutex<std::time::Duration>,
+    /// How long a run's start waits once it is among the runs going,
+    /// before its button hears it running (tests: its end heard first).
+    #[cfg(test)]
+    pub(crate) noting: Mutex<std::time::Duration>,
 }
 
 impl Runs {
@@ -93,6 +95,8 @@ impl Runs {
             busy: Mutex::default(),
             #[cfg(test)]
             pause: Mutex::default(),
+            #[cfg(test)]
+            noting: Mutex::default(),
         }
     }
 
@@ -116,7 +120,7 @@ impl Runs {
     }
 }
 
-/// How a run that ended as `exit` saying `errors` ([`error_lines`]) went:
+/// How a run that ended as `exit` saying `errors` ([`polywright_core::command::error_lines`]) went:
 /// as it exited, but failed when it exited 0 having said errors (live run
 /// 13's Godot check said a dozen and exited 0).
 pub(crate) fn judged(exit: &Exit, errors: &[String]) -> RunStatus {
@@ -404,6 +408,12 @@ impl Service {
             spec: spec.clone(),
             started: std::time::Instant::now(),
         };
+        let (heard_by, owner, item_of) = (weak.clone(), panel.to_owned(), command.to_owned());
+        let hear: runner::Hear = Box::new(move |heard| {
+            let _service = heard_by
+                .upgrade()
+                .inspect(|service| service.run_heard(&owner, &item_of, run, heard));
+        });
         let done: runner::Done = Box::new(move |exit, output| {
             // A service gone has no one to tell.
             let _service = weak
@@ -421,11 +431,15 @@ impl Service {
             None => Ok(spec.clone()),
         };
         let runs = &self.panels.runs;
-        // Held from before the process starts until it is noted going, so
-        // a process that ends at once is never noted after its end.
+        // Held from before the process starts until it is among the runs
+        // going, so a process that ends at once is never put there after
+        // its end. Its button may still hear it ended before it hears it
+        // running; a run that ended never goes back to running
+        // ([`super::actions`]).
         let mut going = lock(&runs.going);
+        let jobs = &self.panels.jobs;
         let started =
-            launched.and_then(|spec| runner::start(&root, &apps, &spec, &self.panels.jobs, done));
+            launched.and_then(|spec| runner::start(&root, &apps, &spec, jobs, hear, done));
         #[cfg(test)]
         std::thread::sleep(*lock(&runs.pause));
         match started {
@@ -438,6 +452,8 @@ impl Service {
                 }
                 going.insert(run, (panel.to_owned(), stop));
                 drop(going);
+                #[cfg(test)]
+                std::thread::sleep(*lock(&runs.noting));
                 self.run_changed(panel, command, run, &spec.label(), ActionState::Running);
             }
             Err(why) => {
@@ -453,7 +469,12 @@ impl Service {
                     errors: vec![why.clone()],
                     said: outcome_words(spec, RunStatus::Failed, zero, &why),
                 };
-                self.record_run(&origin, &ran, "", &why);
+                let said = Output {
+                    stderr: why.clone(),
+                    log: why.clone(),
+                    ..Output::default()
+                };
+                self.record_run(&origin, &ran, &said);
                 self.finish_activity(
                     activity,
                     ActivityOutcome::Failed {
@@ -484,8 +505,8 @@ impl Service {
         let origin = Origin::Panel {
             id: ended.panel.clone(),
         };
-        let (stdout, stderr) = (&output.stdout, &output.stderr);
-        let errors = error_lines(stdout, stderr, &ended.spec.fails_on, !exit.success);
+        let stderr = &output.stderr;
+        let errors = output.errors.clone();
         let state = ended_state(exit, stderr, &errors);
         let status = judged(exit, &errors);
         let run = Ran {
@@ -496,7 +517,7 @@ impl Service {
             errors: errors.clone(),
             said: said_of(ended, status, &state, &errors),
         };
-        self.record_run(&origin, &run, stdout, stderr);
+        self.record_run(&origin, &run, output);
         let outcome = match (exit.success, errors.len()) {
             (true, 1..) => ActivityOutcome::Failed {
                 message: said_errors(errors.len()),
@@ -514,17 +535,19 @@ impl Service {
         self.run_ended(panel, &ended.command, ended.run, title, state, &run.said);
     }
 
-    /// Record how `run` ended, saying `stdout` and `stderr`: in its item,
-    /// and as its command's `last_run` (how it ended, its exit code, when,
-    /// and its error lines), which the command's card shows, after a
-    /// restart too (live run 13's card said "Never run" over a run whose
-    /// errors were kept only in its item).
-    fn record_run(&self, origin: &Origin, run: &Ran<'_>, stdout: &str, stderr: &str) {
+    /// Record how `run` ended, having said `said`: in its item (the end of
+    /// each stream), and as its command's `last_run` (how it ended, its
+    /// exit code, when, its error lines and its log, the same the card
+    /// showed as it went), which the command's card shows, after a restart
+    /// too (live run 13's card said "Never run" over a run whose errors
+    /// were kept only in its item).
+    fn record_run(&self, origin: &Origin, run: &Ran<'_>, said: &Output) {
+        let (stdout, stderr) = (&said.stdout, &said.stderr);
         let ended = Utc::now().to_rfc3339();
         let mut set = vec![
             ("/status", json!(run.status.as_str())),
-            ("/stdout", json!(tail(stdout))),
-            ("/stderr", json!(tail(stderr))),
+            ("/stdout", json!(stdout)),
+            ("/stderr", json!(stderr)),
         ];
         if let Some(code) = run.exit {
             set.push(("/exit", json!(code)));
@@ -540,7 +563,7 @@ impl Service {
             "status": run.status.as_str(),
             "ended": ended,
             "errors": run.errors,
-            "log": log_tail(stdout, stderr),
+            "log": said.log,
             "said": run.said,
         });
         if let Some(code) = run.exit {
@@ -584,7 +607,7 @@ struct Ran<'a> {
     status: RunStatus,
     /// Its exit code, when it exited.
     exit: Option<i32>,
-    /// The error lines it said ([`error_lines`]).
+    /// The error lines it said ([`polywright_core::command::error_lines`]).
     errors: Vec<String>,
     /// What happened, in a line ([`outcome_words`]).
     said: String,

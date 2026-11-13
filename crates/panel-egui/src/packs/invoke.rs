@@ -340,7 +340,7 @@ impl ControllerPack for Invoke {
             pieces: cx.attached.param_str("pieces").map(str::to_owned),
         };
         let key = request.key();
-        let live = live_state(cx, &cx.host.actions(), state, &key);
+        let live = live_state(cx, cx.host.actions(), state, &key);
         let unavailable = cx.host.agent_unavailable(&agent);
         let missing = if agent.is_empty() {
             Some("This button names no agent".to_owned())
@@ -424,7 +424,7 @@ impl ControllerPack for Run {
         let actions = cx.host.actions();
         let live = target
             .as_ref()
-            .and_then(|_| live_state(cx, &actions, state, &key));
+            .and_then(|_| live_state(cx, actions, state, &key));
         let unavailable = target
             .as_deref()
             .and_then(|command| cx.host.command_unavailable(command));
@@ -439,7 +439,7 @@ impl ControllerPack for Run {
             None => Whose::Shown,
         };
         let shown = (label, missing.as_deref());
-        let said = action::find(&actions, &key).map_or("", |action| action.said.as_str());
+        let said = action::find(actions, &key).map_or("", |action| action.said.as_str());
         let drawn = live_button(ui, cx, shown, (live.as_ref(), said), whose);
         // Once its program is there, a press asks again; nothing runs.
         let check = unavailable.is_some()

@@ -7,6 +7,8 @@ use polywright_core::task::TaskStatus;
 use polywright_core::worker::{Event, PanelEvent};
 
 use super::*;
+use polywright_testkit::wait_until;
+
 use crate::panel_host::tests::wait_for;
 use crate::tests::records::task;
 use crate::tests::support::{Rig, Unit};
@@ -132,6 +134,108 @@ fn a_panel_hears_its_runs_and_calls_live_or_ended_lately() {
         actions.of("sprites", now_ms())[1].state,
         ActionState::Failed { reason: "x".into() }
     );
+}
+
+/// What `run` of `command/build` on the build panel stands at.
+fn build_state(actions: &Actions) -> Option<Action> {
+    let key = ActionKey::command("command/build");
+    actions
+        .of("build", now_ms())
+        .into_iter()
+        .find(|action| action.key == key)
+}
+
+#[test]
+fn a_run_that_ended_or_an_older_run_never_takes_a_button_back() {
+    let root = tempfile::tempdir().unwrap();
+    let actions = Actions::new(root.path());
+    let set = |run, state| actions.set_run("build", "command/build", run, "Build", state, "");
+    let printed = |run, text: &str| {
+        let heard = Heard::Output(text.to_owned());
+        actions.set_live("build", "command/build", run, heard);
+    };
+    set(2, ActionState::Running);
+    printed(2, "two");
+    // An older run's late hand-over leaves the newer one's.
+    printed(1, "one");
+    assert_eq!(build_state(&actions).unwrap().output, "two");
+    // Its end, then its start saying it runs: it stays ended.
+    set(2, ActionState::Done);
+    set(2, ActionState::Running);
+    let now = build_state(&actions).unwrap();
+    assert_eq!(now.state, ActionState::Done);
+    assert!(now.output.is_empty(), "what it printed is its record's");
+    // An older run's state changes nothing either; a newer run's does.
+    set(1, ActionState::Stopped);
+    assert_eq!(build_state(&actions).unwrap().state, ActionState::Done);
+    set(3, ActionState::Waiting);
+    set(3, ActionState::Running);
+    printed(3, "three");
+    assert_eq!(build_state(&actions).unwrap().output, "three");
+}
+
+#[test]
+fn lists_built_on_two_threads_reach_the_panel_in_the_order_they_were_built() {
+    // Build's hand-overs and Run's end on two threads: the panel's last
+    // list is always the one that stands now.
+    let unit = Rig::new(Vec::new()).unit();
+    let service = Arc::clone(&unit.service);
+    for round in 0..3u64 {
+        service.run_changed(
+            "build",
+            "command/build",
+            round + 1,
+            "Build",
+            ActionState::Running,
+        );
+        service.run_changed(
+            "build",
+            "command/run",
+            round + 1,
+            "Run",
+            ActionState::Running,
+        );
+        unit.link.drain();
+        // Build's hand-over builds its list (Run still running), and waits.
+        *lock(&service.panels.actions.stall) = std::time::Duration::from_millis(300);
+        let printing = {
+            let service = Arc::clone(&service);
+            std::thread::spawn(move || {
+                let heard = Heard::Output(format!("line {round}"));
+                service.run_heard("build", "command/build", round + 1, heard);
+            })
+        };
+        wait_until("the list built", &mut || {
+            lock(&service.panels.actions.stall).is_zero()
+        });
+        // Meanwhile Run ends on this thread.
+        service.run_ended(
+            "build",
+            "command/run",
+            round + 1,
+            "Run",
+            ActionState::Done,
+            "",
+        );
+        printing.join().unwrap();
+        let last = unit
+            .link
+            .drain()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Panel(PanelEvent::Actions { panel, actions }) if panel == "build" => {
+                    Some(actions)
+                }
+                _ => None,
+            })
+            .last()
+            .unwrap();
+        assert_eq!(
+            last,
+            service.panels.actions.of("build", now_ms()),
+            "round {round}"
+        );
+    }
 }
 
 #[test]
