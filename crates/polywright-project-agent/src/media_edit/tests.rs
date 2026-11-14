@@ -344,6 +344,7 @@ fn the_editor_is_handed_its_one_file_and_for_a_part_the_plan_that_lands_it_there
         Some(FileEdit {
             path: "art/cover.png".to_owned(),
             mime: "image/png".to_owned(),
+            handed: None,
         })
     );
     assert_eq!(landing.items, None);
@@ -353,6 +354,25 @@ fn the_editor_is_handed_its_one_file_and_for_a_part_the_plan_that_lands_it_there
     args.target = Some("character/mira".to_owned());
     args.slot = Some("sheet".to_owned());
     let handed = unit.service.hand_edit(&args, &graph, copy.path()).unwrap();
+    // A one pixel picture goes as its copy enlarged 1024 times, said once,
+    // from that copy: its caption, its line and this run's constraint.
+    let said = "The attached picture is art/mira.png as it is now, enlarged 1024 times: each \
+                square is one pixel of the real picture, so keep the squares' grid.";
+    assert_eq!(handed.constraints, [said]);
+    assert_eq!(handed.attachments[0].caption.as_deref(), Some(said));
+    let AttachmentContent::Bytes(sent) = &handed.attachments[0].content else {
+        panic!("{:?}", handed.attachments[0].content);
+    };
+    let edit = handed.edit.clone().unwrap();
+    assert_eq!(edit.handed, Some(sha256_hex(sent)));
+    assert!(
+        handed
+            .context
+            .clone()
+            .unwrap()
+            .1
+            .contains("attached, enlarged 1024 times")
+    );
     let plan = handed.plan.unwrap();
     assert_eq!(plan.agent, MEDIA_EDITOR_ID);
     assert_eq!(plan.target, Some(key("character/mira")));
@@ -478,13 +498,43 @@ fn a_dispatch_of_the_editor_changes_a_frame_s_own_picture_and_never_the_sheet() 
     assert_eq!(request.specialist, MEDIA_EDITOR_ID);
     let stage = &request.graph["stages"][0];
     assert_eq!(stage["model"]["models"], json!([{"model": "gpt-image-1"}]));
-    let rule = request.constraints.last().cloned().unwrap_or_default();
+    let rule = request.constraints.iter().rev().nth(1).cloned();
+    let rule = rule.unwrap_or_default();
     assert!(
         rule.starts_with("The picture is one frame of an animation, 4x4 pixels"),
         "{:?}",
         request.constraints
     );
+    // Issue #356: the 4x4 pose goes as its copy enlarged 256 times, and
+    // the model is told what that copy is.
+    assert_eq!(
+        request.constraints.last().map(String::as_str),
+        Some(
+            format!(
+                "The attached picture is {pose} as it is now, enlarged 256 times: each square \
+                 is one pixel of the real picture, so keep the squares' grid."
+            )
+            .as_str()
+        )
+    );
+    let AttachmentContent::Bytes(copy) = &request.attachments[0].content else {
+        panic!("{:?}", request.attachments[0].content);
+    };
+    let copy = image::load_from_memory(copy).unwrap().to_rgba8();
+    assert_eq!(copy.dimensions(), (1024, 1024));
+    assert!(copy.pixels().all(|pixel| pixel.0 == [0, 0, 255, 255]));
+    // The pose in the project is as it was.
+    let on_disk = image::open(unit.rig.project.root.join(&pose)).unwrap();
+    assert_eq!((on_disk.width(), on_disk.height()), (4, 4));
     let task = &unit.rig.store.inner.load_tasks().unwrap()[0];
+    // The record keeps the frame rule alone: a repair is told of its own copy.
+    assert_eq!(task.constraints.last(), Some(&rule));
+    assert!(
+        !task
+            .constraints
+            .iter()
+            .any(|said| said.contains("enlarged"))
+    );
     let plan = task.landing.as_ref().unwrap().items.clone().unwrap();
     assert_eq!(plan.agent, MEDIA_EDITOR_ID);
     assert_eq!(plan.target, Some(key("hero/knight")));

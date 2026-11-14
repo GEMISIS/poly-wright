@@ -190,6 +190,7 @@ fn the_medium_is_what_the_task_makes_else_what_leviath_names() {
         edit: Some(FileEdit {
             path: "sounds/theme.wav".to_owned(),
             mime: "audio/wav".to_owned(),
+            handed: None,
         }),
         ..plan(&["video/*"])
     });
@@ -207,6 +208,7 @@ fn a_task_with_no_graph_to_read_or_no_stage_names_no_model() {
         edit: Some(FileEdit {
             path: "gone.png".to_owned(),
             mime: "image/png".to_owned(),
+            handed: None,
         }),
         ..TaskLanding::default()
     });

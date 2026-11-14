@@ -77,8 +77,9 @@ fn one_frame_s_own_picture_is_changed_at_the_frame_s_size() {
     assert_eq!(
         said.as_deref(),
         Some(
-            "The picture is one frame of an animation, 4x4 pixels: keep that size, and change \
-             only what is asked."
+            "The picture is one frame of an animation, 4x4 pixels: PolyWright scales what you \
+             make back to that size, so keep its shape and framing, and change only what is \
+             asked."
         )
     );
     // Its dispatch is not refused: it is no sheet.
@@ -297,6 +298,7 @@ fn edited(path: &str) -> polywright_core::task::TaskRecord {
         edit: Some(polywright_core::task::FileEdit {
             path: path.to_owned(),
             mime: "image/png".to_owned(),
+            handed: None,
         }),
         ..polywright_core::task::TaskLanding::default()
     });

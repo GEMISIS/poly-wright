@@ -1,5 +1,6 @@
 //! The media editor's change, kept as the file it changes was: its format,
-//! its size, and its frames.
+//! its size, and its frames. And the way in: the copy of a small picture
+//! its model is handed, enlarged to about a model's size ([`enlarged`]).
 
 use std::io::Cursor;
 
@@ -8,6 +9,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView as _, ImageFormat};
 use leviath_core::mime::MimeType;
 use polywright_core::capability::formats::{known_as, same_format};
+use polywright_core::kind::enlarge;
 
 use crate::media_edit::frames::moves;
 
@@ -129,6 +131,24 @@ pub(crate) fn fit(
             Ok((bytes, notes))
         }
     }
+}
+
+/// The copy of the picture `bytes`, a file of the type `to`, a model is
+/// handed to change: enlarged by a whole factor, nearest neighbour, so
+/// each of its pixels is a square ([`enlarge::factor`]), written in the
+/// file's own format, with that factor. `None` when it is handed over as
+/// it is: about a model's size already, a picture that moves (never handed
+/// over as one still frame), or one PolyWright can't read or write as `to`.
+/// The file itself is never changed.
+pub(crate) fn enlarged(bytes: &[u8], to: &MimeType) -> Option<(u32, Vec<u8>)> {
+    let by = enlarge::factor(dimensions(bytes));
+    if by == 1 || moves(bytes) {
+        return None;
+    }
+    let picture = image::load_from_memory(bytes).ok()?;
+    let copy = enlarge::enlarged(&picture.to_rgba8(), by);
+    let copy = encode(&DynamicImage::ImageRgba8(copy), to).ok()?;
+    Some((by, copy))
 }
 
 /// The pixel size of the picture `bytes`, read from its header; `None`

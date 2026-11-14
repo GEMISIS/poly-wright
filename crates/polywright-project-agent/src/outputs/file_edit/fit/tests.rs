@@ -243,3 +243,38 @@ fn a_file_that_moves_never_lands_as_a_still() {
     let still_file = picture(4, 4, BLUE);
     assert!(fit("a", (&still(ImageFormat::Png), &png), (&still_file, &png)).is_ok());
 }
+
+#[test]
+fn a_small_picture_is_handed_over_enlarged_in_its_own_format() {
+    let png = mime("image/png");
+    let small = picture(48, 16, BLUE);
+    let (by, copy) = enlarged(&small, &png).unwrap();
+    assert_eq!(by, 21);
+    assert_eq!(dimensions(&copy), Some((48 * 21, 16 * 21)));
+    assert_eq!(looked(&copy).1, BLUE);
+    // A JPEG stays a JPEG.
+    let jpeg = mime("image/jpeg");
+    let small = as_format(&small, ImageFormat::Jpeg);
+    let (_, copy) = enlarged(&small, &jpeg).unwrap();
+    assert_eq!(image::guess_format(&copy).unwrap(), ImageFormat::Jpeg);
+}
+
+#[test]
+fn a_picture_at_a_model_s_size_or_none_that_can_be_read_or_written_goes_as_it_is() {
+    let png = mime("image/png");
+    assert_eq!(enlarged(&picture(600, 600, BLUE), &png), None);
+    assert_eq!(enlarged(b"not a picture", &png), None);
+    // A small picture that moves is never handed over as one still frame.
+    assert_eq!(enlarged(&moving(8, 8), &mime("image/gif")), None);
+    // A header that reads, its picture data broken.
+    let mut cut = picture(8, 8, BLUE);
+    let end = cut.len() - 12;
+    cut[41..end].fill(0xff);
+    assert_eq!(dimensions(&cut), Some((8, 8)));
+    assert_eq!(enlarged(&cut, &png), None);
+    // A type PolyWright has no encoder for.
+    assert_eq!(
+        enlarged(&picture(8, 8, BLUE), &mime("image/x-unknown")),
+        None
+    );
+}

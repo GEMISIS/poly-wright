@@ -84,8 +84,9 @@ impl Service {
         match self.piece((&record, &catalog), &part.slot, &file.path)? {
             Piece::Sheet(..) => None,
             Piece::Frame((width, height)) => Some(format!(
-                "The picture is one frame of an animation, {width}x{height} pixels: keep that \
-                 size, and change only what is asked."
+                "The picture is one frame of an animation, {width}x{height} pixels: PolyWright \
+                 scales what you make back to that size, so keep its shape and framing, and \
+                 change only what is asked."
             )),
         }
     }

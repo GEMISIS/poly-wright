@@ -30,7 +30,11 @@
 //!   ([`Service::dispatch_edit`], [`Service::begin_edit`]).
 //! - **Its task is handed the file alone** ([`Service::hand_edit`]), by its
 //!   path, its type and size in words, and, for an item's part, a plan that
-//!   lands what the run makes on that part ([`ItemPlan`]). Landing is
+//!   lands what the run makes on that part ([`ItemPlan`]). A small picture
+//!   goes as a copy enlarged by a whole factor to about a model's size,
+//!   each pixel a square, and the model is told so in its constraints
+//!   ([`crate::outputs::enlarged`]); the file itself is never changed, and
+//!   what comes back is scaled back to its size where it lands. Landing is
 //!   [`crate::outputs`]'s. It runs inline, its graph made for its file, and
 //!   its task says so.
 //!
@@ -432,7 +436,11 @@ impl Service {
 
     /// What the media editor's task on `args`, whose graph is `graph`, is
     /// handed from its copy of the project at `copy`: the file alone,
-    /// attached by its path; its path, type and size in the `items`
+    /// attached by its path, or a small picture as its copy enlarged
+    /// ([`crate::outputs::enlarged`]), which its caption, its `items` line
+    /// and a constraint for this run say, all from the copy attached (the
+    /// constraint is the run's alone, never kept on the task's record, so
+    /// a repair is told of the copy it is handed); its path, type and size in the `items`
     /// context; for an item's part (`args`' target and slot), the plan that
     /// lands what the run makes on that part; and the file its landing
     /// writes. Its graph must be the one made for its file
@@ -448,15 +456,43 @@ impl Service {
         let bytes =
             std::fs::read(copy.join(&path)).map_err(|error| words::unreadable(&path, &error))?;
         let name = path.rsplit('/').next().unwrap_or(&path);
+        // A small picture goes as its copy enlarged to about a model's
+        // size, in its own format; the file in the copy is never changed.
+        let parsed = MimeType::parse(&mime).ok();
+        let larger = parsed.and_then(|to| crate::outputs::enlarged(&bytes, &to));
+        // What is attached, its hash, its line's words, and for an enlarged
+        // copy what the model is told of it and the hash its landing knows.
+        let (content, sha256, said, enlarged, handed) = match larger {
+            Some((by, larger)) => {
+                let sha256 = sha256_hex(&larger);
+                (
+                    AttachmentContent::Bytes(larger),
+                    sha256.clone(),
+                    format!(", enlarged {by} times"),
+                    Some(words::enlarged(&path, by)),
+                    Some(sha256),
+                )
+            }
+            None => (
+                AttachmentContent::Path(path.clone()),
+                sha256_hex(&bytes),
+                String::new(),
+                None,
+                None,
+            ),
+        };
+        let caption = enlarged
+            .clone()
+            .unwrap_or_else(|| format!("{path}: the file to change"));
         let attachment = TaskAttachment {
             name: name.to_owned(),
-            content: AttachmentContent::Path(path.clone()),
+            content,
             mime: mime.clone(),
-            sha256: Some(sha256_hex(&bytes)),
+            sha256: Some(sha256),
             region: Some(ATTACHMENTS.to_owned()),
-            caption: Some(format!("{path}: the file to change")),
+            caption: Some(caption),
         };
-        let mut text = format!("- {path} ({mime}, {} bytes), attached", bytes.len());
+        let mut text = format!("- {path} ({mime}, {} bytes), attached{said}", bytes.len());
         let part = args.target.clone().zip(args.slot.clone());
         let part = part.map(|(item, slot)| FilePart { item, slot });
         if let Some(part) = &part {
@@ -466,12 +502,14 @@ impl Service {
         let edit = FileEdit {
             path,
             mime: mime.clone(),
+            handed,
         };
         Ok(Handed {
             attachments: vec![attachment],
             context: Some((ITEMS.to_owned(), text)),
             plan,
             edit: Some(edit),
+            constraints: enlarged.into_iter().collect(),
             ..Handed::default()
         })
     }

@@ -208,6 +208,11 @@ pub struct FileEdit {
     /// Its type as its bytes showed when the task started, such as
     /// `image/png`: what the changed file is kept as.
     pub mime: String,
+    /// The SHA-256 of the enlarged copy of a small picture its model was
+    /// handed in its place; `None` when it was handed the file as it is.
+    /// That copy handed back is the file unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<String>,
 }
 
 /// A file a task and the project both changed, in ways that did not merge.
@@ -1201,6 +1206,7 @@ mod tests {
             edit: Some(FileEdit {
                 path: "art/hero.png".to_string(),
                 mime: "image/png".to_string(),
+                handed: None,
             }),
             left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
             floor: None,

@@ -93,6 +93,7 @@ mod pieces;
 
 pub(crate) use contract::packed;
 use file_edit::Held;
+pub(crate) use file_edit::enlarged;
 pub(crate) use pictures::redraw;
 use pictures::{draw, made_to_fit, piece_fitted, piece_to_fit, still};
 

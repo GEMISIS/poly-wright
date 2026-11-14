@@ -1159,6 +1159,7 @@ pub mod adopt;
 pub mod animation;
 mod choices;
 pub mod contracts;
+pub mod enlarge;
 pub mod filter;
 pub mod lint;
 mod names;

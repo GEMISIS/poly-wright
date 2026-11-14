@@ -9,6 +9,16 @@ use polywright_core::conversation::{FileContext, FilePart};
 use super::EditFile;
 use crate::mend::RepairDiff;
 
+/// What the picture attached for a change of `path` is, when it is the
+/// file enlarged `by` times ([`crate::outputs::enlarged`]): said to the
+/// model that makes the change, and on the attachment.
+pub(crate) fn enlarged(path: &str, by: u32) -> String {
+    format!(
+        "The attached picture is {path} as it is now, enlarged {by} times: each square is one \
+         pixel of the real picture, so keep the squares' grid."
+    )
+}
+
 /// Why `path`, the sheet of `part`'s animated part, is not the media
 /// editor's, and who changes it: one of `makers`, the agents that make
 /// the part, dispatched with the change, which redraws each frame from

@@ -1164,6 +1164,7 @@ fn edited(unit: &Unit, agent: &str) -> TaskRecord {
     landing.edit = Some(polywright_core::task::FileEdit {
         path: "art/knight.png".to_string(),
         mime: "image/png".to_string(),
+        handed: None,
     });
     task
 }

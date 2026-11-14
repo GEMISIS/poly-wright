@@ -659,11 +659,13 @@ fn knight_change(dir: &Path, ask: AnimationAsk) -> AnimationJob {
         ..ask
     };
     let job = AnimationJob::plan((&kind("hero"), "sprite"), &spec("hero"), &ask, Some(&index));
-    let job = job.unwrap();
+    let mut job = job.unwrap();
     let animation = files::read(dir, &knight, "sprite", &spec("hero"));
-    for (path, bytes) in job.seeds(&animation) {
-        std::fs::create_dir_all(dir.join(path.rsplit_once('/').unwrap().0)).unwrap();
-        std::fs::write(dir.join(path), bytes).unwrap();
+    for seed in job.seeds(&animation) {
+        let at = dir.join(&seed.path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, &seed.bytes).unwrap();
+        job.staged_seed(&seed);
     }
     job
 }
@@ -801,4 +803,62 @@ fn a_change_whose_part_had_no_key_pose_and_drew_none_says_it_still_has_none() {
         "Changed hero/knight's sprite: 5 of the 5 frames redrawn with the change, with the \
          index. It had no key pose, and none was drawn: it still has none."
     );
+}
+
+/// Every file under `dir`, by path, with its bytes.
+fn files_under(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        match path.is_dir() {
+            true => found.extend(files_under(&path)),
+            false => drop(found.insert(path.clone(), std::fs::read(&path).unwrap())),
+        }
+    }
+    found
+}
+
+#[test]
+fn a_kept_key_pose_is_staged_enlarged_and_lands_byte_for_byte_as_it_was() {
+    let (unit, dir) = rig();
+    let _ = crate::tests::animation::knight_sheet(&dir, [0, 0, 255, 255]);
+    let art = files_under(&dir.join("art"));
+    let key_file = art
+        .keys()
+        .find(|path| path.ends_with("knight/sprite-key.png"));
+    let key_file = key_file.unwrap().clone();
+    // A change of the walk alone keeps the key pose, staged where the run
+    // reads it as a copy enlarged to a model's size: 4 pixels, 256 times.
+    let job = knight_change(
+        &dir,
+        AnimationAsk {
+            state: Some("walk".to_owned()),
+            ..AnimationAsk::default()
+        },
+    );
+    assert_eq!(job.key, KeyPose::Keep);
+    assert_eq!(job.enlarged.get(".pw-animation/key.png"), Some(&256));
+    let staged = image::open(dir.join(STAGING).join("key.png")).unwrap();
+    assert_eq!((staged.width(), staged.height()), (1024, 1024));
+    let old = image::open(dir.join(STAGING).join(OLD).join("walk-2.png")).unwrap();
+    assert_eq!((old.width(), old.height()), (1024, 1024));
+    // Staging changed none of the project's own files.
+    assert_eq!(files_under(&dir.join("art")), art);
+    // The run redraws the walk and saves a key pose of its own as well.
+    let mut drawn_files = vec![("key.png", drawn(32))];
+    drawn_files.extend(["walk-1.png", "walk-2.png", "walk-3.png"].map(|name| (name, drawn(32))));
+    stage(&dir, &drawn_files);
+    let (kept, mut result) = land_knight(&unit, job);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(
+        result
+            .summary
+            .starts_with("Changed hero/knight's sprite: 3 of the 3 frames redrawn with the change"),
+        "{}",
+        result.summary
+    );
+    // The key pose is the file it was, byte for byte: never the enlarged
+    // copy shrunk back, nor the run's own.
+    assert_eq!(std::fs::read(&key_file).unwrap(), art[&key_file]);
 }

@@ -31,7 +31,7 @@
 //! of the file's medium, an empty file, or the file unchanged did not do
 //! its job: the task fails, saying so.
 
-use leviath_core::mime::MimeType;
+use leviath_core::mime::{MimeType, sha256_hex};
 use polywright_backend::RunFile;
 use polywright_core::capability::{self, medium};
 use polywright_core::files;
@@ -43,7 +43,7 @@ use crate::service::Service;
 mod fit;
 mod held;
 
-pub(crate) use fit::fit;
+pub(crate) use fit::{enlarged, fit};
 pub(super) use held::{Held, held, place_of};
 
 /// The change the media editor's run made of an item's part: the part's
@@ -177,7 +177,10 @@ impl Service {
         })?;
         let before = std::fs::read(workspace.dir.join(path))
             .map_err(|error| format!("Nothing landed: PolyWright couldn't read {path}: {error}"))?;
-        if fetched.is_empty() || fetched == before {
+        // The enlarged copy it was handed, handed back as it was, is the
+        // file unchanged too.
+        let handed_back = || edit.handed.as_deref() == Some(sha256_hex(&fetched).as_str());
+        if fetched.is_empty() || fetched == before || handed_back() {
             return Err(format!(
                 "Nothing landed: the model handed {path} back empty or unchanged."
             ));

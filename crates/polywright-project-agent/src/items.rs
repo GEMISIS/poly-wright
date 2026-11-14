@@ -111,6 +111,10 @@ pub(crate) struct Handed {
     /// For the media editor, the file it changes in place
     /// ([`crate::media_edit`]).
     pub(crate) edit: Option<FileEdit>,
+    /// What this run's request adds to its constraints, never kept on the
+    /// task's record: for the media editor, what the picture it is handed
+    /// is, when that is an enlarged copy ([`crate::media_edit`]).
+    pub(crate) constraints: Vec<String>,
 }
 
 impl Handed {
@@ -359,6 +363,7 @@ impl Service {
             animation,
             pieces,
             edit: None,
+            constraints: Vec::new(),
         })
     }
 

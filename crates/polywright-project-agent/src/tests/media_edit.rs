@@ -304,6 +304,7 @@ fn a_follow_up_on_an_edit_changes_the_same_file_again() {
         edit: Some(polywright_core::task::FileEdit {
             path: "art/cover.png".to_string(),
             mime: "image/png".to_string(),
+            handed: None,
         }),
         ..polywright_core::task::TaskLanding::default()
     });
@@ -586,6 +587,7 @@ fn edited(run: &str) -> (Unit, polywright_core::task::TaskRecord) {
         edit: Some(polywright_core::task::FileEdit {
             path: "art/cover.png".to_string(),
             mime: "image/png".to_string(),
+            handed: None,
         }),
         ..Default::default()
     });
