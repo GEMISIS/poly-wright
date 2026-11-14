@@ -250,7 +250,7 @@ fn components_and_their_props() {
             ),
             (
                 ErrorCode::SchemaViolation,
-                "props/bogus: the property \"bogus\" is not allowed".to_owned()
+                "props/bogus: the property \"bogus\" is not allowed; it takes entry".to_owned()
             ),
         ]
     );
@@ -851,6 +851,85 @@ fn a_tile_map_takes_no_legend_from_its_panel() {
     ));
     assert!(other.suggestions.is_empty(), "{other:?}");
     assert!(!other.message.contains("legend"), "{}", other.message);
+}
+
+#[test]
+fn a_prop_a_component_does_not_take_is_refused_with_what_it_takes_and_a_title_with_where_it_goes() {
+    // Live run 10: a table's `title`, refused twice before its writer
+    // found where a heading goes.
+    let table = |props: &str| {
+        only(&single(&format!(
+            "    component: view.table\n    bind: {{ items: [task] }}\n    props: {props}\n"
+        )))
+    };
+    let titled = table("{ title: Files }");
+    assert_eq!(titled.code, ErrorCode::SchemaViolation);
+    assert_eq!(
+        titled.message,
+        "props/title: the property \"title\" is not allowed; it takes caption, columns, \
+         extensions; a component has no title of its own: the panel's `title` names what it \
+         shows, and where it shares the panel, put it in a tab, whose `title` heads it \
+         (`{tabs: [{title: Files, content: files}, ...]}`)"
+    );
+    assert_eq!(titled.suggestions, ["delete props.title"]);
+    // Any other prop it doesn't take says what it does.
+    let other = table("{ rows: 3 }");
+    assert_eq!(
+        other.message,
+        "props/rows: the property \"rows\" is not allowed; it takes caption, columns, extensions"
+    );
+    assert!(other.suggestions.is_empty(), "{other:?}");
+    // Set by a binding: what it takes, then the note.
+    let bound = only(&single(
+        "    component: view.table\n    bind: { items: [task], title: Files }\n",
+    ));
+    assert_eq!(
+        bound.message,
+        "view.table has no prop \"title\" for a binding to set; it takes caption, columns, \
+         extensions; a component has no title of its own: the panel's `title` names what it \
+         shows, and where it shares the panel, put it in a tab, whose `title` heads it \
+         (`{tabs: [{title: Files, content: files}, ...]}`)"
+    );
+    let catalog = Catalog::builtin();
+    let takes: Vec<&str> = catalog.component("view.tile_grid").unwrap().props["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let legend = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", legend: {} }\n",
+    ));
+    assert_eq!(
+        legend.message,
+        format!(
+            "view.tile_grid has no prop \"legend\" for a binding to set; it takes {}; a tile \
+             map's tiles are its contracts' (its cells name the linked tile set's tiles, cut by \
+             that set's tile_sheet@1 spec), never the panel's: remove it",
+            takes.join(", ")
+        )
+    );
+    // A component that declares the prop is told only what is wrong with
+    // its value: never that it takes none.
+    let mut declares = Catalog::builtin();
+    let table = declares.components.get_mut("view.table").unwrap();
+    table.props["properties"]["title"] = serde_json::json!({"type": "string"});
+    let spec = parse_panel(&single(
+        "    component: view.table\n    bind: { items: [task] }\n    props: { title: 3 }\n",
+    ))
+    .unwrap();
+    let wrong = validate(&spec, &declares, &model());
+    assert_eq!(wrong.len(), 1, "{wrong:#?}");
+    assert!(
+        !wrong[0].message.contains("no title of its own"),
+        "{}",
+        wrong[0].message
+    );
+    assert!(
+        wrong[0].suggestions.is_empty(),
+        "{:?}",
+        wrong[0].suggestions
+    );
 }
 
 /// Every problem with `yaml` against the fixture model knowing `agents`.

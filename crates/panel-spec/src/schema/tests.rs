@@ -155,7 +155,8 @@ fn values_are_checked_keyword_by_keyword() {
         "/fixed: it must be 1",
         "/tags: it needs at least 1 items",
         "/pair/1: no value is allowed here",
-        "/extra: the property \"extra\" is not allowed",
+        // No name near it: what it takes, so the next try needn't guess.
+        "/extra: the property \"extra\" is not allowed; it takes fixed, mode, name, pair, port, tags",
         ": it may have at most 6 properties",
     ];
     for line in want {

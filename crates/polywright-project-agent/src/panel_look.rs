@@ -515,13 +515,15 @@ impl Service {
         id: &str,
         request: &LookRequest,
     ) {
-        let hash = &request.hash;
+        // Said as the answer to its request, so a look after a repair
+        // that couldn't be had still says what it was to check again.
+        let unjudged = |why: &str| LookVerdict::unjudged(&request.hash, why).answering(request);
         let Some(camera) = self.camera.clone() else {
-            return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, NO_CAMERA));
+            return look_desk::write_verdict(work, id, &unjudged(NO_CAMERA));
         };
         let text = std::fs::read_to_string(panel_path(work, storage, id)).unwrap_or_default();
         let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
-            return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
+            return look_desk::write_verdict(work, id, &unjudged(UNREADABLE));
         };
         let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
@@ -546,17 +548,14 @@ impl Service {
         let runtime = self.runtime.clone();
         self.runtime.spawn_blocking(move || {
             let _guard = guard;
-            let (work, id, hash) = (
-                look.work.clone(),
-                look.id.clone(),
-                look.request.hash.clone(),
-            );
+            let (work, id, request) = (look.work.clone(), look.id.clone(), look.request.clone());
             // A bug in the look, the camera's or another, still answers the
             // writer, so it never waits on it.
             if let Err(panic) = contain::catch(|| look.run(&runtime)) {
                 tracing::error!(panel = %id, %panic, "a bug in a panel's look was contained");
                 let why = format!("PolyWright hit a bug looking at it: {panic}");
-                look_desk::write_verdict(&work, &id, &LookVerdict::unjudged(&hash, &why));
+                let verdict = LookVerdict::unjudged(&request.hash, &why).answering(&request);
+                look_desk::write_verdict(&work, &id, &verdict);
             }
         });
     }
@@ -1004,4 +1003,4 @@ fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

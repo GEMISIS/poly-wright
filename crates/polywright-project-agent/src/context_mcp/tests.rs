@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use polywright_context::backend::FsItems;
 use polywright_core::store::{FsStateStore, StateStore};
 
-use super::look::{FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED};
+use super::look::{FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED, UNCHECKED};
 use super::*;
 use crate::look_desk::{self, panel_hash};
 
@@ -1025,6 +1025,53 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     });
     assert_eq!(f.refused(LOOK_TOOL, args), "MutationNotPermitted");
     assert!(own_program().is_absolute() || own_program() == Path::new(PROGRAM));
+}
+
+#[test]
+fn a_write_after_a_look_that_could_not_judge_it_says_its_problems_were_not_checked_again() {
+    let f = fixture();
+    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
+    let work = f.workspace.path();
+    let problem = crate::look_desk::tests::found("Show the shots.");
+    let shown = json!([problem.clone()]);
+    let path = work.join(".polywright/panels/shots.yaml");
+    // Each way the look after a repair can fail to judge the panel: no
+    // camera, a spec that can't be read, a bug, no verdict in time.
+    for why in [
+        crate::panel_look::NO_CAMERA,
+        crate::panel_look::UNREADABLE,
+        "PolyWright hit a bug looking at it: a bug",
+        look_desk::LATE,
+    ] {
+        f.call("write_panel_spec", json!({"spec": spec("shots")}));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let first = look_desk::LookRequest::for_file(work, &text, String::new()).unwrap();
+        let asked = look_desk::LookRequest {
+            round: 2,
+            repairing: vec![problem.clone()],
+            ..first
+        };
+        let verdict = look_desk::LookVerdict::unjudged(&asked.hash, why).answering(&asked);
+        look_desk::write_verdict(work, "shots", &verdict);
+        let next = format!("{UNCHECKED} {why}.");
+        let said = |answer: &Value| {
+            assert_eq!(answer["unchecked"], shown, "{answer}");
+            assert_eq!(answer["next"], next.as_str(), "{answer}");
+            for wrong in ["required", "flagged", "repaired"] {
+                assert!(answer.get(wrong).is_none(), "{answer}");
+            }
+        };
+        // Written as it was judged, or changed: the same, true words.
+        let (same, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+        said(&same);
+        let changed = spec("shots").replace("title: Shots", "title: All shots");
+        let (changed, _) = f.call("write_panel_spec", json!({"spec": changed}));
+        said(&changed);
+        // And a look asked for once more.
+        let (looked, _) = f.call(LOOK_TOOL, json!({"panel": "shots", "brief": "The shots."}));
+        assert_eq!(looked["looked"], false, "{looked}");
+        said(&looked);
+    }
 }
 
 #[test]

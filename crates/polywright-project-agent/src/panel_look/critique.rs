@@ -303,6 +303,7 @@ impl Critique {
             summary: self.summary,
             round: request.round,
             repairing: request.repairing.clone(),
+            brief: request.brief.clone(),
         }
     }
 }

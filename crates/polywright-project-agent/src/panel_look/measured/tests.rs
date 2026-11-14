@@ -30,6 +30,7 @@ fn good(polish: Vec<LookFinding>) -> LookVerdict {
         summary: "Looks right.".to_owned(),
         round: 1,
         repairing: Vec::new(),
+        brief: String::new(),
     }
 }
 

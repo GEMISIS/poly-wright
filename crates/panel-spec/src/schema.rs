@@ -426,9 +426,13 @@ fn object(
                         let known: Vec<&str> = properties
                             .map(|p| p.keys().map(String::as_str).collect())
                             .unwrap_or_default();
-                        let hint = crate::suggest::did_you_mean(name, &known)
-                            .map(|h| format!("; {h}"))
-                            .unwrap_or_default();
+                        // A near name is the likely fix; else what it takes,
+                        // so the next try needn't guess.
+                        let hint = match crate::suggest::did_you_mean(name, &known) {
+                            Some(near) => format!("; {near}"),
+                            None if known.is_empty() => String::new(),
+                            None => format!("; it takes {}", known.join(", ")),
+                        };
                         out.push(problem(
                             &here,
                             format!("the property {name:?} is not allowed{hint}"),

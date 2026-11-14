@@ -548,7 +548,7 @@ fn a_fix_to_the_document_alone_is_looked_at_again() {
     assert_ne!(now, key);
     assert!(matches!(
         look_desk::standing(work, "map", &now),
-        Standing::Unlooked(_)
+        Standing::Unlooked { .. }
     ));
     let (again, _) = f.call("write_panel_spec", json!({"spec": spec}));
     assert_eq!(again["next"], super::super::look::LOOK_AGAIN, "{again}");

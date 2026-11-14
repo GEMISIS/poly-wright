@@ -17,7 +17,7 @@ A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes)
 - Bind to the project's real kinds and items, never sample rows.
 - A list of some of a kind's items filters by field: `{items: [person, {role: [reviewer, lead]}]}` keeps those whose field has the value or one of those listed (a list field: holds one).
 - A table of items shows what each is first: its `columns` start with the kind's title (or its identity field), then its status and other columns, as in `columns: [title, part_status:music]`. A table of status columns alone names no row.
-- A table sizes its columns itself (number and size columns narrow and right-aligned): show sizes in one unit, and give the panel a `title`. Say what the panel could not include in your report (left_out), never as text on the panel: no `caption` or `description` about a limit or a gap.
+- A table sizes its columns itself (number and size columns narrow and right-aligned): show sizes in one unit. No component has a title of its own: the panel's `title` heads it, or a tab's `title` where it shares the panel. Say what the panel could not include in your report (left_out), never as text on the panel: no `caption` or `description` about a limit or a gap.
 - A kind is editable where a component bound to it carries an editing pack (ctl.field_edit, ctl.text_edit, ctl.pixel_edit, ctl.tile_paint, ctl.arrange, ...).
 - A kind with several items, or asked for several (three levels), gets a New button (ctl.create) where its items are listed.
 - Tune only the values the project's code reads: `jobs` lists, for each real item, the values the code reads and those it doesn't. A slider or field on a value no code reads changes nothing; leave it out, or show it read-only.

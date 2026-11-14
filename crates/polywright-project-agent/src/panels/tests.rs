@@ -124,6 +124,7 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         summary: "Fine.".to_string(),
         round: 1,
         repairing: Vec::new(),
+        brief: String::new(),
     };
     write_verdict(&work, "shots", &polish);
     let changed = |id: &str| format!(".polywright/panels/{id}.yaml");
@@ -173,7 +174,10 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         summary: serde_json::to_string(&designed).unwrap(),
         ..TaskResult::default()
     };
-    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    let gathered = unit
+        .service
+        .gather_panels(&record, Some(&result), &Ending::default())
+        .unwrap();
     assert_eq!(gathered.added, [("shots".to_string(), "Shots".to_string())]);
     assert!(
         gathered.unrepaired.is_empty(),
@@ -298,11 +302,17 @@ fn another_task_has_no_panels_and_a_designer_picked_up_has_its_scope() {
         specialist: "coder".to_string(),
         ..designer_task(work.path(), "shots")
     };
-    assert_eq!(unit.service.gather_panels(&coder, None), None);
+    assert_eq!(
+        unit.service.gather_panels(&coder, None, &Ending::default()),
+        None
+    );
     // Untracked, read with no workspace and an answer that isn't JSON.
     let record = designer_task(work.path(), "shots");
     put(work.path(), "shots", &shots_spec("shots"));
-    let gathered = unit.service.gather_panels(&record, None).unwrap();
+    let gathered = unit
+        .service
+        .gather_panels(&record, None, &Ending::default())
+        .unwrap();
     assert!(gathered.added.is_empty());
     assert!(gathered.unfenced.is_some());
     let mut result = TaskResult {
@@ -408,6 +418,7 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
         summary: "Cut off.".to_string(),
         round: 1,
         repairing: Vec::new(),
+        brief: String::new(),
     };
     // The shots were submitted as judged; the cards were written again
     // and their second look found the problem gone.
@@ -419,7 +430,10 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
     let changed = |id: &str| Landed::Added(format!(".polywright/panels/{id}.yaml"));
     lander.set_changes(&record.id, vec![changed("shots"), changed("cards")]);
     let mut result = TaskResult::default();
-    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    let gathered = unit
+        .service
+        .gather_panels(&record, Some(&result), &Ending::default())
+        .unwrap();
     assert_eq!(gathered.added.len(), 2, "both work, so both are added");
     assert_eq!(
         gathered.unrepaired,
@@ -444,16 +458,17 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     put(&work, "shots", &shots_spec("shots"));
     put(&work, "cards", &shots_spec("cards"));
     let problem = found("The title is cut off.");
-    // The shots' second look found the problem left, on an earlier write;
-    // the cards' look after their repair couldn't judge them.
+    // The shots' third and last look found the problem left, on an earlier
+    // write; the cards' look after their repair couldn't judge them.
     let left = LookVerdict {
         hash: "the shots as looked at".to_string(),
         judged: Judged::Repair,
         problems: vec![problem.clone()],
         polish: Vec::new(),
         summary: "Cut off.".to_string(),
-        round: 2,
+        round: 3,
         repairing: vec![problem.clone()],
+        brief: String::new(),
     };
     write_verdict(&work, "shots", &left);
     let unjudged = LookVerdict::unjudged(
@@ -469,23 +484,34 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     let changed = |id: &str| Landed::Added(format!(".polywright/panels/{id}.yaml"));
     lander.set_changes(&record.id, vec![changed("shots"), changed("cards")]);
     let mut result = TaskResult::default();
-    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    let gathered = unit
+        .service
+        .gather_panels(&record, Some(&result), &Ending::default())
+        .unwrap();
     assert_eq!(gathered.added.len(), 2);
     assert!(gathered.unrepaired.is_empty(), "{:?}", gathered.unrepaired);
+    // Each says why no look judged it: no look was owed when it landed.
+    let cards_why = "Its last look couldn't judge it: no answer.".to_string();
+    let shots_why = crate::look_desk::LOOKS_SPENT.to_string();
+    let unlooked = |why: &str| Unlooked {
+        why: why.to_string(),
+        found: vec![problem.said()],
+    };
     assert_eq!(
         gathered.unlooked,
         BTreeMap::from([
-            ("cards".to_string(), vec![problem.said()]),
-            ("shots".to_string(), vec![problem.said()]),
+            ("cards".to_string(), unlooked(&cards_why)),
+            ("shots".to_string(), unlooked(&shots_why)),
         ])
     );
+    assert_eq!(unit.rig.reasoner.requests().len(), 0, "no look was taken");
     gathered.report(&mut result);
     let summary = &result.summary;
     assert!(!summary.contains(UNREPAIRED), "{summary}");
     // One such panel, alone.
     let one = Gathered {
         added: vec![("shots".to_string(), "Shots".to_string())],
-        unlooked: BTreeMap::from([("shots".to_string(), vec![problem.said()])]),
+        unlooked: BTreeMap::from([("shots".to_string(), unlooked(&shots_why))]),
         ..Gathered::default()
     };
     let mut alone = TaskResult::default();
@@ -498,8 +524,9 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
         alone.summary
     );
     for line in [
+        // Why first, then what an earlier look found, under it.
         format!(
-            "{UNLOOKED}\n- cards: {said}\n- shots: {said}",
+            "{UNLOOKED}\n- cards: {cards_why}\n  - {said}\n- shots: {shots_why}\n  - {said}",
             said = problem.said()
         ),
         "All 2 panels added are ready to use; cards and shots weren't looked at again after \
@@ -535,7 +562,10 @@ fn a_designer_whose_reported_panels_never_landed_fails_saying_what_is_missing() 
         summary: serde_json::to_string(&designed).unwrap(),
         ..TaskResult::default()
     };
-    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    let gathered = unit
+        .service
+        .gather_panels(&record, Some(&result), &Ending::default())
+        .unwrap();
     assert!(gathered.added.is_empty());
     assert_eq!(
         gathered.unlanded,
@@ -634,7 +664,10 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     std::fs::create_dir_all(staged.dir()).unwrap();
     let said = r#"{"missing_kinds": ["level", "tileset"], "why": "Levels need them."}"#;
     std::fs::write(staged.dir().join("no_plan.json"), said).unwrap();
-    let gathered = unit.service.gather_panels(&record, None).unwrap();
+    let gathered = unit
+        .service
+        .gather_panels(&record, None, &Ending::default())
+        .unwrap();
     let mut result = TaskResult::default();
     gathered.report(&mut result);
     let failed = format!("{NEEDS_KINDS} the level and tileset kinds. Levels need them.");
