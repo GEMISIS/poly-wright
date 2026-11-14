@@ -119,6 +119,7 @@ fn told(rig: &mut Rig, web_research: bool) {
         seconds,
         source,
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     rig.emit(Event::MediaLimits {
@@ -239,7 +240,7 @@ fn a_correction_is_sent_once_it_is_a_length() {
 
 #[test]
 fn what_takes_showed_is_said_on_both_sides_and_only_then_can_be_forgotten() {
-    use polywright_core::capability::limits::{LimitSource, MediaLimit};
+    use polywright_core::capability::limits::{Landed, LimitSource, MediaLimit};
     let _trace = tracing_guard();
     let mut rig = opened();
     let seen = MediaLimit {
@@ -247,6 +248,11 @@ fn what_takes_showed_is_said_on_both_sides_and_only_then_can_be_forgotten() {
         seconds: Some(70.0),
         source: LimitSource::Seen,
         least: Some(55.0),
+        landed: vec![Landed {
+            asked: 45.0,
+            made: 48.17,
+            at: chrono::Utc::now(),
+        }],
         learned: true,
     };
     let documented = MediaLimit {
@@ -256,6 +262,7 @@ fn what_takes_showed_is_said_on_both_sides_and_only_then_can_be_forgotten() {
             source_url: "https://example.com/tune".to_string(),
         },
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     rig.emit(Event::MediaLimits {
@@ -266,6 +273,9 @@ fn what_takes_showed_is_said_on_both_sides_and_only_then_can_be_forgotten() {
     assert!(rig.has_label("Up to 70 s"));
     assert!(rig.has_label("At least 55 s"));
     assert!(rig.has_label(&format!("· {}", limits::SEEN_LONG)));
+    // What it made as asked shows beside what it missed.
+    assert!(rig.has_label("Made 48.2 s when asked for 45 s"));
+    assert!(rig.has_label(&format!("· {}", limits::SEEN_MADE)));
     // Only the row something was learned on can forget it.
     let forget = limits::forget_name("tune-pro");
     assert!(rig.has_label(&forget));

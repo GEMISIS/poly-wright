@@ -7,13 +7,15 @@
 //! what it found shows here with its source, and the user's correction
 //! wins over everything ([`Command::CorrectMediaLimit`]). What takes
 //! showed (a model making less, or more, than asked) shows beside it, and
-//! can be forgotten ([`Command::ForgetSeenLimit`]).
+//! can be forgotten ([`Command::ForgetSeenLimit`]), with what it made as
+//! asked: a model that missed a length it made before is still tried.
 //!
 //! ```text
 //! HOW LONG EACH MODEL'S CLIPS RUN
 //! ┌──────────────────────────────────────────────────────────┐
 //! │ lyria-3-clip-preview   Up to 30 s · from its documentation│
 //! │                        At least 55 s · seen when it made… │
+//! │                        Made 48 s when asked for 45 s · …  │
 //! │                        Source                             │
 //! │                        [ seconds ] [Correct] [Forget…]    │
 //! └──────────────────────────────────────────────────────────┘
@@ -25,7 +27,7 @@ use chrono::{DateTime, Utc};
 use eframe::egui::{self, Ui, vec2};
 use polywright_core::Command;
 use polywright_core::capability::limits::documented::is_length;
-use polywright_core::capability::limits::{LimitSource, MediaLimit};
+use polywright_core::capability::limits::{Landed, LimitSource, MediaLimit};
 
 use super::super::{group, note, row_divider, wide_row};
 use crate::model::setup::MediaLimits;
@@ -57,6 +59,9 @@ pub(crate) const SEEN: &str = "seen when it made less than asked";
 
 /// What a model was seen to make at least, when it made more than asked.
 pub(crate) const SEEN_LONG: &str = "seen when it made more than asked";
+
+/// What a model made as asked, beside the takes it missed.
+pub(crate) const SEEN_MADE: &str = "seen when it made what was asked";
 
 /// The button that forgets what takes taught of a model.
 pub(crate) const FORGET: &str = "Forget what was seen";
@@ -154,13 +159,33 @@ pub(crate) fn least(seconds: f64) -> String {
     said_seconds("At least", seconds)
 }
 
-/// `seconds` after `lead`, whole when it is, else to a tenth.
-fn said_seconds(lead: &str, seconds: f64) -> String {
+/// What a model made as asked, from the takes it landed `landed`,
+/// shortest asked first: "Made 48.2 s when asked for 45 s" for one, "Made
+/// 30 s and 45 s as asked" for more. `None` with none.
+pub(crate) fn made(landed: &[Landed]) -> Option<String> {
+    let lengths: Vec<String> = landed.iter().map(|take| seconds(take.asked)).collect();
+    match (landed, lengths.split_last()?) {
+        ([take], _) => Some(format!(
+            "Made {} when asked for {}",
+            seconds(take.made),
+            seconds(take.asked)
+        )),
+        (_, (last, rest)) => Some(format!("Made {} and {last} as asked", rest.join(", "))),
+    }
+}
+
+/// `seconds` alone, whole when it is, else to a tenth: "45 s", "48.2 s".
+fn seconds(seconds: f64) -> String {
     let rounded = (seconds * 10.0).round() / 10.0;
     match rounded.fract() == 0.0 {
-        true => format!("{lead} {rounded:.0} s"),
-        false => format!("{lead} {rounded:.1} s"),
+        true => format!("{rounded:.0} s"),
+        false => format!("{rounded:.1} s"),
     }
+}
+
+/// `seconds` after `lead` ([`seconds`]).
+fn said_seconds(lead: &str, seconds: f64) -> String {
+    format!("{lead} {}", self::seconds(seconds))
 }
 
 /// A correction as typed, when it is a length: a number of seconds above
@@ -244,6 +269,9 @@ fn model_row(
         }
         if let Some(seconds) = row.least {
             side(ui, &least(seconds), SEEN_LONG);
+        }
+        if let Some(made) = made(&row.landed) {
+            side(ui, &made, SEEN_MADE);
         }
     });
     if let Some(url) = source(row) {

@@ -27,9 +27,28 @@ pub(crate) const NAMED: usize = 3;
 /// refusal up front uses ([`said_reach`]): the most it makes ("up to N
 /// s"), the least it makes when asked for less ("N s or more"), or both
 /// as a span ("N to M s"). Records that disagree (a least over the most)
-/// are each said as known, never as a span. `None` with neither.
+/// are each said as known, never as a span. The lengths it landed a take
+/// at follow ("made 45 s as asked"), those its record still reaches
+/// ([`Observed::reached_lengths`]). The most is the one the design check
+/// holds to ([`Observed::ceiling`]). `None` with none of these.
 pub(crate) fn said_known(model: &str, seen: &Observed) -> Option<String> {
-    match (seen.limit(), seen.least()) {
+    let lengths: Vec<String> = seen.reached_lengths().map(said_seconds).collect();
+    let made = match lengths.split_last() {
+        Some((last, [])) => Some(format!("made {last} s as asked")),
+        Some((last, rest)) => Some(format!("made {} and {last} s as asked", rest.join(", "))),
+        None => None,
+    };
+    match (said_limits(model, seen), made) {
+        (Some(limits), Some(made)) => Some(format!("{limits}, though it {made}")),
+        (Some(limits), None) => Some(limits),
+        (None, Some(made)) => Some(format!("{model} {made}")),
+        (None, None) => None,
+    }
+}
+
+/// What `model`'s limits say it makes, as [`said_known`] begins.
+fn said_limits(model: &str, seen: &Observed) -> Option<String> {
+    match (seen.ceiling(), seen.least()) {
         (Some(most), None) => Some(said_reach(model, Reach::Short(most))),
         (None, Some(least)) => Some(said_reach(model, Reach::Long(least))),
         (Some(most), Some(least)) if least <= most => Some(format!(

@@ -103,6 +103,47 @@ fn a_first_take_too_long_that_leaves_no_model_reaching_the_ask_ends_with_the_rep
     h.stop();
 }
 
+#[test]
+fn a_repair_that_misses_a_length_its_model_landed_before_says_so_when_it_stops() {
+    // Live run 11: the pro model had made 48.17 s of 45 s; its next take
+    // of 45 s came back at 62.667 s.
+    let mut settings = clip_short();
+    note_take(
+        &mut settings.limits,
+        "lyria-3-pro-preview",
+        (45.0, 48.17),
+        Utc::now(),
+    );
+    let models = vec![muse(), lyria(), pro()];
+    let mut h = composing_agent(&timed_sound_of(45), settings, &[], (two_makers(), models));
+    let task = h.task_started();
+    let pro_answered = Ok(Some(vec!["lyria-3-pro-preview".to_string()]));
+    h.rig.backend.inner.on_answered_models(pro_answered);
+    h.rig.backend.inner.on_run_file(Ok(wav(62.667)));
+    finish(&h, &task, &passed("A 45 s loop."), vec![the_wav(62.667)]);
+    // The miss the landed take shows wrong is variance, not kept: the
+    // repair is sent, not refused up front.
+    let repair = h.task_started();
+    let limits = h.rig.settings.inner.load().unwrap().limits;
+    let kept = &limits["lyria-3-pro-preview"];
+    assert_eq!(kept.least(), None);
+    assert!(kept.reached(45.0).is_some());
+    // The repair misses the same way on the same model: the loop ends, and
+    // the report says the model made this length before.
+    h.rig.backend.inner.on_run_file(Ok(wav(62.667)));
+    finish(&h, &repair, &passed("A 45 s loop."), vec![the_wav(62.667)]);
+    let text = report(&mut h);
+    assert!(
+        text.contains(
+            "lyria-3-pro-preview made this length before (48.2 s when asked for 45 s) and \
+             missed it this time."
+        ),
+        "{text}"
+    );
+    assert_eq!(h.rig.backend.started().len(), 2, "one repair was sent");
+    h.stop();
+}
+
 /// The clip model recorded at 30.8 s of 60 asked, the pro one at 55 s of
 /// 45: what the first take of live run 10 would have taught.
 fn both_recorded() -> UserSettings {

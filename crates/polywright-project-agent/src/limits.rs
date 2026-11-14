@@ -14,7 +14,9 @@
 //!   ([`Service::made_on`]), by the run's own record, which follows a call
 //!   moved to the next model when the one it started on failed
 //!   ([`crate::answered`]). When that is not certain, nothing is learned.
-//!   A success writes only to correct a record it shows wrong.
+//!   A take that lands is kept too, once per length asked, and drops a
+//!   record it shows wrong: a later miss at a length the model landed is
+//!   variance, not its limit ([`limits::reach`]).
 //! - **Holding to** ([`Service::ceilings`]): the models set up that could
 //!   make each media type for each purpose have a ceiling once every one
 //!   was seen to fall short. The design check refuses a kind's spec over
@@ -154,17 +156,24 @@ impl Service {
     /// The known limits as the model designer is told them:
     /// `{"<model>": {"seconds": <the most it is known to make>, "least":
     /// <the least it is taken to make>}}`, each side only when it is
-    /// known: a documented limit or a correction counted as a shortfall
-    /// is ([`limits::Observed::limit`]), the least from what it made when asked
-    /// for less ([`limits::Observed::least`]).
+    /// known: the most as the design check counts it, landed takes and a
+    /// documented limit or a correction included
+    /// ([`limits::Observed::ceiling`]), the least from what it made when
+    /// asked for less ([`limits::Observed::least`]); and `"made"`, the
+    /// lengths asked it landed a take at that its record still reaches
+    /// ([`limits::Observed::reached_lengths`]).
     pub(crate) fn known_limits(&self) -> Value {
         let limits = self.user_settings().limits;
         let known = limits.iter().filter_map(|(model, seen)| {
-            let sides = [("seconds", seen.limit()), ("least", seen.least())];
-            let said: serde_json::Map<String, Value> = sides
+            let sides = [("seconds", seen.ceiling()), ("least", seen.least())];
+            let mut said: serde_json::Map<String, Value> = sides
                 .into_iter()
                 .filter_map(|(side, seconds)| Some((side.to_string(), json!(seconds?))))
                 .collect();
+            let made: Vec<f64> = seen.reached_lengths().collect();
+            if !made.is_empty() {
+                said.insert("made".to_string(), json!(made));
+            }
             (!said.is_empty()).then(|| (model.clone(), Value::Object(said)))
         });
         Value::Object(known.collect())
@@ -323,30 +332,34 @@ impl Service {
         self.note_limits(|limits| limits::note_take(limits, &model, (asked, made), Utc::now()));
     }
 
-    /// A sound or clip of the type `mime` that `task`'s model made, `own`
-    /// to it as [`Self::note_take`] says, landed on the part `slot` of
-    /// `record`, so within its spec's length by the check it passed: drop
-    /// what the model's record says wrong of that length
-    /// ([`limits::note_landed`]). Nothing is measured, and the model is
-    /// looked up only when some record is kept.
+    /// A sound or clip `bytes` of the type `mime` that `task`'s model
+    /// made, `own` to it as [`Self::note_take`] says, landed on the part
+    /// `slot` of `record`, so within its spec's length by the check it
+    /// passed: keep it as a take the model landed at that length, and drop
+    /// what the model's record says wrong of it ([`limits::note_landed`]),
+    /// so a later miss there is variance, not the model's limit. The file
+    /// is measured only when the landing is news ([`limits::landing_is_news`]);
+    /// one whose length can't be read still drops what it shows wrong, and
+    /// is not kept as landed.
     pub(crate) fn note_landed(
         &self,
         task: &TaskRecord,
         (catalog, record, slot): (&KindCatalog, &ItemRecord, &str),
-        mime: &str,
+        (bytes, mime): (&[u8], &str),
         own: bool,
     ) {
         let asked = asked_length(catalog, record, slot).filter(|_| own);
         let Some((_, asked)) = asked else {
             return;
         };
-        if self.user_settings().limits.is_empty() {
-            return;
-        }
         let Some(model) = self.made_on(task, mime) else {
             return;
         };
-        self.note_limits(|limits| limits::note_landed(limits, &model, asked));
+        if !limits::landing_is_news(&self.user_settings().limits, &model, asked) {
+            return;
+        }
+        let take = (asked, made_length(bytes, mime));
+        self.note_limits(|limits| limits::note_landed(limits, &model, take, Utc::now()));
     }
 
     /// Apply `note` to the user's limits, and save them when it says they

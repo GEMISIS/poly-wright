@@ -546,18 +546,21 @@ fn music_a_model_makes_a_little_off_its_length_lands_within_the_tolerance() {
         })
     });
     assert!(h.rig.project.root.join("sounds").exists());
-    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
     h.stop();
 }
 
 #[test]
-fn music_that_lands_as_asked_teaches_nothing() {
+fn music_that_lands_as_asked_is_kept_as_a_take_its_model_landed_and_no_limit() {
     let (mut h, task) = composing_into(&timed_sound());
     h.rig.backend.inner.on_run_file(Ok(wav(60.0)));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(60.0)]);
     let record = ended(&mut h, &task);
     assert_eq!(record.status, TaskStatus::Succeeded);
-    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
+    let limits = h.rig.settings.inner.load().unwrap().limits;
+    for seen in limits.values() {
+        assert_eq!((seen.made(), seen.least()), (None, None), "{limits:?}");
+        assert_eq!(seen.landed.len(), 1, "{limits:?}");
+    }
     h.stop();
 }
 

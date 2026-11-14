@@ -5,7 +5,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::Event;
-use polywright_core::capability::limits::{LimitSource, MediaLimit};
+use polywright_core::capability::limits::{LimitSource, Limits, MediaLimit, note_take};
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_ui::SettingsSection;
 
@@ -450,6 +450,7 @@ fn limit_found(stage: &mut Stage) {
             source_url: "https://ai.google.dev/gemini-api/docs/music-generation".to_string(),
         },
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     let seen = MediaLimit {
@@ -457,6 +458,7 @@ fn limit_found(stage: &mut Stage) {
         seconds: Some(47.0),
         source: LimitSource::Seen,
         least: None,
+        landed: Vec::new(),
         learned: true,
     };
     media_limits(stage, vec![found, seen], true);
@@ -470,6 +472,7 @@ fn limit_unknown(stage: &mut Stage) {
         seconds: None,
         source,
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     let again = chrono::Utc::now() + chrono::Duration::days(29);
@@ -491,6 +494,7 @@ fn limit_corrected(stage: &mut Stage) {
             source_url: Some("https://ai.google.dev/gemini-api/docs/music-generation".to_string()),
         },
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     let documented = MediaLimit {
@@ -500,6 +504,7 @@ fn limit_corrected(stage: &mut Stage) {
             source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
         },
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     media_limits(stage, vec![corrected, documented], true);
@@ -519,8 +524,9 @@ fn limit_seen(stage: &mut Stage) {
     stage.settle();
 }
 
-/// What takes showed: a model seen to make less than asked, one seen to
-/// make more, one seen both ways, and one held to its documentation with
+/// What takes showed: a model seen to make less than asked, one that made
+/// a length as asked, one that made a length as asked and more than a
+/// shorter ask, one seen both ways, and one held to its documentation with
 /// nothing learned; each with something learned can forget it. Scrolled
 /// to its last row.
 fn limit_seen_end(stage: &mut Stage) {
@@ -530,8 +536,27 @@ fn limit_seen_end(stage: &mut Stage) {
             seconds,
             source,
             least,
+            landed: Vec::new(),
             learned: true,
         };
+    // Rows of records the code makes, from takes in order: one that made
+    // 48.2 s of 45 s and nothing else, and one that made 61 s of 60 s, then
+    // 55 s of a 30 s ask, a miss the landed take does not show wrong.
+    let learned = |model: &str, takes: &[(f64, f64)]| {
+        let mut limits = Limits::new();
+        let now = chrono::Utc::now();
+        for (n, take) in (0..).zip(takes) {
+            note_take(
+                &mut limits,
+                model,
+                *take,
+                now + chrono::Duration::minutes(n),
+            );
+        }
+        MediaLimit::of(model, &limits[model])
+    };
+    let made = learned("lyria-3-pro-preview", &[(45.0, 48.17)]);
+    let made_and_missed = learned("lyria-002", &[(60.0, 61.0), (30.0, 55.0)]);
     let documented = MediaLimit {
         model: "veo-3.1-lite".to_string(),
         seconds: Some(8.0),
@@ -539,16 +564,13 @@ fn limit_seen_end(stage: &mut Stage) {
             source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
         },
         least: None,
+        landed: Vec::new(),
         learned: false,
     };
     let rows = vec![
         row("lyria-3-clip-preview", Some(30.8), LimitSource::Seen, None),
-        row(
-            "lyria-3-pro-preview",
-            None,
-            LimitSource::Unknown,
-            Some(55.0),
-        ),
+        made,
+        made_and_missed,
         row(
             "stable-audio-2.5",
             Some(62.7),

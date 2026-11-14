@@ -1,5 +1,7 @@
 use chrono::{Duration, Utc};
 
+use polywright_core::capability::limits::Landed;
+
 use super::*;
 
 fn row(source: LimitSource) -> MediaLimit {
@@ -8,6 +10,7 @@ fn row(source: LimitSource) -> MediaLimit {
         seconds: Some(30.0),
         source,
         least: None,
+        landed: Vec::new(),
         learned: false,
     }
 }
@@ -112,4 +115,56 @@ fn beside_the_least_a_model_makes_the_unknown_is_the_most() {
     plain.least = None;
     assert_eq!(said(&plain, true, now), NOT_YET);
     assert_eq!(said(&seen_long(LimitSource::Looking), true, now), LOOKING);
+}
+
+/// A take landed at `asked` seconds, made at `made`.
+fn landed(asked: f64, made: f64) -> Landed {
+    Landed {
+        asked,
+        made,
+        at: Utc::now(),
+    }
+}
+
+#[test]
+fn a_row_says_what_a_model_made_what_it_missed_or_both() {
+    // Only made: what it made as asked, and no miss.
+    let only_made = MediaLimit {
+        seconds: None,
+        source: LimitSource::Unknown,
+        landed: vec![landed(45.0, 48.17)],
+        learned: true,
+        ..row(LimitSource::Unknown)
+    };
+    assert_eq!(
+        made(&only_made.landed).as_deref(),
+        Some("Made 48.2 s when asked for 45 s")
+    );
+    assert_eq!(only_made.least, None);
+    // Only missed: the least it made, and nothing made as asked.
+    let only_missed = MediaLimit {
+        seconds: None,
+        least: Some(62.667),
+        ..row(LimitSource::Unknown)
+    };
+    assert_eq!(made(&only_missed.landed), None);
+    assert_eq!(least(only_missed.least.unwrap()), "At least 62.7 s");
+    // Both: each says its own line; more than one landed take lists the
+    // lengths asked.
+    let both = MediaLimit {
+        least: Some(62.667),
+        landed: vec![landed(30.0, 31.0), landed(45.0, 48.17)],
+        ..only_made
+    };
+    assert_eq!(least(both.least.unwrap()), "At least 62.7 s");
+    assert_eq!(
+        made(&both.landed).as_deref(),
+        Some("Made 30 s and 45 s as asked")
+    );
+    let three = [landed(12.5, 12.0), landed(30.0, 31.0), landed(45.0, 46.0)];
+    assert_eq!(
+        made(&three).as_deref(),
+        Some("Made 12.5 s, 30 s and 45 s as asked")
+    );
+    assert_eq!(SEEN_MADE, "seen when it made what was asked");
 }

@@ -564,7 +564,7 @@ impl Service {
         let own = fetched && edited.is_none();
         match holding {
             Ok(Some(_)) => {
-                self.note_landed(landing.record, part, mime.as_str(), own);
+                self.note_landed(landing.record, part, (&bytes, mime.as_str()), own);
                 checked.sound.push((key.clone(), slot.to_owned()));
             }
             Ok(None) => {}

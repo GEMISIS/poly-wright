@@ -4,7 +4,7 @@
 use polywright_backend::fake::FakeBackendCall;
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
-use polywright_core::capability::limits::{Limits, note_take};
+use polywright_core::capability::limits::{Limits, documented, note_take};
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::settings::UserSettings;
@@ -538,8 +538,8 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
             .unwrap()
             .limits
     };
-    // Bytes that aren't a sound, a picture, a part with no length, and a
-    // length as asked: no news.
+    // Bytes that aren't a sound, a picture, and a part with no length: no
+    // news.
     let part = (&catalog, &pond, "music");
     unit.service
         .note_take(&task, part, (b"not a sound", "audio/wav"), true);
@@ -548,9 +548,6 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
         .note_take(&task, part, (&png, "image/png"), true);
     unit.service
         .note_take(&task, (&catalog, &pond, "map"), (&wav, "audio/wav"), true);
-    let whole = crate::tests::wrong_files::wav(60.0);
-    unit.service
-        .note_take(&task, part, (&whole, "audio/wav"), true);
     assert!(seen(&unit).is_empty());
     // A task that is no project agent's: the model isn't known.
     task.specialist = "coder".to_string();
@@ -628,24 +625,70 @@ fn a_take_refused_as_too_long_records_its_model_and_one_that_lands_corrects_it()
     let over = kept["lyria-3-clip-preview"].overrun.as_ref().unwrap();
     assert_eq!((over.asked, over.made), (60.0, 70.0));
     // A part that lands but is no model's own corrects nothing.
-    unit.service.note_landed(&task, part, "audio/wav", false);
+    let fits = crate::tests::wrong_files::wav(60.0);
+    unit.service
+        .note_landed(&task, part, (&fits, "audio/wav"), false);
     assert_eq!(seen(&unit), kept);
     // One the model made that lands where the record says it can't (60 s
-    // of 60, under the 70 it was seen to make) drops that record, and a
-    // part with no length asks nothing.
-    unit.service
-        .note_landed(&task, (&catalog, &pond, "cover"), "image/png", true);
+    // of 60, under the 70 it was seen to make) drops that record and is
+    // kept as landed, and a part with no length asks nothing.
+    unit.service.note_landed(
+        &task,
+        (&catalog, &pond, "cover"),
+        (&fits, "image/png"),
+        true,
+    );
     assert_eq!(seen(&unit), kept);
-    unit.service.note_landed(&task, part, "audio/wav", true);
-    assert!(seen(&unit).is_empty(), "{:?}", seen(&unit));
-    // With no record kept, nothing is looked up; with one, a task that is
-    // no project agent's names no model.
-    unit.service.note_landed(&task, part, "audio/wav", true);
     unit.service
-        .note_take(&task, part, (&long, "audio/wav"), true);
+        .note_landed(&task, part, (&fits, "audio/wav"), true);
+    let landed = seen(&unit);
+    let clip = &landed["lyria-3-clip-preview"];
+    assert!(clip.overrun.is_none(), "{clip:?}");
+    let take = clip.reached(60.0).unwrap();
+    assert_eq!((take.asked, take.made.round()), (60.0, 60.0));
+    // A second landing at the length kept is no news: the file is not
+    // read (bytes that are no sound change nothing and fail nothing), and
+    // a task that is no project agent's names no model.
+    unit.service
+        .note_landed(&task, part, (b"not a sound", "audio/wav"), true);
+    assert_eq!(seen(&unit), landed);
     task.specialist = "coder".to_string();
-    unit.service.note_landed(&task, part, "audio/wav", true);
-    assert!(!seen(&unit).is_empty());
+    let other = crate::tests::wrong_files::wav(58.0);
+    unit.service
+        .note_landed(&task, part, (&other, "audio/wav"), true);
+    assert_eq!(seen(&unit), landed);
+}
+
+#[test]
+fn a_landing_that_can_t_be_measured_still_drops_an_overrun_it_shows_wrong() {
+    let mut limits = Limits::new();
+    note_take(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (60.0, 70.0),
+        Utc::now(),
+    );
+    let unit = project(60, vec![muse(), lyria()], limits);
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    task.run_id = Some("run_1".to_string());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
+    unit.service.note_landed(
+        &task,
+        (&catalog, &pond, "music"),
+        (b"not a sound", "audio/wav"),
+        true,
+    );
+    // The overrun said 60 s is out of reach; it goes, and no take is kept.
+    assert!(kept(&unit).is_empty(), "{:?}", kept(&unit));
 }
 
 #[test]
@@ -690,6 +733,44 @@ fn a_dispatch_between_what_two_recorded_models_make_is_refused_with_both_lengths
             .service
             .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
+    );
+}
+
+#[test]
+fn a_dispatch_at_a_length_a_model_landed_before_is_not_refused_after_one_miss_there() {
+    // Live run 11: lyria-002 made 48.17 s of 45 s, then 54.9 s of the same
+    // 45 s; the clip model makes up to 30.8 s.
+    let mut limits = seen_short();
+    note_take(&mut limits, "lyria-002", (45.0, 48.17), Utc::now());
+    note_take(&mut limits, "lyria-002", (45.0, 54.9), Utc::now());
+    let unit = project(45, vec![muse(), lyria(), lyria_002()], limits.clone());
+    assert_eq!(
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
+        None
+    );
+    // The miss the landed take shows wrong was not kept; the model
+    // designer is told the length it landed beside the rest.
+    assert_eq!(
+        unit.service.known_limits(),
+        json!({
+            "lyria-002": {"made": [45.0]},
+            "lyria-3-clip-preview": {"seconds": 30.8},
+        })
+    );
+    // A correction under the landed length: neither the designer nor a
+    // run is told it made 45 s.
+    documented::correct(&mut limits, "lyria-002", 30.0, Utc::now());
+    let corrected = project(45, vec![muse(), lyria(), lyria_002()], limits);
+    let told = corrected.service.known_limits();
+    assert_eq!(told["lyria-002"].get("made"), None, "{told}");
+    assert_eq!(told["lyria-002"]["seconds"], json!(30.0), "{told}");
+    // The same miss with no landed take is refused, as before.
+    let unit = project(45, vec![muse(), lyria(), lyria_002()], seen_both_ways());
+    assert!(
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer"))
+            .is_some()
     );
 }
 
@@ -832,7 +913,8 @@ fn a_short_take_made_after_the_stage_moved_to_its_next_model_is_laid_to_that_mod
 #[test]
 fn a_take_that_lands_after_the_stage_moved_clears_the_record_of_the_model_that_made_it() {
     // Both were seen to overrun 50 s; lyria-002 made 60 s of 60 after the
-    // move, so its record goes and the clip model's stays.
+    // move, so its overrun goes, the take is kept, and the clip model's
+    // record stays.
     let mut limits = Limits::new();
     note_take(
         &mut limits,
@@ -846,10 +928,16 @@ fn a_take_that_lands_after_the_stage_moved_clears_the_record_of_the_model_that_m
         .backend
         .inner
         .on_answered_models(Ok(Some(vec!["lyria-002".to_string()])));
-    unit.service
-        .note_landed(&task, (&catalog, &pond, "music"), "audio/wav", true);
+    let fits = crate::tests::wrong_files::wav(60.0);
+    unit.service.note_landed(
+        &task,
+        (&catalog, &pond, "music"),
+        (&fits, "audio/wav"),
+        true,
+    );
     let kept = kept(&unit);
-    assert!(!kept.contains_key("lyria-002"), "{kept:?}");
+    assert!(kept["lyria-002"].overrun.is_none(), "{kept:?}");
+    assert_eq!(kept["lyria-002"].landed.len(), 1, "{kept:?}");
     assert!(kept["lyria-3-clip-preview"].overrun.is_some(), "{kept:?}");
 }
 
@@ -885,12 +973,14 @@ fn a_take_whose_run_can_t_say_which_model_made_it_teaches_nothing_and_clears_not
     let part = (&catalog, &pond, "music");
     let long = crate::tests::wrong_files::wav(70.0);
     let short = crate::tests::wrong_files::wav(45.0);
+    let fits = crate::tests::wrong_files::wav(60.0);
     let try_all = |task: &TaskRecord| {
         unit.service
             .note_take(task, part, (&long, "audio/wav"), true);
         unit.service
             .note_take(task, part, (&short, "audio/wav"), true);
-        unit.service.note_landed(task, part, "audio/wav", true);
+        unit.service
+            .note_landed(task, part, (&fits, "audio/wav"), true);
     };
     // A record with no answered try of the stage: none made, every one
     // failed, or a Leviath that keeps none. Then a read that fails.
@@ -1037,7 +1127,9 @@ fn the_takes_of_one_finished_run_read_its_record_once() {
         .note_take(&task, part, (&long, "audio/wav"), true);
     unit.service
         .note_take(&task, part, (&long, "audio/wav"), true);
-    unit.service.note_landed(&task, part, "audio/wav", true);
+    let fits = crate::tests::wrong_files::wav(60.0);
+    unit.service
+        .note_landed(&task, part, (&fits, "audio/wav"), true);
     let reads = unit.rig.backend.inner.calls().into_iter();
     let reads = reads.filter(|call| matches!(call, FakeBackendCall::AnsweredModels { .. }));
     assert_eq!(reads.count(), 1);
