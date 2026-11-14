@@ -61,6 +61,16 @@ folder = "levels"
 file = "{id}-{slot}.{ext}"
 "#,
         r#"
+id = "tune"
+name = "Tune"
+fields = { type = "object", properties = { title = { type = "string" }, mood = { type = "string", enum = ["calm", "tense"] }, role = { type = "string", enum = ["theme", "stinger"] }, tempo = { type = "string", enum = ["slow", "fast"], default = "slow" } } }
+"#,
+        r#"
+id = "foe"
+name = "Foe"
+fields = { type = "object", properties = { tags = { type = "array", items = { type = "string", enum = ["fast", "small"] } }, size = { type = "string", enum = ["small", "large"] } } }
+"#,
+        r#"
 id = "odd"
 name = "Odd"
 [[parts]]
@@ -110,6 +120,118 @@ fn text(slot: &str, content: &str) -> Option<ItemText> {
 
 fn load(unit: &Unit, text: &str) -> ItemRecord {
     unit.service.store.load_item(&key(text)).unwrap().unwrap()
+}
+
+#[test]
+fn making_an_item_with_a_fixed_value_field_left_out_names_the_field_and_its_values() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Theme", "role": "theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    // The default counts as a value; nothing is filled in.
+    assert_eq!(
+        said,
+        "Made tune/theme.\nLeft empty: mood (calm or tense). Set any the request already \
+         answers with save_item."
+    );
+    assert_eq!(load(&unit, "tune/theme").fields.get("mood"), None);
+}
+
+#[test]
+fn making_an_item_with_every_fixed_value_field_set_says_only_made() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": "calm", "role": "theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert_eq!(said, "Made tune/theme.");
+}
+
+#[test]
+fn a_field_with_a_default_is_not_left_empty_though_the_record_does_not_hold_it() {
+    // The kind's default is what a reader falls back to, so the record
+    // holds nothing for it and the answer does not name it.
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": "calm", "role": "theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert!(!said.contains("tempo"));
+    assert_eq!(load(&unit, "tune/theme").fields.get("tempo"), None);
+}
+
+#[test]
+fn saving_an_existing_item_adds_nothing_unless_the_save_empties_a_fixed_value_field() {
+    let unit = story();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": "calm"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    // The item was made without a role; changing its title says nothing new.
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert_eq!(said, "Saved tune/theme.");
+    // Removing a value it held leaves that field empty, and says so.
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": null})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Saved tune/theme.\nLeft empty: mood (calm or tense). Set any the request already \
+         answers with save_item."
+    );
+}
+
+#[test]
+fn a_list_of_fixed_values_left_empty_is_named_as_one_that_takes_several() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"tags": [], "size": "small"})),
+            ..saving("foe", "imp")
+        })
+        .unwrap();
+    // An empty list is no value; the fields come by name.
+    assert_eq!(
+        said,
+        "Made foe/imp.\nLeft empty: tags (any of fast, small). Set any the request already \
+         answers with save_item."
+    );
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"tags": ["fast"], "size": null})),
+            ..saving("foe", "bat")
+        })
+        .unwrap();
+    // A null size is no size.
+    assert_eq!(
+        said,
+        "Made foe/bat.\nLeft empty: size (small or large). Set any the request already \
+         answers with save_item."
+    );
 }
 
 #[test]

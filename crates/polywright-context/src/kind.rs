@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use animation::{AnimationSpec, AnimationState, AnimationStorage};
+pub use choices::ChoiceField;
 pub use contracts::{PartSpec, spec_field};
 pub use filter::{ItemFilter, Misfit};
 pub use names::{FieldRefusal, NAMING_FIELDS};
@@ -1156,6 +1157,7 @@ pub fn leviath_registry(rows: &BTreeMap<String, MimeRow>) -> Result<MimeRegistry
 
 pub mod adopt;
 pub mod animation;
+mod choices;
 pub mod contracts;
 pub mod filter;
 pub mod lint;

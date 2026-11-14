@@ -40,6 +40,16 @@ pub use panel_spec::schema::WHERE_PROBLEM_MARK;
 /// of them.
 static ANY: Value = Value::Bool(true);
 
+/// The schema that says which values a field takes: the property's own, or
+/// for a list field (`type: array`) its entries' (`items`), whatever they
+/// may be when it says nothing of them.
+pub(super) fn values_schema(property: &Value) -> &Value {
+    match property.get("type").and_then(Value::as_str) {
+        Some("array") => property.get("items").unwrap_or(&ANY),
+        _ => property,
+    }
+}
+
 /// Which items of a kind are taken: field name to the value it must have,
 /// or to a list of the values it may have. Empty takes every item.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,11 +165,7 @@ impl ItemFilter {
             if want.as_array().is_some_and(Vec::is_empty) {
                 return Err(format!("lists no values of {field:?} to pick by"));
             }
-            // A list field's values are its entries.
-            let each = match property.get("type").and_then(Value::as_str) {
-                Some("array") => property.get("items").unwrap_or(&ANY),
-                _ => property,
-            };
+            let each = values_schema(property);
             // A wanted null takes the items with no value.
             let wanted = values(want).iter().filter(|value| !value.is_null());
             for value in wanted {
@@ -222,7 +228,7 @@ fn options(want: &Value) -> String {
 
 /// A value as a person reads it: a string as it is, null as "not set",
 /// else its JSON.
-fn text(value: &Value) -> String {
+pub(super) fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Null => "not set".to_owned(),

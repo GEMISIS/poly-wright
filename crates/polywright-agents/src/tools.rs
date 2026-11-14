@@ -835,7 +835,10 @@ pub(crate) fn save_item() -> ToolSpec {
          file goes where the kind keeps its items' files. An existing item is changed and a new \
          id makes one; nothing is saved when the item wouldn't fit its kind. Pictures, clips \
          and other files come from agents and attachments, never from here. A two-way door: \
-         follow the user's autonomy setting. The result says what was saved, or why not.",
+         follow the user's autonomy setting. When the user's words already answer a field that \
+         takes a fixed set of values, set it when you make the item. The result says what was \
+         saved, or why not; for a new item it also names each such field left empty, with its \
+         values.",
         json!({
             "type": "object",
             "properties": {
