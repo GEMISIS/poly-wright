@@ -237,17 +237,49 @@ fn a_length_its_file_does_not_run_says_so_on_the_field() {
     // Live run 11's music model made 30.7 seconds for a 16-second track:
     // the task said so in its notes, and no panel did.
     let harness = view_harness(FieldGrid, track_bench(30_700), size());
-    let said = "The audio runs 30.7 s, not the 16 s Duration asks for: make it again, \
-                or set Duration to 30.7.";
+    let said = "The audio runs 30.7 s, not the 16 s Duration asks for (14.4 to 17.6 s is \
+                close enough): make it again, or set Duration to 30.7.";
     assert!(harness.query_by_label(said).is_some());
-    // Within a second (or a twentieth) of it, nothing is said.
-    let harness = view_harness(FieldGrid, track_bench(16_400), size());
-    assert!(harness.query_by_label_contains("runs").is_none());
     // Nor when the file can't be measured.
     let mut unmeasured = track_bench(0);
     unmeasured.host.durations.clear();
     let harness = view_harness(FieldGrid, unmeasured, size());
     assert!(harness.query_by_label_contains("runs").is_none());
+}
+
+/// A 45-second track whose audio landed `runs_ms` long: whether the form
+/// says it runs off, and whether it names the band's two ends.
+fn says_off(runs_ms: u64) -> (bool, bool) {
+    let mut bench = track_bench(runs_ms);
+    let ModelSlice::Item { item } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.fields.insert("duration".into(), json!(45));
+    let harness = view_harness(FieldGrid, bench, size());
+    (
+        harness.query_by_label_contains("runs").is_some(),
+        harness
+            .query_by_label_contains("40.5 to 49.5 s is close enough")
+            .is_some(),
+    )
+}
+
+#[test]
+fn a_length_inside_the_contracts_band_and_outside_five_percent_shows_no_note() {
+    // 45 s admits 40.5 to 49.5 s; 48.17 s is past 5% and still holds.
+    assert_eq!(says_off(48_170), (false, false));
+}
+
+#[test]
+fn a_length_outside_the_band_shows_the_note_with_both_ends() {
+    assert_eq!(says_off(49_501), (true, true));
+    assert_eq!(says_off(40_499), (true, true));
+}
+
+#[test]
+fn the_ends_of_the_band_show_no_note() {
+    assert_eq!(says_off(49_500), (false, false));
+    assert_eq!(says_off(40_500), (false, false));
 }
 
 #[test]
@@ -269,8 +301,8 @@ fn a_video_length_in_ms_says_so_and_a_length_with_no_file_or_number_does_not() {
     let poster = SlicePart::made("poster", "art/intro.png", "image/png");
     let video = SlicePart::made("video", "media/intro.mp4", "video/mp4");
     let harness = clip(json!({"length": 2000}), vec![poster, video]);
-    let said = "The video runs 5000 ms, not the 2000 ms Length asks for: make it again, \
-                or set Length to 5000.";
+    let said = "The video runs 5000 ms, not the 2000 ms Length asks for (1800 to 2200 ms is \
+                close enough): make it again, or set Length to 5000.";
     assert!(harness.query_by_label(said).is_some());
     // No sound or video made, or no number asked: nothing to say.
     let harness = clip(json!({"length": 2000}), Vec::new());
