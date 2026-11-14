@@ -264,8 +264,12 @@ Then decide:
   items__plan_main once with every such panel: {"mains": [{"panel": "<its
   id>", "component": "<the catalog component that shows it, such as
   view.diagram>", "what": "<a few words, as the request says it>"}]}. A
-  later call replaces the set. A panel added without its main component
-  is not delivered, whatever else it holds.
+  component that shows a page (view.web) also needs "entry", a page the
+  project already has: a page is never something a panel run makes, so
+  when none is there, plan the built-in component that shows it, or record
+  no main and say in the answer that a coding task must build the page
+  first. A later call replaces the set. A panel added without its main
+  component is not delivered, whatever else it holds.
 - When the project keeps no kinds and no items, never plan an item table, an
   item editor or sample rows. Software gets check-runner, only for the
   command items `workflow` lists, and no task-board (PolyWright shows the

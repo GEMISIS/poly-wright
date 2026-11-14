@@ -49,15 +49,28 @@ impl Undelivered {
     /// It, named with why: `Architecture (it has no diagram (view.diagram),
     /// which the request was for: ...)`.
     pub(crate) fn said(&self) -> String {
-        let PlannedMain { component, what } = &self.main;
+        let PlannedMain {
+            component,
+            what,
+            entry,
+        } = &self.main;
         let why = self.why.trim().trim_end_matches('.');
-        match &self.title {
-            Some(title) => format!(
+        match (&self.title, entry) {
+            (Some(title), None) => format!(
                 "{title} (it has no {what} ({component}), which the request was for: {why})"
             ),
-            None => format!(
+            (Some(title), Some(entry)) => format!(
+                "{title} (it does not show the page {entry:?} ({component}), which the request \
+                 was for: {why})"
+            ),
+            (None, None) => format!(
                 "{} (it was to show {what} ({component}), which the request was for, and was \
                  not added: {why})",
+                self.panel
+            ),
+            (None, Some(entry)) => format!(
+                "{} (it was to show {what} ({component}, the page {entry:?}), which the request \
+                 was for, and was not added: {why})",
                 self.panel
             ),
         }
@@ -76,13 +89,14 @@ pub(crate) fn undelivered(
     mains: BTreeMap<String, PlannedMain>,
     spec_of: &dyn Fn(&str) -> Option<PanelSpec>,
 ) -> Vec<Undelivered> {
+    let catalog = panel_spec::catalog::Catalog::builtin();
     let mut missing = Vec::new();
     for (panel, main) in mains {
         let refused = gathered.refused.iter().chain(&gathered.outside);
         let refused = refused.into_iter().any(|(id, _)| *id == panel);
         let spec = (!refused).then(|| spec_of(&panel)).flatten();
         let undelivered = match spec {
-            Some(spec) if shows(&spec, &main.component) => None,
+            Some(spec) if shows(&spec, &main, &catalog) => None,
             Some(spec) => {
                 let added = gathered.added.iter().find(|(id, _)| *id == panel);
                 let title = added.map_or(spec.title, |(_, title)| title.clone());
@@ -124,6 +138,7 @@ pub(crate) fn hold_mains(
     scope: &BTreeSet<String>,
     spec_of: &dyn Fn(&str) -> Option<PanelSpec>,
 ) {
+    let catalog = panel_spec::catalog::Catalog::builtin();
     let refused: BTreeSet<String> = gathered
         .refused
         .iter()
@@ -143,13 +158,13 @@ pub(crate) fn hold_mains(
             .chain(said.failed.iter().map(|failed| failed.id.as_str()))
             .chain(gathered.added.iter().map(|(id, _)| id.as_str()))
             .collect();
-        let shown = |component: &str| {
+        let shown = |main: &PlannedMain| {
             let specs = standing(gathered).into_iter().filter_map(|id| spec_of(&id));
-            specs.into_iter().any(|spec| shows(&spec, component))
+            specs.into_iter().any(|spec| shows(&spec, main, &catalog))
         };
         let stray: Vec<String> = mains
             .iter()
-            .filter(|(id, main)| !named.contains(id.as_str()) && shown(&main.component))
+            .filter(|(id, main)| !named.contains(id.as_str()) && shown(main))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &stray {
@@ -191,12 +206,27 @@ pub(crate) fn hold_mains(
         .collect();
 }
 
-/// Whether `spec` holds an instance of the catalog component `component`,
-/// in its layout or its header.
-pub(crate) fn shows(spec: &PanelSpec, component: &str) -> bool {
+/// Whether `spec` holds an instance of the main's catalog component, in its
+/// layout or its header; for a component that shows a page of the project,
+/// one that shows the page the plan named, not any other.
+pub(crate) fn shows(
+    spec: &PanelSpec,
+    main: &PlannedMain,
+    catalog: &panel_spec::catalog::Catalog,
+) -> bool {
+    let prop = catalog
+        .components
+        .get(&main.component)
+        .and_then(|one| one.project_files().into_iter().next());
+    let page = prop.zip(main.entry.as_deref());
     let all = spec.components.iter().chain(&spec.header);
-    all.filter_map(|instance| instance.component.as_deref())
-        .any(|id| id == component)
+    all.filter(|instance| instance.component.as_deref() == Some(main.component.as_str()))
+        .any(|instance| {
+            page.is_none_or(|(prop, entry)| {
+                let shown = instance.props.get(prop).and_then(|value| value.as_str());
+                shown == Some(entry)
+            })
+        })
 }
 
 /// What the writer of `panel` said it left out, each reason once, in its

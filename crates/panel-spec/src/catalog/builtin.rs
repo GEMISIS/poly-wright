@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{ComponentSpec, LayoutHints, TransformSpec, empty_object_schema};
+use super::{ComponentSpec, LayoutHints, PROJECT_FILE_KEY, TransformSpec, empty_object_schema};
 use crate::shape::Shape;
 use crate::spec::RegionShape::{self, *};
 
@@ -349,9 +349,12 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.web",
-            "The escape hatch: a web page from the project, with the bridge",
+            "The escape hatch: a web page the project already has, with the bridge; a panel run never makes the page",
             Shape::Any,
-            object(json!({"entry": {"type": "string"}}), &["entry"]),
+            object(
+                json!({"entry": {"type": "string", PROJECT_FILE_KEY: true}}),
+                &["entry"],
+            ),
             &[],
             true,
         ),

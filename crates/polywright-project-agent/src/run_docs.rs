@@ -131,6 +131,108 @@ impl RunDocs {
     }
 }
 
+/// Why the page `name` is not there, or `None` when it is: the name as
+/// written must pass the project path rule, and a file of that name must be
+/// in one of `places` (the run's copy, and the project itself, which the
+/// copy leaves the ignored parts out of). With no place known, only the name
+/// is checked. The host opens the page as written from the project root, so
+/// nothing is trimmed.
+pub(crate) fn page_problem(name: &str, places: &[&Path]) -> Option<PageProblem> {
+    if let Some(problem) = panel_spec::path::project_path_error(name) {
+        return Some(PageProblem::Name(problem));
+    }
+    let there = places.iter().any(|place| place.join(name).is_file());
+    (!places.is_empty() && !there).then(|| PageProblem::Missing(name.to_owned()))
+}
+
+/// Why a page is not there ([`page_problem`]).
+pub(crate) enum PageProblem {
+    /// Its name can't name a project file: what the path rule said.
+    Name(String),
+    /// No file of that name (as written) is in the project.
+    Missing(String),
+}
+
+impl PageProblem {
+    /// What it comes to, in words.
+    pub(crate) fn words(&self) -> String {
+        match self {
+            Self::Name(said) => said.clone(),
+            Self::Missing(name) => format!("no page named {name:?} is in the project"),
+        }
+    }
+}
+
+/// Each component of `spec` (layout and header) with a prop that names a
+/// file of the project ([`panel_spec::catalog::PROJECT_FILE_KEY`], the page
+/// `view.web` shows) whose page is not in one of `places` ([`page_problem`]):
+/// where, and what to show or say instead. A prop that is not a plain string
+/// is left to the spec's own check.
+pub(crate) fn page_errors(
+    spec: &PanelSpec,
+    catalog: &panel_spec::catalog::Catalog,
+    places: &[&Path],
+) -> Vec<PanelError> {
+    let placed = spec.components.iter().chain(&spec.header);
+    let mut errors = Vec::new();
+    for instance in placed {
+        let component = instance
+            .component
+            .as_deref()
+            .and_then(|id| catalog.components.get(id));
+        for prop in component.map(|one| one.project_files()).unwrap_or_default() {
+            let Some(said) = instance
+                .props
+                .get(prop)
+                .and_then(|value| value.as_str())
+                .and_then(|name| page_problem(name, places))
+            else {
+                continue;
+            };
+            let advice = page_advice(
+                catalog,
+                "Show it with the built-in component that shows this",
+                "leave it out and say in your answer what you left out and why",
+            );
+            let mut at = Where::new().panel(spec.panel_id.clone());
+            if let Some(slot) = &instance.slot {
+                at = at.component(slot.clone());
+            }
+            let said = format!("{}. {advice}", said.words());
+            errors.push(PanelError::new(ErrorCode::SchemaViolation, said).at(at));
+        }
+    }
+    errors
+}
+
+/// What a panel writer or planner is told when a page is not in the project:
+/// a panel run can write a panel and documents, never a page, so `use_instead`
+/// names the catalog's built-in views that show graphs, diagrams, charts and
+/// tables (read from `catalog`), and `otherwise` what to do when none will do.
+pub(crate) fn page_advice(
+    catalog: &panel_spec::catalog::Catalog,
+    use_instead: &str,
+    otherwise: &str,
+) -> String {
+    let built: Vec<&str> = catalog
+        .components
+        .values()
+        .filter(|one| one.project_files().is_empty())
+        .map(|one| one.id.as_str())
+        .filter(|id| id.starts_with("view."))
+        .filter(|id| {
+            ["graph", "diagram", "chart", "table"]
+                .iter()
+                .any(|word| id.ends_with(word))
+        })
+        .collect();
+    format!(
+        "A panel writer can write a panel and documents, never a page. {use_instead} ({}); or, \
+         {otherwise}",
+        built.join(", ")
+    )
+}
+
 /// What a diagram that parses but has no node says: it draws nothing.
 pub(crate) const DRAWS_NOTHING: &str = "This diagram draws nothing: add its nodes and edges \
     after its first line, such as `a[Shell] --> b[Store]`.";

@@ -775,6 +775,87 @@ pub(crate) fn spec(id: &str) -> String {
 }
 
 #[test]
+fn a_panel_showing_a_page_the_project_lacks_is_held_back_until_the_page_is_there() {
+    let f = fixture();
+    f.desk(|desk| desk.panels = vec!["canvas".to_owned()]);
+    let web = |at: &str, entry: &str| {
+        let shown = format!("component: view.web\n    props: {{ entry: \"{entry}\" }}\n");
+        let table = "component: view.table\n    bind: { items: [shot] }\n";
+        let (header, body) = match at {
+            "header" => (format!("header:\n  - {shown}"), table.to_owned()),
+            _ => (String::new(), shown),
+        };
+        format!(
+            "panel_id: canvas\ntitle: Canvas\nlayout: main\n{header}components:\n  - slot: main\n    {body}"
+        )
+    };
+    let errors = |spec: String| {
+        let (checked, _) = f.call("check_panel_spec", json!({"spec": spec}));
+        checked["errors"].as_array().cloned().unwrap_or_default()
+    };
+    // The page is not in the copy: refused, with what to do instead.
+    for at in ["layout", "header"] {
+        let found = errors(web(at, "web/canvas.html"));
+        assert_eq!(found.len(), 1, "{at}: {found:?}");
+        let said = found[0]["message"].as_str().unwrap();
+        assert!(
+            said.starts_with("no page named \"web/canvas.html\" is in the project. A panel writer can write a panel and documents, never a page. Show it with the built-in component that shows this ("),
+            "{said}"
+        );
+        assert!(said.contains("view.diagram"), "{said}");
+        assert!(
+            said.ends_with("or, leave it out and say in your answer what you left out and why"),
+            "{said}"
+        );
+    }
+    let (refused, error) = f.call(
+        "write_panel_spec",
+        json!({"spec": web("layout", "web/canvas.html")}),
+    );
+    assert!(error, "{refused}");
+    assert!(
+        !f.workspace
+            .path()
+            .join(".polywright/panels/canvas.yaml")
+            .exists()
+    );
+    // A path that cannot name a project file says so, once.
+    let found = errors(web("layout", "../canvas.html"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    // A page the copy has is written; the host opens a name as written, so
+    // one with stray spaces is refused with the name quoted as typed.
+    std::fs::create_dir_all(f.workspace.path().join("web")).unwrap();
+    std::fs::write(f.workspace.path().join("web/canvas.html"), "<html></html>").unwrap();
+    let found = errors(web("layout", " web/canvas.html "));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("no page named \" web/canvas.html \" is in the project."),
+        "{found:?}"
+    );
+    let (written, error) = f.call(
+        "write_panel_spec",
+        json!({"spec": web("header", "web/canvas.html")}),
+    );
+    assert!(!error, "{written}");
+    // A component with no marked prop is untouched.
+    assert!(errors(spec("canvas")).is_empty());
+    // A page only the project has (in a folder its ignore files leave out of
+    // the copy) is there too, with or without a copy; with neither, it is not.
+    std::fs::create_dir_all(f.root().join("dist")).unwrap();
+    std::fs::write(f.root().join("dist/index.html"), "<html></html>").unwrap();
+    assert!(errors(web("layout", "dist/index.html")).is_empty());
+    f.desk(|desk| {
+        desk.panels = vec!["canvas".to_owned()];
+        desk.workspace = None;
+    });
+    assert!(errors(web("layout", "dist/index.html")).is_empty());
+    assert_eq!(errors(web("layout", "web/none.html")).len(), 1);
+}
+
+#[test]
 fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     let f = fixture();
     f.desk(|desk| desk.panels = vec!["shots".to_owned()]);

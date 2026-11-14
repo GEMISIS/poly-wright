@@ -257,3 +257,15 @@ fn only_the_packs_whose_controls_act_on_what_a_view_shows_say_so() {
         .collect();
     assert_eq!(acting, ["ctl.navigate", "ctl.pixel_edit", "ctl.transport"]);
 }
+
+#[test]
+fn the_props_that_name_a_project_file_are_marked_in_the_catalog() {
+    let catalog = Catalog::builtin();
+    let marked: Vec<(&str, Vec<&str>)> = catalog
+        .components
+        .values()
+        .map(|component| (component.id.as_str(), component.project_files()))
+        .filter(|(_, files)| !files.is_empty())
+        .collect();
+    assert_eq!(marked, [("view.web", vec!["entry"])]);
+}

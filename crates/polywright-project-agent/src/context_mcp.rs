@@ -980,9 +980,19 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
                 model = docs.model(model);
             }
             let options = panel_spec::ValidateOptions::default();
-            let mut found = panel_spec::validate_all(&spec, &Catalog::builtin(), &model, &options);
+            let catalog = Catalog::builtin();
+            let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
             found.extend(crate::apply_buttons::notes(&spec, &run.store));
             found.extend(docs.iter().flat_map(|docs| docs.diagram_errors(&spec)));
+            let project = run.store.root();
+            let places: Vec<&Path> = run
+                .desk
+                .workspace
+                .as_deref()
+                .into_iter()
+                .chain(project.as_deref())
+                .collect();
+            found.extend(crate::run_docs::page_errors(&spec, &catalog, &places));
             coach(Some(&spec), found)
         }
         Err(error) => coach(None, vec![error]),

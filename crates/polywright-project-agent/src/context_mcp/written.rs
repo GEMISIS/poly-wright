@@ -257,13 +257,75 @@ pub struct PlannedMain {
     pub component: String,
     /// What it is, as the request names it.
     pub what: String,
+    /// The page of the project it shows, when the component shows one of
+    /// the project's files (`view.web`); a record made before there was
+    /// one has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+}
+
+/// The page of the project a main shows: none for a component that shows
+/// none, otherwise `entry` (trimmed: it is the planner's argument, and the
+/// record is what the writer is then told to write), which must be a file in
+/// the run's copy or the project ([`crate::run_docs::page_problem`]). A panel
+/// writer writes a panel and its documents, never a page, so a page neither
+/// has is refused, with the catalog's built-in views that show
+/// graphs, diagrams, charts and tables to plan instead.
+fn main_page(
+    run: &super::Run,
+    catalog: &panel_spec::catalog::Catalog,
+    component: &str,
+    entry: Option<String>,
+) -> Result<Option<String>, PanelError> {
+    if catalog.components[component].project_files().is_empty() {
+        return Ok(None);
+    }
+    let instead = || {
+        crate::run_docs::page_advice(
+            catalog,
+            "Plan the built-in component that shows this",
+            "when only a page of the project's own will do, record no main, plan what the \
+             built-in parts can show, and say in the answer that a coding task must build the \
+             page first",
+        )
+    };
+    let entry = entry
+        .map(|entry| entry.trim().to_owned())
+        .unwrap_or_default();
+    let refuse = |message: String| {
+        Err(PanelError::new(ErrorCode::SchemaViolation, message).actual(entry.clone()))
+    };
+    if entry.is_empty() {
+        return refuse(format!(
+            "{component} shows a page of the project: name it as \"entry\", a file the project \
+             has. {}",
+            instead()
+        ));
+    }
+    let project = run.store.root();
+    let places: Vec<&Path> = run
+        .desk
+        .workspace
+        .as_deref()
+        .into_iter()
+        .chain(project.as_deref())
+        .collect();
+    match crate::run_docs::page_problem(&entry, &places) {
+        Some(problem @ crate::run_docs::PageProblem::Missing(_)) => {
+            refuse(format!("{}. {}", problem.words(), instead()))
+        }
+        Some(problem) => refuse(problem.words()),
+        None => Ok(Some(entry)),
+    }
 }
 
 /// `plan_main`: replace, on the run's desk, what the plan stage recorded
 /// each panel is for with the set `args` gives (empty clears it), where
 /// PolyWright reads it when the task ends ([`mains_of`]). Each component
 /// must be one of the catalog's, and each panel one the run may write: a
-/// panel its desk names, or a new one, as many as its desk allows. Nothing
+/// panel its desk names, or a new one, as many as its desk allows; a
+/// component that shows a page of the project needs one the run's copy has
+/// ([`main_page`]). Nothing
 /// is kept unless all of them are.
 pub(super) fn plan_main(run: &super::Run, args: &Value) -> Result<Value, PanelError> {
     let super::args::Mains { mains } = super::args::parse(args)?;
@@ -275,6 +337,7 @@ pub(super) fn plan_main(run: &super::Run, args: &Value) -> Result<Value, PanelEr
         panel,
         component,
         what,
+        entry,
     } in mains
     {
         let component = component.trim().to_string();
@@ -309,7 +372,15 @@ pub(super) fn plan_main(run: &super::Run, args: &Value) -> Result<Value, PanelEr
             )
             .actual(panel));
         }
-        kept.push((panel, PlannedMain { component, what }));
+        let entry = main_page(run, &catalog, &component, entry)?;
+        kept.push((
+            panel,
+            PlannedMain {
+                component,
+                what,
+                entry,
+            },
+        ));
     }
     let dir = run.staged.dir().join(MAIN_DIR);
     let gone = std::fs::remove_dir_all(&dir).or_else(|error| match error.kind() {

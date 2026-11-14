@@ -41,6 +41,26 @@ fn a_look_is_known_by_its_spec_and_the_documents_it_binds() {
 }
 
 #[test]
+fn a_page_prop_that_is_not_a_plain_string_is_left_to_the_spec_check() {
+    let here = tempfile::tempdir().unwrap();
+    let places = [here.path()];
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    let web = |props: &str| {
+        let text = format!(
+            "panel_id: w\ntitle: W\nlayout: main\ncomponents:\n  - slot: main\n    component: view.web\n{props}"
+        );
+        panel_spec::yaml::parse_panel(&text).unwrap()
+    };
+    let errors = |props: &str| page_errors(&web(props), &catalog, &places);
+    assert!(errors("").is_empty());
+    assert!(errors("    props: { entry: 5 }\n").is_empty());
+    assert_eq!(errors("    props: { entry: a.html }\n").len(), 1);
+    // With no place known, only the name is checked.
+    let none = page_errors(&web("    props: { entry: a.html }\n"), &catalog, &[]);
+    assert!(none.is_empty());
+}
+
+#[test]
 fn a_diagram_bound_to_a_document_that_does_not_draw_is_refused() {
     let copy = copy_with("# Map\n\n```mermaid\nflowchart TD\n  a -->\n```\n");
     let docs = RunDocs::new(copy.path());
