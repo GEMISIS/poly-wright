@@ -1070,6 +1070,7 @@ fn the_plan_runs_one_text_stage_on_the_design_s_plan_model_or_the_open_role() {
         "Plan Forest Temple's tiles, then make its sheet"
     );
     let told = [RepairDiff {
+        off: None,
         file: None,
         params: Vec::new(),
         check: "/tiles/1/name".to_owned(),

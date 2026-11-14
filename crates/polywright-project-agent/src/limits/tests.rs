@@ -3,7 +3,7 @@
 
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
-use polywright_core::capability::limits::{Limits, note_shortfall};
+use polywright_core::capability::limits::{Limits, note_take};
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::settings::UserSettings;
@@ -69,7 +69,7 @@ fn lyria_002() -> ModelInfo {
 /// `limits` with Lyria seen to make 30.8 s of 60 asked.
 fn seen_short() -> Limits {
     let mut limits = Limits::new();
-    note_shortfall(
+    note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),
@@ -155,7 +155,7 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     // A clip is held to what the video model was seen to make the same.
     let clips = project(60, vec![muse(), veo()], {
         let mut limits = Limits::new();
-        note_shortfall(&mut limits, "veo-3.1-fast", (12.0, 8.0), Utc::now());
+        note_take(&mut limits, "veo-3.1-fast", (12.0, 8.0), Utc::now());
         limits
     });
     let cutscene: KindDef = toml::from_str(CUTSCENE).unwrap();
@@ -474,6 +474,7 @@ fn a_task_read_back_from_its_record_was_made_on_the_model_its_record_says_it_sta
     task.specialist = "composer".to_string();
     let plan = ItemPlan {
         passed_over: Some(PassedOver {
+            long: Vec::new(),
             stage: "compose".to_string(),
             asked_ms: 60_000,
             gone: vec![("lyria-3-clip-preview".to_string(), 30_800)],
@@ -492,7 +493,7 @@ fn a_task_read_back_from_its_record_was_made_on_the_model_its_record_says_it_sta
     // Its shortfall is laid to that model, and the one left out has none.
     let wav = crate::tests::wrong_files::wav(45.0);
     unit.service
-        .note_shortfall(&task, (&catalog, &pond, "music"), (&wav, "audio/wav"));
+        .note_take(&task, (&catalog, &pond, "music"), (&wav, "audio/wav"), true);
     let kept = polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
         .unwrap()
         .limits;
@@ -520,25 +521,25 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
     // length as asked: no news.
     let part = (&catalog, &pond, "music");
     unit.service
-        .note_shortfall(&task, part, (b"not a sound", "audio/wav"));
+        .note_take(&task, part, (b"not a sound", "audio/wav"), true);
     let png = crate::tests::support::png();
     unit.service
-        .note_shortfall(&task, part, (&png, "image/png"));
+        .note_take(&task, part, (&png, "image/png"), true);
     unit.service
-        .note_shortfall(&task, (&catalog, &pond, "map"), (&wav, "audio/wav"));
+        .note_take(&task, (&catalog, &pond, "map"), (&wav, "audio/wav"), true);
     let whole = crate::tests::wrong_files::wav(60.0);
     unit.service
-        .note_shortfall(&task, part, (&whole, "audio/wav"));
+        .note_take(&task, part, (&whole, "audio/wav"), true);
     assert!(seen(&unit).is_empty());
     // A task that is no project agent's: the model isn't known.
     task.specialist = "coder".to_string();
     unit.service
-        .note_shortfall(&task, part, (&wav, "audio/wav"));
+        .note_take(&task, part, (&wav, "audio/wav"), true);
     assert!(seen(&unit).is_empty());
     // The composer's: noted.
     task.specialist = "composer".to_string();
     unit.service
-        .note_shortfall(&task, part, (&wav, "audio/wav"));
+        .note_take(&task, part, (&wav, "audio/wav"), true);
     let noted = seen(&unit);
     let short = noted["lyria-3-clip-preview"].seconds.as_ref().unwrap();
     assert_eq!((short.asked, short.made), (60.0, 30.8));
@@ -547,10 +548,10 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
     unit.rig.settings.fail.set("save");
     let shorter = crate::tests::wrong_files::wav(20.0);
     unit.service
-        .note_shortfall(&task, part, (&shorter, "audio/wav"));
+        .note_take(&task, part, (&shorter, "audio/wav"), true);
     let longer = crate::tests::wrong_files::wav(40.0);
     unit.service
-        .note_shortfall(&task, part, (&longer, "audio/wav"));
+        .note_take(&task, part, (&longer, "audio/wav"), true);
     unit.rig.settings.fail.clear("save");
     assert_eq!(
         seen(&unit)["lyria-3-clip-preview"]
@@ -559,5 +560,172 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
             .unwrap()
             .made,
         30.8
+    );
+}
+
+/// `limits` with the clip model seen to make 30.8 s of 60 asked and
+/// lyria-002 54.9 s of 45 asked.
+fn seen_both_ways() -> Limits {
+    let mut limits = seen_short();
+    note_take(&mut limits, "lyria-002", (45.0, 54.9), Utc::now());
+    limits
+}
+
+#[test]
+fn a_take_refused_as_too_long_records_its_model_and_one_that_lands_corrects_it() {
+    let unit = project(60, vec![muse(), lyria()], Limits::new());
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    let seen = |unit: &Unit| {
+        polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
+            .unwrap()
+            .limits
+    };
+    let part = (&catalog, &pond, "music");
+    let long = crate::tests::wrong_files::wav(70.0);
+    let short = crate::tests::wrong_files::wav(30.0);
+    // A file that is not the model's own take (a joined part, an edit's)
+    // teaches nothing, too long or too short.
+    unit.service
+        .note_take(&task, part, (&long, "audio/wav"), false);
+    unit.service
+        .note_take(&task, part, (&short, "audio/wav"), false);
+    assert!(seen(&unit).is_empty());
+    unit.service
+        .note_take(&task, part, (&long, "audio/wav"), true);
+    let kept = seen(&unit);
+    let over = kept["lyria-3-clip-preview"].overrun.as_ref().unwrap();
+    assert_eq!((over.asked, over.made), (60.0, 70.0));
+    // A part that lands but is no model's own corrects nothing.
+    unit.service.note_landed(&task, part, "audio/wav", false);
+    assert_eq!(seen(&unit), kept);
+    // One the model made that lands where the record says it can't (60 s
+    // of 60, under the 70 it was seen to make) drops that record, and a
+    // part with no length asks nothing.
+    unit.service
+        .note_landed(&task, (&catalog, &pond, "cover"), "image/png", true);
+    assert_eq!(seen(&unit), kept);
+    unit.service.note_landed(&task, part, "audio/wav", true);
+    assert!(seen(&unit).is_empty(), "{:?}", seen(&unit));
+    // With no record kept, nothing is looked up; with one, a task that is
+    // no project agent's names no model.
+    unit.service.note_landed(&task, part, "audio/wav", true);
+    unit.service
+        .note_take(&task, part, (&long, "audio/wav"), true);
+    task.specialist = "coder".to_string();
+    unit.service.note_landed(&task, part, "audio/wav", true);
+    assert!(!seen(&unit).is_empty());
+}
+
+#[test]
+fn a_dispatch_between_what_two_recorded_models_make_is_refused_with_both_lengths() {
+    let unit = project(45, vec![muse(), lyria(), lyria_002()], seen_both_ways());
+    let refused = unit
+        .service
+        .length_refusal("level/pond-hop", (Some("music"), "composer"))
+        .unwrap();
+    assert_eq!(
+        refused.said,
+        "Not started, so nothing was spent: level/pond-hop's music at /seconds: expected a sound \
+         of at most 30.8 s or of at least 54.9 s: no model connected that makes it makes a length \
+         between, found 45 s. make it in 2 segments of at most 30.8 s and join them: the agent \
+         that makes it needs a stage that makes the segments one after another, each told how \
+         the last one ended, and a join stage that calls items__media_join with them and names \
+         this part; or change seconds to 30.8 or less or to 54.9 or more, or connect a model \
+         that makes a sound that long. lyria-3-clip-preview makes about 30.8 s; lyria-002 makes \
+         about 54.9 s or more."
+    );
+    assert_eq!(refused.held, vec!["seconds".to_owned()]);
+    assert_eq!(
+        refused.set_by,
+        vec![
+            "level/pond-hop's own field `seconds` sets its music's seconds: to change it for \
+             level/pond-hop, save that field, then have its music made again."
+                .to_owned()
+        ]
+    );
+    // A length the longer model reaches, or one both are too long for and
+    // the shorter reaches, is not refused.
+    let reached = project(60, vec![muse(), lyria(), lyria_002()], seen_both_ways());
+    assert_eq!(
+        reached
+            .service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
+        None
+    );
+    let short = project(30, vec![muse(), lyria(), lyria_002()], seen_both_ways());
+    assert_eq!(
+        short
+            .service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
+        None
+    );
+}
+
+#[test]
+fn a_dispatch_under_what_every_model_makes_is_refused_with_the_least_and_no_segments() {
+    let mut limits = Limits::new();
+    note_take(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (10.0, 30.8),
+        Utc::now(),
+    );
+    note_take(&mut limits, "lyria-002", (45.0, 54.9), Utc::now());
+    let unit = project(20, vec![muse(), lyria(), lyria_002()], limits);
+    let refused = unit
+        .service
+        .length_refusal("level/pond-hop", (Some("music"), "composer"))
+        .unwrap();
+    assert_eq!(
+        refused.said,
+        "Not started, so nothing was spent: level/pond-hop's music at /seconds: expected a sound \
+         of at least 30.8 s: no model connected that makes it makes a shorter one, found 20 s. \
+         raise seconds to 30.8 or more, or connect a model that makes a shorter sound. \
+         lyria-3-clip-preview makes about 30.8 s or more; lyria-002 makes about 54.9 s or more."
+    );
+    assert_eq!(refused.held, vec!["seconds".to_owned()]);
+}
+
+#[test]
+fn a_model_with_no_record_on_the_side_that_matters_is_tried() {
+    // The clip model is short of 45 s, lyria-002 has no record: nothing is
+    // refused, and the first take teaches it.
+    let unit = project(45, vec![muse(), lyria(), lyria_002()], seen_short());
+    assert_eq!(
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
+        None
+    );
+    // Too long for a 30 s ask is no record of what it makes of 90 s.
+    let mut limits = Limits::new();
+    note_take(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (30.0, 40.0),
+        Utc::now(),
+    );
+    let unit = project(90, vec![muse(), lyria()], limits);
+    assert_eq!(
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
+        None
+    );
+}
+
+#[test]
+fn the_model_designer_is_told_the_least_a_model_makes_beside_the_most() {
+    let unit = project(60, vec![muse(), lyria()], seen_both_ways());
+    assert_eq!(
+        unit.service.known_limits(),
+        json!({
+            "lyria-002": {"least": 54.9},
+            "lyria-3-clip-preview": {"seconds": 30.8},
+        })
     );
 }

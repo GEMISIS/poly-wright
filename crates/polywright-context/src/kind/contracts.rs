@@ -405,6 +405,14 @@ pub fn exceeds(seconds: f64, limit: f64) -> bool {
     seconds > band(limit).1
 }
 
+/// Whether a `seconds` asked of a model that makes at least `least` is
+/// less than it makes: `least` is past the longest length a spec of
+/// `seconds` admits ([`band`]), so what it makes is refused at landing,
+/// as too long.
+pub fn falls_below(seconds: f64, least: f64) -> bool {
+    least > band(seconds).1
+}
+
 /// The most segments one part is made in: past them a length is refused
 /// at design, however it would be joined, so a spec can't ask for a run
 /// of paid requests without end.
@@ -432,7 +440,6 @@ fn what(contract: Contract) -> &'static str {
 /// spec.
 pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError {
     let what = what(contract);
-    let count = segments_for(seconds, limit);
     ContractError::new(
         "/seconds",
         format!(
@@ -442,10 +449,70 @@ pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError
         format!("{seconds} s"),
     )
     .fix(format!(
+        "{}; or lower seconds to {limit} or less, or connect a model that makes a {what} that \
+         long",
+        in_segments(seconds, limit)
+    ))
+    .held_by(&["seconds"])
+}
+
+/// How a sound of `seconds` is made from segments of at most `limit`
+/// seconds, the most a model makes in one request: the first fix the
+/// refusals that segments help with offer.
+fn in_segments(seconds: f64, limit: f64) -> String {
+    let count = segments_for(seconds, limit);
+    format!(
         "make it in {count} segments of at most {limit} s and join them: the agent that makes it \
          needs a stage that makes the segments one after another, each told how the last one \
-         ended, and a join stage that calls items__media_join with them and names this part; \
-         or lower seconds to {limit} or less, or connect a model that makes a {what} that long"
+         ended, and a join stage that calls items__media_join with them and names this part"
+    )
+}
+
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when the models connected that could make it make at most
+/// `limit` seconds (the most any that makes less was seen to make in one
+/// request) or at least `least` (the least any that makes more is taken
+/// to make): a dispatch's refusal, which the caller follows with what each
+/// model makes. Segments of the shorter length join to it. Its pointer is
+/// into the spec.
+pub fn between_models(
+    contract: Contract,
+    seconds: f64,
+    (limit, least): (f64, f64),
+) -> ContractError {
+    let what = what(contract);
+    ContractError::new(
+        "/seconds",
+        format!(
+            "a {what} of at most {limit} s or of at least {least} s: no model connected that \
+             makes it makes a length between"
+        ),
+        format!("{seconds} s"),
+    )
+    .fix(format!(
+        "{}; or change seconds to {limit} or less or to {least} or more, or connect a model \
+         that makes a {what} that long",
+        in_segments(seconds, limit)
+    ))
+    .held_by(&["seconds"])
+}
+
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when every model connected that could make it makes more:
+/// at least `least` seconds, the least any is taken to make. A dispatch's
+/// refusal, which the caller follows with what each model makes. Its
+/// pointer is into the spec.
+pub fn under_least(contract: Contract, seconds: f64, least: f64) -> ContractError {
+    let what = what(contract);
+    ContractError::new(
+        "/seconds",
+        format!(
+            "a {what} of at least {least} s: no model connected that makes it makes a shorter one"
+        ),
+        format!("{seconds} s"),
+    )
+    .fix(format!(
+        "raise seconds to {least} or more, or connect a model that makes a shorter {what}"
     ))
     .held_by(&["seconds"])
 }

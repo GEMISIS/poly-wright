@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use polywright_context::testing::Seed;
-use polywright_core::capability::limits::{Limits, note_shortfall};
+use polywright_core::capability::limits::{Limits, note_take};
 use polywright_core::kind::KindDef;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
@@ -57,7 +57,7 @@ fn join_stage(slot: &str) -> Value {
 fn project(short: bool, graph: Value) -> Unit {
     let mut limits = Limits::new();
     if short {
-        note_shortfall(
+        note_take(
             &mut limits,
             "lyria-3-clip-preview",
             (60.0, 30.8),

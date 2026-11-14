@@ -166,7 +166,8 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
                 "one of 70.0 s",
             )
             .fix("make it again at the spec's length")
-            .held_by(&["seconds"]),
+            .held_by(&["seconds"])
+            .off(panel_spec::contract::Off::Over),
         },
         WrongFile {
             item: "portrait/frog",

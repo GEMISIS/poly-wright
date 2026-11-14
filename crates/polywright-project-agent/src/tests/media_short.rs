@@ -6,7 +6,7 @@
 use chrono::Utc;
 use polywright_backend::TaskRequest;
 use polywright_core::capability::ModelInfo;
-use polywright_core::capability::limits::{Limits, note_shortfall};
+use polywright_core::capability::limits::{Limits, note_take};
 use polywright_core::settings::UserSettings;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use serde_json::{Value, json};
@@ -45,7 +45,7 @@ fn two_makers() -> polywright_core::specialist::ProjectSpecialist {
 fn seen_short(seen: &[(&str, f64)]) -> UserSettings {
     let mut limits = Limits::new();
     for (model, made) in seen {
-        note_shortfall(&mut limits, model, (60.0, *made), Utc::now());
+        note_take(&mut limits, model, (60.0, *made), Utc::now());
     }
     UserSettings {
         limits,

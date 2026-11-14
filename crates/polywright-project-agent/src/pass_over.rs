@@ -1,13 +1,15 @@
-//! Running a task without the models recorded as too short for it.
+//! Running a task without the models recorded as too short, or too long,
+//! for it.
 //!
 //! What PolyWright learned of how long a model's sound or clip runs
 //! ([`polywright_core::capability::limits`]) is held to when a task
-//! starts: the models its agent's stage lists that are recorded short of
-//! the length its part asks are left out of that run's graph, so the next
-//! one set up runs, never the one that came back short again
-//! ([`Service::pass_over_short`]). When no listed model is left that is
-//! set up, the run goes to other models set up for the stage's purpose
-//! that are not recorded short, picked as a fallback is. The saved agent
+//! starts: the models its agent's stage lists that are recorded as making
+//! less or more than the length its part asks ([`limits::reach`]) are
+//! left out of that run's graph, so the next one set up runs, never the
+//! one that came back short (or long) again ([`Service::pass_over_short`]).
+//! When no listed model is left that is set up, the run goes to other
+//! models set up for the stage's purpose that reach it, picked as a
+//! fallback is. The saved agent
 //! is not changed.
 //!
 //! What was done is kept with the task ([`PassedOver`]), so what the run
@@ -15,7 +17,7 @@
 //! say it when it ends, after a reopen as before ([`note_passed_over`]).
 
 use polywright_backend::tools::DispatchArgs;
-use polywright_core::capability::limits::{self, exceeds, makers_for};
+use polywright_core::capability::limits::{self, Reach, makers_for};
 use polywright_core::capability::lookup::Query;
 use polywright_core::capability::resolve::{Catalog, StageNeed};
 use polywright_core::capability::{Direction, overlaps};
@@ -87,13 +89,27 @@ fn said_millis(milliseconds: u64) -> String {
     said_seconds(milliseconds as f64 / 1000.0)
 }
 
+/// What `model` makes, as `reach` stands to a length asked of it: "about
+/// N s", or "about N s or more" for one that makes more. The one way a
+/// refusal up front and a pass-over say it.
+pub(crate) fn said_reach(model: &str, reach: Reach) -> String {
+    match reach {
+        Reach::Short(most) => format!("{model} makes about {} s", said_seconds(most)),
+        Reach::Long(least) => format!("{model} makes about {} s or more", said_seconds(least)),
+        Reach::Reaches => format!("{model} may make it"),
+    }
+}
+
 /// What a task says of the models its run was started without, and what
-/// it started on: each model's name and what it makes, what was asked once.
+/// it started on: each model's name and what it makes ("or more" for one
+/// left out as making too much), what was asked once.
 pub(crate) fn passed_over_words(passed: &PassedOver) -> String {
-    let each: Vec<String> = passed
-        .gone
-        .iter()
-        .map(|(model, made)| format!("{model} makes about {} s", said_millis(*made)))
+    let seconds = |made: &u64| *made as f64 / 1000.0;
+    let short = (passed.gone.iter()).map(|(model, made)| (model, Reach::Short(seconds(made))));
+    let long = (passed.long.iter()).map(|(model, made)| (model, Reach::Long(seconds(made))));
+    let each: Vec<String> = short
+        .chain(long)
+        .map(|(model, reach)| said_reach(model, reach))
         .collect();
     let (them, list) = match each.split_last() {
         Some((last, rest)) if !rest.is_empty() => {
@@ -133,8 +149,8 @@ pub(crate) fn note_passed_over(
 impl Service {
     /// Start the task of `args`, whose graph is `graph` and plan `plan`,
     /// without the models recorded as unable to make as long a sound or
-    /// clip as the spec of the part it fills asks for
-    /// ([`dropped_short`]), and keep in `plan` what was done. Nothing
+    /// clip as the spec of the part it fills asks for, or as making a
+    /// longer one ([`dropped_short`]), and keep in `plan` what was done. Nothing
     /// changes for a task with no such part or plan, one whose agent makes
     /// the part in segments, or one with no model set up able to run it
     /// (the refusal up front, [`Service::length_refusal`], is for that).
@@ -186,10 +202,7 @@ impl Service {
             needs_tools: false,
             family: None,
         };
-        let reaches = |name: &str| {
-            let seen = limits.get(name).and_then(limits::Observed::limit);
-            seen.is_none_or(|most| !exceeds(asked, most))
-        };
+        let reaches = |name: &str| limits::reach(&limits, name, asked).reaches();
         let others = other_makers(&query, (&catalog, &unfit, &registry), &reaches);
         plan.passed_over = dropped_short(graph, &stage, (&makers, &limits, &others), asked);
     }

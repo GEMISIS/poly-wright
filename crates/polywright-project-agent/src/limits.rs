@@ -7,12 +7,13 @@
 //! catalog says how long a model's clip can be, so PolyWright learns it
 //! from what lands:
 //!
-//! - **Learning** ([`Service::note_shortfall`]): a sound or clip landing
-//!   refuses for its length, shorter than its spec asked, is kept in the
-//!   user's settings by the bare name of the model that made it: the one
-//!   the stage making that family runs on now, as the agent's graph names
-//!   it once routed ([`Service::made_on`]), the way a provider's refusal
-//!   is laid to one ([`crate::media_refusal`]). A success never writes.
+//! - **Learning** ([`Service::note_take`]): a sound or clip landing
+//!   refuses for its length, shorter or longer than its spec asked, is
+//!   kept in the user's settings by the bare name of the model that made
+//!   it: the one the stage making that family runs on now, as the agent's
+//!   graph names it once routed ([`Service::made_on`]), the way a
+//!   provider's refusal is laid to one ([`crate::media_refusal`]). A
+//!   success writes only to correct a record it shows wrong.
 //! - **Holding to** ([`Service::ceilings`]): the models set up that could
 //!   make each media type for each purpose have a ceiling once every one
 //!   was seen to fall short. The design check refuses a kind's spec over
@@ -24,13 +25,19 @@
 //!   ([`over_limit`]), whose fix is segments and a join: a part an agent
 //!   makes in segments and joins ([`crate::segments`]) is never refused
 //!   for its length.
+//! - **Between models**: a length every model that could make a part is
+//!   known to miss, some making less and some more ([`limits::reach`]),
+//!   is no ceiling, so only a dispatch refuses it, with what each model
+//!   makes ([`between_models`], or [`under_least`] when every one makes
+//!   more). The design check and the gap review hold
+//!   to the ceiling alone.
 
 use chrono::Utc;
 use panel_spec::contract::ContractError;
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
 use polywright_context::measure;
 use polywright_core::capability::limits::{
-    self, Ceiling, Observed, ceiling_of, exceeds, makers_for, over_limit,
+    self, Ceiling, Reach, between_models, ceiling_of, exceeds, makers_for, over_limit, under_least,
 };
 use polywright_core::capability::overlaps;
 use polywright_core::capability::resolve::{Catalog, bare_id};
@@ -43,7 +50,7 @@ use serde_json::{Value, json};
 
 use crate::data_parts::said;
 use crate::designing::Ready;
-use crate::pass_over::{said_seconds, started_on, timed_need};
+use crate::pass_over::{said_reach, started_on, timed_need};
 use crate::repair;
 use crate::service::Service;
 
@@ -145,24 +152,34 @@ impl Service {
     }
 
     /// The known limits as the model designer is told them:
-    /// `{"<model>": {"seconds": <the most it is known to make>}}`, a
-    /// documented limit or a correction counted as a shortfall is
-    /// ([`polywright_core::capability::limits::Observed::limit`]).
+    /// `{"<model>": {"seconds": <the most it is known to make>, "least":
+    /// <the least it is taken to make>}}`, each side only when it is
+    /// known: a documented limit or a correction counted as a shortfall
+    /// is ([`limits::Observed::limit`]), the least from what it made when asked
+    /// for less ([`limits::Observed::least`]).
     pub(crate) fn known_limits(&self) -> Value {
         let limits = self.user_settings().limits;
         let known = limits.iter().filter_map(|(model, seen)| {
-            let seconds = seen.limit()?;
-            Some((model.clone(), json!({"seconds": seconds})))
+            let sides = [("seconds", seen.limit()), ("least", seen.least())];
+            let said: serde_json::Map<String, Value> = sides
+                .into_iter()
+                .filter_map(|(side, seconds)| Some((side.to_string(), json!(seconds?))))
+                .collect();
+            (!said.is_empty()).then(|| (model.clone(), Value::Object(said)))
         });
         Value::Object(known.collect())
     }
 
     /// Why a task of the project agent `agent` filling `target`'s part
     /// `slot` (else its first sound or clip) can't start, in a sentence:
-    /// the part's spec asks for more than every model that could make it
-    /// was seen to make, so the run would be refused at landing. `None`
-    /// with no such part, when a model may well make it, or when `agent`
-    /// makes it in segments and joins them.
+    /// every model that could make it is known to miss the length its
+    /// spec asks ([`limits::reach`]), so the run would be refused at
+    /// landing. When every one makes less, the ceiling's finding
+    /// ([`over_limit`]); when some make less and some more,
+    /// [`between_models`]; when every one makes more, [`under_least`];
+    /// each followed by what each model makes. `None` with no such part, when a
+    /// model may well make it, or when `agent` makes it in segments and
+    /// joins them.
     pub(crate) fn length_refusal(
         &self,
         target: &str,
@@ -198,16 +215,39 @@ impl Service {
             order: &snapshot.2,
         };
         let makers = makers_for(&cast, &self.unfit_marks(), &timed.mime, timed.purpose);
-        let ceiling = limits::ceiling(&makers, &limits).filter(|most| exceeds(asked, *most))?;
+        // Each model that could make it, as its records stand to the ask:
+        // refused only when every one is known to miss it.
+        let mut each: Vec<(String, Reach)> = Vec::new();
+        for maker in &makers {
+            let model = bare_id(&maker.model).to_string();
+            let reach = limits::reach(&limits, &model, asked);
+            if reach.reaches() {
+                return None;
+            }
+            each.push((model, reach));
+        }
+        // The most any that makes less makes, and the least any that makes
+        // more does: segments of the first join to the length, the second
+        // reaches nothing shorter.
+        let side = |long: bool| {
+            let seconds = each
+                .iter()
+                .filter_map(move |(_, reach)| match (reach, long) {
+                    (Reach::Short(seconds), false) | (Reach::Long(seconds), true) => Some(*seconds),
+                    _ => None,
+                });
+            seconds.reduce(if long { f64::min } else { f64::max })
+        };
+        let error = match (side(false), side(true)) {
+            (Some(limit), None) => over_limit(contract, asked, limit),
+            (Some(limit), Some(least)) => between_models(contract, asked, (limit, least)),
+            (None, Some(least)) => under_least(contract, asked, least),
+            (None, None) => return None,
+        };
         let named = format!("{key}'s {}", part.name);
-        let error = over_limit(contract, asked, ceiling);
-        let reached: Vec<String> = makers
+        let reached: Vec<String> = each
             .iter()
-            .flat_map(|maker| {
-                let model = bare_id(&maker.model);
-                let seen = limits.get(model).and_then(Observed::limit);
-                seen.map(|seconds| format!("{model} makes about {} s", said_seconds(seconds)))
-            })
+            .map(|(model, reach)| said_reach(model, *reach))
             .collect();
         let item = key.to_string();
         let errors = [error];
@@ -256,32 +296,66 @@ impl Service {
     }
 
     /// Keep what landing learned of `task`'s model from `bytes` (a file of
-    /// the type `mime`) refused for the part `slot` of `record`: when it
-    /// is a sound or clip shorter than the spec asked, and the model that
-    /// made it is known ([`Self::made_on`]), the shortfall goes in the
-    /// user's settings ([`limits::note_shortfall`]). Anything else is no
+    /// the type `mime`), refused for the part `slot` of `record`, when it
+    /// is a sound or clip shorter or longer than the spec asked and the
+    /// model that made it is known ([`Self::made_on`]): it goes in the
+    /// user's settings ([`limits::note_take`]). Only a file `own` to the
+    /// model (fetched from its run) teaches anything: a part joined from
+    /// segments, or an edit's, is not one take of it. Anything else is no
     /// news.
-    pub(crate) fn note_shortfall(
+    pub(crate) fn note_take(
         &self,
         task: &TaskRecord,
         (catalog, record, slot): (&KindCatalog, &ItemRecord, &str),
         (bytes, mime): (&[u8], &str),
+        own: bool,
     ) {
-        let Some((_, asked)) = asked_length(catalog, record, slot) else {
+        let asked = asked_length(catalog, record, slot).filter(|_| own);
+        let Some((_, asked)) = asked else {
             return;
         };
         let Some(made) = made_length(bytes, mime) else {
             return;
         };
-        if !exceeds(asked, made) {
+        let Some(model) = self.made_on(task, mime) else {
+            return;
+        };
+        self.note_limits(|limits| limits::note_take(limits, &model, (asked, made), Utc::now()));
+    }
+
+    /// A sound or clip of the type `mime` that `task`'s model made, `own`
+    /// to it as [`Self::note_take`] says, landed on the part `slot` of
+    /// `record`, so within its spec's length by the check it passed: drop
+    /// what the model's record says wrong of that length
+    /// ([`limits::note_landed`]). Nothing is measured, and the model is
+    /// looked up only when some record is kept.
+    pub(crate) fn note_landed(
+        &self,
+        task: &TaskRecord,
+        (catalog, record, slot): (&KindCatalog, &ItemRecord, &str),
+        mime: &str,
+        own: bool,
+    ) {
+        let asked = asked_length(catalog, record, slot).filter(|_| own);
+        let Some((_, asked)) = asked else {
+            return;
+        };
+        if self.user_settings().limits.is_empty() {
             return;
         }
         let Some(model) = self.made_on(task, mime) else {
             return;
         };
+        self.note_limits(|limits| limits::note_landed(limits, &model, asked));
+    }
+
+    /// Apply `note` to the user's limits, and save them when it says they
+    /// changed; settings that can't be saved are warned about.
+    fn note_limits(&self, note: impl FnOnce(&mut limits::Limits) -> bool) {
         let mut settings = self.user_settings();
-        let noted = limits::note_shortfall(&mut settings.limits, &model, (asked, made), Utc::now());
-        if noted && let Err(error) = self.settings.save(&settings) {
+        if note(&mut settings.limits)
+            && let Err(error) = self.settings.save(&settings)
+        {
             self.warn(format!("Could not save your settings: {error}"));
         }
     }

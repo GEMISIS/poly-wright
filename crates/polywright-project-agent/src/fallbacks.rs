@@ -25,14 +25,14 @@
 //! the stage keeps another, so a retired model is not tried first again.
 //!
 //! [`dropped_short`] does the same for a model recorded as unable to make
-//! as long a sound or clip as a part's spec asks
+//! as long a sound or clip as a part's spec asks, or as making a longer one
 //! ([`polywright_core::capability::limits`]): it is passed over for that
 //! run, and the next of the agent's own list that is set up runs first.
 
 use std::collections::BTreeSet;
 
 use leviath_core::mime::MimeRegistry;
-use polywright_core::capability::limits::{Limits, Observed, exceeds};
+use polywright_core::capability::limits::{self, Limits, Reach};
 use polywright_core::capability::lookup::{Answer, Candidate, Query, find_models};
 use polywright_core::capability::resolve::{Catalog, StageNeed, bare_id};
 use polywright_core::capability::roles;
@@ -211,11 +211,12 @@ fn millis(seconds: f64) -> u64 {
 }
 
 /// Leave out of the stage `stage` of `graph` the models `limits` record as
-/// unable to make `asked` seconds. The rest of its list keeps its order, and
-/// the first of it that is set up (one of `makers`) runs. When none of the
-/// list is, the run goes to `others` instead, models set up for the stage's
-/// purpose that are not recorded short, appended to what is left. A stage
-/// with no model recorded short, or with nothing left to run it, is left as
+/// unable to make `asked` seconds, as making less or as making more
+/// ([`limits::reach`]). The rest of its list keeps its order, and the
+/// first of it that is set up (one of `makers`) runs. When none of the
+/// list is, the run goes to `others` instead, models set up for the
+/// stage's purpose that reach it, appended to what is left. A stage with
+/// no model known to miss it, or with nothing left to run it, is left as
 /// it is. Returns what was done, as the task keeps it.
 pub(crate) fn dropped_short(
     graph: &mut Value,
@@ -225,31 +226,34 @@ pub(crate) fn dropped_short(
 ) -> Option<PassedOver> {
     let list = stage_mut(graph, stage)?["model"]["models"].as_array_mut()?;
     let name = |entry: &Value| bare_id(entry["model"].as_str().unwrap_or_default()).to_string();
-    let short = |entry: &Value| {
-        let seen = limits.get(&name(entry)).and_then(Observed::limit);
-        seen.filter(|limit| exceeds(asked, *limit))
-    };
-    let gone: Vec<(String, u64)> = list
-        .iter()
-        .filter_map(|entry| Some((name(entry), millis(short(entry)?))))
-        .collect();
+    let reach = |entry: &Value| limits::reach(limits, &name(entry), asked);
+    let (mut gone, mut long) = (Vec::new(), Vec::new());
+    for entry in list.iter() {
+        match reach(entry) {
+            Reach::Reaches => {}
+            Reach::Short(most) => gone.push((name(entry), millis(most))),
+            Reach::Long(least) => long.push((name(entry), millis(least))),
+        }
+    }
     let set_up = |entry: &&Value| {
-        short(entry).is_none()
+        reach(entry).reaches()
             && makers
                 .iter()
                 .any(|maker| bare_id(&maker.model) == name(entry))
     };
     let first = list.iter().find(set_up).map(name);
     let started = first.clone().or_else(|| others.first().cloned());
-    let started = started.filter(|_| !gone.is_empty())?;
+    let missed = !gone.is_empty() || !long.is_empty();
+    let started = started.filter(|_| missed)?;
     let extra = others.iter().filter(|_| first.is_none());
-    list.retain(|entry| short(entry).is_none());
+    list.retain(|entry| reach(entry).reaches());
     list.extend(extra.map(|model| json!({ "model": model })));
     let stage = stage.to_string();
     Some(PassedOver {
         stage,
         asked_ms: millis(asked),
         gone,
+        long,
         started,
     })
 }

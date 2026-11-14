@@ -163,7 +163,7 @@ fn the_designer_is_told_what_each_model_makes_and_a_length_over_it_is_refused() 
     // refuses 60 s of music and accepts 30; and a model it hands back as
     // approved with 60 s is caught by PolyWright's check all the same.
     let mut limits = polywright_core::capability::limits::Limits::new();
-    polywright_core::capability::limits::note_shortfall(
+    polywright_core::capability::limits::note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),

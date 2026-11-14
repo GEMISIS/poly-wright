@@ -25,6 +25,7 @@ contract = "audio@1"
 
 fn passed(gone: &[(&str, u64)]) -> PassedOver {
     PassedOver {
+        long: Vec::new(),
         stage: "compose".to_string(),
         asked_ms: 60_000,
         gone: gone
@@ -55,6 +56,16 @@ fn a_length_is_said_whole_or_to_a_tenth() {
     assert_eq!(said_seconds(30.0), "30");
     assert_eq!(said_seconds(30.8), "30.8");
     assert_eq!(said_millis(45_000), "45");
+    // What a model makes, as its reach says it, the one way.
+    assert_eq!(
+        said_reach("a-1", Reach::Short(30.8)),
+        "a-1 makes about 30.8 s"
+    );
+    assert_eq!(
+        said_reach("a-1", Reach::Long(55.0)),
+        "a-1 makes about 55 s or more"
+    );
+    assert_eq!(said_reach("a-1", Reach::Reaches), "a-1 may make it");
 }
 
 #[test]
@@ -74,6 +85,30 @@ fn the_note_says_the_ask_once_and_whether_one_model_or_several_were_left_out() {
     assert!(passed_over_words(&three).starts_with(
         "a-1 makes about 30 s, b-2 makes about 40 s and c-3 makes about 50 s; 60 s was asked"
     ));
+}
+
+#[test]
+fn a_model_left_out_as_making_too_much_is_said_to_make_that_or_more_also_after_a_reopen() {
+    let mut both = passed(&[("lyria-3-clip-preview", 30_800)]);
+    both.asked_ms = 45_000;
+    both.long = vec![("lyria-002".to_string(), 54_900)];
+    let words = "lyria-3-clip-preview makes about 30.8 s and lyria-002 makes about 54.9 s or \
+                 more; 45 s was asked, so the run left them out and started on \
+                 lyria-3-pro-preview.";
+    assert_eq!(passed_over_words(&both), words);
+    let mut long = passed(&[]);
+    long.long = vec![("lyria-002".to_string(), 54_900)];
+    assert!(
+        passed_over_words(&long).starts_with("lyria-002 makes about 54.9 s or more; 60 s"),
+        "{}",
+        passed_over_words(&long)
+    );
+    // Read back from the task's record as a reopen reads it, the words
+    // are the same.
+    let saved = serde_json::to_string(&record(Some(both))).unwrap();
+    let reopened: TaskRecord = serde_json::from_str(&saved).unwrap();
+    let noted = note_passed_over(None, (&reopened, &TaskStatus::Succeeded)).unwrap();
+    assert_eq!(noted.notes, [words]);
 }
 
 #[test]

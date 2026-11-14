@@ -524,7 +524,9 @@ impl Service {
         }
         // Then held to its contract: what a part is, measured, against
         // its spec, the one check every path shares. A sound or clip
-        // refused short teaches what its model makes ([`crate::limits`]).
+        // refused short or long teaches what its model makes, and one its
+        // model made that lands corrects a record it shows wrong
+        // ([`crate::limits`]).
         let load = |key: &ItemKey| landing.load(key).ok().flatten();
         let holding = match as_edit {
             Some(Held::Frame(errors)) if errors.is_empty() => Ok(None),
@@ -537,12 +539,18 @@ impl Service {
                 &load,
             ),
         };
+        // Only a file its model made teaches what the model makes: not a
+        // joined part, nor an edit's.
+        let part = (&landing.catalog, &record, slot);
+        let own = fetched && edited.is_none();
         match holding {
-            Ok(Some(_)) => checked.sound.push((key.clone(), slot.to_owned())),
+            Ok(Some(_)) => {
+                self.note_landed(landing.record, part, mime.as_str(), own);
+                checked.sound.push((key.clone(), slot.to_owned()));
+            }
             Ok(None) => {}
             Err(errors) => {
-                let part = (&landing.catalog, &record, slot);
-                self.note_shortfall(landing.record, part, (&bytes, mime.as_str()));
+                self.note_take(landing.record, part, (&bytes, mime.as_str()), own);
                 let problem = contract::broken(&landing.catalog, &record, slot, &errors);
                 checked.findings.push(Finding {
                     item: key.clone(),

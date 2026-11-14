@@ -348,6 +348,7 @@ fn a_refusal_after_a_pass_over_is_laid_to_the_model_the_run_started_on() {
     // The run was started without tunesmith-1, recorded too short, so it
     // ran on tunesmith-2, which is what its provider refused.
     let passed = PassedOver {
+        long: Vec::new(),
         stage: "render".to_string(),
         asked_ms: 60_000,
         gone: vec![("tunesmith-1".to_string(), 30_800)],

@@ -1027,7 +1027,22 @@ fn a_sound_is_checked_by_its_length_within_the_tolerance() {
                         "one of 67.0 s",
                     )
                     .fix("make it again at the spec's length")
-                    .held_by(&["seconds"]),
+                    .held_by(&["seconds"])
+                    .off(Off::Over),
+                ),
+            ),
+            (
+                "a third under",
+                sound_of(40.0),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a sound of about 60 s (within 10%, 54.0-66.0 s)",
+                        "one of 40.0 s",
+                    )
+                    .fix("make it again at the spec's length")
+                    .held_by(&["seconds"])
+                    .off(Off::Under),
                 ),
             ),
             (
@@ -1093,7 +1108,8 @@ fn a_clip_is_checked_by_its_size_and_length() {
                         "one of 12.0 s",
                     )
                     .fix("make it again at the spec's length")
-                    .held_by(&["seconds"]),
+                    .held_by(&["seconds"])
+                    .off(Off::Over),
                 ),
             ),
             (

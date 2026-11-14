@@ -359,6 +359,55 @@ fn a_length_past_one_request_says_how_to_make_it_in_segments() {
 }
 
 #[test]
+fn a_length_under_the_least_a_model_makes_is_out_of_its_reach() {
+    // 45 s admits up to 49.5 s: a model that makes at least 54.9 s makes
+    // more, one that makes at least 49 s may well land.
+    assert!(falls_below(45.0, 54.9));
+    assert!(!falls_below(45.0, 49.0));
+    assert!(!falls_below(60.0, 54.9));
+}
+
+/// The fix's first answer when segments help: what [`over_limit`] says
+/// of making 45 s from segments of at most 30.8 s.
+const SEGMENTS: &str = "make it in 2 segments of at most 30.8 s and join them: the agent that \
+    makes it needs a stage that makes the segments one after another, each told how the last one \
+    ended, and a join stage that calls items__media_join with them and names this part";
+
+#[test]
+fn a_length_between_what_the_models_make_offers_segments_and_the_lengths_they_make() {
+    let sound = between_models(Contract::Audio, 45.0, (30.8, 55.0));
+    assert_eq!(
+        sound.to_string(),
+        format!(
+            "at /seconds: expected a sound of at most 30.8 s or of at least 55 s: no model \
+             connected that makes it makes a length between, found 45 s. {SEGMENTS}; or change \
+             seconds to 30.8 or less or to 55 or more, or connect a model that makes a sound \
+             that long"
+        )
+    );
+    assert_eq!(sound.params, vec!["seconds".to_owned()]);
+    // The same segments as the ceiling's own refusal offers.
+    let ceiling = over_limit(Contract::Audio, 45.0, 30.8);
+    assert!(ceiling.fix.starts_with(SEGMENTS), "{ceiling}");
+    let clip = between_models(Contract::Video, 12.0, (8.0, 20.0));
+    assert!(clip.fix.ends_with("a clip that long"), "{clip}");
+}
+
+#[test]
+fn a_length_under_what_every_model_makes_offers_the_least_and_no_segments() {
+    let sound = under_least(Contract::Audio, 20.0, 54.9);
+    assert_eq!(
+        sound.to_string(),
+        "at /seconds: expected a sound of at least 54.9 s: no model connected that makes it \
+         makes a shorter one, found 20 s. raise seconds to 54.9 or more, or connect a model that \
+         makes a shorter sound"
+    );
+    assert_eq!(sound.params, vec!["seconds".to_owned()]);
+    let clip = under_least(Contract::Video, 2.0, 8.0);
+    assert!(clip.fix.ends_with("a shorter clip"), "{clip}");
+}
+
+#[test]
 fn every_kind_s_design_problems_are_said_after_its_name() {
     let mut set = tileset();
     set.parts[0].contract = None;
