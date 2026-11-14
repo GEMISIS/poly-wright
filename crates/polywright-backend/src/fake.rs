@@ -127,6 +127,20 @@ pub enum FakeBackendCall {
     },
     /// `stage_times`, with the run.
     StageTimes(String),
+    /// `answered_models`, with the run and the stage.
+    AnsweredModels {
+        /// The run.
+        run_id: String,
+        /// The stage.
+        stage: String,
+    },
+    /// `failed_on`, with the run and the stage.
+    FailedOn {
+        /// The run.
+        run_id: String,
+        /// The stage.
+        stage: String,
+    },
     /// `run_file`, with the run and the file.
     RunFile {
         /// The run.
@@ -194,6 +208,10 @@ pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
 pub type RegionReply = Result<Option<String>, BackendError>;
 /// What `stage_times` answers.
 pub type StageTimesReply = Result<Vec<StageTime>, BackendError>;
+/// What `answered_models` answers.
+pub type AnsweredReply = Result<Option<Vec<String>>, BackendError>;
+/// What `failed_on` answers.
+pub type FailedOnReply = Result<Option<String>, BackendError>;
 /// What `agent_detail` answers.
 pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 /// What `send_message` answers.
@@ -240,6 +258,8 @@ struct Replies {
     cancel_run: VecDeque<DoneReply>,
     regions: VecDeque<RegionReply>,
     stage_times: VecDeque<StageTimesReply>,
+    answered: VecDeque<AnsweredReply>,
+    failed_on: VecDeque<FailedOnReply>,
     details: VecDeque<AgentDetailReply>,
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
@@ -280,6 +300,7 @@ impl FakeBackend {
     /// order, with the last repeating. With nothing queued, `models`,
     /// `providers`, `validate_graph`, `mcp_servers`, `mime_rows`,
     /// `worker_outputs`, `run_region` and `stage_times` find nothing,
+    /// `answered_models` finds no answered call, `failed_on` no failed try,
     /// `run_file` finds no such file, `upsert_mime_row` answers the row it
     /// was given, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
@@ -432,6 +453,18 @@ impl FakeBackend {
     /// Queue an answer to `stage_times`.
     pub fn on_stage_times(&self, reply: StageTimesReply) -> &Self {
         self.replies().stage_times.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `answered_models`.
+    pub fn on_answered_models(&self, reply: AnsweredReply) -> &Self {
+        self.replies().answered.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `failed_on`.
+    pub fn on_failed_on(&self, reply: FailedOnReply) -> &Self {
+        self.replies().failed_on.push_back(reply);
         self
     }
 
@@ -761,6 +794,18 @@ impl Backend for FakeBackend {
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, StageTimesReply> {
         self.record(FakeBackendCall::StageTimes(run_id));
         let reply = next(&mut self.replies().stage_times, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn answered_models(&self, run_id: String, stage: String) -> BoxFuture<'_, AnsweredReply> {
+        self.record(FakeBackendCall::AnsweredModels { run_id, stage });
+        let reply = next(&mut self.replies().answered, Ok(Some(Vec::new())));
+        Box::pin(async move { reply })
+    }
+
+    fn failed_on(&self, run_id: String, stage: String) -> BoxFuture<'_, FailedOnReply> {
+        self.record(FakeBackendCall::FailedOn { run_id, stage });
+        let reply = next(&mut self.replies().failed_on, Ok(None));
         Box::pin(async move { reply })
     }
 

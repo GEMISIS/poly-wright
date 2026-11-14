@@ -102,6 +102,10 @@ fn a_shortfall_after_a_pass_over_is_laid_to_the_model_that_ran_and_not_the_one_l
     assert_eq!(compose_models(&request), ["lyria-3-pro-preview"]);
     // The pro model comes back at 45 s, short of 60: that is its record.
     h.rig.backend.inner.on_run_file(Ok(wav(45.0)));
+    h.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-pro-preview".to_string()])));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(45.0)]);
     let record = ended(&mut h, &task);
     assert_eq!(seen_limit(&h, "lyria-3-pro-preview"), Some((60.0, 45.0)));
@@ -249,6 +253,10 @@ fn a_repair_refused_for_its_length_reports_who_sets_the_length_once() {
     let mut h = composing_agent(&timed_sound(), UserSettings::default(), &[], only);
     let task = h.task_started();
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    h.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
     let report = h.message("the report", &|content| {
         matches!(content, polywright_core::conversation::MessageContent::Notice { text, .. }
@@ -293,6 +301,10 @@ fn the_repair_that_follows_a_newly_noted_shortfall_runs_on_the_next_model() {
     // The clip model comes back at 30.8 s: it is recorded, the part is
     // held, and the repair goes out without it.
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    h.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
     let repair = h.task_started();
     assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));

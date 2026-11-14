@@ -1420,6 +1420,138 @@ fn a_repair_that_comes_back_with_the_same_shortfall_ends_the_loop_with_the_repor
     );
 }
 
+/// The runs `unit`'s backend was asked which models answered.
+fn runs_read(unit: &Unit) -> Vec<String> {
+    let calls = unit.rig.backend.inner.calls().into_iter();
+    calls
+        .filter_map(|call| match call {
+            polywright_backend::fake::FakeBackendCall::AnsweredModels { run_id, .. } => {
+                Some(run_id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The knight's sprite task `id` of the animator, in `conversation`, run
+/// as `run`; when `started` names a model, its run left the draw stage's
+/// listed model out and started on that one ([`crate::pass_over`]).
+fn drawn_by(
+    id: &str,
+    conversation: &ConversationId,
+    (repairing, run, started): (Option<&str>, &str, Option<&str>),
+) -> TaskRecord {
+    let mut task = landed(id, conversation, repairing);
+    task.specialist = "fighter-animator".to_owned();
+    task.run_id = Some(run.to_owned());
+    let plan = task.landing.as_mut().unwrap().items.as_mut().unwrap();
+    plan.passed_over = started.map(|started| polywright_core::task::PassedOver {
+        stage: "draw".to_owned(),
+        asked_ms: 1_000,
+        gone: vec![("brush-1".to_owned(), 500)],
+        long: Vec::new(),
+        started: started.to_owned(),
+    });
+    task
+}
+
+/// How many repairs of the knight's sprite were sent, and whether the loop
+/// ended, once a repair came back with the same shortfall as the first
+/// ask: the two runs' records naming `models` as the ones that answered
+/// (the first ask's, then the repair's; none for a record that names
+/// none), each run started on `started` (likewise; `None` for one started
+/// on its list).
+fn same_shortfall_on(models: [&[&str]; 2], started: [Option<&str>; 2]) -> (usize, bool) {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut task = drawn_by("task_0", &conversation, (None, "run_0", started[0]));
+    unit.rig.store.inner.save_task(&task).unwrap();
+    unit.service
+        .mend(&mut task, refused("sprite", &["theme-a.png"]));
+    // The first ask is no repair: nothing is read for it.
+    assert!(runs_read(&unit).is_empty());
+    let id = sent(&unit, 0).0;
+    let mut back = drawn_by(&id, &conversation, (Some(ASKED), "run_1", started[1]));
+    for model in models {
+        let answered: Vec<String> = model.iter().map(|m| m.to_string()).collect();
+        unit.rig
+            .backend
+            .inner
+            .on_answered_models(Ok(Some(answered)));
+    }
+    unit.service
+        .mend(&mut back, refused("sprite", &["theme-b.png"]));
+    assert_eq!(runs_read(&unit), ["run_0", "run_1"], "each run read once");
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    (held.repairs.len(), held.exhausted)
+}
+
+#[test]
+fn a_repair_the_run_moved_to_another_model_is_not_taken_for_one_that_changed_nothing() {
+    // The repair's stage ran on another model: the same shortfall on it is
+    // worth one more repair.
+    let unstarted = [None, None];
+    assert_eq!(
+        same_shortfall_on([&["acme/brush"], &["acme/brush-pro"]], unstarted),
+        (2, false)
+    );
+    // On the same model, by its record, it changed nothing.
+    assert_eq!(
+        same_shortfall_on([&["brush"], &["acme/brush"]], unstarted),
+        (1, true)
+    );
+}
+
+#[test]
+fn records_that_can_t_say_compare_the_models_the_runs_started_on() {
+    // Silent records, each run started on another model than the listed
+    // one: they started on different models, so the loop carries on.
+    let silent: [&[&str]; 2] = [&[], &[]];
+    assert_eq!(
+        same_shortfall_on(silent, [Some("pen-a"), Some("pen-b")]),
+        (2, false)
+    );
+    // On the same one, the repair changed nothing.
+    assert_eq!(
+        same_shortfall_on(silent, [Some("pen-a"), Some("pen-a")]),
+        (1, true)
+    );
+    // Neither started elsewhere: both ran on the one listed model.
+    assert_eq!(same_shortfall_on(silent, [None, None]), (1, true));
+    // Records of two models each name none, and neither run started
+    // elsewhere: compared by the first model listed, the same.
+    let both: [&[&str]; 2] = [&["brush", "brush-pro"], &["brush", "brush-pro"]];
+    assert_eq!(same_shortfall_on(both, [None, None]), (1, true));
+}
+
+#[test]
+fn nothing_is_read_for_a_repair_that_could_not_have_changed_nothing() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut task = drawn_by("task_0", &conversation, (None, "run_0", None));
+    unit.rig.store.inner.save_task(&task).unwrap();
+    unit.service
+        .mend(&mut task, refused("sprite", &["theme-a.png"]));
+    // A repair that came back short differently: no model is read.
+    let id = sent(&unit, 0).0;
+    let mut back = drawn_by(&id, &conversation, (Some(ASKED), "run_1", None));
+    unit.service
+        .mend(&mut back, refused_as("sprite", &["theme-b.png"], 0));
+    assert!(runs_read(&unit).is_empty());
+    // Another that differs again; then the third repair comes back as the
+    // second did, but at the cap: the report, and no model read.
+    for n in 1..3 {
+        let id = sent(&unit, n).0;
+        let mut back = drawn_by(&id, &conversation, (Some(ASKED), "run_1", None));
+        unit.service
+            .mend(&mut back, refused_as("sprite", &["theme-b.png"], 1));
+    }
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert!(held.exhausted);
+    assert_eq!(held.repairs.len(), 3);
+    assert!(runs_read(&unit).is_empty());
+}
+
 #[test]
 fn each_repair_that_comes_back_refused_is_counted_and_the_third_ends_in_the_report() {
     let unit = repairing_unit();

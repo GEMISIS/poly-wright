@@ -12,9 +12,12 @@
 //! fallback is. The saved agent
 //! is not changed.
 //!
-//! What was done is kept with the task ([`PassedOver`]), so what the run
-//! made is laid to the model it started on ([`started_on`]), and its notes
-//! say it when it ends, after a reopen as before ([`note_passed_over`]).
+//! What was done is kept with the task ([`PassedOver`]), so a refusal the
+//! run met is laid to the model it started on ([`started_on`]), and its
+//! notes say it when it ends, after a reopen as before
+//! ([`note_passed_over`]). What a take it made teaches is laid to the model
+//! the run's record says answered ([`crate::answered`]), which a move at
+//! run time may have changed.
 
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::capability::limits::{self, Reach, makers_for};

@@ -222,6 +222,9 @@ pub(crate) struct Service {
     /// model, news for the Project Agent), kept until it is settled
     /// ([`crate::waiting`]).
     pub(crate) kept: crate::waiting::Kept,
+    /// What finished runs' records said of the models that answered a
+    /// stage ([`crate::answered`]).
+    pub(crate) answers: crate::answered::Answers,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// The file browser's open folders.
@@ -346,6 +349,7 @@ impl Service {
             calls,
             kept,
             editor: Editor::default(),
+            answers: crate::answered::Answers::default(),
             browser,
             looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),

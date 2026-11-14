@@ -640,6 +640,28 @@ pub trait Backend: Send + Sync {
     /// How long each stage of the run `run_id` took, and how much of that
     /// was its model calls, in the order the run entered them.
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>>;
+    /// Every model that answered a call of the stage `stage` of the run
+    /// `run_id`, each once, as the run's own record names them (a name may
+    /// carry its provider, as `provider/model`): one when the stage ran on
+    /// one model throughout, more when a call was moved to the next model
+    /// between its answers. Empty when the record holds no answered call of
+    /// that stage, as for a run that made none, one whose every try failed,
+    /// or a backend that keeps no such record; `None` when the record is
+    /// longer than the backend reads, so it can't say.
+    fn answered_models(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<Vec<String>>, BackendError>>;
+    /// The model of the newest try at a call of the stage `stage` of the
+    /// run `run_id`, when that try failed: the one whose failure ended the
+    /// stage, as the run's own record names it. `None` when the stage made
+    /// no try, or its newest one was answered.
+    fn failed_on(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>>;
     /// The bytes of `file`, one of the run `run_id`'s: a file it handed
     /// back, or a part its context holds.
     fn run_file(

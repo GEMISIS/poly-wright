@@ -903,6 +903,20 @@ impl Backend for TestBackend {
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
         self.inner.stage_times(run_id)
     }
+    fn answered_models(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<Vec<String>>, BackendError>> {
+        self.inner.answered_models(run_id, stage)
+    }
+    fn failed_on(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.inner.failed_on(run_id, stage)
+    }
     fn run_file(
         &self,
         run_id: String,
