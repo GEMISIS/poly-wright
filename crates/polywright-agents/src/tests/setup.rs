@@ -84,6 +84,36 @@ fn the_deriver_only_reads_and_answers_in_json_after_an_open_study() {
 }
 
 #[test]
+fn the_deriver_is_given_the_jobs_there_are_and_told_to_keep_their_ids() {
+    // Issue #358: worked out again, the jobs came back under other ids.
+    let graph = &catalog().job_deriver.graph;
+    let input = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .find(|input| input["name"] == "current_jobs")
+        .expect("the jobs there are");
+    assert_ne!(input["required"], true, "the first time there are none");
+    assert_eq!(input["binds"][0]["region"], "current_jobs");
+    let study = prompt_words(designer_stage(graph, "study"));
+    for phrase in [
+        "When `current_jobs` is there",
+        "keep the id and title of every job that still stands",
+        "change a job only where the project changed",
+        "give a new id only to a job that is new",
+        "leave a job out only when what it worked on is gone",
+        "Record each job that still stands in `jobs_found` with the id and title \
+         `current_jobs` gives it, and say which jobs are new",
+    ] {
+        assert!(study.contains(phrase), "{phrase:?} in {study}");
+    }
+    let jobs = prompt_words(designer_stage(graph, "jobs"));
+    let phrase = "When `current_jobs` is there, a job `jobs_found` records under an id from it \
+                  keeps that id and title exactly; only a job that is new gets a new id";
+    assert!(jobs.contains(phrase), "{phrase:?} in {jobs}");
+}
+
+#[test]
 fn the_deriver_asks_for_one_job_per_action_with_whole_command_lines() {
     // Issue #268: one job "Build and run the game" with the commands
     // `cmake`, `c++` and `run`, and a job for the tasks the app shows.

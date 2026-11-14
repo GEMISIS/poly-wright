@@ -51,6 +51,12 @@ description = "How the project's work flows, one step a line, and who does each 
 binds = [{ region = "workflow" }]
 
 [[graph.inputs]]
+name = "current_jobs"
+type = { kind = "text", multiline = true }
+description = "When the jobs are worked out again: the jobs there are (id, title, what, need, kinds, files, agents, commands) and which panel covers which. Not there the first time."
+binds = [{ region = "current_jobs" }]
+
+[[graph.inputs]]
 name = "project_map"
 type = { kind = "text", multiline = true }
 description = "What the project holds and how its work is done: its domains, areas, commands, docs and conventions."
@@ -75,6 +81,7 @@ regions = [
     { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "5%", volatility = "stable" },
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "current_jobs", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "project_map", kind = "pinned", budget = "11%", volatility = "stable" },
     { name = "proposal", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
@@ -142,6 +149,12 @@ and why (its `no_command`, such as "no project file names a run line").
 Give no
 job to what PolyWright already shows (its tasks, decisions and agents'
 work have views of their own).
+When `current_jobs` is there, the jobs were worked out before and the
+user's panels cover them by id: keep the id and title of every job that
+still stands; change a job only where the project changed; give a new id
+only to a job that is new; leave a job out only when what it worked on is
+gone. Record each job that still stands in `jobs_found` with the id and title
+`current_jobs` gives it, and say which jobs are new.
 Cover every kind and every agent the project has: each is part of some
 job. An agent `workflow` marks "(not available: ...)" or "(not wanted:
 ...)" is not one the project has: give it no job, and no job only it was
@@ -193,6 +206,8 @@ Hand back the jobs from `jobs_found`, as one JSON object (submit_output):
   few words ("no project file names a run line"), "" for any other job.
 - notes: what the user should know, in a sentence or two, with each job
   that has no command and why; "" otherwise.
+When `current_jobs` is there, a job `jobs_found` records under an id from it
+keeps that id and title exactly; only a job that is new gets a new id.
 If `error_report` says the study was cut off, hand back what was found and
 say so in notes.
 

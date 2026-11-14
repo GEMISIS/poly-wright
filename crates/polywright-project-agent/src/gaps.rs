@@ -1059,10 +1059,13 @@ impl Service {
             "Work out the project's jobs again",
             JOBS_TASK_TEXT.to_string(),
         );
-        let context = vec![
+        let mut context = vec![
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
         ];
+        if !jobs.jobs.is_empty() {
+            context.push(("current_jobs".to_string(), jobs.again_text()));
+        }
         let definition = self.catalog.job_deriver.clone();
         if let Err(problem) = self.launch_in(id, REFRESH_JOBS, args, definition, context) {
             self.warn(format!("The panels couldn't be updated: {problem}"));
@@ -1082,11 +1085,7 @@ impl Service {
         };
         let old = self.store.load_jobs().ok().flatten().unwrap_or_default();
         let added = old.seen.added_in(&self.seen());
-        let jobs = Jobs {
-            offered: old.offered,
-            covers: old.covers,
-            ..Jobs::derived(derived, self.seen())
-        };
+        let jobs = Jobs::derived_again(derived, self.seen(), old);
         if let Err(error) = self.store.save_jobs(&jobs) {
             self.store_failed(&error);
         }
