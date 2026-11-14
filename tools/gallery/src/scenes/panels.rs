@@ -2,7 +2,9 @@
 //! picked, then a region dragged out), a sprite editor, a level editor, a
 //! check runner with its approval, the outputs Inbox, History's timeline,
 //! a panel whose spec has problems with its Spec drawer open, a diagram
-//! drawn from a Markdown document under `docs/`, and Settings > Workspace.
+//! drawn from a Markdown document under `docs/`, Settings > Workspace, and a
+//! Music table whose one sound no longer meets the length its tune asks
+//! (out of date, and why on hover).
 
 use chrono::{Duration, Utc};
 use eframe::egui::{self, accesskit::Role};
@@ -180,9 +182,64 @@ components:
     bind: { item: $picked }
 "#;
 
+/// A Music panel: each tune with how long it asks to be and whether its
+/// sound is made.
+const MUSIC: &str = r#"
+panel_id: music
+title: "Music"
+layout: { single: tunes }
+components:
+  - slot: tunes
+    component: view.table
+    bind: { items: [tune] }
+    props: { columns: [title, seconds, "part_status:sound"] }
+"#;
+
+/// The kind of a tune: one sound, as long as its `seconds` asks.
+const TUNE: &str = r#"
+id: tune
+name: Tune
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    seconds: { type: number }
+parts:
+  - { name: sound, accepts: ["audio/*"], contract: "audio@1", spec: { seconds: 2 } }
+"#;
+
+/// `seconds` of silence, as a mono WAV file at 8 kHz.
+fn silence(seconds: usize) -> Vec<u8> {
+    polywright_context::join::wav(&vec![0.0; 8_000 * seconds], 1, 8_000)
+}
+
+/// Two tunes whose sounds were made at 2 s: the title theme still asks
+/// 2 s, and the battle theme now asks 4 s, so its sound is out of date.
+fn tunes() -> crate::model::Model {
+    let model = crate::model::Model::new(&[TUNE]);
+    for (id, title) in [("title", "Title theme"), ("battle", "Battle theme")] {
+        model.create("tune", id, json!({"title": title, "seconds": 2}));
+        let path = format!("music/{id}.wav");
+        model.asset(&format!("tune/{id}"), "sound", &path, &silence(2));
+    }
+    model.apply(Mutation::SetField {
+        item: "tune/battle".to_owned(),
+        path: "/seconds".to_owned(),
+        value: json!(4),
+    });
+    model
+}
+
 /// The panels' scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
+        Scene::script("panel-music-statuses", |stage| {
+            kit::open(stage, tunes(), &[MUSIC]);
+        }),
+        Scene::script("panel-music-out-of-date-why", |stage| {
+            kit::open(stage, tunes(), &[MUSIC]);
+            stage.hover("Battle theme");
+        }),
         Scene::script("panel-brand-assets-first", |stage| brand(stage, false)),
         Scene::script("panel-brand-assets", |stage| brand(stage, true)),
         Scene::script("panel-brand-assets-region", brand_region),

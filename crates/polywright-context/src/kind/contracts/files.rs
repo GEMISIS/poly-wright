@@ -155,12 +155,28 @@ pub fn check_file(
     sheet: Option<(u32, u32)>,
     load: Lookup<'_>,
 ) -> Option<Result<FileFacts, Vec<ContractError>>> {
+    let measure = || crate::measure::facts(bytes, mime);
+    check_measured(catalog, record, slot, measure, sheet, load)
+}
+
+/// [`check_file`] of a file whose facts `measure` gives, asked for only
+/// once the part's spec is complete: what a reader that keeps the facts
+/// it measured by content ([`crate::measure::kept`]) checks with, so it
+/// holds the file to its contract exactly as landing does.
+pub fn check_measured(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    measure: impl FnOnce() -> Result<FileFacts, String>,
+    sheet: Option<(u32, u32)>,
+    load: Lookup<'_>,
+) -> Option<Result<FileFacts, Vec<ContractError>>> {
     let kind = record.kind.as_str();
     let spec = match catalog.part_spec(kind, slot, &record.fields)? {
         Ok(spec) => spec,
         Err(errors) => return Some(Err(errors)),
     };
-    let facts = match crate::measure::facts(bytes, mime) {
+    let facts = match measure() {
         Ok(facts) => facts,
         Err(why) => {
             let error = ContractError::new(

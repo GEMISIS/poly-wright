@@ -8,7 +8,8 @@
 //! length from the operating system's decoders ([`media_frames::probe`]);
 //! JSON is parsed. Anything else is only its mime type. Nothing here reads
 //! a spec: the facts say what the file is, and the check says what it
-//! should be.
+//! should be. A reader that asks again and again ([`kept`]) keeps what it
+//! measured by the file's content, so the same file is measured once.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -16,6 +17,7 @@ use std::path::Path;
 use panel_spec::contract::FileFacts;
 use symphonia::core::formats::probe::Hint;
 
+pub mod kept;
 pub mod sound;
 
 /// The family of `mime` (`image` of `image/png`).

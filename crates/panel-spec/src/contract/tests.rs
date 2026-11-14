@@ -1025,7 +1025,7 @@ fn a_sound_is_checked_by_its_length_within_the_tolerance() {
                 Some(
                     ContractError::new(
                         "",
-                        "a sound of about 60 s (within 10%, 54.0-66.0 s)",
+                        "a sound of about 60 s (within 10%, 54.0-66.0\u{a0}s)",
                         "one of 67.0 s",
                     )
                     .fix("make it again at the spec's length")
@@ -1039,7 +1039,7 @@ fn a_sound_is_checked_by_its_length_within_the_tolerance() {
                 Some(
                     ContractError::new(
                         "",
-                        "a sound of about 60 s (within 10%, 54.0-66.0 s)",
+                        "a sound of about 60 s (within 10%, 54.0-66.0\u{a0}s)",
                         "one of 40.0 s",
                     )
                     .fix("make it again at the spec's length")
@@ -1106,7 +1106,7 @@ fn a_clip_is_checked_by_its_size_and_length() {
                 Some(
                     ContractError::new(
                         "",
-                        "a clip of about 10 s (within 10%, 9.0-11.0 s)",
+                        "a clip of about 10 s (within 10%, 9.0-11.0\u{a0}s)",
                         "one of 12.0 s",
                     )
                     .fix("make it again at the spec's length")
@@ -1435,7 +1435,7 @@ fn a_length_holds_within_a_tenth_with_a_floor_for_short_sounds() {
     let refused = checked(Contract::Audio, &spec, &sound_of(33.5));
     assert_eq!(
         refused[0].expected,
-        "a sound of about 30 s (within 10%, 27.0-33.0 s)"
+        "a sound of about 30 s (within 10%, 27.0-33.0\u{a0}s)"
     );
     assert_eq!(refused[0].actual, "one of 33.5 s");
     assert_eq!(media::tolerance_percent(), "10");

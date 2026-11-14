@@ -10,7 +10,7 @@
 //! click sorts, and with `ctl.arrange` a row drags to a new place.
 
 use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
-use panel_spec::slice::{ModelSlice, SliceItem};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem};
 use serde_json::{Value, json};
 
 use crate::fields::{FieldKind, count_rows, from_schema, from_values, humanize, json_text};
@@ -852,6 +852,37 @@ pub fn row_hover(item: &SliceItem, cut: &[&Column], left_out: &[Column]) -> Opti
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// Why each part a status column of `columns` shows of `item` reads out of
+/// date because its file no longer meets what the item asks of it now
+/// ([`panel_spec::slice::SliceSpec::unmet`]), a line each in the
+/// contract's own words (`Music is out of date: expected ..., found ...`),
+/// each problem about a place in the file said at it, as its other tellings
+/// say it (`at /grid/0/1: expected ...`). Nothing for a part that reads
+/// otherwise.
+pub fn out_of_date(item: &SliceItem, columns: &[Column]) -> Vec<String> {
+    let slots = columns
+        .iter()
+        .filter_map(|column| column.spec.strip_prefix(PART_STATUS));
+    slots
+        .filter_map(|slot| {
+            let part = item.media_part(slot)?;
+            let unmet = &item.specs.get(slot)?.unmet;
+            let why: Vec<String> = unmet
+                .iter()
+                .map(|error| {
+                    let what = format!("expected {}, found {}", error.expected, error.actual);
+                    match error.pointer.is_empty() {
+                        true => what,
+                        false => format!("at {}: {what}", error.pointer),
+                    }
+                })
+                .collect();
+            let stale = part.status == PartStatus::Stale && !why.is_empty();
+            stale.then(|| format!("{} is out of date: {}", humanize(slot), why.join("; ")))
+        })
+        .collect()
+}
+
 /// One row; its response (click, hover, drag). What it can't show whole
 /// (its cut cells, the `left_out` columns) is told on hover, and is its
 /// accessibility value, so a reader or a headless listing of the panel
@@ -910,7 +941,9 @@ fn row(
         label = format!("{label} ({RUNNING_BADGE})");
     }
     let cut: Vec<&Column> = cut.iter().map(|at| &columns[*at]).collect();
-    let hidden = row_hover(item, &cut, left_out);
+    let mut lines: Vec<String> = row_hover(item, &cut, left_out).into_iter().collect();
+    lines.extend(out_of_date(item, columns));
+    let hidden = (!lines.is_empty()).then(|| lines.join("\n"));
     let told = hidden.clone();
     response.widget_info(move || egui::WidgetInfo {
         current_text_value: told.clone(),

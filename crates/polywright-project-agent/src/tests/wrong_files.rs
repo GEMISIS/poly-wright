@@ -162,7 +162,7 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
             bytes: wav(70.0),
             error: ContractError::new(
                 "",
-                "a sound of about 60 s (within 10%, 54.0-66.0 s)",
+                "a sound of about 60 s (within 10%, 54.0-66.0\u{a0}s)",
                 "one of 70.0 s",
             )
             .fix("make it again at the spec's length")

@@ -19,15 +19,16 @@
 //!   is a gap, every part of every contract in one pass, media measured
 //!   ([`problems_of`], [`Service::layout_gaps`]).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use panel_spec::contract::{Contract, ContractError, FileFacts};
-use polywright_context::measure;
-use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use panel_spec::contract::ContractError;
+use panel_spec::slice::{PartStatus, SliceItem};
+use polywright_context::measure::kept::Kept;
+use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::KindCatalog;
-use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::contracts::files;
+use polywright_core::kind::contracts::findings::{self, Files};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -61,7 +62,9 @@ pub(crate) fn problems_of(
 /// `record` (those of `only`, or every slot) whose files break their
 /// contract, with its errors, in the order the parts are held (a set of
 /// pictures short of a piece after them, once per slot). What the repair
-/// of a part is told, exactly.
+/// of a part is told, exactly. It is the very pass a part's status reads
+/// ([`findings::findings`]), so the two say the same of the same part;
+/// each file is read and measured anew, as `root` may be a run's copy.
 pub(crate) fn findings_of(
     root: &Path,
     catalog: &KindCatalog,
@@ -69,60 +72,40 @@ pub(crate) fn findings_of(
     only: Option<&str>,
     load: files::Lookup<'_>,
 ) -> Vec<(String, Vec<ContractError>)> {
-    let kind = record.kind.as_str();
-    let mut found: Vec<(String, Vec<ContractError>)> = Vec::new();
-    for part in &record.parts {
-        if only.is_some_and(|slot| slot != part.slot) {
-            continue;
-        }
-        let slot = &part.slot;
-        let sprite = catalog
-            .slot(kind, slot)
-            .is_some_and(|slot| slot.holds(Contract::SpriteAnimation));
-        let picture = part.blob.mime_type.kind() == "image";
-        let named = sprite
-            .then(|| animation::load_index(root, record, slot))
-            .flatten()
-            .and_then(|(_, index)| index.sheet);
-        let is_sheet = |part: &PartRef| Some(part.path.file_name()) == named.as_deref();
-        if sprite && picture && !is_sheet(part) {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(root.join(part.path.as_str())) else {
-            continue;
-        };
-        let sheet = (sprite && !picture)
-            .then(|| {
-                let sheet = record.parts.iter().find(|part| is_sheet(part))?;
-                let bytes = std::fs::read(root.join(sheet.path.as_str())).ok()?;
-                match measure::facts(&bytes, sheet.blob.mime_type.as_str()) {
-                    Ok(FileFacts::Image { width, height, .. }) => Some((width, height)),
-                    _ => None,
-                }
-            })
-            .flatten();
-        let mime = part.blob.mime_type.as_str();
-        let checked = files::check_file(catalog, record, slot, (&bytes, mime), sheet, load);
-        if let Some(Err(errors)) = checked {
-            found.push((slot.clone(), errors));
-        }
-    }
-    // A set of pictures is held to the pieces its spec names, once: a
-    // missing or extra piece is a finding of the slot (a spec problem the
-    // files said already is not said again).
-    let slots: BTreeSet<&str> = record.parts.iter().map(|part| part.slot.as_str()).collect();
-    for slot in slots
-        .into_iter()
-        .filter(|slot| only.is_none_or(|only| only == *slot))
-    {
-        if let Some(Err(errors)) = files::check_pieces(catalog, record, slot, &[]) {
-            let finding = (slot.to_owned(), errors);
-            if !found.contains(&finding) {
-                found.push(finding);
-            }
-        }
-    }
+    let kept = Kept::default();
+    let hashed = BTreeMap::new();
+    let files = Files {
+        root,
+        kept: &kept,
+        hashed: &hashed,
+    };
+    let only = |slot: &str| only.is_none_or(|only| only == slot);
+    let found = findings::findings(catalog, record, &only, load, &files);
     found
+        .into_iter()
+        .map(|finding| (finding.slot, finding.errors))
+        .collect()
+}
+
+/// What an agent is told of `item`'s parts that read out of date because
+/// their files no longer meet what the item asks of them now
+/// ([`panel_spec::slice::SliceSpec::unmet`], worked out where a panel's
+/// status is): a phrase each, `its music is out of date: at the whole:
+/// expected ..., found ...; at ...`.
+pub(crate) fn out_of_date(item: &SliceItem) -> Vec<String> {
+    let stale = |slot: &str| {
+        item.parts
+            .iter()
+            .any(|part| part.slot == slot && part.status == PartStatus::Stale)
+    };
+    item.specs
+        .iter()
+        .filter(|(slot, spec)| !spec.unmet.is_empty() && stale(slot))
+        .map(|(slot, spec)| {
+            let why: Vec<String> = spec.unmet.iter().map(ToString::to_string).collect();
+            format!("its {slot} is out of date: {}", why.join("; "))
+        })
+        .collect()
 }
 
 /// `errors` said after the part `named` (`level/a's tilemap`), a line each.

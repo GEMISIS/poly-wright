@@ -619,6 +619,79 @@ fn a_title_an_item_shortened_shows_its_whole_line_on_hover() {
     );
 }
 
+/// A theme whose sound, there as made, no longer meets the 4 s its item
+/// asks now.
+fn out_of_date_theme() -> SliceItem {
+    let mut theme = item("tune", "theme", json!({"title": "Theme", "seconds": 4}));
+    let mut sound = panel_spec::slice::SlicePart::made("sound", "music/theme.wav", "audio/wav");
+    sound.status = PartStatus::Stale;
+    theme.parts.push(sound);
+    let mut spec =
+        crate::tests::contracts::spec(panel_spec::contract::Contract::Audio, json!({"seconds": 4}));
+    spec.unmet = vec![
+        panel_spec::contract::ContractError::new(
+            "",
+            "a sound of about 4 s (within 10%, 3.6-4.4 s)",
+            "one of 2.0 s",
+        )
+        .fix("make it again at the spec's length"),
+    ];
+    theme.specs.insert("sound".to_owned(), spec);
+    theme
+}
+
+#[test]
+fn a_row_s_hover_says_where_in_the_file_each_problem_is() {
+    let mut theme = out_of_date_theme();
+    let spec = theme.specs.get_mut("sound").unwrap();
+    spec.unmet.push(panel_spec::contract::ContractError::new(
+        "/grid/0/1",
+        "a tile of the set",
+        "\"lava\"",
+    ));
+    let columns = columns_of(&["title", "part_status:sound"]);
+    let said = out_of_date(&theme, &columns);
+    assert_eq!(said.len(), 1, "{said:?}");
+    // About the whole file: as it reads now; about a place: the place.
+    assert!(
+        said[0].ends_with(
+            "found one of 2.0 s; at /grid/0/1: expected a tile of the set, found \"lava\""
+        ),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_row_out_of_date_says_why_on_hover() {
+    let theme = out_of_date_theme();
+    let columns = columns_of(&["title", "part_status:sound", "part_status:art"]);
+    let why = "Sound is out of date: expected a sound of about 4 s (within 10%, 3.6-4.4 s), \
+               found one of 2.0 s";
+    assert_eq!(out_of_date(&theme, &columns), [why]);
+    assert_eq!(cell(&theme, "part_status:sound"), "out of date");
+    // A part that reads otherwise, a slot with no spec, or none shown:
+    // nothing.
+    let mut being_made = theme.clone();
+    being_made.parts[0].status = PartStatus::Pending;
+    assert!(out_of_date(&being_made, &columns).is_empty());
+    let mut no_spec = theme.clone();
+    no_spec.specs.clear();
+    assert!(out_of_date(&no_spec, &columns).is_empty());
+    assert!(out_of_date(&theme, &columns[..1]).is_empty());
+    let bench = ViewBench::new(ModelSlice::Collection { items: vec![theme] })
+        .props(json!({"columns": ["title", "part_status:sound"]}));
+    let mut harness = view_harness(Table, bench, egui::vec2(700.0, 300.0));
+    let row = harness.get_by_role_and_label(Role::Button, "Theme").rect();
+    harness.hover_at(row.center());
+    for _ in 0..90 {
+        harness.step();
+    }
+    assert!(
+        harness.query_by_role_and_label(Role::Label, why).is_some(),
+        "why, on hover"
+    );
+}
+
 /// Columns of `specs`, each headed by its spec.
 fn columns_of(specs: &[&str]) -> Vec<Column> {
     specs

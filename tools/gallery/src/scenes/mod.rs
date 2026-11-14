@@ -17,7 +17,7 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
-//! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems | panels |
+//! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems, a part out of date | panels |
 //! | `catalog.rs` | one scene per catalog view, with the packs it wears | panels |
 //! | `states.rs` | empty, error, disabled, refused, stale and pending states | panels |
 //! | `buttons.rs` | panels' buttons with their live state: Run, Regenerate, a header row, a header over tabs, a two-button build panel | panels |

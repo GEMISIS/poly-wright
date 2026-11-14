@@ -115,7 +115,12 @@ fn record(unit: &Unit) -> ItemRecord {
 /// `figure/one` as the panel's slice shows it.
 fn slice(unit: &Unit) -> SliceItem {
     let catalog = unit.service.model().catalog().unwrap();
-    slice_item(&record(unit), &catalog, Some(&unit.service.project.root))
+    slice_item(
+        &record(unit),
+        &catalog,
+        Some(&unit.service.project.root),
+        &polywright_context::kind::contracts::files::unlinked,
+    )
 }
 
 /// The file the worker opens for `address` of `figure/one`.

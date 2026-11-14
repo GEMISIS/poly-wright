@@ -342,8 +342,11 @@ impl ControllerPack for PixelEdit {
             });
         }
         let layers = working.is_some_and(|w| !w.layers.is_empty());
+        // A file out of date only for what its item asks now saves as any
+        // file does: nothing changed under the edits.
+        let changed = item.changed_outside(&part);
         let why = match () {
-            _ if part.is_stale() => Some(STALE),
+            _ if changed => Some(STALE),
             _ if !layers => Some(NOTHING_TO_SAVE),
             _ => None,
         };
@@ -370,7 +373,7 @@ impl ControllerPack for PixelEdit {
                 reason(ui, cx, why);
             }
         });
-        if part.is_stale() && working.is_some() {
+        if changed && working.is_some() {
             // The decision card: each way to settle it, with what it loses.
             ui.horizontal_wrapped(|ui| {
                 let rebase = controls::button(ui, REBASE, ButtonStyle::Secondary, true);

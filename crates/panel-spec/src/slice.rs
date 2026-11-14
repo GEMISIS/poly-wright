@@ -31,7 +31,9 @@ pub enum PartStatus {
     Missing,
     /// Being made (a transform or task is running).
     Pending,
-    /// Its file changed under a working copy.
+    /// Out of date: its file changed since it was recorded or under a
+    /// working copy, or is there as recorded but no longer meets what its
+    /// item asks of it now (its spec's `unmet` says why).
     Stale,
     /// Its file is there but breaks its contract, and its agent could not
     /// repair it: what was asked needs a look.
@@ -191,9 +193,28 @@ pub struct SliceSpec {
     /// What the spec lacks or gets wrong; empty when it is complete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<crate::contract::ContractError>,
+    /// Why the slot's files, there as recorded, no longer meet what the
+    /// item asks of them now (made against values it has since changed),
+    /// the contract's own lines: what makes its parts read out of date.
+    /// Empty when they meet it, or weren't held to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet: Vec<crate::contract::ContractError>,
 }
 
 impl SliceItem {
+    /// Whether `part`'s file changed outside, under its record or under
+    /// its working copy ([`SlicePart::is_stale`]), rather than reading out
+    /// of date because it no longer meets what the item asks of it
+    /// ([`SliceSpec::unmet`]): what a view settles before it saves over it.
+    pub fn changed_outside(&self, part: &SlicePart) -> bool {
+        let unmet = self
+            .specs
+            .get(&part.slot)
+            .is_some_and(|spec| !spec.unmet.is_empty());
+        let working = part.working.as_ref().is_some_and(|w| w.stale);
+        working || (part.is_stale() && !unmet)
+    }
+
     /// A version-1 authored item `kind/id` with no fields.
     pub fn new(kind: &str, id: &str) -> Self {
         Self {

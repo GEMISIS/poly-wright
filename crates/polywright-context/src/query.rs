@@ -26,7 +26,10 @@ use serde_json::Value;
 
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord, PartStatus as FileStatus};
+use crate::kind::contracts::files::Lookup;
+use crate::kind::contracts::findings::{self, Files};
 use crate::kind::{ItemFilter, KindCatalog};
+use crate::measure::kept::Kept;
 use panel_spec::address::is_inline_json;
 
 use crate::log::LogQuery;
@@ -85,11 +88,13 @@ fn specs(record: &ItemRecord, catalog: &KindCatalog) -> BTreeMap<String, SliceSp
                         contract,
                         spec: spec.spec,
                         problems: Vec::new(),
+                        unmet: Vec::new(),
                     },
                     Err(problems) => SliceSpec {
                         contract,
                         spec: Value::Null,
                         problems,
+                        unmet: Vec::new(),
                     },
                 };
                 (slot.name.clone(), spec)
@@ -102,9 +107,18 @@ fn specs(record: &ItemRecord, catalog: &KindCatalog) -> BTreeMap<String, SliceSp
 /// from the project at `root` when it is on disk: each part's own copy,
 /// kept under its address ([`SliceItem::address`]: the slot for the file
 /// the slot alone names, `slot#n` for each other file of a slot that
-/// holds many). A part whose file changed under its working copy is
-/// stale.
-pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path>) -> SliceItem {
+/// holds many). A part whose file changed, under its record or under its
+/// working copy, is stale; so is one whose file is there as recorded but
+/// no longer meets what the item asks of it now ([`findings::unmet`], its
+/// spec's `unmet` saying why), linked items found with `load`. This is
+/// the one place a part's status is worked out: a panel's rows, the item
+/// view and what an agent reads of an item all read it here.
+pub fn slice_item(
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    root: Option<&Path>,
+    load: Lookup<'_>,
+) -> SliceItem {
     let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for link in &record.refs {
         refs.entry(link.name.clone())
@@ -179,7 +193,50 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         }
         part.working = Some(info);
     }
+    if let Some(root) = root {
+        held_to_spec(&mut item, record, catalog, (root, load));
+    }
     item
+}
+
+/// `item`, the slice of `record`, with each part whose file is there as
+/// recorded but no longer meets what the item asks of it now read as out
+/// of date, that file alone, and its slot's spec saying why ([`findings::unmet`]): its
+/// files read from the project at `root`, their facts kept by content
+/// ([`Kept::for_root`]), so a file read before is not decoded again.
+fn held_to_spec(
+    item: &mut SliceItem,
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    (root, load): (&Path, Lookup<'_>),
+) {
+    let hashed: BTreeMap<String, String> = record
+        .parts
+        .iter()
+        .zip(&item.parts)
+        .filter(|(part, shown)| shown.status == PartStatus::Made && !is_project_file(record, part))
+        .map(|(part, _)| (part.path.to_string(), part.blob.sha256.clone()))
+        .collect();
+    let kept = Kept::for_root(Some(root));
+    let files = Files {
+        root,
+        kept: &kept,
+        hashed: &hashed,
+    };
+    let unmet = findings::unmet(catalog, record, load, &files);
+    let out = |part: &SlicePart| {
+        part.path
+            .as_ref()
+            .is_some_and(|path| unmet.files.contains(path))
+    };
+    let shown = item.parts.iter_mut().filter(|part| out(part));
+    shown.for_each(|part| part.status = PartStatus::Stale);
+    for (slot, errors) in unmet.slots {
+        // Held to its spec only when complete, so the slot has one.
+        item.specs
+            .entry(slot)
+            .and_modify(|spec| spec.unmet = errors);
+    }
 }
 
 /// Whether `part` is the project file `record` is (`file/<path>`), read
@@ -260,7 +317,7 @@ impl Resolver<'_> {
 
     /// `record` as a view sees it.
     fn slice(&self, record: &ItemRecord) -> SliceItem {
-        slice_item(record, &self.catalog, self.store.root().as_deref())
+        self.store.slice_item(record, &self.catalog)
     }
 
     /// `binding` resolved, `depth` named bindings down.
@@ -445,6 +502,14 @@ fn empty(item: &ItemRef) -> ModelSlice {
 }
 
 impl Store {
+    /// `record` as a view sees it ([`slice_item`]), its files read from
+    /// the project and the items it links read from the store: what every
+    /// reader of an item (a panel, an agent) is given.
+    pub fn slice_item(&self, record: &ItemRecord, catalog: &KindCatalog) -> SliceItem {
+        let load = |key: &ItemKey| self.backend().load_item(key).ok().flatten();
+        slice_item(record, catalog, self.root().as_deref(), &load)
+    }
+
     /// `binding` resolved against the model, reading selections from
     /// `view` and named bindings from `named`.
     pub fn resolve(

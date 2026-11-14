@@ -210,7 +210,14 @@ fn a_field_bound_to_a_constant_the_code_lost_is_locked_in_its_slice_with_why() {
     let p = project();
     bound_mira(&p);
     let catalog = p.store.catalog().unwrap();
-    let slice = |root| crate::query::slice_item(&mira(&p), &catalog, root);
+    let slice = |root| {
+        crate::query::slice_item(
+            &mira(&p),
+            &catalog,
+            root,
+            &crate::kind::contracts::files::unlinked,
+        )
+    };
     assert!(slice(Some(p.root())).locked.is_empty());
     p.file("scripts/mira.gd", b"AGE = 1\nAGE = 2\n");
     assert_eq!(
