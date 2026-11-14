@@ -740,6 +740,114 @@ fn setting_up_ends_saying_what_it_made() {
     );
 }
 
+/// A job that needs a panel and runs `command`.
+fn runs(id: &str, command: &str) -> polywright_core::jobs::Job {
+    polywright_core::jobs::Job {
+        id: id.to_string(),
+        title: format!("Title of {id}"),
+        commands: vec![command.to_string()],
+        ..polywright_core::jobs::Job::default()
+    }
+}
+
+#[test]
+fn working_the_jobs_out_again_keeps_their_ids_and_reports_only_a_new_job() {
+    // Issue #358: the jobs came back named differently and what covered
+    // them pointed at nothing, so seven jobs were reported as having no
+    // panel.
+    let unit = unit(Rig::new(Vec::new()), None);
+    let old = Jobs {
+        jobs: vec![runs("run", "make run"), runs("check", "make check")],
+        covers: [
+            ("runner".to_string(), vec!["run".to_string()]),
+            ("checker".to_string(), vec!["check".to_string()]),
+            ("gone".to_string(), vec!["dropped".to_string()]),
+        ]
+        .into(),
+        ..Jobs::default()
+    };
+    unit.rig.store.inner.save_jobs(&old).unwrap();
+    let derived = json!({"jobs": [
+        runs("play", "make run"),
+        runs("run-the-checks", "make check"),
+        runs("fresh", "make fresh"),
+    ]});
+    unit.service
+        .jobs_refreshed(&ended("r", TaskStatus::Succeeded, &derived.to_string()));
+    let kept = unit.rig.store.inner.load_jobs().unwrap().unwrap();
+    let ids: Vec<&str> = kept.jobs.iter().map(|job| job.id.as_str()).collect();
+    assert_eq!(ids, ["run", "check", "fresh"]);
+    assert_eq!(
+        kept.covers.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["checker", "runner"]
+    );
+    let uncovered: Vec<String> = unit
+        .service
+        .panel_gaps()
+        .into_iter()
+        .filter(|line| line.contains("needs a panel and has none"))
+        .collect();
+    assert_eq!(uncovered, ["The job fresh needs a panel and has none."]);
+}
+
+#[test]
+fn a_job_back_under_the_id_its_panel_covers_is_not_reported_as_uncovered() {
+    // The fault of #358 had already renamed the job; the deriver now names
+    // it as it first did, and the panel's cover still holds.
+    let unit = unit(Rig::new(Vec::new()), None);
+    let old = Jobs {
+        jobs: vec![runs("play-and-files", "make run")],
+        covers: [("runner".to_string(), vec!["run-game".to_string()])].into(),
+        ..Jobs::default()
+    };
+    unit.rig.store.inner.save_jobs(&old).unwrap();
+    let derived = json!({"jobs": [runs("run-game", "make run")]});
+    unit.service
+        .jobs_refreshed(&ended("r", TaskStatus::Succeeded, &derived.to_string()));
+    let kept = unit.rig.store.inner.load_jobs().unwrap().unwrap();
+    assert_eq!(kept.jobs[0].id, "run-game");
+    assert_eq!(kept.covers, old.covers);
+    let uncovered = unit
+        .service
+        .panel_gaps()
+        .into_iter()
+        .filter(|line| line.contains("needs a panel and has none"))
+        .count();
+    assert_eq!(uncovered, 0);
+}
+
+#[test]
+fn only_working_the_jobs_out_again_is_told_the_jobs_there_are() {
+    let unit = unit(Rig::new(Vec::new()), None);
+    let old = Jobs {
+        jobs: vec![runs("run", "make run")],
+        covers: [("runner".to_string(), vec!["run".to_string()])].into(),
+        ..Jobs::default()
+    };
+    unit.rig.store.inner.save_jobs(&old).unwrap();
+    let question = crate::gaps::offer_question(&["the agent sfx".to_string()]);
+    let yes = polywright_core::conversation::Answer::Option(0);
+    unit.service
+        .panel_offer_answered(&home(), &question, &yes, "Update the panels");
+    let asked = unit.rig.backend.wait_started(1);
+    let told = super::jobs_first::context(&asked[0], "current_jobs");
+    assert!(told.contains("- run ("), "{told}");
+    assert!(told.contains("Commands: make run."), "{told}");
+    assert!(told.ends_with("Panel runner covers: run."), "{told}");
+    // Without jobs there are none to tell.
+    let bare = super::support::Rig::new(Vec::new());
+    let bare = unit_with(bare, None, jobs_catalog());
+    bare.service
+        .panel_offer_answered(&home(), &question, &yes, "Update the panels");
+    let asked = bare.rig.backend.wait_started(1);
+    assert!(
+        asked[0]
+            .context
+            .iter()
+            .all(|(name, _)| name != "current_jobs")
+    );
+}
+
 #[test]
 fn a_proposal_s_timed_parts_are_held_to_the_models_ceilings() {
     // A track of a minute, with no model measured: the kind's spec is
