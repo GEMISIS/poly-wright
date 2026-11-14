@@ -131,14 +131,15 @@ impl Service {
     }
 
     /// Accept the inbox entry `id`: take it out (so a second press finds
-    /// nothing), then apply its proposal, which its target was written
+    /// nothing), then apply its proposal as the user's yes to it (no longer
+    /// fenced by the run's scope: `Envelope::accepted`), which its target was written
     /// into, guarded by the version its item was at when it was parked or
     /// pointed there. One its item changed since becomes a conflict on the
     /// item's card; one that can't be placed goes back in the inbox.
     pub(crate) fn inbox_accept(self: &Arc<Self>, id: &str) {
         let root = &self.project.root;
         match inbox::take(root, id) {
-            Ok(Some(entry)) => match self.model().apply(entry.proposal.clone()) {
+            Ok(Some(entry)) => match self.model().apply(entry.proposal.clone().accepted()) {
                 Ok(_) => {}
                 Err(Refusal::Held { item, base, .. }) => {
                     let current = ItemKey::parse(&item)

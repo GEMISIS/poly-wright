@@ -329,6 +329,67 @@ fn inbox_entries_are_accepted_retargeted_and_rejected() {
     assert_eq!(starts(refusals(&unit, "c")), [update, read]);
 }
 
+#[test]
+fn a_runs_waiting_proposal_the_user_accepts_wins_over_the_value_a_part_is_held_to() {
+    // Issue #331: a run may not change what an item's part is held to,
+    // but the user, its asker, accepting that very proposal may.
+    let unit = brand_unit();
+    let service = &unit.service;
+    let model = service.model();
+    let user = |mutation| Envelope::new(mutation, Actor::User, Origin::System);
+    let theme = Mutation::RegisterType {
+        kind: "theme".to_owned(),
+        definition: json!({
+            "name": "Theme",
+            "fields": {"type": "object", "properties": {"title": {"type": "string"}}},
+            "parts": [{"name": "music", "accepts": ["audio/*"], "contract": "audio@1",
+                       "spec": {"seconds": 60}}],
+        }),
+    };
+    model.apply(user(theme)).unwrap();
+    let create = Mutation::CreateItem {
+        kind: "theme".to_owned(),
+        id: Some("t".to_owned()),
+        fields: json!({"title": "Opening", "seconds": 90})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    };
+    model.apply(user(create)).unwrap();
+    let shorter = Mutation::SetField {
+        item: "theme/t".to_owned(),
+        path: "/seconds".to_owned(),
+        value: json!(30),
+    };
+    let agent = Actor::Agent {
+        id: "composer".to_owned(),
+        run: Some("run_1".to_owned()),
+    };
+    let proposal = Envelope::new(shorter, agent, Origin::Run { id: "run_1".into() }).scope(
+        polywright_context::RunScope {
+            mutate_items: ["theme/t".to_owned()].into(),
+            ..polywright_context::RunScope::default()
+        },
+    );
+    // As the run's own, it is refused.
+    let refused = model.apply(proposal.clone()).unwrap_err();
+    assert_eq!(refused.code(), panel_spec::ErrorCode::OutOfScope);
+    let waiting = InboxEntry {
+        id: "a".to_owned(),
+        run: "run_1".to_owned(),
+        proposal,
+        target: None,
+        diff: "seconds: 30".to_owned(),
+        created: Utc::now(),
+    };
+    inbox::append(&unit.rig.project.root, &waiting).unwrap();
+    service.inbox_accept("a");
+    let key = polywright_context::item::ItemKey::parse("theme/t").unwrap();
+    let record = model.backend().load_item(&key).unwrap().unwrap();
+    assert_eq!(record.fields["seconds"], 30);
+    assert!(refusals(&unit, "a").is_empty());
+}
+
 /// Every refusal about the inbox entry `id` sent so far, in order: their
 /// words. The inbox's answers are sent before they return.
 fn refusals(unit: &Unit, id: &str) -> Vec<String> {

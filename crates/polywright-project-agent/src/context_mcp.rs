@@ -864,14 +864,33 @@ fn stage_all(
 
 /// Rehearse `new` after the run's staged proposals: an error when one of
 /// them would be refused for a reason the agent can fix; for a possible
-/// duplicate or a held change, which placement settles, what to know.
+/// duplicate or a held change, which placement settles, what to know. A
+/// held change is rehearsed again over the item as it is now, so being
+/// held never hides a refusal it would meet once settled (a value its
+/// part is held to, issue #331).
 fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
     let mut envelopes = parts::staged(run)?;
     let earlier = envelopes.len();
     envelopes.extend(new.iter().cloned());
-    let results = run
-        .store
-        .rehearse(run.desk.workspace.as_deref(), &envelopes);
+    let files = run.desk.workspace.as_deref();
+    let results = run.store.rehearse(files, &envelopes);
+    let held = |result: &Result<_, Refusal>| matches!(result, Err(Refusal::Held { .. }));
+    if results.iter().skip(earlier).any(held) {
+        for envelope in envelopes.iter_mut().skip(earlier) {
+            envelope.base_version = None;
+        }
+        let unheld = run.store.rehearse(files, &envelopes);
+        let refused = unheld
+            .into_iter()
+            .skip(earlier)
+            .find_map(|result| match result {
+                Err(refusal @ Refusal::Rejected(_)) => Some(refusal),
+                _ => None,
+            });
+        if let Some(refusal) = refused {
+            return Err(refusal.panel_error());
+        }
+    }
     let mut warning = None;
     for result in results.into_iter().skip(earlier) {
         match result {

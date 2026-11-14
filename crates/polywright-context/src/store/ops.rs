@@ -13,6 +13,7 @@ use super::{Applied, Envelope, Refusal};
 use crate::backend::ItemStore;
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord};
+use crate::kind::contracts::held;
 use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
@@ -50,6 +51,7 @@ pub(super) fn apply(
 ) -> Result<(Applied, Changed), Refusal> {
     let ctx = Ctx::new(backend, &envelope.actor, Some(envelope))?;
     let plan = ctx.plan(&envelope.mutation)?;
+    ctx.keeps_all(&plan)?;
     commit(
         backend,
         log,
@@ -244,15 +246,9 @@ impl<'a> Ctx<'a> {
             return Ok(());
         };
         let key = record.key().to_string();
-        let own = matches!(self.actor, Actor::Agent { .. })
-            && record
-                .provenance
-                .as_ref()
-                .and_then(|p| p.created_by.as_ref())
-                == Some(self.actor);
         if scope.mutate_items.contains(&key)
             || scope.mutate_kinds.contains(record.kind.as_str())
-            || own
+            || self.made_it(record)
         {
             return Ok(());
         }
@@ -267,6 +263,82 @@ impl<'a> Ctx<'a> {
             ))
             .actual(key),
         ))
+    }
+
+    /// Whether the agent making this change made `record`: its provenance's
+    /// `created_by` is this very actor, run and all. An item a run created
+    /// earlier, placed or still only staged (rehearsed in order, so made
+    /// by it there too), is its own.
+    fn made_it(&self, record: &ItemRecord) -> bool {
+        matches!(self.actor, Actor::Agent { .. })
+            && record
+                .provenance
+                .as_ref()
+                .and_then(|p| p.created_by.as_ref())
+                == Some(self.actor)
+    }
+
+    /// Refused when a run's change leaves an item it did not make held to
+    /// other spec values, or read through another link, than before
+    /// ([`held::moved`]): those are the asker's to change, never a run's,
+    /// so a run can't lower the bar its own file is judged by (issue #331).
+    ///
+    /// It is asked of every item record a change's plan writes, once the
+    /// plan is made ([`apply`]), so no route that writes an item's fields
+    /// or links is left out, whichever operation it is. The routes, and
+    /// whose they are:
+    ///
+    /// - A run's: `SetField` (`propose_set_field`, a selection's
+    ///   replacement, a spec-first plan's save), `AddLink` and `RemoveLink`
+    ///   (`propose_link`, `propose_unlink`), and `CreateItem` (which makes
+    ///   a new item, or with `reuse` writes nothing). Each comes in an
+    ///   envelope with the run's scope.
+    /// - Never a run's: `SetPartValue`, `SetFileText`, `MergeItems`,
+    ///   `DeleteItem` and the working-copy operations. No tool of a run's
+    ///   context server proposes them; the person's panels and PolyWright
+    ///   do, with no scope. A values file's fields taken back from its
+    ///   content (`take_values`) are reached only through those.
+    /// - `ExternalEdit`, the watcher's landing of a file a run wrote in its
+    ///   copy of the project, has no run scope and stays as it is: the
+    ///   project's file is the source of truth there, and a media part
+    ///   beside it is checked at landing against the item as the project
+    ///   has it.
+    ///
+    /// Only a value the part already had counts (the item's field, else
+    /// the kind's value, else the contract's default, layered as the
+    /// part's spec is): giving one nothing gave yet, or only empty
+    /// ([`held::empty`]), as a plan run fills a spec's gap, is not refused,
+    /// nor is the same value again, nor linking where nothing was linked.
+    /// The person, PolyWright and the Project Agent carry no run scope, so
+    /// they are never held to it, and neither is the person accepting a
+    /// run's proposal (see [`Envelope::accepted`]).
+    pub fn keeps_specs(&self, before: &ItemRecord, after: &ItemRecord) -> Result<(), Refusal> {
+        let run = self
+            .envelope
+            .is_some_and(|envelope| envelope.scope.is_some());
+        let def = self.catalog.get(before.kind.as_str());
+        let (true, Some(def)) = (run && !self.made_it(before), def) else {
+            return Ok(());
+        };
+        let moved = held::moved(def, before, after);
+        match moved.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::Rejected(held::refusal(&before.key(), &moved))),
+        }
+    }
+
+    /// [`Self::keeps_specs`] for each item record `plan` writes, against
+    /// the record it replaces; a new item is the run's own.
+    fn keeps_all(&self, plan: &Plan) -> Result<(), Refusal> {
+        for write in &plan.writes {
+            let Write::Item(after) = write else {
+                continue;
+            };
+            if let Some(before) = self.backend.load_item(&after.key())? {
+                self.keeps_specs(&before, after)?;
+            }
+        }
+        Ok(())
     }
 
     /// Refused when `record`'s kind (or its being derived, or merged away)

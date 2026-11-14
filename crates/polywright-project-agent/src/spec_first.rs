@@ -55,11 +55,12 @@ use std::sync::Mutex;
 use panel_spec::contract::{self, ContractError};
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::contracts::held::empty;
 use polywright_core::kind::contracts::item_params;
 use polywright_core::kind::{KindCatalog, KindDef, PartSlot, spec_field};
 use polywright_core::{ConversationId, TaskId};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::items::Handed;
 use crate::ledger::Ledger;
@@ -225,7 +226,7 @@ impl fmt::Display for Unplanned {
 /// whose value the item gives in its field ([`spec_field`]) among
 /// `fields` (an empty one too: it stands over the kind's), or lacks while
 /// `def` (the kind) gives none; and whether the item lacks every one (no
-/// value, or an empty one). `None` when any is
+/// value, or an empty one: [`empty`]). `None` when any is
 /// the kind's own value, the whole spec, or no parameter: that is the
 /// kind's to fix.
 pub(crate) fn item_level(
@@ -235,13 +236,12 @@ pub(crate) fn item_level(
     errors: &[ContractError],
 ) -> Option<(Vec<String>, bool)> {
     let params = item_params(slot);
-    let empty = [Value::Null, json!([]), json!(""), json!({})];
     let (mut found, mut lacking): (Vec<String>, bool) = (Vec::new(), true);
     for error in errors {
         let rest = error.pointer.strip_prefix('/')?;
         let name = rest.split('/').next().unwrap_or_default();
         let value = fields.get(&spec_field(def, &slot.name, name));
-        let lacks = value.is_none_or(|value| empty.contains(value));
+        let lacks = value.is_none_or(empty);
         // A null is left out of the spec, so the kind's value stands; any
         // other value, empty or not, is the item's own.
         let own = value.is_some_and(|value| !value.is_null());

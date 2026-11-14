@@ -284,17 +284,37 @@ pub fn part_spec(
     fields: &Map<String, Value>,
 ) -> Option<Result<PartSpec, Vec<ContractError>>> {
     let contract = slot.contract?;
-    let own: Map<String, Value> = item_params(slot)
+    let own = own_values(def, slot, fields);
+    Some(
+        contract::resolve(contract.contract, &[&slot.spec, &own], Need::Make)
+            .map(|spec| PartSpec { contract, spec }),
+    )
+}
+
+/// The values of `slot`'s spec an item whose fields are `fields` gives,
+/// by their parameters' names, each from its field ([`spec_field`]).
+fn own_values(def: &KindDef, slot: &PartSlot, fields: &Map<String, Value>) -> Map<String, Value> {
+    item_params(slot)
         .into_iter()
         .filter_map(|param| {
             let value = fields.get(&spec_field(def, &slot.name, &param))?;
             Some((param, value.clone()))
         })
-        .collect();
-    Some(
-        contract::resolve(contract.contract, &[&slot.spec, &own], Need::Make)
-            .map(|spec| PartSpec { contract, spec }),
-    )
+        .collect()
+}
+
+/// `slot` of `def`'s spec for an item whose fields are `fields`, layered
+/// as [`part_spec`] layers it ([`contract::layered`]) but unchecked: the
+/// values the part is held to, complete or not. `None` when the slot names
+/// no contract.
+pub fn spec_values(
+    def: &KindDef,
+    slot: &PartSlot,
+    fields: &Map<String, Value>,
+) -> Option<Map<String, Value>> {
+    let contract = slot.contract?.contract;
+    let own = own_values(def, slot, fields);
+    Some(contract::layered(contract, &[&slot.spec, &own]))
 }
 
 /// The checks a slot that names a contract passes on its own: the types
@@ -638,6 +658,7 @@ fn tileset_problem(
 
 pub mod feeds;
 pub mod files;
+pub mod held;
 
 #[cfg(test)]
 mod tests;

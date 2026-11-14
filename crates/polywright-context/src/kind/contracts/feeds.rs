@@ -9,8 +9,10 @@
 //! the item, or the kind, for every item. Whoever asked for the part (a
 //! refused file's notes, a repair's report) is also told how one is changed
 //! ([`Reader::Asker`]); a run checking its own file is told only who sets it
-//! ([`Reader::Run`]), since the value is never the run's to change. The
-//! kinds the Project Agent reads say it of each part ([`feeds_words`]).
+//! ([`Reader::Run`]), since the value is never the run's to change: a
+//! run's change that moves one on an item it did not make is refused
+//! ([`super::held`]). The kinds the Project Agent reads say it of each part
+//! ([`feeds_words`]).
 //!
 //! A field named like one of a part's spec parameters, or by one of its
 //! other names ([`panel_spec::contract::Contract::other_names`]: a sound's
@@ -30,6 +32,7 @@
 use panel_spec::contract::{Contract, ContractError};
 use serde_json::{Map, Value};
 
+use super::held::same;
 use super::{item_params, spec_field};
 use crate::item::ItemRecord;
 use crate::kind::{KindCatalog, KindDef, PartSlot};
@@ -328,15 +331,6 @@ fn fits(want: &str, declared: Option<&str>) -> bool {
         (_, None) => false,
         ("number", Some(have)) => have == "number" || have == "integer",
         (want, Some(have)) => want == have,
-    }
-}
-
-/// Whether `a` and `b` are the same value, numbers by their value (`60`
-/// and `60.0` are one).
-fn same(a: &Value, b: &Value) -> bool {
-    match (a.as_f64(), b.as_f64()) {
-        (Some(a), Some(b)) => a == b,
-        _ => a == b,
     }
 }
 

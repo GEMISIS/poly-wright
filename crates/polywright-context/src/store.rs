@@ -166,6 +166,16 @@ impl Envelope {
         self.on_duplicate = choice;
         self
     }
+
+    /// A run's proposal the person accepted (from the inbox, or as
+    /// "theirs" on a held change's card): applied as the agent's still,
+    /// but no longer fenced by the run's scope. The scope held what the run
+    /// could propose; the person is the asker, and their yes to this very
+    /// change wins, a value a part is held to included.
+    pub fn accepted(mut self) -> Self {
+        self.scope = None;
+        self
+    }
 }
 
 /// A field two merged items both had, with different values. The

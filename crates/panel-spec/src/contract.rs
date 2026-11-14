@@ -458,6 +458,17 @@ impl Contract {
         }
     }
 
+    /// The parameters whose value names one of the kind's refs, through
+    /// which the part is read: a map's `tileset` names the link to the set
+    /// whose tiles its cells name. What the link points at is part of what
+    /// the part is held to.
+    pub const fn links(self) -> &'static [&'static str] {
+        match self {
+            Self::TileMap => &["tileset"],
+            _ => &[],
+        }
+    }
+
     /// The other names a kind's field might give its spec's `param`,
     /// meaning the same: a sound's or clip's `seconds` is its `length` or
     /// `duration`. An item sets a parameter only by the field its own name
@@ -506,15 +517,11 @@ pub fn schemas() -> Value {
 }
 
 /// `layers` (contract-wide first, then a kind's values, then an item's)
-/// merged into one spec for `contract`, each parameter the last layer's
-/// that gives it, with the schema's defaults for the rest; then checked
-/// for `need`: the schema, the parameters `need` requires, and the
-/// contract's own rules.
-pub fn resolve(
-    contract: Contract,
-    layers: &[&Map<String, Value>],
-    need: Need,
-) -> Result<Value, Vec<ContractError>> {
+/// merged into one spec for `contract`, unchecked: each parameter the last
+/// layer's that gives it (a null gives nothing), with the schema's
+/// defaults for the rest. What [`resolve`] checks, and what a part is held
+/// to.
+pub fn layered(contract: Contract, layers: &[&Map<String, Value>]) -> Map<String, Value> {
     let schema = contract.spec_schema();
     let mut spec = Map::new();
     for (name, property) in schema["properties"].as_object().into_iter().flatten() {
@@ -529,7 +536,18 @@ pub fn resolve(
             }
         }
     }
-    let spec = Value::Object(spec);
+    spec
+}
+
+/// [`layered`], then checked for `need`: the schema, the parameters
+/// `need` requires, and the contract's own rules.
+pub fn resolve(
+    contract: Contract,
+    layers: &[&Map<String, Value>],
+    need: Need,
+) -> Result<Value, Vec<ContractError>> {
+    let schema = contract.spec_schema();
+    let spec = Value::Object(layered(contract, layers));
     let mut errors = from_schema(schema::validate(&schema, &spec), &spec);
     for name in contract.required(need) {
         if spec.get(*name).is_none() {
