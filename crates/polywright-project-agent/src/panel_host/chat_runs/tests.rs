@@ -35,21 +35,23 @@ fn panel_running(id: &str, title: &str, commands: &[String]) -> String {
     )
 }
 
-/// List the panels `panels` (id, title) in `unit`'s workspace, each with
-/// a Run button for every one of `commands`, and have the host list them.
-pub(crate) fn host_panels(unit: &Unit, panels: &[(&str, &str)], commands: &[String]) {
+/// Make the panels `panels` (id, title, the text of its file) `unit`'s
+/// workspace, their files the only ones on disk, as the project's store
+/// keeps them; no host lists them.
+fn write_panel_files(unit: &Unit, panels: &[(&str, &str, String)]) {
     let root = &unit.rig.project.root;
+    let dir = panel::panels_dir(root, PanelStorage::Committed);
+    let _gone = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
     let views = panels
         .iter()
-        .map(|(id, title)| {
-            let text = panel_running(id, title, commands);
-            let file = panel::from_text(&text).unwrap();
-            panel::write_panel(root, PanelStorage::Committed, &file).unwrap();
+        .map(|(id, title, text)| {
+            std::fs::write(dir.join(format!("{id}.yaml")), text).unwrap();
             ViewSpec {
                 id: (*id).to_owned(),
                 title: (*title).to_owned(),
                 description: String::new(),
-                doc: panel_spec::from_yaml(&text).unwrap(),
+                doc: panel_spec::from_yaml(text).unwrap_or_default(),
                 accepted: true,
                 storage: PanelStorage::Committed,
                 error: None,
@@ -58,6 +60,24 @@ pub(crate) fn host_panels(unit: &Unit, panels: &[(&str, &str)], commands: &[Stri
         .collect();
     let workspace = WorkspaceManifest { views };
     unit.rig.store.inner.save_workspace(&workspace).unwrap();
+}
+
+/// Make the panels `panels` (id, title) `unit`'s workspace, each with a
+/// Run button for every one of `commands`; no host lists them, as in
+/// `polywright chat`.
+fn write_panels(unit: &Unit, panels: &[(&str, &str)], commands: &[String]) {
+    let files: Vec<(&str, &str, String)> = panels
+        .iter()
+        .map(|(id, title)| (*id, *title, panel_running(id, title, commands)))
+        .collect();
+    write_panel_files(unit, &files);
+}
+
+/// List the panels `panels` (id, title) in `unit`'s workspace, each with
+/// a Run button for every one of `commands`, and have the host list them,
+/// as the window does.
+pub(crate) fn host_panels(unit: &Unit, panels: &[(&str, &str)], commands: &[String]) {
+    write_panels(unit, panels, commands);
     unit.service.sync_panels();
     let hosted = lock(&unit.service.panels.hosted);
     assert!(hosted.values().all(|panel| !panel.failed()), "{hosted:?}");
@@ -66,12 +86,37 @@ pub(crate) fn host_panels(unit: &Unit, panels: &[(&str, &str)], commands: &[Stri
 /// A unit at `autonomy`, its reasoner taking `steps`, with a `command`
 /// item `command/<id>` running each `argv` in its category, titled
 /// "Run <id>", and the panels Checks (`checks`) and Play (`play`), each
-/// with a Run button for every one of them.
+/// with a Run button for every one of them, listed by the host as the
+/// window lists them.
 pub(crate) fn unit_with(
     autonomy: AutonomyLevel,
     steps: Vec<Step>,
     commands: &[(&str, &[&str], &str)],
 ) -> Unit {
+    let (unit, keys) = unit_with_commands(autonomy, steps, commands);
+    host_panels(&unit, &[("checks", "Checks"), ("play", "Play")], &keys);
+    unit
+}
+
+/// [`unit_with`], its panels on disk alone, as `polywright chat` has
+/// them: no host started or listed them.
+fn unit_in_chat(
+    autonomy: AutonomyLevel,
+    steps: Vec<Step>,
+    commands: &[(&str, &[&str], &str)],
+) -> Unit {
+    let (unit, keys) = unit_with_commands(autonomy, steps, commands);
+    write_panels(&unit, &[("checks", "Checks"), ("play", "Play")], &keys);
+    unit
+}
+
+/// A unit at `autonomy`, its reasoner taking `steps`, with the `command`
+/// items of [`unit_with`] and no panels, with their keys.
+fn unit_with_commands(
+    autonomy: AutonomyLevel,
+    steps: Vec<Step>,
+    commands: &[(&str, &[&str], &str)],
+) -> (Unit, Vec<String>) {
     let settings = UserSettings {
         autonomy,
         ..UserSettings::default()
@@ -93,8 +138,7 @@ pub(crate) fn unit_with(
         .iter()
         .map(|(id, _, _)| format!("command/{id}"))
         .collect();
-    host_panels(&unit, &[("checks", "Checks"), ("play", "Play")], &keys);
-    unit
+    (unit, keys)
 }
 
 /// A conversation open on `unit`, whose turn the user began.
@@ -695,4 +739,247 @@ fn a_turn_begun_by_the_user_s_words_or_answer_may_start_one() {
         unit.rig.reasoner.request_count() == 4
     });
     assert!(unit.service.state().conversations[&id].asked_by_user);
+}
+
+/// Nothing was started on `unit` but command runs: no panel host, no
+/// panel listed, no task dispatched.
+fn started_nothing_else(unit: &Unit) {
+    assert!(!unit.service.panels.started(), "no panel host");
+    assert!(
+        lock(&unit.service.panels.hosted).is_empty(),
+        "no panel listed"
+    );
+    assert!(unit.rig.backend.started().is_empty(), "no task dispatched");
+}
+
+#[cfg(unix)]
+#[test]
+fn in_the_chat_with_no_window_a_job_starts_from_its_panel_on_disk_and_its_end_is_told() {
+    let steps = vec![
+        calls(vec![call(
+            "go",
+            RUN_JOB,
+            json!({"command": "command/game"}),
+        )]),
+        reply("Started."),
+    ];
+    let unit = unit_in_chat(
+        AutonomyLevel::Autonomous,
+        steps,
+        &[("game", &["sh", "-c", "echo playing"], "run")],
+    );
+    // As `polywright chat` opens: the workspace read, no panel host.
+    unit.service.handle(polywright_core::Command::ReadWorkspace);
+    let id = unit.service.open_conversation();
+    unit.service
+        .send_message(&id, "Run the game.".to_owned(), None, None);
+    let notice = told(&unit, &id, 1);
+    assert!(notice[0].0.starts_with("Run game: Ran for "), "{notice:?}");
+    let (said, error) = result_of(&unit.rig.reasoner.requests()[1], "go");
+    assert!(!error, "{said}");
+    assert_eq!(
+        said,
+        "Started “Run game”. Its output shows on the Checks panel (checks); the conversation \
+         is told how it ends."
+    );
+    let runs = ended_runs(&unit);
+    assert_eq!(runs.len(), 1, "only the job asked for ran");
+    assert_eq!(runs[0]["stdout"], "playing\n");
+    started_nothing_else(&unit);
+}
+
+#[cfg(unix)]
+#[test]
+fn in_the_chat_with_no_window_a_job_asks_there_and_the_chat_s_answer_runs_only_it() {
+    let steps = vec![
+        calls(vec![call(
+            "go",
+            RUN_JOB,
+            json!({"command": "command/game"}),
+        )]),
+        reply("It waits for you."),
+    ];
+    let unit = unit_in_chat(
+        AutonomyLevel::Balanced,
+        steps,
+        &[("game", &["sh", "-c", "echo playing"], "run")],
+    );
+    unit.service.handle(polywright_core::Command::ReadWorkspace);
+    let id = unit.service.open_conversation();
+    unit.service
+        .send_message(&id, "Run the game.".to_owned(), None, None);
+    let (panel, ask) = asked(&unit);
+    assert_eq!(panel, "checks");
+    assert_eq!(ask.asked_in, Some(id.clone()));
+    assert_eq!(ask.panel_title, "Checks");
+    wait_until("the turn to end", &mut || {
+        unit.rig.reasoner.request_count() == 2
+    });
+    let (said, error) = result_of(&unit.rig.reasoner.requests()[1], "go");
+    assert!(!error, "{said}");
+    assert!(said.contains("on the Checks panel (checks)"), "{said}");
+    assert!(ended_runs(&unit).is_empty(), "nothing runs while it waits");
+    // The chat's `/run once` sends the panel's own answer.
+    unit.service
+        .handle(polywright_core::Command::Panel(PanelCommand::Approve {
+            panel,
+            run: ask.run,
+            verdict: RunVerdict::Once,
+        }));
+    let notice = told(&unit, &id, 1);
+    assert!(notice[0].0.starts_with("Run game: Ran for "), "{notice:?}");
+    assert_eq!(ended_runs(&unit).len(), 1, "only the job asked for ran");
+    started_nothing_else(&unit);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_commands_context_and_run_job_agree_on_which_panel_has_the_button() {
+    let unit = unit_with_commands(
+        AutonomyLevel::Autonomous,
+        Vec::new(),
+        &[
+            ("game", &["sh", "-c", "echo playing"], "run"),
+            ("hidden", &["sh", "-c", "echo hidden"], "check"),
+            ("other", &["sh", "-c", "echo other"], "check"),
+        ],
+    )
+    .0;
+    let (game, other) = ("command/game".to_owned(), "command/other".to_owned());
+    // A broken file with a button for `hidden`, first by id: it can't be
+    // shown. A panel without the button, and one with it.
+    let broken = "panel_id: a-broken\ntitle: Broken\nheader:\n  - controllers: [{ pack: ctl.run, \
+                  command: command/hidden }\n"
+        .to_owned();
+    write_panel_files(
+        &unit,
+        &[
+            ("a-broken", "Broken", broken),
+            ("bare", "Bare", panel_running("bare", "Bare", &[other])),
+            ("play", "Play", panel_running("play", "Play", &[game])),
+        ],
+    );
+    let context = unit.service.commands_input().unwrap();
+    let line = |key: &str| {
+        context
+            .lines()
+            .find(|line| line.starts_with(&format!("- {key} ")))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(
+        line("command/game").ends_with("its button is on Play (play)"),
+        "{context}"
+    );
+    assert!(
+        line("command/hidden").ends_with("on no panel yet"),
+        "{context}"
+    );
+    let id = asking(&unit);
+    let started = run_job(&unit, &id, "command/game").unwrap();
+    assert!(started.contains("on the Play panel (play)"), "{started}");
+    assert_eq!(
+        run_job(&unit, &id, "command/hidden").unwrap_err(),
+        "No panel has a Run button for command/hidden (“Run hidden”), so nothing was started. \
+         Attach its button to a panel with edit_panel first if the user wants it."
+    );
+    wait_until("the run to end", &mut || ended_runs(&unit).len() == 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_button_attached_in_the_session_is_found_by_the_next_run_job() {
+    let (unit, keys) = unit_with_commands(
+        AutonomyLevel::Autonomous,
+        Vec::new(),
+        &[
+            ("other", &["sh", "-c", "echo other"], "check"),
+            ("game", &["sh", "-c", "echo playing"], "run"),
+        ],
+    );
+    write_panels(&unit, &[("play", "Play")], &keys[..1]);
+    let id = asking(&unit);
+    let refused = run_job(&unit, &id, "command/game").unwrap_err();
+    assert!(
+        refused.starts_with("No panel has a Run button"),
+        "{refused}"
+    );
+    // edit_panel attaches it: the next ask finds it, with no restart.
+    write_panels(&unit, &[("play", "Play")], &keys);
+    let started = run_job(&unit, &id, "command/game").unwrap();
+    assert!(started.starts_with("Started “Run game”"), "{started}");
+    assert!(started.contains("on the Play panel (play)"), "{started}");
+    wait_until("the run to end", &mut || ended_runs(&unit).len() == 1);
+    started_nothing_else(&unit);
+}
+
+/// A unit at Autonomous with the commands `command/game` and
+/// `command/other`, and the panels `a-faulty` (Faulty), whose file reads
+/// but whose check finds a problem, with a Run button for `command/game`,
+/// and `play` (Play), with a Run button for each of `play_runs`; the
+/// host lists them, `a-faulty` as failed.
+fn unit_with_a_faulty_panel(play_runs: &[String]) -> Unit {
+    let (unit, keys) = unit_with_commands(
+        AutonomyLevel::Autonomous,
+        Vec::new(),
+        &[
+            ("game", &["sh", "-c", "echo playing"], "run"),
+            ("other", &["sh", "-c", "echo other"], "check"),
+        ],
+    );
+    let faulty = panel_running("a-faulty", "Faulty", &keys[..1])
+        .replace("view.command", "view.no-such-component");
+    write_panel_files(
+        &unit,
+        &[
+            ("a-faulty", "Faulty", faulty),
+            ("play", "Play", panel_running("play", "Play", play_runs)),
+        ],
+    );
+    unit.service.sync_panels();
+    let hosted = lock(&unit.service.panels.hosted);
+    let listed = &hosted["a-faulty"];
+    assert!(listed.spec.is_some() && listed.failed(), "{listed:?}");
+    assert!(!hosted["play"].failed(), "{hosted:?}");
+    drop(hosted);
+    unit
+}
+
+/// The `commands` context's line for the command `key` on `unit`.
+fn context_line(unit: &Unit, key: &str) -> String {
+    let context = unit.service.commands_input().unwrap();
+    let found = context
+        .lines()
+        .find(|line| line.starts_with(&format!("- {key} ")));
+    found.unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_panel_the_host_lists_as_failed_is_passed_over_for_a_sound_one_with_the_same_button() {
+    let unit = unit_with_a_faulty_panel(&["command/game".to_owned()]);
+    let line = context_line(&unit, "command/game");
+    assert!(line.ends_with("its button is on Play (play)"), "{line}");
+    let id = asking(&unit);
+    let started = run_job(&unit, &id, "command/game").unwrap();
+    assert_eq!(
+        started,
+        "Started “Run game”. Its output shows on the Play panel (play); the conversation is \
+         told how it ends."
+    );
+    wait_until("the run to end", &mut || ended_runs(&unit).len() == 1);
+}
+
+#[test]
+fn a_command_only_a_panel_the_host_lists_as_failed_runs_is_on_no_panel() {
+    let unit = unit_with_a_faulty_panel(&["command/other".to_owned()]);
+    let line = context_line(&unit, "command/game");
+    assert!(line.ends_with("on no panel yet"), "{line}");
+    let id = asking(&unit);
+    assert_eq!(
+        run_job(&unit, &id, "command/game").unwrap_err(),
+        "No panel has a Run button for command/game (“Run game”), so nothing was started. \
+         Attach its button to a panel with edit_panel first if the user wants it."
+    );
+    assert!(ended_runs(&unit).is_empty());
 }

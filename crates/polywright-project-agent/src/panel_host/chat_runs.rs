@@ -17,11 +17,17 @@
 //!   The approval shows in the conversation that asked
 //!   ([`polywright_core::worker::RunAsk::asked_in`]) as well as on the
 //!   panel, and an answer in either place closes both.
-//! - **Its panel.** The first panel the host lists, by id, that can be
-//!   shown and whose Run button runs the command. A command no such panel
-//!   shows is refused: a run belongs to a panel, and none is made for it.
-//!   A run waiting for approval whose panel stops being listed is let go
-//!   as stopped ([`Service::let_go_of_panels`]).
+//! - **Its panel.** The first panel, by id, whose Run button runs the
+//!   command, among the panels whose buttons count now
+//!   ([`Service::button_panels`]): the panels' files as they read at the
+//!   ask, less any the panel host lists as failed (it did not parse, or
+//!   its check found problems). The `commands` context makes the same
+//!   reading. No panel host has to be started for it: with none started
+//!   (`polywright chat` starts none) every panel that reads counts, and
+//!   the ask starts nothing but the run. A command no such panel shows is
+//!   refused: a run belongs to a panel, and none is made for it. A run
+//!   waiting for approval whose panel the host stops listing is let go as
+//!   stopped ([`Service::let_go_of_panels`]).
 //! - **Its end.** The conversation gets one notice when the run ends, in
 //!   the words its button says ([`outcome_words`]): done, failed with why,
 //!   or stopped (denied, or stopped by the user), held until the turn
@@ -112,15 +118,16 @@ impl Service {
         }
     }
 
-    /// The first panel the host lists, by id, that can be shown and whose
-    /// Run button runs the `command` item `command`.
+    /// The first panel, by id, whose Run button runs the `command` item
+    /// `command`, among the panels whose buttons count now
+    /// ([`Service::button_panels`]): the panels' files as they read now,
+    /// less any the panel host lists as failed. The `commands` context
+    /// reads the same ([`Service::commands_input`]), so the two never
+    /// disagree; a panel edited a moment ago counts, and with no host
+    /// started (`polywright chat` starts none) every panel that reads
+    /// counts.
     fn panel_running(&self, command: &str) -> Option<String> {
-        let specs: Vec<(panel_spec::spec::PanelSpec, String)> = lock(&self.panels.hosted)
-            .values()
-            .filter(|hosted| !hosted.failed())
-            .filter_map(|hosted| hosted.spec.as_deref().cloned())
-            .map(|spec| (spec, String::new()))
-            .collect();
+        let specs = self.button_panels();
         let on = crate::gaps::run_panels(&specs);
         on.get(command)?.first().map(|spec| spec.panel_id.clone())
     }
