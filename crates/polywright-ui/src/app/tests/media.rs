@@ -118,6 +118,8 @@ fn told(rig: &mut Rig, web_research: bool) {
         model: model.to_string(),
         seconds,
         source,
+        least: None,
+        learned: false,
     };
     rig.emit(Event::MediaLimits {
         limits: vec![
@@ -231,6 +233,54 @@ fn a_correction_is_sent_once_it_is_a_length() {
         [Command::CorrectMediaLimit {
             model: "lyria-3-clip-preview".to_string(),
             seconds: 12.0,
+        }]
+    );
+}
+
+#[test]
+fn what_takes_showed_is_said_on_both_sides_and_only_then_can_be_forgotten() {
+    use polywright_core::capability::limits::{LimitSource, MediaLimit};
+    let _trace = tracing_guard();
+    let mut rig = opened();
+    let seen = MediaLimit {
+        model: "tune-pro".to_string(),
+        seconds: Some(70.0),
+        source: LimitSource::Seen,
+        least: Some(55.0),
+        learned: true,
+    };
+    let documented = MediaLimit {
+        model: "tune-clip".to_string(),
+        seconds: Some(30.0),
+        source: LimitSource::Documented {
+            source_url: "https://example.com/tune".to_string(),
+        },
+        least: None,
+        learned: false,
+    };
+    rig.emit(Event::MediaLimits {
+        limits: vec![seen, documented],
+        web_research: true,
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Up to 70 s"));
+    assert!(rig.has_label("At least 55 s"));
+    assert!(rig.has_label(&format!("· {}", limits::SEEN_LONG)));
+    // Only the row something was learned on can forget it.
+    let forget = limits::forget_name("tune-pro");
+    assert!(rig.has_label(&forget));
+    assert!(!rig.has_label(&limits::forget_name("tune-clip")));
+    // Scrolled to, then hovered: it says what it does.
+    rig.control(&forget).scroll_to_me();
+    rig.harness.run();
+    rig.control(&forget).hover();
+    rig.harness.run();
+    assert!(rig.has_label(limits::FORGET_HINT));
+    rig.reveal_and_click(&forget);
+    assert_eq!(
+        rig.commands(),
+        [Command::ForgetSeenLimit {
+            model: "tune-pro".to_string(),
         }]
     );
 }

@@ -78,7 +78,7 @@ fn the_next_model_runs_when_the_first_is_recorded_short_of_the_ask_and_the_task_
     assert_eq!(record.status, TaskStatus::Succeeded);
     assert_eq!(
         record.result.unwrap().notes[0],
-        "lyria-3-clip-preview makes about 30.8 s; 60 s was asked, so the run left it out and \
+        "lyria-3-clip-preview makes up to 30.8 s; 60 s was asked, so the run left it out and \
          started on lyria-3-pro-preview."
     );
     h.stop();
@@ -133,7 +133,7 @@ fn when_every_listed_model_is_recorded_short_the_run_goes_to_one_that_is_not() {
     let record = ended(&mut h, &task);
     assert_eq!(
         record.result.unwrap().notes[0],
-        "lyria-3-clip-preview makes about 30.8 s and lyria-3-pro-preview makes about 45 s; \
+        "lyria-3-clip-preview makes up to 30.8 s and lyria-3-pro-preview makes up to 45 s; \
          60 s was asked, so the run left them out and started on lyria-002."
     );
     h.stop();
@@ -158,8 +158,8 @@ fn every_maker_set_up_recorded_short_is_refused_up_front_with_three_named() {
     assert!(is_error, "{said}");
     assert!(
         said.ends_with(&format!(
-            "lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 45 s; \
-             lyria-002 makes about 20 s.{SET_BY}"
+            "lyria-3-clip-preview makes up to 30.8 s; lyria-3-pro-preview makes up to 45 s; \
+             lyria-002 makes up to 20 s.{SET_BY}"
         )),
         "{said}"
     );
@@ -190,7 +190,7 @@ fn an_agent_whose_saved_stage_routes_nothing_is_refused_by_the_stage_a_dispatch_
     assert!(
         said.starts_with("Not started, so nothing was spent: ")
             && said.ends_with(&format!(
-                ". lyria-3-clip-preview makes about 30.8 s.{SET_BY}"
+                ". lyria-3-clip-preview makes up to 30.8 s.{SET_BY}"
             )),
         "{said}"
     );
@@ -233,7 +233,7 @@ fn every_maker_recorded_short_is_refused_up_front_naming_each_and_what_it_reache
     assert!(is_error, "{said}");
     assert!(
         said.ends_with(&format!(
-            "lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 45 s.\
+            "lyria-3-clip-preview makes up to 30.8 s; lyria-3-pro-preview makes up to 45 s.\
              {SET_BY}"
         )),
         "{said}"

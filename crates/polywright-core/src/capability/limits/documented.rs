@@ -294,6 +294,14 @@ pub struct MediaLimit {
     pub seconds: Option<f64>,
     /// Where that comes from.
     pub source: LimitSource,
+    /// The least it makes when asked for less, in seconds, when a take
+    /// showed it ([`Observed::least`]).
+    pub least: Option<f64>,
+    /// Whether the row shows something takes taught, which forgetting
+    /// removes ([`super::forget_seen`]): an overrun, or a shortfall that is
+    /// the number it shows. A shortfall under a correction or a documented
+    /// limit shows nothing, so forgetting it would change nothing seen.
+    pub learned: bool,
 }
 
 impl MediaLimit {
@@ -323,10 +331,13 @@ impl MediaLimit {
             },
             _ => LimitSource::Unknown,
         };
+        let learned = seen.overrun.is_some() || source == LimitSource::Seen;
         Self {
             model: model.to_string(),
             seconds: seen.limit(),
             source,
+            least: seen.least(),
+            learned,
         }
     }
 }

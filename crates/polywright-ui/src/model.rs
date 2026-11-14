@@ -479,6 +479,7 @@ impl Model {
             | Command::InitGit
             | Command::FindModel(_)
             | Command::CorrectMediaLimit { .. }
+            | Command::ForgetSeenLimit { .. }
             => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
@@ -664,6 +665,7 @@ impl Model {
             | Command::FindModel(_)
             | Command::LoadMediaLimits
             | Command::CorrectMediaLimit { .. }
+            | Command::ForgetSeenLimit { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. }
             | Command::ReadWorkspace => {}

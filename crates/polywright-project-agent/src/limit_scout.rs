@@ -38,7 +38,7 @@ use polywright_core::capability::limits::{self, LookupState, documented};
 use polywright_core::capability::resolve::{Catalog, bare_id};
 use polywright_core::capability::{ContentNeed, Direction, overlaps};
 use polywright_core::task::TaskRecord;
-use polywright_core::worker::{Event, Subject};
+use polywright_core::worker::Subject;
 
 use crate::service::Service;
 use crate::setup_flow::{answer, setup_args};
@@ -127,7 +127,7 @@ impl Service {
 
     /// Whether the web tools are in the task runner, so a limit can be
     /// looked up; `false` when that can't be read.
-    fn may_research(&self) -> bool {
+    pub(crate) fn may_research(&self) -> bool {
         let ready = self.runtime.block_on(self.backend.web_tools_ready());
         ready.unwrap_or(false)
     }
@@ -254,29 +254,18 @@ impl Service {
         self.report_media_limits();
     }
 
-    /// Say how long each media model's sound or clip can run, as Models &
-    /// media shows it ([`documented::rows`]).
-    pub(crate) fn report_media_limits(&self) {
-        let settings = self.user_settings();
-        let rows = match self.snapshot() {
-            Ok(snapshot) => {
-                let catalog = Catalog {
-                    models: &snapshot.0,
-                    providers: &snapshot.1,
-                    order: &snapshot.2,
-                };
-                documented::rows(&catalog, &self.unfit_marks(), &settings.limits)
-            }
-            Err(_) => settings
-                .limits
-                .iter()
-                .map(|(model, seen)| limits::MediaLimit::of(model, seen))
-                .collect(),
-        };
-        self.emit(Event::MediaLimits {
-            limits: rows,
-            web_research: self.may_research(),
+    /// ForgetSeenLimit: drop what takes taught of `model`'s length, keeping
+    /// what its documentation or the user said ([`limits::forget_seen`]),
+    /// and show the limits again. A model with nothing learned is left as
+    /// it was: nothing is written, and nothing shown again.
+    pub(crate) fn forget_seen_limit(&self, model: &str) {
+        let what = "what a media model was seen to make";
+        let forgot = self.record_if(what, &mut |settings| {
+            limits::forget_seen(&mut settings.limits, model)
         });
+        if forgot {
+            self.report_media_limits();
+        }
     }
 }
 

@@ -92,7 +92,7 @@ fn a_first_take_too_long_that_leaves_no_model_reaching_the_ask_ends_with_the_rep
     // One full stop ends the reason, however it was said.
     assert!(
         text.contains(
-            "lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 55 s or \
+            "lyria-3-clip-preview makes up to 30.8 s; lyria-3-pro-preview makes 55 s or \
              more.\n\nWhat was asked"
         ),
         "{text}"
@@ -130,7 +130,7 @@ fn a_fresh_ask_between_two_recorded_models_is_refused_up_front_and_nothing_start
     assert!(is_error, "{said}");
     assert!(
         said.contains(
-            ". lyria-3-clip-preview makes about 30.8 s; lyria-3-pro-preview makes about 55 s or \
+            ". lyria-3-clip-preview makes up to 30.8 s; lyria-3-pro-preview makes 55 s or \
              more. sound/whispering-gate-theme's own field `seconds` sets its audio's seconds"
         ),
         "{said}"
@@ -166,7 +166,7 @@ fn a_model_recorded_too_long_is_passed_over_for_one_that_reaches_and_the_task_sa
     let record = ended(&mut h, &task);
     assert_eq!(
         record.result.unwrap().notes[0],
-        "lyria-3-clip-preview makes about 30.8 s and lyria-3-pro-preview makes about 55 s or \
+        "lyria-3-clip-preview makes up to 30.8 s and lyria-3-pro-preview makes 55 s or \
          more; 45 s was asked, so the run left them out and started on lyria-002."
     );
     let kept = record.landing.unwrap().items.unwrap().passed_over.unwrap();

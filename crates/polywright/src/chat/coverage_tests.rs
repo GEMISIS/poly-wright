@@ -240,7 +240,8 @@ fn command_role(command: &Command) -> Role {
         | Command::RemoveSpecialist(_)
         | Command::FindModel(_)
         | Command::LoadMediaLimits
-        | Command::CorrectMediaLimit { .. } => Role::Not(
+        | Command::CorrectMediaLimit { .. }
+        | Command::ForgetSeenLimit { .. } => Role::Not(
             "a setting the user changes in Settings or with `polywright key`; it answers nothing \
              waiting",
         ),

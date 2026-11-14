@@ -127,7 +127,7 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     let set_by = "level/pond-hop's own field `seconds` sets its music's seconds: to change it \
                   for level/pond-hop, save that field, then have its music made again.";
     let said = format!(
-        "Not started, so nothing was spent: {}. lyria-3-clip-preview makes about 30.8 s.",
+        "Not started, so nothing was spent: {}. lyria-3-clip-preview makes up to 30.8 s.",
         finding(60)
     );
     assert_eq!(
@@ -312,11 +312,11 @@ spec = { seconds = 60, loop = true }
     assert!(
         refused
             .said
-            .ends_with(". lyria-3-clip-preview makes about 30.8 s."),
+            .ends_with(". lyria-3-clip-preview makes up to 30.8 s."),
         "{refused:?}"
     );
     assert!(refused.whole().ends_with(
-        ". lyria-3-clip-preview makes about 30.8 s. tune/theme's own field `seconds` sets \
+        ". lyria-3-clip-preview makes up to 30.8 s. tune/theme's own field `seconds` sets \
              its music's seconds: to change it for tune/theme, save that field, then have its \
              music made again."
     ));
@@ -663,8 +663,8 @@ fn a_dispatch_between_what_two_recorded_models_make_is_refused_with_both_lengths
          that makes it needs a stage that makes the segments one after another, each told how \
          the last one ended, and a join stage that calls items__media_join with them and names \
          this part; or change seconds to 30.8 or less or to 54.9 or more, or connect a model \
-         that makes a sound that long. lyria-3-clip-preview makes about 30.8 s; lyria-002 makes \
-         about 54.9 s or more."
+         that makes a sound that long. lyria-3-clip-preview makes up to 30.8 s; lyria-002 makes \
+         54.9 s or more."
     );
     assert_eq!(refused.held, vec!["seconds".to_owned()]);
     assert_eq!(
@@ -713,7 +713,7 @@ fn a_dispatch_under_what_every_model_makes_is_refused_with_the_least_and_no_segm
         "Not started, so nothing was spent: level/pond-hop's music at /seconds: expected a sound \
          of at least 30.8 s: no model connected that makes it makes a shorter one, found 20 s. \
          raise seconds to 30.8 or more, or connect a model that makes a shorter sound. \
-         lyria-3-clip-preview makes about 30.8 s or more; lyria-002 makes about 54.9 s or more."
+         lyria-3-clip-preview makes 30.8 s or more; lyria-002 makes 54.9 s or more."
     );
     assert_eq!(refused.held, vec!["seconds".to_owned()]);
 }
