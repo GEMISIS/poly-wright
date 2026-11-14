@@ -7,6 +7,8 @@ fn row(source: LimitSource) -> MediaLimit {
         model: "lyria-3-clip-preview".to_string(),
         seconds: Some(30.0),
         source,
+        least: None,
+        learned: false,
     }
 }
 
@@ -75,4 +77,39 @@ fn a_length_reads_in_seconds_and_a_correction_must_be_one() {
     }
     assert_eq!(field_name("veo"), "Seconds veo makes at most");
     assert_eq!(save_name("veo"), "Correct the limit of veo");
+}
+
+#[test]
+fn the_least_a_model_makes_reads_in_seconds_and_its_forget_button_is_named() {
+    assert_eq!(least(55.0), "At least 55 s");
+    assert_eq!(least(62.74), "At least 62.7 s");
+    assert_eq!(forget_name("veo"), "Forget what veo was seen to make");
+}
+
+#[test]
+fn beside_the_least_a_model_makes_the_unknown_is_the_most() {
+    let now = Utc::now();
+    let seen_long = |source| MediaLimit {
+        seconds: None,
+        least: Some(55.0),
+        learned: true,
+        ..row(source)
+    };
+    assert_eq!(
+        said(&seen_long(LimitSource::Unknown), true, now),
+        "The most it makes is unknown: not looked up yet. PolyWright looks it up when a project \
+         needs this model."
+    );
+    assert_eq!(
+        said(&seen_long(LimitSource::Unknown), false, now),
+        format!(
+            "{MOST_UNKNOWN}{}",
+            NO_RESEARCH.strip_prefix("Unknown").unwrap()
+        )
+    );
+    // A row with no least says it as before; one being looked up too.
+    let mut plain = seen_long(LimitSource::Unknown);
+    plain.least = None;
+    assert_eq!(said(&plain, true, now), NOT_YET);
+    assert_eq!(said(&seen_long(LimitSource::Looking), true, now), LOOKING);
 }

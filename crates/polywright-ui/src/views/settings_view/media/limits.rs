@@ -5,14 +5,17 @@
 //! looks it up in the model's own documentation, in the background, once a
 //! project's design needs the model and the user agreed to web research;
 //! what it found shows here with its source, and the user's correction
-//! wins over everything ([`Command::CorrectMediaLimit`]).
+//! wins over everything ([`Command::CorrectMediaLimit`]). What takes
+//! showed (a model making less, or more, than asked) shows beside it, and
+//! can be forgotten ([`Command::ForgetSeenLimit`]).
 //!
 //! ```text
 //! HOW LONG EACH MODEL'S CLIPS RUN
 //! ┌──────────────────────────────────────────────────────────┐
 //! │ lyria-3-clip-preview   Up to 30 s · from its documentation│
+//! │                        At least 55 s · seen when it made… │
 //! │                        Source                             │
-//! │                        [ seconds ] [Correct]              │
+//! │                        [ seconds ] [Correct] [Forget…]    │
 //! └──────────────────────────────────────────────────────────┘
 //! ```
 
@@ -52,6 +55,16 @@ pub(crate) const CORRECTED: &str = "you set this";
 /// A limit seen when a model made less than it was asked.
 pub(crate) const SEEN: &str = "seen when it made less than asked";
 
+/// What a model was seen to make at least, when it made more than asked.
+pub(crate) const SEEN_LONG: &str = "seen when it made more than asked";
+
+/// The button that forgets what takes taught of a model.
+pub(crate) const FORGET: &str = "Forget what was seen";
+
+/// What that button does, on hover.
+pub(crate) const FORGET_HINT: &str =
+    "Forget what PolyWright saw this model make. It learns it again from the next take.";
+
 /// A limit nobody can look up yet.
 pub(crate) const NO_RESEARCH: &str = "Unknown. Looking it up needs web research, which \
     PolyWright asks you about when it first searches for a model.";
@@ -79,6 +92,22 @@ pub(crate) const SOURCE: &str = "Source";
 /// beside the number, or the sentence in its place when it is unknown.
 /// `web_research` says whether the web tools a look-up needs are there.
 pub(crate) fn said(row: &MediaLimit, web_research: bool, now: DateTime<Utc>) -> String {
+    let words = source_words(row, web_research, now);
+    // Beside the least it makes, what is unknown is the most.
+    match (row.least, words.strip_prefix(UNKNOWN)) {
+        (Some(_), Some(rest)) => format!("{MOST_UNKNOWN}{rest}"),
+        _ => words,
+    }
+}
+
+/// How an unknown limit's sentence begins.
+const UNKNOWN: &str = "Unknown";
+
+/// How it begins on a row that shows the least the model makes.
+pub(crate) const MOST_UNKNOWN: &str = "The most it makes is unknown";
+
+/// [`said`], before it says which side is unknown.
+fn source_words(row: &MediaLimit, web_research: bool, now: DateTime<Utc>) -> String {
     match &row.source {
         LimitSource::Corrected { .. } => CORRECTED.to_string(),
         LimitSource::Documented { .. } => FROM_DOCS.to_string(),
@@ -114,12 +143,23 @@ pub(crate) fn source(row: &MediaLimit) -> Option<&str> {
     .filter(|url| !url.is_empty())
 }
 
-/// `seconds` as a row says it: "Up to 30 s", "Up to 30.8 s".
+/// `seconds` as a row says the most a model makes: "Up to 30 s", "Up to
+/// 30.8 s".
 pub(crate) fn length(seconds: f64) -> String {
+    said_seconds("Up to", seconds)
+}
+
+/// `seconds` as a row says the least a model makes: "At least 55 s".
+pub(crate) fn least(seconds: f64) -> String {
+    said_seconds("At least", seconds)
+}
+
+/// `seconds` after `lead`, whole when it is, else to a tenth.
+fn said_seconds(lead: &str, seconds: f64) -> String {
     let rounded = (seconds * 10.0).round() / 10.0;
     match rounded.fract() == 0.0 {
-        true => format!("Up to {rounded:.0} s"),
-        false => format!("Up to {rounded:.1} s"),
+        true => format!("{lead} {rounded:.0} s"),
+        false => format!("{lead} {rounded:.1} s"),
     }
 }
 
@@ -138,6 +178,11 @@ pub(crate) fn field_name(model: &str) -> String {
 /// The name of the button that saves `model`'s correction.
 pub(crate) fn save_name(model: &str) -> String {
     format!("Correct the limit of {model}")
+}
+
+/// The name of the button that forgets what takes taught of `model`.
+pub(crate) fn forget_name(model: &str) -> String {
+    format!("Forget what {model} was seen to make")
 }
 
 /// Draw the group: `limits` once the worker said, the corrections typed in
@@ -168,6 +213,16 @@ pub(crate) fn show(
     });
 }
 
+/// One side of what a model makes: `length` ("Up to 30 s"), then where
+/// it comes from, `caption`, smaller.
+fn side(ui: &mut Ui, length: &str, caption: &str) {
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.label(Text::Body.color(length, p.text));
+        ui.label(Text::Caption.color(format!("· {caption}"), p.text_secondary));
+    });
+}
+
 /// One model's limit, its source and its correction field.
 fn model_row(
     ui: &mut Ui,
@@ -177,17 +232,20 @@ fn model_row(
 ) {
     let p = colors(ui);
     let words = said(row, web_research, Utc::now());
-    match row.seconds {
-        Some(seconds) => {
-            ui.horizontal(|ui| {
-                ui.label(Text::Body.color(length(seconds), p.text));
-                ui.label(Text::Caption.color(format!("· {words}"), p.text_secondary));
-            });
+    // Both sides of what it makes read as one block, closer together than
+    // the row's other parts.
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S4;
+        match row.seconds {
+            Some(seconds) => side(ui, &length(seconds), &words),
+            None => {
+                ui.add(egui::Label::new(Text::Callout.color(words, p.text_secondary)).wrap());
+            }
         }
-        None => {
-            ui.add(egui::Label::new(Text::Callout.color(words, p.text_secondary)).wrap());
+        if let Some(seconds) = row.least {
+            side(ui, &least(seconds), SEEN_LONG);
         }
-    }
+    });
     if let Some(url) = source(row) {
         let opened = link(ui, SOURCE).on_hover_text(url).clicked();
         if opened {
@@ -209,6 +267,18 @@ fn model_row(
             .enabled(typed(draft).is_some())
             .show(ui)
             .clicked();
+        if row.learned {
+            let forget = Button::secondary(FORGET)
+                .size(Size::Small)
+                .name(forget_name(&row.model))
+                .show(ui)
+                .on_hover_text(FORGET_HINT);
+            if forget.clicked() {
+                outbox.push(Command::ForgetSeenLimit {
+                    model: row.model.clone(),
+                });
+            }
+        }
     });
     if let Some(seconds) = typed(draft).filter(|_| save) {
         outbox.push(Command::CorrectMediaLimit {

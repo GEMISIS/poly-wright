@@ -217,19 +217,36 @@ impl Service {
     /// another. Settings that can't be read are never written over: the
     /// record is skipped, and the user told.
     pub(crate) fn record_in_settings(&self, what: &str, change: &mut dyn FnMut(&mut UserSettings)) {
+        self.record_if(what, &mut |settings| {
+            change(settings);
+            true
+        });
+    }
+
+    /// [`Service::record_in_settings`], written only when `change` says it
+    /// changed something. Whether it did, and was saved.
+    pub(crate) fn record_if(
+        &self,
+        what: &str,
+        change: &mut dyn FnMut(&mut UserSettings) -> bool,
+    ) -> bool {
         let _held = self
             .settings_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = self.settings.load().and_then(|mut settings| {
-            change(&mut settings);
-            self.settings.save(&settings)
+            let changed = change(&mut settings);
+            match changed {
+                true => self.settings.save(&settings).map(|()| true),
+                false => Ok(false),
+            }
         });
-        if let Err(error) = saved {
+        saved.unwrap_or_else(|error| {
             self.warn(format!(
                 "PolyWright couldn't record {what} in your settings: {error}"
             ));
-        }
+            false
+        })
     }
 
     /// SetModel: a model whose provider trains on what is sent to it is a

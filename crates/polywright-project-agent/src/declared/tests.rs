@@ -57,3 +57,32 @@ fn a_graph_without_a_layout_is_left_for_the_launch_to_refuse() {
     declare_context(&mut graph, &sent(&[("items", "x")]));
     assert_eq!(graph, json!({"inputs": []}));
 }
+
+#[test]
+fn which_models_a_run_left_out_is_its_own_input_and_no_media_stage_sees_it() {
+    let mut graph = json!({
+        "inputs": [{"name": "task"}],
+        "layout": {"regions": [{"name": "task"}]},
+        "stages": [
+            {"name": "brief"},
+            {"name": "compose", "hide": ["items", "media"]},
+            {"name": "mix", "hide": ["items", "left_out"]},
+            {"name": "other", "hide": ["media"]},
+        ],
+    });
+    declare_context(&mut graph, &sent(&[("left_out", "words")]));
+    let input = &graph["inputs"][1];
+    assert_eq!(input["name"], "left_out");
+    assert_eq!(input["binds"], json!([{"region": "left_out"}]));
+    let (share, about) = known("left_out");
+    assert_eq!(share, "1%");
+    assert_eq!(
+        about,
+        "Which models this run left out of a stage, and which model the stage starts on."
+    );
+    let hides = |at: usize| graph["stages"][at].get("hide").cloned();
+    assert_eq!(hides(0), None);
+    assert_eq!(hides(1), Some(json!(["items", "media", "left_out"])));
+    assert_eq!(hides(2), Some(json!(["items", "left_out"])));
+    assert_eq!(hides(3), Some(json!(["media"])));
+}

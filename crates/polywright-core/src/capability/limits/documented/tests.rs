@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 
 use super::*;
-use crate::capability::limits::{ceiling, note_take};
+use crate::capability::limits::{ceiling, forget_seen, note_take};
 use crate::capability::{ModelInfo, ProviderInfo};
 
 const CARD: &str = "https://ai.google.dev/models/lyria";
@@ -274,4 +274,71 @@ fn an_older_record_loads_unchanged() {
     assert_eq!(seen.lookup, None);
     assert_eq!(seen.limit(), Some(30.8));
     assert_eq!(serde_json::to_string(&seen).unwrap(), old);
+}
+
+#[test]
+fn forgetting_what_takes_taught_keeps_a_documented_and_a_corrected_limit() {
+    let mut limits = Limits::new();
+    // A documented model seen short of it, and over a short ask.
+    note_documented(&mut limits, "lyria-002", (40.0, CARD), at(1));
+    note_take(&mut limits, "lyria-002", (60.0, 30.0), at(2));
+    note_take(&mut limits, "lyria-002", (20.0, 35.0), at(3));
+    let row = MediaLimit::of("lyria-002", &limits["lyria-002"]);
+    assert_eq!(
+        (row.seconds, row.least, row.learned),
+        (Some(30.0), Some(35.0), true)
+    );
+    // A corrected one, looked up before, seen over an ask.
+    correct(&mut limits, "omni-1", 25.0, at(1));
+    note_lookup(&mut limits, "omni-1", LookupState::Unknown, at(2));
+    note_take(&mut limits, "omni-1", (10.0, 14.0), at(3));
+    assert!(forget_seen(&mut limits, "lyria-002"));
+    assert!(forget_seen(&mut limits, "google/omni-1"));
+    let docs = &limits["lyria-002"];
+    assert_eq!((docs.seconds.as_ref(), docs.overrun.as_ref()), (None, None));
+    assert_eq!(docs.limit(), Some(40.0));
+    let row = MediaLimit::of("lyria-002", docs);
+    let url = CARD.to_string();
+    assert_eq!(row.source, LimitSource::Documented { source_url: url });
+    assert_eq!((row.least, row.learned), (None, false));
+    let fixed = &limits["omni-1"];
+    assert_eq!(fixed.limit(), Some(25.0));
+    assert_eq!(fixed.overrun, None);
+    let state = fixed.lookup.map(|lookup| lookup.state);
+    assert_eq!(state, Some(LookupState::Unknown));
+}
+
+#[test]
+fn forgetting_a_model_with_nothing_learned_leaves_it_alone() {
+    let mut limits = Limits::new();
+    note_documented(&mut limits, "lyria-002", (40.0, CARD), at(1));
+    let kept = limits.clone();
+    assert!(!forget_seen(&mut limits, "lyria-002"));
+    assert!(!forget_seen(&mut limits, "omni-1"));
+    assert_eq!(limits, kept);
+    // A record of takes alone goes whole.
+    note_take(&mut limits, "omni-1", (60.0, 30.0), at(2));
+    assert!(forget_seen(&mut limits, "omni-1"));
+    assert!(!limits.contains_key("omni-1"));
+}
+
+#[test]
+fn a_row_offers_to_forget_only_what_it_shows() {
+    // A correction over a shortfall shows the correction: nothing seen.
+    let mut limits = Limits::new();
+    note_take(&mut limits, "lyria-002", (60.0, 30.0), at(1));
+    correct(&mut limits, "lyria-002", 45.0, at(2));
+    let row = MediaLimit::of("lyria-002", &limits["lyria-002"]);
+    assert_eq!((row.seconds, row.learned), (Some(45.0), false));
+    // A documented limit with an overrun shows the overrun.
+    note_documented(&mut limits, "omni-1", (40.0, CARD), at(1));
+    note_take(&mut limits, "omni-1", (20.0, 30.0), at(2));
+    let row = MediaLimit::of("omni-1", &limits["omni-1"]);
+    let url = CARD.to_string();
+    assert_eq!(row.source, LimitSource::Documented { source_url: url });
+    assert_eq!((row.least, row.learned), (Some(30.0), true));
+    // A shortfall it shows.
+    note_take(&mut limits, "veo-3.1-lite", (8.0, 6.0), at(1));
+    let row = MediaLimit::of("veo-3.1-lite", &limits["veo-3.1-lite"]);
+    assert_eq!((row.source, row.learned), (LimitSource::Seen, true));
 }

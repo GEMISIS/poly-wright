@@ -59,11 +59,11 @@ fn a_length_is_said_whole_or_to_a_tenth() {
     // What a model makes, as its reach says it, the one way.
     assert_eq!(
         said_reach("a-1", Reach::Short(30.8)),
-        "a-1 makes about 30.8 s"
+        "a-1 makes up to 30.8 s"
     );
     assert_eq!(
         said_reach("a-1", Reach::Long(55.0)),
-        "a-1 makes about 55 s or more"
+        "a-1 makes 55 s or more"
     );
     assert_eq!(said_reach("a-1", Reach::Reaches), "a-1 may make it");
 }
@@ -72,18 +72,18 @@ fn a_length_is_said_whole_or_to_a_tenth() {
 fn the_note_says_the_ask_once_and_whether_one_model_or_several_were_left_out() {
     assert_eq!(
         passed_over_words(&passed(&[("lyria-3-clip-preview", 30_800)])),
-        "lyria-3-clip-preview makes about 30.8 s; 60 s was asked, so the run left it out and \
+        "lyria-3-clip-preview makes up to 30.8 s; 60 s was asked, so the run left it out and \
          started on lyria-3-pro-preview."
     );
     let two = passed(&[("a-1", 30_800), ("b-2", 45_000)]);
     assert_eq!(
         passed_over_words(&two),
-        "a-1 makes about 30.8 s and b-2 makes about 45 s; 60 s was asked, so the run left them \
+        "a-1 makes up to 30.8 s and b-2 makes up to 45 s; 60 s was asked, so the run left them \
          out and started on lyria-3-pro-preview."
     );
     let three = passed(&[("a-1", 30_000), ("b-2", 40_000), ("c-3", 50_000)]);
     assert!(passed_over_words(&three).starts_with(
-        "a-1 makes about 30 s, b-2 makes about 40 s and c-3 makes about 50 s; 60 s was asked"
+        "a-1 makes up to 30 s, b-2 makes up to 40 s and c-3 makes up to 50 s; 60 s was asked"
     ));
 }
 
@@ -92,14 +92,14 @@ fn a_model_left_out_as_making_too_much_is_said_to_make_that_or_more_also_after_a
     let mut both = passed(&[("lyria-3-clip-preview", 30_800)]);
     both.asked_ms = 45_000;
     both.long = vec![("lyria-002".to_string(), 54_900)];
-    let words = "lyria-3-clip-preview makes about 30.8 s and lyria-002 makes about 54.9 s or \
+    let words = "lyria-3-clip-preview makes up to 30.8 s and lyria-002 makes 54.9 s or \
                  more; 45 s was asked, so the run left them out and started on \
                  lyria-3-pro-preview.";
     assert_eq!(passed_over_words(&both), words);
     let mut long = passed(&[]);
     long.long = vec![("lyria-002".to_string(), 54_900)];
     assert!(
-        passed_over_words(&long).starts_with("lyria-002 makes about 54.9 s or more; 60 s"),
+        passed_over_words(&long).starts_with("lyria-002 makes 54.9 s or more; 60 s"),
         "{}",
         passed_over_words(&long)
     );
@@ -194,4 +194,25 @@ fn the_stage_s_purpose_is_used_else_the_slot_s_and_the_timed_type_is_found() {
     assert_eq!(timed.mime, "");
     plain.parts[0].accepts.clear();
     assert_eq!(timed_need(&[], (&plain, &plain.parts[0])).mime, "");
+}
+
+#[test]
+fn a_run_left_without_a_model_is_told_in_its_own_input_and_one_with_none_is_told_nothing() {
+    let plan = |passed| ItemPlan {
+        passed_over: passed,
+        ..ItemPlan::default()
+    };
+    let gone = plan(Some(passed(&[("lyria-3-clip-preview", 30_800)])));
+    let (name, told) = left_out(Some(&gone)).unwrap();
+    assert_eq!(name, "left_out");
+    assert_eq!(
+        told,
+        "lyria-3-clip-preview makes up to 30.8 s; 60 s was asked, so the run left it out and \
+         started on lyria-3-pro-preview. A model the run left out made nothing in it: never \
+         credit one with a take. The compose stage starts on lyria-3-pro-preview, and may move \
+         on to another model it lists if that one fails: when you name its model, say the stage \
+         starts on lyria-3-pro-preview."
+    );
+    assert_eq!(left_out(Some(&plan(None))), None);
+    assert_eq!(left_out(None), None);
 }

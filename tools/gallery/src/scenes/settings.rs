@@ -125,6 +125,12 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             limit_corrected,
         ),
+        Scene::app("settings-media-limit-seen", Launch::Project, limit_seen),
+        Scene::app(
+            "settings-media-limit-seen-end",
+            Launch::Project,
+            limit_seen_end,
+        ),
         Scene::app(
             "checklist-compact-partial",
             Launch::Project,
@@ -443,11 +449,15 @@ fn limit_found(stage: &mut Stage) {
         source: LimitSource::Documented {
             source_url: "https://ai.google.dev/gemini-api/docs/music-generation".to_string(),
         },
+        least: None,
+        learned: false,
     };
     let seen = MediaLimit {
         model: "stable-audio-2.5".to_string(),
         seconds: Some(47.0),
         source: LimitSource::Seen,
+        least: None,
+        learned: true,
     };
     media_limits(stage, vec![found, seen], true);
 }
@@ -459,6 +469,8 @@ fn limit_unknown(stage: &mut Stage) {
         model: model.to_string(),
         seconds: None,
         source,
+        least: None,
+        learned: false,
     };
     let again = chrono::Utc::now() + chrono::Duration::days(29);
     let rows = vec![
@@ -478,6 +490,8 @@ fn limit_corrected(stage: &mut Stage) {
         source: LimitSource::Corrected {
             source_url: Some("https://ai.google.dev/gemini-api/docs/music-generation".to_string()),
         },
+        least: None,
+        learned: false,
     };
     let documented = MediaLimit {
         model: "veo-3.1-lite".to_string(),
@@ -485,6 +499,8 @@ fn limit_corrected(stage: &mut Stage) {
         source: LimitSource::Documented {
             source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
         },
+        least: None,
+        learned: false,
     };
     media_limits(stage, vec![corrected, documented], true);
     type_into(
@@ -493,6 +509,55 @@ fn limit_corrected(stage: &mut Stage) {
         "Seconds veo-3.1-lite makes at most",
         "6",
     );
+}
+
+/// [`limit_seen_end`], scrolled to its first row.
+fn limit_seen(stage: &mut Stage) {
+    limit_seen_end(stage);
+    let first = "Forget what lyria-3-clip-preview was seen to make";
+    stage.harness.get_by_label(first).scroll_to_me();
+    stage.settle();
+}
+
+/// What takes showed: a model seen to make less than asked, one seen to
+/// make more, one seen both ways, and one held to its documentation with
+/// nothing learned; each with something learned can forget it. Scrolled
+/// to its last row.
+fn limit_seen_end(stage: &mut Stage) {
+    let row =
+        |model: &str, seconds: Option<f64>, source: LimitSource, least: Option<f64>| MediaLimit {
+            model: model.to_string(),
+            seconds,
+            source,
+            least,
+            learned: true,
+        };
+    let documented = MediaLimit {
+        model: "veo-3.1-lite".to_string(),
+        seconds: Some(8.0),
+        source: LimitSource::Documented {
+            source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
+        },
+        least: None,
+        learned: false,
+    };
+    let rows = vec![
+        row("lyria-3-clip-preview", Some(30.8), LimitSource::Seen, None),
+        row(
+            "lyria-3-pro-preview",
+            None,
+            LimitSource::Unknown,
+            Some(55.0),
+        ),
+        row(
+            "stable-audio-2.5",
+            Some(62.7),
+            LimitSource::Seen,
+            Some(47.5),
+        ),
+        documented,
+    ];
+    media_limits(stage, rows, true);
 }
 
 fn settings_advanced(stage: &mut Stage) {

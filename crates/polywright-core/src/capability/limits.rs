@@ -42,6 +42,9 @@
 //!   correction wins over everything; a documented limit counts as the
 //!   most the model makes until a later shortfall shows less
 //!   ([`Observed::limit`]).
+//! - **Forgetting.** The user can drop what takes taught of a model from
+//!   Models & media, keeping what its documentation or they said
+//!   ([`forget_seen`]): it is learned again from the next take.
 
 use std::collections::BTreeMap;
 
@@ -240,11 +243,10 @@ pub fn note_take(
 /// misses, which the pass-over and the refusal up front keep from
 /// happening on most paths: when the record was written while the run was
 /// out (another task, or another project on this machine, learned it), or
-/// when a task started without the refusal up front (a project's setup, a
-/// part's run after its values were planned) found no other model that
-/// reaches the length and so ran on the one listed. Otherwise a record
-/// stays until the user clears it, which Models & media does not offer
-/// yet.
+/// when a task started without the refusal up front found no other model
+/// that reaches the length and so ran on the one listed. Otherwise a
+/// record stays until the user clears it in Models & media
+/// ([`forget_seen`]).
 pub fn note_landed(limits: &mut Limits, model: &str, asked: f64) -> bool {
     let model = bare_id(model);
     let Some(entry) = limits.get_mut(model) else {
@@ -268,6 +270,23 @@ pub fn note_landed(limits: &mut Limits, model: &str, asked: f64) -> bool {
         limits.remove(model);
     }
     short || long
+}
+
+/// Drop from `model`'s record in `limits` (by any name a route gives it)
+/// what takes of it taught: its shortfall and its overrun. Its documented
+/// limit, the user's correction of it and where looking it up stands are
+/// left as they are; a record left saying nothing goes. Whether anything
+/// changed: a model with nothing learned from takes is left alone.
+pub fn forget_seen(limits: &mut Limits, model: &str) -> bool {
+    let model = bare_id(model);
+    let Some(entry) = limits.get_mut(model) else {
+        return false;
+    };
+    let learned = entry.seconds.take().is_some() | entry.overrun.take().is_some();
+    if *entry == Observed::default() {
+        limits.remove(model);
+    }
+    learned
 }
 
 /// The most the models `makers` were seen to make, in seconds: the

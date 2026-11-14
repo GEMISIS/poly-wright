@@ -288,6 +288,9 @@ pub(crate) struct Service {
     /// that must not lose another's ([`Service::change_settings`],
     /// [`Service::record_in_settings`]).
     pub(crate) settings_lock: Mutex<()>,
+    /// The order Models & media's limit reports go out in
+    /// ([`crate::limit_reports`]).
+    pub(crate) limit_reports: crate::limit_reports::ReportOrder,
     state: Mutex<State>,
 }
 
@@ -370,6 +373,7 @@ impl Service {
             blueprint_sessions: Mutex::new(BTreeMap::new()),
             leviath_listing: Default::default(),
             settings_lock: Mutex::new(()),
+            limit_reports: Default::default(),
             state: Mutex::new(State::default()),
         })
     }
@@ -595,6 +599,9 @@ impl Service {
                 self.spawn(Box::new(move |service| {
                     service.correct_media_limit(&model, seconds);
                 }));
+            }
+            Command::ForgetSeenLimit { model } => {
+                self.spawn(Box::new(move |service| service.forget_seen_limit(&model)));
             }
             Command::AcceptSpecialist(proposal) => {
                 self.spawn(Box::new(move |service| {

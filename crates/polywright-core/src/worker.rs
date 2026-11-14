@@ -383,6 +383,14 @@ pub enum Command {
         /// The most it makes, in seconds.
         seconds: f64,
     },
+    /// Forget what takes taught of how long a media model's sound or clip
+    /// runs (made less, or more, than asked), from Models & media; what
+    /// its documentation or the user said stays, and the next take
+    /// teaches it again. Answers with [`Event::MediaLimits`].
+    ForgetSeenLimit {
+        /// The model's bare name.
+        model: String,
+    },
     /// Connect a provider in Leviath, passing the key straight through:
     /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
     ConnectProvider {

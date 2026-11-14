@@ -92,13 +92,14 @@ fn said_millis(milliseconds: u64) -> String {
     said_seconds(milliseconds as f64 / 1000.0)
 }
 
-/// What `model` makes, as `reach` stands to a length asked of it: "about
-/// N s", or "about N s or more" for one that makes more. The one way a
-/// refusal up front and a pass-over say it.
+/// What `model` makes, as `reach` stands to a length asked of it: "up to
+/// N s" for the most it makes (seen, documented or corrected), or "N s or
+/// more" for one that makes more. The one way a refusal up front, a
+/// pass-over and the models and media section say it.
 pub(crate) fn said_reach(model: &str, reach: Reach) -> String {
     match reach {
-        Reach::Short(most) => format!("{model} makes about {} s", said_seconds(most)),
-        Reach::Long(least) => format!("{model} makes about {} s or more", said_seconds(least)),
+        Reach::Short(most) => format!("{model} makes up to {} s", said_seconds(most)),
+        Reach::Long(least) => format!("{model} makes {} s or more", said_seconds(least)),
         Reach::Reaches => format!("{model} may make it"),
     }
 }
@@ -125,6 +126,34 @@ pub(crate) fn passed_over_words(passed: &PassedOver) -> String {
         said_millis(passed.asked_ms),
         passed.started
     )
+}
+
+/// The input a run started without some models reads that in
+/// ([`left_out`]).
+pub(crate) const LEFT_OUT: &str = "left_out";
+
+/// What a run started without some models reads before it works: what
+/// [`passed_over_words`] says, that a model left out made nothing, and
+/// which model its stage starts on. Only what is certain: Leviath may
+/// move the stage on to the next model it lists when that one fails.
+pub(crate) fn told_words(passed: &PassedOver) -> String {
+    format!(
+        "{} A model the run left out made nothing in it: never credit one with a take. The \
+         {stage} stage starts on {started}, and may move on to another model it lists if that \
+         one fails: when you name its model, say the stage starts on {started}.",
+        passed_over_words(passed),
+        stage = passed.stage,
+        started = passed.started,
+    )
+}
+
+/// The `left_out` input of a run whose plan is `plan`: which models it
+/// left out of a stage and which it starts on ([`told_words`]), declared
+/// at launch on a graph that lacks it ([`crate::declared::declare_context`]).
+/// `None` for a run nothing was left out of.
+pub(crate) fn left_out(plan: Option<&ItemPlan>) -> Option<(String, String)> {
+    let passed = plan?.passed_over.as_ref()?;
+    Some((LEFT_OUT.to_string(), told_words(passed)))
 }
 
 /// `result`, of the finished task `record` that ended as `status`, with

@@ -424,6 +424,7 @@ impl Service {
         // runs on the next model of the agent's list, and says so.
         if !planning {
             self.pass_over_short(&args, &mut graph, &mut handed.plan);
+            context.extend(crate::pass_over::left_out(handed.plan.as_ref()));
         }
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
