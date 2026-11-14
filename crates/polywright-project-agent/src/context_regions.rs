@@ -105,6 +105,11 @@ pub(crate) const FILES_TOKENS: usize = 4_000;
 pub(crate) const COMMANDS: &str = "commands";
 /// The most tokens `commands` holds.
 pub(crate) const COMMANDS_TOKENS: usize = 2_000;
+/// How the project's command items last ran, and which wait or run now
+/// ([`crate::command_runs`]).
+pub(crate) const RUNS: &str = "runs";
+/// The most tokens `runs` holds.
+pub(crate) const RUNS_TOKENS: usize = 2_000;
 /// The workspace's panels.
 pub(crate) const PANELS: &str = "panels";
 /// The most tokens `panels` holds.

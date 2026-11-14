@@ -6,6 +6,7 @@ use eframe::egui::accesskit::Role as A11y;
 use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{Answer, Message, MessageContent, Role};
 use polywright_core::decision::Door;
+use polywright_core::worker::{PanelEvent, RunAsk};
 use polywright_core::{DecisionId, Event, TaskId, TaskStatus, TurnId};
 
 use super::common::{self, Startup};
@@ -46,6 +47,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("chat-task-started", Launch::Project, chat_task_started),
         Scene::app("taskcard-stop-confirm", Launch::Project, stop_confirm),
         Scene::app("taskcard-tell", Launch::Project, tell),
+        Scene::app("drawer-job-approval", Launch::Project, job_approval),
     ]
 }
 
@@ -608,6 +610,51 @@ fn tell(stage: &mut Stage) {
         "Tell this task",
         "Put the bar above the quarters",
     );
+}
+
+/// A job the user asked for in the conversation, waiting for their
+/// approval there: the release checklist's build, which runs as that
+/// panel's run.
+fn job_approval(stage: &mut Stage) {
+    let mut messages = opening();
+    messages.extend([
+        text(Role::User, "Build the release.", 2),
+        text(
+            Role::Agent,
+            "Starting the release build. It waits for your approval below, and its output \
+             shows on the Release checklist panel.",
+            2,
+        ),
+    ]);
+    common::answer(
+        stage,
+        Startup {
+            messages,
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+    stage.emit(Event::Panel(PanelEvent::Approval {
+        panel: "release".to_string(),
+        ask: RunAsk {
+            run: 3,
+            command: "command/release-build".to_string(),
+            title: "Build the release".to_string(),
+            argv: ["npm", "run", "build", "--", "--mode", "production"]
+                .map(str::to_string)
+                .to_vec(),
+            before: vec![vec!["npm".to_string(), "ci".to_string()]],
+            cwd: Some("app".to_string()),
+            env: Default::default(),
+            timeout_s: Some(900),
+            scripts: Vec::new(),
+            category: "make".to_string(),
+            can_remember: true,
+            asked_in: Some(fixtures::conv()),
+            panel_title: "Release checklist".to_string(),
+        },
+    }));
+    stage.settle();
 }
 
 fn tasks_empty(stage: &mut Stage) {

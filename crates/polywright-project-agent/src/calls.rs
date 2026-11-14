@@ -137,6 +137,9 @@ impl Service {
             MESSAGE_TASK => tools::parse(name, args, schema)
                 .and_then(|args| self.message_task_call(args))
                 .map(Some),
+            polywright_backend::tools::RUN_JOB => tools::parse(name, args, schema)
+                .and_then(|args| self.run_job(id, &args))
+                .map(Some),
             CREATE_SPECIALIST => tools::parse(name, args, schema)
                 .and_then(|args| self.create_specialist(id, &call.id, args)),
             CHECK_CAPABILITY => tools::parse(name, args, schema)

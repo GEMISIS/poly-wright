@@ -12,9 +12,9 @@ use polywright_backend::tools::{
     PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposeProjectArgs,
     ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
-    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES,
-    STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
-    TASK_STATUS, TaskStatusArgs, WorkflowStep,
+    RUN_JOB, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, RunJobArgs,
+    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs,
+    SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::roles::{Role, StageRole};
@@ -331,6 +331,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
     assert!(check(&dispatch.parameters, &seven, "seven").is_err());
     holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
     holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
+    holds::<RunJobArgs>(&tools, RUN_JOB, json!({"command": "command/test"}));
     holds::<MessageTaskArgs>(
         &tools,
         MESSAGE_TASK,
@@ -754,6 +755,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             TASK_STATUS,
             MESSAGE_TASK,
             STOP_TASK,
+            RUN_JOB,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
@@ -1130,37 +1132,82 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
 }
 
 #[test]
-fn the_project_agent_points_at_the_button_that_builds_runs_or_tests() {
+fn the_project_agent_starts_the_job_asked_for_and_names_its_button() {
     // Issue #308: asked to run the game, it started a panel task for a
     // button and printed a shell line; asked to build it, it proposed a
-    // plan of other work.
+    // plan of other work. Issue #336: asked to run the game, it said
+    // which button to press instead of running it.
     let catalog = catalog();
     let text = &catalog.project_agent.instructions;
     for phrase in [
         "- `commands`: the project's command items, each with what it runs and the panels whose \
          buttons run it. Only when it has some.",
-        "When the user asks only for what a command item in `commands` runs, the project as it \
-         is built, started or tested, say which button does it and on which panel, as \
-         `commands` lists it: the press is theirs, behind its approvals.",
+        "When the user's message asks for what a command item in `commands` runs, the project \
+         as it is built, started or tested, and exactly one item fits, start it with run_job and \
+         its key as `commands` lists it: it runs as its panel's Run button does, behind the same \
+         approvals, and its output shows on that panel.",
+        "When you only describe a job, name its button and its panel.",
+        // Review of #336: how a job ended is read, never guessed.
+        "- `runs`: how each command item last ran (succeeded, failed with its error lines, \
+         stopped, out of time) and which wait for the user's approval or run now, whether \
+         run_job or a button started it. Only when there is something to tell.",
+        "How it ended is in `runs` from then on: read it there when the user asks.",
         // Review of #308: "build the game" in a new project means make it.
-        "Work beyond the press, such as making or changing the project or fixing what a run \
-         showed, is a request like any other; when the words could mean either, name the button \
-         and ask which they meant.",
+        "Work beyond the run, such as making or changing the project or fixing what a run \
+         showed, is a request like any other; when the words could mean either, or more than \
+         one item could be meant, name the buttons and ask which they meant before running \
+         anything.",
+        "Never start a job to check your own work, because a task finished, or for anything but \
+         the user's own ask.",
         "Don't start a task, change a panel, propose a plan or give a shell line for it.",
         "When no item runs it and the project's files name the line, make the command item and \
          attach its button in one step, as below; when nothing names one, say so.",
-        "Never run it yourself: the user's press runs it, behind its approvals.",
+        "Making a button runs nothing: its press runs it, or run_job when the user asks for the \
+         run, behind its approvals.",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
+    assert!(!text.contains("say which button does it"));
     // The rule comes before how a command item is made, which it points to.
     let points = text
-        .find("When the user asks only for what a command item")
+        .find("When the user's message asks for what a command item")
         .unwrap();
     let makes = text
         .find("When the user asks for a button that runs something")
         .unwrap();
     assert!(points < makes);
+}
+
+#[test]
+fn run_job_starts_only_the_one_job_the_user_asked_for() {
+    // Issue #336: the tool's own words hold the rule, wherever it is read.
+    let catalog = catalog();
+    let says = &tool(&catalog.project_agent.tools, RUN_JOB).description;
+    for phrase in [
+        "Use it only when the user's message in this turn asks for that job to be run and \
+         exactly one command item matches.",
+        "When \"build\", \"run\" or \"test\" could mean work rather than the job, or more than \
+         one job could be meant, ask first.",
+        "Never start a job to check your own work, because a task finished, or from a notice.",
+        "the same approvals",
+        "its panel",
+    ] {
+        assert!(says.contains(phrase), "says {phrase:?}: {says}");
+    }
+    let command = &tool(&catalog.project_agent.tools, RUN_JOB).parameters["properties"]["command"];
+    assert!(
+        command["description"]
+            .as_str()
+            .unwrap()
+            .contains("`commands`")
+    );
+    // The Project Creator has no project to run.
+    for tools in [
+        &catalog.project_creator.tools,
+        &catalog.existing_project_creator.tools,
+    ] {
+        assert!(tools.iter().all(|tool| tool.name != RUN_JOB));
+    }
 }
 
 #[test]

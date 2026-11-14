@@ -820,43 +820,38 @@ fn proposals(ui: &mut Ui, instance: &str, changes: &[panel_spec::slice::Mutation
     answer
 }
 
-/// Where and how a run runs, in one line for its approval strip: what
-/// runs before it (approved with it), its folder, the names of the variables it adds (never their values), its
-/// time limit, and the scripts "Always allow" is pinned to. `None` when it
-/// runs at the root with nothing else to say.
-pub(crate) fn run_context(ask: &RunAsk) -> Option<String> {
-    let mut parts = Vec::new();
-    if !ask.before.is_empty() {
-        let steps: Vec<String> = ask.before.iter().map(|argv| argv.join(" ")).collect();
-        parts.push(format!("first runs {}", steps.join(", then ")));
-    }
-    if let Some(cwd) = &ask.cwd {
-        parts.push(format!("in {cwd}"));
-    }
-    if !ask.env.is_empty() {
-        let names: Vec<&str> = ask.env.keys().map(String::as_str).collect();
-        parts.push(format!("sets {}", names.join(", ")));
-    }
-    if let Some(seconds) = ask.timeout_s {
-        parts.push(format!("stops after {seconds}s"));
-    }
-    if !ask.scripts.is_empty() {
-        parts.push(format!("runs {}", ask.scripts.join(", ")));
-    }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+/// A run waiting for approval: what it runs and where
+/// ([`RunAsk::context`]), and Run once, Always allow (two-way commands
+/// only) and Deny, in one row on a panel's strip. The answer, when one was
+/// pressed.
+pub(crate) fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
+    approval_laid(ui, ask, answering, None)
 }
 
-/// A run waiting for approval: what it runs and where, and Run once,
-/// Always allow (two-way commands only) and Deny. The answer, when one was
-/// pressed.
-fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
+/// [`approval`] for the conversation's narrow column
+/// ([`crate::views::job_approval`]): the same words and answers, the
+/// answers in a row of their own against the right edge, Run once
+/// rightmost, after `note` when there is one.
+pub(crate) fn approval_stacked(
+    ui: &mut Ui,
+    ask: &RunAsk,
+    answering: bool,
+    note: Option<&str>,
+) -> Option<RunVerdict> {
+    approval_laid(ui, ask, answering, Some(note))
+}
+
+/// [`approval`], its answers after what it runs, or under it when
+/// `stacked`, after the note it holds.
+fn approval_laid(
+    ui: &mut Ui,
+    ask: &RunAsk,
+    answering: bool,
+    stacked: Option<Option<&str>>,
+) -> Option<RunVerdict> {
     let p = colors(ui);
-    let text = format!("Run “{}”?", ask.title);
     let mut verdict = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(Text::BodyStrong.color(text, p.text));
-        ui.label(Text::Mono.color(ask.argv.join(" "), p.text_secondary));
-        ui.label(Text::Caption.color(&ask.category, p.text_tertiary));
+    let mut answers = |ui: &mut Ui| {
         let button = |ui: &mut Ui, label: &str, primary: bool| {
             let button = match primary {
                 true => Button::primary(label),
@@ -879,9 +874,24 @@ fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
         if button(ui, DENY, false) {
             verdict = Some(RunVerdict::Deny);
         }
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(Text::BodyStrong.color(ask.question(), p.text));
+        ui.label(Text::Mono.color(ask.argv.join(" "), p.text_secondary));
+        ui.label(Text::Caption.color(&ask.category, p.text_tertiary));
+        if stacked.is_none() {
+            answers(ui);
+        }
     });
-    if let Some(context) = run_context(ask) {
+    if let Some(context) = ask.context() {
         ui.label(Text::Caption.color(context, p.text_tertiary));
+    }
+    if let Some(note) = stacked {
+        if let Some(note) = note {
+            ui.label(Text::Caption.color(note, p.text_tertiary));
+        }
+        ui.add_space(space::S8);
+        crate::views::messages::trailing(ui, &mut answers);
     }
     verdict
 }

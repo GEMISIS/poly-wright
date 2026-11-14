@@ -411,5 +411,9 @@ mod coverage_tests;
 mod asks_tests;
 
 #[cfg(test)]
+#[path = "jobs_tests.rs"]
+mod jobs_tests;
+
+#[cfg(test)]
 #[path = "setup_over_tests.rs"]
 mod setup_over_tests;

@@ -46,6 +46,7 @@ mod actions;
 mod approvals;
 mod availability;
 mod bindings;
+mod chat_runs;
 mod dispatch;
 pub(crate) mod frames;
 mod fresh;
@@ -480,8 +481,14 @@ impl Service {
             &self.panels.sessions,
         );
         let mut gone = Vec::new();
+        let unlisted: Vec<String>;
         {
             let mut hosted = lock(&self.panels.hosted);
+            unlisted = hosted
+                .keys()
+                .filter(|id| listed.iter().all(|panel| &panel.id != *id))
+                .cloned()
+                .collect();
             let mut tracked = lock(&self.panels.tracked);
             tracked.retain(|id, kept| {
                 let now = listed.iter().find(|panel| &panel.id == id);
@@ -502,6 +509,7 @@ impl Service {
         for (panel, keys) in gone {
             self.untracked(&panel, keys);
         }
+        self.let_go_of_panels(&unlisted);
         let mut sent = lock(&self.panels.sent);
         if sent.as_ref() != Some(&listed) {
             *sent = Some(listed.clone());
@@ -805,7 +813,7 @@ impl Service {
         );
         let current = self.state().current.clone();
         match current {
-            Some(id) => self.send_message(&id, text, Some(panel.to_owned()), None),
+            Some(id) => self.send_for_user(&id, text, Some(panel.to_owned())),
             None => self.refuse_with(
                 NoticeLevel::Warning,
                 Subject::View(panel.to_owned()),

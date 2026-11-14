@@ -115,13 +115,9 @@ pub(crate) enum End {
 }
 
 impl Service {
-    /// SendMessage: show the user's message, marked with the panel they wrote
-    /// it from if any, or the part of a file it is about (AskAboutFile),
-    /// and queue it for the loop. What the model sees starts with
-    /// [`context::from_panel`]'s marker, so its history keeps where each
-    /// message was asked from; the transcript shows the panel's title
-    /// instead. What was attached becomes `attachment` items first; the
-    /// message is refused when they can't be kept.
+    /// [`Service::send_attached`] with nothing attached (tests: the user
+    /// typing a message).
+    #[cfg(test)]
     pub(crate) fn send_message(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -132,7 +128,26 @@ impl Service {
         self.send_attached(id, text, panel, file, Vec::new());
     }
 
-    /// [`Service::send_message`], with what the user attached.
+    /// [`Service::send_attached`] for words PolyWright wrote in the user's
+    /// place at their gesture (a panel's request to fix it, a changed
+    /// assumption): shown and queued as theirs, but the turn they begin may
+    /// not start a job ([`Queued::for_user`]).
+    pub(crate) fn send_for_user(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        text: String,
+        panel: Option<String>,
+    ) {
+        self.queue_message(id, (text, panel, None), Vec::new(), false);
+    }
+
+    /// SendMessage: show the user's message, marked with the panel they
+    /// wrote it from if any, or the part of a file it is about
+    /// (AskAboutFile), and queue it for the loop. What the model sees starts
+    /// with [`context::from_panel`]'s marker, so its history keeps where
+    /// each message was asked from; the transcript shows the panel's title
+    /// instead. What was attached becomes `attachment` items first; the
+    /// message is refused when they can't be kept.
     pub(crate) fn send_attached(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -140,6 +155,19 @@ impl Service {
         panel: Option<String>,
         file: Option<FileContext>,
         staged: Vec<StagedAttachment>,
+    ) {
+        self.queue_message(id, (text, panel, file), staged, true);
+    }
+
+    /// Show the message `text`, from `panel` or about `file`, with
+    /// `staged` attached, and queue it for the loop: as words the user
+    /// `typed` themselves, or PolyWright's for them.
+    fn queue_message(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        (text, panel, file): (String, Option<String>, Option<FileContext>),
+        staged: Vec<StagedAttachment>,
+        typed: bool,
     ) {
         let next = {
             let mut state = self.state();
@@ -161,7 +189,11 @@ impl Service {
                 ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(Queued::user(asked, parts));
+            let queued = match typed {
+                true => Queued::user(asked, parts),
+                false => Queued::for_user(asked),
+            };
+            conversation.queue.push_back(queued);
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -219,6 +251,8 @@ impl Service {
         match conversation.take_question(question) {
             Some((call, asked)) => {
                 conversation.rounds = 0;
+                // The user's answer: the turn it carries on is theirs.
+                conversation.asked_by_user = true;
                 drop(state);
                 self.answered(id, &call, asked, answer, choice);
             }
@@ -385,12 +419,10 @@ impl Service {
         };
         self.record_decision(&mut self.state(), superseded);
         let assumption = old.choice;
-        self.send_message(
-            id,
-            format!("Change to the assumption \"{assumption}\": {correction}"),
-            None,
-            None,
-        );
+        // The user's correction, inside PolyWright's sentence about an
+        // assumption: it changes the assumption, and asks for no job.
+        let text = format!("Change to the assumption \"{assumption}\": {correction}");
+        self.send_for_user(id, text, None);
     }
 
     /// Tell the Project Agent `text`, news that comes while nothing waits
@@ -448,6 +480,7 @@ impl Service {
             // wrote waits until the questions are answered.
             let at = conversation.queue.iter().position(|queued| queued.user)?;
             let queued = conversation.queue.remove(at).expect("found above");
+            let queued_typed = queued.typed;
             // Written from another panel, it is a message of its own: the
             // questions stay open, and their answers come later as messages.
             let elsewhere = conversation.written_elsewhere(&queued.text);
@@ -475,10 +508,13 @@ impl Service {
             }
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
+            conversation.asked_by_user = queued_typed;
         } else if conversation.resume {
+            // The same turn carries on: whoever began it still has.
             conversation.resume = false;
         } else {
             let queued = conversation.queue.pop_front()?;
+            conversation.asked_by_user = queued.typed;
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
                 .iter()
@@ -672,6 +708,8 @@ impl Service {
         };
         let conversation = conversation(&mut state, id);
         conversation.running = None;
+        // A job's end held while the turn ran comes after its reply.
+        self.post_held(id, conversation);
         if let Some(text) = notice {
             self.post(
                 id,

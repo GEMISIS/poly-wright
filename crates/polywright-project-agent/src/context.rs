@@ -163,6 +163,15 @@ pub(crate) fn request(
     }
     let (tasks, mut pointers) = service.tasks_region(&routed);
     context.push(tasks);
+    // How the project's commands last ran, and which wait or run now: it
+    // changes at every run's end, so it comes after what changes less.
+    if dispatches {
+        context.extend(
+            service
+                .runs_input()
+                .map(|text| pinned_region(regions::RUNS, Rewritten, regions::RUNS_TOKENS, text)),
+        );
+    }
     let mut asked = Asked::latest(records);
     asked.saved = routed.saved.clone();
     let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();

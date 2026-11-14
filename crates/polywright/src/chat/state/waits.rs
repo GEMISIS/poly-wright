@@ -118,9 +118,10 @@ impl ChatState {
             true => STILL_PAUSED,
             false => "",
         };
+        let jobs = self.jobs_left();
         match said.is_empty() {
-            true => paused.to_string(),
-            false => format!("{} {AGAIN}{paused}", said.join(" ")),
+            true => format!("{jobs}{paused}"),
+            false => format!("{} {AGAIN}{jobs}{paused}", said.join(" ")),
         }
     }
 

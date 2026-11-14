@@ -46,6 +46,7 @@
 //! leaves.
 
 mod inputs;
+mod jobs;
 mod settle;
 mod waits;
 
@@ -58,7 +59,7 @@ use polywright_core::decision::DecisionRecord;
 use polywright_core::setup::SetupReport;
 use polywright_core::task::{ALLOW_STEP, ALLOW_TASK};
 use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::worker::NoticeLevel;
+use polywright_core::worker::{NoticeLevel, PanelEvent};
 use polywright_core::{
     Command, ConversationId, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId, TaskStatus,
 };
@@ -148,6 +149,9 @@ pub enum Reply {
     StateReady,
     /// [`Event::TaskUpdated`] for this task.
     Task(TaskId),
+    /// [`PanelEvent::ApprovalClosed`](polywright_core::worker::PanelEvent) for
+    /// this run: a job's approval, answered.
+    Job(u64),
 }
 
 /// What to wait for after sending a command.
@@ -214,6 +218,12 @@ pub struct ChatState {
     asked: BTreeMap<QuestionId, Question>,
     /// Tasks asking for input, oldest first.
     inputs: Vec<PendingInput>,
+    /// Jobs asked for in the conversation, waiting for `/run`, oldest
+    /// first.
+    jobs: Vec<jobs::WaitingJob>,
+    /// How many jobs were numbered in this session: numbers are never used
+    /// again.
+    jobs_numbered: usize,
     tasks: BTreeMap<TaskId, TaskRecord>,
     /// How each task's finished line said it ended, so its status line
     /// does not say it again.
@@ -442,6 +452,8 @@ impl ChatState {
                 self.requests.github = github_mcp;
                 String::new()
             }
+            Event::Panel(PanelEvent::Approval { panel, ask }) => self.job_asked(panel, ask),
+            Event::Panel(PanelEvent::ApprovalClosed { run, .. }) => self.job_closed(run),
             Event::Agents(_)
             | Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
@@ -894,6 +906,7 @@ impl ChatState {
                 self.act(act)
             }
             Input::Compare(conflict) => Plan::Say(self.requests.compare(conflict)),
+            Input::RunJob { job, verdict } => self.job_plan(job, verdict),
             Input::Quit => Plan::Quit,
             Input::Help => Plan::Say(format!("{HELP}{}", self.requests.help_now())),
             Input::Unknown(name) => {

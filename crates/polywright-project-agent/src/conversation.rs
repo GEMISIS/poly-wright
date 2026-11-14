@@ -83,6 +83,12 @@ pub(crate) struct Queued {
     /// repair's report, the explorer's map) is not, and is made with
     /// [`Queued::from`].
     pub(crate) user: bool,
+    /// Whether the user wrote these words themselves (a message they
+    /// typed, or their answer), so the turn they begin may start a job
+    /// ([`Conversation::asked_by_user`]); PolyWright's own words sent for
+    /// them, such as a panel's request to fix it, are not, though they
+    /// answer a waiting question as the user's words do ([`Queued::user`]).
+    pub(crate) typed: bool,
 }
 
 impl From<String> for Queued {
@@ -102,6 +108,18 @@ impl Queued {
             text,
             parts,
             user: true,
+            typed: true,
+        }
+    }
+
+    /// PolyWright's words, `text`, sent in the user's place at their
+    /// gesture (a panel's request to fix it): they answer a waiting
+    /// question as the user's words do, but the turn they begin may not
+    /// start a job.
+    pub(crate) fn for_user(text: String) -> Self {
+        Self {
+            typed: false,
+            ..Self::user(text, Vec::new())
         }
     }
 
@@ -146,6 +164,21 @@ pub(crate) struct Conversation {
     pub(crate) rounds: u32,
     /// What the running turn has spent of its inline budget.
     pub(crate) budget: Budget,
+    /// Whether the running turn began with words the user wrote (a
+    /// message they typed, or their answer to a question), not with words
+    /// PolyWright wrote ([`Queued::typed`]): only such a turn may start a
+    /// job ([`polywright_backend::tools::RUN_JOB`]).
+    ///
+    /// Kept on purpose: a turn carried on after something it waited for
+    /// (`resume`, such as the user approving a dispatch inside it) stays
+    /// whoever's it was, so a turn PolyWright began does not become the
+    /// user's when they approve something else in it; the user's answer to
+    /// an `ask_user` question does make it theirs, since that answer is
+    /// their own words.
+    pub(crate) asked_by_user: bool,
+    /// Notices held while a turn runs, posted once it has ended, so a
+    /// job's end never comes before the reply that started it.
+    pub(crate) held: Vec<MessageContent>,
 }
 
 /// Why StartCreator is refused once the project has state.

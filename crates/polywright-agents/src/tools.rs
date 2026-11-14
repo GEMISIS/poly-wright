@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 mod dispatch;
 mod first_step;
 mod installed;
+mod jobs;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
@@ -25,6 +26,7 @@ mod stages;
 
 use dispatch::dispatch_specialist;
 use first_step::propose_structure;
+use jobs::run_job;
 use model::{edit_panel, find_items, merge_items, place_output};
 use stages::stage_decls;
 
@@ -115,6 +117,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         task_status(),
         message_task(),
         stop_task(),
+        run_job(),
         create_specialist(),
         check_capability(),
         keep_attachment(),

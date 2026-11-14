@@ -13,6 +13,9 @@ answers it in your own words.
   /approve task    ... and the same for the rest of the task
   /approve all     let agents run commands without asking from now on
   /deny [NOTE]     refuse what a task asked to do
+  /run once [N]    run job N you asked for here, once (the latest without N)
+  /run always [N]  ... and let its panel's Run button run it without asking
+  /run deny [N]    refuse to run it; /approve and /deny never answer a job
   /land [TASK]     land what a task that didn't land on its own changed
   /discard [TASK]  throw away what a task that didn't land changed
   /undo [TASK]     undo a landed task

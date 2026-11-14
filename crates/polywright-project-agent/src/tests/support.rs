@@ -1307,6 +1307,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 TASK_STATUS,
                 STOP_TASK,
                 MESSAGE_TASK,
+                RUN_JOB,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,

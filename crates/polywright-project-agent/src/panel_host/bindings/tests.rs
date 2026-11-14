@@ -126,3 +126,26 @@ fn a_broken_binding_is_unbound_or_handed_to_the_project_agent() {
     assert!(hero(&unit).constants.is_empty());
     assert!(service.binding_cards().is_empty());
 }
+
+#[test]
+fn a_turn_begun_by_a_binding_s_request_to_fix_it_starts_no_job() {
+    use crate::tests::support::{call, calls, reply, result_of};
+    let unit = broken_unit();
+    let service = &unit.service;
+    service.model().check_files();
+    let run_job = polywright_backend::tools::RUN_JOB;
+    unit.rig.reasoner.push(calls(vec![call(
+        "go",
+        run_job,
+        serde_json::json!({"command": "command/game"}),
+    )]));
+    unit.rig.reasoner.push(reply("No."));
+    service.open_conversation();
+    service.settle_binding(ID, AGENT);
+    wait_until("the turn to end", &mut || {
+        unit.rig.reasoner.request_count() == 2
+    });
+    let said = result_of(&unit.rig.reasoner.requests()[1], "go");
+    let not_asked = crate::panel_host::chat_runs::NOT_ASKED.to_owned();
+    assert_eq!(said, (not_asked, true));
+}

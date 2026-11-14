@@ -81,7 +81,7 @@ impl Service {
             broken.path,
             broken.reason()
         );
-        self.send_message(&id, text, None, None);
+        self.send_for_user(&id, text, None);
         Ok(())
     }
 }

@@ -202,6 +202,8 @@ fn list(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, w
         streaming(ui, &stream);
     }
     pending(ui, model, ui_state);
+    // Jobs asked for here wait last, where the user is reading.
+    super::job_approval::cards(ui, model, out);
     ui.add_space(space::S8);
 }
 
