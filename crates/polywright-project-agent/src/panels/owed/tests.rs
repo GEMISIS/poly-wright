@@ -10,7 +10,7 @@ use polywright_context::stage::StagedRun;
 use polywright_core::landing::{FileChange as Landed, Lander};
 use polywright_core::panel::PanelStorage;
 use polywright_core::store::StateStore;
-use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{Event, TaskId};
 use polywright_testkit::wait_until;
 
@@ -78,7 +78,9 @@ fn landed(unit: &Unit, record: &TaskRecord) -> (Gathered, String) {
 }
 
 /// `record`'s task picked up as after a reopen, its run then ending
-/// `status`, in `unit`; once it has, its record.
+/// `status`, in `unit`; once it has settled, its record. Settling is the
+/// last save of the watcher's thread (after the workspace is closed), so
+/// the record is waited for until its disposition is no longer pending.
 fn ended(unit: &Unit, record: &TaskRecord, status: TaskStatus, stop: bool) -> TaskRecord {
     let record = TaskRecord {
         status: TaskStatus::Running { stage: None },
@@ -98,10 +100,10 @@ fn ended(unit: &Unit, record: &TaskRecord, status: TaskStatus, stop: bool) -> Ta
         result: None,
     };
     unit.rig.backend.emit(&task, event);
-    wait_until("the designer's task to end", &mut || {
-        unit.service
-            .task_record(&task)
-            .is_some_and(|landed| landed.status.is_terminal())
+    wait_until("the designer's task to settle", &mut || {
+        unit.service.task_record(&task).is_some_and(|landed| {
+            landed.status.is_terminal() && landed.disposition != TaskDisposition::Pending
+        })
     });
     unit.service.task_record(&task).unwrap()
 }
@@ -232,6 +234,9 @@ fn a_designer_that_ended_while_the_app_was_closed_takes_the_owed_look_as_it_land
     // ends at once, and lands as one ending while the app is open does.
     let (unit, camera) = story(Ok(b"empty".to_vec()), vec![critiqued(good())]);
     let (record, work) = written(&unit, &sent_back(1));
+    // Closing the workspace would remove the verdict this reads, so a
+    // failed close keeps it (the landing only logs that).
+    unit.rig.lander.fail("close");
     let landed = ended(&unit, &record, TaskStatus::Succeeded, false);
     let summary = landed.result.unwrap().summary;
     assert!(!summary.contains(UNLOOKED), "{summary}");
@@ -267,6 +272,9 @@ fn a_stopped_designer_takes_no_look_and_a_failed_one_with_panels_does() {
     // Failed after writing it: the panel still lands, so it is looked at.
     let (unit, camera) = story(Ok(b"empty".to_vec()), vec![critiqued(good())]);
     let (record, work) = written(&unit, &sent_back(1));
+    // Closing the workspace would remove the verdict this reads, so a
+    // failed close keeps it (the landing only logs that).
+    unit.rig.lander.fail("close");
     let failed = TaskStatus::Failed {
         message: "out of replies".to_string(),
     };
