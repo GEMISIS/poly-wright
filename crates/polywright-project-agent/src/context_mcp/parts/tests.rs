@@ -226,8 +226,9 @@ fn a_run_s_checks_say_a_spec_value_is_never_its_to_change_or_to_offer() {
         assert!(
             said.ends_with(
                 "`set_by` says who sets each spec value a problem is held to: the item's own \
-                 field, or the kind. Neither is this run's to change, so never offer changing \
-                 one as an answer to a question: report the shortfall."
+                 field, or the kind. Neither is this run's to change on an item it did not \
+                 make, so never offer changing one as an answer to a question: report the \
+                 shortfall."
             ),
             "{name}: {said}"
         );
@@ -625,9 +626,10 @@ fn a_sprite_index_is_held_inside_the_sheet_it_names_as_landing_holds_it() {
 
 #[test]
 fn a_file_is_held_to_the_item_as_the_run_s_proposals_leave_it() {
-    // The run proposed a narrower level one, and a new level two of its
-    // own size: each map is held to the size its proposals give, as
-    // landing holds it once they are applied, not to the store's.
+    // The run made a new level two of its own size: its map is held to
+    // the size its proposals give, as landing holds it once they are
+    // applied, not to the store's. Level one, which it was given, keeps
+    // the size it was asked at (issue #331): a narrower one is refused.
     let f = levels();
     f.desk(|desk| {
         desk.scope.mutate_items.insert("level/one".to_owned());
@@ -643,16 +645,33 @@ fn a_file_is_held_to_the_item_as_the_run_s_proposals_leave_it() {
     assert_eq!(check("level/one")["holds"], false);
     assert_eq!(check("level/two")["holds"], false);
     let set = json!({"item": "level/one", "path": "/width", "value": 2});
-    let (staged, error) = f.call("propose_set_field", set);
-    assert!(!error, "{staged}");
-    let made = json!({"kind": "level", "id": "two", "fields": {"width": 2}});
+    let (refused, error) = f.call("propose_set_field", set);
+    assert!(error, "{refused}");
+    assert_eq!(refused["error"]["code"], "OutOfScope");
+    assert_eq!(
+        refused["error"]["message"],
+        "`width` sets what level/one's map part is held to (its width, 3): that is the asker's \
+         to change, not this run's. Make the map at width 3, as the item has it, or say in \
+         your result that it can't be made so and what can."
+    );
+    // Its tile set, which the map is read through, is held the same way.
+    let set = json!({"from": "level/one", "link": "tileset", "to": "tileset/meadow"});
+    let (refused, error) = f.call("propose_unlink", set);
+    assert!(error, "{refused}");
+    assert_eq!(refused["error"]["actual"], "`tileset` unlinked");
+    // Its own level two, staged and not placed, it may still resize.
+    let made = json!({"kind": "level", "id": "two", "fields": {"width": 4}});
     let (staged, error) = f.call("propose_create", made);
     assert!(!error, "{staged}");
-    for item in ["level/one", "level/two"] {
-        let checked = check(item);
-        assert_eq!(checked["holds"], true, "{item}: {checked}");
-        assert_eq!(checked["spec"]["width"], 2, "{item}");
-    }
+    let set = json!({"item": "level/two", "path": "/width", "value": 2});
+    let (staged, error) = f.call("propose_set_field", set);
+    assert!(!error, "{staged}");
+    let two = check("level/two");
+    assert_eq!(two["holds"], true, "{two}");
+    assert_eq!(two["spec"]["width"], 2);
+    let one = check("level/one");
+    assert_eq!(one["holds"], false, "{one}");
+    assert_eq!(one["spec"]["width"], 3);
     // Nothing was placed: the store still has level one as it was.
     let run = Run::open(&f.site).unwrap();
     let one = polywright_context::item::ItemKey::parse("level/one").unwrap();
@@ -667,4 +686,26 @@ fn a_file_is_held_to_the_item_as_the_run_s_proposals_leave_it() {
     std::fs::create_dir_all(&proposals).unwrap();
     let args = json!({"item": "level/one", "slot": "map", "path": "levels/narrow.json"});
     assert_eq!(f.refused("check_part", args), "MutationNotPermitted");
+}
+
+#[test]
+fn a_held_proposal_is_still_refused_for_what_its_part_is_held_to() {
+    // The run was fed level one at a version it no longer is: its change
+    // would be held, which must never hide a refusal it would meet once
+    // settled (issue #331).
+    let f = levels();
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("level/one".to_owned());
+        desk.fed.insert("level/one".to_owned(), 0);
+    });
+    let set = json!({"item": "level/one", "path": "/width", "value": 2});
+    let (refused, error) = f.call("propose_set_field", set);
+    assert!(error, "{refused}");
+    assert_eq!(refused["error"]["code"], "OutOfScope");
+    // A held change it may make is staged, with a warning.
+    let set = json!({"item": "level/one", "path": "/height", "value": 1});
+    let (staged, error) = f.call("propose_set_field", set);
+    assert!(!error, "{staged}");
+    let warning = staged["warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("changed since you read it"), "{staged}");
 }

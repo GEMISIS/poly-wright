@@ -569,6 +569,8 @@ fn a_problem_reads_as_a_line_and_only_its_kind_links_a_map() {
     assert_eq!(errors[0].actual, "nothing");
     assert_eq!(Contract::TileMap.kind_only(), ["tileset"]);
     assert!(Contract::Image.kind_only().is_empty());
+    assert_eq!(Contract::TileMap.links(), ["tileset"]);
+    assert!(Contract::Data.links().is_empty());
 }
 
 #[test]

@@ -2729,3 +2729,5 @@ fn an_agent_may_clear_a_field_it_holds_that_the_kind_lacks() {
         .apply(by_agent(set("character/mira", "/area", json!(null))))
         .unwrap();
 }
+
+mod held_specs;
