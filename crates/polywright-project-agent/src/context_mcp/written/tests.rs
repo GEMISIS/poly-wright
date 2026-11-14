@@ -228,6 +228,7 @@ fn a_plan_records_what_its_panels_are_for_as_one_set_it_may_replace() {
         PlannedMain {
             component: "view.diagram".to_string(),
             what: "the architecture diagram".to_string(),
+            entry: None,
         }
     );
     // Called again, the set is replaced: an id that changed leaves nothing.
@@ -305,4 +306,82 @@ fn a_plan_records_what_its_panels_are_for_as_one_set_it_may_replace() {
     std::fs::write(&kept, "a file").unwrap();
     let (value, _) = record(vec![main("arch", "view.diagram", "x")]);
     assert_eq!(value["error"]["code"], "MutationNotPermitted", "{value}");
+}
+
+#[test]
+fn a_main_that_shows_a_page_needs_a_page_the_project_has() {
+    let f = super::super::tests::fixture();
+    f.desk(|desk| desk.new_panels = 1);
+    let record = |main: serde_json::Value| f.call("plan_main", json!({"mains": [main]}));
+    let web = |entry: serde_json::Value| json!({"panel": "arch", "component": "view.web", "what": "canvas", "entry": entry});
+    let read = || mains_of(f.root(), &f.site.run);
+    // No page named: refused, suggesting the built-in views.
+    let (value, error) =
+        record(json!({"panel": "arch", "component": "view.web", "what": "canvas"}));
+    assert!(error, "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(message.contains("name it as \"entry\""), "{message}");
+    for built in ["view.graph", "view.diagram", "view.chart", "view.table"] {
+        assert!(message.contains(built), "{built} in {message}");
+    }
+    assert!(message.contains("a coding task must build the page first"));
+    // A page that is not there: refused, naming the path.
+    let (value, error) = record(web(json!("web/canvas.html")));
+    assert!(error, "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("no page named \"web/canvas.html\" is in the project"),
+        "{message}"
+    );
+    // A path that cannot name a project file says so.
+    let (value, error) = record(web(json!("../out.html")));
+    assert!(error, "{value}");
+    assert!(read().is_empty());
+    // A page the run's copy has is kept, with its page.
+    std::fs::create_dir_all(f.workspace.path().join("web")).unwrap();
+    std::fs::write(f.workspace.path().join("web/canvas.html"), "<html></html>").unwrap();
+    let (value, error) = record(web(json!(" web/canvas.html ")));
+    assert!(!error, "{value}");
+    assert_eq!(read()["arch"].entry.as_deref(), Some("web/canvas.html"));
+    // A built-in view needs none, and an entry given it is not kept.
+    let (value, error) =
+        record(json!({"panel": "arch", "component": "view.graph", "what": "g", "entry": "x"}));
+    assert!(!error, "{value}");
+    assert_eq!(read()["arch"].entry, None);
+    // A record made before there was an entry is read.
+    let kept = polywright_context::stage::StagedRun::new(f.root(), &f.site.run)
+        .dir()
+        .join(MAIN_DIR);
+    std::fs::write(
+        kept.join("arch"),
+        r#"{"component": "view.web", "what": "x"}"#,
+    )
+    .unwrap();
+    assert_eq!(read()["arch"].entry, None);
+    // A page only the project has (in a folder its ignore files leave out of
+    // the copy) is there too.
+    std::fs::create_dir_all(f.root().join("dist")).unwrap();
+    std::fs::write(f.root().join("dist/index.html"), "<html></html>").unwrap();
+    let (value, error) = record(web(json!("dist/index.html")));
+    assert!(!error, "{value}");
+    assert_eq!(read()["arch"].entry.as_deref(), Some("dist/index.html"));
+    // A run with no copy asks the project alone: a page there is planned, one
+    // that is nowhere is refused with the same words.
+    f.desk(|desk| {
+        desk.new_panels = 1;
+        desk.workspace = None;
+    });
+    let (value, error) = record(web(json!("dist/index.html")));
+    assert!(!error, "{value}");
+    let (value, error) = record(web(json!("web/canvas.html")));
+    assert!(error, "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("no page named \"web/canvas.html\" is in the project. A panel writer"),
+        "{message}"
+    );
+    assert!(
+        message.contains("(view.chart, view.diagram, view.graph, view.table)"),
+        "{message}"
+    );
 }

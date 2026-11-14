@@ -4943,6 +4943,8 @@ fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write
     for said in [
         "that is the panel's main component, named in its brief",
         "Once the plan's ids are settled, call items__plan_main once with every such panel",
+        "also needs \"entry\", a page the project already has: a page is never something a panel run makes",
+        "record no main and say in the answer that a coding task must build the page first",
         "A later call replaces the set.",
         "A panel added without its main component is not delivered, whatever else it holds.",
     ] {
@@ -5129,7 +5131,11 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // opened cut beside a file tree, and landed so). A line that its height
     // is the canvas's too (#359: a tall one was sent back three times), and
     // that what a person reaches first goes above or beside it.
-    assert!(guide.len() < 22_500, "{} bytes", guide.len());
+    // A clause for view.web: its page is one the project has (#360).
+    assert!(guide.len() < 22_550, "{} bytes", guide.len());
+    assert!(guide.contains(
+        "a web page the project already has, with the bridge; a panel run never makes the page"
+    ));
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

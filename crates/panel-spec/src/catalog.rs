@@ -58,6 +58,25 @@ pub struct ComponentSpec {
     pub hints: LayoutHints,
 }
 
+/// The keyword of a prop's schema that marks it as the path of a file of the
+/// project that must exist, such as the page `view.web` shows. It is read on
+/// a component's own (top-level) props only.
+pub const PROJECT_FILE_KEY: &str = "x-project-file";
+
+impl ComponentSpec {
+    /// The props that name a file of the project the component needs (marked
+    /// with [`PROJECT_FILE_KEY`] in its props schema), by name.
+    pub fn project_files(&self) -> Vec<&str> {
+        let props = self.props.get("properties").and_then(Value::as_object);
+        props
+            .into_iter()
+            .flatten()
+            .filter(|(_, schema)| schema.get(PROJECT_FILE_KEY) == Some(&Value::Bool(true)))
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+}
+
 /// Whether `hints` are the defaults, for serde.
 fn is_default_hints(hints: &LayoutHints) -> bool {
     *hints == LayoutHints::default()

@@ -19,7 +19,57 @@ fn diagram() -> PlannedMain {
     PlannedMain {
         component: "view.diagram".to_string(),
         what: "architecture diagram".to_string(),
+        entry: None,
     }
+}
+
+/// A page the request was for, shown by `view.web`.
+fn page(entry: Option<&str>) -> PlannedMain {
+    PlannedMain {
+        component: "view.web".to_string(),
+        what: "node canvas".to_string(),
+        entry: entry.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_web_view_delivers_the_page_the_plan_named_and_no_other() {
+    let gathered = Gathered {
+        added: vec![("arch".to_string(), "Architecture".to_string())],
+        ..Gathered::default()
+    };
+    let showing = |entry: &str| {
+        format!(
+            "panel_id: arch\ntitle: A\nlayout: main\ncomponents:\n  - slot: main\n    \
+             component: view.web\n    props: {{ entry: {entry} }}\n"
+        )
+    };
+    let right = showing("web/canvas.html");
+    let other = showing("web/other.html");
+    let mains = [("arch", page(Some("web/canvas.html")))];
+    assert!(missing(&gathered, &mains, &[("arch", &right)]).is_empty());
+    let found = missing(&gathered, &mains, &[("arch", &other)]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].main.entry.as_deref(), Some("web/canvas.html"));
+    // The host opens a name as written: one with stray spaces is another page.
+    let spaced = showing("\"  web/canvas.html \"");
+    assert_eq!(missing(&gathered, &mains, &[("arch", &spaced)]).len(), 1);
+    // The words name the page the plan recorded, titled or not added.
+    assert_eq!(
+        found[0].said(),
+        "Architecture (it does not show the page \"web/canvas.html\" (view.web), which the request was \
+         for: its writer did not say why)"
+    );
+    let gone = missing(&gathered, &mains, &[]);
+    assert_eq!(
+        gone[0].said(),
+        "arch (it was to show node canvas (view.web, the page \"web/canvas.html\"), which the \
+         request was for, and was not added: no spec of it was written)"
+    );
+    assert!(!found[0].said().contains("no node canvas"));
+    // A record from before there was an entry reads as any web view.
+    let old = [("arch", page(None))];
+    assert!(missing(&gathered, &old, &[("arch", &other)]).is_empty());
 }
 
 /// A spec of the panel `id` with one `component` in it, bound to `bind`.

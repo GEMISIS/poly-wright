@@ -325,9 +325,12 @@ impl Service {
         // diagram bound to one must draw.
         let docs = crate::run_docs::RunDocs::new(work);
         let model = crate::known_agents::KnownAgents::new(self.model(), self.button_agents());
-        let mut errors =
-            panel_spec::validate::validate(&spec, &Catalog::builtin(), &docs.model(model));
+        let catalog = Catalog::builtin();
+        let mut errors = panel_spec::validate::validate(&spec, &catalog, &docs.model(model));
         errors.extend(docs.diagram_errors(&spec));
+        // A page it shows is one the project has: in the copy or the project.
+        let places = [work, self.project.root.as_path()];
+        errors.extend(crate::run_docs::page_errors(&spec, &catalog, &places));
         match errors.as_slice() {
             [] => Ok(file.title),
             errors => {

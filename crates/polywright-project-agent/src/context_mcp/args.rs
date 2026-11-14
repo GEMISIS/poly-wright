@@ -375,6 +375,9 @@ pub(super) struct Main {
     pub component: String,
     /// What it is, as the request names it.
     pub what: String,
+    /// The page of the project it shows, for a component that shows one.
+    #[serde(default)]
+    pub entry: Option<String>,
 }
 
 /// `check_model`: a model, or the model designer's whole answer.

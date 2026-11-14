@@ -359,6 +359,37 @@ fn a_panel_that_reads_wrong_says_why() {
 }
 
 #[test]
+fn a_panel_showing_a_page_that_is_nowhere_does_not_check_at_the_end_of_the_task() {
+    let unit = unit();
+    let work = tempfile::tempdir().unwrap();
+    let web = "panel_id: canvas\ntitle: Canvas\nlayout: main\ncomponents:\n  - slot: main\n    component: view.web\n    props: { entry: web/canvas.html }\n";
+    put(work.path(), "canvas", web);
+    let why = unit
+        .service
+        .checked_panel(work.path(), "canvas")
+        .unwrap_err();
+    assert!(
+        why.contains("no page named \"web/canvas.html\" is in the project"),
+        "{why}"
+    );
+    // The page in the copy, or only in the project, is there.
+    std::fs::create_dir_all(work.path().join("web")).unwrap();
+    std::fs::write(work.path().join("web/canvas.html"), "<html></html>").unwrap();
+    assert_eq!(
+        unit.service.checked_panel(work.path(), "canvas").unwrap(),
+        "Canvas"
+    );
+    std::fs::remove_dir_all(work.path().join("web")).unwrap();
+    let root = &unit.service.project.root;
+    std::fs::create_dir_all(root.join("web")).unwrap();
+    std::fs::write(root.join("web/canvas.html"), "<html></html>").unwrap();
+    assert_eq!(
+        unit.service.checked_panel(work.path(), "canvas").unwrap(),
+        "Canvas"
+    );
+}
+
+#[test]
 fn a_designer_that_failed_after_adding_panels_succeeded_with_them() {
     let gathered = Gathered {
         added: vec![("shots".to_string(), "Shots".to_string())],
