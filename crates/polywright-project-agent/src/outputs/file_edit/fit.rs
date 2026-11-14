@@ -133,7 +133,7 @@ pub(crate) fn fit(
 
 /// The pixel size of the picture `bytes`, read from its header; `None`
 /// when no decoder reads it.
-fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let reader = image::ImageReader::new(Cursor::new(bytes));
     let guessed = reader.with_guessed_format().ok();
     guessed.and_then(|reader| reader.into_dimensions().ok())

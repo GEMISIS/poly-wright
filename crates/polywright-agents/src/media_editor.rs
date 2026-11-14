@@ -2,7 +2,10 @@
 //! video in place and keeps the rest, as the user asks, an item's part
 //! included, whether or not an agent makes that part. Making a part again
 //! stays the work of the agent that makes it: a maker makes from the item's
-//! fields, and has no way to change what is there. Its one stage's model
+//! fields, and has no way to change what is there. The one exception is an
+//! animated part's sheet, which no picture model gives back at its size
+//! with every frame in its cell: the part's maker changes it, redrawing
+//! each frame from the one it has. Its one stage's model
 //! takes the file's type in and gives it out; what it makes is landed over
 //! the file.
 //!
@@ -39,7 +42,8 @@ pub(crate) fn shipped() -> SpecialistDefinition {
         "Media editor",
         "Changes one picture, sound or video in place and keeps the rest, an item's part \
          included, as the task asks: give it the file (its path) and what to change. Making a \
-         part again from its item's fields is the work of the agent that makes it. It never \
+         part again from its item's fields is the work of the agent that makes it, and so is a \
+         change to an animated part's sheet, redrawn a frame at a time. It never \
          makes a new file: the result lands over the file, kept in History so it can be undone.",
         false,
         MEDIA_EDITOR,

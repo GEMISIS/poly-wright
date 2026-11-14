@@ -18,7 +18,9 @@
 //!   part's own path, in the part's own type, so it replaces the part
 //!   there, held to its slot's contract and checks, and the item's record
 //!   is updated, the file in the place it had. An animated part's sheet or
-//!   one frame's picture is held as that picture is ([`held`]).
+//!   one frame's picture is held as that picture is ([`held`]). The result
+//!   says it was changed only once its contract keeps it; a change it
+//!   refuses says what came back instead ([`Said`]).
 //! - **A loose file** is written over itself in the task's workspace,
 //!   before the workspace's changes are read, so it lands with them and
 //!   History can undo it.
@@ -45,8 +47,32 @@ pub(crate) use fit::fit;
 pub(super) use held::{Held, held, place_of};
 
 /// The change the media editor's run made of an item's part: the part's
-/// path, and the bytes that land there.
-pub(super) type Edited = Option<(String, Vec<u8>)>;
+/// path, the bytes that land there, and what the result says of it.
+pub(super) type Edited = Option<(String, Vec<u8>, Said)>;
+
+/// What the result says of the media editor's change of an item's part,
+/// which is held to the part's contract only after the change is made to
+/// fit its file: that it was changed, only once it is kept; what came
+/// back, when it is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Said {
+    /// "Changed {path} in place.", with what was done to fit it.
+    kept: String,
+    /// What the model gave back, when its size was not the file's.
+    came: Option<String>,
+}
+
+impl Said {
+    /// Say it: when the change was `kept`, as the first of the task's
+    /// `lines`, which its summary says once it has succeeded; else what
+    /// came back, on its `notes`, beside why it was refused.
+    pub(super) fn say(&self, kept: bool, (lines, notes): (&mut Vec<String>, &mut Vec<String>)) {
+        match kept {
+            true => lines.insert(0, self.kept.clone()),
+            false => notes.extend(self.came.clone()),
+        }
+    }
+}
 
 impl Service {
     /// Before `record`'s outputs land, for the media editor's task that
@@ -54,8 +80,9 @@ impl Service {
     /// A loose file is written over in the task's workspace, and
     /// `result`'s summary says how it was kept; for an item's part, the
     /// change's output is taken as that part's, written in place, and its
-    /// bytes are what lands there. Why the task did not do its job, when
-    /// it did not; nothing for any other task.
+    /// bytes are what lands there, with what the result says once the
+    /// part's contract has kept or refused it ([`Said`]). Why the task did
+    /// not do its job, when it did not; nothing for any other task.
     pub(super) fn land_edit(
         &self,
         record: &TaskRecord,
@@ -87,18 +114,19 @@ impl Service {
         self.keep_only(&workspace, &edit.path);
         let output = &result.outputs[at];
         let (bytes, said) = self.edit_made((run, &workspace), edit, output)?;
-        let summary = result.summary.trim();
-        result.summary = match summary.is_empty() {
-            true => said,
-            false => format!("{summary}\n\n{said}"),
-        };
-        // An item's part lands as any part does, on its own path.
+        // An item's part lands as any part does, on its own path, and is
+        // said to be changed only once its contract keeps it.
         if landing.is_some_and(|landing| landing.items.is_some()) {
             let output = &mut result.outputs[at];
             output.path.clone_from(&edit.path);
             output.mime.clone_from(&edit.mime);
-            return Ok(Some((edit.path.clone(), bytes)));
+            return Ok(Some((edit.path.clone(), bytes, said)));
         }
+        let summary = result.summary.trim();
+        result.summary = match summary.is_empty() {
+            true => said.kept,
+            false => format!("{summary}\n\n{}", said.kept),
+        };
         files::write_atomic(&workspace.dir.join(&edit.path), &bytes)
             .map_err(|error| format!("PolyWright couldn't write {}: {error}", edit.path))?;
         Ok(None)
@@ -137,7 +165,7 @@ impl Service {
         (run, workspace): (&str, &Workspace),
         edit: &FileEdit,
         output: &RunOutput,
-    ) -> Result<(Vec<u8>, String), String> {
+    ) -> Result<(Vec<u8>, Said), String> {
         let path = edit.path.as_str();
         let file = match (&output.sha256, output.part) {
             (Some(sha256), true) => RunFile::Blob(sha256.clone()),
@@ -158,12 +186,19 @@ impl Service {
             .map_err(|error| format!("Nothing landed: {path}'s type doesn't read: {error}"))?;
         let made = self.answer_type(&fetched, output, &to);
         let (bytes, notes) = fit(path, (&fetched, &made), (&before, &to))?;
-        let mut said = format!("Changed {path} in place.");
+        let mut kept = format!("Changed {path} in place.");
         for note in notes {
-            said.push(' ');
-            said.push_str(&note);
+            kept.push(' ');
+            kept.push_str(&note);
         }
-        Ok((bytes, said))
+        let sizes = fit::dimensions(&fetched).zip(fit::dimensions(&before));
+        let came = sizes.filter(|(now, was)| now != was).map(|(now, was)| {
+            format!(
+                "The change came back {}x{}, and {path} is {}x{}.",
+                now.0, now.1, was.0, was.1
+            )
+        });
+        Ok((bytes, Said { kept, came }))
     }
 
     /// The type of `bytes`, the change `output` stands for, read as the

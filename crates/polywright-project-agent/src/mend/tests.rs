@@ -8,7 +8,7 @@ use polywright_backend::{TaskEvent, TaskRequest};
 use polywright_context::testing::Seed;
 use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
-use polywright_core::kind::animation::job::STAGING;
+use polywright_core::kind::animation::job::{AnimationJob, STAGING};
 use polywright_core::kind::{KindCatalog, KindDef};
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
@@ -815,7 +815,7 @@ fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out(
         diffs: vec![diff(&["frame_size", "fps"]), diff(&["frame_size"])],
     }];
     let def = fighter();
-    let text = report_text(&held, None, None, (Some(&def), &[]));
+    let text = report_text(&held, None, None, (Some(&def), &[]), None);
     assert!(
         text.ends_with(
             "What sets the values it is held to:\n- fighter/knight's own field `frame_size` sets \
@@ -833,21 +833,23 @@ fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out(
     );
     // Only the kind's: nothing to change on the item is offered.
     held.failures[0].diffs = vec![diff(&["fps"])];
-    let text = report_text(&held, None, None, (Some(&def), &[]));
+    let text = report_text(&held, None, None, (Some(&def), &[]), None);
     assert!(!text.contains("Change the value on"), "{text}");
     assert!(text.contains("fps is the fighter kind's"), "{text}");
     // No kind known, or no value held to: no one is said to set anything.
-    let text = report_text(&held, None, None, (None, &[]));
+    let text = report_text(&held, None, None, (None, &[]), None);
     assert!(!text.contains("What sets the values"), "{text}");
     held.failures[0].diffs = vec![diff(&[])];
-    assert!(!report_text(&held, None, None, (Some(&def), &[])).contains("What sets the values"));
+    assert!(
+        !report_text(&held, None, None, (Some(&def), &[]), None).contains("What sets the values")
+    );
     // A value the reason it stopped is held to is said with the rest, once.
     let also = ["frame_size".to_owned()];
     held.failures[0].diffs = vec![diff(&["frame_size"])];
-    let text = report_text(&held, None, Some("no"), (Some(&def), &also));
+    let text = report_text(&held, None, Some("no"), (Some(&def), &also), None);
     assert_eq!(text.matches("own field `frame_size`").count(), 1, "{text}");
     held.failures.clear();
-    let text = report_text(&held, None, Some("no"), (Some(&def), &also));
+    let text = report_text(&held, None, Some("no"), (Some(&def), &also), None);
     assert!(text.contains("own field `frame_size`"), "{text}");
     // Two fields of the item, in one answer.
     assert_eq!(
@@ -863,6 +865,50 @@ fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out(
          art again with a changed request.\n- Leave it: nothing more is done, and card/ace's \
          art stays as it is."
     );
+}
+
+#[test]
+fn the_capped_report_of_an_editor_s_change_offers_no_spec_fields_and_names_the_maker() {
+    // Live run 10: the editor's change of a sheet came back another size
+    // four times, and the report offered to save `frame_size` and
+    // `states`, then have media-editor make its sprite again.
+    let diff = RepairDiff {
+        off: None,
+        file: None,
+        params: vec!["frame_size".to_owned()],
+        check: "sprite_animation@1 /frame_size".to_string(),
+        expected: "e".to_string(),
+        found: "f".to_string(),
+        repair_hint: "h".to_string(),
+    };
+    let mut held = entry(false, true, None);
+    held.agent = polywright_agents::MEDIA_EDITOR_ID.to_owned();
+    held.failures = vec![Failure {
+        late: false,
+        task: TaskId("task_0".to_string()),
+        diffs: vec![diff],
+    }];
+    let def = fighter();
+    // What the part's maker can do is offered first, as it is worded
+    // ([`crate::media_edit::editor_answers`]).
+    let maker = Some("Have fighter-animator redraw it.");
+    let text = report_text(&held, None, None, (Some(&def), &[]), maker);
+    assert!(!text.contains("Change the value on"), "{text}");
+    assert!(!text.contains("What sets the values"), "{text}");
+    assert!(!text.contains("make its sprite again"), "{text}");
+    assert!(
+        text.ends_with(
+            "What can be done, each carried out from a reply, and nothing else:\n- Have \
+             fighter-animator redraw it.\n- Ask for the change differently: have media-editor \
+             change fighter/knight's sprite again with a changed request.\n- Leave it: nothing \
+             more is done, and fighter/knight's sprite stays as it is."
+        ),
+        "{text}"
+    );
+    // With no agent that makes the part, none is offered.
+    let text = report_text(&held, None, None, (Some(&def), &[]), None);
+    assert!(!text.contains("Have fighter-animator"), "{text}");
+    assert!(text.contains("- Ask for the change differently"), "{text}");
 }
 
 #[test]
@@ -886,7 +932,7 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
     held.failures = vec![failure("task_0", both())];
     // One failure and no repair sent: why it stopped, and no pattern.
     assert_eq!(pattern(&held), None);
-    let text = report_text(&held, None, Some("there is no agent"), (None, &[]));
+    let text = report_text(&held, None, Some("there is no agent"), (None, &[]), None);
     assert!(
         text.starts_with(
             "fighter/knight's sprite could not be made to its contract by fighter-animator: no \
@@ -913,7 +959,7 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
         failure("task_3", both()),
     ]);
     let context = json!({"contract": "sprite_animation@1"});
-    let text = report_text(&held, Some(&context), None, (None, &[]));
+    let text = report_text(&held, Some(&context), None, (None, &[]), None);
     assert!(
         text.contains(": 3 repairs were sent, and it still breaks it, so repairing stopped."),
         "{text}"
@@ -938,9 +984,9 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
     held.repairs.truncate(1);
     held.failures.truncate(2);
     assert!(
-        report_text(&held, None, None, (None, &[])).contains(": one repair was sent, and it"),
+        report_text(&held, None, None, (None, &[]), None).contains(": one repair was sent, and it"),
         "{}",
-        report_text(&held, None, None, (None, &[]))
+        report_text(&held, None, None, (None, &[]), None)
     );
     held.failures[1].diffs = vec![diff("b", "1")];
     assert_eq!(
@@ -1580,7 +1626,7 @@ fn each_repair_that_comes_back_refused_is_counted_and_the_third_ends_in_the_repo
             assert_eq!(held.repairs.len(), 3);
             assert!(held.exhausted);
             assert!(first_note(&back).contains("repairing stopped"));
-            let text = report_text(&held, None, None, (None, &[]));
+            let text = report_text(&held, None, None, (None, &[]), None);
             for needle in ["theme-a.png", "theme-b.png", "Repair 3 (", ASKED] {
                 assert!(text.contains(needle), "{needle}: {text}");
             }
@@ -1872,4 +1918,88 @@ fn attempts_short_the_same_way_under_different_file_names_read_as_the_same_short
         pattern(&held).unwrap(),
         "Later attempts fixed part of it; y remains."
     );
+}
+
+// ── After a change ────────────────────────────────────────────────────
+
+/// The knight, a fighter, written in `unit`'s project with `run` frames
+/// in its run and every other state whole.
+fn fighter_written(unit: &Unit, run: usize) {
+    use polywright_core::kind::animation::files::{self, Animation, Strip};
+    let frame = || image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]));
+    let strip = |name: &str, count: usize| Strip {
+        name: name.to_owned(),
+        fps: None,
+        looping: true,
+        frames: (0..count).map(|_| frame()).collect(),
+    };
+    let animation = Animation {
+        key: Some(frame()),
+        states: vec![
+            strip("idle", 2),
+            strip("run", run),
+            strip("jump", 3),
+            strip("cast", 2),
+            strip("hurt", 2),
+        ],
+    };
+    let mut knight = item("fighter/knight");
+    let layout = polywright_core::kind::Layout::new("art/fighters", "{id}/{slot}.{ext}");
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let root = &unit.rig.project.root;
+    let sprite = ("sprite", &sprite_spec());
+    files::write(root, &mut knight, sprite, &layout, &animation, &registry).unwrap();
+    unit.rig.store.inner.save_item(&knight).unwrap();
+}
+
+/// `task`, made a change of what the knight's sprite has.
+fn a_change(mut task: TaskRecord) -> TaskRecord {
+    let kind = polywright_core::kind::KindId::new("fighter").unwrap();
+    let ask = AnimationAsk::default();
+    let mut job = AnimationJob::plan((&kind, "sprite"), &sprite_spec(), &ask, None).unwrap();
+    job.change = true;
+    let plan = task.landing.as_mut().unwrap().items.as_mut().unwrap();
+    plan.animation = Some(job);
+    task
+}
+
+#[test]
+fn a_change_that_lands_breaking_its_contract_is_never_made_again_from_nothing() {
+    // Every state whole: a repair would make the whole part again. None
+    // starts, and whoever asked is told why.
+    let unit = repairing_unit();
+    fighter_written(&unit, 2);
+    let conversation = unit.service.open_conversation();
+    let mut task = a_change(landed("task_0", &conversation, None));
+    unit.service.mend(&mut task, found("sprite"));
+    assert!(titles(&unit).is_empty());
+    let note = first_note(&task);
+    assert!(
+        note.ends_with(
+            "repairing stopped: the part was changed from what it had, and none of its states \
+             is short of frames, so a repair would make the whole part again from nothing, a \
+             new picture in place of the one kept; none was started, so what to do next is \
+             the asker's to decide."
+        ),
+        "{note}"
+    );
+    // A state short of frames: those frames are drawn, and nothing else.
+    let unit = repairing_unit();
+    fighter_written(&unit, 1);
+    let conversation = unit.service.open_conversation();
+    let mut task = a_change(landed("task_0", &conversation, None));
+    unit.service.mend(&mut task, found("sprite"));
+    assert_eq!(titles(&unit).len(), 1);
+    let started = unit.rig.backend.wait_started(1)[0].clone();
+    let brief = started
+        .context
+        .iter()
+        .find(|(name, _)| name == "animation")
+        .map(|(_, text)| text.clone())
+        .unwrap();
+    assert!(brief.contains("State run: frames 2 of 2."), "{brief}");
+    for state in ["idle", "jump", "cast", "hurt"] {
+        assert!(!brief.contains(&format!("State {state}")), "{brief}");
+    }
+    assert!(brief.contains("Key pose: keep the one at"), "{brief}");
 }

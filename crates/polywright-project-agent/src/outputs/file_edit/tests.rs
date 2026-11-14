@@ -413,8 +413,18 @@ fn a_part_s_change_lands_as_its_part_on_its_own_path_at_its_size_with_its_record
         .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
-    // Redrawn in the part's format, back at its size, on its own path.
+    // Redrawn in the part's format, back at its size, on its own path;
+    // said to be changed once it is kept, before the item it was kept as.
     assert_eq!(looked(&dir, "art/mira.png"), ((2, 2), ORANGE));
+    assert!(!result.summary.contains("Changed"), "{}", result.summary);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(
+        result
+            .summary
+            .starts_with("Done.\n\nChanged art/mira.png in place."),
+        "{}",
+        result.summary
+    );
     assert!(
         result.summary.contains("scaled back to 2x2"),
         "{}",
@@ -633,6 +643,16 @@ fn an_animated_sheet_changed_in_place_keeps_its_size_and_its_frames() {
     let now = std::fs::read(dir.join(index.path.as_str())).unwrap();
     assert_eq!(now, indexed);
     assert_eq!(paths(&item), paths(&knight));
+    // Kept, it is said to be changed, and nothing is said of a size.
+    assert!(!result.notes.iter().any(|note| note.contains("came back")));
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(
+        result
+            .summary
+            .contains(&format!("Changed {sheet} in place.")),
+        "{}",
+        result.summary
+    );
 }
 
 #[test]
@@ -653,4 +673,87 @@ fn an_animated_sheet_changed_to_another_shape_is_refused_by_its_spec() {
     let said = result.notes.join("\n");
     assert!(said.contains("breaks its contract"), "{said}");
     assert_eq!(kept.checked.findings.len(), 1);
+    // Live run 10: the task that landed nothing said it was changed in
+    // place and kept as made. It says only what came back, beside why it
+    // was refused.
+    let came = format!(
+        "The change came back {}x{}, and {sheet} is {}x{}.",
+        size.0 * 2,
+        size.1,
+        size.0,
+        size.1
+    );
+    assert!(result.notes.contains(&came), "{:?}", result.notes);
+    assert_eq!(result.summary, "Done.");
+    assert!(
+        kept.lines.iter().all(|line| !line.contains("in place")),
+        "{:?}",
+        kept.lines
+    );
+    assert!(!said.contains("kept as made"), "{said}");
+}
+
+#[test]
+fn a_change_whose_item_is_not_recorded_is_never_said_to_be_changed() {
+    // The badge kind asks every item for a rank the star has none of: its
+    // picture holds, but its record can't be kept.
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let badge = "id = \"badge\"\nname = \"Badge\"\n\
+                 fields = { type = \"object\", properties = { rank = { type = \"integer\" } }, \
+                 required = [\"rank\"] }\n[[parts]]\nname = \"icon\"\n\
+                 accepts = [\"image/*\"]\ncontract = \"image@1\"\n\
+                 spec = { width = 8, height = 8, alpha = true }\n";
+    rig.store
+        .inner
+        .save_kind(&toml::from_str(badge).unwrap())
+        .unwrap();
+    let workspace = rig.lander.open(&task()).unwrap();
+    let path = "art/star.png";
+    std::fs::create_dir_all(workspace.dir.join("art")).unwrap();
+    std::fs::write(workspace.dir.join(path), picture(8, 8, BLUE)).unwrap();
+    let mut star = crate::tests::kinds::item("badge/star");
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let at = panel_spec::path::ProjectPath::new(path).unwrap();
+    star.parts.push(polywright_core::item::PartRef::detect(
+        "icon",
+        at,
+        picture(8, 8, BLUE),
+        &registry,
+    ));
+    let store = FsStateStore::new(&workspace.dir);
+    std::fs::create_dir_all(store.dir()).unwrap();
+    store.save_item(&star).unwrap();
+    rig.lander.set_changes(&task(), Vec::new());
+    let unit = rig.unit();
+    let plan = ItemPlan {
+        produces: vec![polywright_core::kind::KindRef {
+            kind: key("badge/star").kind,
+            slot: Some("icon".to_string()),
+        }],
+        target: Some(key("badge/star")),
+        slot: Some("icon".to_string()),
+        ..sheet_plan()
+    };
+    let record = record(path, "image/png", Some(plan));
+    unit.rig
+        .backend
+        .inner
+        .on_run_file(Ok(crate::tests::animation::drawn(8)));
+    let mut result = result("Done.", vec![made("image/png")]);
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    let notes = result.notes.join("\n");
+    assert!(
+        notes.contains("badge/star wasn't recorded as an item"),
+        "{notes}"
+    );
+    assert!(
+        kept.lines.iter().all(|line| !line.contains("in place")),
+        "{:?}",
+        kept.lines
+    );
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(!result.summary.contains("Changed"), "{}", result.summary);
 }

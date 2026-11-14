@@ -1064,13 +1064,17 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
         // edit. An item's media is made again by its agent, through
         // `target`; a change that keeps the rest is the media editor's
         // (live run 9: "make the outline two pixels thicker and keep
-        // everything else" went to the maker, which drew a new sheet).
+        // everything else" went to the maker, which drew a new sheet), but
+        // for an animated sheet, which its maker changes a frame at a time
+        // (live run 10: the editor answered a sheet at its own size).
         "Never dispatch a specialist to edit a kind's file or an item's record (its fields and \
          links) under `.polywright/`: change an item's fields and links yourself with \
          save_item. Its pictures, clips, sounds and models are made again (from its fields, or \
          new ones) by the agent that makes them, with `target` and `slot`; a change to a \
          picture, sound or video as it is, keeping the rest, is the media editor's, with \
-         `file`. Tell the two apart by what the user asks, and dispatch the agent they name \
+         `file`, except the sheet of an animated part: the agent that makes it redraws each \
+         frame from the one it has, with `animation` {\"change\": true}, as the `origin` line \
+         about the file says. Tell the two apart by what the user asks, and dispatch the agent they name \
          when they name one.",
         // Live run 9: asked to make a theme 30 seconds, the Project Agent
         // sent the user to edit the kind's file by hand; the item's own

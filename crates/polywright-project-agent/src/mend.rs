@@ -480,12 +480,18 @@ fn pattern(repair: &Repair) -> Option<String> {
 /// ([`feeds::set_by`]), with `also`, the values `why` names (said here and
 /// not in `why`, so once), and then what can be done, each answer one
 /// PolyWright carries out from a reply ([`answers`]).
+/// The media editor's report says nothing of the spec's values and offers
+/// its own answers instead, first `maker`, what the part's agent can do
+/// with the change, when one makes it ([`crate::media_edit::editor_answers`]).
 pub(crate) fn report_text(
     repair: &Repair,
     context: Option<&Value>,
     why: Option<&str>,
     (def, also): (Option<&KindDef>, &[String]),
+    maker: Option<&str>,
 ) -> String {
+    let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
+    let def = def.filter(|_| !editor);
     let (item, slot, agent) = (&repair.item, &repair.slot, &repair.agent);
     let tried = match repair.repairs.len() {
         0 => "no repair could be sent".to_owned(),
@@ -554,7 +560,10 @@ pub(crate) fn report_text(
             set_by.join("\n- ")
         ));
     }
-    parts.push(answers(&item, slot, agent, &fields));
+    parts.push(match editor {
+        true => crate::media_edit::editor_answers(&item, slot, maker),
+        false => answers(&item, slot, agent, &fields),
+    });
     parts.join("\n\n")
 }
 
@@ -873,7 +882,10 @@ impl Service {
     /// What a sprite's repair asks of its frames: the states missing from
     /// its index or short of frames, for the frames they lack; with none,
     /// the whole part again.
-    fn sprite_ask(spec: &AnimationSpec, index: Option<&animation::Index>) -> AnimationAsk {
+    pub(crate) fn sprite_ask(
+        spec: &AnimationSpec,
+        index: Option<&animation::Index>,
+    ) -> AnimationAsk {
         let owed: Vec<String> = spec
             .states
             .iter()
@@ -966,7 +978,9 @@ impl Service {
         args.slot = Some(slot.to_owned());
         args.repairing = Some(repair.asked.clone());
         args.file = file;
-        args.animation = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
+        // After a change, never the whole part again ([`crate::animate`]).
+        let ask = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
+        args.animation = self.repair_ask(record, repair, ask)?;
         let conversation: ConversationId = record
             .conversation
             .clone()
@@ -1013,7 +1027,14 @@ impl Service {
         let def = kinds
             .as_ref()
             .and_then(|(catalog, _)| catalog.get(repair.item.kind.as_str()));
-        let text = report_text(&repair, context.as_ref(), why.as_deref(), (def, held));
+        let maker = self.editor_maker(record, &repair);
+        let text = report_text(
+            &repair,
+            context.as_ref(),
+            why.as_deref(),
+            (def, held),
+            maker.as_deref(),
+        );
         let first = text.lines().next().unwrap_or_default().to_owned();
         let result = record.result.get_or_insert_with(Default::default);
         result.notes.push(first.clone());

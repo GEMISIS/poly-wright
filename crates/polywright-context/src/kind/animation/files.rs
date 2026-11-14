@@ -470,6 +470,46 @@ pub fn read(root: &Path, record: &ItemRecord, slot: &str, spec: &AnimationSpec) 
     }
 }
 
+/// The frames of `record`'s animation in `slot`, in the project at
+/// `root`, that its files don't hold, by state and number from 1: a cell
+/// of a sheet that can't be read or that the sheet doesn't reach, `spec`'s
+/// frame size, or a frame's own file that can't be read. [`read`] gives
+/// each of them a blank frame; a change, which redraws a frame from the
+/// one the part has, has nothing to redraw it from. None before the part
+/// has an index.
+pub fn unheld(
+    root: &Path,
+    record: &ItemRecord,
+    slot: &str,
+    spec: &AnimationSpec,
+) -> Vec<(String, u32)> {
+    let Some((path, index)) = load_index(root, record, slot) else {
+        return Vec::new();
+    };
+    let (width, height) = spec.frame_dimensions().unwrap_or((1, 1));
+    let names = Names::of(&path);
+    let picture = |name: &String| {
+        let file = root.join(names.beside(name));
+        std::fs::read(file).ok().and_then(|bytes| decode(&bytes))
+    };
+    let sheet = index.sheet.as_ref().and_then(picture);
+    let held = |frame: &Frame| match frame {
+        Frame::Cell { x, y } => sheet
+            .as_ref()
+            .is_some_and(|sheet| x + width <= sheet.width() && y + height <= sheet.height()),
+        Frame::File { file } => picture(file).is_some(),
+    };
+    let mut lacking = Vec::new();
+    for state in &index.states {
+        for (frame, n) in state.frames.iter().zip(1..) {
+            if !held(frame) {
+                lacking.push((state.name.clone(), n));
+            }
+        }
+    }
+    lacking
+}
+
 /// The animation an editor saved: `{"frame_size", "states": [{"name",
 /// "fps", "loop", "frames": n}], "sheet": "<base64 PNG>"}`, the sheet one
 /// row per state and one column per frame, each `spec`'s frame size. It has

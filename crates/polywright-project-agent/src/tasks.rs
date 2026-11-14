@@ -240,7 +240,7 @@ impl Service {
             return self.dispatch_edit((id, call), args);
         }
         if policy::ask_before_dispatch(&self.preferences(), self.spends(&args.specialist)) {
-            self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
+            self.pose(id, call, self.question_for(&args), Purpose::Dispatch(args));
             return Ok(None);
         }
         let title = args.title.clone();

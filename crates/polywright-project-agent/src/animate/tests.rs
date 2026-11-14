@@ -716,3 +716,38 @@ fn a_design_that_declares_no_text_models_plans_on_the_open_role() {
     let planned = graph(&design, &job(KeyPose::Draw)).unwrap();
     assert_eq!(stage(&planned, "plan")["model"]["models"], open);
 }
+
+#[test]
+fn a_remake_s_graph_is_as_it_was_before_changes_were_drawn() {
+    // Written from `main` before a change had a graph of its own: a
+    // remake's steps, gates and words are the same to the byte.
+    let mut partial = job(KeyPose::Keep);
+    partial.states[0].frames = vec![2, 3];
+    let fixtures = [
+        (
+            "draw",
+            job(KeyPose::Draw),
+            include_str!("../tests/fixtures/remake_graphs/draw.json"),
+        ),
+        (
+            "keep",
+            job(KeyPose::Keep),
+            include_str!("../tests/fixtures/remake_graphs/keep.json"),
+        ),
+        (
+            "partial",
+            partial,
+            include_str!("../tests/fixtures/remake_graphs/partial.json"),
+        ),
+    ];
+    for (name, job, written) in fixtures {
+        let built = graph(&artist_graph(), &job).unwrap();
+        let written: Value = serde_json::from_str(written).unwrap();
+        assert_eq!(built, written, "{name}");
+        assert_eq!(
+            serde_json::to_string_pretty(&built).unwrap(),
+            serde_json::to_string_pretty(&written).unwrap(),
+            "{name}"
+        );
+    }
+}

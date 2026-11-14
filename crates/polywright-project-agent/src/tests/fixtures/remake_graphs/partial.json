@@ -1,0 +1,803 @@
+{
+  "description": null,
+  "edges": [
+    {
+      "from": "plan",
+      "gate": {
+        "message": "Write the brief (context_write to brief) first.",
+        "require_region_updated": "brief"
+      },
+      "hint": "The brief and the poses are written",
+      "name": "draw",
+      "to": "states"
+    },
+    {
+      "from": "plan",
+      "name": "draw_anyway",
+      "to": "states",
+      "when": "max_iterations"
+    },
+    {
+      "from": "states",
+      "hint": "Every state is drawn",
+      "name": "merge",
+      "to": "report"
+    },
+    {
+      "from": "load_walk_left_2",
+      "gate": {
+        "max_attempts": 3,
+        "message": "Attach .pw-animation/key.png to reference first.",
+        "require_region_entries": {
+          "at_least": 1,
+          "region": "reference"
+        }
+      },
+      "name": "load_walk_left_2_draw",
+      "to": "draw_walk_left_2"
+    },
+    {
+      "from": "load_walk_left_2",
+      "name": "load_walk_left_2_anyway",
+      "to": "draw_walk_left_2",
+      "when": "max_iterations"
+    },
+    {
+      "from": "draw_walk_left_2",
+      "gate": {
+        "max_attempts": 3,
+        "message": "Draw the frame the brief describes.",
+        "require_region_updated": "frames"
+      },
+      "name": "draw_walk_left_2_keep",
+      "to": "keep_walk_left_2"
+    },
+    {
+      "from": "draw_walk_left_2",
+      "name": "draw_walk_left_2_skip",
+      "to": "load_walk_left_3",
+      "when": "max_iterations"
+    },
+    {
+      "from": "keep_walk_left_2",
+      "name": "keep_walk_left_2_next",
+      "to": "load_walk_left_3"
+    },
+    {
+      "from": "load_walk_left_2",
+      "name": "load_walk_left_2_error",
+      "to": "load_walk_left_3",
+      "when": "error"
+    },
+    {
+      "from": "load_walk_left_2",
+      "name": "load_walk_left_2_stranded",
+      "to": "done_walk_left",
+      "when": "dead_end"
+    },
+    {
+      "from": "draw_walk_left_2",
+      "name": "draw_walk_left_2_error",
+      "to": "load_walk_left_3",
+      "when": "error"
+    },
+    {
+      "from": "draw_walk_left_2",
+      "name": "draw_walk_left_2_stranded",
+      "to": "done_walk_left",
+      "when": "dead_end"
+    },
+    {
+      "from": "keep_walk_left_2",
+      "name": "keep_walk_left_2_error",
+      "to": "load_walk_left_3",
+      "when": "error"
+    },
+    {
+      "from": "keep_walk_left_2",
+      "name": "keep_walk_left_2_stranded",
+      "to": "done_walk_left",
+      "when": "dead_end"
+    },
+    {
+      "from": "load_walk_left_3",
+      "gate": {
+        "max_attempts": 3,
+        "message": "Attach .pw-animation/key.png to reference first.",
+        "require_region_entries": {
+          "at_least": 1,
+          "region": "reference"
+        }
+      },
+      "name": "load_walk_left_3_draw",
+      "to": "draw_walk_left_3"
+    },
+    {
+      "from": "load_walk_left_3",
+      "name": "load_walk_left_3_anyway",
+      "to": "draw_walk_left_3",
+      "when": "max_iterations"
+    },
+    {
+      "from": "draw_walk_left_3",
+      "gate": {
+        "max_attempts": 3,
+        "message": "Draw the frame the brief describes.",
+        "require_region_updated": "frames"
+      },
+      "name": "draw_walk_left_3_keep",
+      "to": "keep_walk_left_3"
+    },
+    {
+      "from": "draw_walk_left_3",
+      "name": "draw_walk_left_3_skip",
+      "to": "done_walk_left",
+      "when": "max_iterations"
+    },
+    {
+      "from": "keep_walk_left_3",
+      "name": "keep_walk_left_3_next",
+      "to": "done_walk_left"
+    },
+    {
+      "from": "load_walk_left_3",
+      "name": "load_walk_left_3_error",
+      "to": "done_walk_left",
+      "when": "error"
+    },
+    {
+      "from": "load_walk_left_3",
+      "name": "load_walk_left_3_stranded",
+      "to": "done_walk_left",
+      "when": "dead_end"
+    },
+    {
+      "from": "draw_walk_left_3",
+      "name": "draw_walk_left_3_error",
+      "to": "done_walk_left",
+      "when": "error"
+    },
+    {
+      "from": "draw_walk_left_3",
+      "name": "draw_walk_left_3_stranded",
+      "to": "done_walk_left",
+      "when": "dead_end"
+    },
+    {
+      "from": "keep_walk_left_3",
+      "name": "keep_walk_left_3_error",
+      "to": "done_walk_left",
+      "when": "error"
+    },
+    {
+      "from": "keep_walk_left_3",
+      "name": "keep_walk_left_3_stranded",
+      "to": "done_walk_left",
+      "when": "dead_end"
+    },
+    {
+      "from": "plan",
+      "name": "report_error",
+      "to": "report",
+      "when": "error"
+    }
+  ],
+  "entry": "plan",
+  "inputs": [
+    {
+      "binds": [
+        {
+          "region": "task"
+        }
+      ],
+      "name": "task",
+      "required": true,
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    },
+    {
+      "binds": [
+        {
+          "region": "animation"
+        }
+      ],
+      "description": "What to draw: the frame size, the key pose, each state's frames and their poses, and the files they are saved as.",
+      "name": "animation",
+      "type": {
+        "kind": "text",
+        "multiline": true
+      }
+    }
+  ],
+  "layout": {
+    "regions": [
+      {
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "task",
+        "volatility": "stable"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "character",
+        "volatility": "stable"
+      },
+      {
+        "accepts": [
+          "text/*"
+        ],
+        "budget": "2%",
+        "kind": "pinned",
+        "name": "shot",
+        "volatility": "stable"
+      },
+      {
+        "budget": "3%",
+        "kind": "pinned",
+        "name": "animation",
+        "volatility": "stable"
+      },
+      {
+        "budget": "3%",
+        "kind": "pinned",
+        "name": "brief",
+        "volatility": "stable"
+      },
+      {
+        "budget": "3%",
+        "kind": "pinned",
+        "name": "poses",
+        "volatility": "stable"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "8%",
+        "kind": {
+          "kind": "sliding_window",
+          "max_items": 1
+        },
+        "name": "key_pose"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "8%",
+        "kind": "pinned",
+        "name": "reference"
+      },
+      {
+        "accepts": [
+          "image/*"
+        ],
+        "budget": "15%",
+        "kind": {
+          "kind": "sliding_window",
+          "max_items": 1
+        },
+        "name": "frames"
+      },
+      {
+        "budget": "4%",
+        "kind": "pinned",
+        "name": "worker_results"
+      },
+      {
+        "budget": "6%",
+        "kind": {
+          "kind": "sliding_window",
+          "max_items": 20
+        },
+        "name": "conversation"
+      }
+    ],
+    "total_budget_tokens": 0
+  },
+  "stages": [
+    {
+      "description": "Plan the key pose and every frame's pose",
+      "max_iterations": 12,
+      "max_revisits": 2,
+      "model": {
+        "models": [
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "plan",
+      "system_prompt": "You work for PolyWright, planning an animated part's frames. `animation` says what to draw: the frame size, the key pose, each state's frames, their poses and the files they are saved as. `task` and `items` say what the subject is, and the regions of pictures show how it must look. Write to `brief` with context_write the prompt for the key pose: the subject whole, centered, in a neutral pose, seen from the view the project shows it in and facing one way, both named in words (a side view, facing right), on a plain flat background, in the project's style, naming what must stay the same in every frame (that view and facing, shape, colors, size). For each state whose frames `animation` gives no pose, decide the poses through its motion, each from that same view and facing, and write them to `poses`, one line per frame. Never ask the user. You are done when `brief` is written.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "read_file",
+        "read_files",
+        "list_dir",
+        "context_write"
+      ]
+    },
+    {
+      "description": "Draw each state's frames, one worker a state",
+      "hide": [
+        "task",
+        "character",
+        "shot",
+        "key_pose",
+        "reference",
+        "frames",
+        "worker_results"
+      ],
+      "mode": {
+        "fan_out": {
+          "max_items": 1,
+          "merge_stage": "report",
+          "on_worker_failure": "continue",
+          "results_region": "worker_results",
+          "split_prompt": "Call fan_out once, with one item per state in `animation`: its id and worker the state's name, and its inputs {\"task\": \"<the key pose's view, facing and colors, from brief; then the state's lines from animation, and its poses from poses: each frame's pose and the file it is saved as>\"}.",
+          "stage": "states",
+          "workers_available": [
+            {
+              "name": "walk-left",
+              "stage": "load_walk_left_2",
+              "use_for": "Drawing the walk-left state's frames"
+            }
+          ]
+        }
+      },
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "states",
+      "system_prompt": "You work for PolyWright, handing each state of an animation to the worker that draws it.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      }
+    },
+    {
+      "allow_as_worker": true,
+      "description": "Load the key pose and the frame before walk-left frame 2",
+      "hide": [
+        "character",
+        "shot",
+        "animation",
+        "brief",
+        "poses",
+        "key_pose",
+        "reference",
+        "frames",
+        "worker_results"
+      ],
+      "max_iterations": 8,
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "load_walk_left_2",
+      "polywright_own_tools": true,
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright, drawing frame 2 of the walk-left state, saved as .pw-animation/walk-left-2.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". Under the key \"previous\", attach the frame before it: the first of .pw-animation/previous.png that is in .pw-animation (list_dir .pw-animation), or none when none is. Then write to `brief` with context_write what to draw: frame 2 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background, moved on from the frame before. You are done when they are attached and the brief is written.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "list_dir",
+        "context_attach",
+        "context_write"
+      ]
+    },
+    {
+      "description": "Draw walk-left frame 2 from the key pose and the frame before",
+      "hide": [
+        "task",
+        "animation",
+        "poses",
+        "key_pose",
+        "frames",
+        "worker_results",
+        "conversation"
+      ],
+      "max_iterations": 3,
+      "model": {
+        "models": [
+          {
+            "model": "brush-1"
+          }
+        ]
+      },
+      "name": "draw_walk_left_2",
+      "output_routing": {
+        "image/*": "frames"
+      },
+      "prompt_regions": [
+        "brief"
+      ],
+      "reset": [
+        "conversation",
+        "frames"
+      ]
+    },
+    {
+      "description": "Save walk-left frame 2",
+      "hide": [
+        "task",
+        "character",
+        "shot",
+        "animation",
+        "brief",
+        "poses",
+        "key_pose",
+        "reference",
+        "frames",
+        "worker_results"
+      ],
+      "max_iterations": 4,
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "keep_walk_left_2",
+      "polywright_own_tools": true,
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright. Find the picture in the `frames` region (context_list frames gives its name) and save it with context_export as .pw-animation/walk-left-2.png, as it is. When `frames` holds no picture, save nothing. You are done when it is saved, or there is none to save.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "context_list",
+        "context_export"
+      ]
+    },
+    {
+      "allow_as_worker": false,
+      "description": "Load the key pose and the frame before walk-left frame 3",
+      "hide": [
+        "character",
+        "shot",
+        "animation",
+        "brief",
+        "poses",
+        "key_pose",
+        "reference",
+        "frames",
+        "worker_results"
+      ],
+      "max_iterations": 8,
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "load_walk_left_3",
+      "polywright_own_tools": true,
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright, drawing frame 3 of the walk-left state, saved as .pw-animation/walk-left-3.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". Under the key \"previous\", attach the frame before it: the first of .pw-animation/walk-left-2.png, .pw-animation/previous.png that is in .pw-animation (list_dir .pw-animation), or none when none is. Then write to `brief` with context_write what to draw: frame 3 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background, moved on from the frame before. You are done when they are attached and the brief is written.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "list_dir",
+        "context_attach",
+        "context_write"
+      ]
+    },
+    {
+      "description": "Draw walk-left frame 3 from the key pose and the frame before",
+      "hide": [
+        "task",
+        "animation",
+        "poses",
+        "key_pose",
+        "frames",
+        "worker_results",
+        "conversation"
+      ],
+      "max_iterations": 3,
+      "model": {
+        "models": [
+          {
+            "model": "brush-1"
+          }
+        ]
+      },
+      "name": "draw_walk_left_3",
+      "output_routing": {
+        "image/*": "frames"
+      },
+      "prompt_regions": [
+        "brief"
+      ],
+      "reset": [
+        "conversation",
+        "frames"
+      ]
+    },
+    {
+      "description": "Save walk-left frame 3",
+      "hide": [
+        "task",
+        "character",
+        "shot",
+        "animation",
+        "brief",
+        "poses",
+        "key_pose",
+        "reference",
+        "frames",
+        "worker_results"
+      ],
+      "max_iterations": 4,
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "keep_walk_left_3",
+      "polywright_own_tools": true,
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright. Find the picture in the `frames` region (context_list frames gives its name) and save it with context_export as .pw-animation/walk-left-3.png, as it is. When `frames` holds no picture, save nothing. You are done when it is saved, or there is none to save.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "context_list",
+        "context_export"
+      ]
+    },
+    {
+      "allow_complete": true,
+      "description": "Say which walk-left frames were saved",
+      "hide": [
+        "task",
+        "character",
+        "shot",
+        "animation",
+        "brief",
+        "poses",
+        "key_pose",
+        "reference",
+        "frames",
+        "worker_results"
+      ],
+      "max_iterations": 4,
+      "mode": "output",
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "done_walk_left",
+      "output": {
+        "format": "markdown",
+        "instructions": "One line: the files saved, and any missing."
+      },
+      "polywright_own_tools": true,
+      "require_output": true,
+      "reset": [
+        "conversation"
+      ],
+      "system_prompt": "You work for PolyWright. Of the walk-left state's files (.pw-animation/walk-left-2.png, .pw-animation/walk-left-3.png), say which are in .pw-animation (list_dir .pw-animation) and which are missing, in one line, with submit_output.",
+      "tool_routing": {
+        "default_region": "conversation",
+        "keep_results": true,
+        "tool_regions": {}
+      },
+      "tools": [
+        "list_dir",
+        "submit_output"
+      ]
+    },
+    {
+      "allow_complete": true,
+      "description": "Report the frames drawn",
+      "hide": [
+        "task",
+        "character",
+        "shot",
+        "animation",
+        "brief",
+        "poses",
+        "key_pose",
+        "reference",
+        "frames"
+      ],
+      "max_iterations": 4,
+      "mode": "output",
+      "model": {
+        "allow_user_default": false,
+        "effort": "low",
+        "models": [
+          {
+            "model": "gpt-6.1-sol"
+          },
+          {
+            "model": "claude-sonnet-5.5"
+          },
+          {
+            "model": "kimi-k3.1-pro"
+          },
+          {
+            "model": "gemini-4-argon"
+          },
+          {
+            "model": "gpt-6.1-terra"
+          },
+          {
+            "model": "muse-spark-1.3"
+          }
+        ]
+      },
+      "name": "report",
+      "output": {
+        "format": "markdown",
+        "instructions": "At most about 150 words: the key pose, each state's frames saved, and any state that failed and why."
+      },
+      "require_output": true,
+      "system_prompt": "You work for PolyWright. Report from `worker_results` which frames each state's worker saved, and any that failed. Call submit_output once.",
+      "tools": [
+        "submit_output"
+      ]
+    }
+  ],
+  "title": "Storyboard artist",
+  "tool_permissions": {
+    "bash": "deny",
+    "context_attach": "allow",
+    "context_export": "allow",
+    "context_list": "allow",
+    "edit_file": "deny",
+    "install_global_tool": "deny",
+    "install_self_tool": "deny",
+    "list_dir": "allow",
+    "read_file": "allow",
+    "read_files": "allow",
+    "shell": "deny",
+    "write_file": "deny"
+  }
+}

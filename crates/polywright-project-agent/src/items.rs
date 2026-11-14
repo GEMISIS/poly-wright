@@ -203,6 +203,11 @@ impl Service {
             self.item(&key)?
                 .ok_or_else(|| format!("There is no item {key} in this project."))?;
         }
+        // A change of an animated part that can't run is refused here,
+        // before it is asked about or paid for.
+        if let Some(why) = self.change_refusal(args) {
+            return Err(why);
+        }
         let Some(target) = &args.target else {
             return Ok(());
         };

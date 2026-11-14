@@ -2,36 +2,39 @@
 //! media editor's model is told of it, and which such pictures it never
 //! changes in place.
 //!
-//! - **An animated part's sheet** is changed as the one picture it is. Its
-//!   model is told the frames' size and layout, and that every frame stays
-//!   where it is, so the item's record of its frames still reads the sheet
-//!   after the change ([`rule`]). A sheet that is not the sheet its spec
-//!   asks for is not changed: every change of it would be refused when it
-//!   lands, so it has to be made again first, by the agent that makes it.
+//! - **An animated part's sheet** is never the editor's: no picture model
+//!   gives a sheet back at its size with every frame in its cell (live run
+//!   10: a 192x64 sheet came back 1792x576, four times). A change to it is
+//!   made by the agent that makes the part, which redraws each frame from
+//!   the one it has ([`crate::animate`]); the Project Agent is told whom to
+//!   dispatch and how many pictures it draws, and a dispatch of the editor
+//!   for it is refused before anything is spent ([`by_maker`]). A sheet
+//!   that is not the sheet its spec asks for has to be made again first,
+//!   by the agent that makes it.
 //! - **One frame's own picture** (its key pose, a frame's file) is changed
-//!   at the frame's size, as its model is told.
+//!   at the frame's size, as its model is told ([`Service::frame_rule`]).
 //! - **A tile sheet** is packed by PolyWright from its tiles, each drawn
 //!   alone ([`crate::outputs::packed`]): it is never changed as a whole.
 //!
 //! Landing holds what comes back as [`crate::outputs`] says.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use panel_spec::contract::{ContractError, lines};
 use polywright_core::conversation::FilePart;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files::{Frame, Index, load_index};
-use polywright_core::kind::contracts::files::{check_file, unlinked};
+use polywright_core::kind::animation::job::{AnimationAsk, AnimationJob};
+use polywright_core::kind::contracts::files::unlinked;
+use polywright_core::kind::{AnimationSpec, KindCatalog};
+use std::path::Path;
 
 use super::EditFile;
+use super::words::{Redo, by_maker};
 use crate::service::Service;
 
 /// Which picture of an animated part a file is.
 enum Piece {
-    /// Its sheet, laid out by the index.
-    Sheet(Index),
+    /// Its sheet, laid out by the index, of the spec.
+    Sheet(Index, AnimationSpec),
     /// One frame's own picture, of the frame's size.
     Frame((u32, u32)),
 }
@@ -65,23 +68,21 @@ impl Service {
             })
         });
         match index {
-            Some((_, index)) => Some(Piece::Sheet(index)),
+            Some((_, index)) => Some(Piece::Sheet(index, animation)),
             None => animation.frame_dimensions().map(Piece::Frame),
         }
     }
 
-    /// What the media editor's model must keep when `file` is a picture of
-    /// an item's animated part: for its sheet, the frames and their layout
-    /// ([`rule`]); for one frame's own picture, the frame's size. `None`
-    /// for any other file, or one whose item or kinds can't be read.
-    pub(crate) fn sheet_rule(&self, file: &EditFile) -> Option<String> {
+    /// What the media editor's model must keep when `file` is one frame's
+    /// own picture of an item's animated part (its key pose, a frame's
+    /// file): the frame's size. `None` for any other file, or one whose
+    /// item or kinds can't be read; a sheet never reaches the editor
+    /// ([`Service::part_refusal`]).
+    pub(crate) fn frame_rule(&self, file: &EditFile) -> Option<String> {
         let part = file.part.as_ref()?;
         let (record, catalog) = self.owner(part)?;
         match self.piece((&record, &catalog), &part.slot, &file.path)? {
-            Piece::Sheet(index) => {
-                let full = self.project.root.join(&file.path);
-                rule(&index, image::image_dimensions(full).ok())
-            }
+            Piece::Sheet(..) => None,
             Piece::Frame((width, height)) => Some(format!(
                 "The picture is one frame of an animation, {width}x{height} pixels: keep that \
                  size, and change only what is asked."
@@ -89,17 +90,57 @@ impl Service {
         }
     }
 
+    /// What the agent that makes `part` can do for a change of its file at
+    /// `path`: for a still part, make it again; for an animated part,
+    /// redraw the frame that file is, when its index says which, else its
+    /// frames ([`Redo`]).
+    pub(crate) fn redo(&self, part: &FilePart, path: Option<&str>) -> Redo {
+        let animated = self.owner(part).filter(|(record, catalog)| {
+            let spec = catalog.part_spec(record.kind.as_str(), &part.slot, &record.fields);
+            spec.and_then(Result::ok)
+                .and_then(|spec| spec.animation())
+                .is_some()
+        });
+        let Some((record, _)) = animated else {
+            return Redo::Still;
+        };
+        let index = load_index(&self.project.root, &record, &part.slot);
+        let found = path.zip(index).and_then(|(path, (at, index))| {
+            let is = |file: &str| Path::new(at.as_str()).with_file_name(file) == Path::new(path);
+            index.states.iter().find_map(|state| {
+                let mut frames = state.frames.iter().zip(1..);
+                frames.find_map(|(frame, n)| match frame {
+                    Frame::File { file } if is(file) => Some(Redo::Frame(state.name.clone(), n)),
+                    _ => None,
+                })
+            })
+        });
+        found.unwrap_or(Redo::Frames)
+    }
+
+    /// The project's agents that make `part`: those that produce its
+    /// item's kind, that slot or every slot, by id.
+    pub(crate) fn part_makers(&self, part: &FilePart) -> Vec<String> {
+        let Ok(key) = ItemKey::parse(&part.item) else {
+            return Vec::new();
+        };
+        let makes = |agent: &polywright_core::specialist::ProjectSpecialist| {
+            agent.produces.iter().any(|named| {
+                named.kind == key.kind && named.slot.as_ref().is_none_or(|slot| *slot == part.slot)
+            })
+        };
+        let agents = self.project_specialists().into_iter();
+        agents.filter(makes).map(|agent| agent.id).collect()
+    }
+
     /// Why the file at `path`, of the type `mime`, `part`, is never changed
-    /// in place, said before any model runs: a tile sheet
-    /// ([`crate::outputs::packed`]); or an animated part's sheet that is
-    /// not the sheet its spec asks for, which has to be made again first.
-    /// `None` for any other file.
-    pub(crate) fn part_refusal(
-        &self,
-        path: &str,
-        mime: &str,
-        part: Option<&FilePart>,
-    ) -> Option<String> {
+    /// in place by the media editor, said before any model runs: a tile
+    /// sheet ([`crate::outputs::packed`]); an animated part's sheet that
+    /// is not the sheet its spec asks for, which has to be made again
+    /// first; or any other animated part's sheet, which its maker changes
+    /// from the frames it has ([`by_maker`]). `None` for any other file,
+    /// and for a sheet that can't be read.
+    pub(crate) fn part_refusal(&self, path: &str, part: Option<&FilePart>) -> Option<String> {
         let part = part?;
         let (record, catalog) = self.owner(part)?;
         let FilePart { item, slot } = part;
@@ -111,67 +152,45 @@ impl Service {
                  or made again, by the agent that makes them, with `target` and `slot`."
             ));
         }
-        let Piece::Sheet(_) = self.piece((&record, &catalog), slot, path)? else {
+        let Piece::Sheet(index, spec) = self.piece((&record, &catalog), slot, path)? else {
             return None;
         };
-        let bytes = std::fs::read(self.project.root.join(path)).ok()?;
-        match check_file(&catalog, &record, slot, (&bytes, mime), None, &unlinked) {
-            Some(Err(errors)) => Some(unlike(path, part, &errors)),
-            _ => None,
+        // A sheet that can't be read is said as one when it is opened.
+        std::fs::metadata(self.project.root.join(path)).ok()?;
+        if let Some(why) = broken_part(&self.project.root, &catalog, &record, slot) {
+            return Some(why);
         }
+        // What a change of all of it draws, as its maker would plan it.
+        let ask = AnimationAsk {
+            change: true,
+            ..AnimationAsk::default()
+        };
+        let job = AnimationJob::plan((&record.kind, slot), &spec, &ask, Some(&index));
+        let cost = job.ok().map(|job| crate::animate::redraws(&job));
+        Some(by_maker(path, part, &self.part_makers(part), cost))
     }
 }
 
-/// Why `path`, the sheet of `part`, isn't changed in place: it breaks its
-/// spec with `errors`, so it has to be made again first.
-fn unlike(path: &str, FilePart { item, slot }: &FilePart, errors: &[ContractError]) -> String {
-    format!(
-        "{path} is the sheet of `{item}`'s `{slot}`, and it isn't the sheet that part asks for \
-         ({}), so it can't be changed in place: it has to be made again first, by the agent that \
-         makes it.",
-        lines(errors).replace('\n', "; ")
-    )
-}
-
-/// The sheet cells among `frames`, by their top left.
-fn cells(frames: &[Frame]) -> impl Iterator<Item = (u32, u32)> + '_ {
-    frames.iter().filter_map(|frame| match frame {
-        Frame::Cell { x, y } => Some((*x, *y)),
-        Frame::File { .. } => None,
-    })
-}
-
-/// What a model changing the sheet `index` lays out, `size` pixels in all
-/// when that reads, is told: how many frames (cells two states share
-/// counted once), their size, the grid they are in, its states in order
-/// with their frames in the sheet, and that every frame stays in its cell.
-/// `None` when the index keeps no frame in a sheet.
-pub(crate) fn rule(index: &Index, size: Option<(u32, u32)>) -> Option<String> {
-    let all: BTreeSet<(u32, u32)> = index
-        .states
-        .iter()
-        .flat_map(|state| cells(&state.frames))
-        .collect();
-    let columns: BTreeSet<u32> = all.iter().map(|cell| cell.0).collect();
-    let rows: BTreeSet<u32> = all.iter().map(|cell| cell.1).collect();
-    let whole = size.map_or_else(String::new, |(width, height)| {
-        format!(", {width}x{height} pixels in all")
-    });
-    let states: Vec<String> = index
-        .states
-        .iter()
-        .map(|state| format!("{} ({})", state.name, cells(&state.frames).count()))
-        .collect();
-    (!all.is_empty()).then(|| {
+/// Why `record`'s animated `slot`, as the project at `root` holds it, of
+/// `catalog`'s kinds, can't be changed, by the media editor or by its
+/// maker redrawing its frames ([`crate::animate`]): it breaks its contract
+/// as it stands, so a change of it would land breaking it still. `None`
+/// when it holds. The one check both paths make, in the same words.
+pub(crate) fn broken_part(
+    root: &Path,
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+) -> Option<String> {
+    let found = crate::data_parts::findings_of(root, catalog, record, Some(slot), &unlinked);
+    let errors: Vec<ContractError> = found.into_iter().flat_map(|(_, errors)| errors).collect();
+    (!errors.is_empty()).then(|| {
         format!(
-            "The picture is a sheet of {} frames, each {} pixels, in {} columns and {} rows{whole}; \
-             its states, in order, with their frames: {}. Keep the sheet's size and every frame \
-             in its cell: make the change in each frame, and move, add or remove none.",
-            all.len(),
-            index.frame_size,
-            columns.len(),
-            rows.len(),
-            states.join(", ")
+            "`{}`'s `{slot}` doesn't hold to its contract as it stands ({}), so it can't be \
+             changed: it has to be made again, or have its missing frames drawn, first, by the \
+             agent that makes it.",
+            record.key(),
+            lines(&errors).replace('\n', "; ")
         )
     })
 }

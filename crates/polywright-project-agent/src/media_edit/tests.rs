@@ -436,7 +436,7 @@ fn a_part_whose_maker_takes_pictures_in_is_still_changed_in_place_by_the_editor(
 }
 
 #[test]
-fn a_dispatch_with_a_file_changes_an_animated_part_its_maker_could_make_again() {
+fn a_dispatch_of_the_editor_changes_a_frame_s_own_picture_and_never_the_sheet() {
     use crate::tests::animation::{animated_kinds, animator, knight_sheet};
     use polywright_context::testing::Seed as _;
     let rig = Rig::new(Vec::new()).with_lander();
@@ -454,18 +454,33 @@ fn a_dispatch_with_a_file_changes_an_animated_part_its_maker_could_make_again() 
     let unit = rig.unit();
     let service = Arc::clone(&unit.service);
     let conversation = service.open_conversation();
+    // Live run 10: the sheet went to the editor, and every answer came
+    // back another size. It is refused before anything runs, naming the
+    // agent that changes it.
     let mut args = edit_args(Some(&sheet));
     args.task = "Make the outline two pixels thicker.".to_owned();
-    let began = service.begin_edit((&conversation, "d"), args, After::Report);
+    let refused = service.begin_edit((&conversation, "d"), args, After::Report);
+    let refused = refused.err().unwrap_or_default();
+    assert!(refused.contains("Dispatch `hero-animator`"), "{refused}");
+    assert!(refused.ends_with("Nothing ran."), "{refused}");
+    assert!(unit.rig.backend.started().is_empty());
+    // The key pose, one frame's own picture, is the editor's, on the part,
+    // told the frame's size.
+    let pose = knight
+        .parts
+        .iter()
+        .find(|part| part.path.as_str() != sheet && part.blob.mime_type.kind() == "image")
+        .map(|part| part.path.as_str().to_owned())
+        .unwrap();
+    let began = service.begin_edit((&conversation, "e"), edit_args(Some(&pose)), After::Report);
     assert!(matches!(began, Ok(Began::Started(_))), "{began:?}");
-    // The editor runs, on the part, told to keep every frame in its cell.
     let request = unit.rig.backend.wait_started(1)[0].clone();
     assert_eq!(request.specialist, MEDIA_EDITOR_ID);
     let stage = &request.graph["stages"][0];
     assert_eq!(stage["model"]["models"], json!([{"model": "gpt-image-1"}]));
     let rule = request.constraints.last().cloned().unwrap_or_default();
     assert!(
-        rule.starts_with("The picture is a sheet of 5 frames, each 4x4 pixels"),
+        rule.starts_with("The picture is one frame of an animation, 4x4 pixels"),
         "{:?}",
         request.constraints
     );

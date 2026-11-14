@@ -253,6 +253,8 @@ fn staging_files_are_named_and_read_back() {
         ".pw-animation/walk-x.png",
         ".pw-animation/walk.png",
         ".pw-animation/walk-1.gif",
+        ".pw-animation/old/key.png",
+        ".pw-animation/old/walk-1.png",
     ] {
         assert_eq!(AnimationJob::unstage(other), None, "{other}");
     }

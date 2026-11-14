@@ -44,17 +44,23 @@
 //! ([`AnimationJob::seeds`]). What lands is assembled in code
 //! ([`crate::outputs`]): the frames cut to size, laid out as the part keeps
 //! them, and the index.
+//!
+//! A change of what the part has ([`AnimationJob::change`]) plans nothing:
+//! its first step attaches the key pose the part has and writes how to
+//! redraw it with the change, and each frame's load step attaches the
+//! frame the part has in its place, with the new key pose, so each frame
+//! keeps its pose and takes the change ([`change`]).
 
 use std::path::Path;
 
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files;
 use polywright_core::kind::animation::job::{
     AnimationJob, KEY, KeyPose, PREVIOUS, STAGING, StatePlan,
 };
-use polywright_core::kind::{Contract, KindCatalog};
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::{Value, json};
 
@@ -62,7 +68,7 @@ use crate::context_mcp::OWN_TOOLS;
 use crate::job_graph::{
     Kept, hidden, image_model, kept, permissions, plan_model, routing, step_model, text_model,
 };
-use crate::outputs::aimed;
+
 use crate::spec_first::Unplanned;
 
 /// The input the job is described in.
@@ -81,60 +87,36 @@ const OWN_REGIONS: [&str; 8] = [
 ];
 
 /// The job for `args` on `specialist`, when the task makes an animated
-/// part: the first animated slot in `catalog` of the kinds it fills
-/// ([`aimed`] at `aim`, the item the dispatch named), planned against
-/// `target`'s part there (that item's record) in the project at `root`;
-/// its seeds are put in the task's copy at `copy`. A task aimed at a kind
-/// with no animated slot has no job, whatever else its agent animates, and
-/// so has one that fills a slot of its target (`args.slot`) that isn't
-/// animated. A
-/// seed that can't be written is left out: the worker then draws from the
-/// key pose alone. A spec the item hasn't completed is an
+/// part ([`part::job`]: the part resolved once, as the question before the
+/// run counts it), planned against that part as the project at `root`
+/// holds it; its seeds are put in the task's copy at `copy`. A task aimed
+/// at a kind with no animated slot has no job, whatever else its agent
+/// animates, and so has one that fills a slot of its target (`args.slot`)
+/// that isn't animated. A remake's seed that can't be written is left out:
+/// the worker then draws from the key pose alone. A change's seeds are the
+/// pictures it redraws from, so it is refused unless every one is staged
+/// ([`change::stage`]). A spec the item hasn't completed is an
 /// [`Unplanned::Gap`], which [`crate::spec_first`] may plan, through the
 /// same path as a tile sheet's.
 pub(crate) fn prepare(
     specialist: &ProjectSpecialist,
     args: &DispatchArgs,
-    (catalog, aim, target): (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
+    aimed: (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
     (root, copy): (&Path, &Path),
 ) -> Result<Option<AnimationJob>, Unplanned> {
-    let fills = aimed(&specialist.produces, aim.map(|key| &key.kind));
-    // A task that fills one slot of its target animates that slot or none.
-    let only = args.slot.as_deref().filter(|_| aim.is_some());
-    let found = fills.into_iter().find_map(|named| {
-        named
-            .slots(catalog)
-            .into_iter()
-            .filter(|slot| only.is_none_or(|only| only == slot.name))
-            .find(|slot| slot.holds(Contract::SpriteAnimation))
-            .map(|slot| (named, slot))
-    });
-    let Some((named, slot)) = found else {
+    let Some((mut job, part)) = part::job(specialist, args, aimed, root)? else {
         return Ok(None);
     };
-    // The target's part, when the target is of the animated kind.
-    let target = target.filter(|record| record.kind == named.kind);
-    // What it is made by is the item's spec: its own states and frame size
-    // over the kind's.
-    let fields = target
-        .map(|record| record.fields.clone())
-        .unwrap_or_default();
-    let (spec, rules) = catalog
-        .animation_spec(named.kind.as_str(), &slot.name, &fields)
-        .map_err(|errors| {
-            let aim = aim.filter(|key| key.kind == named.kind);
-            Unplanned::gap_of(catalog, (named.kind.as_str(), aim), &slot.name, errors)
-        })?;
-    let spec = &spec;
-    let index = target
-        .and_then(|record| files::load_index(root, record, &slot.name))
-        .map(|(_, index)| index);
-    let ask = args.animation.clone().unwrap_or_default();
-    let mut job = AnimationJob::plan((&named.kind, &slot.name), spec, &ask, index.as_ref())?;
-    job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
-    let animation = target.map(|record| files::read(root, record, &slot.name, spec));
-    // A key pose its index names but whose file is gone is drawn anew.
-    if job.key == KeyPose::Keep && animation.as_ref().is_none_or(|a| a.key.is_none()) {
+    let read = |record| files::read(root, record, &part.slot, &part.spec);
+    let animation = part.target.map(read);
+    // A key pose its index names but whose file is gone is drawn anew; a
+    // change notes the part has none, and draws none from nothing.
+    if job.change {
+        change::stage(&job, &part, animation.as_ref(), copy)?;
+        return Ok(Some(job));
+    }
+    let keyless = animation.as_ref().is_none_or(|a| a.key.is_none());
+    if keyless && job.key == KeyPose::Keep {
         job.lost_key();
     }
     for (path, bytes) in animation.map(|a| job.seeds(&a)).unwrap_or_default() {
@@ -164,6 +146,83 @@ fn frame_stage(lead: &str, state: &StatePlan, at: usize) -> String {
     format!("{}_{}", stage_name(lead, &state.name), state.frames[at])
 }
 
+/// What a state's frames are drawn from.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    /// The key pose and the frame before; `previous` says whether
+    /// PolyWright staged the frame before the state's first ([`PREVIOUS`]).
+    Remake {
+        /// Whether the frame before the first is staged.
+        previous: bool,
+    },
+    /// The frame the part has in each place, and the key pose as `key`
+    /// says.
+    Change {
+        /// What the key pose beside it is.
+        key: change::Key,
+    },
+}
+
+/// What a frame's load and draw steps are told: their descriptions, the
+/// load step's prompt, and what its gate says when nothing is attached.
+struct LoadSteps {
+    /// The load step's description.
+    load: String,
+    /// The load step's prompt.
+    prompt: String,
+    /// What the gate after the load step says.
+    gate: String,
+    /// The draw step's description.
+    draw: String,
+    /// For a change, how many pictures the load step attaches to a
+    /// `reference` emptied as it starts: the gate counts those alone, and
+    /// a load step cut off at its limit skips the frame, never drawing it
+    /// from words. `None` for a remake, whose load step keeps what is
+    /// there and, cut off, still draws from its brief.
+    fresh: Option<u32>,
+}
+
+/// The load step of the `at`th frame `state` draws, from the key pose and
+/// the frame before it (the newest earlier one saved, else, when
+/// `previous`, the one PolyWright staged).
+fn remake_load(state: &StatePlan, at: usize, previous: bool) -> LoadSteps {
+    let (name, n) = (&state.name, state.frames[at]);
+    let file = AnimationJob::staged(name, n);
+    let mut before: Vec<String> = state.frames[..at]
+        .iter()
+        .rev()
+        .map(|n| AnimationJob::staged(name, *n))
+        .collect();
+    if previous {
+        before.push(format!("{STAGING}/{PREVIOUS}"));
+    }
+    let previous_step = match before.is_empty() {
+        true => "It is the state's first frame: attach the key pose alone.".to_owned(),
+        false => format!(
+            "Under the key \"previous\", attach the frame before it: the first of {} that \
+             is in {STAGING} (list_dir {STAGING}), or none when none is.",
+            before.join(", ")
+        ),
+    };
+    LoadSteps {
+        load: format!("Load the key pose and the frame before {name} frame {n}"),
+        prompt: format!(
+            "You work for PolyWright, drawing frame {n} of the {name} state, saved as \
+             {file}. With context_attach, put {STAGING}/{KEY} in the `reference` region \
+             under the key \"key\". {previous_step} Then write to `brief` with \
+             context_write what to draw: frame {n} and its pose from `task`, the same \
+             subject as the key pose, seen from the key pose's view and facing its way \
+             (as `task` names them, never turned to face the viewer unless the pose \
+             says so), in its colors, the same size and place on the same plain \
+             background, moved on from the frame before. You are done when they are \
+             attached and the brief is written."
+        ),
+        gate: format!("Attach {STAGING}/{KEY} to reference first."),
+        draw: format!("Draw {name} frame {n} from the key pose and the frame before"),
+        fresh: None,
+    }
+}
+
 /// The steps a state's worker runs and the edges between them: for each
 /// frame in turn its load, draw and keep, then the state's done, which
 /// says what was saved. Each step has the one way on to the next, so the
@@ -172,13 +231,12 @@ fn frame_stage(lead: &str, state: &StatePlan, at: usize) -> String {
 /// the edge back", searched for it, ran out of turns, and its worker
 /// stopped with half its frames). A frame that isn't drawn moves on to the
 /// next; its keep step, which would save the last picture again, is
-/// skipped. `previous` says whether PolyWright staged the frame before
-/// the state's first ([`PREVIOUS`]); the draw step runs on `image`, shown
-/// what `sees` leaves, and the load and keep steps are shown what `load`
-/// and `quiet` leave.
+/// skipped. `source` says what each frame is drawn from; the draw step
+/// runs on `image`, shown what `sees` leaves, and the load and keep steps
+/// are shown what `load` and `quiet` leave.
 fn frame_steps(
     state: &StatePlan,
-    previous: bool,
+    source: Source,
     (image, sees, load): (&Value, Vec<String>, Vec<String>),
     quiet: &[String],
 ) -> (Vec<Value>, Vec<Value>) {
@@ -197,49 +255,30 @@ fn frame_steps(
             false => done.clone(),
         };
         let file = AnimationJob::staged(name, *n);
-        // The frame before: the newest earlier one saved.
-        let mut before: Vec<String> = state.frames[..at]
-            .iter()
-            .rev()
-            .map(|n| AnimationJob::staged(name, *n))
-            .collect();
-        if previous {
-            before.push(format!("{STAGING}/{PREVIOUS}"));
-        }
-        let previous_step = match before.is_empty() {
-            true => "It is the state's first frame: attach the key pose alone.".to_owned(),
-            false => format!(
-                "Under the key \"previous\", attach the frame before it: the first of {} that \
-                 is in {STAGING} (list_dir {STAGING}), or none when none is.",
-                before.join(", ")
-            ),
+        let steps = match source {
+            Source::Change { key } => change::frame_load(name, *n, key),
+            Source::Remake { previous } => remake_load(state, at, previous),
+        };
+        let (reset, at_least, cut_off) = match steps.fresh {
+            Some(count) => (json!(["conversation", "reference"]), count, &next),
+            None => (json!(["conversation"]), 1, &draw),
         };
         stages.push(json!({
             "name": loads,
-            "description": format!("Load the key pose and the frame before {name} frame {n}"),
+            "description": steps.load,
             "model": step_model(),
             "hide": load,
-            "reset": ["conversation"],
+            "reset": reset,
             "allow_as_worker": at == 0,
             "tools": ["list_dir", "context_attach", "context_write"],
             OWN_TOOLS: true,
             "max_iterations": 8,
             "tool_routing": routing(),
-            "system_prompt": format!(
-                "You work for PolyWright, drawing frame {n} of the {name} state, saved as \
-                 {file}. With context_attach, put {STAGING}/{KEY} in the `reference` region \
-                 under the key \"key\". {previous_step} Then write to `brief` with \
-                 context_write what to draw: frame {n} and its pose from `task`, the same \
-                 subject as the key pose, seen from the key pose's view and facing its way \
-                 (as `task` names them, never turned to face the viewer unless the pose \
-                 says so), in its colors, the same size and place on the same plain \
-                 background, moved on from the frame before. You are done when they are \
-                 attached and the brief is written."
-            ),
+            "system_prompt": steps.prompt,
         }));
         stages.push(json!({
             "name": draw,
-            "description": format!("Draw {name} frame {n} from the key pose and the frame before"),
+            "description": steps.draw,
             "model": image,
             "max_iterations": 3,
             "prompt_regions": ["brief"],
@@ -268,11 +307,13 @@ fn frame_steps(
         }));
         edges.extend([
             json!({"name": format!("{loads}_draw"), "from": loads, "to": draw,
-                   "gate": {"require_region_entries": {"region": "reference", "at_least": 1},
-                            "message": format!("Attach {STAGING}/{KEY} to reference first."),
+                   "gate": {"require_region_entries": {"region": "reference",
+                                                       "at_least": at_least},
+                            "message": steps.gate,
                             "max_attempts": 3}}),
-            // A load cut off at its limit still draws, from the brief alone.
-            json!({"name": format!("{loads}_anyway"), "from": loads, "to": draw,
+            // A remake's load cut off at its limit still draws, from the
+            // brief alone; a change's skips the frame.
+            json!({"name": format!("{loads}_anyway"), "from": loads, "to": cut_off,
                    "when": "max_iterations"}),
             // A retry for the frame before the gate gives up.
             json!({"name": format!("{draw}_keep"), "from": draw, "to": keep,
@@ -347,43 +388,20 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
                "budget": "6%"}),
     ]);
     let mut keep_key: Vec<&str> = vec!["brief"];
+    // A change's key pose is redrawn from the one the part has.
+    if job.change {
+        keep_key.push("reference");
+    }
     keep_key.extend(references.iter().map(String::as_str));
     let draws = job.key == KeyPose::Draw;
     let after_plan = match draws {
         true => "key_pose",
         false => "states",
     };
-    let mut stages = vec![json!({
-        "name": "plan",
-        "description": "Plan the key pose and every frame's pose",
-        "model": plan_model(text),
-        "tools": ["read_file", "read_files", "list_dir", "context_write"],
-        "max_iterations": 12,
-        "max_revisits": 2,
-        "tool_routing": routing(),
-        "system_prompt": "You work for PolyWright, planning an animated part's frames. \
-            `animation` says what to draw: the frame size, the key pose, each state's \
-            frames, their poses and the files they are saved as. `task` and `items` say \
-            what the subject is, and the regions of pictures show how it must look. Write \
-            to `brief` with context_write the prompt for the key pose: the subject whole, \
-            centered, in a neutral pose, seen from the view the project shows it in and \
-            facing one way, both named in words (a side view, facing right), on a plain \
-            flat background, in the project's style, naming what must stay the same in \
-            every frame (that view and facing, shape, colors, size). For each state whose \
-            frames `animation` gives no pose, decide the poses through its motion, each \
-            from that same view and facing, and write them to `poses`, one line per \
-            frame. Never ask the user. You are done when `brief` is written.",
-    })];
-    let mut edges = vec![
-        json!({"name": "draw", "from": "plan", "to": after_plan,
-               "hint": "The brief and the poses are written",
-               "gate": {"require_region_updated": "brief",
-                        "message": "Write the brief (context_write to brief) first."}}),
-        // A plan cut off at its limit still hands on the brief PolyWright
-        // seeded in `animation`.
-        json!({"name": "draw_anyway", "from": "plan", "to": after_plan,
-               "when": "max_iterations"}),
-    ];
+    let (entry, mut stages, mut edges) = match job.change {
+        true => change::first_steps(&regions, draws),
+        false => plan_steps(text, after_plan),
+    };
     if draws {
         stages.push(json!({
             "name": "key_pose",
@@ -432,19 +450,25 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
                    "use_for": format!("Drawing the {} state's frames", state.name)})
         })
         .collect();
+    let (shown, split) = match job.change {
+        true => change::hand_out(),
+        false => (
+            vec![ANIMATION, "brief", "poses", "conversation"],
+            "Call fan_out once, with one item per state in `animation`: its id and worker the \
+             state's name, and its inputs {\"task\": \"<the key pose's view, facing and \
+             colors, from brief; then the state's lines from animation, and its poses from \
+             poses: each frame's pose and the file it is saved as>\"}.",
+        ),
+    };
     stages.push(json!({
         "name": "states",
         "description": "Draw each state's frames, one worker a state",
         "model": step_model(),
-        "hide": hidden(&regions, &[ANIMATION, "brief", "poses", "conversation"]),
+        "hide": hidden(&regions, &shown),
         "mode": {"fan_out": {
             "stage": "states",
             "workers_available": workers,
-            "split_prompt": "Call fan_out once, with one item per state in `animation`: its \
-                id and worker the state's name, and its inputs {\"task\": \"<the key \
-                pose's view, facing and colors, from brief; then the state's lines from \
-                animation, and its poses from poses: each frame's pose and the file it is \
-                saved as>\"}.",
+            "split_prompt": split,
             "merge_stage": "report",
             "results_region": "worker_results",
             "max_items": job.states.len(),
@@ -457,7 +481,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     edges.push(json!({"name": "merge", "from": "states", "to": "report",
                       "hint": "Every state is drawn"}));
     // What a frame is drawn from: the brief for it, the key pose and the
-    // frame before it (`reference`), and the design's references.
+    // frame before it, or for a change the frame it has (`reference`), and
+    // the design's references.
     let mut sees = vec!["brief", "reference"];
     sees.extend(references.iter().map(String::as_str));
     // The frame before a frame redrawn alone is staged for the first state
@@ -470,7 +495,15 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
             hidden(&regions, &["task", "conversation"]),
         );
         let quiet = hidden(&regions, &["conversation"]);
-        let (more, joins) = frame_steps(state, seeded == Some(at), drawn_from, &quiet);
+        let source = match job.change {
+            true => Source::Change {
+                key: change::Key::of(job),
+            },
+            false => Source::Remake {
+                previous: seeded == Some(at),
+            },
+        };
+        let (more, joins) = frame_steps(state, source, drawn_from, &quiet);
         stages.extend(more);
         edges.extend(joins);
     }
@@ -489,11 +522,16 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         "system_prompt": "You work for PolyWright. Report from `worker_results` which frames \
             each state's worker saved, and any that failed. Call submit_output once.",
     }));
-    edges.push(json!({"name": "report_error", "from": "plan", "to": "report", "when": "error"}));
+    if entry != "states" {
+        edges.push(
+            json!({"name": "report_error", "from": entry, "to": "report",
+                          "when": "error"}),
+        );
+    }
     Some(json!({
         "title": design["title"],
         "description": design["description"],
-        "entry": "plan",
+        "entry": entry,
         "tool_permissions": permissions(),
         "inputs": inputs,
         "layout": {"total_budget_tokens": 0, "regions": regions},
@@ -501,6 +539,51 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         "edges": edges,
     }))
 }
+
+/// The plan step a remake starts with, on `text`'s models (the open
+/// role's, [`plan_model`]), and its edges on to `after_plan`: the entry,
+/// its stages and its edges.
+fn plan_steps(text: Value, after_plan: &str) -> (&'static str, Vec<Value>, Vec<Value>) {
+    let stages = vec![json!({
+        "name": "plan",
+        "description": "Plan the key pose and every frame's pose",
+        "model": plan_model(text),
+        "tools": ["read_file", "read_files", "list_dir", "context_write"],
+        "max_iterations": 12,
+        "max_revisits": 2,
+        "tool_routing": routing(),
+        "system_prompt": "You work for PolyWright, planning an animated part's frames. \
+            `animation` says what to draw: the frame size, the key pose, each state's \
+            frames, their poses and the files they are saved as. `task` and `items` say \
+            what the subject is, and the regions of pictures show how it must look. Write \
+            to `brief` with context_write the prompt for the key pose: the subject whole, \
+            centered, in a neutral pose, seen from the view the project shows it in and \
+            facing one way, both named in words (a side view, facing right), on a plain \
+            flat background, in the project's style, naming what must stay the same in \
+            every frame (that view and facing, shape, colors, size). For each state whose \
+            frames `animation` gives no pose, decide the poses through its motion, each \
+            from that same view and facing, and write them to `poses`, one line per \
+            frame. Never ask the user. You are done when `brief` is written.",
+    })];
+    let edges = vec![
+        json!({"name": "draw", "from": "plan", "to": after_plan,
+               "hint": "The brief and the poses are written",
+               "gate": {"require_region_updated": "brief",
+                        "message": "Write the brief (context_write to brief) first."}}),
+        // A plan cut off at its limit still hands on the brief PolyWright
+        // seeded in `animation`.
+        json!({"name": "draw_anyway", "from": "plan", "to": after_plan,
+               "when": "max_iterations"}),
+    ];
+    ("plan", stages, edges)
+}
+
+mod after;
+mod change;
+mod cost;
+mod part;
+
+pub(crate) use cost::redraws;
 
 #[cfg(test)]
 mod tests;
