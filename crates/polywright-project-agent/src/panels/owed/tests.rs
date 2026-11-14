@@ -18,7 +18,7 @@ use super::looking;
 use crate::designer::PanelTask;
 use crate::look_desk::tests::found;
 use crate::look_desk::{
-    Judged, LookFinding, LookRequest, LookVerdict, place, read_verdict, write_verdict,
+    Judged, LookFinding, LookRequest, LookVerdict, read_verdict, requests, write_verdict,
 };
 use crate::panel_look::tests::{critiqued, good, repair, story};
 use crate::panels::tests::{designer_task, put, shots_spec};
@@ -338,24 +338,18 @@ fn the_looks_two_panels_are_owed_are_both_asked_before_either_is_waited_for() {
 fn a_look_the_run_was_already_taking_for_the_same_file_is_waited_for_not_asked_again() {
     let (unit, _) = story(Ok(b"empty".to_vec()), vec![gated(critiqued(good()))]);
     let (record, work) = written(&unit, &sent_back(1));
-    // The writer asked for its look as the run ended, and the run's reader
-    // had started judging it.
+    // The run's reader is judging this file's look: it is recorded as
+    // being judged, but its judge is not started yet, so no verdict can
+    // exist while the landing below places its own request.
     let text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
     let request = LookRequest::for_file(&work, &text, String::new()).unwrap();
-    let asked = place(&work, "shots", &request).asked().unwrap();
     unit.service.state().panel_tasks.insert(
         record.id.clone(),
         PanelTask {
             storage: PanelStorage::Committed,
             scope: unit.service.scope_of(&record),
-            looking: BTreeSet::from([format!("shots {}", asked.hash)]),
+            looking: BTreeSet::from([format!("shots {}", request.hash)]),
         },
-    );
-    unit.service.judge_panel(
-        (&record.id, &work),
-        PanelStorage::Committed,
-        "shots",
-        &asked,
     );
     let service = Arc::clone(&unit.service);
     let landing = {
@@ -366,6 +360,18 @@ fn a_look_the_run_was_already_taking_for_the_same_file_is_waited_for_not_asked_a
                 .unwrap()
         })
     };
+    // The landing's own request for the file is on the look desk: it was
+    // placed as asked, and the file was being judged, so it only waits.
+    wait_until("the landing's request to be on the look desk", &mut || {
+        requests(&work).iter().any(|(id, _)| id == "shots")
+    });
+    let (_, asked) = requests(&work).into_iter().next().unwrap();
+    unit.service.judge_panel(
+        (&record.id, &work),
+        PanelStorage::Committed,
+        "shots",
+        &asked,
+    );
     wait_until("the run's look to be asked", &mut || {
         unit.rig.reasoner.request_count() == 1
     });
