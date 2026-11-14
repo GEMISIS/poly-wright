@@ -282,6 +282,23 @@ fn files_and_folders_are_made_and_their_folder_listed_again() {
 }
 
 #[test]
+fn a_folder_listed_again_with_the_same_entries_is_not_sent_again() {
+    let unit = still();
+    browse(&unit, list(""));
+    let shared = Arc::clone(&unit.service.browser.shared);
+    shared.refresh(vec![String::new()]);
+    assert_eq!(unit.link.drain(), []);
+    assert_eq!(shared.all(), [String::new()]);
+    // Changed, the same call sends it.
+    write(root(&unit), "new.md");
+    shared.refresh(vec![String::new()]);
+    let events = unit.link.drain();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(matches!(&events[0], Event::Browse(BrowseEvent::Listed { dir, .. }) if dir.is_empty()));
+    assert!(names(&events[0]).contains(&"new.md".to_owned()));
+}
+
+#[test]
 fn a_rename_lists_both_folders_and_forgets_what_moved() {
     let unit = still();
     write(root(&unit), "src/ui/app.rs");
