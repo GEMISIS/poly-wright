@@ -70,7 +70,7 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "file": {
                     "type": "string",
-                    "description": "Only for the media-editor, and required for it: the one picture, sound or video it changes in place, by its path from the project root, such as \"art/cover.png\". Use it when the user asks to change what is there and keep the rest, an item's part included, whether or not an agent makes that part; making a part again, from its item's fields or new ones, is the work of the agent that makes it, with target and slot. Its changed file lands over it; when it is an item's part, that part is updated."
+                    "description": "Only for the media-editor, and required for it: the one picture, sound or video it changes in place, by its path from the project root, such as \"art/cover.png\". Use it when the user asks to change what is there and keep the rest, an item's part included, whether or not an agent makes that part; making a part again, from its item's fields or new ones, is the work of the agent that makes it, with target and slot. Never the sheet of an animated part: the agent that makes the part changes it, with `animation` {\"change\": true}. Its changed file lands over it; when it is an item's part, that part is updated."
                 },
                 "inputs": installed::inputs(false),
                 "new_panels": {
@@ -89,12 +89,13 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "animation": {
                     "type": "object",
-                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; `states`, only the states this item has when its kind declares more (a frog's idle and hop of a kind whose beetles walk); and `missing`, only the frames each state lacks, keeping those it has. Each state is drawn with the frames its part's spec declares. Leave it out to draw the whole animation in full: the states the part has, or every state its kind declares when it has none yet; name `states` to add one it lacks.",
+                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; `states`, only the states this item has when its kind declares more (a frog's idle and hop of a kind whose beetles walk); and `missing`, only the frames each state lacks, keeping those it has. Each state is drawn with the frames its part's spec declares. Leave it out to draw the whole animation in full: the states the part has, or every state its kind declares when it has none yet; name `states` to add one it lacks. `change`: change what the part has, as `task` asks (an outline, a color), rather than make it again: its key pose is redrawn from the one it has, then each frame it has from that frame, with the change and nothing else, no frame added or left out; with `state` (and `frame`), only those. Each picture is paid for, so a change of a whole sheet costs one picture per frame and one for the key pose.",
                     "properties": {
                         "state": { "type": "string" },
                         "states": { "type": "array", "items": { "type": "string" } },
                         "missing": { "type": "boolean" },
-                        "frame": { "type": "integer", "minimum": 1 }
+                        "frame": { "type": "integer", "minimum": 1 },
+                        "change": { "type": "boolean" }
                     },
                     "additionalProperties": false
                 }

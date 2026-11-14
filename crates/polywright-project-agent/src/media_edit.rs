@@ -18,8 +18,8 @@
 //!   change what is there. Making a part again stays its maker's. The
 //!   Project Agent tells the two apart by what the user asks, as the line
 //!   about the file says ([`Service::file_line`]). The sheet of an animated
-//!   part is changed as the one picture it is, its model told to keep
-//!   every frame in its cell ([`sheet`]).
+//!   part is the one exception: its maker changes it, redrawing each frame
+//!   from the one it has, and the editor is never dispatched for it ([`sheet`]).
 //! - **It runs only from the user's ask**, through `dispatch_specialist`
 //!   and the project's autonomy like any agent that makes media
 //!   ([`Service::spends`]). The file is resolved once per dispatch, from the
@@ -40,7 +40,9 @@
 //!     media -- no --> as_any[The Project Agent works as anywhere]
 //!     media -- yes --> kept{"Left out by the ignore files?"}
 //!     kept -- yes --> said[Nothing can change it in place: said]
-//!     kept -- no --> again{"Asked to make an item's part again?"}
+//!     kept -- no --> sheet{"An animated part's sheet?"}
+//!     sheet -- yes --> maker[Dispatch the agent that makes the part, to change what it has]
+//!     sheet -- no --> again{"Asked to make an item's part again?"}
 //!     again -- yes --> agent[Dispatch the agent that makes the part]
 //!     again -- no --> able{"One model set up takes and gives the type, fit to edit it?"}
 //!     able -- yes --> editor[Dispatch media-editor with the file]
@@ -82,7 +84,8 @@ pub(crate) mod frames;
 mod sheet;
 mod words;
 
-pub(crate) use words::{NO_FILE, NOT_ITS_GRAPH, repair_brief};
+pub(crate) use sheet::broken_part;
+pub(crate) use words::{NO_FILE, NOT_ITS_GRAPH, editor_answers, repair_brief};
 
 /// What the media editor is called where a request names what it is for.
 pub(crate) const EDITOR_NAME: &str = "Media editor";
@@ -267,7 +270,7 @@ impl Service {
             return Err(words::animated(&path));
         }
         let part = self.file_owner(&path);
-        if let Some(why) = self.part_refusal(&path, mime.as_str(), part.as_ref()) {
+        if let Some(why) = self.part_refusal(&path, part.as_ref()) {
             return Err(format!("{why} Nothing ran."));
         }
         Ok(EditFile { path, mime, part })
@@ -352,7 +355,7 @@ impl Service {
             unverified,
         } = prepared;
         let definition = media_editor(&models, file.mime.as_str());
-        args.constraints.extend(self.sheet_rule(&file));
+        args.constraints.extend(self.frame_rule(&file));
         args.file = Some(file.path);
         args.target = file.part.as_ref().map(|part| part.item.clone());
         args.slot = file.part.map(|part| part.slot);
@@ -386,6 +389,29 @@ impl Service {
             Editors::Found { models, .. } => Ok(media_editor(&models, mime)),
             Editors::Missing(_) => Err(words::no_model_now(mime)),
         }
+    }
+
+    /// What the agent that makes `repair`'s part can do, when the media
+    /// editor's change of it (`record`'s task, on the file its landing
+    /// names) is what stopped short: its capped report offers it
+    /// ([`editor_answers`], [`words::remake`]). `None` for any other
+    /// agent's repair, or a part no agent of the project makes.
+    pub(crate) fn editor_maker(
+        &self,
+        record: &polywright_core::task::TaskRecord,
+        repair: &crate::mend::Repair,
+    ) -> Option<String> {
+        let part = FilePart {
+            item: repair.item.to_string(),
+            slot: repair.slot.clone(),
+        };
+        let editor = repair.agent == MEDIA_EDITOR_ID;
+        let maker = editor.then(|| self.part_makers(&part).into_iter().next())??;
+        let landing = record.landing.as_ref();
+        let path = landing
+            .and_then(|landing| landing.edit.as_ref())
+            .map(|edit| edit.path.as_str());
+        Some(words::remake(&maker, &part, &self.redo(&part, path)))
     }
 
     /// No model set up changes `file`'s type: raise the request to connect
@@ -453,7 +479,9 @@ impl Service {
     /// The `origin` region's line for a message asked from the editor about
     /// `file`. For a picture, sound or video it says who changes it: none,
     /// when the project's ignore files leave it out, it is a picture that
-    /// moves, or a part never changed in place ([`Service::part_refusal`]);
+    /// moves, or a part never changed in place by the editor
+    /// ([`Service::part_refusal`]: an animated part's sheet names its maker,
+    /// the change dispatch and how many pictures it draws);
     /// else the media editor, named with the file, for a change that
     /// keeps the rest, and for a part, the agent that makes it for making
     /// it again ([`words::routed`]); and when no model set up changes its
@@ -472,7 +500,7 @@ impl Service {
         if frames::file_moves(&self.project.root.join(&file.path)) {
             return format!("{asked} {}", words::animated_line());
         }
-        if let Some(why) = self.part_refusal(&file.path, mime, file.part.as_ref()) {
+        if let Some(why) = self.part_refusal(&file.path, file.part.as_ref()) {
             return format!("{asked} {why} Never dispatch the media editor for it.");
         }
         let found = self.models_known().map(|snapshot| {

@@ -23,6 +23,10 @@
 //! A planned state a run hands back no frame of, or fewer frames than
 //! planned, is redrawn on its own, once, by PolyWright ([`Redraw`]), for
 //! the frames it lacks: a redraw is never redrawn again.
+//!
+//! A change of what the part has ([`AnimationAsk::change`]) is planned
+//! apart ([`change`]): each frame it has is redrawn from itself with the
+//! change, and no pose is planned again.
 
 use std::fmt::Write as _;
 
@@ -42,6 +46,12 @@ pub const KEY: &str = "key.png";
 /// The name in [`STAGING`] of the frame a frame redrawn alone is drawn
 /// from.
 pub const PREVIOUS: &str = "previous.png";
+
+/// The folder in [`STAGING`] a change's pictures as the part has them are
+/// put in before the run starts ([`change`]): a run's own pictures are
+/// files of [`STAGING`] itself, so none of these is ever read back as a
+/// picture the run drew ([`AnimationJob::unstage`]).
+pub const OLD: &str = "old";
 
 /// What a dispatch asks of an animated part.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +73,13 @@ pub struct AnimationAsk {
     /// Only this frame of the state, counting from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u32>,
+    /// Change what the part has, as the task asks, rather than make it
+    /// again: its key pose is redrawn from the one it has, then each frame
+    /// it has from that frame, with the change and nothing else. No state
+    /// or frame is added or left out; with `state` (and `frame`), only
+    /// those, the rest kept as they are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change: bool,
     /// Set by PolyWright alone, never by a dispatch: this asks for a state
     /// another task's run left out, drawn again once.
     #[serde(skip)]
@@ -136,13 +153,19 @@ pub struct AnimationJob {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
     /// Whether it redraws part of an animation whose key pose is missing,
-    /// so it draws a new one first, which its result says.
+    /// so it draws a new one first, which its result says. For a change,
+    /// that the part has no key pose: its new one is drawn from its first
+    /// frame, or, when the key pose is kept, each frame from its own alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub key_missing: bool,
     /// Whether it redraws a state another task left out, once
     /// ([`Redraw`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redraw: Option<Redraw>,
+    /// Whether it changes what the part has ([`AnimationAsk::change`]):
+    /// each frame is redrawn from the one the part has in its place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change: bool,
 }
 
 /// The poses of the common states, in order through their motion.
@@ -249,13 +272,17 @@ pub fn pose(state: &str, n: u32, count: u32) -> Option<String> {
 
 impl AnimationJob {
     /// The job for `ask` on the part `slot` of a `kind` item, as `spec`
-    /// declares it; `existing` is the part's index, when it has one.
+    /// declares it; `existing` is the part's index, when it has one. A
+    /// change of what it has is planned from that alone ([`change`]).
     pub fn plan(
         (kind, slot): (&KindId, &str),
         spec: &AnimationSpec,
         ask: &AnimationAsk,
         existing: Option<&Index>,
     ) -> Result<Self, String> {
+        if ask.change {
+            return change::plan((kind, slot), spec, ask, existing);
+        }
         let had = |name: &str| {
             existing
                 .and_then(|index| index.states.iter().find(|state| state.name == name))
@@ -359,13 +386,17 @@ impl AnimationJob {
             rules: String::new(),
             key_missing: narrowed && !kept,
             redraw: ask.redraw.clone(),
+            change: false,
         })
     }
 
     /// The part's key pose is gone after all (its file is missing): draw a
-    /// new one first.
+    /// new one first. A change draws none from nothing: it only notes the
+    /// part has none ([`AnimationJob::key_missing`]).
     pub fn lost_key(&mut self) {
-        self.key = KeyPose::Draw;
+        if !self.change {
+            self.key = KeyPose::Draw;
+        }
         self.key_missing = true;
     }
 
@@ -383,10 +414,14 @@ impl AnimationJob {
     }
 
     /// What a staging file's `path` holds: the key pose (`None`), or frame
-    /// `n` of a state; `None` for anything else.
+    /// `n` of a state; `None` for anything else, a file in a folder of it
+    /// among them ([`OLD`]).
     #[must_use]
     pub fn unstage(path: &str) -> Option<Option<(String, u32)>> {
         let name = path.strip_prefix(STAGING)?.strip_prefix('/')?;
+        if name.contains('/') {
+            return None;
+        }
         if name == KEY {
             return Some(None);
         }
@@ -398,9 +433,12 @@ impl AnimationJob {
     /// The files to put in the run's staging folder before it starts,
     /// from the part's `animation`: the key pose it keeps, and, for a frame
     /// redrawn alone, the frame before it (the state's last, before its
-    /// first).
+    /// first). For a change, what it has instead ([`change`]).
     #[must_use]
     pub fn seeds(&self, animation: &Animation) -> Vec<(String, Vec<u8>)> {
+        if self.change {
+            return self.change_seeds(animation);
+        }
         let mut seeds = Vec::new();
         if self.key == KeyPose::Keep
             && let Some(key) = &animation.key
@@ -426,12 +464,10 @@ impl AnimationJob {
         seeds
     }
 
-    /// What the run is told about the job: what to draw, each frame's
-    /// pose, and the files to hand back.
-    #[must_use]
-    pub fn brief(&self) -> String {
+    /// The brief's first line: the part, and every frame's size and rules.
+    fn head(&self) -> String {
         let rules = &self.rules;
-        let mut text = format!(
+        format!(
             "Animated part {} of a {} item: every frame is {} pixels{}.\n",
             self.slot,
             self.kind,
@@ -440,7 +476,18 @@ impl AnimationJob {
                 true => String::new(),
                 false => format!(", kept as {rules}"),
             }
-        );
+        )
+    }
+
+    /// What the run is told about the job: what to draw, each frame's
+    /// pose, and the files to hand back. A change says what each picture
+    /// is redrawn from instead ([`change`]).
+    #[must_use]
+    pub fn brief(&self) -> String {
+        let mut text = self.head();
+        if self.change {
+            return self.change_brief(text);
+        }
         let _ = match self.key {
             KeyPose::Draw => writeln!(
                 text,
@@ -493,7 +540,7 @@ impl AnimationJob {
 }
 
 /// `frames` in words: `1-4`, or `2`.
-fn listed(frames: &[u32]) -> String {
+pub(super) fn listed(frames: &[u32]) -> String {
     let first = frames.first().copied().unwrap_or_default();
     let last = frames.last().copied().unwrap_or_default();
     match first == last {
@@ -501,6 +548,8 @@ fn listed(frames: &[u32]) -> String {
         false => format!("{first}-{last}"),
     }
 }
+
+pub mod change;
 
 #[cfg(test)]
 mod tests;

@@ -239,6 +239,34 @@ fn missing_pictures_read_blank_and_odd_sizes_are_framed() {
     assert_eq!(load_index(dir.path(), &item, "sprite"), None);
 }
 
+#[test]
+fn the_frames_a_part_s_files_do_not_hold_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(AnimationStorage::Frames);
+    // A sheet of two 2x2 cells, a frame file there and one gone: the
+    // index names four walk frames, the files hold two.
+    let sheet = RgbaImage::from_pixel(4, 2, Rgba([5, 5, 5, 255]));
+    std::fs::write(dir.path().join("walk.png"), encode(&sheet)).unwrap();
+    std::fs::write(dir.path().join("w3.png"), encode(&sheet)).unwrap();
+    let text = json!({"frame_size": "2x2", "fps": 8, "sheet": "walk.png",
+        "states": [{"name": "walk", "frames": [{"x": 0, "y": 0}, {"x": 2, "y": 0},
+                                                {"file": "w3.png"}, {"x": 4, "y": 0},
+                                                {"x": 0, "y": 2}, {"file": "gone.png"}]}]});
+    let item = indexed(dir.path(), "hero.json", &text.to_string());
+    assert_eq!(
+        unheld(dir.path(), &item, "sprite", &spec),
+        [
+            ("walk".to_owned(), 4),
+            ("walk".to_owned(), 5),
+            ("walk".to_owned(), 6)
+        ]
+    );
+    // A sheet that can't be read holds no cell; no index, no frames.
+    std::fs::remove_file(dir.path().join("walk.png")).unwrap();
+    assert_eq!(unheld(dir.path(), &item, "sprite", &spec).len(), 5);
+    assert!(unheld(dir.path(), &record(), "sprite", &spec).is_empty());
+}
+
 /// A bundle of `rows` (each a state's frames) as an editor saves it.
 fn bundle(rows: &[&[u8]]) -> Value {
     let columns = rows.iter().map(|row| row.len()).max().unwrap() as u32;

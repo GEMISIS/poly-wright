@@ -127,6 +127,9 @@ struct Landing<'a> {
     /// The media editor's change of an item's part: its path, and the
     /// bytes that land there ([`file_edit`]).
     edited: file_edit::Edited,
+    /// Whether that change was kept: held to its part's contract, landed
+    /// there, and its item recorded.
+    edit_kept: std::cell::Cell<bool>,
 }
 
 impl Landing<'_> {
@@ -240,6 +243,7 @@ impl Service {
         };
         let landing = Landing {
             edited,
+            edit_kept: std::cell::Cell::new(false),
             record,
             run,
             plan,
@@ -261,6 +265,9 @@ impl Service {
             (&mut result.notes, &mut misnamed, &mut checked),
             &mut unchanged,
         );
+        if let Some((_, _, said)) = &landing.edited {
+            said.say(landing.edit_kept.get(), (&mut kept, &mut result.notes));
+        }
         let (lines, joins) = self.land_joined(&landing, (&mut result.notes, &mut checked));
         kept.extend(lines);
         landed += joins;
@@ -313,6 +320,9 @@ impl Service {
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
+        // The item the media editor's change landed on, said kept once its
+        // record is.
+        let mut edit_on: Option<ItemKey> = None;
         // An animation's staged frames and key pose are its own to assemble
         // ([`Service::land_animation`]), never parts of their own.
         // So are a part's staged pieces ([`Service::land_pieces`]).
@@ -388,8 +398,11 @@ impl Service {
                     let replaced = |path: &ProjectPath| landing.fed.replaced(&key, path);
                     // The media editor's change takes the place of the one
                     // file it changed ([`file_edit::place_of`]).
-                    let edit = landing.edited.as_ref().map(|(at, _)| at.as_str());
+                    let edit = landing.edited.as_ref().map(|(at, ..)| at.as_str());
                     let edit = edit.filter(|at| *at == output.path);
+                    if edit.is_some() {
+                        edit_on = Some(key.clone());
+                    }
                     let place = file_edit::place_of(&item.parts, edit, &slot, &part.path);
                     if edit.is_none() {
                         item.parts
@@ -425,6 +438,8 @@ impl Service {
             let files = kept_files(&item);
             if record(landing, key.clone(), item, notes) {
                 kept.push(format!("Kept as {key}: {files}."));
+                let edited = edit_on.as_ref() == Some(&key);
+                landing.edit_kept.set(landing.edit_kept.get() || edited);
             }
         }
         (kept, landed, aimed)
@@ -460,9 +475,12 @@ impl Service {
         // A joined part is in the copy already.
         let joined = joined::staged(&landing.workspace.dir, output);
         let fetched = joined.is_none();
-        let edited = landing.edited.as_ref().filter(|(at, _)| *at == output.path);
-        let bytes =
-            joined.unwrap_or_else(|| edited.map_or_else(fetch, |(_, bytes)| Ok(bytes.clone())))?;
+        let edited = landing
+            .edited
+            .as_ref()
+            .filter(|(at, ..)| *at == output.path);
+        let bytes = joined
+            .unwrap_or_else(|| edited.map_or_else(fetch, |(_, bytes, _)| Ok(bytes.clone())))?;
         // A part the task was fed, handed back, is what the run wrote in
         // its place, if anything; a joined part is PolyWright's own.
         let judge = || landing.fed.judge(landing, output, (key, slot), &bytes);
@@ -570,7 +588,7 @@ impl Service {
             .and_then(|kind| kind.layout.clone())
             .unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
         // The media editor's change lands where the file it changed is.
-        let edited_at = edited.and_then(|(at, _)| ProjectPath::new(at).ok());
+        let edited_at = edited.and_then(|(at, ..)| ProjectPath::new(at).ok());
         let path = match (edited_at.or_else(|| judged.at(&info.extensions)), held) {
             (Some(path), _) => path,
             (None, None) => layout.path_for(&key.id.0, slot, 1, ext)?,

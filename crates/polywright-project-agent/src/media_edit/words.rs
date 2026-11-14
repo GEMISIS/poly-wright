@@ -4,10 +4,103 @@
 use leviath_core::mime::MimeType;
 use polywright_agents::MEDIA_EDITOR_ID;
 use polywright_core::capability::medium;
-use polywright_core::conversation::FileContext;
+use polywright_core::conversation::{FileContext, FilePart};
 
 use super::EditFile;
 use crate::mend::RepairDiff;
+
+/// Why `path`, the sheet of `part`'s animated part, is not the media
+/// editor's, and who changes it: one of `makers`, the agents that make
+/// the part, dispatched with the change, which redraws each frame from
+/// the one it has, `cost` saying how many pictures that draws; or, with
+/// no maker, that none of the project's agents makes it and one can be
+/// created.
+pub(crate) fn by_maker(
+    path: &str,
+    FilePart { item, slot }: &FilePart,
+    makers: &[String],
+    cost: Option<String>,
+) -> String {
+    let what = format!(
+        "{path} is the sheet of `{item}`'s `{slot}`, its frames laid out in one picture, so the \
+         media editor never changes it as a whole: a change to it is made by the agent that \
+         makes that part"
+    );
+    if makers.is_empty() {
+        return format!(
+            "{what}, which redraws each frame from the one it has, and no agent of this project \
+             makes it. Tell the user so, and that an agent can be created to make it; dispatch \
+             nothing for it now."
+        );
+    }
+    let named: Vec<String> = makers.iter().map(|maker| format!("`{maker}`")).collect();
+    let who = named.join(" or ");
+    let cost = cost.map_or_else(String::new, |cost| {
+        format!(" A change of all of it {cost}.")
+    });
+    format!(
+        "{what}, {who}, which redraws its key pose from the one it has, then each frame from the \
+         frame it has, with the change. Dispatch {who} with `target` set to `{item}`, `slot` set \
+         to `{slot}`, the change in `task`, and `animation` set to {{\"change\": true}}; add \
+         `state`, and `frame`, to change only those.{cost}"
+    )
+}
+
+/// What the agent that makes a part can do for a change of one of its
+/// files the media editor stopped short on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Redo {
+    /// Make a still part again from the item's fields: a new picture.
+    Still,
+    /// Redraw an animated part's frames from the ones it has.
+    Frames,
+    /// Redraw one frame of an animated part, by state and number, from the
+    /// one it has.
+    Frame(String, u32),
+}
+
+/// The answer that offers `maker`, the agent that makes `part`, doing
+/// `redo` with the change, said so the user knows what they pick and the
+/// Project Agent how to dispatch it.
+pub(crate) fn remake(maker: &str, FilePart { item, slot }: &FilePart, redo: &Redo) -> String {
+    match redo {
+        Redo::Still => format!(
+            "Have {maker} make {item}'s {slot} again from the item's fields, asking for the \
+             change: a new picture, not this one changed."
+        ),
+        Redo::Frames => format!(
+            "Have {maker}, which makes {item}'s {slot}, redraw its frames from the ones it has, \
+             with the change: dispatch it with `target`, `slot` and `animation` \
+             {{\"change\": true}}."
+        ),
+        Redo::Frame(state, n) => format!(
+            "Have {maker}, which makes {item}'s {slot}, redraw its {state} frame {n} from the \
+             one it has, with the change: dispatch it with `target`, `slot` and `animation` \
+             {{\"change\": true, \"state\": \"{state}\", \"frame\": {n}}}."
+        ),
+    }
+}
+
+/// What can be done about `item`'s `slot` once the media editor's change
+/// of it stopped short, each something PolyWright carries out from a
+/// reply: what the agent that makes the part can do with the change
+/// (`remade`, [`remake`]), when one does; the change asked for
+/// differently; or left as it is. Never a value of the item's spec: an
+/// editor makes nothing from them.
+pub(crate) fn editor_answers(item: &str, slot: &str, remade: Option<&str>) -> String {
+    let mut offered: Vec<String> = remade.map(str::to_owned).into_iter().collect();
+    offered.push(format!(
+        "Ask for the change differently: have {MEDIA_EDITOR_ID} change {item}'s {slot} again \
+         with a changed request."
+    ));
+    offered.push(format!(
+        "Leave it: nothing more is done, and {item}'s {slot} stays as it is."
+    ));
+    format!(
+        "What can be done, each carried out from a reply, and nothing else:\n- {}",
+        offered.join("\n- ")
+    )
+}
 
 /// What a dispatch of the media editor with no file is told.
 pub(crate) const NO_FILE: &str = "The media editor changes one picture, sound or video in \

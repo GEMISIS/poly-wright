@@ -3,10 +3,10 @@
 use leviath_core::mime::MimeType;
 use polywright_context::testing::Seed as _;
 use polywright_core::conversation::{FileContext, FilePart};
-use polywright_core::kind::animation::files::IndexState;
+use polywright_core::store::StateStore as _;
 
 use super::*;
-use crate::tests::animation::{animated_kinds, knight_sheet};
+use crate::tests::animation::{animated_kinds, animator, knight_sheet};
 use crate::tests::kinds::with_story;
 use crate::tests::support::*;
 
@@ -68,41 +68,12 @@ fn file(path: &str, mime: &str, part: Option<(&str, &str)>) -> EditFile {
 }
 
 #[test]
-fn the_sheet_of_an_animated_part_is_changed_with_every_frame_kept_in_its_cell() {
-    let (unit, sheet) = knight();
-    let said = unit
-        .service
-        .sheet_rule(&file(&sheet, "image/png", Some(("hero/knight", "sprite"))))
-        .unwrap();
-    assert!(
-        said.starts_with("The picture is a sheet of 5 frames, each 4x4 pixels, in "),
-        "{said}"
-    );
-    assert!(
-        said.contains("its states, in order, with their frames: idle (2), walk (3)."),
-        "{said}"
-    );
-    assert!(
-        said.ends_with(
-            "Keep the sheet's size and every frame in its cell: make the change in each frame, \
-             and move, add or remove none."
-        ),
-        "{said}"
-    );
-    let size = image::image_dimensions(unit.rig.project.root.join(&sheet)).unwrap();
-    assert!(
-        said.contains(&format!("{}x{} pixels in all", size.0, size.1)),
-        "{said}"
-    );
-}
-
-#[test]
 fn one_frame_s_own_picture_is_changed_at_the_frame_s_size() {
     let (unit, sheet) = knight();
     let pose = key_pose(&unit, &sheet);
     let said = unit
         .service
-        .sheet_rule(&file(&pose, "image/png", Some(("hero/knight", "sprite"))));
+        .frame_rule(&file(&pose, "image/png", Some(("hero/knight", "sprite"))));
     assert_eq!(
         said.as_deref(),
         Some(
@@ -117,7 +88,7 @@ fn one_frame_s_own_picture_is_changed_at_the_frame_s_size() {
 #[test]
 fn any_other_file_is_told_nothing_of_frames() {
     let (unit, sheet) = knight();
-    let rule = |file: EditFile| unit.service.sheet_rule(&file);
+    let rule = |file: EditFile| unit.service.frame_rule(&file);
     // A loose picture; a part whose item names none, or none the project
     // holds; a part with no contract; and a tile sheet, no animation.
     assert_eq!(rule(file(&sheet, "image/png", None)), None);
@@ -141,6 +112,123 @@ fn any_other_file_is_told_nothing_of_frames() {
         rule(file(FOREST, "image/png", Some(("tileset/forest", "tiles")))),
         None
     );
+    // Nor is an animated part's sheet, which never reaches the editor.
+    assert_eq!(
+        rule(file(&sheet, "image/png", Some(("hero/knight", "sprite")))),
+        None
+    );
+}
+
+/// The knight's sprite, as a part.
+fn sprite() -> FilePart {
+    FilePart {
+        item: "hero/knight".to_owned(),
+        slot: "sprite".to_owned(),
+    }
+}
+
+#[test]
+fn the_file_line_of_an_animated_sheet_names_its_maker_and_the_change_never_the_editor() {
+    let (unit, sheet) = knight();
+    unit.rig
+        .store
+        .inner
+        .save_specialist(&animator("hero"))
+        .unwrap();
+    let line = unit
+        .service
+        .file_line(&FileContext::media(&sheet, "image/png", Some(sprite())));
+    // Live run 10: the editor was dispatched for the sheet, and every
+    // answer came back another size. The part's maker changes it, from
+    // the frames it has.
+    assert!(!line.contains("dispatch `media-editor`"), "{line}");
+    assert!(
+        line.contains(&format!(
+            "{sheet} is the sheet of `hero/knight`'s `sprite`, its frames laid out in one \
+             picture, so the media editor never changes it as a whole: a change to it is made \
+             by the agent that makes that part, `hero-animator`, which redraws its key pose \
+             from the one it has, then each frame from the frame it has, with the change. \
+             Dispatch `hero-animator` with `target` set to `hero/knight`, `slot` set to \
+             `sprite`, the change in `task`, and `animation` set to {{\"change\": true}}; add \
+             `state`, and `frame`, to change only those."
+        )),
+        "{line}"
+    );
+    // The count of pictures, before anything is spent.
+    assert!(
+        line.contains(
+            "A change of all of it redraws 6 pictures, each paid for: its key pose, then each \
+             of the 5 frames it changes."
+        ),
+        "{line}"
+    );
+    assert!(
+        line.ends_with("Never dispatch the media editor for it."),
+        "{line}"
+    );
+    // One frame's own picture is still the editor's.
+    let pose = key_pose(&unit, &sheet);
+    let line = unit
+        .service
+        .file_line(&FileContext::media(&pose, "image/png", Some(sprite())));
+    assert!(line.contains("`media-editor`"), "{line}");
+    assert!(!line.contains("\"change\": true"), "{line}");
+}
+
+#[test]
+fn a_dispatch_of_the_editor_for_a_sheet_is_refused_before_any_run() {
+    let (unit, sheet) = knight();
+    // With no agent that makes the part: said, and that one can be made.
+    let refused = unit.service.edit_file(Some(&sheet)).unwrap_err();
+    assert_eq!(
+        refused,
+        format!(
+            "{sheet} is the sheet of `hero/knight`'s `sprite`, its frames laid out in one \
+             picture, so the media editor never changes it as a whole: a change to it is made \
+             by the agent that makes that part, which redraws each frame from the one it has, \
+             and no agent of this project makes it. Tell the user so, and that an agent can be \
+             created to make it; dispatch nothing for it now. Nothing ran."
+        )
+    );
+    // With one: whom to dispatch, and how.
+    unit.rig
+        .store
+        .inner
+        .save_specialist(&animator("hero"))
+        .unwrap();
+    let refused = unit.service.edit_file(Some(&sheet)).unwrap_err();
+    assert!(
+        refused.contains("Dispatch `hero-animator` with `target`"),
+        "{refused}"
+    );
+    assert!(refused.ends_with("Nothing ran."), "{refused}");
+    // Two agents that make it are both named; one for another slot of
+    // the kind, or another kind, is not.
+    let mut other = animator("hero");
+    other.id = "hero-painter".to_owned();
+    unit.rig.store.inner.save_specialist(&other).unwrap();
+    let mut elsewhere = animator("hero");
+    elsewhere.id = "hero-iconist".to_owned();
+    elsewhere.produces[0].slot = Some("icon".to_owned());
+    unit.rig.store.inner.save_specialist(&elsewhere).unwrap();
+    unit.rig
+        .store
+        .inner
+        .save_specialist(&animator("slime"))
+        .unwrap();
+    let refused = unit.service.edit_file(Some(&sheet)).unwrap_err();
+    assert!(
+        refused.contains("Dispatch `hero-animator` or `hero-painter` with"),
+        "{refused}"
+    );
+    assert!(!refused.contains("hero-iconist") && !refused.contains("slime"));
+    assert!(unit.rig.backend.started().is_empty());
+    // A part whose item doesn't parse is made by no one.
+    let none = FilePart {
+        item: "no key".to_owned(),
+        slot: "sprite".to_owned(),
+    };
+    assert!(unit.service.part_makers(&none).is_empty());
 }
 
 #[test]
@@ -180,17 +268,15 @@ fn a_sheet_unlike_its_spec_is_made_again_first_and_nothing_runs() {
     let wide = crate::tests::media_edit::picture(width * 2, height, [0, 0, 255, 255]);
     std::fs::write(&full, wide).unwrap();
     let refused = unit.service.edit_file(Some(&sheet)).unwrap_err();
+    // The words a change by its maker is refused with too (one check).
     assert!(
-        refused.starts_with(&format!(
-            "{sheet} is the sheet of `hero/knight`'s `sprite`, and it isn't the sheet that part \
-             asks for ("
-        )),
+        refused.starts_with("`hero/knight`'s `sprite` doesn't hold to its contract as it stands ("),
         "{refused}"
     );
     assert!(
         refused.ends_with(
-            "so it can't be changed in place: it has to be made again first, by the agent that \
-             makes it. Nothing ran."
+            "so it can't be changed: it has to be made again, or have its missing frames drawn, \
+             first, by the agent that makes it. Nothing ran."
         ),
         "{refused}"
     );
@@ -201,55 +287,127 @@ fn a_sheet_unlike_its_spec_is_made_again_first_and_nothing_runs() {
         item: "hero/knight".to_owned(),
         slot: "sprite".to_owned(),
     };
-    assert_eq!(
-        unit.service.part_refusal(&sheet, "image/png", Some(&part)),
-        None
-    );
+    assert_eq!(unit.service.part_refusal(&sheet, Some(&part)), None);
 }
 
-/// A state named `name` with `frames`.
-fn state(name: &str, frames: Vec<Frame>) -> IndexState {
-    IndexState {
-        name: name.to_owned(),
-        fps: None,
-        looping: true,
-        frames,
+/// The media editor's task that changed `path`, `item`'s `slot`.
+fn edited(path: &str) -> polywright_core::task::TaskRecord {
+    let mut task = crate::tests::records::task(1, polywright_core::TaskStatus::Succeeded, &[]);
+    task.landing = Some(polywright_core::task::TaskLanding {
+        edit: Some(polywright_core::task::FileEdit {
+            path: path.to_owned(),
+            mime: "image/png".to_owned(),
+        }),
+        ..polywright_core::task::TaskLanding::default()
+    });
+    task
+}
+
+/// `item`'s `slot` on the repair ledger, the media editor's.
+fn editor_repair(item: &str, slot: &str) -> crate::mend::Repair {
+    crate::mend::Repair {
+        item: ItemKey::parse(item).unwrap(),
+        slot: slot.to_owned(),
+        agent: polywright_agents::MEDIA_EDITOR_ID.to_owned(),
+        asked: "Add an outline.".to_owned(),
+        failures: Vec::new(),
+        repairs: Vec::new(),
+        running: false,
+        sha256: None,
+        exhausted: false,
+        conversation: None,
     }
 }
 
 #[test]
-fn a_sheet_s_frames_are_its_cells_each_counted_once() {
-    let (unit, _) = knight();
-    let knight = unit.service.item(&ItemKey::parse("hero/knight").unwrap());
-    let knight = knight.unwrap().unwrap();
-    let (_, index) = load_index(&unit.rig.project.root, &knight, "sprite").unwrap();
-    let cell = |x: u32, y: u32| Frame::Cell { x, y };
-    let own = || Frame::File {
-        file: "idle-1.png".to_owned(),
-    };
-    // Two states share a cell; a frame of its own file is not in the
-    // sheet.
-    let shared = Index {
-        states: vec![
-            state("idle", vec![cell(0, 0), cell(4, 0), own()]),
-            state("walk", vec![cell(4, 0), cell(8, 0)]),
-        ],
-        ..index.clone()
-    };
-    let said = rule(&shared, None).unwrap();
-    assert!(
-        said.starts_with(
-            "The picture is a sheet of 3 frames, each 4x4 pixels, in 3 columns and 1 rows;"
-        ),
-        "{said}"
+fn the_editor_s_capped_report_offers_what_the_part_s_maker_can_do() {
+    use polywright_core::kind::animation::files::{self, Animation, Strip};
+    let (unit, sheet) = knight();
+    for kind in ["hero", "slime", "character"] {
+        let agent = animator(kind);
+        unit.rig.store.inner.save_specialist(&agent).unwrap();
+    }
+    // A still part: made again from the item's fields, a new picture.
+    let still = unit.service.editor_maker(
+        &edited("art/mira.png"),
+        &editor_repair("character/mira", "sheet"),
     );
-    assert!(said.contains("idle (2), walk (2)."), "{said}");
-    // Its size unread, the sheet is told without it.
-    assert!(!said.contains("in all"), "{said}");
-    // An index of frame files alone names no sheet.
-    let files = Index {
-        states: vec![state("idle", vec![own()])],
-        ..index
+    assert_eq!(
+        still.as_deref(),
+        Some(
+            "Have character-animator make character/mira's sheet again from the item's \
+             fields, asking for the change: a new picture, not this one changed."
+        )
+    );
+    // An animated part's key pose: its frames, redrawn from what it has.
+    let pose = key_pose(&unit, &sheet);
+    let frames = unit
+        .service
+        .editor_maker(&edited(&pose), &editor_repair("hero/knight", "sprite"));
+    assert_eq!(
+        frames.as_deref(),
+        Some(
+            "Have hero-animator, which makes hero/knight's sprite, redraw its frames from the \
+             ones it has, with the change: dispatch it with `target`, `slot` and `animation` \
+             {\"change\": true}."
+        )
+    );
+    // A frame's own file: that frame, from the one it has.
+    let catalog = polywright_core::kind::KindCatalog::with_project(animated_kinds()).0;
+    let spec = catalog.slot("slime", "body").unwrap().animation().unwrap();
+    let frame = || image::RgbaImage::from_pixel(4, 4, image::Rgba([9, 9, 9, 255]));
+    let animation = Animation {
+        key: Some(frame()),
+        states: vec![Strip {
+            name: "wiggle".to_owned(),
+            fps: None,
+            looping: true,
+            frames: vec![frame(), frame()],
+        }],
     };
-    assert_eq!(rule(&files, None), None);
+    let mut blob = crate::tests::kinds::item("slime/blob");
+    blob.fields.insert("hp".to_owned(), serde_json::json!(3));
+    let layout = polywright_core::kind::Layout::new("art/slimes", "{id}/{slot}.{ext}");
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let root = &unit.rig.project.root;
+    files::write(
+        root,
+        &mut blob,
+        ("body", &spec),
+        &layout,
+        &animation,
+        &registry,
+    )
+    .unwrap();
+    unit.rig.store.inner.save_item(&blob).unwrap();
+    let second = blob
+        .parts
+        .iter()
+        .map(|part| part.path.as_str().to_owned())
+        .find(|path| path.ends_with("wiggle-2.png"))
+        .unwrap();
+    let one = unit
+        .service
+        .editor_maker(&edited(&second), &editor_repair("slime/blob", "body"));
+    assert_eq!(
+        one.as_deref(),
+        Some(
+            "Have slime-animator, which makes slime/blob's body, redraw its wiggle frame 2 from \
+             the one it has, with the change: dispatch it with `target`, `slot` and `animation` \
+             {\"change\": true, \"state\": \"wiggle\", \"frame\": 2}."
+        )
+    );
+    // A task that names no file is offered the part's frames.
+    let mut bare = edited(&second);
+    bare.landing = None;
+    let any = unit
+        .service
+        .editor_maker(&bare, &editor_repair("slime/blob", "body"));
+    assert!(any.unwrap().contains("redraw its frames"));
+    // A maker's own report needs none, and nor does a part no agent makes.
+    let mut repair = editor_repair("hero/knight", "sprite");
+    repair.agent = "hero-animator".to_owned();
+    assert_eq!(unit.service.editor_maker(&edited(&pose), &repair), None);
+    let nobody = editor_repair("tileset/forest", "tiles");
+    assert_eq!(unit.service.editor_maker(&edited(FOREST), &nobody), None);
 }

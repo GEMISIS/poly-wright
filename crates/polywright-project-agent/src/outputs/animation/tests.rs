@@ -645,3 +645,160 @@ fn a_repair_that_still_leaves_a_state_short_keeps_what_came_back_and_is_found_ag
     let read = files::read(&dir, &knight, "sprite", &spec("hero"));
     assert_eq!(counts(&read), [("idle", 2), ("walk", 2)]);
 }
+
+/// The knight in the task's copy at `dir`, kept as a sheet with its index,
+/// and a change of its sprite as `ask` (with `change` set) plans it from
+/// that index, the pictures it redraws from staged as PolyWright seeds
+/// them.
+fn knight_change(dir: &Path, ask: AnimationAsk) -> AnimationJob {
+    let (knight, _) = crate::tests::animation::knight_sheet(dir, [0, 0, 255, 255]);
+    FsStateStore::new(dir).save_item(&knight).unwrap();
+    let (_, index) = files::load_index(dir, &knight, "sprite").unwrap();
+    let ask = AnimationAsk {
+        change: true,
+        ..ask
+    };
+    let job = AnimationJob::plan((&kind("hero"), "sprite"), &spec("hero"), &ask, Some(&index));
+    let job = job.unwrap();
+    let animation = files::read(dir, &knight, "sprite", &spec("hero"));
+    for (path, bytes) in job.seeds(&animation) {
+        std::fs::create_dir_all(dir.join(path.rsplit_once('/').unwrap().0)).unwrap();
+        std::fs::write(dir.join(path), bytes).unwrap();
+    }
+    job
+}
+
+/// Land `job` on the knight: what was kept, and the result.
+fn land_knight(unit: &Unit, job: AnimationJob) -> (crate::outputs::Kept, TaskResult) {
+    let record = record(job, Some("hero/knight"));
+    let mut result = TaskResult::default();
+    let status = TaskStatus::Succeeded;
+    let kept = unit.service.keep_outputs(&record, &status, &mut result);
+    (kept, result)
+}
+
+#[test]
+fn a_change_whose_run_redrew_every_frame_lands_a_sheet_that_meets_its_contract() {
+    let (unit, dir) = rig();
+    let job = knight_change(&dir, AnimationAsk::default());
+    // The model draws at its own size: each frame is made to fit.
+    let mut drawn_files = vec![("key.png", drawn(32))];
+    let names = [
+        "idle-1.png",
+        "idle-2.png",
+        "walk-1.png",
+        "walk-2.png",
+        "walk-3.png",
+    ];
+    drawn_files.extend(names.map(|name| (name, drawn(32))));
+    stage(&dir, &drawn_files);
+    let before = files::read(
+        &dir,
+        &made(&dir).load_item(&key("hero/knight")).unwrap().unwrap(),
+        "sprite",
+        &spec("hero"),
+    );
+    let (kept, mut result) = land_knight(&unit, job);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(kept.checked.findings.is_empty(), "{:?}", result.notes);
+    assert_eq!(kept.checked.sound.len(), 1);
+    // What PolyWright staged to redraw from is never taken for a frame.
+    assert!(!says(&result.notes, "left out"), "{:?}", result.notes);
+    assert!(!says(&result.notes, "same picture"), "{:?}", result.notes);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        result.summary,
+        "Changed hero/knight's sprite: 5 of the 5 frames redrawn with the change, with the index."
+    );
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let after = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(counts(&after), [("idle", 2), ("walk", 3)]);
+    assert_ne!(after.states[1].frames[2], before.states[1].frames[2]);
+    assert_ne!(after.key, before.key);
+    assert!(!dir.join(STAGING).exists());
+}
+
+#[test]
+fn a_change_that_left_a_frame_out_keeps_it_as_it_was_and_names_it() {
+    let (unit, dir) = rig();
+    let job = knight_change(&dir, AnimationAsk::default());
+    let before = files::read(
+        &dir,
+        &made(&dir).load_item(&key("hero/knight")).unwrap().unwrap(),
+        "sprite",
+        &spec("hero"),
+    );
+    // The key pose and walk frame 3 never came back.
+    let names = ["idle-1.png", "idle-2.png", "walk-1.png", "walk-2.png"];
+    stage(&dir, &names.map(|name| (name, drawn(32))));
+    let (kept, mut result) = land_knight(&unit, job);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(kept.checked.findings.is_empty(), "{:?}", result.notes);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        result.summary,
+        "Changed hero/knight's sprite: 4 of the 5 frames redrawn with the change, with the \
+         index. Not redrawn, so as they were: its key pose, walk frame 3."
+    );
+    assert!(says(
+        &result.notes,
+        "walk frame 3 wasn't drawn, so it keeps the frame it had."
+    ));
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let after = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(after.states[1].frames[2], before.states[1].frames[2]);
+    assert_eq!(after.key, before.key);
+}
+
+#[test]
+fn a_change_of_a_part_with_no_key_pose_says_its_new_one_came_from_its_first_frame() {
+    let (unit, dir) = rig();
+    let mut job = knight_change(&dir, AnimationAsk::default());
+    job.key_missing = true;
+    let mut drawn_files = vec![("key.png", drawn(8))];
+    let names = [
+        "idle-1.png",
+        "idle-2.png",
+        "walk-1.png",
+        "walk-2.png",
+        "walk-3.png",
+    ];
+    drawn_files.extend(names.map(|name| (name, drawn(8))));
+    stage(&dir, &drawn_files);
+    let (kept, mut result) = land_knight(&unit, job);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(
+        result
+            .summary
+            .ends_with("It had no key pose, so its new one was drawn from its first frame."),
+        "{}",
+        result.summary
+    );
+}
+
+#[test]
+fn a_change_whose_part_had_no_key_pose_and_drew_none_says_it_still_has_none() {
+    let (unit, dir) = rig();
+    let mut job = knight_change(&dir, AnimationAsk::default());
+    job.key_missing = true;
+    // The key pose step drew nothing; every frame came back.
+    let names = [
+        "idle-1.png",
+        "idle-2.png",
+        "walk-1.png",
+        "walk-2.png",
+        "walk-3.png",
+    ];
+    stage(&dir, &names.map(|name| (name, drawn(8))));
+    let (kept, mut result) = land_knight(&unit, job);
+    assert!(says(
+        &result.notes,
+        "The key pose wasn't drawn, so the part still has none."
+    ));
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        result.summary,
+        "Changed hero/knight's sprite: 5 of the 5 frames redrawn with the change, with the \
+         index. It had no key pose, and none was drawn: it still has none."
+    );
+}
