@@ -1261,6 +1261,10 @@ fn a_held_stage_asks_for_a_model_once_with_its_needs() {
     let Ok(crate::designing::Ready::Hold(waiting)) = unit.service.ready(&specialist) else {
         unreachable!("nothing set up reads meshes")
     };
+    // A stage that waits ran on nothing: no model is named for it.
+    let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
+    record.specialist = "mesh-checker".to_string();
+    assert_eq!(unit.service.answered_by(&record, Some("check")), None);
     let (need, status) = *waiting;
     let conversation = ConversationId("conv_1".to_string());
     unit.service

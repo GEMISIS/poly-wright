@@ -114,24 +114,26 @@ impl Service {
     /// `status` of the finished task `record`, after learning from it: a
     /// failure that says the provider refused a request for media of some
     /// purpose marks the model its stage ran on unfit for that purpose and
-    /// says what happens next. Any other status is returned as it is.
+    /// says what happens next. Any other status is returned as it is. With
+    /// it, whether it opened a request to the user for a model, whose card
+    /// then speaks for the failure.
     pub(crate) fn media_refusal(
         &self,
         (record, stage): (&TaskRecord, Option<&str>),
         status: TaskStatus,
-    ) -> TaskStatus {
+    ) -> (TaskStatus, bool) {
         let TaskStatus::Failed { message } = &status else {
-            return status;
+            return (status, false);
         };
         let Some(kind) = refusal(message) else {
-            return status;
+            return (status, false);
         };
         match (self.refused_stage(record, stage), kind) {
-            (Some((_, model)), Refusal::Tools) => self.tools_refused(&model, message),
+            (Some((_, model)), Refusal::Tools) => (self.tools_refused(&model, message), false),
             (Some((stage, model)), Refusal::Unsupported) => {
                 self.learn_from_refusal(record, &stage, &model, message)
             }
-            (None, _) => status,
+            (None, _) => (status, false),
         }
     }
 
@@ -178,14 +180,15 @@ impl Service {
     }
 
     /// Mark `model` unfit for `stage`'s purpose, route the stage again, and
-    /// word what comes next; a provider to connect is offered to the user.
+    /// word what comes next; a provider to connect is offered to the user,
+    /// and whether that request opened is returned with the words.
     fn learn_from_refusal(
         &self,
         record: &TaskRecord,
         stage: &StageNeed,
         model: &str,
         message: &str,
-    ) -> TaskStatus {
+    ) -> (TaskStatus, bool) {
         let purpose = stage.purpose.clone().unwrap_or_default();
         let said: String = message.chars().take(REASON_CHARS).collect();
         let reason = format!("the provider refused its request for {purpose}: {said}");
@@ -203,21 +206,24 @@ impl Service {
             routing::UNFIT_FILE
         );
         let Ok(snapshot) = self.snapshot() else {
-            return failed(format!("{lead} Run the task again."));
+            return (failed(format!("{lead} Run the task again.")), false);
         };
         let routed = self.route_stages(std::slice::from_ref(stage), Scope::Agent, &snapshot);
         let next = routed.first().expect("one stage routes to one pick");
         match (waits(&next.pick), &record.conversation) {
             (Some(waiting), Some(conversation)) => {
                 let for_what = format!("{} ({} stage)", record.title, stage.stage);
-                self.raise(conversation, for_what, stage.content(), waiting, None);
-                failed(format!("{lead} {}", next.reason))
+                let asked = self.raise(conversation, for_what, stage.content(), waiting, None);
+                (failed(format!("{lead} {}", next.reason)), asked)
             }
-            (Some(_), None) => failed(format!("{lead} {}", next.reason)),
-            (None, _) => failed(format!(
-                "{lead} Run the task again: it will use {}.",
-                next.pick.name().as_deref().map(bare_id).unwrap_or_default()
-            )),
+            (Some(_), None) => (failed(format!("{lead} {}", next.reason)), false),
+            (None, _) => (
+                failed(format!(
+                    "{lead} Run the task again: it will use {}.",
+                    next.pick.name().as_deref().map(bare_id).unwrap_or_default()
+                )),
+                false,
+            ),
         }
     }
 

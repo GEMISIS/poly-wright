@@ -183,18 +183,15 @@ impl Service {
         }
     }
 
-    /// The bare names `task`'s project agent's stage `stage` lists, each
-    /// once, in the order of the graph a dispatch of the agent runs now.
-    /// None for a task that is no project agent's, or whose agent waits
-    /// for a model.
+    /// The bare names `task`'s stage `stage` lists, each once, in the order
+    /// of the graph its run is made from now ([`Self::run_graph`]). None for
+    /// a task that is neither a project agent's nor the Media editor's, or
+    /// whose agent waits for a model.
     pub(crate) fn listed(&self, task: &TaskRecord, stage: &str) -> Vec<String> {
-        let Some(specialist) = self.project_specialist(&task.specialist) else {
+        let Some(graph) = self.run_graph(task) else {
             return Vec::new();
         };
-        let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
-            return Vec::new();
-        };
-        let named = stage_models(&definition.graph).into_iter();
+        let named = stage_models(&graph).into_iter();
         let models = named
             .filter(|named| named.stage == stage)
             .flat_map(|named| named.models);
@@ -202,6 +199,25 @@ impl Service {
         let mut seen = std::collections::BTreeSet::new();
         listed.retain(|name| seen.insert(name.clone()));
         listed
+    }
+
+    /// The graph `task`'s run is made from, as it would be made now: the
+    /// Media editor's for the file it changes, or a project agent's as a
+    /// dispatch routes it. `None` for any other agent, or one that waits
+    /// for a model.
+    fn run_graph(&self, task: &TaskRecord) -> Option<serde_json::Value> {
+        let edit = task
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.edit.as_ref());
+        if let Some(edit) = edit {
+            return self.edit_definition(&edit.path).ok().map(|made| made.graph);
+        }
+        let specialist = self.project_specialist(&task.specialist)?;
+        match self.ready(&specialist) {
+            Ok(Ready::Run(definition)) => Some(definition.graph),
+            _ => None,
+        }
     }
 }
 

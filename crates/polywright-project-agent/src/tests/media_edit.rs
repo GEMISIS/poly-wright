@@ -8,6 +8,7 @@ use std::io::Cursor;
 use polywright_agents::MEDIA_EDITOR_ID;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_core::capability::ModelInfo;
+use polywright_core::conversation::MessageContent;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore as _;
@@ -489,4 +490,134 @@ fn under_guide_me_the_editor_runs_once_the_user_says_so() {
     assert_eq!(started.specialist, MEDIA_EDITOR_ID);
     assert_eq!(started.attachments[0].name, "cover.png");
     h.stop();
+}
+
+/// Live run 10: the editor's model answered a picture edit with words,
+/// three times, and Leviath gave up on it.
+#[test]
+fn a_model_that_answers_without_the_picture_fails_in_plain_words_and_the_agent_is_told() {
+    let cover = picture(2, 2, [0, 0, 0, 255]);
+    let mut h = editing("art/cover.png", &cover, vec![muse(), gpt_image()]);
+    h.rig.reasoner.push(reply("The edit didn't work."));
+    // The run's record can't be read: the editor's one model is named.
+    let down = polywright_backend::BackendError::Unavailable("down".to_string());
+    h.rig.backend.inner.on_answered_models(Err(down));
+    let task = h.task_started();
+    let leviath = "the run failed: [no-media] stage 'edit' makes image, and 3 replies in a row \
+        carried none. The last one held text: \"I cannot edit that picture.\" (27 characters). \
+        A media model is not asked a fourth time: every reply is a paid generation. Check that \
+        the stage's model makes image on the provider it ran on (`lev models show <model>`).";
+    h.rig.backend.emit(
+        &task,
+        polywright_backend::TaskEvent::Accepted {
+            task: task.clone(),
+            run_id: "run_edit".to_string(),
+        },
+    );
+    h.rig.backend.emit(
+        &task,
+        polywright_backend::TaskEvent::Finished {
+            task: task.clone(),
+            status: TaskStatus::Failed {
+                message: leviath.to_string(),
+            },
+            result: None,
+        },
+    );
+    let record = ended(&mut h, &task);
+    let words = "gpt-image-1 answered 3 times in a row with words and no picture, so PolyWright \
+        didn't ask it again: each answer is paid for. It said: \u{201c}I cannot edit that \
+        picture.\u{201d}";
+    assert_eq!(
+        record.status,
+        TaskStatus::Failed {
+            message: words.to_string()
+        }
+    );
+    // The card comes first, then the Project Agent's turn on the news.
+    h.message(
+        "the task's card",
+        &|c| matches!(c, MessageContent::TaskFinished { task: ended, .. } if *ended == task),
+    );
+    let requests = h.requests(3);
+    let told = format!("{:?}", requests[2].history);
+    assert!(
+        told.contains("[PolyWright] A task you started failed."),
+        "{told}"
+    );
+    assert!(told.contains("Make the sky orange"), "{told}");
+    assert!(told.contains(MEDIA_EDITOR_ID), "{told}");
+    assert!(
+        told.contains("--- the task's words ---\\ngpt-image-1 answered 3 times"),
+        "{told}"
+    );
+    assert!(told.contains("Start nothing again yourself."), "{told}");
+    h.message("the Project Agent's words", &|c| {
+        *c == MessageContent::Text {
+            text: "The edit didn't work.".to_string(),
+        }
+    });
+    // The record was asked, and its failed read was taken as silence.
+    let asked = h.rig.backend.inner.calls().into_iter().any(|call| {
+        matches!(
+            call,
+            polywright_backend::fake::FakeBackendCall::AnsweredModels { .. }
+        )
+    });
+    assert!(asked);
+    h.stop();
+}
+
+/// A unit whose project holds a picture the Media editor changes with
+/// gpt-image-1 alone, and an edit task of it whose run is `run`.
+fn edited(run: &str) -> (Unit, polywright_core::task::TaskRecord) {
+    let rig = Rig::new(Vec::new());
+    rig.backend.inner.on_models(Ok(vec![muse(), gpt_image()]));
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/cover.png"), picture(2, 2, [0, 0, 0, 255])).unwrap();
+    std::fs::create_dir_all(root.join(".polywright")).unwrap();
+    std::fs::write(root.join(".polywright/project.toml"), "").unwrap();
+    let unit = rig.unit();
+    let mut record = super::records::task(1, TaskStatus::Succeeded, &[]);
+    record.specialist = MEDIA_EDITOR_ID.to_string();
+    record.run_id = Some(run.to_string());
+    record.landing = Some(polywright_core::task::TaskLanding {
+        edit: Some(polywright_core::task::FileEdit {
+            path: "art/cover.png".to_string(),
+            mime: "image/png".to_string(),
+        }),
+        ..Default::default()
+    });
+    (unit, record)
+}
+
+/// The model the editor's words name: the one the run's record says
+/// answered, else its one listed model when the record is silent, and none
+/// when the record names several.
+#[test]
+fn the_editor_s_model_is_named_from_the_run_s_record_first() {
+    let answered = |models: &[&str]| -> polywright_backend::fake::AnsweredReply {
+        Ok(Some(models.iter().map(|m| m.to_string()).collect()))
+    };
+    let (unit, record) = edited("run_named");
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(answered(&["openai/gpt-image-2"]));
+    assert_eq!(
+        unit.service.answered_by(&record, Some("edit")),
+        Some("gpt-image-2".to_string())
+    );
+    let (unit, record) = edited("run_silent");
+    assert_eq!(
+        unit.service.answered_by(&record, Some("edit")),
+        Some("gpt-image-1".to_string())
+    );
+    let (unit, record) = edited("run_several");
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(answered(&["gpt-image-1", "gpt-image-2"]));
+    assert_eq!(unit.service.answered_by(&record, Some("edit")), None);
 }

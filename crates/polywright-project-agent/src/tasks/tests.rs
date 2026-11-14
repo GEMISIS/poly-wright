@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use polywright_backend::{BackendStatus, InteractionKind};
+use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;

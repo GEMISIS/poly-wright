@@ -86,6 +86,9 @@ impl Service {
         let Some(spec) = agent.tools.iter().find(|tool| tool.name == name) else {
             return Err(unknown_tool(name, agent));
         };
+        if let Some(refused) = self.nothing_started(id, name) {
+            return Err(refused);
+        }
         // Arguments the provider could not parse come as their text: say
         // where it goes wrong, rather than echo a whole panel back.
         if let Value::String(raw) = &call.arguments {

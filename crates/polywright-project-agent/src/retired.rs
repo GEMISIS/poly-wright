@@ -285,9 +285,11 @@ impl Service {
                 }
             }
             (Err(waiting), _) => {
+                // The request's card speaks for the failure when it opens.
                 if let Some(conversation) = &record.conversation {
                     let for_what = format!("{} ({} stage)", record.title, stage.stage);
-                    self.raise(conversation, for_what, stage.content(), *waiting, None);
+                    live.asked =
+                        self.raise(conversation, for_what, stage.content(), *waiting, None);
                 }
                 failed(format!(
                     "{gone}, and no other connected model makes {purpose}. PolyWright asked \

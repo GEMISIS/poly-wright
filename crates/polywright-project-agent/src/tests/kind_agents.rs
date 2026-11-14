@@ -273,6 +273,8 @@ fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
     h.say(&conversation, "Draw the opening shot");
     let task = h.task_started();
     h.rig.backend.wait_started(1);
+    // Its failure gives the Project Agent a turn on the news first.
+    h.rig.reasoner.push(reply("The frame failed."));
     super::task_tools::finish(
         &h,
         &task,
@@ -286,6 +288,11 @@ fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
             matches!(e, Event::TaskUpdated(record)
             if record.id == task && record.status.is_terminal())
         })
+    });
+    h.message("the Project Agent's words on it", &|c| {
+        *c == MessageContent::Text {
+            text: "The frame failed.".to_string(),
+        }
     });
     let again = |id: &str, specialist: Option<&str>| {
         let mut args = json!({"from": task.0, "title": id, "task": "Try again"});
