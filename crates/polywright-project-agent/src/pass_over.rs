@@ -22,7 +22,8 @@
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::capability::limits::{self, Reach, makers_for};
 use polywright_core::capability::lookup::Query;
-use polywright_core::capability::resolve::{Catalog, StageNeed};
+use polywright_core::capability::resolve::{Catalog, StageNeed, bare_id};
+use polywright_core::capability::routing::makers_of;
 use polywright_core::capability::{Direction, overlaps};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindDef, PartSlot};
@@ -132,28 +133,98 @@ pub(crate) fn passed_over_words(passed: &PassedOver) -> String {
 /// ([`left_out`]).
 pub(crate) const LEFT_OUT: &str = "left_out";
 
-/// What a run started without some models reads before it works: what
-/// [`passed_over_words`] says, that a model left out made nothing, and
-/// which model its stage starts on. Only what is certain: Leviath may
-/// move the stage on to the next model it lists when that one fails.
-pub(crate) fn told_words(passed: &PassedOver) -> String {
-    format!(
-        "{} A model the run left out made nothing in it: never credit one with a take. The \
-         {stage} stage starts on {started}, and may move on to another model it lists if that \
-         one fails: when you name its model, say the stage starts on {started}.",
-        passed_over_words(passed),
-        stage = passed.stage,
-        started = passed.started,
-    )
+/// The bare names of the models set up for a stage, as `served` reads them
+/// for its need: empty when none is, or when that cannot be read.
+pub(crate) type Served<'a> = &'a dyn Fn(&StageNeed) -> Vec<String>;
+
+/// What the stages of `graph` that make media start on: one line for each
+/// of `needs` that writes something beyond text, naming the model it
+/// starts on and the ones after it. Only the listed models that are set up
+/// (`served`) are named, in the order the graph lists them (so after any
+/// pass-over): Leviath skips one no connected provider serves, so the
+/// first of these is where the stage really starts. A stage with none, or
+/// none that can be read, gets no line. Bare names only. Empty when no
+/// stage makes media or lists models.
+fn starting_lines(graph: &Value, needs: &[StageNeed], served: Served<'_>) -> Vec<String> {
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    let mut lines = Vec::new();
+    for need in needs.iter().filter(|need| !need.writes.is_empty()) {
+        let stage = stages.clone().find(|stage| stage["name"] == need.stage);
+        let listed = stage.and_then(|stage| stage["model"]["models"].as_array());
+        let listed: Vec<&str> = (listed.into_iter().flatten())
+            .filter_map(|entry| entry["model"].as_str())
+            .map(bare_id)
+            .collect();
+        // What is set up is read only for a stage that lists models.
+        let set_up = match listed.is_empty() {
+            true => Vec::new(),
+            false => served(need),
+        };
+        let names: Vec<&str> = (listed.into_iter())
+            .filter(|name| set_up.iter().any(|up| bare_id(up) == *name))
+            .collect();
+        let Some((first, rest)) = names.split_first() else {
+            continue;
+        };
+        let after = match rest.is_empty() {
+            true => "no model after it".to_string(),
+            false => format!("then, in order, {}", rest.join(", ")),
+        };
+        lines.push(format!(
+            "The {} stage starts on {first}, {after}.",
+            need.stage
+        ));
+    }
+    lines
 }
 
-/// The `left_out` input of a run whose plan is `plan`: which models it
-/// left out of a stage and which it starts on ([`told_words`]), declared
-/// at launch on a graph that lacks it ([`crate::declared::declare_context`]).
-/// `None` for a run nothing was left out of.
-pub(crate) fn left_out(plan: Option<&ItemPlan>) -> Option<(String, String)> {
-    let passed = plan?.passed_over.as_ref()?;
-    Some((LEFT_OUT.to_string(), told_words(passed)))
+/// What a run reads before it works of the models its media stages make
+/// things on: when it started without some, what [`passed_over_words`]
+/// says and that a model left out made nothing; then each media stage's
+/// starting model and the rest ([`starting_lines`]); then that a stage
+/// moves on to a later model only when an earlier one cannot make the
+/// thing, and that PolyWright's record of the take, not the run, knows
+/// which model made a file. `None` when there is nothing to say.
+pub(crate) fn told_words(
+    passed: Option<&PassedOver>,
+    (graph, needs): (&Value, &[StageNeed]),
+    served: Served<'_>,
+) -> Option<String> {
+    let lines = starting_lines(graph, needs, served);
+    if passed.is_none() && lines.is_empty() {
+        return None;
+    }
+    let mut words = Vec::new();
+    if let Some(passed) = passed {
+        words.push(passed_over_words(passed));
+        words.push(
+            "A model the run left out made nothing in it: never credit one with a take."
+                .to_string(),
+        );
+    }
+    words.extend(lines);
+    words.push(
+        "A stage moves to a later model only if an earlier one cannot make the thing. \
+         PolyWright's record of the take, not this run, knows which model made a file: when \
+         you name a model, say the stage starts on it, and never guess."
+            .to_string(),
+    );
+    Some(words.join(" "))
+}
+
+/// The `left_out` input of a run whose plan is `plan` and graph `graph`:
+/// which models it left out of a stage and which its media stages start on
+/// ([`told_words`]), declared at launch on a graph that lacks it
+/// ([`crate::declared::declare_context`]). `None` for a run with no media
+/// stage and nothing left out.
+pub(crate) fn left_out(
+    plan: Option<&ItemPlan>,
+    (graph, needs): (&Value, &[StageNeed]),
+    served: Served<'_>,
+) -> Option<(String, String)> {
+    let passed = plan.and_then(|plan| plan.passed_over.as_ref());
+    let told = told_words(passed, (graph, needs), served)?;
+    Some((LEFT_OUT.to_string(), told))
 }
 
 /// `result`, of the finished task `record` that ended as `status`, with
@@ -179,6 +250,40 @@ pub(crate) fn note_passed_over(
 }
 
 impl Service {
+    /// The `left_out` input of the run of `args` over `graph` and `plan`
+    /// ([`left_out`]), its stages worked out from the agent as the run
+    /// is launched.
+    pub(crate) fn told_models(
+        &self,
+        args: &DispatchArgs,
+        graph: &Value,
+        plan: Option<&ItemPlan>,
+    ) -> Option<(String, String)> {
+        let needs = match (self.project_specialist(&args.specialist), self.kinds()) {
+            (Some(specialist), Ok((kinds, registry))) => {
+                repair::stage_needs_for(&specialist, graph, &kinds, &registry)
+            }
+            _ => Vec::new(),
+        };
+        // The models set up are read once, and only when some media stage
+        // lists models: a run with none costs no read.
+        let read = std::cell::OnceCell::new();
+        let served = |need: &StageNeed| -> Vec<String> {
+            let snapshot = read.get_or_init(|| self.snapshot().ok());
+            let Some(snapshot) = snapshot else {
+                return Vec::new();
+            };
+            let catalog = Catalog {
+                models: &snapshot.0,
+                providers: &snapshot.1,
+                order: &snapshot.2,
+            };
+            let makers = makers_of(need, &catalog, &self.unfit_marks());
+            makers.into_iter().map(|maker| maker.model).collect()
+        };
+        left_out(plan, (graph, &needs), &served)
+    }
+
     /// Start the task of `args`, whose graph is `graph` and plan `plan`,
     /// without the models recorded as unable to make as long a sound or
     /// clip as the spec of the part it fills asks for, or as making a

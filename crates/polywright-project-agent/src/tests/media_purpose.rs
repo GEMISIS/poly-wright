@@ -260,7 +260,8 @@ fn a_configured_lyria_model_runs_when_the_blueprint_declares_it() {
             "maintained",
             "live_view_protocol",
             "focus",
-            "project_map"
+            "project_map",
+            "left_out"
         ])
     );
     // A plan that failed fails the run; one cut off at its limit renders
