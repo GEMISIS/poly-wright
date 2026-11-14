@@ -32,6 +32,7 @@ mod caps;
 mod explorer;
 mod resolver;
 mod setup;
+mod stable;
 mod validators;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
