@@ -449,8 +449,27 @@ impl Service {
         if known.is_empty() {
             return None;
         }
-        let panels = crate::gaps::project_panels(&self.project.root);
-        commands_text(&known, &crate::gaps::run_buttons(&panels))
+        commands_text(&known, &crate::gaps::run_buttons(&self.button_panels()))
+    }
+
+    /// The panels whose Run buttons count now, each with its file's text:
+    /// the panels' files as they read now ([`crate::gaps::project_panels`]),
+    /// less any the panel host lists as failed (it did not parse, or its
+    /// check found problems), which the window cannot show. With no host
+    /// started (`polywright chat`) nothing is listed, so every panel that
+    /// reads counts. The one reading of both the `commands` context and
+    /// run_job, so the two never disagree; it starts no host and runs no
+    /// check.
+    pub(crate) fn button_panels(&self) -> Vec<(panel_spec::spec::PanelSpec, String)> {
+        let failed: Vec<String> = crate::panel_host::lock(&self.panels.hosted)
+            .values()
+            .filter(|hosted| hosted.failed())
+            .map(|hosted| hosted.id.clone())
+            .collect();
+        crate::gaps::project_panels(&self.project.root)
+            .into_iter()
+            .filter(|(spec, _)| !failed.contains(&spec.panel_id))
+            .collect()
     }
 
     /// The project's command items, each with what it declares; one whose

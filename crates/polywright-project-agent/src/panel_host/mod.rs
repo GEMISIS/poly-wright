@@ -580,9 +580,19 @@ impl Service {
         }
     }
 
-    /// Handle a [`PanelCommand`] from a panel on screen.
+    /// Handle a [`PanelCommand`] from a panel on screen, or from
+    /// `polywright chat`. Every command but an answer to a run's approval
+    /// or a stop starts the panel host first. Those two touch that run
+    /// alone and start nothing, so `polywright chat` answers a job's
+    /// approval with no host started.
     pub(crate) fn panel(self: &Arc<Self>, command: PanelCommand) {
-        self.start_panels();
+        let run_only = matches!(
+            command,
+            PanelCommand::Approve { .. } | PanelCommand::Cancel { .. }
+        );
+        if !run_only {
+            self.start_panels();
+        }
         match command {
             PanelCommand::Resolve { panel, requests } => {
                 self.spawn(Box::new(move |service| {
@@ -791,11 +801,18 @@ impl Service {
         }
     }
 
-    /// The title of the panel `panel`, or its id when it isn't known.
+    /// The title of the panel `panel`: as the host lists it, else as its
+    /// file says (no host is started in `polywright chat`), else its id.
     pub(crate) fn panel_title(&self, panel: &str) -> String {
-        lock(&self.panels.hosted)
+        let hosted = lock(&self.panels.hosted)
             .get(panel)
-            .map_or_else(|| panel.to_owned(), |known| known.title.clone())
+            .map(|known| known.title.clone());
+        hosted.unwrap_or_else(|| {
+            crate::gaps::project_panels(&self.project.root)
+                .into_iter()
+                .find(|(spec, _)| spec.panel_id == panel)
+                .map_or_else(|| panel.to_owned(), |(spec, _)| spec.title)
+        })
     }
 
     /// The user asked the Project Agent to fix the panel `panel`'s
