@@ -186,7 +186,6 @@ regions = [
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["ARCHITECTURE.md", "DESIGN.md", "docs/ARCHITECTURE.md", "docs/architecture.md", "README.md"] } },
     # The tracked file list, so discover starts from facts. Empty outside git.
     { name = "repo_files", kind = "pinned", budget = "3%", volatility = "stable", seed = { command = "git ls-files" } },
-    { name = "plan", kind = "pinned", budget = "5%" },
     # Why the task cannot be done as asked, written by `plan` before it takes
     # the `blocked` edge. The summary leads with it.
     { name = "blockers", kind = "pinned", budget = "1%" },
@@ -195,8 +194,27 @@ regions = [
     { name = "stuck_report", kind = "pinned", budget = "1%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     # ── Discovery: written by discover, read by every later stage ──
-    { name = "discovery", kind = "pinned", budget = "4%", required = true, required_message = "Populate `discovery` (context_write) with this project's build system, test runner, layout and conventions before leaving the discover stage.", volatility = "grows" },
-    { name = "workflow", kind = "pinned", budget = "2%", required = true, required_message = "Populate `workflow` (context_write) with the tier and the literal BASELINE / VERIFY / DONE WHEN lines before leaving the discover stage.", volatility = "grows" },
+    { name = "discovery", kind = "pinned", budget = "4%", required = true, required_message = "Populate `discovery` (context_write) with this project's build system, test runner, layout and conventions before leaving the discover stage.", volatility = "stable" },
+    { name = "workflow", kind = "pinned", budget = "2%", required = true, required_message = "Populate `workflow` (context_write) with the tier and the literal BASELINE / VERIFY / DONE WHEN lines before leaving the discover stage.", volatility = "stable" },
+    # Stable or not, region by region. Leviath sends stable regions first,
+    # then growing ones, then the rest, and on the first call of every stage
+    # a prefix cache reads only the blocks ahead of the first one that
+    # changed. Declaring says what is true; it fails no write.
+    # Inside the stable tier the file order holds, and a prefix cache reads
+    # only up to the first block that changed, so the stable regions follow
+    # the order their stages first write them: discovery, workflow, plan,
+    # baseline.
+    #   discovery  written by discover, read by every later stage: stable
+    #   workflow   written by discover, read by every later stage: stable
+    #   plan       written by plan; reassess may rewrite it once: stable
+    #   baseline   written by implement before its first edit: stable
+    # Not `grows` any more, so Leviath's re-entry note (convergence.rs)
+    # no longer counts discovery and workflow; no edge leads back to
+    # discover, so it never told a stage about them.
+    #   verify_*   cleared and written by every implement visit: rewritten
+    #   blockers, stuck_report, error_report: written on an abnormal end,
+    #              by whichever stage it is: left undeclared
+    { name = "plan", kind = "pinned", budget = "5%", volatility = "stable" },
     # The test state before any change, each step's exit status, and every
     # error and warning line it already printed (under `pre-existing
     # lines:`, a repeated line once with its count), so a regression can
@@ -207,7 +225,7 @@ regions = [
     # held only test results.
     # Sized like the four `verify_*` regions together, since it holds what
     # all four steps already printed.
-    { name = "baseline", kind = "pinned", budget = { percent = "4%", max = 24000 } },
+    { name = "baseline", kind = "pinned", budget = { percent = "4%", max = 24000 }, volatility = "stable" },
     # implement's last VERIFY, a region per step, each leading with its
     # outcome (passed, failed or not_run), then the command, its exit status
     # and its error and warning lines, or why it could not run. The edge

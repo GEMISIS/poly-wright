@@ -176,7 +176,7 @@ regions = [
     # fills it in from the catalog itself.
     { name = "guide", kind = "pinned", budget = "8%", volatility = "stable", seed = { literal = "" } },
     # The briefs, one per panel, as the plan wrote them.
-    { name = "plan", kind = "pinned", budget = "5%" },
+    { name = "plan", kind = "pinned", budget = "5%", volatility = "stable" },
     # The writers' answers, and why one failed.
     { name = "panel_reports", kind = "clearable", budget = { percent = "6%", max = 16000 } },
     { name = "error_report", kind = "pinned", budget = "1%" },
