@@ -144,3 +144,32 @@ fn a_reason_said_as_a_sentence_loses_its_own_full_stop() {
         "its task belongs to no conversation"
     );
 }
+
+#[test]
+fn only_a_repeated_length_miss_says_the_model_made_this_length_before() {
+    use chrono::Utc;
+    use polywright_core::capability::limits::Landed;
+    let landed = || {
+        let take = Landed {
+            asked: 45.0,
+            made: 48.17,
+            at: Utc::now(),
+        };
+        Some(("tune-pro".to_owned(), take))
+    };
+    // The same shortfall twice that is no length miss, on a model with a
+    // landed take at the part's length: the reason alone.
+    let looped = repair(vec![vec![not_a_loop()], vec![not_a_loop()]]);
+    assert_eq!(stalled_reason(&looped, landed()), STALLED);
+    // A length miss: the words follow; with no landed take, they don't.
+    let long = |found: &str| length(found, Some(Off::Over));
+    let missed = repair(vec![vec![long("one of 62.7 s")], vec![long("one of 63 s")]]);
+    assert_eq!(
+        stalled_reason(&missed, landed()),
+        format!(
+            "{STALLED}; tune-pro made this length before (48.2 s when asked for 45 s) and missed \
+             it this time"
+        )
+    );
+    assert_eq!(stalled_reason(&missed, None), STALLED);
+}

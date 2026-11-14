@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{Limits, Observed, TIMED, exceeds, makers_for};
+use super::{Landed, Limits, Observed, TIMED, exceeds, makers_for};
 use crate::capability::purposes;
 use crate::capability::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id};
 use crate::capability::routing::{UnfitMarks, resolve_routed};
@@ -297,9 +297,11 @@ pub struct MediaLimit {
     /// The least it makes when asked for less, in seconds, when a take
     /// showed it ([`Observed::least`]).
     pub least: Option<f64>,
+    /// The takes it landed ([`Observed::landed`]), shortest asked first.
+    pub landed: Vec<Landed>,
     /// Whether the row shows something takes taught, which forgetting
-    /// removes ([`super::forget_seen`]): an overrun, or a shortfall that is
-    /// the number it shows. A shortfall under a correction or a documented
+    /// removes ([`super::forget_seen`]): an overrun, a landed take, or a
+    /// shortfall that is the number it shows. A shortfall under a correction or a documented
     /// limit shows nothing, so forgetting it would change nothing seen.
     pub learned: bool,
 }
@@ -331,12 +333,16 @@ impl MediaLimit {
             },
             _ => LimitSource::Unknown,
         };
-        let learned = seen.overrun.is_some() || source == LimitSource::Seen;
+        let learned =
+            seen.overrun.is_some() || !seen.landed.is_empty() || source == LimitSource::Seen;
+        let mut landed = seen.landed.clone();
+        landed.sort_by(|a, b| a.asked.total_cmp(&b.asked));
         Self {
             model: model.to_string(),
             seconds: seen.limit(),
             source,
             least: seen.least(),
+            landed,
             learned,
         }
     }

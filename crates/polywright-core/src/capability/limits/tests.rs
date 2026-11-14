@@ -70,20 +70,13 @@ fn kind(id: &str, (slot, mime, words): (&str, &str, &str), spec: serde_json::Val
 fn only_a_shortfall_is_noted_by_the_bare_model_and_the_longest_is_kept() {
     let mut limits = Limits::new();
     // A sound that met what was asked, within the tolerance a landed
-    // length is held to, never writes.
-    assert!(!note_take(
-        &mut limits,
-        "lyria-3-clip-preview",
-        (60.0, 60.0),
-        at()
-    ));
-    assert!(!note_take(
-        &mut limits,
-        "lyria-3-clip-preview",
-        (60.0, 59.6),
-        at()
-    ));
-    assert!(limits.is_empty());
+    // length is held to, is kept as landed once; another at that length
+    // is no news, and neither is a shortfall.
+    assert!(note_take(&mut limits, "lyria-002", (60.0, 60.0), at()));
+    assert!(!note_take(&mut limits, "lyria-002", (60.0, 59.6), at()));
+    let landed = &limits["lyria-002"];
+    assert_eq!((landed.landed.len(), landed.made()), (1, None));
+    limits.clear();
     // A shortfall does, by the model's bare name, however the route names
     // it.
     assert!(note_take(
@@ -271,7 +264,7 @@ fn every_purpose_the_table_names_is_known() {
 }
 
 /// Limits read the way the settings read them.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Kept {
     #[serde(deserialize_with = "read_kept")]
     limits: Limits,
@@ -386,17 +379,17 @@ fn a_shortfall_still_records_beside_an_overrun() {
 }
 
 #[test]
-fn a_take_within_what_was_asked_writes_nothing() {
+fn a_take_within_what_was_asked_at_a_length_kept_writes_nothing() {
     let mut limits = Limits::new();
-    // Near the band's edges: 40.6 and 49.4 s of 45 s land.
-    assert!(!note_take(&mut limits, "pro", (45.0, 49.4), at()));
+    // Near the band's edges: 40.6 and 49.4 s of 45 s land, and only the
+    // first is kept.
+    assert!(note_take(&mut limits, "pro", (45.0, 49.4), at()));
     assert!(!note_take(&mut limits, "pro", (45.0, 40.6), at()));
-    assert!(limits.is_empty());
+    assert_eq!(record(&limits, "pro").landed.len(), 1);
     // One that agrees with the records kept writes nothing either.
-    note_take(&mut limits, "pro", (45.0, 54.9), at());
     note_take(&mut limits, "pro", (120.0, 90.0), at());
     let kept = limits.clone();
-    assert!(!note_take(&mut limits, "pro", (60.0, 60.0), at()));
+    assert!(!note_take(&mut limits, "pro", (45.0, 45.0), at()));
     assert_eq!(limits, kept);
 }
 
@@ -409,10 +402,11 @@ fn a_take_that_lands_where_a_record_says_the_model_cannot_reach_corrects_it() {
     assert!(note_take(&mut limits, "pro", (45.0, 46.0), at()));
     let pro = record(&limits, "pro");
     assert_eq!((pro.least(), pro.made()), (None, Some(90.0)));
-    // 120 s lands: the shortfall is dropped too, and a record of nothing
-    // is no record.
+    // 120 s lands: the shortfall is dropped too, and both landed takes
+    // are kept.
     assert!(note_take(&mut limits, "pro", (120.0, 118.0), at()));
-    assert!(limits.is_empty());
+    let pro = record(&limits, "pro");
+    assert_eq!((pro.made(), pro.landed.len()), (None, 2));
     // A documented limit stays: only what was learned is corrected.
     let mut documented = Limits::new();
     note_take(&mut documented, "clip", (60.0, 30.8), at());
@@ -464,4 +458,290 @@ fn a_model_reaches_a_length_not_over_its_most_nor_under_its_least() {
     assert_eq!(reach(&limits, "google/pro", 45.0), Reach::Long(54.9));
     assert!(reach(&limits, "lyria-002", 45.0).reaches());
     assert!(!Reach::Short(1.0).reaches());
+}
+
+/// `at()` and `minutes` later.
+fn later(minutes: i64) -> DateTime<Utc> {
+    at() + chrono::Duration::minutes(minutes)
+}
+
+/// `record`, its times left out: what it says, whenever it was learned.
+fn timeless(record: &Observed) -> Observed {
+    let mut record = record.clone();
+    for take in &mut record.landed {
+        take.at = at();
+    }
+    if let Some(short) = &mut record.seconds {
+        short.at = at();
+    }
+    if let Some(over) = &mut record.overrun {
+        over.at = at();
+    }
+    record
+}
+
+#[test]
+fn landed_at_45_then_overran_at_45_keeps_no_overrun_and_reaches_45_and_30() {
+    let mut limits = Limits::new();
+    assert!(note_take(&mut limits, "pro", (45.0, 48.17), at()));
+    // The miss the landed take shows wrong is variance: nothing is written.
+    assert!(!note_take(&mut limits, "pro", (45.0, 62.667), later(1)));
+    let pro = record(&limits, "pro");
+    assert_eq!(pro.least(), None);
+    let landed = pro.reached(45.0).unwrap();
+    assert_eq!((landed.asked, landed.made, landed.at), (45.0, 48.17, at()));
+    assert_eq!(reach(&limits, "pro", 45.0), Reach::Reaches);
+    assert_eq!(reach(&limits, "pro", 30.0), Reach::Reaches);
+}
+
+#[test]
+fn landed_and_overran_at_45_end_with_the_same_record_in_either_order() {
+    let mut landed_first = Limits::new();
+    note_take(&mut landed_first, "pro", (45.0, 48.17), at());
+    note_take(&mut landed_first, "pro", (45.0, 62.667), later(1));
+    let mut missed_first = Limits::new();
+    assert!(note_take(&mut missed_first, "pro", (45.0, 62.667), at()));
+    // The landed take clears the miss, as before, and is kept.
+    assert!(note_take(&mut missed_first, "pro", (45.0, 48.17), later(1)));
+    assert_eq!(
+        timeless(record(&landed_first, "pro")),
+        timeless(record(&missed_first, "pro"))
+    );
+    for asked in [30.0, 45.0] {
+        assert_eq!(reach(&missed_first, "pro", asked), Reach::Reaches);
+    }
+}
+
+#[test]
+fn landed_at_45_then_fell_short_at_45_keeps_no_shortfall_and_no_ceiling() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "lyria-002", (45.0, 44.0), at());
+    assert!(!note_take(&mut limits, "lyria-002", (45.0, 30.0), later(1)));
+    assert_eq!(record(&limits, "lyria-002").made(), None);
+    assert_eq!(reach(&limits, "lyria-002", 40.0), Reach::Reaches);
+    assert_eq!(reach(&limits, "lyria-002", 45.0), Reach::Reaches);
+    let makers = [model("google", "lyria-002", &["audio/*"], true)];
+    assert_eq!(ceiling(&makers, &limits), None);
+    // The other order ends with the same record.
+    let mut missed_first = Limits::new();
+    note_take(&mut missed_first, "lyria-002", (45.0, 30.0), at());
+    note_take(&mut missed_first, "lyria-002", (45.0, 44.0), later(1));
+    assert_eq!(
+        timeless(record(&limits, "lyria-002")),
+        timeless(record(&missed_first, "lyria-002"))
+    );
+}
+
+#[test]
+fn an_overrun_a_landed_take_does_not_contradict_is_kept() {
+    // Landed at 60 s, then made 55 s of a 30 s ask: 55 s is within what a
+    // 60 s spec admits, so nothing says the overrun is wrong.
+    let mut limits = Limits::new();
+    note_take(&mut limits, "pro", (60.0, 61.0), at());
+    assert!(note_take(&mut limits, "pro", (30.0, 55.0), later(1)));
+    assert_eq!(reach(&limits, "pro", 30.0), Reach::Long(55.0));
+    assert_eq!(reach(&limits, "pro", 60.0), Reach::Reaches);
+}
+
+#[test]
+fn an_overrun_with_no_landed_take_is_a_limit_as_before() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "pro", (45.0, 62.667), at());
+    assert_eq!(reach(&limits, "pro", 45.0), Reach::Long(62.667));
+}
+
+#[test]
+fn a_shortfall_at_45_with_a_landed_take_at_30_only_is_short_as_before() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "clip", (30.0, 29.0), at());
+    note_take(&mut limits, "clip", (45.0, 30.8), later(1));
+    assert_eq!(reach(&limits, "clip", 45.0), Reach::Short(30.8));
+    assert_eq!(reach(&limits, "clip", 30.0), Reach::Reaches);
+}
+
+#[test]
+fn a_landed_take_at_45_does_not_make_a_missed_60_reachable() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "clip", (45.0, 46.0), at());
+    note_take(&mut limits, "clip", (60.0, 46.0), later(1));
+    assert_eq!(reach(&limits, "clip", 60.0), Reach::Short(46.0));
+    assert_eq!(reach(&limits, "clip", 45.0), Reach::Reaches);
+}
+
+#[test]
+fn the_user_s_correction_wins_over_a_landed_take() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "clip", (45.0, 46.0), at());
+    documented::correct(&mut limits, "clip", 30.0, later(1));
+    assert_eq!(reach(&limits, "clip", 45.0), Reach::Short(30.0));
+    // A documented limit the model was seen to beat does not.
+    let mut documented = Limits::new();
+    note_take(&mut documented, "clip", (45.0, 46.0), at());
+    documented::note_documented(&mut documented, "clip", (30.0, "https://x"), later(1));
+    assert_eq!(reach(&documented, "clip", 45.0), Reach::Reaches);
+}
+
+#[test]
+fn the_first_landed_take_at_a_length_is_kept_and_past_the_most_the_one_kept_longest_goes() {
+    let mut limits = Limits::new();
+    assert!(note_take(&mut limits, "pro", (45.0, 46.0), at()));
+    // Another at the same length, or one within its band, is no news.
+    assert!(!note_take(&mut limits, "pro", (45.0, 44.0), later(1)));
+    assert!(!note_take(&mut limits, "pro", (46.0, 46.0), later(2)));
+    assert_eq!(record(&limits, "pro").landed.len(), 1);
+    // Past the most kept, the oldest goes.
+    for step in 0..LANDED_KEPT as i64 {
+        let asked = 100.0 + 50.0 * step as f64;
+        assert!(note_take(
+            &mut limits,
+            "pro",
+            (asked, asked),
+            later(10 + step)
+        ));
+    }
+    let pro = record(&limits, "pro");
+    assert_eq!(pro.landed.len(), LANDED_KEPT);
+    assert!(pro.reached(45.0).is_none());
+    assert!(pro.reached(100.0).is_some());
+}
+
+#[test]
+fn forgetting_what_was_seen_drops_the_landed_takes_too() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "pro", (45.0, 46.0), at());
+    assert!(forget_seen(&mut limits, "pro"));
+    assert!(limits.is_empty());
+}
+
+#[test]
+fn a_landed_take_raises_the_ceiling_to_the_longer_of_asked_and_made() {
+    // Documented at 30 s; it made 40.6 s of a 45 s ask, which landed: the
+    // model makes a 45 s part, so the ceiling is 45.
+    let mut limits = Limits::new();
+    note_take(&mut limits, "lyria-002", (45.0, 40.6), at());
+    documented::note_documented(&mut limits, "lyria-002", (30.0, "https://x"), later(1));
+    let makers = [model("google", "lyria-002", &["audio/*"], true)];
+    assert_eq!(ceiling(&makers, &limits), Some(45.0));
+    // One that made more than it was asked counts what it made.
+    note_take(&mut limits, "lyria-002", (55.0, 58.0), later(2));
+    assert_eq!(ceiling(&makers, &limits), Some(58.0));
+    // A landed take alone is no ceiling: nothing is known to be short.
+    let mut landed = Limits::new();
+    note_take(&mut landed, "lyria-002", (45.0, 44.0), at());
+    assert_eq!(ceiling(&makers, &landed), None);
+    // Under the user's correction, the correction is the ceiling.
+    documented::correct(&mut limits, "lyria-002", 20.0, later(3));
+    assert_eq!(ceiling(&makers, &limits), Some(20.0));
+}
+
+#[test]
+fn the_design_check_and_reach_agree_at_every_length_around_a_landed_take() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "clip", (45.0, 40.6), at());
+    documented::note_documented(&mut limits, "clip", (30.0, "https://x"), later(1));
+    let seen = record(&limits, "clip");
+    let most = seen.ceiling().unwrap();
+    let (low, high) = panel_spec::contract::media::band(45.0);
+    let (_, most_high) = panel_spec::contract::media::band(most);
+    let lengths = [
+        10.0,
+        30.0,
+        low - 0.1,
+        low,
+        40.6,
+        45.0,
+        high,
+        high + 0.1,
+        most_high,
+        most_high + 0.1,
+        60.0,
+        120.0,
+    ];
+    for asked in lengths {
+        let refused = exceeds(asked, most);
+        let short = matches!(seen.reach(asked), Reach::Short(_));
+        assert_eq!(refused, short, "{asked}");
+    }
+    // A user's correction under the landed length: both refuse it.
+    documented::correct(&mut limits, "clip", 30.0, later(2));
+    let seen = record(&limits, "clip");
+    assert!(exceeds(45.0, seen.ceiling().unwrap()));
+    assert_eq!(seen.reach(45.0), Reach::Short(30.0));
+}
+
+#[test]
+fn an_unmeasured_landing_drops_what_it_contradicts_and_keeps_no_take() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "pro", (45.0, 62.0), at());
+    assert!(landing_is_news(&limits, "pro", 45.0));
+    assert!(note_landed(
+        &mut limits,
+        "google/pro",
+        (45.0, None),
+        later(1)
+    ));
+    // The overrun was all the record held: it goes.
+    assert!(limits.is_empty());
+    // With no record, an unmeasured landing writes nothing.
+    assert!(!note_landed(&mut limits, "pro", (45.0, None), later(2)));
+    assert!(limits.is_empty());
+    // A landing at a length kept is no news; one at a new length is.
+    note_take(&mut limits, "pro", (45.0, 46.0), later(3));
+    assert!(!landing_is_news(&limits, "pro", 45.0));
+    assert!(landing_is_news(&limits, "pro", 60.0));
+    assert!(landing_is_news(&limits, "other", 45.0));
+    assert_eq!(landed_at(&limits, "google/pro", 45.0).unwrap().made, 46.0);
+    assert!(landed_at(&limits, "other", 45.0).is_none());
+    // A kept shortfall a landing at 45 s shows wrong makes it news.
+    let mut short = Limits::new();
+    note_take(&mut short, "clip", (30.0, 30.0), at());
+    note_take(&mut short, "clip", (60.0, 30.8), later(1));
+    assert!(!landing_is_news(&short, "clip", 30.0));
+    assert!(landing_is_news(&short, "clip", 45.0));
+}
+
+#[test]
+fn a_record_kept_before_landed_takes_were_kept_reads_as_before() {
+    let text = r#"
+        [limits.lyria-3-pro-preview.overrun]
+        asked = 45.0
+        made = 62.667
+        at = "2026-10-29T10:00:00Z"
+    "#;
+    let kept: Kept = toml::from_str(text).unwrap();
+    let pro = record(&kept.limits, "lyria-3-pro-preview");
+    assert!(pro.landed.is_empty());
+    assert_eq!(reach(&kept.limits, "pro", 45.0), Reach::Reaches);
+    assert_eq!(
+        reach(&kept.limits, "lyria-3-pro-preview", 45.0),
+        Reach::Long(62.667)
+    );
+    // A record with landed takes writes them, and one without writes none.
+    let written = toml::to_string(&kept).unwrap();
+    assert!(!written.contains("landed"), "{written}");
+}
+
+#[test]
+fn a_row_carries_the_landed_takes_shortest_first_and_they_can_be_forgotten() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "pro", (45.0, 48.17), at());
+    note_take(&mut limits, "pro", (30.0, 31.0), later(1));
+    let row = MediaLimit::of("pro", record(&limits, "pro"));
+    let asked: Vec<f64> = row.landed.iter().map(|take| take.asked).collect();
+    assert_eq!(asked, [30.0, 45.0]);
+    assert!(row.learned);
+    assert_eq!((row.seconds, row.least), (None, None));
+}
+
+#[test]
+fn only_the_landed_lengths_the_record_still_reaches_are_said() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "clip", (45.0, 46.0), at());
+    note_take(&mut limits, "clip", (12.5, 12.0), later(1));
+    let lengths: Vec<f64> = record(&limits, "clip").reached_lengths().collect();
+    assert_eq!(lengths, [12.5, 45.0]);
+    // A correction to 30 s puts 45 s out of reach.
+    documented::correct(&mut limits, "clip", 30.0, later(2));
+    let lengths: Vec<f64> = record(&limits, "clip").reached_lengths().collect();
+    assert_eq!(lengths, [12.5]);
 }

@@ -285,6 +285,24 @@ fn a_run_drops_the_models_recorded_short_of_the_ask_while_one_set_up_can_run() {
 }
 
 #[test]
+fn a_run_does_not_leave_out_a_model_for_a_length_it_landed() {
+    use polywright_core::capability::limits::{Limits, note_take};
+    let mut limits = Limits::new();
+    // sora-2 made 20 s as asked, then 30 s of a 40 s ask.
+    note_take(&mut limits, "sora-2", (20.0, 19.0), chrono::Utc::now());
+    note_take(&mut limits, "sora-2", (40.0, 30.0), chrono::Utc::now());
+    let makers = models();
+    let others = ["grok-imagine-video-1.5".to_string()];
+    let mut graph = campaign_graph();
+    let set = (makers.as_slice(), &limits, &others[..]);
+    assert_eq!(dropped_short(&mut graph, "generate", set, 20.0), None);
+    assert_eq!(names(&graph, 1), ["sora-2", "sora-2-pro"]);
+    // A length it never landed is still its limit.
+    let passed = dropped_short(&mut graph, "generate", set, 40.0).unwrap();
+    assert_eq!(passed.gone, [("sora-2".to_string(), 30_000)]);
+}
+
+#[test]
 fn a_model_set_up_on_two_providers_is_named_once_and_the_places_go_to_distinct_makers() {
     let mut twice = models();
     twice.insert(1, model("grok", "sora-2-pro", &["video/*"], true));

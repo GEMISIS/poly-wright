@@ -182,6 +182,39 @@ fn what_a_model_is_known_to_make_is_said_by_each_side_or_both() {
 }
 
 #[test]
+fn a_run_is_told_the_lengths_a_model_landed_beside_what_it_missed() {
+    // tune-pro made 60 s as asked, then 55 s of a 30 s ask, which the
+    // landed take does not show wrong.
+    let mut limits = Limits::new();
+    note_take(&mut limits, "tune-pro", (60.0, 61.0), Utc::now());
+    note_take(&mut limits, "tune-pro", (30.0, 55.0), Utc::now());
+    assert_eq!(
+        said_known("tune-pro", &limits["tune-pro"]).as_deref(),
+        Some("tune-pro makes 55 s or more, though it made 60 s as asked")
+    );
+    // Takes landed at 30 s and 12.5 s clear the overrun they contradict.
+    note_take(&mut limits, "tune-pro", (30.0, 30.5), Utc::now());
+    note_take(&mut limits, "tune-pro", (12.5, 12.0), Utc::now());
+    assert_eq!(
+        said_known("tune-pro", &limits["tune-pro"]).as_deref(),
+        Some("tune-pro made 12.5, 30 and 60 s as asked")
+    );
+    // A model with only landed takes.
+    let mut landed = Limits::new();
+    note_take(&mut landed, "tune-x", (45.0, 46.0), Utc::now());
+    assert_eq!(
+        said_known("tune-x", &landed["tune-x"]).as_deref(),
+        Some("tune-x made 45 s as asked")
+    );
+    // Under a correction to less, the landed length is not said.
+    documented::correct(&mut landed, "tune-x", 30.0, Utc::now());
+    assert_eq!(
+        said_known("tune-x", &landed["tune-x"]).as_deref(),
+        Some("tune-x makes up to 30 s")
+    );
+}
+
+#[test]
 fn records_that_disagree_are_each_said_as_known_never_as_a_span() {
     // Documented up to 30 s, yet it made 55 s of a 45 s ask.
     let mut limits = Limits::new();
