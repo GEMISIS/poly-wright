@@ -418,9 +418,9 @@ impl Grid<'_> {
     }
 
     /// What to say of `field`, a length (in seconds or milliseconds), when
-    /// the item's sound or video runs off it ([`length::matches`]); `None`
-    /// when it matches, when the item has none made or the host can't
-    /// measure it yet.
+    /// the item's sound or video runs off it (outside the band the part's
+    /// contract admits); `None` when it matches, when the item has none
+    /// made or the host can't measure it yet.
     fn length_note(&self, field: &Field) -> Option<String> {
         let unit = field.unit.as_deref().and_then(length::unit_ms)?;
         let wanted = stored(self.item, field).as_f64()?;
@@ -434,7 +434,7 @@ impl Grid<'_> {
         // The exact file chosen, not what the bare slot means.
         let address = self.item.address_of_part(part);
         let runs = self.cx.host.duration_ms(&self.item.key, &address)? as f64;
-        if length::matches(wanted * unit, runs) {
+        if length::matches(wanted, unit, runs) {
             return None;
         }
         let what = match part
@@ -448,9 +448,10 @@ impl Grid<'_> {
         let word = if unit == 1.0 { "ms" } else { "s" };
         let runs = length::in_unit(runs, unit);
         let name = &field.label;
+        let (least, most) = length::band_in_unit(wanted, unit);
         Some(format!(
-            "The {what} runs {runs} {word}, not the {wanted} {word} {name} asks for: make it \
-             again, or set {name} to {runs}."
+            "The {what} runs {runs} {word}, not the {wanted} {word} {name} asks for \
+             ({least} to {most} {word} is close enough): make it again, or set {name} to {runs}."
         ))
     }
 
