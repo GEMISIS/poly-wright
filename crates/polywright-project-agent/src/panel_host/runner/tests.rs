@@ -434,10 +434,13 @@ fn a_command_whose_program_is_missing_says_so_without_running_it() {
     script.cwd = Some("sub".to_owned());
     assert_eq!(why(&script), None, "a script runs through its interpreter");
     script.argv = vec!["./missing.sh".to_owned()];
-    assert_eq!(why(&script).as_deref(), Some("./missing.sh isn't there"));
+    assert_eq!(
+        why(&script).as_deref(),
+        Some("./missing.sh isn't there yet")
+    );
     assert_eq!(
         why(&spec(&["./tool"])).as_deref(),
-        Some("./tool isn't there")
+        Some("./tool isn't there yet")
     );
     // What can't start at all says why.
     assert!(why(&spec(&[])).unwrap().contains("names no program"));

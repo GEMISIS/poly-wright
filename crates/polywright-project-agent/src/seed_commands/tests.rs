@@ -143,6 +143,66 @@ fn a_jobs_lines_are_the_steps_of_one_command_named_by_the_job() {
 }
 
 #[test]
+fn a_line_that_joins_commands_is_their_steps_and_a_program_a_build_makes_is_made() {
+    // A C++ project's README builds in one line, and the game it runs is
+    // not built yet: both were refused, so no button built or ran it.
+    let nothing_built = |spec: &CommandSpec| {
+        spec.argv[0]
+            .contains('/')
+            .then(|| "it isn't there yet".to_owned())
+    };
+    let jobs = [
+        job("Build", &["cmake -S . -B build && cmake --build build"]),
+        job("Run", &["./build/mage_game"]),
+        job("Test", &["ctest --test-dir build"]),
+        job(
+            "Pack",
+            &["cmake --install build && cpack", "./sign.sh && ./zip.sh"],
+        ),
+    ];
+    let plan = planned(&jobs, &[], &[], &nothing_built);
+    assert_eq!(plan.refused, []);
+    assert_eq!(
+        said(&plan),
+        [
+            ("build", "Build"),
+            ("run", "Run"),
+            ("test", "Run tests"),
+            ("pack", "Pack")
+        ]
+    );
+    let build = &plan.made[0].1;
+    assert_eq!(build.argv, ["cmake", "--build", "build"]);
+    assert_eq!(build.before, [["cmake", "-S", ".", "-B", "build"]]);
+    assert_eq!(plan.made[1].1.argv, ["./build/mage_game"]);
+    // Each line's steps, in the order the lines give them.
+    let pack = &plan.made[3].1;
+    assert_eq!(pack.argv, ["./zip.sh"]);
+    assert_eq!(
+        pack.before,
+        [
+            vec!["cmake", "--install", "build"],
+            vec!["cpack"],
+            vec!["./sign.sh"]
+        ]
+    );
+    // The gap review finds the job's item by its line as the job gave it.
+    let existing: Vec<Known> = plan
+        .made
+        .iter()
+        .map(|(id, spec)| (format!("command/{id}"), spec.clone()))
+        .collect();
+    assert_eq!(
+        command_for("cmake -S . -B build && cmake --build build", &existing).as_deref(),
+        Some("command/build")
+    );
+    assert_eq!(
+        planned(&jobs, &[], &existing, &nothing_built),
+        Plan::default()
+    );
+}
+
+#[test]
 fn a_job_whose_steps_run_elsewhere_keeps_an_item_for_each_line() {
     let jobs = [job(
         "Build",
@@ -335,6 +395,11 @@ fn what_the_project_says_prepares_it_runs_before_its_checks_and_runs() {
     let plan = planned(&jobs, &workflows[..1], &[], &starts);
     assert_eq!(plan.made[0].1.before.len(), 2);
     assert_eq!(plan.made[0].1.before[0][2], "--import");
+    // A prepare line that joins commands gives each of them, in order.
+    let workflows = pairs(&[("setup", "npm ci && npm run gen"), ("test", "npm test")]);
+    let plan = planned(&[], &workflows, &[], &starts);
+    let test = &plan.made.iter().find(|(id, _)| id == "test").unwrap().1;
+    assert_eq!(test.before, [vec!["npm", "ci"], vec!["npm", "run", "gen"]]);
 }
 
 #[test]

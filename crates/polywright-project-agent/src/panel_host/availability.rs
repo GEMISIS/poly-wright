@@ -12,8 +12,9 @@
 //! Each `command` item is kept the same way, by its key (`command/<id>`,
 //! which no agent id is): whether the program it names is there
 //! ([`super::runner::unavailable`]), for its run buttons. It is looked at
-//! when the project opens, when the command items change, and on Check
-//! again or a press.
+//! when the project opens, when the command items change, on Check again
+//! or a press, and when a run ends: a build's run makes the program
+//! another command runs, so its button comes on without asking again.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -21,6 +22,7 @@ use std::sync::Mutex;
 use polywright_backend::BackendStatus;
 use polywright_core::capability::CapabilityStatus;
 use polywright_core::capability::resolve::StageNeed;
+use polywright_core::command::CommandCategory;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::worker::Event;
 
@@ -130,9 +132,19 @@ impl Service {
         }
         let commands = self.command_items();
         let root = &self.project.root;
+        // Another command that builds the project, by its title: what may
+        // make a program that isn't there yet.
+        let build = |key: &str| {
+            commands
+                .iter()
+                .find(|(other, spec)| {
+                    other != key && matches!(spec.category, CommandCategory::Make)
+                })
+                .map(|(_, spec)| spec.label())
+        };
         for (key, spec) in commands.iter().filter(|(key, _)| wanted(key)) {
             if let Some(why) = super::runner::unavailable(root, &self.surroundings.apps, spec) {
-                found.insert(key.clone(), why);
+                found.insert(key.clone(), super::runner::with_build(why, build(key)));
             }
         }
         let known = |id: &str| {

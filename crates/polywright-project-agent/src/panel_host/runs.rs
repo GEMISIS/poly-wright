@@ -649,6 +649,14 @@ impl Service {
             said: said_of(ended, status, &state, &errors),
         };
         self.record_run(&origin, &run, output);
+        // What it made may be the program another command runs (a build's
+        // `./build/game`): each is looked at again, nothing runs.
+        let commands: Vec<String> = self
+            .command_items()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        self.check_agents(Some(&commands));
         let outcome = match (exit.success, errors.len()) {
             (true, 1..) => ActivityOutcome::Failed {
                 message: said_errors(errors.len()),
