@@ -966,7 +966,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=3b41258ce1b36ece680d05ece452ed24280db425#3b41258ce1b36ece680d05ece452ed24280db425"
+source = "git+https://github.com/GEMISIS/leviath?rev=31fcfecbe3abd4c0410bd0770910d9a22bc1f7e1#31fcfecbe3abd4c0410bd0770910d9a22bc1f7e1"
 dependencies = [
  "base64",
  "chrono",
@@ -1312,6 +1312,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "polywright-audio"
+version = "0.1.0"
+dependencies = [
+ "symphonia",
+]
+
+[[package]]
 name = "polywright-backend"
 version = "0.1.0"
 dependencies = [
@@ -1354,6 +1361,7 @@ dependencies = [
  "leviath-core",
  "media-frames",
  "panel-spec",
+ "polywright-audio",
  "serde",
  "serde_json",
  "serde_norway",
