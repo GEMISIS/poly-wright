@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::ContractError;
+use super::{ContractError, Off};
 
 /// How far, as a fraction of a spec's `seconds`, a sound or clip may run
 /// off it and still hold to it. A model that takes the length from its
@@ -119,7 +119,11 @@ fn check_length(what: &str, seconds: f64, want: f64) -> Vec<ContractError> {
                     format!("one of {seconds:.1} s"),
                 )
                 .fix("make it again at the spec's length")
-                .held_by(&["seconds"]),
+                .held_by(&["seconds"])
+                .off(match seconds < least {
+                    true => Off::Under,
+                    false => Off::Over,
+                }),
             ]
         }
     }

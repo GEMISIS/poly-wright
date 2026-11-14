@@ -563,7 +563,7 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
     // for 60 s of music, the one model that makes music, is refused with
     // the finding, and no run starts, so nothing is spent.
     let mut limits = polywright_core::capability::limits::Limits::new();
-    polywright_core::capability::limits::note_shortfall(
+    polywright_core::capability::limits::note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),

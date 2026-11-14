@@ -350,18 +350,24 @@ pub struct RunOutput {
 pub const MADE_REGION: &str = "made";
 
 /// The models a task's run was started without, because each was recorded
-/// as unable to make as long a sound or clip as its part asks
-/// ([`crate::capability::limits`]). Kept with the task, so what it made is
-/// laid to the model it ran on, and its notes say so after a reopen.
+/// as unable to make as long a sound or clip as its part asks, or as
+/// making a longer one ([`crate::capability::limits`]). Kept with the
+/// task, so what it made is laid to the model it ran on, and its notes say
+/// so after a reopen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassedOver {
     /// The stage of its agent's graph that makes the part.
     pub stage: String,
     /// The length its part asked, in milliseconds.
     pub asked_ms: u64,
-    /// Each model left out, by its bare name, with the most it was recorded
-    /// to make, in milliseconds.
+    /// Each model left out as making too little, by its bare name, with
+    /// the most it was recorded to make, in milliseconds.
     pub gone: Vec<(String, u64)>,
+    /// Each model left out as making too much, by its bare name, with the
+    /// least it was recorded to make, in milliseconds. An older record has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub long: Vec<(String, u64)>,
     /// The model the stage started on: the first of its list as the run
     /// had it that is set up, by its bare name.
     pub started: String,
@@ -1427,6 +1433,7 @@ mod tests {
                     stage: "draw".to_string(),
                     asked_ms: 60_000,
                     gone: vec![("short-1".to_string(), 30_800)],
+                    long: vec![("long-3".to_string(), 54_900)],
                     started: "long-2".to_string(),
                 }),
             }),
@@ -1434,6 +1441,15 @@ mod tests {
         });
         let json = serde_json::to_string(&record).unwrap();
         assert_eq!(serde_json::from_str::<TaskRecord>(&json).unwrap(), record);
+        // What was passed over before a model making too much was kept
+        // still loads, with none such.
+        let passed = r#"{"stage":"s","asked_ms":1,"gone":[["a",2]],"started":"b"}"#;
+        assert!(
+            serde_json::from_str::<PassedOver>(passed)
+                .unwrap()
+                .long
+                .is_empty()
+        );
         // A plan saved before what was passed over was kept still loads.
         let old = r#"{"agent":"a","produces":[]}"#;
         assert_eq!(

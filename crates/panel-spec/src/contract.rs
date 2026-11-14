@@ -124,6 +124,22 @@ pub struct ContractError {
     /// field of its own, or the kind, for every item.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<String>,
+    /// Which way what was measured falls outside what it is held to, when
+    /// that is the problem (a sound shorter or longer than its spec
+    /// admits); `None` otherwise. Two findings off the same way at the same
+    /// check are the same shortfall, whatever each measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<Off>,
+}
+
+/// Which way a measured value falls outside what it is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Off {
+    /// Less than it admits: a sound too short.
+    Under,
+    /// More than it admits: a sound too long.
+    Over,
 }
 
 impl ContractError {
@@ -135,7 +151,15 @@ impl ContractError {
             actual: actual.into(),
             fix: String::new(),
             params: Vec::new(),
+            off: None,
         }
+    }
+
+    /// It, its measured value `off` the way given ([`ContractError::off`]).
+    #[must_use]
+    pub fn off(mut self, off: Off) -> Self {
+        self.off = Some(off);
+        self
     }
 
     /// It, with how to fix it.
@@ -718,23 +742,26 @@ fn unreadable_spec(contract: ContractRef) -> ContractError {
 
 /// `facts` as a picture (its size and whether it has an alpha channel),
 /// or the problem that it is no picture for `contract`.
-fn picture(contract: ContractRef, facts: &FileFacts) -> Result<(u32, u32, bool), ContractError> {
+fn picture(
+    contract: ContractRef,
+    facts: &FileFacts,
+) -> Result<(u32, u32, bool), Box<ContractError>> {
     match facts {
         FileFacts::Image {
             width,
             height,
             alpha,
         } => Ok((*width, *height, *alpha)),
-        other => Err(wrong_kind(contract, other)),
+        other => Err(Box::new(wrong_kind(contract, other))),
     }
 }
 
 /// `facts` as a JSON document, or the problem that it is none for
 /// `contract`.
-fn document(contract: ContractRef, facts: &FileFacts) -> Result<&Value, ContractError> {
+fn document(contract: ContractRef, facts: &FileFacts) -> Result<&Value, Box<ContractError>> {
     match facts {
         FileFacts::Json(doc) => Ok(doc),
-        other => Err(wrong_kind(contract, other)),
+        other => Err(Box::new(wrong_kind(contract, other))),
     }
 }
 
@@ -750,31 +777,35 @@ pub fn check(
     let found = match contract.contract {
         Contract::Image => match facts {
             FileFacts::Pieces(names) => Ok(image::check_pieces(spec, names)),
-            _ => picture(contract, facts).map(|(width, height, alpha)| {
-                let Some(image) = image::ImageSpec::of(spec) else {
-                    return vec![unreadable_spec(contract)];
-                };
-                let mut errors = image::check_size((width, height), image.size());
-                if image.alpha && !alpha {
-                    errors.push(
-                        ContractError::new(
-                            "",
-                            "a picture with a transparent background (an alpha channel)",
-                            "one without an alpha channel",
-                        )
-                        .fix("make it again on a transparent background, kept as a PNG")
-                        .held_by(&["alpha"]),
-                    );
-                }
-                errors
-            }),
+            _ => picture(contract, facts)
+                .map_err(|error| *error)
+                .map(|(width, height, alpha)| {
+                    let Some(image) = image::ImageSpec::of(spec) else {
+                        return vec![unreadable_spec(contract)];
+                    };
+                    let mut errors = image::check_size((width, height), image.size());
+                    if image.alpha && !alpha {
+                        errors.push(
+                            ContractError::new(
+                                "",
+                                "a picture with a transparent background (an alpha channel)",
+                                "one without an alpha channel",
+                            )
+                            .fix("make it again on a transparent background, kept as a PNG")
+                            .held_by(&["alpha"]),
+                        );
+                    }
+                    errors
+                }),
         },
-        Contract::TileSheet => picture(contract, facts).map(|(width, height, _)| {
-            match tile_sheet::SheetSpec::of(spec) {
-                Some(sheet) => tile_sheet::check_picture((width, height), &sheet),
-                None => vec![unreadable_spec(contract)],
-            }
-        }),
+        Contract::TileSheet => {
+            picture(contract, facts)
+                .map_err(|error| *error)
+                .map(|(width, height, _)| match tile_sheet::SheetSpec::of(spec) {
+                    Some(sheet) => tile_sheet::check_picture((width, height), &sheet),
+                    None => vec![unreadable_spec(contract)],
+                })
+        }
         Contract::SpriteAnimation => {
             let Some(sprite) = sprite::SpriteSpec::of(spec) else {
                 return vec![unreadable_spec(contract)];
@@ -787,18 +818,19 @@ pub fn check(
                 other => Err(wrong_kind(contract, other)),
             }
         }
-        Contract::TileMap => {
-            document(contract, facts).map(|doc| match tile_map::MapSpec::of(spec) {
+        Contract::TileMap => document(contract, facts)
+            .map_err(|error| *error)
+            .map(|doc| match tile_map::MapSpec::of(spec) {
                 Some(map) => tile_map::read(doc, &map, linked.tiles.as_deref())
                     .err()
                     .unwrap_or_default(),
                 None => vec![unreadable_spec(contract)],
-            })
-        }
-        Contract::Values => {
-            document(contract, facts).map(|doc| values::check(doc, linked.fields.as_ref()))
-        }
+            }),
+        Contract::Values => document(contract, facts)
+            .map_err(|error| *error)
+            .map(|doc| values::check(doc, linked.fields.as_ref())),
         Contract::Data => document(contract, facts)
+            .map_err(|error| *error)
             .map(|doc| from_schema(schema::validate(&spec["schema"], doc), doc)),
         Contract::Audio => match facts {
             FileFacts::Audio { seconds, .. } => Ok(match media::AudioSpec::of(spec) {

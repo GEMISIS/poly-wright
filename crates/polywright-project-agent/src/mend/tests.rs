@@ -230,6 +230,7 @@ fn a_sprite_short_of_states_is_held_and_its_agent_is_sent_exactly_the_missing_st
     assert_eq!(
         states,
         &RepairDiff {
+            off: None,
             file: None,
             params: vec!["states".to_string()],
             check: "sprite_animation@1 /states".to_string(),
@@ -532,6 +533,7 @@ fn the_ledger_outlives_a_restart_and_forgets_a_task_undone() {
     assert_eq!(ledger.get(&knight(), "sprite"), None);
     let mut held = entry(true, false, None);
     held.failures.push(Failure {
+        late: false,
         task: TaskId("task_0".to_string()),
         diffs: Vec::new(),
     });
@@ -654,6 +656,7 @@ fn a_sprite_s_repair_is_told_which_states_it_lacks_and_how_many_frames_each_has(
     assert_eq!(
         told,
         [RepairDiff {
+            off: None,
             file: None,
             params: Vec::new(),
             check: "sprite_animation@1 /states".to_string(),
@@ -752,6 +755,7 @@ fn a_sprite_s_repair_is_told_which_states_it_lacks_and_how_many_frames_each_has(
 #[test]
 fn the_repair_is_asked_for_exactly_the_shortfall_and_what_the_part_was_asked_for() {
     let diff = RepairDiff {
+        off: None,
         file: None,
         params: Vec::new(),
         check: "sprite_animation@1 /states".to_string(),
@@ -791,6 +795,7 @@ fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out(
     // is held to, which values are the kind's, and offers only answers
     // PolyWright carries out.
     let diff = |params: &[&str]| RepairDiff {
+        off: None,
         file: None,
         params: params.iter().map(|p| (*p).to_owned()).collect(),
         check: "sprite_animation@1 /frame_size".to_string(),
@@ -800,6 +805,7 @@ fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out(
     };
     let mut held = entry(false, true, None);
     held.failures = vec![Failure {
+        late: false,
         task: TaskId("task_0".to_string()),
         diffs: vec![diff(&["frame_size", "fps"]), diff(&["frame_size"])],
     }];
@@ -857,6 +863,7 @@ fn the_report_says_who_sets_each_value_and_offers_only_what_a_reply_carries_out(
 #[test]
 fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in_common() {
     let diff = |check: &str, found: &str| RepairDiff {
+        off: None,
         file: None,
         params: Vec::new(),
         check: check.to_string(),
@@ -865,6 +872,7 @@ fn the_report_says_what_was_asked_what_each_attempt_lacked_and_what_they_have_in
         repair_hint: "h".to_string(),
     };
     let failure = |task: &str, diffs: Vec<RepairDiff>| Failure {
+        late: false,
         task: TaskId(task.to_string()),
         diffs,
     };
@@ -1203,6 +1211,7 @@ fn the_media_editor_s_part_is_repaired_by_the_editor_on_the_models_that_edit_it_
 fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_released() {
     let unit = animating_unit(vec![muse(), brush()]);
     let diffs = vec![RepairDiff {
+        off: None,
         file: None,
         params: Vec::new(),
         check: "sprite_animation@1 /states".to_string(),
@@ -1212,6 +1221,7 @@ fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_
     }];
     let mut held = entry(true, false, Some("abc"));
     held.failures.push(Failure {
+        late: false,
         task: TaskId("task_0".to_string()),
         diffs: diffs.clone(),
     });
@@ -1314,6 +1324,16 @@ fn refused(slot: &str, files: &[&str]) -> Checked {
     checked
 }
 
+/// [`refused`], each finding's problem having found something of its
+/// own (`n`), as a repair that failed differently.
+fn refused_as(slot: &str, files: &[&str], n: usize) -> Checked {
+    let mut checked = refused(slot, files);
+    for finding in &mut checked.findings {
+        finding.errors[0].actual = format!("idle and {n} more");
+    }
+    checked
+}
+
 /// The task `id` in `conversation`; a repair of the knight's sprite when
 /// `repairing` says what it was first asked.
 fn landed(id: &str, conversation: &ConversationId, repairing: Option<&str>) -> TaskRecord {
@@ -1370,6 +1390,32 @@ fn two_refused_files_for_one_part_start_one_repair_naming_both() {
 }
 
 #[test]
+fn a_repair_that_comes_back_with_the_same_shortfall_ends_the_loop_with_the_report() {
+    let unit = repairing_unit();
+    let conversation = unit.service.open_conversation();
+    let mut task = landed("task_0", &conversation, None);
+    unit.service
+        .mend(&mut task, refused("sprite", &["theme-a.png"]));
+    // The repair comes back lacking exactly what the first task lacked:
+    // it changed nothing, so no second repair is paid for.
+    let id = sent(&unit, 0).0;
+    let mut back = landed(&id, &conversation, Some(ASKED));
+    unit.service
+        .mend(&mut back, refused("sprite", &["theme-b.png"]));
+    let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
+    assert!(held.exhausted);
+    assert_eq!(held.repairs.len(), 1, "no second repair");
+    let note = first_note(&back);
+    assert!(
+        note.ends_with(&format!(
+            ": one repair was sent, and repairing stopped: {}.",
+            stalled::STALLED
+        )),
+        "{note}"
+    );
+}
+
+#[test]
 fn each_repair_that_comes_back_refused_is_counted_and_the_third_ends_in_the_report() {
     let unit = repairing_unit();
     let conversation = unit.service.open_conversation();
@@ -1377,10 +1423,12 @@ fn each_repair_that_comes_back_refused_is_counted_and_the_third_ends_in_the_repo
     let mut task = landed("task_0", &conversation, None);
     unit.service.mend(&mut task, refused("sprite", &files));
     for n in 0..3 {
-        // The repair lands with both files refused again.
+        // The repair lands with both files refused again, each time
+        // differently: a repair that changes nothing ends the loop early.
         let id = sent(&unit, n).0;
         let mut back = landed(&id, &conversation, Some(ASKED));
-        unit.service.mend(&mut back, refused("sprite", &files));
+        unit.service
+            .mend(&mut back, refused_as("sprite", &files, n));
         let held = unit.service.repairs().get(&knight(), "sprite").unwrap();
         assert_eq!(held.failures.len(), n + 2);
         assert_eq!(held.asked, ASKED, "never a repair's brief");
@@ -1416,6 +1464,7 @@ fn old_entry(conversation: &ConversationId, other: &str, running: bool) -> Repai
     held.asked = ASKED.to_owned();
     held.conversation = Some(conversation.clone());
     held.failures.push(Failure {
+        late: false,
         task: TaskId("task_0".to_owned()),
         diffs: Vec::new(),
     });
@@ -1553,7 +1602,7 @@ fn unit_keeping(many: bool) -> Unit {
 fn one_holds_one_refused(unit: &Unit, task: &str, repairing: Option<&str>) -> TaskRecord {
     let conversation = unit.service.open_conversation();
     let mut task = landed(task, &conversation, repairing);
-    let mut checked = refused("sprite", &["bad.png"]);
+    let mut checked = refused_as("sprite", &["bad.png"], 1);
     checked.sound.push((knight(), "sprite".to_owned()));
     unit.service.mend(&mut task, checked);
     task
@@ -1659,6 +1708,7 @@ fn a_models_call_never_marks_its_task_as_a_repair() {
 #[test]
 fn attempts_short_the_same_way_under_different_file_names_read_as_the_same_shortfall() {
     let diff = |check: &str, file: &str| RepairDiff {
+        off: None,
         file: Some(file.to_string()),
         params: Vec::new(),
         check: check.to_string(),
@@ -1667,6 +1717,7 @@ fn attempts_short_the_same_way_under_different_file_names_read_as_the_same_short
         repair_hint: "h".to_string(),
     };
     let failure = |task: &str, diffs: Vec<RepairDiff>| Failure {
+        late: false,
         task: TaskId(task.to_string()),
         diffs,
     };

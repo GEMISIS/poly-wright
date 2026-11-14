@@ -11,7 +11,7 @@
 //! states and how many frames each has ([`diffs`]). The repair's output
 //! lands through the same path and is checked the same way; one that still
 //! breaks the contract is sent again with the new diff, up to
-//! [`MAX_REPAIRS`] times.
+//! [`MAX_REPAIRS`] times, unless it changed nothing ([`stalled`]).
 //!
 //! ```mermaid
 //! flowchart LR
@@ -39,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, MutexGuard};
 
-use panel_spec::contract::{Contract, ContractError, ContractRef};
+use panel_spec::contract::{Contract, ContractError, ContractRef, Off};
 use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 use polywright_context::bus::Changed;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
@@ -56,6 +56,7 @@ use serde_json::Value;
 use crate::conversation::Queued;
 use crate::designing::Ready;
 use crate::ledger::Ledger;
+use crate::mend::stalled::{same_diff, same_shortfall};
 use crate::service::Service;
 use crate::setup_flow::setup_args;
 use crate::tasks::Launch;
@@ -83,16 +84,19 @@ pub(crate) const STOPPED: &str = "its repair was stopped";
 /// who sets each, once, beside the rest it is held to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stop {
-    /// Why, in words.
+    /// Why, in words: a clause, which the report ends with its own full
+    /// stop.
     pub(crate) why: String,
     /// The spec values it is held to.
     pub(crate) held: Vec<String>,
 }
 
 impl From<String> for Stop {
+    /// `why`, a reason said as a sentence or not: its own full stop goes,
+    /// so the report's is the only one.
     fn from(why: String) -> Self {
         Self {
-            why,
+            why: why.trim_end().trim_end_matches('.').to_owned(),
             held: Vec::new(),
         }
     }
@@ -121,6 +125,9 @@ pub(crate) struct RepairDiff {
     /// ([`ContractError::params`]): the report says who sets each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) params: Vec<String>,
+    /// Which way what was measured was off, when it was ([`Off`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) off: Option<Off>,
 }
 
 /// A part landing found breaking its contract.
@@ -148,6 +155,10 @@ pub(crate) struct Failure {
     pub(crate) task: TaskId,
     /// The problems, as the repair after it was told them.
     pub(crate) diffs: Vec<RepairDiff>,
+    /// Whether it landed while another repair was out: no repair followed
+    /// it, so none is compared with it ([`stalled`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) late: bool,
 }
 
 /// One part being repaired, or that could not be.
@@ -323,6 +334,7 @@ pub(crate) fn diffs(
                 repair_hint: hint,
                 file: None,
                 params: error.params.clone(),
+                off: error.off,
             }
         })
         .collect()
@@ -426,19 +438,7 @@ fn pattern(repair: &Repair) -> Option<String> {
     let [first, .., last] = repair.failures.as_slice() else {
         return None;
     };
-    // What was checked, expected and found; the file's name and the hint
-    // don't make a shortfall different.
-    fn told(diff: &RepairDiff) -> (&str, &str, &str) {
-        (&diff.check, &diff.expected, &diff.found)
-    }
-    let same = |a: &Failure, b: &Failure| {
-        a.diffs.len() == b.diffs.len()
-            && a.diffs
-                .iter()
-                .zip(&b.diffs)
-                .all(|(a, b)| told(a) == told(b))
-    };
-    if repair.failures.iter().all(|f| same(f, first)) {
+    if repair.failures.iter().all(|f| same_shortfall(f, first)) {
         return Some("Every attempt came back with the same shortfall.".to_owned());
     }
     fn checks(failure: &Failure) -> BTreeSet<&str> {
@@ -453,7 +453,7 @@ fn pattern(repair: &Repair) -> Option<String> {
         && last
             .diffs
             .iter()
-            .all(|diff| first.diffs.iter().any(|before| told(before) == told(diff)));
+            .all(|diff| first.diffs.iter().any(|before| same_diff(before, diff)));
     if fewer {
         let left: Vec<&str> = after.into_iter().collect();
         return Some(format!(
@@ -672,6 +672,7 @@ impl Service {
         repair.running = false;
         let diffs = repair.last_diffs();
         repair.failures.push(Failure {
+            late: false,
             task: record.id.clone(),
             diffs,
         });
@@ -789,6 +790,7 @@ impl Service {
         // the one out moves the loop on when it lands.
         let out = repair.running && repair.repairs.last() != Some(&record.id);
         repair.failures.push(Failure {
+            late: out,
             task: record.id.clone(),
             diffs: told,
         });
@@ -796,7 +798,10 @@ impl Service {
             return self.repairs().put(repair);
         }
         repair.running = false;
-        self.next(record, repair);
+        match self.stalled(record, &repair) {
+            Some(why) => self.report(record, repair, (Some(why), &[])),
+            None => self.next(record, repair),
+        }
     }
 
     /// Send `repair`'s part for repair once more, or report it when the
@@ -933,9 +938,10 @@ impl Service {
         // spec's length would be refused at landing again: nothing is
         // spent on it.
         if let Some(refusal) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
+            let why = Stop::from(refusal.said);
             return Err(Stop {
-                why: refusal.said,
                 held: refusal.held,
+                ..why
             });
         }
         let (contract, spec, index) = self.part_shape(item, slot);
@@ -1106,6 +1112,8 @@ impl Service {
         }
     }
 }
+
+mod stalled;
 
 #[cfg(test)]
 mod tests;

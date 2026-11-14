@@ -10,9 +10,19 @@
 //! - **Learning.** When a sound or clip lands shorter than its spec asked,
 //!   from a stage whose model is known, the shortfall is kept in the
 //!   user's settings ([`Limits`], by the bare model name, never a
-//!   provider), for every project on this machine. A success never
-//!   writes, and a longer shortfall replaces a shorter one: the record is
-//!   the most the model was seen to make ([`note_shortfall`]).
+//!   provider), for every project on this machine; a longer shortfall
+//!   replaces a shorter one: the record is the most the model was seen to
+//!   make. One that lands longer than asked is kept the same way, as an
+//!   [`Overrun`], replaced by a later one only when it did not predict
+//!   that miss: what the model made the last time it overran an ask its
+//!   record said it could reach (live run 10: a music model answered a 45 s
+//!   ask with 55 to 63 s on twelve paid takes). Too short and too long
+//!   are the part's contract's own judgment ([`within`]). A take that
+//!   agrees with the records never writes; one that lands where a record
+//!   says the model can't reach corrects it ([`note_take`]).
+//! - **Reaching.** A model reaches a length asked when it is not over
+//!   the most it is known to make nor under the least ([`reach`]), the
+//!   one question every place that picks or refuses a model asks.
 //! - **Refusing.** For each media family and purpose, the models set up
 //!   that could make it ([`makers_of`]) have a [`Ceiling`] once every one
 //!   of them has a record: the longest any made. A spec asking for more
@@ -37,10 +47,13 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 
+use panel_spec::contract::media::within;
 use polywright_context::kind::{KindDef, PartSlot};
 use serde::{Deserialize, Serialize};
 
-pub use polywright_context::kind::contracts::{Ceiling, Ceilings, exceeds, no_ceiling, over_limit};
+pub use polywright_context::kind::contracts::{
+    Ceiling, Ceilings, between_models, exceeds, falls_below, no_ceiling, over_limit, under_least,
+};
 
 use super::purposes;
 use super::resolve::{Catalog, StageNeed, bare_id};
@@ -61,12 +74,30 @@ pub struct Shortfall {
     pub at: DateTime<Utc>,
 }
 
-/// What one model was seen to make at most.
+/// A sound or clip a model made longer than it was asked, the last time it
+/// overran an ask its record said it could reach ([`note_take`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Overrun {
+    /// The length its spec asked, in seconds.
+    pub asked: f64,
+    /// The length it made, in seconds.
+    pub made: f64,
+    /// When it landed.
+    pub at: DateTime<Utc>,
+}
+
+/// What one model was seen to make at most, and at least.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Observed {
     /// The longest sound or clip it made when asked for more, when it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<Shortfall>,
+    /// What it made the last time it overran an ask its record said it
+    /// could reach, when it did: asks it reaches no more than that are out
+    /// of its reach. A record with only one side is whole: the other is not
+    /// known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overrun: Option<Overrun>,
     /// What its documentation says it makes at most, or what the user
     /// corrected that to, when either is known ([`documented`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +114,55 @@ impl Observed {
     pub fn made(&self) -> Option<f64> {
         self.seconds.as_ref().map(|short| short.made)
     }
+
+    /// The least it is taken to make when asked for less, in seconds: what
+    /// it made the last time it overran an ask its record said it could
+    /// reach ([`Observed::overrun`]). `None` when nothing shows one.
+    pub fn least(&self) -> Option<f64> {
+        self.overrun.as_ref().map(|over| over.made)
+    }
+
+    /// How what it is known to make stands to `asked` seconds ([`Reach`]):
+    /// short when `asked` is over the most it makes ([`Observed::limit`],
+    /// [`exceeds`]), long when under the least it is taken to make
+    /// ([`falls_below`]), else it reaches it.
+    pub fn reach(&self, asked: f64) -> Reach {
+        let short = self.limit().filter(|most| exceeds(asked, *most));
+        let long = self.least().filter(|least| falls_below(asked, *least));
+        match (short, long) {
+            (Some(most), _) => Reach::Short(most),
+            (None, Some(least)) => Reach::Long(least),
+            (None, None) => Reach::Reaches,
+        }
+    }
+}
+
+/// How a model's records stand to a length asked of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reach {
+    /// Nothing known says it misses: it is tried.
+    Reaches,
+    /// It is known to make at most these seconds, less than asked.
+    Short(f64),
+    /// It is taken to make at least these seconds ([`Observed::least`]),
+    /// more than asked.
+    Long(f64),
+}
+
+impl Reach {
+    /// Whether nothing known says it misses.
+    pub fn reaches(self) -> bool {
+        self == Self::Reaches
+    }
+}
+
+/// How `model` (by any name a route gives it) stands to `asked` seconds,
+/// as `limits` record it ([`Observed::reach`]); a model with no record
+/// reaches it.
+pub fn reach(limits: &Limits, model: &str, asked: f64) -> Reach {
+    limits
+        .get(bare_id(model))
+        .map_or(Reach::Reaches, |seen| seen.reach(asked))
 }
 
 /// What every model was seen to make at most, by its bare name.
@@ -110,26 +190,84 @@ pub fn timed_family(accepts: &[String]) -> Option<&'static str> {
         .find(|family| accepts.iter().any(|kind| overlaps(family, kind)))
 }
 
-/// Keep in `limits` that `model` made `made` seconds when asked for
-/// `asked`, at `at`, when that is a shortfall and the most the model was
-/// seen to make: a first record, or one longer than the one kept. Whether
-/// anything changed. A length that met what was asked never writes.
-pub fn note_shortfall(
+/// Keep in `limits` what `model` made, `made` seconds when asked for
+/// `asked`, at `at`, as the part's contract judges it ([`within`]):
+///
+/// - shorter than asked, as its [`Shortfall`] when it is the first, longer
+///   than the one kept, or shows the model makes less than its
+///   documentation says;
+/// - longer than asked, as its [`Overrun`] when it is the first, or the one
+///   kept said the model reaches `asked` (a miss it predicted is no news);
+/// - within what was asked, by dropping a record it contradicts
+///   ([`note_landed`]).
+///
+/// Whether anything changed. A take that agrees with the records never
+/// writes.
+pub fn note_take(
     limits: &mut Limits,
     model: &str,
     (asked, made): (f64, f64),
     at: DateTime<Utc>,
 ) -> bool {
-    if !exceeds(asked, made) {
-        return false;
+    let name = bare_id(model).to_string();
+    if within(asked, made) {
+        return note_landed(limits, &name, asked);
     }
-    let entry = limits.entry(bare_id(model).to_string()).or_default();
+    let entry = limits.entry(name).or_default();
+    if made > asked {
+        let predicted = |kept: &Overrun| falls_below(asked, kept.made);
+        if entry.overrun.as_ref().is_some_and(predicted) {
+            return false;
+        }
+        entry.overrun = Some(Overrun { asked, made, at });
+        return true;
+    }
     let longer_kept = entry.seconds.as_ref().is_some_and(|kept| kept.made >= made);
     if longer_kept && !entry.belies_docs(made, at) {
         return false;
     }
     entry.seconds = Some(Shortfall { asked, made, at });
     true
+}
+
+/// Drop from `model`'s record in `limits` (by any name a route gives it)
+/// what a take of it that landed at `asked` seconds shows wrong: a
+/// shortfall that says `asked` is more than the model makes, an overrun
+/// that says it is less. A documented limit, or the user's correction of
+/// it, is left as it is. Whether anything changed.
+///
+/// Such a take lands only when the model ran on an ask its record says it
+/// misses, which the pass-over and the refusal up front keep from
+/// happening on most paths: when the record was written while the run was
+/// out (another task, or another project on this machine, learned it), or
+/// when a task started without the refusal up front (a project's setup, a
+/// part's run after its values were planned) found no other model that
+/// reaches the length and so ran on the one listed. Otherwise a record
+/// stays until the user clears it, which Models & media does not offer
+/// yet.
+pub fn note_landed(limits: &mut Limits, model: &str, asked: f64) -> bool {
+    let model = bare_id(model);
+    let Some(entry) = limits.get_mut(model) else {
+        return false;
+    };
+    let short = entry
+        .seconds
+        .as_ref()
+        .is_some_and(|kept| exceeds(asked, kept.made));
+    let long = entry
+        .overrun
+        .as_ref()
+        .is_some_and(|kept| falls_below(asked, kept.made));
+    if short {
+        entry.seconds = None;
+    }
+    if long {
+        entry.overrun = None;
+    }
+    if *entry == Observed::default() {
+        limits.remove(model);
+    }
+    short || long
 }
 
 /// The most the models `makers` were seen to make, in seconds: the

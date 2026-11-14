@@ -42,7 +42,7 @@ fn providers() -> Vec<ProviderInfo> {
 
 /// `limits` with `model` seen to make `made` s when asked for 60.
 fn seen(limits: &mut Limits, model: &str, made: f64) {
-    assert!(note_shortfall(limits, model, (60.0, made), at()));
+    assert!(note_take(limits, model, (60.0, made), at()));
 }
 
 /// A kind `id` whose part `slot` takes `mime` with `spec`, described by
@@ -71,13 +71,13 @@ fn only_a_shortfall_is_noted_by_the_bare_model_and_the_longest_is_kept() {
     let mut limits = Limits::new();
     // A sound that met what was asked, within the tolerance a landed
     // length is held to, never writes.
-    assert!(!note_shortfall(
+    assert!(!note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 60.0),
         at()
     ));
-    assert!(!note_shortfall(
+    assert!(!note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 59.6),
@@ -86,7 +86,7 @@ fn only_a_shortfall_is_noted_by_the_bare_model_and_the_longest_is_kept() {
     assert!(limits.is_empty());
     // A shortfall does, by the model's bare name, however the route names
     // it.
-    assert!(note_shortfall(
+    assert!(note_take(
         &mut limits,
         "google/lyria-3-clip-preview",
         (60.0, 30.8),
@@ -102,7 +102,7 @@ fn only_a_shortfall_is_noted_by_the_bare_model_and_the_longest_is_kept() {
     );
     // A shorter shortfall is no news; a longer one is the most the model
     // was seen to make.
-    assert!(!note_shortfall(
+    assert!(!note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (45.0, 30.0),
@@ -116,7 +116,7 @@ fn only_a_shortfall_is_noted_by_the_bare_model_and_the_longest_is_kept() {
             .made,
         30.8
     );
-    assert!(note_shortfall(
+    assert!(note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (90.0, 45.0),
@@ -314,4 +314,154 @@ fn a_spec_exceeds_a_limit_only_past_the_band_of_the_limit() {
     assert!(!exceeds(30.8, 30.0));
     assert!(!exceeds(33.0, 30.0));
     assert!(exceeds(34.0, 30.0));
+}
+
+/// The record of `model` in `limits`.
+fn record<'a>(limits: &'a Limits, model: &str) -> &'a Observed {
+    &limits[model]
+}
+
+#[test]
+fn a_take_longer_than_asked_is_recorded_as_an_overrun_by_the_bare_model() {
+    let mut limits = Limits::new();
+    // Live run 10: 45 s asked, 55 s made.
+    assert!(note_take(
+        &mut limits,
+        "google/lyria-3-pro-preview",
+        (45.0, 55.0),
+        at()
+    ));
+    let pro = record(&limits, "lyria-3-pro-preview");
+    assert_eq!(
+        pro.overrun,
+        Some(Overrun {
+            asked: 45.0,
+            made: 55.0,
+            at: at(),
+        })
+    );
+    assert_eq!(
+        (pro.least(), pro.made(), pro.limit()),
+        (Some(55.0), None, None)
+    );
+}
+
+#[test]
+fn a_miss_the_overrun_kept_did_not_predict_replaces_it() {
+    // An odd record (8 s of a 5 s ask) says nothing of 45 s: 55 s of 45
+    // is learned, and 45 s is out of reach from then on.
+    let mut limits = Limits::new();
+    assert!(note_take(&mut limits, "pro", (5.0, 8.0), at()));
+    assert!(reach(&limits, "pro", 45.0).reaches());
+    assert!(note_take(&mut limits, "pro", (45.0, 55.0), at()));
+    assert_eq!(reach(&limits, "pro", 45.0), Reach::Long(55.0));
+    // With 55 s of 45 kept, 50 s is said to be reached; 60 s of 50 is
+    // learned, and both asks are then out of reach.
+    assert!(reach(&limits, "pro", 50.0).reaches());
+    assert!(note_take(&mut limits, "pro", (50.0, 60.0), at()));
+    let over = record(&limits, "pro").overrun.clone().unwrap();
+    assert_eq!((over.asked, over.made), (50.0, 60.0));
+    assert_eq!(reach(&limits, "pro", 50.0), Reach::Long(60.0));
+    assert_eq!(reach(&limits, "pro", 45.0), Reach::Long(60.0));
+}
+
+#[test]
+fn a_miss_the_overrun_kept_predicted_writes_nothing() {
+    let mut limits = Limits::new();
+    assert!(note_take(&mut limits, "pro", (45.0, 55.0), at()));
+    // Shorter or longer, 45 s was said to be out of reach: no news.
+    assert!(!note_take(&mut limits, "pro", (45.0, 62.7), at()));
+    assert!(!note_take(&mut limits, "pro", (45.0, 54.9), at()));
+    assert!(!note_take(&mut limits, "pro", (30.0, 40.0), at()));
+    assert_eq!(record(&limits, "pro").least(), Some(55.0));
+}
+
+#[test]
+fn a_shortfall_still_records_beside_an_overrun() {
+    let mut limits = Limits::new();
+    assert!(note_take(&mut limits, "pro", (45.0, 54.9), at()));
+    assert!(note_take(&mut limits, "pro", (120.0, 90.0), at()));
+    let pro = record(&limits, "pro");
+    assert_eq!((pro.made(), pro.least()), (Some(90.0), Some(54.9)));
+}
+
+#[test]
+fn a_take_within_what_was_asked_writes_nothing() {
+    let mut limits = Limits::new();
+    // Near the band's edges: 40.6 and 49.4 s of 45 s land.
+    assert!(!note_take(&mut limits, "pro", (45.0, 49.4), at()));
+    assert!(!note_take(&mut limits, "pro", (45.0, 40.6), at()));
+    assert!(limits.is_empty());
+    // One that agrees with the records kept writes nothing either.
+    note_take(&mut limits, "pro", (45.0, 54.9), at());
+    note_take(&mut limits, "pro", (120.0, 90.0), at());
+    let kept = limits.clone();
+    assert!(!note_take(&mut limits, "pro", (60.0, 60.0), at()));
+    assert_eq!(limits, kept);
+}
+
+#[test]
+fn a_take_that_lands_where_a_record_says_the_model_cannot_reach_corrects_it() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "pro", (45.0, 55.0), at());
+    note_take(&mut limits, "pro", (120.0, 90.0), at());
+    // 45 s lands after all: the overrun is dropped, the shortfall kept.
+    assert!(note_take(&mut limits, "pro", (45.0, 46.0), at()));
+    let pro = record(&limits, "pro");
+    assert_eq!((pro.least(), pro.made()), (None, Some(90.0)));
+    // 120 s lands: the shortfall is dropped too, and a record of nothing
+    // is no record.
+    assert!(note_take(&mut limits, "pro", (120.0, 118.0), at()));
+    assert!(limits.is_empty());
+    // A documented limit stays: only what was learned is corrected.
+    let mut documented = Limits::new();
+    note_take(&mut documented, "clip", (60.0, 30.8), at());
+    documented::note_documented(&mut documented, "clip", (30.0, "https://x"), at());
+    assert!(note_take(&mut documented, "clip", (60.0, 60.0), at()));
+    let clip = record(&documented, "clip");
+    assert_eq!((clip.made(), clip.limit()), (None, Some(30.0)));
+}
+
+#[test]
+fn settings_kept_before_overruns_were_learned_still_read() {
+    let text = r#"
+        [limits.lyria-3-clip-preview.seconds]
+        asked = 60.0
+        made = 30.8
+        at = "2026-10-29T10:00:00Z"
+    "#;
+    let kept: Kept = toml::from_str(text).unwrap();
+    let clip = record(&kept.limits, "lyria-3-clip-preview");
+    assert_eq!((clip.made(), clip.least()), (Some(30.8), None));
+    // A record with only an overrun is whole, and reads back as kept.
+    let text = r#"
+        [limits.lyria-3-pro-preview.overrun]
+        asked = 45.0
+        made = 54.9
+        at = "2026-10-29T10:00:00Z"
+    "#;
+    let kept: Kept = toml::from_str(text).unwrap();
+    assert_eq!(
+        record(&kept.limits, "lyria-3-pro-preview").least(),
+        Some(54.9)
+    );
+}
+
+#[test]
+fn a_model_reaches_a_length_not_over_its_most_nor_under_its_least() {
+    let mut limits = Limits::new();
+    note_take(&mut limits, "clip", (60.0, 30.8), at());
+    note_take(&mut limits, "pro", (45.0, 54.9), at());
+    // Under what the pro model makes, over what the clip model makes,
+    // and between the two.
+    assert_eq!(reach(&limits, "pro", 30.0), Reach::Long(54.9));
+    assert_eq!(reach(&limits, "clip", 30.0), Reach::Reaches);
+    assert_eq!(reach(&limits, "clip", 45.0), Reach::Short(30.8));
+    assert_eq!(reach(&limits, "pro", 45.0), Reach::Long(54.9));
+    assert_eq!(reach(&limits, "pro", 60.0), Reach::Reaches);
+    assert_eq!(reach(&limits, "clip", 60.0), Reach::Short(30.8));
+    // Any name a route gives it; a model with no record reaches anything.
+    assert_eq!(reach(&limits, "google/pro", 45.0), Reach::Long(54.9));
+    assert!(reach(&limits, "lyria-002", 45.0).reaches());
+    assert!(!Reach::Short(1.0).reaches());
 }
