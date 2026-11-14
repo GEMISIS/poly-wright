@@ -376,7 +376,7 @@ fn a_template_that_was_never_expanded_says_so() {
         (view, FakeHost::brand(), FrameOutput::default()),
         egui::vec2(400.0, 300.0),
         move |ui, (view, host, out)| {
-            view.layout(ui, host, &template, "root", &theme, out);
+            view.layout(ui, host, &template, ("root", None), &theme, out);
         },
     );
     assert!(harness.query_by_label("Primary logo").is_none());

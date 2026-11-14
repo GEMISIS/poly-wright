@@ -66,6 +66,132 @@ fn a_top_down_chart_taller_than_its_pane_stays_top_down_and_whole() {
     assert!(harness.query_by_label(SHOW_ALL).is_none());
 }
 
+/// A bench drawing `source` alone in a pane whose share of the first
+/// screen is `screen` tall.
+fn in_share(source: &str, screen: f32) -> ViewBench {
+    let mut bench = pane(source);
+    bench.screen = Some(screen);
+    bench
+}
+
+#[test]
+fn a_top_down_chain_in_a_wide_short_share_is_turned_and_in_a_narrow_tall_one_kept() {
+    // Eight steps: taller than a short share top-down, and whole
+    // across a wide one turned.
+    let wide = view_harness(Diagram, in_share(&column(8), 220.0), vec2(1400.0, 220.0));
+    let (first, next) = (node(&wide, "N0"), node(&wide, "N1"));
+    assert!(next.left() > first.right(), "{first:?} {next:?}");
+    assert!(all_show(&wide, 8, vec2(1400.0, 220.0)));
+    // In a narrow, tall share it keeps its author's way.
+    let tall = view_harness(Diagram, in_share(&column(8), 1100.0), vec2(300.0, 1100.0));
+    let (first, next) = (node(&tall, "N0"), node(&tall, "N1"));
+    assert!(next.top() > first.bottom(), "{first:?} {next:?}");
+    assert!(all_show(&tall, 8, vec2(300.0, 1100.0)));
+}
+
+#[test]
+fn a_left_to_right_chain_that_fits_across_only_small_is_turned_in_a_tall_share() {
+    // Six steps across a 760-point pane show whole only under full size;
+    // top-down they show at full size in a tall share: turned. By width
+    // alone, outside a pane, the author's way is kept.
+    let window = vec2(760.0, 700.0);
+    let tall = view_harness(Diagram, in_share(&row(6), 700.0), window);
+    let (first, next) = (node(&tall, "N0"), node(&tall, "N1"));
+    assert!(next.top() > first.bottom(), "{first:?} {next:?}");
+    assert!((first.width() - NODE.0).abs() < 0.5, "{first:?}");
+    let flowing = view_harness(Diagram, filling(6), window);
+    let (first, next) = (node(&flowing, "N0"), node(&flowing, "N1"));
+    assert!(next.left() > first.right(), "{first:?} {next:?}");
+    assert!(first.width() < NODE.0, "{first:?}");
+    // In a wide share it keeps its author's way, at full size.
+    let wide = view_harness(Diagram, in_share(&row(6), 300.0), vec2(1200.0, 300.0));
+    let (first, next) = (node(&wide, "N0"), node(&wide, "N1"));
+    assert!(next.left() > first.right(), "{first:?} {next:?}");
+}
+
+#[test]
+fn a_zoomed_chart_keeps_its_layout_while_both_ways_show_it_whole_across() {
+    // Turned in a wide, short share and zoomed; the share grows until at
+    // rest its author's way would be drawn. Both ways still show it whole
+    // across, so it keeps the way the person zoomed it in, and their zoom.
+    let mut zoomed = in_share(&column(8), 220.0);
+    zoomed.state = json!({"zoom": 0.6});
+    let mut harness = view_harness(Diagram, zoomed, vec2(1400.0, 220.0));
+    let (first, next) = (node(&harness, "N0"), node(&harness, "N1"));
+    assert!(next.left() > first.right(), "{first:?} {next:?}");
+    harness.state_mut().screen = Some(1100.0);
+    harness.set_size(vec2(1400.0, 1100.0));
+    harness.run_ok();
+    let (first, next) = (node(&harness, "N0"), node(&harness, "N1"));
+    assert!(next.left() > first.right(), "{first:?} {next:?}");
+    assert_eq!(chart_view(&harness.state().state).1, 0.6);
+    // At rest, the same change draws it the author's way.
+    let mut harness = view_harness(Diagram, in_share(&column(8), 220.0), vec2(1400.0, 220.0));
+    harness.state_mut().screen = Some(1100.0);
+    harness.set_size(vec2(1400.0, 1100.0));
+    harness.run_ok();
+    let (first, next) = (node(&harness, "N0"), node(&harness, "N1"));
+    assert!(next.top() > first.bottom(), "{first:?} {next:?}");
+}
+
+#[test]
+fn a_pan_saved_while_too_wide_holds_no_layout_once_both_ways_show_whole() {
+    // A pan saved from a drag while the chart was too wide clamps to
+    // nothing once both ways show it whole across: at rest, the chart takes
+    // the layout its share chooses, as one never touched does, on that
+    // frame and the next.
+    let across = |harness: &Harness<'static, ViewBench>| {
+        node(harness, "N1").left() > node(harness, "N0").right()
+    };
+    let drawn = |pan: Option<[f32; 2]>| {
+        let mut bench = in_share(&column(8), 1100.0);
+        if let Some(pan) = pan {
+            bench.state = json!({"pan": pan, "zoom": 1.0});
+        }
+        let mut harness = view_harness(Diagram, bench, vec2(1400.0, 1100.0));
+        assert!(!across(&harness));
+        harness.state_mut().screen = Some(220.0);
+        harness.set_size(vec2(1400.0, 220.0));
+        harness.run_ok();
+        let first = across(&harness);
+        harness.run_ok();
+        (first, across(&harness))
+    };
+    let untouched = drawn(None);
+    assert_eq!(untouched, (true, true));
+    assert_eq!(drawn(Some([-200.0, 0.0])), untouched);
+}
+
+#[test]
+fn a_zoomed_chart_whose_way_no_longer_shows_whole_across_starts_from_rest() {
+    // Turned and zoomed in a wide share, then narrowed until the turned
+    // way is cut across: its author's way, from rest.
+    let mut zoomed = in_share(&column(8), 220.0);
+    zoomed.state = json!({"pan": [0.0, 0.0], "zoom": 0.6});
+    let mut harness = view_harness(Diagram, zoomed, vec2(1400.0, 220.0));
+    harness.set_size(vec2(300.0, 220.0));
+    harness.run_ok();
+    let (first, next) = (node(&harness, "N0"), node(&harness, "N1"));
+    assert!(next.top() > first.bottom(), "{first:?} {next:?}");
+    assert_eq!(chart_view(&harness.state().state), ([0.0, 0.0], 1.0));
+}
+
+#[test]
+fn the_same_share_gives_the_same_layout_frame_after_frame() {
+    for (screen, window) in [
+        (220.0, vec2(1400.0, 220.0)),
+        (1100.0, vec2(300.0, 1100.0)),
+        (700.0, vec2(760.0, 700.0)),
+    ] {
+        let mut harness = view_harness(Diagram, in_share(&column(8), screen), window);
+        let first = (node(&harness, "N0"), node(&harness, "N1"));
+        for _ in 0..10 {
+            harness.step();
+            assert_eq!((node(&harness, "N0"), node(&harness, "N1")), first);
+        }
+    }
+}
+
 #[test]
 fn a_chart_that_fits_neither_way_offers_to_show_all_of_it_from_the_first_frame() {
     let mut harness = view_harness(Diagram, pane(&wide(15, 13)), WINDOW);
@@ -187,6 +313,7 @@ fn on_a_page(width: f32, viewport: f32, offset: f32) -> (Rect, Rect, f32) {
                     linked: None,
                     fill: false,
                     alone: false,
+                    screen: None,
                     kind: None,
                 };
                 let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();

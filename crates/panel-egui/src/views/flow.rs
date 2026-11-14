@@ -6,13 +6,17 @@
 //! is still readable (the theme's caption over its body size), and never
 //! up.
 //!
-//! Each chart is laid out its author's way and, when that is too wide for
-//! its canvas at the floor, turned (across for down, down for across); the
-//! turned way is drawn when it hides less across. The document is never
-//! changed. Height is free in every canvas (see `plan`): the canvas takes
-//! the whole height of the layout it draws, one that fills a pane at least
-//! its pane's, and the page or panel scrolls as a whole to reach it. So at
-//! rest nothing is hidden above or below.
+//! Each chart is laid out its author's way and turned (across for down,
+//! down for across); the turned way is drawn when it hides less across at
+//! the floor. Alone in a pane, the view is told the pane's share of the
+//! panel's first screen ([`ViewCx::screen`]), and when both ways show whole
+//! across, the one that shows the whole chart largest in that share is
+//! drawn: a long chain is turned rather than drawn as a thin column in a
+//! wide, short pane. The document is never changed. Height is free in
+//! every canvas (see `plan`): the canvas takes the whole height of the
+//! layout it draws, one that fills a pane at least its pane's, and the
+//! page or panel scrolls as a whole to reach it. So at rest nothing is
+//! hidden above or below.
 //!
 //! A chart too wide both ways is drawn at the floor from its left and
 //! moved by dragging or scrolling. Each edge it runs past fades and is
@@ -21,9 +25,12 @@
 //! of it is hidden and [`BACK`] once it was moved or zoomed. With
 //! `ctl.navigate` attached it can also be zoomed (pinch), out no further
 //! than the whole chart. Zoomed out, the chart keeps its top where it is
-//! at rest and the canvas follows its height. A pan and zoom belong to the
-//! layout they were made in: a resize that changes the layout starts it
-//! from rest.
+//! at rest and the canvas follows its height. While the panel is open, a
+//! zoomed chart keeps the layout it was zoomed in while both ways show it
+//! whole across (the layout drawn last is kept in the frame's memory, not
+//! in the saved state, so a chart reopened zoomed may be laid out the other
+//! way); one a resize must change (the way it is drawn no longer shows it
+//! whole across) starts from rest.
 //!
 //! A chart that opens with part of its width hidden is measured as cut
 //! off for the panel's look ([`CHART`]): how much of it doesn't show, and
@@ -32,11 +39,14 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!   width[Width of the canvas] --> pick{Author's way too wide, turned less so?}
-//!   pick -->|no| author[Author's layout]
-//!   pick -->|yes| turned[Turned layout]
-//!   author --> canvas[Canvas as tall as the chart, and its band]
-//!   turned --> canvas
+//!   width[Width of the canvas] --> pick{Both ways whole across?}
+//!   pick -->|no| less[The one that hides less, the author's on a tie]
+//!   pick -->|yes| share{Share of the first screen known?}
+//!   share -->|no| author[Author's layout]
+//!   share -->|yes| larger[The layout that shows it whole largest in it]
+//!   less --> canvas[Canvas as tall as the chart, and its band]
+//!   larger --> canvas
+//!   author --> canvas
 //!   canvas --> cut[Fade and shade each edge it runs past]
 //! ```
 
@@ -222,18 +232,26 @@ const MARGINS: Vec2 = Vec2::splat(MARGIN);
 /// (`turned` or not), remembering this one. Nothing was drawn before the
 /// first frame, which is no change.
 fn relaid(ui: &Ui, id: egui::Id, turned: bool) -> bool {
-    let key = id.with("flow turned");
-    let before: Option<bool> = ui.data(|data| data.get_temp(key));
-    ui.data_mut(|data| data.insert_temp(key, turned));
+    let before = drawn_turned(ui, id);
+    ui.data_mut(|data| data.insert_temp(id.with(TURNED), turned));
     before.is_some_and(|before| before != turned)
 }
+
+/// Whether the chart under `id` was drawn turned last frame; `None` before
+/// its first.
+fn drawn_turned(ui: &Ui, id: egui::Id) -> Option<bool> {
+    ui.data(|data| data.get_temp(id.with(TURNED)))
+}
+
+/// Where the layout a chart was drawn in last frame is kept, under its id.
+const TURNED: &str = "flow turned";
 
 /// Draw `chart`. `keys` gives each node's reported key (the item it is),
 /// by node index. Reports a click on a node (its key) and, with
 /// navigation wanted, the pan and zoom the user asked for; without it, a
-/// pan is kept in `state` here. A pan and zoom belong to the layout they
-/// were made in: when a resize changes the layout, the chart starts from
-/// rest.
+/// pan is kept in `state` here. While the panel is open, a zoomed chart
+/// keeps its layout while both ways show it whole across; when a resize
+/// must change it, the chart starts from rest.
 pub fn draw(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
@@ -259,7 +277,13 @@ pub fn draw(
     if let Some((needs, _)) = &needs {
         crate::view::keep_least_width(ui, cx, *needs);
     }
-    let turned = plan::turned(ui, cx, &laid);
+    let (stored, mut zoom) = chart_view(state);
+    let mut stored = vec2(stored[0], stored[1]);
+    let moved = stored != Vec2::ZERO || zoom != 1.0;
+    // Only a zoom is a place of the person's to keep: at zoom 1 with both
+    // ways whole across, a saved pan clamps to nothing (or to the margin).
+    let before = drawn_turned(ui, cx.id);
+    let turned = plan::turned(ui, cx, &laid, before.filter(|_| zoom != 1.0));
     let layout = if turned {
         laid.other(ui, theme)
     } else {
@@ -267,9 +291,7 @@ pub fn draw(
     };
     let size = laid::size_of(layout);
     let mut out = ViewResponse::default();
-    let (stored, mut zoom) = chart_view(state);
-    let mut stored = vec2(stored[0], stored[1]);
-    if relaid(ui, cx.id, turned) && (stored != Vec2::ZERO || zoom != 1.0) {
+    if relaid(ui, cx.id, turned) && moved {
         (stored, zoom) = (Vec2::ZERO, 1.0);
         if cx.needs.navigate {
             out.fit = true;

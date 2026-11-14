@@ -3,7 +3,10 @@
 //! its controls.
 //!
 //! One rule for every canvas: a page scrolls, and a component inside it
-//! should not have to. The layout is chosen by width alone, and the canvas
+//! should not have to. The layout is chosen first by width: the one that
+//! hides less across. In a pane with a share of the panel's first screen,
+//! when both show whole across, the one that shows the whole chart largest
+//! in that share is drawn; elsewhere the author's way is kept. The canvas
 //! takes the whole height of the layout it draws, with no cap; one that
 //! fills a pane is at least as tall as its pane and asks the pane for the
 //! height it needs, the panel scrolling as a whole. So at rest nothing is
@@ -29,14 +32,34 @@ pub fn across(ui: &Ui) -> f32 {
     ui.available_width() - 2.0 * MARGIN
 }
 
-/// Whether `laid`'s chart is drawn turned in this `ui`: when its author's
-/// way hides part of it across and the turned way hides less (see
-/// [`scale::turned`]).
-pub fn turned(ui: &Ui, cx: &ViewCx<'_>, laid: &Laid) -> bool {
+/// Whether `laid`'s chart is drawn turned in this `ui`. In a pane with a
+/// share of the panel's first screen (`cx.screen`), the layout that hides
+/// less across, then the one that shows the whole chart largest in that
+/// share ([`scale::turned_to_fit`]); elsewhere, by width alone: when its
+/// author's way hides part of it across and the turned way hides less
+/// ([`scale::turned`]). A chart a person zoomed keeps the way it
+/// was drawn last frame (`kept`) while both ways show it whole across, so a
+/// resize never takes their place away; it is chosen again at rest, or
+/// when the way it was drawn no longer shows it whole across.
+pub fn turned(ui: &Ui, cx: &ViewCx<'_>, laid: &Laid, kept: Option<bool>) -> bool {
     let floor = scale::floor(cx.theme);
-    let seen = scale::seen(across(ui), MARGIN);
-    let other = || size_of(laid.other(ui, cx.theme)).x;
-    scale::turned(floor, size_of(&laid.author).x, other, seen)
+    let room = across(ui);
+    let seen = scale::seen(room, MARGIN);
+    let author = size_of(&laid.author);
+    if let Some(kept) = kept {
+        let other = size_of(laid.other(ui, cx.theme)).x;
+        let whole = |wide: f32| scale::shown(floor, wide, seen) >= 1.0;
+        if whole(author.x) && whole(other) {
+            return kept;
+        }
+    }
+    let Some(screen) = cx.screen else {
+        let other = || size_of(laid.other(ui, cx.theme)).x;
+        return scale::turned(floor, author.x, other, seen);
+    };
+    let other = size_of(laid.other(ui, cx.theme));
+    let room = vec2(room, screen - 2.0 * MARGIN);
+    scale::turned_to_fit(floor, (author, other), room, seen)
 }
 
 /// The canvas's height and its band's (0 with none), for a chart of

@@ -7,7 +7,9 @@
 //! list and alone, fades at the edges it runs past and offers "Show all":
 //! shown at rest, used, dragged, and moved to its far end. A program's
 //! modules given most of a panel beside a list opens cut in a small window,
-//! and whole in its own row (#315). Each is rendered at every size; the
+//! and whole in its own row (#315). A tall chain and a wide chart in the
+//! top pane of a split over tabs take the way that shows them largest in
+//! their pane's share of the window (#359). Each is rendered at every size; the
 //! gallery fails a scene that cuts something off unless it shows a cut on
 //! purpose.
 
@@ -52,6 +54,18 @@ const TALL: &str = "flowchart TD
   fix -->|no| docs[Write the guide]
   docs --> ship[Ship it]
   ship --> learn[Collect feedback]";
+
+/// Seven steps, top to bottom: taller than the top pane of a split in a
+/// laptop's window, and whole across it turned.
+const CHAIN: &str = "flowchart TD
+  plan[Plan] --> gather[Gather] --> sort[Sort] --> check[Check] --> build[Build]
+  build --> review[Review] --> ship[Ship]";
+
+/// Four stages, left to right, one sending work back: short and whole
+/// across a wide pane, as its author laid it out.
+const PIPELINE: &str = "flowchart LR
+  draft[Draft] -->|ready| edit[Edit] -->|approved| publish[Publish] --> archive[Archive]
+  edit -.->|changes| draft";
 
 /// Five steps, left to right: too wide for a narrow pane, short enough
 /// top-down.
@@ -129,6 +143,25 @@ fn arch_row(note: &str) -> String {
         )
 }
 
+/// A panel with the diagram of the note `note` in the top pane of a
+/// vertical split at 0.6, as the panel guide lays one out, over tabs of a
+/// list of assets and the note's fields (#359).
+fn over_tabs(note: &str) -> String {
+    format!(
+        "panel_id: map\ntitle: \"Map\"\nlayout: {{ split: {{ direction: vertical, ratio: 0.6, a: flow, b: {{ tabs: [{{ title: Assets, content: list }}, {{ title: Details, content: fields }}] }} }} }}\ncomponents:\n  - slot: flow\n    component: view.diagram\n    bind: {{ field: [note/{note}, /body] }}\n    controllers: [ctl.navigate]\n  - slot: list\n    component: view.table\n    bind: {{ items: [brand_asset] }}\n    props: {{ columns: [title, type] }}\n  - slot: fields\n    component: view.field_grid\n    bind: {{ item: note/{note} }}\n    props: {{ fields: [title] }}\n"
+    )
+}
+
+/// [`over_tabs`] with a list of assets beside the diagram in the top pane:
+/// a split inside a split, whose diagram divides the share of the window
+/// its pane was given.
+fn nested_over_tabs(note: &str) -> String {
+    over_tabs(note).replace(
+        "a: flow,",
+        "a: { split: { direction: horizontal, ratio: 0.3, a: assets, b: flow } },",
+    ) + "  - slot: assets\n    component: view.table\n    bind: { items: [brand_asset] }\n    props: { columns: [title] }\n"
+}
+
 /// A panel with a list taking most of its width beside the diagram of the
 /// note `note`, in a narrow pane.
 fn narrow(note: &str) -> String {
@@ -166,6 +199,12 @@ fn model() -> crate::model::Model {
     m.create("note", "long", json!({"title": "Orders", "body": LONG}));
     m.create("note", "both", json!({"title": "Launch", "body": BOTH}));
     m.create("note", "arch", json!({"title": "Modules", "body": ARCH}));
+    m.create("note", "chain", json!({"title": "Steps", "body": CHAIN}));
+    m.create(
+        "note",
+        "pipeline",
+        json!({"title": "Pipeline", "body": PIPELINE}),
+    );
     m
 }
 
@@ -249,6 +288,28 @@ pub fn scenes() -> Vec<Scene> {
         // rest under it, the chart whole.
         Scene::script("fit-diagram-arch-row", |stage| {
             kit::open(stage, model(), &[&arch_row("arch")]);
+        }),
+        // #359: a tall chain in the top pane of a split over tabs. Laid out
+        // the way that shows it largest in its pane's share of the window:
+        // across where the window is wide, the tabs on the first screen.
+        Scene::script("fit-diagram-tall-over-tabs", |stage| {
+            kit::open(stage, model(), &[&over_tabs("chain")]);
+        }),
+        // A wide, short chart there: its author's way, whole, the tabs
+        // under it.
+        Scene::script("fit-diagram-wide-over-tabs", |stage| {
+            kit::open(stage, model(), &[&over_tabs("pipeline")]);
+        }),
+        // A chart too big for its pane either way: whole and readable, its
+        // pane as tall as it needs, the tabs following below.
+        Scene::script("fit-diagram-big-over-tabs", |stage| {
+            kit::open(stage, model(), &[&over_tabs("tall")]);
+        }),
+        // The short chart beside a list in the top pane: its way is chosen
+        // from the share of the window that pane was given, never from the
+        // height it needed last frame.
+        Scene::script("fit-diagram-nested-over-tabs", |stage| {
+            kit::open(stage, model(), &[&nested_over_tabs("pipeline")]);
         }),
         // Moved to its far end across: the left edge fades, and the controls
         // stay in their band, clear of the chart.

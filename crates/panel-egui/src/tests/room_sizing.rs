@@ -190,6 +190,7 @@ fn drawn_in(id: &'static str, room: f32) -> (f32, Option<f32>) {
                     linked: sample.linked.as_ref(),
                     fill: true,
                     alone: true,
+                    screen: None,
                     kind: None,
                 };
                 let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), room));

@@ -26,7 +26,7 @@ use serde_json::Value;
 use super::super::PanelView;
 use super::super::held;
 use super::super::need::{CARD_CHROME, LEAST_VIEW, MIN_PINNED_VIEW, Need};
-use super::{LAYOUT_STATE, set_tab};
+use super::{LAYOUT_STATE, Room, set_tab};
 use crate::controls;
 use crate::cutoff;
 use crate::host::{FrameOutput, PanelHost};
@@ -53,6 +53,51 @@ struct Pane<'l> {
     rect: egui::Rect,
     layout: &'l Layout,
     path: String,
+    /// Its share of the panel's first screen ([`pane_shares`]), when the
+    /// room has an end.
+    share: Option<f32>,
+}
+
+/// What a pane counts as needing for its share of the first screen: one
+/// that grows, nothing of its own, so its share never follows what its
+/// view needed last frame; one of a natural height, that height.
+fn open(need: Need) -> Need {
+    match need.grows {
+        true => Need {
+            least: 0.0,
+            grows: true,
+        },
+        false => need,
+    }
+}
+
+/// The shares of the panel's first screen a vertical split's two panes
+/// have in `room`, `gap` between, `ratio` going to the first: as
+/// [`pane_heights`] gives them, each pane that grows taken to need nothing
+/// of its own (a pane of a natural height keeps it), and never under
+/// [`LEAST_VIEW`]. What a view in a pane fits itself to when it can (a
+/// diagram choosing which way it flows): it never depends on what that
+/// view needed last frame, so the choice settles. `None` when the room
+/// has no end.
+pub fn pane_shares(room: f32, gap: f32, ratio: f32, needs: [Need; 2]) -> Option<(f32, f32)> {
+    room.is_finite().then(|| {
+        let (a, b) = pane_heights(room, gap, ratio, needs.map(open));
+        (a.max(LEAST_VIEW), b.max(LEAST_VIEW))
+    })
+}
+
+/// The shares of the panel's first screen a grid's rows have in `room`,
+/// `gap` between, by what each row needs (`rows`): as [`row_heights`]
+/// gives them, rows that grow taken to need nothing of their own (see
+/// [`pane_shares`]). `None` when the room has no end.
+pub fn row_shares(room: f32, gap: f32, rows: &[Need]) -> Option<Vec<f32>> {
+    room.is_finite().then(|| {
+        let open: Vec<Need> = rows.iter().copied().map(open).collect();
+        row_heights(room, gap, &open)
+            .into_iter()
+            .map(|share| share.max(LEAST_VIEW))
+            .collect()
+    })
 }
 
 /// The heights of a vertical split's two panes in `room` with `gap`
@@ -179,13 +224,14 @@ impl PanelView {
     /// Two layouts side by side, or one over the other, each in its own
     /// pane, sized by what each needs ([`pane_heights`], [`side_height`]);
     /// side by side ones that would be too narrow stack, sized as one over
-    /// the other. What it needs, for the node it is in.
+    /// the other. Its panes divide `share`, what it has of the panel's first
+    /// screen ([`pane_shares`]). What it needs, for the node it is in.
     pub(super) fn split(
         &mut self,
         ui: &mut Ui,
         host: &dyn PanelHost,
         split: &Split,
-        path: &str,
+        (path, share): (&str, Option<f32>),
         theme: &Theme,
         out: &mut FrameOutput,
     ) -> Need {
@@ -193,6 +239,10 @@ impl PanelView {
         // A hair is left under the panes so their cards' bottom edges
         // show inside the panel's own scroll.
         let room = ui.available_height() - PANE_INSET;
+        // What it has of the first screen: its share, never the height its
+        // pane was given for what it needed last frame. Given none (the room
+        // has no end), it has none to pass on.
+        let screen = share.map_or(f32::INFINITY, |share| share - PANE_INSET);
         let total = ui.available_width();
         let ratio = split.ratio as f32;
         let paths = [format!("{path}/a"), format!("{path}/b")];
@@ -214,6 +264,8 @@ impl PanelView {
         let (bottom, need) = match beside {
             Some((first, second)) => {
                 let height = side_height(room, needs);
+                // Side by side, each has the whole room on the first screen.
+                let share = screen.is_finite().then_some(screen);
                 let lefts = [top.x, top.x + first + gap];
                 let mut bottom = top.y;
                 let mut need = Need::default();
@@ -225,6 +277,7 @@ impl PanelView {
                         ),
                         layout: halves[at],
                         path: paths[at].clone(),
+                        share,
                     };
                     let (under, drawn) = self.pane_in(ui, host, pane, theme, out);
                     bottom = bottom.max(under);
@@ -234,10 +287,12 @@ impl PanelView {
             }
             None => {
                 let heights = pane_heights(room, gap, ratio, needs);
+                let shares = pane_shares(screen, gap, ratio, needs);
                 let a = Pane {
                     rect: egui::Rect::from_min_size(top, vec2(total, heights.0)),
                     layout: halves[0],
                     path: paths[0].clone(),
+                    share: shares.map(|shares| shares.0),
                 };
                 // The second starts where the first was given to end (a
                 // split in it ends a hair short), or under what it drew.
@@ -250,6 +305,7 @@ impl PanelView {
                     ),
                     layout: halves[1],
                     path: paths[1].clone(),
+                    share: shares.map(|shares| shares.1),
                 };
                 let (bottom, second) = self.pane_in(ui, host, b, theme, out);
                 (bottom, first.over(second, gap))
@@ -276,7 +332,12 @@ impl PanelView {
         theme: &Theme,
         out: &mut FrameOutput,
     ) -> (f32, Need) {
-        let Pane { rect, layout, path } = pane;
+        let Pane {
+            rect,
+            layout,
+            path,
+            share,
+        } = pane;
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(&path)
@@ -300,6 +361,9 @@ impl PanelView {
         };
         let (need, (holds, showing)) = match &lone {
             Some(instance) => {
+                // Its view is told its share of the first screen as what
+                // of its pane is past it, taken from the room it has.
+                let room = Room::Pane(share.map(|share| rect.height() - share));
                 let mut need = Need::default();
                 let mut shown = (egui::Vec2::ZERO, egui::Vec2::ZERO);
                 card(&mut child, theme, |ui| {
@@ -311,7 +375,7 @@ impl PanelView {
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            self.instance_body(ui, host, instance, theme, true, out)
+                            self.instance_body(ui, host, instance, theme, room, out)
                         });
                     need = scrolled.inner.plus(CARD_CHROME);
                     shown = (scrolled.content_size, scrolled.inner_rect.size());
@@ -331,7 +395,7 @@ impl PanelView {
                     .auto_shrink([false, true])
                     .show(&mut child, |ui| {
                         ui.set_width(ui.available_width());
-                        self.layout(ui, host, layout, &path, theme, out)
+                        self.layout(ui, host, layout, (&path, share), theme, out)
                     });
                 let shown = (scrolled.content_size, scrolled.inner_rect.size());
                 (scrolled.inner, shown)
@@ -383,6 +447,7 @@ impl PanelView {
             rect,
             layout,
             path: "root".to_owned(),
+            share: Some(room),
         };
         // This pane keeps its view at what the view says; panes beside
         // others keep a comfortable least.
@@ -409,14 +474,15 @@ impl PanelView {
     }
 
     /// A row of tabs over the selected one's content, with the header
-    /// entries scoped to it; what it needs counts the strip and that
-    /// header over what the content needs.
+    /// entries scoped to it; the content has what is left of `share`, its
+    /// share of the first screen, under them. What it needs counts the
+    /// strip and that header over what the content needs.
     pub(super) fn tabs(
         &mut self,
         ui: &mut Ui,
         host: &dyn PanelHost,
         tabs: &[Tab],
-        path: &str,
+        (path, share): (&str, Option<f32>),
         theme: &Theme,
         out: &mut FrameOutput,
     ) -> Need {
@@ -443,20 +509,22 @@ impl PanelView {
             ui.add_space(theme.gap);
         }
         let above = ui.cursor().top() - top;
-        self.layout(ui, host, &tab.content, &content, theme, out)
+        let share = share.map(|share| share - above);
+        self.layout(ui, host, &tab.content, (&content, share), theme, out)
             .plus(above)
     }
 
     /// Cells in rows, as many columns as fit, each cell a pane; the rows
     /// share the room by what they need ([`row_heights`]), so a long cell
     /// never pushes the next row below the fold (live run 10's Code &
-    /// Data tab) and a cell of fields shows whole. What it needs.
+    /// Data tab) and a cell of fields shows whole. Its rows divide `share`,
+    /// what it has of the first screen ([`row_shares`]). What it needs.
     pub(super) fn grid(
         &mut self,
         ui: &mut Ui,
         host: &dyn PanelHost,
         grid: &Grid,
-        path: &str,
+        (path, share): (&str, Option<f32>),
         theme: &Theme,
         out: &mut FrameOutput,
     ) -> Need {
@@ -475,7 +543,11 @@ impl PanelView {
                     .fold(Need::default(), Need::beside)
             })
             .collect();
-        let heights = row_heights(ui.available_height() - PANE_INSET, gap, &rows);
+        let room = ui.available_height() - PANE_INSET;
+        let heights = row_heights(room, gap, &rows);
+        // Its share of the first screen; none when it was given none.
+        let screen = share.map_or(f32::INFINITY, |share| share - PANE_INSET);
+        let shares = row_shares(screen, gap, &rows);
         let top = ui.cursor().min;
         let (mut y, mut bottom) = (top.y, top.y);
         let mut need = Need::default();
@@ -494,6 +566,7 @@ impl PanelView {
                     ),
                     layout,
                     path: paths[row * across + column].clone(),
+                    share: shares.as_ref().map(|shares| shares[row]),
                 };
                 let (end, cell_need) = self.pane_in(ui, host, pane, theme, out);
                 under = under.max(end);
