@@ -1,7 +1,8 @@
 use image::{Rgba, RgbaImage};
 
 use super::*;
-use crate::kind::animation::files::{Frame, IndexState, Strip};
+use crate::kind::animation::files::{Frame, IndexState, Strip, encode};
+use crate::kind::animation::job::Seed;
 use crate::kind::{AnimationState, AnimationStorage};
 
 fn spec() -> AnimationSpec {
@@ -201,6 +202,13 @@ fn picture(value: u8) -> RgbaImage {
     RgbaImage::from_pixel(1, 1, Rgba([value, 0, 0, 255]))
 }
 
+/// The seed of [`picture`] `value`: the copy a model sees, a one pixel
+/// picture enlarged to a model's size.
+fn seen(value: u8) -> Vec<u8> {
+    let by = crate::kind::enlarge::MODEL_SIZE;
+    encode(&crate::kind::enlarge::enlarged(&picture(value), by))
+}
+
 fn animation(key: bool) -> Animation {
     let strip = |name: &str, values: &[u8]| Strip {
         name: name.to_owned(),
@@ -218,7 +226,7 @@ fn animation(key: bool) -> Animation {
 fn a_change_seeds_every_frame_it_redraws_under_a_name_never_read_as_drawn() {
     let job = plan(&change(None, None), Some(&index(true))).unwrap();
     let seeds = job.seeds(&animation(true));
-    let names: Vec<&str> = seeds.iter().map(|(name, _)| name.as_str()).collect();
+    let names: Vec<&str> = seeds.iter().map(|seed| seed.path.as_str()).collect();
     assert_eq!(
         names,
         [
@@ -233,22 +241,24 @@ fn a_change_seeds_every_frame_it_redraws_under_a_name_never_read_as_drawn() {
         ]
     );
     // Each is the picture the part has in that place.
-    assert_eq!(seeds[0].1, encode(&picture(9)));
-    assert_eq!(seeds[6].1, encode(&picture(6)));
+    assert_eq!(seeds[0].bytes, seen(9));
+    assert_eq!(seeds[6].bytes, seen(6));
     // None is ever read back as a picture the run drew.
-    for (name, _) in &seeds {
+    for Seed { path: name, .. } in &seeds {
         assert_eq!(AnimationJob::unstage(name), None, "{name}");
     }
     // With no key pose, the first frame stands in for it.
     let keyless = plan(&change(None, None), Some(&index(false))).unwrap();
     let seeds = keyless.seeds(&animation(false));
-    assert_eq!(seeds[0], (AnimationJob::had_key(), encode(&picture(1))));
+    assert_eq!(
+        (seeds[0].path.clone(), seeds[0].bytes.clone()),
+        (AnimationJob::had_key(), seen(1))
+    );
     // Narrowed: the key pose kept where the run reads it, and the frames
     // asked for alone; a frame the part's files lack is no seed.
     let one = plan(&change(Some("walk"), Some(2)), Some(&index(true))).unwrap();
-    let names = |seeds: Vec<(String, Vec<u8>)>| -> Vec<String> {
-        seeds.into_iter().map(|(name, _)| name).collect()
-    };
+    let names =
+        |seeds: Vec<Seed>| -> Vec<String> { seeds.into_iter().map(|seed| seed.path).collect() };
     assert_eq!(
         names(one.seeds(&animation(true))),
         [".pw-animation/key.png", ".pw-animation/old/walk-2.png"]
@@ -288,5 +298,92 @@ fn the_brief_says_of_the_key_pose_only_what_the_job_has() {
         ends(&none),
         "Draw each frame from the frame it has alone, on the same plain background, so the \
          frames still play as they did. Never a sheet or several frames in one picture."
+    );
+}
+
+/// A picture of `size` pixels a side whose every pixel is its own colour,
+/// told apart by `value`.
+fn small(value: u8, size: u32) -> RgbaImage {
+    RgbaImage::from_fn(size, size, |x, y| {
+        Rgba([value, (x * 5) as u8, (y * 5) as u8, 255])
+    })
+}
+
+/// A part whose key pose is `key` pixels a side and whose frames are 48,
+/// as live run 11's.
+fn sized(key: u32) -> Animation {
+    let strip = |name: &str, values: &[u8]| Strip {
+        name: name.to_owned(),
+        fps: None,
+        looping: true,
+        frames: values.iter().map(|value| small(*value, 48)).collect(),
+    };
+    Animation {
+        key: Some(small(9, key)),
+        states: vec![strip("idle", &[1, 2, 3, 4]), strip("walk", &[5, 6, 7])],
+    }
+}
+
+/// A seed's picture.
+fn decoded(seed: &Seed) -> RgbaImage {
+    image::load_from_memory(&seed.bytes).unwrap().to_rgba8()
+}
+
+#[test]
+fn a_32_pixel_key_pose_beside_48_pixel_frames_is_each_enlarged_by_its_own_factor() {
+    let animation = sized(32);
+    let before = animation.clone();
+    let mut job = plan(&change(None, None), Some(&index(true))).unwrap();
+    let seeds = job.seeds(&animation);
+    // The key pose 1024 / 32 times, each frame 1024 / 48: the same size
+    // side by side.
+    assert_eq!(seeds[0].enlarged, 32);
+    let key = decoded(&seeds[0]);
+    assert_eq!(key.dimensions(), (1024, 1024));
+    assert!(key == crate::kind::enlarge::enlarged(&small(9, 32), 32));
+    for seed in &seeds[1..] {
+        assert_eq!(seed.enlarged, 21, "{}", seed.path);
+        let frame = decoded(seed);
+        assert_eq!(frame.dimensions(), (48 * 21, 48 * 21), "{}", seed.path);
+        // Each pixel of the frame the part has is a square of its colour.
+        assert_eq!(
+            *frame.get_pixel(21 * 7 + 20, 21 * 3),
+            Rgba([frame.get_pixel(0, 0)[0], 35, 15, 255])
+        );
+    }
+    // The part's own pictures are untouched.
+    assert_eq!(animation, before);
+    // Nothing is recorded until a seed is written; then each file with its
+    // own factor, and the brief names no one number.
+    assert!(job.enlarged.is_empty());
+    assert!(!job.brief().contains("enlarged"));
+    for seed in &seeds {
+        job.staged_seed(seed);
+    }
+    assert_eq!(job.enlarged[&AnimationJob::had_key()], 32);
+    assert_eq!(job.enlarged[&AnimationJob::had("walk", 2)], 21);
+    assert!(job.brief().contains(
+        "are the part's pictures as they are now, each enlarged to about a model's size: each \
+         square is one pixel of the real picture. Keep the squares' grid."
+    ));
+}
+
+#[test]
+fn a_key_pose_at_a_model_s_size_is_staged_as_it_is_and_48_pixel_frames_enlarged_21_times() {
+    let mut job = plan(&change(None, None), Some(&index(true))).unwrap();
+    let seeds = job.seeds(&sized(600));
+    assert_eq!(seeds[0].enlarged, 1);
+    assert_eq!(seeds[0].bytes, encode(&small(9, 600)));
+    assert_eq!(seeds[1].enlarged, 21);
+    assert_eq!(decoded(&seeds[1]).dimensions(), (1008, 1008));
+    for seed in &seeds {
+        job.staged_seed(seed);
+    }
+    // The key pose is not recorded; the frames' one factor is named.
+    assert!(!job.enlarged.contains_key(&AnimationJob::had_key()));
+    assert_eq!(job.enlarged.len(), 7);
+    assert!(
+        job.brief()
+            .contains("are the part's pictures as they are now, enlarged 21 times")
     );
 }

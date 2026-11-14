@@ -20,13 +20,16 @@
 //! files of the staging folder itself, so none of these is ever taken for
 //! one it drew ([`AnimationJob::unstage`]).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
     AnimationAsk, AnimationJob, AnimationSpec, Index, KEY, KeyPose, OLD, STAGING, StatePlan, listed,
 };
+use image::RgbaImage;
+
 use crate::kind::KindId;
-use crate::kind::animation::files::{Animation, encode};
+use crate::kind::animation::files::Animation;
 
 /// The job for the change `ask` of the part `slot` of a `kind` item, as
 /// `spec` declares it, from its index `existing`: the states and frames
@@ -106,6 +109,7 @@ pub(super) fn plan(
         key_missing: existing.is_none_or(|index| index.key.is_none()),
         redraw: ask.redraw.clone(),
         change: true,
+        enlarged: BTreeMap::new(),
     })
 }
 
@@ -134,8 +138,12 @@ impl AnimationJob {
 
     /// The seeds of a change, from the part's `animation`: the key pose
     /// it redraws (its own, else its first frame) or keeps, and each frame
-    /// it redraws, as the part has it.
-    pub(super) fn change_seeds(&self, animation: &Animation) -> Vec<(String, Vec<u8>)> {
+    /// it redraws, as the part has it ([`AnimationJob::seeds`] enlarges
+    /// them).
+    pub(super) fn change_seeds<'a>(
+        &self,
+        animation: &'a Animation,
+    ) -> Vec<(String, &'a RgbaImage)> {
         let mut seeds = Vec::new();
         let first = || {
             animation
@@ -146,11 +154,11 @@ impl AnimationJob {
         match self.key {
             KeyPose::Draw => {
                 let from = animation.key.as_ref().or_else(first);
-                seeds.extend(from.map(|from| (Self::had_key(), encode(from))));
+                seeds.extend(from.map(|from| (Self::had_key(), from)));
             }
             KeyPose::Keep => {
                 let kept = animation.key.as_ref();
-                seeds.extend(kept.map(|key| (format!("{STAGING}/{KEY}"), encode(key))));
+                seeds.extend(kept.map(|key| (format!("{STAGING}/{KEY}"), key)));
             }
         }
         for plan in &self.states {
@@ -163,7 +171,7 @@ impl AnimationJob {
                 .unwrap_or_default();
             for n in &plan.frames {
                 let had = frames.get(*n as usize - 1);
-                seeds.extend(had.map(|frame| (Self::had(&plan.name, *n), encode(frame))));
+                seeds.extend(had.map(|frame| (Self::had(&plan.name, *n), frame)));
             }
         }
         seeds

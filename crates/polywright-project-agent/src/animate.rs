@@ -41,7 +41,11 @@
 //! short state is reported, never lost. Redrawing one state or one frame keeps
 //! the part's key pose, which PolyWright puts in the staging folder before
 //! the run starts, with the frame before a frame redrawn alone
-//! ([`AnimationJob::seeds`]). What lands is assembled in code
+//! ([`AnimationJob::seeds`]). Each picture PolyWright stages is a copy
+//! enlarged by a whole factor of its own to about a model's size, each pixel a
+//! square, and the load step that attaches it has the brief say so
+//! ([`enlarged_line`]): a picture model reads next to nothing from a
+//! picture a few dozen pixels across. What lands is assembled in code
 //! ([`crate::outputs`]): the frames cut to size, laid out as the part keeps
 //! them, and the index.
 //!
@@ -51,6 +55,8 @@
 //! frame the part has in its place, with the new key pose, so each frame
 //! keeps its pose and takes the change ([`change`]).
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use polywright_backend::tools::DispatchArgs;
@@ -112,15 +118,18 @@ pub(crate) fn prepare(
     // A key pose its index names but whose file is gone is drawn anew; a
     // change notes the part has none, and draws none from nothing.
     if job.change {
-        change::stage(&job, &part, animation.as_ref(), copy)?;
+        change::stage(&mut job, &part, animation.as_ref(), copy)?;
         return Ok(Some(job));
     }
     let keyless = animation.as_ref().is_none_or(|a| a.key.is_none());
     if keyless && job.key == KeyPose::Keep {
         job.lost_key();
     }
-    for (path, bytes) in animation.map(|a| job.seeds(&a)).unwrap_or_default() {
-        let _ = write_atomic(&copy.join(path), &bytes);
+    // Only a seed really written is said to be enlarged.
+    for seed in animation.map(|a| job.seeds(&a)).unwrap_or_default() {
+        if write_atomic(&copy.join(&seed.path), &seed.bytes).is_ok() {
+            job.staged_seed(&seed);
+        }
     }
     Ok(Some(job))
 }
@@ -154,6 +163,8 @@ enum Source {
     Remake {
         /// Whether the frame before the first is staged.
         previous: bool,
+        /// Whether the key pose is the part's own, kept and staged.
+        kept: bool,
     },
     /// The frame the part has in each place, and the key pose as `key`
     /// says.
@@ -162,6 +173,10 @@ enum Source {
         key: change::Key,
     },
 }
+
+/// The files PolyWright staged enlarged, each with how many times
+/// ([`AnimationJob::enlarged`]).
+type Enlarged = BTreeMap<String, u32>;
 
 /// What a frame's load and draw steps are told: their descriptions, the
 /// load step's prompt, and what its gate says when nothing is attached.
@@ -182,11 +197,70 @@ struct LoadSteps {
     fresh: Option<u32>,
 }
 
+/// That `files` are pictures as they are now, enlarged `by` times, in
+/// words.
+fn enlarged_words(files: &[&str], by: u32) -> String {
+    let (are, pictures) = match files.len() {
+        1 => ("is", "the picture as it is"),
+        _ => ("are", "the pictures as they are"),
+    };
+    format!(
+        "{} {are} {pictures} now, enlarged {by} times: each square is one pixel of the real \
+         picture, so keep the squares' grid.",
+        files.join(" and ")
+    )
+}
+
+/// What a load step is told to say in the brief of `files`, the pictures
+/// it attaches, so the picture model reads each as the picture it is, at
+/// its own grid: those PolyWright staged enlarged (`enlarged`), together
+/// when enlarged as many times. Nothing of a file staged as it is, or one
+/// the run drew; nothing at all when none was enlarged.
+fn enlarged_line(files: &[String], enlarged: &Enlarged) -> String {
+    let mut by_factor: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+    for file in files {
+        if let Some(by) = enlarged.get(file) {
+            by_factor.entry(*by).or_default().push(file);
+        }
+    }
+    by_factor
+        .into_iter()
+        .map(|(by, files)| format!(" Say in the brief that {}", enlarged_words(&files, by)))
+        .collect()
+}
+
 /// The load step of the `at`th frame `state` draws, from the key pose and
 /// the frame before it (the newest earlier one saved, else, when
-/// `previous`, the one PolyWright staged).
-fn remake_load(state: &StatePlan, at: usize, previous: bool) -> LoadSteps {
+/// `previous`, the one PolyWright staged); `enlarged`, the files
+/// PolyWright staged enlarged. The key pose it keeps (`kept`) is attached
+/// for every frame, and the staged frame before for the state's first
+/// drawn; for a later one, that is only the fallback when no frame before
+/// it was saved, so it is said of it only if it is the one attached.
+fn remake_load(
+    state: &StatePlan,
+    at: usize,
+    (previous, kept): (bool, bool),
+    enlarged: &Enlarged,
+) -> LoadSteps {
     let (name, n) = (&state.name, state.frames[at]);
+    let (key, staged_before) = (format!("{STAGING}/{KEY}"), format!("{STAGING}/{PREVIOUS}"));
+    let mut attached = Vec::new();
+    if kept {
+        attached.push(key);
+    }
+    if previous && at == 0 {
+        attached.push(staged_before.clone());
+    }
+    let mut enlarged_said = enlarged_line(&attached, enlarged);
+    let fallback = enlarged.get(&staged_before).filter(|_| previous && at > 0);
+    if let Some(by) = fallback {
+        let words = enlarged_words(&[&staged_before], *by);
+        let _ = write!(
+            enlarged_said,
+            " If the frame before you attach is {staged_before}, say in the brief that {words}"
+        );
+    }
+    let enlarged = enlarged_said;
     let file = AnimationJob::staged(name, n);
     let mut before: Vec<String> = state.frames[..at]
         .iter()
@@ -214,8 +288,8 @@ fn remake_load(state: &StatePlan, at: usize, previous: bool) -> LoadSteps {
              subject as the key pose, seen from the key pose's view and facing its way \
              (as `task` names them, never turned to face the viewer unless the pose \
              says so), in its colors, the same size and place on the same plain \
-             background, moved on from the frame before. You are done when they are \
-             attached and the brief is written."
+             background, moved on from the frame before.{enlarged} You are done when they \
+             are attached and the brief is written."
         ),
         gate: format!("Attach {STAGING}/{KEY} to reference first."),
         draw: format!("Draw {name} frame {n} from the key pose and the frame before"),
@@ -233,12 +307,13 @@ fn remake_load(state: &StatePlan, at: usize, previous: bool) -> LoadSteps {
 /// next; its keep step, which would save the last picture again, is
 /// skipped. `source` says what each frame is drawn from; the draw step
 /// runs on `image`, shown what `sees` leaves, and the load and keep steps
-/// are shown what `load` and `quiet` leave.
+/// are shown what `load` and `quiet` leave. `enlarged` is what PolyWright
+/// staged enlarged, which the load steps say of what they attach.
 fn frame_steps(
     state: &StatePlan,
     source: Source,
     (image, sees, load): (&Value, Vec<String>, Vec<String>),
-    quiet: &[String],
+    (quiet, enlarged): (&[String], &Enlarged),
 ) -> (Vec<Value>, Vec<Value>) {
     let (mut stages, mut edges) = (Vec::new(), Vec::new());
     let name = &state.name;
@@ -256,8 +331,8 @@ fn frame_steps(
         };
         let file = AnimationJob::staged(name, *n);
         let steps = match source {
-            Source::Change { key } => change::frame_load(name, *n, key),
-            Source::Remake { previous } => remake_load(state, at, previous),
+            Source::Change { key } => change::frame_load(name, *n, key, enlarged),
+            Source::Remake { previous, kept } => remake_load(state, at, (previous, kept), enlarged),
         };
         let (reset, at_least, cut_off) = match steps.fresh {
             Some(count) => (json!(["conversation", "reference"]), count, &next),
@@ -399,7 +474,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         false => "states",
     };
     let (entry, mut stages, mut edges) = match job.change {
-        true => change::first_steps(&regions, draws),
+        true => change::first_steps(&regions, draws, &job.enlarged),
         false => plan_steps(text, after_plan),
     };
     if draws {
@@ -501,9 +576,11 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
             },
             false => Source::Remake {
                 previous: seeded == Some(at),
+                kept: job.key == KeyPose::Keep,
             },
         };
-        let (more, joins) = frame_steps(state, source, drawn_from, &quiet);
+        let shown = (quiet.as_slice(), &job.enlarged);
+        let (more, joins) = frame_steps(state, source, drawn_from, shown);
         stages.extend(more);
         edges.extend(joins);
     }

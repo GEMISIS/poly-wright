@@ -295,6 +295,118 @@ fn a_change_narrowed_to_a_frame_keeps_the_key_pose_and_draws_that_frame_alone() 
 }
 
 #[test]
+fn a_change_stages_enlarged_copies_and_each_step_says_how_many_times() {
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (knight, sheet) = knight_sheet(root.path(), [0, 0, 255, 255]);
+    let sheet_before = std::fs::read(root.path().join(&sheet)).unwrap();
+    // The knight's frames are 4 pixels: each staged copy is 256 times
+    // that, a model's size, and the project's sheet is as it was.
+    let job = change_of((root.path(), copy.path()), &knight, (None, None));
+    assert_eq!(job.enlarged.len(), 6);
+    assert!(job.enlarged.values().all(|by| *by == 256));
+    for name in staged_in(copy.path()) {
+        let staged = image::open(copy.path().join(STAGING).join(&name)).unwrap();
+        assert_eq!((staged.width(), staged.height()), (1024, 1024), "{name}");
+    }
+    assert_eq!(
+        std::fs::read(root.path().join(&sheet)).unwrap(),
+        sheet_before
+    );
+    let graph = graph_of(&artist_graph(), &job).unwrap();
+    let load_key = prompt(&graph, "load_key");
+    assert!(
+        load_key.contains(
+            "Say in the brief that .pw-animation/old/key.png is the picture as it is now, \
+             enlarged 256 times: each square is one pixel of the real picture, so keep the \
+             squares' grid."
+        ),
+        "{load_key}"
+    );
+    // A frame beside the key pose this run redraws: only the frame is the
+    // enlarged copy; the new key pose is the model's own.
+    let load = prompt(&graph, "load_walk_2");
+    assert!(
+        load.contains(
+            "Say in the brief that .pw-animation/old/walk-2.png is the picture as it is now, \
+             enlarged 256 times"
+        ),
+        "{load}"
+    );
+    // A frame beside the key pose kept: both are.
+    let copy = tempfile::tempdir().unwrap();
+    let job = change_of((root.path(), copy.path()), &knight, (Some("walk"), None));
+    let graph = graph_of(&artist_graph(), &job).unwrap();
+    let load = prompt(&graph, "load_walk_2");
+    assert!(
+        load.contains(
+            "Say in the brief that .pw-animation/old/walk-2.png and .pw-animation/key.png are \
+             the pictures as they are now, enlarged 256 times: each square is one pixel of the \
+             real picture, so keep the squares' grid."
+        ),
+        "{load}"
+    );
+    // The job's own brief says so too.
+    assert!(job.brief().contains("enlarged 256 times"));
+}
+
+/// The load step of walk frame 2 in a change of the knight's walk alone,
+/// its key pose kept, PolyWright having staged what `enlarged` records.
+fn kept_walk_2(enlarged: &[(&str, u32)]) -> String {
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (knight, _) = knight_sheet(root.path(), [0, 0, 255, 255]);
+    let mut job = change_of((root.path(), copy.path()), &knight, (Some("walk"), None));
+    job.enlarged = enlarged
+        .iter()
+        .map(|(file, by)| ((*file).to_owned(), *by))
+        .collect();
+    let graph = graph_of(&artist_graph(), &job).unwrap();
+    prompt(&graph, "load_walk_2")
+}
+
+#[test]
+fn a_key_pose_at_a_model_s_size_beside_48_pixel_frames_names_only_the_frame_enlarged() {
+    // The key pose went as it is, so it is not recorded; the frames 21
+    // times.
+    let load = kept_walk_2(&[
+        (".pw-animation/old/walk-1.png", 21),
+        (".pw-animation/old/walk-2.png", 21),
+    ]);
+    assert!(
+        load.contains(
+            " Say in the brief that .pw-animation/old/walk-2.png is the picture as it is now, \
+             enlarged 21 times: each square is one pixel of the real picture, so keep the \
+             squares' grid."
+        ),
+        "{load}"
+    );
+    assert!(!load.contains("walk-1.png"), "{load}");
+    assert!(!load.contains("key.png is"), "{load}");
+    assert!(!load.contains("key.png are"), "{load}");
+}
+
+#[test]
+fn a_32_pixel_key_pose_beside_48_pixel_frames_is_said_at_each_one_s_factor() {
+    let load = kept_walk_2(&[
+        (".pw-animation/key.png", 32),
+        (".pw-animation/old/walk-2.png", 21),
+    ]);
+    assert!(
+        load.contains(
+            " Say in the brief that .pw-animation/old/walk-2.png is the picture as it is now, \
+             enlarged 21 times"
+        ),
+        "{load}"
+    );
+    assert!(
+        load.contains(
+            " Say in the brief that .pw-animation/key.png is the picture as it is now, \
+             enlarged 32 times"
+        ),
+        "{load}"
+    );
+}
+
+#[test]
 fn a_change_of_a_part_whose_key_pose_is_gone_draws_from_its_first_frame_or_its_own() {
     let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (knight, _) = knight_sheet(root.path(), [0, 0, 255, 255]);

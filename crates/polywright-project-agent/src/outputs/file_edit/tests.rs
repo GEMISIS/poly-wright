@@ -63,6 +63,7 @@ fn record(path: &str, mime: &str, plan: Option<ItemPlan>) -> TaskRecord {
             edit: Some(FileEdit {
                 path: path.to_string(),
                 mime: mime.to_string(),
+                handed: None,
             }),
             ..TaskLanding::default()
         }),
@@ -756,4 +757,33 @@ fn a_change_whose_item_is_not_recorded_is_never_said_to_be_changed() {
     );
     kept.say(&TaskStatus::Succeeded, &mut result);
     assert!(!result.summary.contains("Changed"), "{}", result.summary);
+}
+
+#[test]
+fn a_change_made_from_the_enlarged_copy_lands_at_the_part_s_size_and_the_copy_back_is_no_change() {
+    // Issue #356: the model is handed the 4x4 key pose enlarged 256
+    // times, and answers at that size: it lands at the frame's size.
+    let (unit, dir, knight, sheet) = knight_rig();
+    let pose = key_pose(&knight, &sheet);
+    let before = std::fs::read(dir.join(&pose)).unwrap();
+    let handed = crate::outputs::enlarged(&before, &MimeType::parse("image/png").unwrap());
+    let (by, copy) = handed.unwrap();
+    assert_eq!(by, 256);
+    let (kept, notes) = edit_knight(&unit, &pose, crate::tests::animation::drawn(1024));
+    assert_eq!(kept.missing, None, "{notes:?}");
+    assert_eq!(looked(&dir, &pose).0, (4, 4));
+    // The copy handed back as it was is the file unchanged: nothing lands.
+    let (unit, dir, knight, sheet) = knight_rig();
+    let pose = key_pose(&knight, &sheet);
+    let mut record = record(&pose, "image/png", Some(sprite_plan()));
+    let edit = record
+        .landing
+        .as_mut()
+        .and_then(|landing| landing.edit.as_mut());
+    edit.unwrap().handed = Some(sha256_hex(&copy));
+    let answer = result("Done.", vec![made("image/png")]);
+    let (landed, _) = land(&unit, &record, TaskStatus::Succeeded, (answer, Some(copy)));
+    let why = landed.unwrap_err();
+    assert!(why.ends_with("back empty or unchanged."), "{why}");
+    assert_eq!(std::fs::read(dir.join(&pose)).unwrap(), before);
 }

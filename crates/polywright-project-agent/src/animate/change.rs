@@ -30,7 +30,7 @@ use polywright_core::kind::animation::job::{AnimationJob, KEY, KeyPose, STAGING}
 use serde_json::{Value, json};
 
 use super::part::Part;
-use super::{ANIMATION, LoadSteps};
+use super::{ANIMATION, Enlarged, LoadSteps, enlarged_line};
 use crate::context_mcp::OWN_TOOLS;
 use crate::job_graph::{hidden, routing, step_model};
 
@@ -180,28 +180,30 @@ pub(super) fn held(job: &AnimationJob, part: &Part<'_>, root: &Path) -> Result<(
 
 /// Stage what `job`, a change of `part`, redraws from, from the part's
 /// `animation`, in the task's copy at `copy` (what it needs is held,
-/// [`held`]); or why it can't run: a picture that couldn't be written. The
-/// staging folder is then removed, so nothing is left a run could start
-/// from.
+/// [`held`]), each the copy a model sees, enlarged by its own factor
+/// ([`AnimationJob::seeds`]), which the job records once it is written;
+/// or why it can't run: a picture that couldn't be written. The staging
+/// folder is then removed, so nothing is left a run could start from.
 pub(super) fn stage(
-    job: &AnimationJob,
+    job: &mut AnimationJob,
     part: &Part<'_>,
     animation: Option<&Animation>,
     copy: &Path,
 ) -> Result<(), String> {
     let (item, slot) = (item_of(part), &part.slot);
-    for (path, bytes) in animation
+    for seed in animation
         .map(|animation| job.seeds(animation))
         .unwrap_or_default()
     {
-        if let Err(error) = write_atomic(&copy.join(&path), &bytes) {
+        if let Err(error) = write_atomic(&copy.join(&seed.path), &seed.bytes) {
             let _ = std::fs::remove_dir_all(copy.join(STAGING));
             return Err(format!(
                 "PolyWright couldn't stage {} for the change of `{item}`'s `{slot}` ({error}), \
                  so nothing ran.",
-                pictured(&path)
+                pictured(&seed.path)
             ));
         }
+        job.staged_seed(&seed);
     }
     Ok(())
 }
@@ -210,16 +212,18 @@ pub(super) fn stage(
 /// pose, the step that attaches the one the part has and writes how to
 /// redraw it, on to `key_pose`, or, cut off at its limit, to the report
 /// (no key pose is drawn from words, and no frame told to keep to one
-/// that isn't there); else none, the hand-out first. The entry, its
-/// stages and its edges.
+/// that isn't there); else none, the hand-out first. The key pose staged
+/// is enlarged as `enlarged` records. The entry, its stages and its edges.
 pub(super) fn first_steps(
     regions: &[Value],
     draws: bool,
+    enlarged: &Enlarged,
 ) -> (&'static str, Vec<Value>, Vec<Value>) {
     if !draws {
         return ("states", Vec::new(), Vec::new());
     }
     let had = AnimationJob::had_key();
+    let enlarged = enlarged_line(std::slice::from_ref(&had), enlarged);
     let stage = json!({
         "name": "load_key",
         "description": "Load the key pose the part has, and write how to change it",
@@ -236,7 +240,7 @@ pub(super) fn first_steps(
              write to `brief` with context_write the prompt for its new picture: the attached \
              picture redrawn with the change `task` asks for and nothing else, the same \
              subject, pose, view and facing, size, place, colors and plain background but for \
-             the change. You are done when it is attached and the brief is written."
+             the change.{enlarged} You are done when it is attached and the brief is written."
         ),
     });
     let edges = vec![
@@ -266,8 +270,15 @@ pub(super) fn hand_out() -> (Vec<&'static str>, &'static str) {
 /// The load step of frame `n` of `state` in a change: the frame as the
 /// part has it, attached to an emptied `reference` with the key pose as
 /// `key` says, and how the frame keeps to it.
-pub(super) fn frame_load(state: &str, n: u32, key: Key) -> LoadSteps {
+/// What PolyWright staged, enlarged as `enlarged` records, is the frame and a
+/// key pose kept: one redrawn is the model's own, at its own size.
+pub(super) fn frame_load(state: &str, n: u32, key: Key, enlarged: &Enlarged) -> LoadSteps {
     let (had, file) = (AnimationJob::had(state, n), AnimationJob::staged(state, n));
+    let mut staged = vec![had.clone()];
+    if key == Key::Kept {
+        staged.push(format!("{STAGING}/{KEY}"));
+    }
+    let enlarged = enlarged_line(&staged, enlarged);
     let with_key = format!(", and {STAGING}/{KEY} under the key \"key\"");
     let (attach, look, attached, count) = match key {
         Key::Redrawn => (
@@ -292,8 +303,8 @@ pub(super) fn frame_load(state: &str, n: u32, key: Key) -> LoadSteps {
              {file}. With context_attach, put {had} in the `reference` region under the key \
              \"frame\"{attach}. Then write to `brief` with context_write what to draw: the \
              attached frame as it is, the same pose, size and place on the same plain \
-             background, with the change `task` asks for and nothing else{look}. You are done \
-             when {attached} attached and the brief is written."
+             background, with the change `task` asks for and nothing else{look}.{enlarged} You \
+             are done when {attached} attached and the brief is written."
         ),
         gate: format!("Attach {had} to reference first."),
         draw: format!("Redraw {state} frame {n} with the change"),
