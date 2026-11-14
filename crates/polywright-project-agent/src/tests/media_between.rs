@@ -70,6 +70,11 @@ fn a_first_take_too_long_that_leaves_no_model_reaching_the_ask_ends_with_the_rep
         (two_makers(), models),
     );
     let task = h.task_started();
+    // The run's record says the pro model answered.
+    h.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-pro-preview".to_string()])));
     h.rig.backend.inner.on_run_file(Ok(wav(55.0)));
     finish(&h, &task, &passed("A 45 s loop."), vec![the_wav(55.0)]);
     let text = report(&mut h);

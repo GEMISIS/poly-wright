@@ -49,6 +49,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ),
         ("region", crate::inspect::REGION),
         ("stage times", crate::inspect::STAGE_TIMES),
+        ("answered by", crate::inspect::ANSWERED_BY),
+        ("last try", crate::inspect::LAST_TRY),
         ("send message", crate::messages::SEND),
         ("run status", crate::messages::STATUS),
         ("progress", crate::messages::PROGRESS),

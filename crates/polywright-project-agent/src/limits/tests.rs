@@ -1,6 +1,7 @@
 //! What was seen to be short is held to before anything is spent: by a
 //! dispatch, by the gap review, and in what the model designer is told.
 
+use polywright_backend::fake::FakeBackendCall;
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
 use polywright_core::capability::limits::{Limits, note_take};
@@ -439,16 +440,19 @@ fn the_model_designer_is_told_each_limit_as_structured_json() {
 }
 
 #[test]
-fn the_model_a_family_was_made_on_is_the_routed_stage_s_first_bare_model() {
+fn the_stage_a_family_is_made_by_is_the_routed_stage_that_writes_it() {
     let unit = project(60, vec![muse(), lyria()], Limits::new());
     let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
     task.specialist = "composer".to_string();
     assert_eq!(
-        unit.service.made_on(&task, "audio/wav"),
-        Some("lyria-3-clip-preview".to_string())
+        unit.service.making_stage(&task, "audio/wav"),
+        Some("compose".to_string())
     );
     // No stage of the composer draws; a built-in specialist's task names
-    // no project agent; an agent waiting for a model ran on none.
+    // no project agent; an agent waiting for a model ran on none. None of
+    // them asks the run.
+    assert_eq!(unit.service.making_stage(&task, "image/png"), None);
+    task.run_id = Some("run_1".to_string());
     assert_eq!(unit.service.made_on(&task, "image/png"), None);
     task.specialist = "coder".to_string();
     assert_eq!(unit.service.made_on(&task, "audio/wav"), None);
@@ -459,10 +463,17 @@ fn the_model_a_family_was_made_on_is_the_routed_stage_s_first_bare_model() {
     let waiting = project(60, vec![muse(), unplugged], Limits::new());
     task.specialist = "composer".to_string();
     assert_eq!(waiting.service.made_on(&task, "audio/wav"), None);
+    let calls = unit.rig.backend.inner.calls().into_iter();
+    let calls = calls.chain(waiting.rig.backend.inner.calls());
+    assert!(
+        !calls
+            .into_iter()
+            .any(|call| matches!(call, FakeBackendCall::AnsweredModels { .. }))
+    );
 }
 
 #[test]
-fn a_task_read_back_from_its_record_was_made_on_the_model_its_record_says_it_started_on() {
+fn a_task_that_passed_a_model_over_is_laid_to_the_model_its_run_says_answered() {
     use polywright_core::task::{PassedOver, TaskLanding};
     let unit = project(60, vec![muse(), lyria(), lyria_002()], Limits::new());
     let (catalog, _) = unit.service.kinds().unwrap();
@@ -486,6 +497,11 @@ fn a_task_read_back_from_its_record_was_made_on_the_model_its_record_says_it_sta
         items: Some(plan),
         ..TaskLanding::default()
     });
+    task.run_id = Some("run_1".to_string());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-002".to_string()])));
     assert_eq!(
         unit.service.made_on(&task, "audio/wav"),
         Some("lyria-002".to_string())
@@ -511,6 +527,11 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
     );
     let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
     task.specialist = "composer".to_string();
+    task.run_id = Some("run_1".to_string());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
     let wav = crate::tests::wrong_files::wav(30.8);
     let seen = |unit: &Unit| {
         polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
@@ -581,6 +602,11 @@ fn a_take_refused_as_too_long_records_its_model_and_one_that_lands_corrects_it()
     );
     let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
     task.specialist = "composer".to_string();
+    task.run_id = Some("run_1".to_string());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
     let seen = |unit: &Unit| {
         polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
             .unwrap()
@@ -716,6 +742,305 @@ fn a_model_with_no_record_on_the_side_that_matters_is_tried() {
             .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
     );
+}
+
+/// A project whose composer lists the clip model then lyria-002, with
+/// `limits`, a task of the composer's whose run is `run_1`, and the music
+/// part of `level/pond-hop` asking 60 s.
+fn moved(limits: Limits) -> (Unit, TaskRecord, KindCatalog, ItemRecord) {
+    let unit = project(60, vec![muse(), lyria(), lyria_002()], limits);
+    let mut composer = unit.service.project_specialist("composer").unwrap();
+    composer.graph["stages"][1]["model"]["models"] =
+        json!([{"model": "lyria-3-clip-preview"}, {"model": "lyria-002"}]);
+    unit.rig.store.inner.save_specialist(&composer).unwrap();
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    task.run_id = Some("run_1".to_string());
+    (unit, task, catalog, pond)
+}
+
+/// The limits kept in `unit`'s settings.
+fn kept(unit: &Unit) -> Limits {
+    polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
+        .unwrap()
+        .limits
+}
+
+#[test]
+fn a_long_take_made_after_the_stage_moved_to_its_next_model_is_laid_to_that_model() {
+    // The clip model failed at run time and Leviath moved the stage to
+    // lyria-002, which overran: the record is lyria-002's, read from the
+    // run, folded to its bare name, and the clip model has none.
+    let (unit, task, catalog, pond) = moved(Limits::new());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["google/lyria-002".to_string()])));
+    let long = crate::tests::wrong_files::wav(70.0);
+    unit.service.note_take(
+        &task,
+        (&catalog, &pond, "music"),
+        (&long, "audio/wav"),
+        true,
+    );
+    let kept = kept(&unit);
+    let over = kept["lyria-002"].overrun.as_ref().unwrap();
+    assert_eq!((over.asked, over.made), (60.0, 70.0));
+    assert!(!kept.contains_key("lyria-3-clip-preview"), "{kept:?}");
+    // It was read once, for the stage that writes the music.
+    let asked: Vec<_> = unit
+        .rig
+        .backend
+        .inner
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, FakeBackendCall::AnsweredModels { .. }))
+        .collect();
+    assert_eq!(
+        asked,
+        vec![FakeBackendCall::AnsweredModels {
+            run_id: "run_1".to_string(),
+            stage: "compose".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn a_short_take_made_after_the_stage_moved_to_its_next_model_is_laid_to_that_model() {
+    let (unit, task, catalog, pond) = moved(Limits::new());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-002".to_string()])));
+    let short = crate::tests::wrong_files::wav(45.0);
+    unit.service.note_take(
+        &task,
+        (&catalog, &pond, "music"),
+        (&short, "audio/wav"),
+        true,
+    );
+    let kept = kept(&unit);
+    assert_eq!(kept["lyria-002"].made(), Some(45.0));
+    assert!(!kept.contains_key("lyria-3-clip-preview"), "{kept:?}");
+}
+
+#[test]
+fn a_take_that_lands_after_the_stage_moved_clears_the_record_of_the_model_that_made_it() {
+    // Both were seen to overrun 50 s; lyria-002 made 60 s of 60 after the
+    // move, so its record goes and the clip model's stays.
+    let mut limits = Limits::new();
+    note_take(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (50.0, 70.0),
+        Utc::now(),
+    );
+    note_take(&mut limits, "lyria-002", (50.0, 70.0), Utc::now());
+    let (unit, task, catalog, pond) = moved(limits);
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-002".to_string()])));
+    unit.service
+        .note_landed(&task, (&catalog, &pond, "music"), "audio/wav", true);
+    let kept = kept(&unit);
+    assert!(!kept.contains_key("lyria-002"), "{kept:?}");
+    assert!(kept["lyria-3-clip-preview"].overrun.is_some(), "{kept:?}");
+}
+
+#[test]
+fn a_take_from_a_run_that_did_not_move_is_laid_to_the_model_it_ran_on() {
+    let (unit, task, catalog, pond) = moved(Limits::new());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
+    let short = crate::tests::wrong_files::wav(30.8);
+    unit.service.note_take(
+        &task,
+        (&catalog, &pond, "music"),
+        (&short, "audio/wav"),
+        true,
+    );
+    let kept = kept(&unit);
+    assert_eq!(kept["lyria-3-clip-preview"].made(), Some(30.8));
+    assert!(!kept.contains_key("lyria-002"), "{kept:?}");
+}
+
+#[test]
+fn a_take_whose_run_can_t_say_which_model_made_it_teaches_nothing_and_clears_nothing() {
+    let mut limits = Limits::new();
+    note_take(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (50.0, 70.0),
+        Utc::now(),
+    );
+    let (unit, mut task, catalog, pond) = moved(limits.clone());
+    let part = (&catalog, &pond, "music");
+    let long = crate::tests::wrong_files::wav(70.0);
+    let short = crate::tests::wrong_files::wav(45.0);
+    let try_all = |task: &TaskRecord| {
+        unit.service
+            .note_take(task, part, (&long, "audio/wav"), true);
+        unit.service
+            .note_take(task, part, (&short, "audio/wav"), true);
+        unit.service.note_landed(task, part, "audio/wav", true);
+    };
+    // A record with no answered try of the stage: none made, every one
+    // failed, or a Leviath that keeps none. Then a read that fails.
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(Vec::new())));
+    try_all(&task);
+    assert_eq!(kept(&unit), limits);
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Err(polywright_backend::BackendError::Unavailable(
+            "lev is not running".to_string(),
+        )));
+    try_all(&task);
+    assert_eq!(kept(&unit), limits);
+    // A task with no run, even one whose record says the model it started
+    // on: that is no guess to record.
+    use polywright_core::task::{PassedOver, TaskLanding};
+    task.run_id = None;
+    task.landing = Some(TaskLanding {
+        items: Some(ItemPlan {
+            passed_over: Some(PassedOver {
+                long: Vec::new(),
+                stage: "compose".to_string(),
+                asked_ms: 60_000,
+                gone: Vec::new(),
+                started: "lyria-002".to_string(),
+            }),
+            ..ItemPlan::default()
+        }),
+        ..TaskLanding::default()
+    });
+    try_all(&task);
+    assert_eq!(kept(&unit), limits);
+}
+
+/// A project whose composer lists only the clip model, with a task of the
+/// composer's whose run is `run_1`, and the music part asking 60 s.
+fn listed_once() -> (Unit, TaskRecord, KindCatalog, ItemRecord) {
+    let unit = project(60, vec![muse(), lyria()], Limits::new());
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    task.run_id = Some("run_1".to_string());
+    (unit, task, catalog, pond)
+}
+
+#[test]
+fn a_stage_that_lists_one_model_ran_on_it_when_the_record_can_t_say() {
+    // A read that fails, and a record with no answered try: the one model
+    // listed is the one that ran.
+    let (unit, task, catalog, pond) = listed_once();
+    let down = polywright_backend::BackendError::Unavailable("lev is down".to_string());
+    unit.rig.backend.inner.on_answered_models(Err(down));
+    let short = crate::tests::wrong_files::wav(30.8);
+    let part = (&catalog, &pond, "music");
+    unit.service
+        .note_take(&task, part, (&short, "audio/wav"), true);
+    assert_eq!(kept(&unit)["lyria-3-clip-preview"].made(), Some(30.8));
+    let (unit, task, catalog, pond) = listed_once();
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(Vec::new())));
+    let part = (&catalog, &pond, "music");
+    unit.service
+        .note_take(&task, part, (&short, "audio/wav"), true);
+    assert_eq!(kept(&unit)["lyria-3-clip-preview"].made(), Some(30.8));
+    // Two listed, the record silent: none.
+    let (unit, task, _, _) = moved(Limits::new());
+    let down = polywright_backend::BackendError::Unavailable("lev is down".to_string());
+    unit.rig.backend.inner.on_answered_models(Err(down));
+    assert_eq!(unit.service.made_on(&task, "audio/wav"), None);
+}
+
+#[test]
+fn a_record_of_two_models_names_none_though_one_is_listed_now() {
+    let (unit, task, catalog, pond) = listed_once();
+    let both = vec!["lyria-3-clip-preview".to_string(), "lyria-002".to_string()];
+    unit.rig.backend.inner.on_answered_models(Ok(Some(both)));
+    let short = crate::tests::wrong_files::wav(30.8);
+    unit.service.note_take(
+        &task,
+        (&catalog, &pond, "music"),
+        (&short, "audio/wav"),
+        true,
+    );
+    assert!(kept(&unit).is_empty());
+}
+
+#[test]
+fn a_run_that_left_models_out_ran_on_the_one_left_when_its_record_can_t_say() {
+    use polywright_core::task::{PassedOver, TaskLanding};
+    let (unit, mut task, _, _) = moved(Limits::new());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(Vec::new())));
+    let started = |gone: &[&str], started: &str| {
+        Some(TaskLanding {
+            items: Some(ItemPlan {
+                passed_over: Some(PassedOver {
+                    long: Vec::new(),
+                    stage: "compose".to_string(),
+                    asked_ms: 60_000,
+                    gone: gone.iter().map(|m| (m.to_string(), 30_800)).collect(),
+                    started: started.to_string(),
+                }),
+                ..ItemPlan::default()
+            }),
+            ..TaskLanding::default()
+        })
+    };
+    // The clip model left out, lyria-002 left and started on: that one.
+    task.landing = started(&["lyria-3-clip-preview"], "lyria-002");
+    assert_eq!(
+        unit.service.made_on(&task, "audio/wav"),
+        Some("lyria-002".to_string())
+    );
+    // Started on a model from outside the list: which it had is not known.
+    task.landing = started(&["lyria-3-clip-preview", "lyria-002"], "other");
+    assert_eq!(unit.service.made_on(&task, "audio/wav"), None);
+    // Nothing left out of a list of two: not one.
+    task.landing = started(&[], "lyria-3-clip-preview");
+    assert_eq!(unit.service.made_on(&task, "audio/wav"), None);
+}
+
+#[test]
+fn the_takes_of_one_finished_run_read_its_record_once() {
+    let (unit, task, catalog, pond) = moved(Limits::new());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-002".to_string()])));
+    let part = (&catalog, &pond, "music");
+    let long = crate::tests::wrong_files::wav(70.0);
+    unit.service
+        .note_take(&task, part, (&long, "audio/wav"), true);
+    unit.service
+        .note_take(&task, part, (&long, "audio/wav"), true);
+    unit.service.note_landed(&task, part, "audio/wav", true);
+    let reads = unit.rig.backend.inner.calls().into_iter();
+    let reads = reads.filter(|call| matches!(call, FakeBackendCall::AnsweredModels { .. }));
+    assert_eq!(reads.count(), 1);
 }
 
 #[test]

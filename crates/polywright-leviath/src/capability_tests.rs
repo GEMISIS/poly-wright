@@ -116,6 +116,18 @@ async fn reads_go_to_the_window_s_own_sidecar() {
                 "stages": { "results": [{ "name": "plan", "startedAt": 10, "endedAt": 49 }] },
                 "inferences": { "cursor": null, "results": [{ "stage": "plan", "durationMs": 30000 }] },
             } })),
+        )
+        .on(
+            "PolywrightAnsweredBy",
+            data(json!({ "run": { "inferences": { "cursor": null, "results": [
+                { "model": "acme/writer" },
+            ] } } })),
+        )
+        .on(
+            "PolywrightLastTry",
+            data(json!({ "run": { "inferences": { "results": [
+                { "model": "acme/writer", "outcome": { "kind": "FAILED" } },
+            ] } } })),
         );
     let backend = backend(&rig, fast());
     let models = backend.models().await.expect("models");
@@ -157,6 +169,14 @@ async fn reads_go_to_the_window_s_own_sidecar() {
     assert_eq!(
         (times[0].wall_ms, times[0].model_ms, times[0].calls),
         (Some(39_000), 30_000, 1)
+    );
+    assert_eq!(
+        backend.answered_models("run_s".into(), "plan".into()).await,
+        Ok(Some(vec!["acme/writer".to_string()]))
+    );
+    assert_eq!(
+        backend.failed_on("run_s".into(), "plan".into()).await,
+        Ok(Some("acme/writer".to_string()))
     );
     rig.mock
         .on_get("/api/runs/run_s/artifacts/frame", 200, b"\x89PNG");
@@ -211,6 +231,18 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .map(drop),
     );
     unavailable(backend.stage_times("run_1".into()).await.map(drop));
+    unavailable(
+        backend
+            .answered_models("run_1".into(), "plan".into())
+            .await
+            .map(drop),
+    );
+    unavailable(
+        backend
+            .failed_on("run_1".into(), "plan".into())
+            .await
+            .map(drop),
+    );
     unavailable(backend.run_parts("run_1".into()).await.map(drop));
     unavailable(
         backend

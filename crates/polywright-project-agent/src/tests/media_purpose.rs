@@ -277,16 +277,24 @@ fn a_configured_lyria_model_runs_when_the_blueprint_declares_it() {
 /// A unit whose project holds the Music Maker, with the speech model and an
 /// unknown audio model set up, and Google known.
 fn refusing() -> (Unit, polywright_core::task::TaskRecord) {
-    let rig = Rig::new(Vec::new());
-    let mut maker = music_maker();
     // This fixture records a refusal by an older, purpose-unknown model. It
     // must be named in the blueprint so the refusal can be attributed to it.
-    maker.graph["stages"][1]["model"]["models"] = json!([{"model": "tunesmith-1"}]);
+    refusing_on(json!([{"model": "tunesmith-1"}]))
+}
+
+/// [`refusing`], its render stage listing `models`, each an unknown audio
+/// model set up.
+fn refusing_on(models: Value) -> (Unit, polywright_core::task::TaskRecord) {
+    let rig = Rig::new(Vec::new());
+    let mut maker = music_maker();
+    let mut set_up = vec![spark(), speech_chat()];
+    for listed in models.as_array().unwrap() {
+        let name = listed["model"].as_str().unwrap();
+        set_up.push(model("acme", name, &["audio/*"], true));
+    }
+    maker.graph["stages"][1]["model"]["models"] = models;
     rig.store.inner.save_specialist(&maker).unwrap();
-    let mystery = model("acme", "tunesmith-1", &["audio/*"], true);
-    rig.backend
-        .inner
-        .on_models(Ok(vec![spark(), speech_chat(), mystery]));
+    rig.backend.inner.on_models(Ok(set_up));
     rig.backend.inner.on_providers(Ok((
         vec![
             provider("meta", true),
@@ -342,11 +350,63 @@ fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
 }
 
 #[test]
-fn a_refusal_after_a_pass_over_is_laid_to_the_model_the_run_started_on() {
+fn a_refusal_is_laid_to_the_model_whose_try_ended_the_stage_not_the_one_it_started_on() {
+    // The stage started on tunesmith-1, the one it lists; Leviath moved it
+    // to tunesmith-2, whose provider refused: the run's newest try of the
+    // stage, which failed, says so.
+    let (unit, mut record) = refusing();
+    record.run_id = Some("run_1".to_string());
+    unit.rig
+        .backend
+        .inner
+        .on_failed_on(Ok(Some("acme/tunesmith-2".to_string())));
+    unit.service
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.is_unfit("tunesmith-2", "music"));
+    assert!(!table.is_unfit("tunesmith-1", "music"));
+    let asked = polywright_backend::fake::FakeBackendCall::FailedOn {
+        run_id: "run_1".to_string(),
+        stage: "render".to_string(),
+    };
+    assert!(unit.rig.backend.inner.calls().contains(&asked));
+}
+
+#[test]
+fn a_refusal_the_record_can_t_place_is_laid_to_the_one_model_listed() {
+    // The newest try answered (or there is none), then a read that fails:
+    // the stage lists one model, so that one refused.
+    for reply in [
+        Ok(None),
+        Err(polywright_backend::BackendError::Unavailable(
+            "down".to_string(),
+        )),
+    ] {
+        let (unit, mut record) = refusing();
+        record.run_id = Some("run_1".to_string());
+        unit.rig.backend.inner.on_failed_on(reply);
+        unit.service
+            .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+        let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+        assert!(table.is_unfit("tunesmith-1", "music"));
+    }
+}
+
+#[test]
+fn a_refusal_the_record_can_t_place_among_two_listed_models_blames_none() {
+    let (unit, mut record) =
+        refusing_on(json!([{"model": "tunesmith-1"}, {"model": "tunesmith-2"}]));
+    record.run_id = Some("run_1".to_string());
+    let status = failed(BAD_REQUEST.to_string());
+    let said = unit
+        .service
+        .media_refusal((&record, Some("render")), status.clone());
+    assert_eq!(said, status, "the status goes on as it came");
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.unfit.is_empty(), "{table:?}");
+    // Nor one started on a model outside the list, with the record silent.
     use polywright_core::task::{ItemPlan, PassedOver, TaskLanding};
     let (unit, mut record) = refusing();
-    // The run was started without tunesmith-1, recorded too short, so it
-    // ran on tunesmith-2, which is what its provider refused.
     let passed = PassedOver {
         long: Vec::new(),
         stage: "render".to_string(),
@@ -354,19 +414,17 @@ fn a_refusal_after_a_pass_over_is_laid_to_the_model_the_run_started_on() {
         gone: vec![("tunesmith-1".to_string(), 30_800)],
         started: "tunesmith-2".to_string(),
     };
-    let plan = ItemPlan {
-        passed_over: Some(passed),
-        ..ItemPlan::default()
-    };
     record.landing = Some(TaskLanding {
-        items: Some(plan),
+        items: Some(ItemPlan {
+            passed_over: Some(passed),
+            ..ItemPlan::default()
+        }),
         ..TaskLanding::default()
     });
-    unit.service
-        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
-    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
-    assert!(table.is_unfit("tunesmith-2", "music"));
-    assert!(!table.is_unfit("tunesmith-1", "music"));
+    let said = unit
+        .service
+        .media_refusal((&record, Some("render")), status.clone());
+    assert_eq!(said, status);
 }
 
 #[test]

@@ -15,6 +15,7 @@
 use polywright_core::task::TaskRecord;
 
 use super::{Failure, MAX_REPAIRS, Repair, RepairDiff};
+use crate::pass_over::started_on;
 use crate::service::Service;
 
 /// Why repairing stopped when a repair changed nothing.
@@ -51,42 +52,64 @@ fn last_two(repair: &Repair) -> Option<(&Failure, &Failure)> {
         .map(|before| (before, last))
 }
 
-/// Whether `repair`'s last failure, a repair's, came back with the same
-/// shortfall as the attempt that repair followed ([`last_two`]), made on the
-/// same model: `models` are that attempt's, then the last's, and one not
-/// known counts as the same. Never at the cap, which says why it stopped
-/// itself.
-pub(crate) fn stalled(repair: &Repair, models: (Option<String>, Option<String>)) -> bool {
-    let Some((before, last)) = last_two(repair) else {
-        return false;
-    };
-    let same_model = match models {
+/// The attempt `repair`'s last failure followed ([`last_two`]), when that
+/// failure could be one that changed nothing: a repair's, under the cap
+/// (which says why it stopped itself), with the same shortfall. What it is
+/// worth reading the models for.
+fn could_stall(repair: &Repair) -> Option<&Failure> {
+    let (before, last) = last_two(repair)?;
+    let capped = repair.repairs.len() as u32 >= MAX_REPAIRS;
+    (!capped && same_shortfall(before, last)).then_some(before)
+}
+
+/// Whether `models`, the attempt's and then the last's, are the same; one
+/// not known counts as the same.
+fn same_model(models: (Option<String>, Option<String>)) -> bool {
+    match models {
         (Some(before), Some(last)) => before == last,
         _ => true,
-    };
-    let capped = repair.repairs.len() as u32 >= MAX_REPAIRS;
-    !capped && same_model && same_shortfall(before, last)
+    }
+}
+
+/// Whether `repair`'s last failure, a repair's, came back with the same
+/// shortfall as the attempt that repair followed ([`could_stall`]), made on
+/// the same model ([`same_model`]): `models` are that attempt's, then the
+/// last's.
+pub(crate) fn stalled(repair: &Repair, models: (Option<String>, Option<String>)) -> bool {
+    could_stall(repair).is_some() && same_model(models)
 }
 
 impl Service {
     /// The bare name of the model the task `record` made `repair`'s part
-    /// on, as [`Service::made_on`] says for a type the part takes.
+    /// on, by the best evidence there is: the one its stage that writes a
+    /// type the part takes ([`Service::making_stage`]) certainly ran on
+    /// ([`Service::ran_on`]); when that is not certain, the one it was
+    /// started on, else the first its stage lists, which is what this
+    /// compared before the run's record was read. That fallback is for this
+    /// comparison alone: ending a loop is a judgment, not a record against
+    /// a model, and nothing recorded against one may use it. `None` for a
+    /// part no stage makes, which [`stalled`] counts as the same model.
     fn part_made_on(&self, record: &TaskRecord, repair: &Repair) -> Option<String> {
         let kinds = self.kinds().ok();
         let kind = repair.item.kind.as_str();
         let slot = kinds
             .as_ref()
             .and_then(|(catalog, _)| catalog.slot(kind, &repair.slot));
-        slot.into_iter()
+        let stage = slot
+            .into_iter()
             .flat_map(|slot| &slot.accepts)
-            .find_map(|mime| self.made_on(record, mime))
+            .find_map(|mime| self.making_stage(record, mime))?;
+        self.ran_on(record, &stage)
+            .or_else(|| started_on(record, &stage))
+            .or_else(|| self.listed(record, &stage).into_iter().next())
     }
 
     /// Why repairing `repair`'s part stops before another repair is sent,
     /// now that `record`'s landing found its last failure: the repair
-    /// changed nothing ([`stalled`]). `None` to carry on.
+    /// changed nothing ([`stalled`]). `None` to carry on. The models are
+    /// read only when the rest says it could have changed nothing.
     pub(crate) fn stalled(&self, record: &TaskRecord, repair: &Repair) -> Option<String> {
-        let (before, _) = last_two(repair)?;
+        let before = could_stall(repair)?;
         let earlier = self.task_record(&before.task);
         let before = earlier.and_then(|earlier| self.part_made_on(&earlier, repair));
         let models = (before, self.part_made_on(record, repair));

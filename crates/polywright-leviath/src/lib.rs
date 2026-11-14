@@ -888,6 +888,30 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn answered_models(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<Vec<String>>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::answered_models(&live.client, &run_id, &stage, timeout).await
+        })
+    }
+
+    fn failed_on(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::failed_on(&live.client, &run_id, &stage, timeout).await
+        })
+    }
+
     fn run_file(
         &self,
         run_id: String,

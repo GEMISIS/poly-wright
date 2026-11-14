@@ -506,6 +506,10 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     let (mut h, task) = composing_into(&timed_sound());
     assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    h.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
     let record = ended(&mut h, &task);
     let held = matches!(&record.status,

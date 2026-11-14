@@ -24,10 +24,9 @@
 use chrono::Utc;
 use polywright_core::capability::resolve::{Scope, StageNeed, bare_id};
 use polywright_core::capability::{routing, tools_refused};
-use polywright_core::specialist::stage_models;
 use polywright_core::task::{TaskRecord, TaskStatus};
 
-use crate::designing::{Ready, waits};
+use crate::designing::waits;
 use crate::repair;
 use crate::service::Service;
 use crate::tasks::failed;
@@ -137,8 +136,8 @@ impl Service {
     }
 
     /// The stage `record`'s project agent was last in, when it makes media
-    /// for a purpose, and the model that stage ran on: the one its graph
-    /// names as it runs now.
+    /// for a purpose, and the model whose refusal ended it
+    /// ([`Self::refused_by`]).
     fn refused_stage(
         &self,
         record: &TaskRecord,
@@ -151,25 +150,31 @@ impl Service {
             .into_iter()
             .find(|stage| stage.stage == last)
             .filter(|stage| !stage.writes.is_empty() && stage.purpose.is_some())?;
-        // A run started without models recorded too short for its part
-        // was on the one it started on ([`crate::pass_over`]).
-        if let Some(model) = crate::pass_over::started_on(record, &stage.stage) {
-            return Some((stage, model));
-        }
-        // The graph a dispatch runs, which may re-route what the saved one
-        // names. One that would wait ran on nothing, so nothing is to blame.
-        let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
-            return None;
-        };
-        // A dispatch that runs has a model on every stage that makes media:
-        // the one the graph named and set up covers, or the one routed.
-        let model = stage_models(&definition.graph)
-            .into_iter()
-            .filter(|named| named.stage == stage.stage)
-            .flat_map(|named| named.models)
-            .next()
-            .expect("a stage that runs on a model names it");
+        let model = self.refused_by(record, &stage.stage)?;
         Some((stage, model))
+    }
+
+    /// The bare name of the model whose refusal ended `record`'s stage
+    /// `stage`: the stage's newest try in the run's record, when it failed
+    /// (Leviath may have moved the stage off the model it started on before
+    /// it). When the record can't say (no run, a read that fails, no try,
+    /// or the newest answered), the one model the stage could have run on
+    /// ([`Service::only_listed`]). `None` otherwise: nothing is blamed.
+    fn refused_by(&self, record: &TaskRecord, stage: &str) -> Option<String> {
+        let task = &record.id.0;
+        if let Some(run) = record.run_id.clone() {
+            let read = self.backend.failed_on(run.clone(), stage.to_owned());
+            match self.runtime.block_on(read) {
+                Ok(Some(model)) => return Some(bare_id(&model).to_owned()),
+                Ok(None) => {
+                    tracing::debug!(%task, %run, stage, "the run's record names no failed try ending the stage");
+                }
+                Err(error) => {
+                    tracing::warn!(%task, %run, stage, %error, "which model refused the stage could not be read");
+                }
+            }
+        }
+        self.only_listed(record, stage)
     }
 
     /// Mark `model` unfit for `stage`'s purpose, route the stage again, and

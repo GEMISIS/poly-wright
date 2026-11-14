@@ -10,10 +10,11 @@
 //! - **Learning** ([`Service::note_take`]): a sound or clip landing
 //!   refuses for its length, shorter or longer than its spec asked, is
 //!   kept in the user's settings by the bare name of the model that made
-//!   it: the one the stage making that family runs on now, as the agent's
-//!   graph names it once routed ([`Service::made_on`]), the way a
-//!   provider's refusal is laid to one ([`crate::media_refusal`]). A
-//!   success writes only to correct a record it shows wrong.
+//!   it: the one the stage making that family certainly ran on
+//!   ([`Service::made_on`]), by the run's own record, which follows a call
+//!   moved to the next model when the one it started on failed
+//!   ([`crate::answered`]). When that is not certain, nothing is learned.
+//!   A success writes only to correct a record it shows wrong.
 //! - **Holding to** ([`Service::ceilings`]): the models set up that could
 //!   make each media type for each purpose have a ceiling once every one
 //!   was seen to fall short. The design check refuses a kind's spec over
@@ -44,13 +45,12 @@ use polywright_core::capability::resolve::{Catalog, bare_id};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::contracts::feeds::{self, Reader};
 use polywright_core::kind::{Contract, KindCatalog, KindDef, PartSlot};
-use polywright_core::specialist::stage_models;
 use polywright_core::task::TaskRecord;
 use serde_json::{Value, json};
 
 use crate::data_parts::said;
 use crate::designing::Ready;
-use crate::pass_over::{said_reach, started_on, timed_need};
+use crate::pass_over::{said_reach, timed_need};
 use crate::repair;
 use crate::service::Service;
 
@@ -360,29 +360,30 @@ impl Service {
         }
     }
 
-    /// The bare name of the model `task`'s project agent makes files of
-    /// the type `mime` on: the one its stage that writes that family runs
-    /// on now, as its graph names it once routed (the graph a dispatch
+    /// The bare name of the model that certainly made `task`'s file of
+    /// the type `mime`: the one the stage that writes it ran on
+    /// ([`Self::making_stage`], [`Self::ran_on`]). `None` when there is no
+    /// such stage or which model made it is not certain.
+    pub(crate) fn made_on(&self, task: &TaskRecord, mime: &str) -> Option<String> {
+        let stage = self.making_stage(task, mime)?;
+        self.ran_on(task, &stage)
+    }
+
+    /// The stage of `task`'s project agent that writes files of the type
+    /// `mime`, as its graph names it once routed (the graph a dispatch
     /// runs, where a saved agent's media stage is routed and so says what
     /// it writes). `None` for a task that is no project agent's, whose
     /// agent has no such stage, or whose agent waits for a model.
-    pub(crate) fn made_on(&self, task: &TaskRecord, mime: &str) -> Option<String> {
+    pub(crate) fn making_stage(&self, task: &TaskRecord, mime: &str) -> Option<String> {
         let specialist = self.project_specialist(&task.specialist)?;
         let (kinds, registry) = self.kinds().ok()?;
         let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
             return None;
         };
-        let stage = repair::stage_needs_for(&specialist, &definition.graph, &kinds, &registry)
+        repair::stage_needs_for(&specialist, &definition.graph, &kinds, &registry)
             .into_iter()
-            .find(|stage| stage.writes.iter().any(|family| overlaps(family, mime)))?;
-        // A run started without models recorded too short for its part
-        // was on the one it started on, not the first its agent lists.
-        let listed = stage_models(&definition.graph)
-            .into_iter()
-            .filter(|named| named.stage == stage.stage)
-            .flat_map(|named| named.models)
-            .next();
-        started_on(task, &stage.stage).or_else(|| listed.map(|model| bare_id(&model).to_string()))
+            .find(|stage| stage.writes.iter().any(|family| overlaps(family, mime)))
+            .map(|stage| stage.stage)
     }
 }
 
