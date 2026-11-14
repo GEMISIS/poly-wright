@@ -14,7 +14,6 @@ use super::derive::{Freshness, Target, kinds};
 use super::{Context, HeavyRequest, JobId, Run, State, TransformError, Transforms};
 use crate::item::ItemRecord;
 use crate::kind::KindCatalog;
-use crate::query::slice_item;
 use crate::store::Store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -158,10 +157,9 @@ fn slice_of(
     store: &Store,
     catalog: &KindCatalog,
 ) -> ModelSlice {
-    let root = store.root();
     let mut items: Vec<_> = records
         .iter()
-        .map(|r| slice_item(r, catalog, root.as_deref()))
+        .map(|r| store.slice_item(r, catalog))
         .collect();
     for item in &mut items {
         item.pending = pending;

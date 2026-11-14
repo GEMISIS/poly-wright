@@ -658,6 +658,7 @@ fn tileset_problem(
 
 pub mod feeds;
 pub mod files;
+pub mod findings;
 pub mod held;
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ use polywright_core::store::TranscriptRecord;
 use serde_json::Value;
 
 use crate::context::{clipped, messages};
+use crate::data_parts::out_of_date;
 use crate::items::describe;
 use crate::service::Service;
 
@@ -52,6 +53,9 @@ pub(crate) const MAX_ITEMS: usize = 12;
 pub(crate) const FOCUS_TOKENS: usize = 3_000;
 /// The most bytes of text one item in focus carries.
 pub(crate) const ITEM_BYTES: usize = 1024;
+/// The most bytes of what an item in focus has out of date, and why, said
+/// after it.
+pub(crate) const OUT_OF_DATE_BYTES: usize = 512;
 /// The most files the items in focus carry together, so one turn can't
 /// flood the model with pictures.
 pub(crate) const MAX_FILES: usize = 8;
@@ -286,15 +290,25 @@ impl Service {
             return Focus::default();
         }
         let mut files = 0;
+        let catalog = self.model().catalog().unwrap_or_default();
         let entries: Vec<FocusEntry> = chosen
             .iter()
             .map(|(item, why)| {
                 let mut text = String::new();
                 describe(&mut text, item, "");
-                let text = clipped(
+                let mut text = clipped(
                     &format!("{} ({})", text.trim_end(), why.words()),
                     ITEM_BYTES,
                 );
+                // A part out of date as a panel shows it, and why: clipped on
+                // its own, so however long it is, why the item is in focus
+                // stays.
+                let shown = self.model().slice_item(item, &catalog);
+                let words = out_of_date(&shown);
+                if !words.is_empty() {
+                    let words = clipped(&words.join("; "), OUT_OF_DATE_BYTES);
+                    text = format!("{text}\n{words}");
+                }
                 let mut parts = vec![Part::text(text)];
                 let mut shown = Vec::new();
                 for part in &item.parts {

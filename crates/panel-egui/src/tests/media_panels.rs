@@ -342,6 +342,45 @@ fn a_stale_working_copy_is_badged_and_cannot_be_saved() {
     );
 }
 
+#[test]
+fn edits_over_a_picture_out_of_date_for_what_its_item_asks_save_as_any() {
+    let mut host = media_host();
+    let item = host.items.get_mut(HONOLULU).unwrap();
+    let slot = item.parts[0].slot.clone();
+    let mut spec = super::contracts::spec(
+        panel_spec::contract::Contract::Image,
+        json!({"width": 64, "height": 64}),
+    );
+    spec.unmet = vec![panel_spec::contract::ContractError::new(
+        "",
+        "64x64 pixels",
+        "32x32",
+    )];
+    item.specs.insert(slot, spec);
+    let part = &mut item.parts[0];
+    part.status = PartStatus::Stale;
+    part.working = Some(WorkingInfo {
+        base_sha256: Some("now".into()),
+        layers: vec![LayerInfo {
+            id: "user-1".into(),
+            kind: LayerKind::Strokes,
+            actor: Actor::User,
+            visible: true,
+            payload: json!({"ops": [{"op": "set", "points": [[1, 1]], "color": "#ff0000"}]}),
+        }],
+        stale: false,
+    });
+    let harness = media_harness(host);
+    // Nothing changed under the edits: no badge or card says it did, and
+    // they save.
+    assert!(harness.query_by_label(crate::media::STALE).is_none());
+    assert!(harness.query_by_label(crate::packs::pixel::STALE).is_none());
+    let save = harness.get_by_role_and_label(Role::Button, crate::packs::pixel::SAVE);
+    assert!(!save.accesskit_node().is_disabled());
+    let rebase = harness.query_by_role_and_label(Role::Button, crate::packs::pixel::REBASE);
+    assert!(rebase.is_none());
+}
+
 /// A level: a tile map whose `grid` field names its linked set's tiles.
 const LEVEL: &str = r#"
 panel_id: level

@@ -334,6 +334,26 @@ fn badges_count_the_layers_and_say_when_the_file_changed() {
     let shown = harness(stale);
     assert!(shown.query_by_label(STALE).is_some());
     assert!(shown.query_by_label_contains("Unsaved").is_none());
+    // Out of date only for what its item asks now: nothing changed
+    // outside, so no badge says it did.
+    let mut unmet = self::bench();
+    let ModelSlice::Asset { item, .. } = &mut unmet.slice else {
+        unreachable!()
+    };
+    item.parts[0].status = panel_spec::slice::PartStatus::Stale;
+    let slot = item.parts[0].slot.clone();
+    let mut spec = spec(
+        panel_spec::contract::Contract::Image,
+        json!({"width": 64, "height": 64}),
+    );
+    spec.unmet = vec![panel_spec::contract::ContractError::new(
+        "",
+        "64x64 pixels",
+        "32x32",
+    )];
+    item.specs.insert(slot, spec);
+    let shown = harness(unmet);
+    assert!(shown.query_by_label(STALE).is_none());
 }
 
 const FROG: &str = "hero/frog";

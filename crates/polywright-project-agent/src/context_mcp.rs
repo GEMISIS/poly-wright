@@ -496,8 +496,7 @@ fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
             format!("there is no item {key}"),
         )
     })?;
-    let root = run.store.root();
-    let item = polywright_context::query::slice_item(&record, &catalog, root.as_deref());
+    let item = run.store.slice_item(&record, &catalog);
     // What it proposes from now on is guarded by what it saw.
     run.desk.fed.insert(key, record.version);
     run.staged.write_desk(&run.desk).map_err(failed)?;

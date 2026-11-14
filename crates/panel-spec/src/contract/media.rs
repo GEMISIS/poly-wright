@@ -103,7 +103,9 @@ impl VideoSpec {
 }
 
 /// What is wrong with a `what` (a sound, a clip) that runs `seconds` held
-/// to `want`: nothing when it is [`within`] it.
+/// to `want`: nothing when it is [`within`] it. The range admitted is one
+/// unbroken run of text (a no-break space before its unit), so a line
+/// wrapping it never splits it.
 fn check_length(what: &str, seconds: f64, want: f64) -> Vec<ContractError> {
     match within(want, seconds) {
         true => Vec::new(),
@@ -113,7 +115,7 @@ fn check_length(what: &str, seconds: f64, want: f64) -> Vec<ContractError> {
                 ContractError::new(
                     "",
                     format!(
-                        "a {what} of about {want} s (within {}%, {least:.1}-{most:.1} s)",
+                        "a {what} of about {want} s (within {}%, {least:.1}-{most:.1}\u{a0}s)",
                         tolerance_percent()
                     ),
                     format!("one of {seconds:.1} s"),

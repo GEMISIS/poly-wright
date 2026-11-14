@@ -448,7 +448,7 @@ impl ViewComponent for ImageCanvas {
         };
         let part = part.as_ref();
         let top = ui.cursor().top();
-        let badges = badges(cx, part);
+        let badges = badges(cx, item, part);
         // The badges sit beside the row of the slot's pictures, when it
         // has one: a row of their own pushed live run 11's Save out of
         // its pane at 1200 x 800.
@@ -591,15 +591,16 @@ impl ViewComponent for ImageCanvas {
     }
 }
 
-/// The badges over a picture: its working copy out of date, its unsaved
-/// edits; each with its color.
-fn badges(cx: &ViewCx<'_>, part: &SlicePart) -> Vec<(String, Color32)> {
+/// The badges over `item`'s picture `part`: its file changed outside
+/// ([`SliceItem::changed_outside`]), its unsaved edits; each with its
+/// color.
+fn badges(cx: &ViewCx<'_>, item: &SliceItem, part: &SlicePart) -> Vec<(String, Color32)> {
     let layers = part
         .working
         .as_ref()
         .map_or(0, |working| working.layers.len());
     let mut badges = Vec::new();
-    if part.is_stale() {
+    if item.changed_outside(part) {
         badges.push((STALE.to_owned(), cx.theme.warn));
     }
     let text = match layers {

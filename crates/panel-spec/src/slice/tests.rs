@@ -373,6 +373,39 @@ fn working_copies() {
 }
 
 #[test]
+fn a_part_out_of_date_for_what_its_item_asks_did_not_change_outside() {
+    let mut item = SliceItem::new("tune", "theme");
+    let mut part = SlicePart::made("sound", "music/theme.wav", "audio/wav");
+    item.parts.push(part.clone());
+    assert!(!item.changed_outside(&part));
+    // Changed since it was recorded: changed outside.
+    part.status = PartStatus::Stale;
+    assert!(item.changed_outside(&part));
+    // Out of date only because the item asks another value now: not.
+    let unmet = crate::contract::ContractError::new("", "a sound of about 4 s", "one of 2.0 s");
+    item.specs.insert(
+        "sound".to_owned(),
+        SliceSpec {
+            contract: crate::contract::ContractRef::current(crate::contract::Contract::Audio),
+            spec: json!({"seconds": 4}),
+            problems: Vec::new(),
+            unmet: vec![unmet],
+        },
+    );
+    assert!(!item.changed_outside(&part));
+    // A working copy whose base moved has changed under it, whatever.
+    part.working = Some(WorkingInfo {
+        stale: true,
+        ..WorkingInfo::default()
+    });
+    assert!(item.changed_outside(&part));
+    let json = json!(item.specs["sound"]);
+    assert_eq!(json["unmet"][0]["expected"], "a sound of about 4 s");
+    let back: SliceSpec = serde_json::from_value(json).unwrap();
+    assert_eq!(back, item.specs["sound"]);
+}
+
+#[test]
 fn a_slot_of_many_files_shows_its_picture_not_its_index() {
     let mut item = SliceItem::new("character", "frog");
     item.parts.push(SlicePart::made(

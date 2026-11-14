@@ -438,7 +438,12 @@ fn knight_slice() -> SliceItem {
         "application/json",
         b"{}",
     ));
-    polywright_context::query::slice_item(&knight, &catalog, None)
+    polywright_context::query::slice_item(
+        &knight,
+        &catalog,
+        None,
+        &polywright_context::kind::contracts::files::unlinked,
+    )
 }
 
 #[test]

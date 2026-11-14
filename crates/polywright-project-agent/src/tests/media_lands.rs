@@ -515,7 +515,7 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     assert!(
         notes.contains(
             "it breaks its contract audio@1:\nat the whole: expected a sound of about 60 s \
-             (within 10%, 54.0-66.0 s), found one of 30.8 s"
+             (within 10%, 54.0-66.0\u{a0}s), found one of 30.8 s"
         ),
         "{notes}"
     );
