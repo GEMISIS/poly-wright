@@ -3,6 +3,8 @@
 use polywright_core::kind::KindDef;
 use polywright_core::task::{ItemPlan, TaskLanding};
 
+use serde_json::Value;
+
 use super::*;
 use crate::tests::records::task;
 
@@ -196,23 +198,237 @@ fn the_stage_s_purpose_is_used_else_the_slot_s_and_the_timed_type_is_found() {
     assert_eq!(timed_need(&[], (&plain, &plain.parts[0])).mime, "");
 }
 
-#[test]
-fn a_run_left_without_a_model_is_told_in_its_own_input_and_one_with_none_is_told_nothing() {
-    let plan = |passed| ItemPlan {
-        passed_over: passed,
-        ..ItemPlan::default()
+/// A media stage `name` of a graph listing `models`, and what it needs.
+fn media_stage(name: &str, models: &[&str]) -> (Value, StageNeed) {
+    let listed: Vec<Value> = models
+        .iter()
+        .map(|model| serde_json::json!({ "model": model }))
+        .collect();
+    let stage = serde_json::json!({ "name": name, "model": { "models": listed } });
+    let need = StageNeed {
+        stage: name.to_string(),
+        writes: vec!["audio/*".to_string()],
+        ..StageNeed::default()
     };
-    let gone = plan(Some(passed(&[("lyria-3-clip-preview", 30_800)])));
-    let (name, told) = left_out(Some(&gone)).unwrap();
+    (stage, need)
+}
+
+/// Every model the tests list, as set up.
+fn everything(_: &StageNeed) -> Vec<String> {
+    let names = ["a-1", "a-2", "b-1", "lyria-3-pro-preview", "lyria-3-clip"];
+    let others = [
+        "lyria-3-clip-preview",
+        "google/lyria-3-pro-preview",
+        "openai/other-1",
+    ];
+    names
+        .into_iter()
+        .chain(others)
+        .map(str::to_string)
+        .collect()
+}
+
+/// A graph of `stages`.
+fn graph_of(stages: Vec<Value>) -> Value {
+    serde_json::json!({ "stages": stages })
+}
+
+const RULE: &str = "A stage moves to a later model only if an earlier one cannot make the thing. \
+    PolyWright's record of the take, not this run, knows which model made a file: when you name \
+    a model, say the stage starts on it, and never guess.";
+
+#[test]
+fn a_media_stage_with_nothing_left_out_is_told_its_starting_model_and_the_rest_in_order() {
+    let (stage, need) = media_stage("compose", &["google/lyria-3-pro-preview", "lyria-3-clip"]);
+    let (name, told) = left_out(None, (&graph_of(vec![stage]), &[need]), &everything).unwrap();
     assert_eq!(name, "left_out");
     assert_eq!(
         told,
-        "lyria-3-clip-preview makes up to 30.8 s; 60 s was asked, so the run left it out and \
-         started on lyria-3-pro-preview. A model the run left out made nothing in it: never \
-         credit one with a take. The compose stage starts on lyria-3-pro-preview, and may move \
-         on to another model it lists if that one fails: when you name its model, say the stage \
-         starts on lyria-3-pro-preview."
+        format!(
+            "The compose stage starts on lyria-3-pro-preview, then, in order, lyria-3-clip. \
+             {RULE}"
+        )
     );
-    assert_eq!(left_out(Some(&plan(None))), None);
-    assert_eq!(left_out(None), None);
+    let (stage, need) = media_stage("compose", &["lyria-3-pro-preview"]);
+    let plan = ItemPlan::default();
+    let (_, told) = left_out(Some(&plan), (&graph_of(vec![stage]), &[need]), &everything).unwrap();
+    assert!(
+        told.starts_with("The compose stage starts on lyria-3-pro-preview, no model after it.")
+    );
+}
+
+#[test]
+fn a_media_stage_with_a_model_left_out_is_told_the_same_and_what_was_left_out_and_why() {
+    let (stage, need) = media_stage("compose", &["lyria-3-pro-preview", "lyria-3-clip"]);
+    let plan = ItemPlan {
+        passed_over: Some(passed(&[("lyria-3-clip-preview", 30_800)])),
+        ..ItemPlan::default()
+    };
+    let (_, told) = left_out(Some(&plan), (&graph_of(vec![stage]), &[need]), &everything).unwrap();
+    assert_eq!(
+        told,
+        format!(
+            "lyria-3-clip-preview makes up to 30.8 s; 60 s was asked, so the run left it out and \
+             started on lyria-3-pro-preview. A model the run left out made nothing in it: never \
+             credit one with a take. The compose stage starts on lyria-3-pro-preview, then, in \
+             order, lyria-3-clip. {RULE}"
+        )
+    );
+}
+
+#[test]
+fn two_media_stages_are_each_told_on_their_own_line() {
+    let (first, need_a) = media_stage("compose", &["a-1", "a-2"]);
+    let (second, need_b) = media_stage("sing", &["b-1"]);
+    let (_, told) = left_out(
+        None,
+        (&graph_of(vec![first, second]), &[need_a, need_b]),
+        &everything,
+    )
+    .unwrap();
+    assert!(told.starts_with(
+        "The compose stage starts on a-1, then, in order, a-2. The sing stage starts on b-1, \
+         no model after it. "
+    ));
+}
+
+#[test]
+fn a_run_with_no_media_stage_is_told_nothing() {
+    let text = StageNeed {
+        stage: "brief".to_string(),
+        ..StageNeed::default()
+    };
+    let (stage, _) = media_stage("brief", &["muse-spark-1.3"]);
+    assert_eq!(
+        left_out(None, (&graph_of(vec![stage]), &[text]), &everything),
+        None
+    );
+    // A media stage that lists no model gives no line to tell.
+    let routed = serde_json::json!({ "name": "compose" });
+    let (_, need) = media_stage("compose", &[]);
+    assert_eq!(
+        left_out(
+            None,
+            (&graph_of(vec![routed]), std::slice::from_ref(&need)),
+            &everything
+        ),
+        None
+    );
+    assert_eq!(
+        left_out(None, (&graph_of(Vec::new()), &[need]), &everything),
+        None
+    );
+}
+
+#[test]
+fn the_words_carry_no_provider_name() {
+    let (stage, need) = media_stage("compose", &["google/lyria-3-pro-preview", "openai/other-1"]);
+    let (_, told) = left_out(None, (&graph_of(vec![stage]), &[need]), &everything).unwrap();
+    assert!(!told.contains("google") && !told.contains("openai") && !told.contains('/'));
+}
+
+#[test]
+fn the_launch_reads_the_stage_list_the_run_is_sent_and_says_nothing_for_an_unknown_agent() {
+    let (unit, graph) = composing_unit(Ok(vec![crate::tests::media_lands::lyria()]));
+    let args = crate::setup_flow::setup_args("composer", "Compose", String::new());
+    let (_, told) = unit.service.told_models(&args, &graph, None).unwrap();
+    assert!(
+        told.starts_with("The compose stage starts on lyria-3-clip-preview, no model after it."),
+        "{told}"
+    );
+    let unknown = crate::setup_flow::setup_args("nobody", "Compose", String::new());
+    assert_eq!(unit.service.told_models(&unknown, &graph, None), None);
+}
+
+#[test]
+fn a_list_whose_first_model_is_not_set_up_starts_on_the_first_that_is_and_never_names_the_other() {
+    let (stage, need) = media_stage(
+        "compose",
+        &["gone-1", "lyria-3-pro-preview", "lyria-3-clip"],
+    );
+    let graph = graph_of(vec![stage]);
+    let up = |_: &StageNeed| {
+        vec![
+            "lyria-3-pro-preview".to_string(),
+            "lyria-3-clip".to_string(),
+        ]
+    };
+    let (_, told) = left_out(None, (&graph, &[need]), &up).unwrap();
+    assert!(told.starts_with(
+        "The compose stage starts on lyria-3-pro-preview, then, in order, lyria-3-clip. "
+    ));
+    assert!(!told.contains("gone-1"));
+}
+
+#[test]
+fn with_a_model_left_out_and_the_first_listed_not_set_up_both_sentences_name_one_starting_model() {
+    let (stage, need) = media_stage("compose", &["gone-1", "lyria-3-pro-preview"]);
+    let graph = graph_of(vec![stage]);
+    let plan = ItemPlan {
+        passed_over: Some(passed(&[("lyria-3-clip-preview", 30_800)])),
+        ..ItemPlan::default()
+    };
+    let up = |_: &StageNeed| vec!["lyria-3-pro-preview".to_string()];
+    let (_, told) = left_out(Some(&plan), (&graph, &[need]), &up).unwrap();
+    assert!(told.contains("started on lyria-3-pro-preview."), "{told}");
+    assert!(told.contains("The compose stage starts on lyria-3-pro-preview, no model after it."));
+    assert!(!told.contains("gone-1"));
+}
+
+#[test]
+fn models_that_cannot_be_read_or_none_of_the_list_set_up_give_no_stage_line() {
+    let (stage, need) = media_stage("compose", &["a-1"]);
+    let graph = graph_of(vec![stage]);
+    let nothing = |_: &StageNeed| Vec::new();
+    let one = std::slice::from_ref(&need);
+    assert_eq!(left_out(None, (&graph, one), &nothing), None);
+    // Something left out is still said, with the rule and no stage line.
+    let plan = ItemPlan {
+        passed_over: Some(passed(&[("lyria-3-clip-preview", 30_800)])),
+        ..ItemPlan::default()
+    };
+    let (_, told) = left_out(Some(&plan), (&graph, one), &nothing).unwrap();
+    assert!(told.starts_with("lyria-3-clip-preview makes up to 30.8 s;"));
+    assert!(!told.contains("The compose stage"));
+    assert!(told.ends_with(RULE));
+}
+
+/// The service of a rig with the composer saved and `models` set up, and
+/// the composer's graph with its compose stage routed.
+fn composing_unit(
+    models: polywright_backend::fake::ModelsReply,
+) -> (crate::tests::support::Unit, Value) {
+    use crate::tests::media_lands::composer;
+    use crate::tests::support::Rig;
+    use polywright_core::store::StateStore;
+    let rig = Rig::new(Vec::new());
+    rig.store.inner.save_specialist(&composer()).unwrap();
+    rig.backend.inner.on_models(models);
+    let mut graph = composer().graph;
+    graph["stages"][1]["output_routing"] = serde_json::json!({"audio/*": "brief"});
+    (rig.unit(), graph)
+}
+
+#[test]
+fn a_run_with_no_media_stage_reads_no_models_and_one_that_cannot_be_read_names_no_stage() {
+    use polywright_backend::fake::FakeBackendCall;
+    let reads = |unit: &crate::tests::support::Unit| {
+        let calls = unit.rig.backend.calls();
+        calls
+            .iter()
+            .filter(|call| **call == FakeBackendCall::Models)
+            .count()
+    };
+    let args = crate::setup_flow::setup_args("composer", "Compose", String::new());
+    // No stage routed to make media: nothing is told and no read is made.
+    let (unit, _) = composing_unit(Ok(Vec::new()));
+    let plain = crate::tests::media_lands::composer().graph;
+    assert_eq!(unit.service.told_models(&args, &plain, None), None);
+    assert_eq!(reads(&unit), 0);
+    // A media stage reads them, once; unreadable, it is given no line.
+    let (unit, graph) = composing_unit(Err(polywright_backend::BackendError::Transport(
+        "offline".to_owned(),
+    )));
+    assert_eq!(unit.service.told_models(&args, &graph, None), None);
+    assert_eq!(reads(&unit), 1);
 }

@@ -17,15 +17,26 @@ use super::media_lands::{
 use super::wrong_files::wav;
 use crate::tasks::failed;
 
+/// What every run with a media stage is told of how its stage moves on.
+const RULE: &str = "A stage moves to a later model only if an earlier one cannot make the thing. \
+    PolyWright's record of the take, not this run, knows which model made a file: when you name \
+    a model, say the stage starts on it, and never guess.";
+
 /// What a run reads when the clip model was left out of a 60 s ask and
 /// its compose stage starts on `started`.
 fn told(started: &str) -> String {
     format!(
         "lyria-3-clip-preview makes up to 30.8 s; 60 s was asked, so the run left it out and \
          started on {started}. A model the run left out made nothing in it: never credit one \
-         with a take. The compose stage starts on {started}, and may move on to another model \
-         it lists if that one fails: when you name its model, say the stage starts on \
-         {started}."
+         with a take. The compose stage starts on {started}, no model after it. {RULE}"
+    )
+}
+
+/// What a run reads when nothing was left out of its compose stage.
+fn starts_on_clip() -> String {
+    format!(
+        "The compose stage starts on lyria-3-clip-preview, then, in order, \
+         lyria-3-pro-preview. {RULE}"
     )
 }
 
@@ -122,7 +133,11 @@ fn a_repair_started_without_a_model_reads_the_same() {
     let settings = clip_short(None);
     let mut h = composing_agent(&timed_sound(), settings, &[], (two_makers(), models));
     let task = h.task_started();
-    assert_eq!(left_out_of(&h.rig.backend.started_task(&task)), None);
+    // Nothing was left out, so it reads where its stage starts and no more.
+    assert_eq!(
+        left_out_of(&h.rig.backend.started_task(&task)).as_deref(),
+        Some(starts_on_clip().as_str())
+    );
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
     // The run's record says the clip model answered its compose stage.
     h.rig
@@ -182,15 +197,16 @@ fn a_task_started_again_reads_what_its_own_run_left_out() {
 }
 
 #[test]
-fn a_run_nothing_was_left_out_of_reads_nothing_more() {
+fn a_run_nothing_was_left_out_of_reads_where_its_stage_starts_and_nothing_of_a_model_left_out() {
     // The clip model makes up to 30.8 s; 20 s asked is within its reach.
     let models = vec![muse(), lyria(), pro()];
     let settings = clip_short(Some(30.8));
     let mut h = composing_agent(&timed_sound_of(20), settings, &[], (two_makers(), models));
     let task = h.task_started();
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(left_out_of(&request), None);
-    let inputs = request.graph["inputs"].as_array().unwrap();
-    assert!(inputs.iter().all(|input| input["name"] != "left_out"));
+    assert_eq!(
+        left_out_of(&request).as_deref(),
+        Some(starts_on_clip().as_str())
+    );
     h.stop();
 }

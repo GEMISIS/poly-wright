@@ -813,7 +813,8 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
             "project_map",
             "live_view_protocol",
             "project",
-            "request"
+            "request",
+            "left_out"
         ]
     );
     h.stop();
