@@ -4883,6 +4883,16 @@ fn the_panel_guide_gives_a_diagram_the_width_its_chart_needs() {
     ] {
         assert!(guide.contains(said), "{said}");
     }
+    // #359: its height is the canvas's too, and a tall one is never a
+    // thing to fix.
+    for said in [
+        "So is its height: a tall chart takes what it needs, the rest of the panel following \
+         below as the page scrolls. That is right, never a fix;",
+        "what a person must reach first (the panel's main buttons, its picker) goes above or \
+         beside a diagram, never under it.",
+    ] {
+        assert!(guide.contains(said), "{said}");
+    }
     // The row it shows is a split the check reads.
     let (_, row) = guide::DIAGRAMS.split_once("the rest under it: `").unwrap();
     let (row, _) = row.split_once('`').unwrap();
@@ -5116,8 +5126,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // A short section and a preset for a diagram drawn from a document
     // (#263: nothing told a writer how to make one), and which panel its
     // document is for. A line for the width a diagram takes (#315: one
-    // opened cut beside a file tree, and landed so).
-    assert!(guide.len() < 22_200, "{} bytes", guide.len());
+    // opened cut beside a file tree, and landed so). A line that its height
+    // is the canvas's too (#359: a tall one was sent back three times), and
+    // that what a person reaches first goes above or beside it.
+    assert!(guide.len() < 22_500, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

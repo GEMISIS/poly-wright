@@ -123,6 +123,37 @@ pub fn turned(floor: f32, author: f32, other: impl FnOnce() -> f32, seen: f32) -
     theirs < 1.0 && shown(floor, other(), seen) > theirs
 }
 
+/// Whether a chart is drawn the other way in a canvas with a height to fit
+/// as well as a width: its pane's share of the panel's first screen. The
+/// `author`'s layout and the `other` are their sizes at scale 1, the room
+/// is `room` inside the margins (across, and down that share), and `seen`
+/// is what the canvas holds across (see [`seen`]).
+///
+/// Width comes first, as in [`turned`]: a layout that hides part of the
+/// chart across at `floor` loses to one that hides less. When both show
+/// whole across, the one that shows the whole chart largest inside the room
+/// ([`largest`]) is drawn, so a long chain is not a thin column in a wide,
+/// short pane, nor a strip of small boxes in a narrow, tall one. The
+/// author's way is kept on a tie. It is decided from these sizes alone:
+/// the same sizes always give the same layout.
+pub fn turned_to_fit(floor: f32, (author, other): (Vec2, Vec2), room: Vec2, seen: f32) -> bool {
+    let (theirs, mine) = (shown(floor, author.x, seen), shown(floor, other.x, seen));
+    if theirs < 1.0 || mine < 1.0 {
+        return mine > theirs;
+    }
+    largest(other, room) > largest(author, room)
+}
+
+/// The scale that shows the whole of a chart `chart` big (at scale 1)
+/// inside `room`, never above 1: how large it is seen whole there. A room
+/// with no height left counts as a point, so a chart is still judged by
+/// its width.
+pub fn largest(chart: Vec2, room: Vec2) -> f32 {
+    let room = room.max(Vec2::splat(1.0));
+    let chart = chart.max(Vec2::splat(1.0));
+    (room.x / chart.x).min(room.y / chart.y).min(1.0)
+}
+
 /// The edges of its canvas a drawn chart runs past, so hides something
 /// behind.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

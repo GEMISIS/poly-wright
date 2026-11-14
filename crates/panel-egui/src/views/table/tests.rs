@@ -73,6 +73,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: None,
     };
     let items = items();
@@ -158,6 +159,7 @@ fn a_files_path_says_which_file_a_row_is_when_the_binding_lists_files() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("file"),
     };
     let named = props(json!({"columns": ["path", "size"]}));
@@ -1073,6 +1075,7 @@ fn a_files_table_without_columns_leads_with_the_path_and_names_by_it() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("script"),
     };
     let scripts = vec![item(
@@ -1128,6 +1131,7 @@ fn a_kind_extending_task_is_listed_newest_first() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("job"),
     };
     assert!(bound_to(&cx, TASK_KIND));
@@ -1255,6 +1259,7 @@ fn a_cell_of_an_unset_field_shows_what_the_form_shows() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("hero"),
     };
     let items = std::slice::from_ref(&hero);

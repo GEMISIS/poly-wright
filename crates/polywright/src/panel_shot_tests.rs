@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use image::GenericImageView;
 use panel_spec::PanelSpec;
 use polywright_context::Store;
 use polywright_context::backend::FsItems;
@@ -102,7 +103,9 @@ fn model(store: &Store) -> ModelSnapshot {
 
 /// Draw `spec`, empty and with the items of `store`; each picture is left
 /// as `<name>-empty.png` and `<name>.png`, and checked to be a picture
-/// [`SHOT_SIZE`] big with something on it. The picture with items.
+/// [`SHOT_SIZE`] wide and as tall as its page ([`page_height`]), cut into
+/// screens of at most the window ([`screens_of`]), with
+/// something on it. The picture with items.
 fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
     let camera = OffscreenCamera::new(None);
     let named = spec.bindings.clone();
@@ -149,9 +152,18 @@ fn draw(name: &str, spec: &PanelSpec, store: &Store) -> image::RgbaImage {
         // off.
         assert!(shot.settled, "{name}{suffix} did not settle");
         assert!(shot.cut.is_empty(), "{name}{suffix}: {:?}", shot.cut);
+        let page = page_height(shot.height, SHOT_SIZE[1]);
+        let cuts = screens_of(shot.height, SHOT_SIZE[1]);
+        let sizes: Vec<(u32, u32)> = shot.screens.iter().map(|png| size(png)).collect();
+        let cut: Vec<(u32, u32)> = cuts
+            .iter()
+            .filter(|_| cuts.len() > 1)
+            .map(|(top, bottom)| (SHOT_SIZE[0], bottom - top))
+            .collect();
+        assert_eq!(sizes, cut, "{name}{suffix}");
         let png = shot.png;
         let picture = image::load_from_memory(&png).unwrap().to_rgba8();
-        assert_eq!(picture.dimensions(), (SHOT_SIZE[0], SHOT_SIZE[1]));
+        assert_eq!(picture.dimensions(), (SHOT_SIZE[0], page));
         let first = *picture.get_pixel(0, 0);
         assert!(
             picture.pixels().any(|pixel| *pixel != first),
@@ -350,13 +362,9 @@ fn a_camera_with_no_gpu_says_so_and_pixels_that_don_t_fit_are_refused() {
     assert!(png([2, 2], vec![0; 3]).is_err());
 }
 
-/// A panel of many components fits its window: what doesn't fit scrolls
-/// inside them.
-#[test]
-fn a_panel_of_many_components_fits_its_window() {
-    let root = tempfile::tempdir().unwrap();
-    let store = project(root.path());
-    let slots: Vec<String> = (0..60).map(|n| format!("s{n}")).collect();
+/// A panel of `count` field grids, one under another.
+fn stacked(count: usize) -> PanelSpec {
+    let slots: Vec<String> = (0..count).map(|n| format!("s{n}")).collect();
     let mut text = format!(
         "panel_id: tall\ntitle: Tall\nlayout: {{ template: editor, main: [{}] }}\ncomponents:\n",
         slots.join(", ")
@@ -366,9 +374,114 @@ fn a_panel_of_many_components_fits_its_window() {
             "  - slot: {slot}\n    component: view.field_grid\n    bind: {{ item: \"entry/a\" }}\n"
         ));
     }
-    let spec = panel_spec::yaml::parse_panel(&text).unwrap();
-    let picture = draw("tall", &spec, &store);
-    assert_eq!(picture.dimensions(), (SHOT_SIZE[0], SHOT_SIZE[1]));
+    panel_spec::yaml::parse_panel(&text).unwrap()
+}
+
+/// The shot of `spec` with the items of `store`, drawn in a window of
+/// `size`.
+fn shoot(spec: &PanelSpec, store: &Store, size: [u32; 2]) -> Shot {
+    let named = spec.bindings.clone();
+    let slices = |binding: &Binding, state: &ViewState| {
+        store
+            .resolve(binding, state, &named)
+            .unwrap_or_else(|error| ModelSlice::Empty {
+                hint: error.message,
+            })
+    };
+    let full = model(store);
+    let scene = Scene {
+        spec,
+        model: &full,
+        slices: &slices,
+        media: &NoMedia,
+        tabs: &[],
+    };
+    OffscreenCamera::new(None).shoot(&scene, size).unwrap()
+}
+
+/// The height of the PNG `png`.
+fn tall(png: &[u8]) -> u32 {
+    size(png).1
+}
+
+/// The width and height of the PNG `png`.
+fn size(png: &[u8]) -> (u32, u32) {
+    image::load_from_memory(png).unwrap().dimensions()
+}
+
+#[test]
+fn a_panel_longer_than_its_window_is_drawn_whole_down_to_the_most_a_picture_is() {
+    // #359: the look saw the first screen alone, and took what lay below
+    // it for missing. Three field grids fit the window: one window tall.
+    let root = tempfile::tempdir().unwrap();
+    let store = project(root.path());
+    let short = shoot(&stacked(3), &store, SHOT_SIZE);
+    assert!(short.height <= SHOT_SIZE[1], "{}", short.height);
+    assert_eq!(tall(&short.png), SHOT_SIZE[1]);
+    // Twelve are longer than the window: drawn whole, as tall as the panel,
+    // laid out as in the window (nothing cut, settled), and cut into screens
+    // of the window's height, the last what is left.
+    let long = shoot(&stacked(12), &store, SHOT_SIZE);
+    assert!(long.height > SHOT_SIZE[1], "{}", long.height);
+    assert!(long.height <= SHOT_MOST_HEIGHT, "{}", long.height);
+    assert_eq!(tall(&long.png), long.height);
+    assert!(long.settled && long.cut.is_empty(), "{:?}", long.cut);
+    let screens: Vec<(u32, u32)> = long.screens.iter().map(|png| size(png)).collect();
+    let last = long.height - SHOT_SIZE[1] * (screens.len() as u32 - 1);
+    let mut wanted = vec![(SHOT_SIZE[0], SHOT_SIZE[1]); screens.len() - 1];
+    wanted.push((SHOT_SIZE[0], last));
+    assert!(screens.len() > 1, "{screens:?}");
+    assert_eq!(screens, wanted);
+    // The picture below the window's bottom is not blank.
+    let picture = image::load_from_memory(&long.png).unwrap().to_rgba8();
+    let below = *picture.get_pixel(5, SHOT_SIZE[1] + 5);
+    let drawn = (SHOT_SIZE[1]..long.height)
+        .flat_map(|y| (0..SHOT_SIZE[0]).map(move |x| (x, y)))
+        .any(|(x, y)| *picture.get_pixel(x, y) != below);
+    assert!(drawn, "nothing is drawn below the first screen");
+    // Sixty are longer than the most a picture is: drawn down to it, and
+    // the shot says how tall the panel is.
+    let longest = shoot(&stacked(60), &store, SHOT_SIZE);
+    assert!(longest.height > SHOT_MOST_HEIGHT, "{}", longest.height);
+    assert_eq!(tall(&longest.png), SHOT_MOST_HEIGHT);
+    assert_eq!(longest.screens.len(), 3);
+    assert!(
+        longest
+            .screens
+            .iter()
+            .all(|png| size(png) == (SHOT_SIZE[0], SHOT_SIZE[1]))
+    );
+}
+
+#[test]
+fn a_panel_that_fits_its_window_is_pictured_at_exactly_its_size() {
+    // The fitting case the whole picture must not grow by a hairline: a
+    // stack that fits, and presets whose lists grow to fill the window.
+    let root = tempfile::tempdir().unwrap();
+    let store = project(root.path());
+    let fitting = [
+        stacked(3),
+        preset("item-board", json!({"kind": "entry", "columns": ["name"]})),
+        preset("item-editor", json!({"item": "entry/a"})),
+        preset("task-board", json!({})),
+    ];
+    for spec in &fitting {
+        let shot = shoot(spec, &store, SHOT_SIZE);
+        assert!(
+            shot.height <= SHOT_SIZE[1] + 2,
+            "{}: {}",
+            spec.panel_id,
+            shot.height
+        );
+        assert_eq!(
+            size(&shot.png),
+            (SHOT_SIZE[0], SHOT_SIZE[1]),
+            "{}",
+            spec.panel_id
+        );
+        // One screen: the picture itself, encoded once.
+        assert!(shot.screens.is_empty(), "{}", spec.panel_id);
+    }
 }
 
 #[test]

@@ -29,6 +29,7 @@ use crate::view::{
 
 mod chart_fit;
 pub(crate) mod contracts;
+mod diagram_height;
 mod map_starts;
 mod master_detail;
 mod media_fill;
@@ -610,6 +611,8 @@ pub(crate) struct ViewBench {
     pub region: Option<panel_spec::slice::Region>,
     pub playback: panel_spec::slice::Playback,
     pub fill: bool,
+    /// Its pane's share of the first screen, when it has one.
+    pub screen: Option<f32>,
     /// The items the view's item links to, when it draws from them.
     pub linked: Option<ModelSlice>,
     /// The kind its binding names.
@@ -630,6 +633,7 @@ impl ViewBench {
             region: None,
             playback: Default::default(),
             fill: false,
+            screen: None,
             linked: None,
             kind: None,
         }
@@ -668,6 +672,7 @@ pub(crate) fn view_harness(
                     linked: bench.linked.as_ref(),
                     fill: bench.fill,
                     alone: bench.fill,
+                    screen: bench.screen,
                     kind: bench.kind.as_deref(),
                 };
                 let props = Props::new(&bench.props);

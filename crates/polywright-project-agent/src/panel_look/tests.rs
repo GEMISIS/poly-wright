@@ -56,11 +56,15 @@ impl PanelCamera for FakeCamera {
         match first {
             true => Ok(Shot {
                 png: b"png".to_vec(),
+                screens: Vec::new(),
+                height: 0,
                 cut: self.cut.lock().unwrap().clone(),
                 settled: true,
             }),
             false => self.picture.clone().map(|png| Shot {
                 png,
+                screens: Vec::new(),
+                height: 0,
                 cut: self.cut.lock().unwrap().clone(),
                 settled: true,
             }),
@@ -1011,8 +1015,9 @@ fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
     assert_eq!(parts.len(), 3);
     assert!(
         text.contains(
-            "one screenshot with items for each, in this order:\n1. the tab Music\n2. the tab \
-             Sound Effects\nthen one empty"
+            "one view of it with items for each, in this order:\ntab view 1: the tab Music\n\
+             tab view 2: the tab Sound Effects\nthen one empty, on its first tab. A view \
+             longer than one screen comes as several screens, in order, as listed below."
         ),
         "{text}"
     );
@@ -1036,6 +1041,8 @@ pub(super) fn measured(words: &str, blocks: bool) -> Measured {
 fn shot(cut: &[&str]) -> Shot {
     Shot {
         png: b"png".to_vec(),
+        screens: Vec::new(),
+        height: 0,
         cut: cut.iter().map(|cut| measured(cut, true)).collect(),
         settled: true,
     }
@@ -1090,6 +1097,51 @@ fn what_was_measured_as_cut_off_is_told_beside_its_screenshot() {
         "{words}"
     );
     assert!(!words.contains("blocking finding"), "{words}");
+}
+
+#[test]
+fn the_rubric_says_what_scrolls_and_what_a_screen_is() {
+    for words in [
+        "A panel may be longer than one screen: the page scrolls as a whole",
+        "a longer panel is sent as consecutive screens of its page from the top",
+        "The screens are one page cut at the window's height: a part that runs across a join \
+         continues on the next screen and is whole on the page, never a finding by itself.",
+        "A part below the first screen is there, not missing",
+        "A diagram never scrolls inside its part: it takes the height its chart needs, and the \
+         page scrolls.",
+        "A long list (table rows, a log, a file tree, long text, a gallery) scrolls inside its \
+         own part, and so does a pane beside another: that is right and never a finding; a \
+         part too small to show a useful amount of what it holds is.",
+        "The screenshots come first with the project's items, then with no items.",
+    ] {
+        assert!(RUBRIC.contains(words), "{words}");
+    }
+    // What was never so, or stopped being so with #338, is not said.
+    assert!(!RUBRIC.contains("Nothing scrolls inside a part"));
+    assert!(!RUBRIC.contains("scrolls inside its component."));
+    assert!(!RUBRIC.contains("which the panel fits"));
+}
+
+#[test]
+fn the_rubric_keeps_a_diagram_s_height_out_of_what_the_writer_must_fix() {
+    for words in [
+        "A diagram's height, and which way its chart flows, are the diagram view's",
+        "Never report a diagram as too tall",
+        "as pushing what is under it below the first screen",
+        "no change to the panel's file changes that",
+        "Only a chart cut across, behind \"Show all\", is the panel's to fix",
+    ] {
+        assert!(RUBRIC.contains(words), "{words}");
+    }
+}
+
+#[test]
+fn the_rubric_has_a_control_under_a_diagram_named_as_the_control() {
+    assert!(RUBRIC.contains(
+        "What sits under a diagram and must be reached first (the panel's main buttons, its \
+         picker) is the writer's: name that control as the finding's component, with a fix \
+         that moves it above or beside the diagram; name the diagram only for its own drawing."
+    ));
 }
 
 #[test]

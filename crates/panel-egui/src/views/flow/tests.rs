@@ -368,6 +368,7 @@ fn left_for_the_page(delta: Vec2) -> Vec2 {
                 linked: None,
                 fill: true,
                 alone: false,
+                screen: None,
                 kind: None,
             };
             let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
@@ -418,6 +419,7 @@ fn canvas_took(above: f32, offset: f32) -> f32 {
                     linked: None,
                     fill: false,
                     alone: false,
+                    screen: None,
                     kind: None,
                 };
                 let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
@@ -488,6 +490,7 @@ fn the_canvas_says_the_least_height_it_needs() {
                 linked: None,
                 fill: false,
                 alone: false,
+                screen: None,
                 kind: None,
             };
             let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
@@ -582,6 +585,7 @@ fn a_chart_zoomed_under_the_floor_reports_nothing_cut() {
             linked: None,
             fill: false,
             alone: false,
+            screen: None,
             kind: None,
         };
         let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();

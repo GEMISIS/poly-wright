@@ -51,6 +51,18 @@ pub fn set_tab(slot: &mut Value, path: &str, at: usize) {
     *slot = Value::Object(layout);
 }
 
+/// Where an instance is drawn: at its natural height, or alone in a pane it
+/// fills, with how much of that pane lies past its share of the panel's
+/// first screen (`None` when the room has no end): the view is told that
+/// share as the room it has less that much ([`crate::view::ViewCx::screen`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Room {
+    /// At its natural height.
+    Natural,
+    /// Alone in a pane, filling it.
+    Pane(Option<f32>),
+}
+
 /// What a header entry is, for sharing a row: a button (no component), an
 /// agent's status, or another component (`None`: on its own row).
 fn row_kind(instance: &Instance) -> Option<bool> {
@@ -86,60 +98,85 @@ impl PanelView {
     pub(super) fn draw(&mut self, ui: &mut Ui, host: &dyn PanelHost, out: &mut FrameOutput) {
         let theme = Arc::clone(&self.theme);
         let theme: &Theme = &theme;
-        let room = ui.available_height();
         // What it needed last frame, which only a frame drawn filling renews.
         let prior = self.filled.take();
-        egui::ScrollArea::vertical()
-            .id_salt(("panel", &self.spec.panel_id))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
-                states::forget_notices(ui);
-                // A view alone in a row is on a card as wide as the panel:
-                // inside its padding and its edge.
-                let widest = ui.available_width() - 2.0 * (theme.card_padding + 1.0);
-                cutoff::begin(ui, &self.spec.panel_id, widest);
-                let header = self.header_now();
-                self.header_block(ui, host, &header, "wide", theme, out);
-                let body: Vec<Arc<Instance>> = self
-                    .instances
-                    .iter()
-                    .filter(|instance| !instance.header)
-                    .cloned()
-                    .collect();
-                match self.layout.clone() {
-                    Ok(layout) => {
-                        let over = ui.cursor().top() - ui.min_rect().top();
-                        if !self.fill_root(
-                            ui,
-                            host,
-                            (&layout, room - over, over, prior),
-                            theme,
-                            out,
-                        ) {
-                            self.layout(ui, host, &layout, "root", theme, out);
-                        }
-                        let placed = layout.slots();
-                        for instance in &body {
-                            let in_layout = instance
-                                .slot
-                                .as_deref()
-                                .is_some_and(|slot| placed.contains(&slot));
-                            if !in_layout {
-                                self.instance(ui, host, instance, theme, true, out);
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        states::error(ui, theme, &error);
-                        for instance in &body {
-                            self.instance(ui, host, instance, theme, true, out);
-                        }
+        let Some(room) = self.whole else {
+            let room = ui.available_height();
+            let shown = egui::ScrollArea::vertical()
+                .id_salt(("panel", &self.spec.panel_id))
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.body(ui, host, (room, prior), theme, out));
+            self.drawn = shown.content_size.y;
+            return;
+        };
+        // Laid out in a room `room` tall, as in the window's scroll, and
+        // drawn whole past its bottom.
+        let top = ui.cursor().min;
+        let rect = egui::Rect::from_min_size(top, vec2(ui.available_width(), room));
+        let clip = ui.clip_rect();
+        let mut page = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("panel", &self.spec.panel_id))
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        page.set_clip_rect(clip);
+        self.body(&mut page, host, (room, prior), theme, out);
+        let drawn = page.min_rect();
+        self.drawn = drawn.height();
+        ui.advance_cursor_after_rect(drawn);
+    }
+
+    /// What the panel shows, in the room `room` tall it is laid out in,
+    /// `prior` being what a filling panel needed last frame.
+    fn body(
+        &mut self,
+        ui: &mut Ui,
+        host: &dyn PanelHost,
+        (room, prior): (f32, Option<(f32, Need)>),
+        theme: &Theme,
+        out: &mut FrameOutput,
+    ) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
+        states::forget_notices(ui);
+        // A view alone in a row is on a card as wide as the panel: inside
+        // its padding and its edge.
+        let widest = ui.available_width() - 2.0 * (theme.card_padding + 1.0);
+        cutoff::begin(ui, &self.spec.panel_id, widest);
+        let header = self.header_now();
+        self.header_block(ui, host, &header, "wide", theme, out);
+        let body: Vec<Arc<Instance>> = self
+            .instances
+            .iter()
+            .filter(|instance| !instance.header)
+            .cloned()
+            .collect();
+        match self.layout.clone() {
+            Ok(layout) => {
+                let over = ui.cursor().top() - ui.min_rect().top();
+                if !self.fill_root(ui, host, (&layout, room - over, over, prior), theme, out) {
+                    self.layout(ui, host, &layout, ("root", Some(room - over)), theme, out);
+                }
+                let placed = layout.slots();
+                for instance in &body {
+                    let in_layout = instance
+                        .slot
+                        .as_deref()
+                        .is_some_and(|slot| placed.contains(&slot));
+                    if !in_layout {
+                        self.instance(ui, host, instance, theme, true, out);
                     }
                 }
-                cutoff::end(ui);
-            });
+            }
+            Err(error) => {
+                states::error(ui, theme, &error);
+                for instance in &body {
+                    self.instance(ui, host, instance, theme, true, out);
+                }
+            }
+        }
+        cutoff::end(ui);
     }
 
     /// A row of header buttons that wraps when narrow. Each button is a
@@ -181,14 +218,16 @@ impl PanelView {
         });
     }
 
-    /// One layout node; `path` names it for its view state (tabs). What it
-    /// needs of its height.
+    /// One layout node; `path` names it for its view state (tabs), and
+    /// `share` is the height it has on the panel's first screen (none when
+    /// the room has no end), which its panes divide. What it needs of its
+    /// height.
     fn layout(
         &mut self,
         ui: &mut Ui,
         host: &dyn PanelHost,
         layout: &Layout,
-        path: &str,
+        (path, share): (&str, Option<f32>),
         theme: &Theme,
         out: &mut FrameOutput,
     ) -> Need {
@@ -211,9 +250,9 @@ impl PanelView {
                 Need::fixed(ui.cursor().top() - top)
             }
             Layout::Single(slot) => self.slot(ui, host, slot, theme, out),
-            Layout::Split(split) => self.split(ui, host, split, path, theme, out),
-            Layout::Tabs(tabs) => self.tabs(ui, host, tabs, path, theme, out),
-            Layout::Grid(grid) => self.grid(ui, host, grid, path, theme, out),
+            Layout::Split(split) => self.split(ui, host, split, (path, share), theme, out),
+            Layout::Tabs(tabs) => self.tabs(ui, host, tabs, (path, share), theme, out),
+            Layout::Grid(grid) => self.grid(ui, host, grid, (path, share), theme, out),
         }
     }
 
@@ -274,7 +313,7 @@ impl PanelView {
         if framed {
             self.framed(ui, host, instance, theme, out);
         } else {
-            self.instance_body(ui, host, instance, theme, false, out);
+            self.instance_body(ui, host, instance, theme, Room::Natural, out);
         }
     }
 
@@ -289,7 +328,7 @@ impl PanelView {
     ) -> Need {
         let drawn = ui.scope(|ui| {
             card(ui, theme, |ui| {
-                self.instance_body(ui, host, instance, theme, false, out);
+                self.instance_body(ui, host, instance, theme, Room::Natural, out);
             });
         });
         Need::fixed(drawn.response.rect.height())
@@ -303,9 +342,13 @@ impl PanelView {
         host: &dyn PanelHost,
         instance: &Arc<Instance>,
         theme: &Theme,
-        fill: bool,
+        room: Room,
         out: &mut FrameOutput,
     ) -> Need {
+        let (fill, off_screen) = match room {
+            Room::Natural => (false, None),
+            Room::Pane(off_screen) => (true, off_screen),
+        };
         let drawn = ui.push_id(&instance.id, |ui| {
             for problem in &instance.problems {
                 states::error(ui, theme, problem);
@@ -405,6 +448,11 @@ impl PanelView {
             let under = id.with("controls under");
             let pinned = pinned_room(ui, alone && !wanted.is_empty(), under);
             let fill = (fill && wanted.is_empty()) || pinned.is_some();
+            // Its share of the first screen: the room it has, less what of
+            // its pane is past that screen.
+            let screen = off_screen
+                .filter(|_| fill)
+                .map(|off| pinned.unwrap_or(ui.available_height()) - off);
             let mut response = ViewResponse::default();
             // How tall the view drew this frame: the height it took, and
             // its natural height (more, when it scrolls over its pinned
@@ -446,6 +494,7 @@ impl PanelView {
                     linked,
                     fill,
                     alone,
+                    screen,
                     kind: kind.as_deref(),
                 };
                 // The panel's picked tiles and frames, handed in for the

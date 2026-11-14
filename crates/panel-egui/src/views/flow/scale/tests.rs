@@ -121,6 +121,49 @@ fn a_chart_is_turned_by_width_alone() {
 }
 
 #[test]
+fn the_largest_a_chart_shows_whole_is_held_by_its_tighter_side_and_never_above_one() {
+    let room = vec2(400.0, 200.0);
+    assert_eq!(largest(vec2(800.0, 100.0), room), 0.5);
+    assert_eq!(largest(vec2(100.0, 800.0), room), 0.25);
+    assert_eq!(largest(vec2(10.0, 10.0), room), 1.0);
+    // A room with no height left counts as a point; an empty chart as one.
+    assert_eq!(largest(vec2(100.0, 50.0), vec2(400.0, -20.0)), 0.02);
+    assert_eq!(largest(Vec2::ZERO, room), 1.0);
+}
+
+#[test]
+fn width_first_then_the_layout_that_shows_the_whole_chart_largest_in_the_share() {
+    let floor = 0.5;
+    // A chain of many steps: tall and narrow its author's way (top-down),
+    // wide and short turned.
+    let (column, row) = (vec2(100.0, 900.0), vec2(900.0, 40.0));
+    let turns =
+        |sizes: (Vec2, Vec2), room: Vec2| turned_to_fit(floor, sizes, room, seen(room.x, 12.0));
+    // A wide, short share: turned. A narrow, tall one: kept.
+    let (wide, tall) = (vec2(1000.0, 200.0), vec2(300.0, 1000.0));
+    assert!(turns((column, row), wide));
+    assert!(!turns((column, row), tall));
+    // Drawn left to right, the other way about.
+    assert!(!turns((row, column), wide));
+    assert!(turns((row, column), tall));
+    // Both show it at full size: the author's way is kept.
+    let roomy = vec2(1000.0, 1000.0);
+    assert!(!turns((column, row), roomy));
+    assert!(!turns((row, column), roomy));
+    // Width first: a layout that hides part across loses, however short;
+    // when both hide part, the one that hides less.
+    let narrow = vec2(200.0, 100.0);
+    assert!(!turns((column, row), narrow));
+    assert!(turns((row, column), narrow));
+    let wider = vec2(2000.0, 40.0);
+    assert!(turned_to_fit(floor, (wider, row), narrow, 300.0));
+    assert!(!turned_to_fit(floor, (row, wider), narrow, 300.0));
+    // The same sizes, the same answer, every time.
+    let first = turned_to_fit(floor, (column, row), wide, 1000.0);
+    assert!((0..100).all(|_| turned_to_fit(floor, (column, row), wide, 1000.0) == first));
+}
+
+#[test]
 fn hiding_part_means_one_thing_for_the_choice_and_for_the_edges() {
     let (room, margin) = (vec2(100.0, 100.0), 12.0);
     for over in [0.0, 6.0, 12.4, 12.6, 20.0, 30.0] {

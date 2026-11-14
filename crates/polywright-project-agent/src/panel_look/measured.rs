@@ -40,6 +40,19 @@ pub(crate) const ROOM: &str = "Give it its own full-width row, the rest under it
     split helps only where what sits beside it has width to spare: `ratio` is `a`'s share, so \
     smaller when it is `b`.";
 
+/// The components that draw a chart: how tall it is and which way it
+/// flows are the view's, chosen from the room it has, never the spec's.
+pub(crate) const CHARTS: [&str; 2] = ["view.diagram", "view.graph"];
+
+/// Why a finding asking to rearrange a chart measured whole can't be done
+/// as asked. A finding has no category, so the component it names is the
+/// lever: one naming the chart is taken as about the chart's own drawing.
+/// The rubric has a control under a diagram that must be reached first
+/// named as that control, so such a finding is not caught by this.
+pub(crate) const CHART_IS_THE_VIEWS: &str = "it shows its whole chart across at a readable \
+    size; its height and the way it flows are the view's, chosen from the room it has, the \
+    rest of the panel following below";
+
 /// What a cut accepted as it is asks of its writer.
 pub(crate) const NOTHING_TO_DO: &str =
     "Nothing: no layout of the panel shows it whole at a readable size.";
@@ -55,6 +68,11 @@ impl super::Shots {
             .into_iter()
             .flat_map(|(_, shot)| shot.cut.iter())
             .collect()
+    }
+
+    /// Whether every shot's layout settled before it was measured.
+    pub(super) fn settled(&self) -> bool {
+        self.shots().into_iter().all(|(_, shot)| shot.settled)
     }
 }
 
@@ -77,12 +95,18 @@ fn one_each<'a>(cuts: impl Iterator<Item = &'a Measured>) -> Vec<&'a Measured> {
 /// vision model's own, whatever those say: the verdict is then a repair,
 /// an unjudged one included. Each accepted cut is kept with its polish and
 /// said in its summary, and a blocking finding asking to rearrange its
-/// component is kept as polish, with why: no layout shows it whole. A
-/// repair left with no problems is good; an unjudged verdict with none
-/// stays unjudged.
+/// component is kept as polish, with why: no layout shows it whole. So is
+/// a blocking finding asking to rearrange a chart ([`CHARTS`]) alone in its
+/// slot that the measure found whole, the layout `settled` and nothing
+/// measured of it: what is left to say of it is its height or the way it
+/// flows, which are the view's ([`CHART_IS_THE_VIEWS`]). That is the limit
+/// of it: a finding naming the chart is taken as about the chart, and one
+/// naming a control under it (the rubric asks for that, for what must be
+/// reached first) blocks as any other. A repair left with no problems is
+/// good; an unjudged verdict with none stays unjudged.
 pub(crate) fn hold(
     mut verdict: LookVerdict,
-    measured: &[&Measured],
+    (measured, settled): (&[&Measured], bool),
     spec: &PanelSpec,
 ) -> LookVerdict {
     let named = components(spec);
@@ -106,6 +130,12 @@ pub(crate) fn hold(
             .partition(|problem| {
                 problem.action != Action::Rearrange || !unshowable.contains(&problem.component)
             });
+    let whole = |slot: &str| {
+        settled && chart_alone(spec, slot) && !measured.iter().any(|cut| cut.component == slot)
+    };
+    let (theirs, charts): (Vec<LookFinding>, Vec<LookFinding>) = theirs
+        .into_iter()
+        .partition(|problem| problem.action != Action::Rearrange || !whole(&problem.component));
     verdict.problems = one_each(measured.iter().copied().filter(|cut| cut.blocks))
         .into_iter()
         .map(|cut| found(cut, cut.fix.as_deref().unwrap_or(ROOM)))
@@ -115,6 +145,12 @@ pub(crate) fn hold(
         .polish
         .extend(undoable.into_iter().map(|problem| LookFinding {
             not_doable: Some(UNSHOWABLE.to_owned()),
+            ..problem
+        }));
+    verdict
+        .polish
+        .extend(charts.into_iter().map(|problem| LookFinding {
+            not_doable: Some(CHART_IS_THE_VIEWS.to_owned()),
             ..problem
         }));
     for cut in accepted {
@@ -129,6 +165,19 @@ pub(crate) fn hold(
         (true, judged) => judged,
     };
     verdict
+}
+
+/// Whether `slot` of `spec` holds a chart ([`CHARTS`]) and nothing else.
+fn chart_alone(spec: &PanelSpec, slot: &str) -> bool {
+    let mut here = spec
+        .header
+        .iter()
+        .chain(&spec.components)
+        .filter(|instance| instance.slot.as_deref().unwrap_or("header") == slot);
+    let first = here
+        .next()
+        .and_then(|instance| instance.component.as_deref());
+    first.is_some_and(|id| CHARTS.contains(&id)) && here.next().is_none()
 }
 
 #[cfg(test)]

@@ -294,6 +294,14 @@ pub struct ViewCx<'a> {
     /// any) under it: a view that sizes itself to the room (a tile map)
     /// fits the pane, leaving them room under it.
     pub alone: bool,
+    /// The height its pane has on the panel's first screen, less what
+    /// stands around the view in it (its card, its controls): the room a
+    /// view that fits its pane (a diagram choosing which way it flows)
+    /// should fit when it can. It comes from the room, the split's ratio
+    /// and the natural heights beside it, never from what this view needed
+    /// last frame, so a choice made from it settles. `None` in the flow of
+    /// a page, or when the room has no end.
+    pub screen: Option<f32>,
     /// The kind its binding lists or holds, as the binding says it (a kind
     /// query, or a selection declared with a kind): the same whatever the
     /// rows are, and when there are none.

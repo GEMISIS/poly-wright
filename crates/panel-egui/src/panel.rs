@@ -142,6 +142,11 @@ pub struct PanelView {
     filled: Option<(f32, need::Need)>,
     /// The least a view that grows keeps in the pane being drawn.
     floor: f32,
+    /// Laid out in a room this tall but drawn whole, unscrolled
+    /// ([`PanelView::draw_whole`]); `None` scrolls it in its room.
+    whole: Option<f32>,
+    /// How tall its content was as last drawn, all of it.
+    drawn: f32,
     /// The component instances whose view last said it has nothing to
     /// show ([`ViewResponse::inert`](crate::view::ViewResponse::inert)).
     inert: BTreeSet<String>,
@@ -222,6 +227,8 @@ impl PanelView {
             fills: false,
             filled: None,
             floor: need::LEAST_VIEW,
+            whole: None,
+            drawn: 0.0,
             inert: BTreeSet::new(),
         }
     }
@@ -233,6 +240,21 @@ impl PanelView {
     /// less than the view's [`least_height`](Self::least_height).
     pub fn fill_room(&mut self, fills: bool) {
         self.fills = fills;
+    }
+
+    /// Lay the panel out as in a room `room` tall (a window's first screen,
+    /// inside its margins), but draw all of it, past that room's bottom,
+    /// unscrolled: for a picture of the whole panel as it lays out in that
+    /// window. `None`, as a panel starts, scrolls it in the room it is drawn
+    /// in.
+    pub fn draw_whole(&mut self, room: Option<f32>) {
+        self.whole = room;
+    }
+
+    /// How tall the panel's content was as last drawn: all of it, whether
+    /// it scrolled or was drawn whole. 0 before it was drawn.
+    pub fn drawn_height(&self) -> f32 {
+        self.drawn
     }
 
     /// The least height the panel shows whole in, as it was last drawn

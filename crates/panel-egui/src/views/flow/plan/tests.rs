@@ -76,6 +76,7 @@ fn harness(
             linked: None,
             fill,
             alone: fill,
+            screen: None,
             kind: None,
         };
         let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();

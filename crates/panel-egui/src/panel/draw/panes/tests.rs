@@ -44,6 +44,42 @@ fn two_that_grow_share_by_the_ratio_and_two_natural_ones_keep_their_height() {
 }
 
 #[test]
+fn a_pane_s_share_of_the_first_screen_never_follows_what_its_view_needs() {
+    // Two that grow: the ratio, however much either needed last frame.
+    for needs in [
+        [grows(0.0); 2],
+        [grows(900.0), grows(200.0)],
+        [grows(200.0), grows(2000.0)],
+    ] {
+        assert_eq!(
+            pane_shares(1010.0, 10.0, 0.6, needs),
+            Some((600.0, 400.0)),
+            "{needs:?}"
+        );
+    }
+    // Over a pane of a natural height, what that leaves.
+    assert_eq!(
+        pane_shares(1010.0, 10.0, 0.6, [grows(900.0), fixed(300.0)]),
+        Some((700.0, 300.0))
+    );
+    // Never under the least a growing view keeps, and none without an end.
+    assert_eq!(
+        pane_shares(400.0, 10.0, 0.6, [grows(900.0), fixed(390.0)]),
+        Some((LEAST_VIEW, 390.0))
+    );
+    assert_eq!(
+        pane_shares(f32::INFINITY, 10.0, 0.6, [grows(10.0); 2]),
+        None
+    );
+    // A grid's rows alike.
+    assert_eq!(
+        row_shares(420.0, 20.0, &[fixed(100.0), grows(900.0)]),
+        Some(vec![LEAST_VIEW, 300.0])
+    );
+    assert_eq!(row_shares(f32::INFINITY, 0.0, &[fixed(10.0)]), None);
+}
+
+#[test]
 fn a_natural_pane_beside_a_taller_one_is_not_stretched() {
     assert_eq!(given(fixed(180.0), 600.0), 180.0);
     assert_eq!(given(grows(180.0), 600.0), 600.0);

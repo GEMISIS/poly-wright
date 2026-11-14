@@ -70,6 +70,7 @@ fn a_view_that_draws_nothing_reports_nothing() {
             playback: Default::default(),
             fill: false,
             alone: false,
+            screen: None,
             kind: None,
         };
         let mut state = serde_json::Value::Null;
