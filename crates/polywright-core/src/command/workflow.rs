@@ -5,9 +5,11 @@
 //! The text is split as a shell would split its words ([`parse`]: quotes,
 //! backslashes, leading `NAME=value` variables, and one leading
 //! `cd <folder> &&`), but nothing is ever run through a shell, so a command
-//! that needs one (a pipe, a second command, a redirect, a `$VARIABLE`, a
-//! glob, a `~`) is not read at all. Its category comes from the words of
-//! its stage, then of the command ([`category`]).
+//! that needs one (a pipe, `;` or `||`, a redirect, a `$VARIABLE`, a glob,
+//! a `~`) is not read at all. Commands joined with `&&` need none: they
+//! are one command's steps, run in order until one fails
+//! ([`parse_steps`]). Its category comes from the words of its stage, then
+//! of the command ([`category`]).
 
 use std::collections::BTreeMap;
 
@@ -116,9 +118,37 @@ fn assignment(word: &str) -> Option<(&str, &str)> {
     valid.then_some((name, value))
 }
 
-/// `text` split into what it runs, without a shell, or `None` when it
-/// needs one (or names nothing to run).
-pub fn parse(text: &str) -> Option<Parsed> {
+/// A command's text that joins commands with `&&`, split into what it
+/// runs: the last command, and each one before it, in order. A run does
+/// them in that order and stops at the first that fails, as `&&` would.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Steps {
+    /// The program and arguments of each command before the last.
+    pub before: Vec<Vec<String>>,
+    /// The last command, with the folder and the variables they all run
+    /// in.
+    pub last: Parsed,
+}
+
+/// One command's `words`, as its program with its arguments and the
+/// variables its leading `NAME=value` words set; `None` when it names no
+/// program.
+fn step(mut words: Vec<String>) -> Option<(Vec<String>, BTreeMap<String, String>)> {
+    let mut env = BTreeMap::new();
+    while let Some((name, value)) = words.first().and_then(|word| assignment(word)) {
+        env.insert(name.to_owned(), value.to_owned());
+        words.remove(0);
+    }
+    words.first().filter(|program| !program.is_empty())?;
+    Some((words, env))
+}
+
+/// `text` split into the commands it joins with `&&`, without a shell
+/// ([`Steps`]; one command has none before it), or `None` when it needs
+/// one, names nothing to run between two `&&`, or sets variables for one
+/// of its commands the others don't have: the steps of a command run with
+/// its variables.
+pub fn parse_steps(text: &str) -> Option<Steps> {
     let tokens = tokens(text)?;
     let (cwd, rest) = match tokens.as_slice() {
         [Token::Word(cd), Token::Word(dir), Token::And, rest @ ..] if cd == "cd" => {
@@ -126,24 +156,35 @@ pub fn parse(text: &str) -> Option<Parsed> {
         }
         all => (None, all),
     };
-    let mut words: Vec<String> = rest
-        .iter()
-        .map(|token| match token {
-            Token::Word(word) => Some(word.clone()),
-            Token::And => None,
-        })
-        .collect::<Option<_>>()?;
-    let mut env = BTreeMap::new();
-    while let Some((name, value)) = words.first().and_then(|word| assignment(word)) {
-        env.insert(name.to_owned(), value.to_owned());
-        words.remove(0);
+    let mut earlier: Vec<Vec<String>> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    for token in rest {
+        match token {
+            Token::Word(word) => words.push(word.clone()),
+            Token::And => earlier.push(std::mem::take(&mut words)),
+        }
     }
-    words.first().filter(|program| !program.is_empty())?;
-    Some(Parsed {
-        argv: words,
-        cwd: cwd.filter(|dir| dir != "."),
-        env,
+    let (argv, env) = step(words)?;
+    let before = earlier
+        .into_iter()
+        .map(|words| step(words).and_then(|(argv, own)| (own == env).then_some(argv)))
+        .collect::<Option<_>>()?;
+    Some(Steps {
+        before,
+        last: Parsed {
+            argv,
+            cwd: cwd.filter(|dir| dir != "."),
+            env,
+        },
     })
+}
+
+/// `text` split into the one command it runs, without a shell, or `None`
+/// when it needs one, names nothing to run, or joins several
+/// ([`parse_steps`] reads those).
+pub fn parse(text: &str) -> Option<Parsed> {
+    let steps = parse_steps(text)?;
+    steps.before.is_empty().then_some(steps.last)
 }
 
 /// The words that put a command in each category, the first match winning.
@@ -221,9 +262,13 @@ pub fn title(stage: &str, argv: &[String]) -> String {
 }
 
 /// The `command` item a project's command `text` of `stage` declares, or
-/// `None` when it can't be run without a shell.
+/// `None` when it can't be run without a shell. Commands it joins with
+/// `&&` are its last one, with the ones before it as its `before` steps.
 pub fn from_text(stage: &str, text: &str) -> Option<CommandSpec> {
-    let parsed = parse(text)?;
+    let Steps {
+        before,
+        last: parsed,
+    } = parse_steps(text)?;
     Some(CommandSpec {
         title: title(stage, &parsed.argv),
         category: category(stage, &parsed.argv),
@@ -232,7 +277,7 @@ pub fn from_text(stage: &str, text: &str) -> Option<CommandSpec> {
         env: parsed.env,
         params: Map::new(),
         timeout_s: None,
-        before: Vec::new(),
+        before,
         fails_on: Vec::new(),
     })
 }
@@ -303,11 +348,50 @@ mod tests {
     }
 
     #[test]
+    fn commands_joined_with_and_are_steps_in_order() {
+        let build = parse_steps("cmake -S . -B build && cmake --build build").unwrap();
+        assert_eq!(build.before, [["cmake", "-S", ".", "-B", "build"]]);
+        assert_eq!(words(&build.last), ["cmake", "--build", "build"]);
+        assert_eq!(build.last.cwd, None);
+        // A leading `cd` is the folder of them all, and variables they all
+        // set are the command's.
+        let web = parse_steps("cd web && A=1 npm ci && A=1 npm run build && A=1 npm test").unwrap();
+        assert_eq!(web.before, [vec!["npm", "ci"], vec!["npm", "run", "build"]]);
+        assert_eq!(words(&web.last), ["npm", "test"]);
+        assert_eq!(web.last.cwd.as_deref(), Some("web"));
+        assert_eq!(web.last.env["A"], "1");
+        // One command has no step before it.
+        assert_eq!(
+            parse_steps("make").unwrap().before,
+            Vec::<Vec<String>>::new()
+        );
+        // Several are not one command, but they make one item.
+        assert_eq!(parse("a && b"), None);
+        assert_eq!(parse("cd x && a && b"), None);
+        let spec = from_text("build", "cmake -S . -B build && cmake --build build").unwrap();
+        assert_eq!(spec.title, "Build");
+        assert_eq!(spec.category, CommandCategory::Make);
+        assert_eq!(spec.argv, ["cmake", "--build", "build"]);
+        assert_eq!(spec.before, [["cmake", "-S", ".", "-B", "build"]]);
+        // Nothing between two `&&`, or after the last; variables only one
+        // of them has.
+        for text in [
+            "a && && b",
+            "a &&",
+            "&& a",
+            "A=1 a && b",
+            "a && A=1 b",
+            "a && A=1",
+        ] {
+            assert_eq!(parse_steps(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
     fn what_needs_a_shell_is_not_read() {
         for text in [
             "a | b",
-            "a && b",
-            "cd x && a && b",
+            "a || b",
             "a; b",
             "a > out",
             "echo $HOME",

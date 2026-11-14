@@ -123,6 +123,10 @@ fn the_deriver_asks_for_one_job_per_action_with_whole_command_lines() {
         "One job per action, named by its verb: Build, Run, Test, Export, never \"Build and run\".",
         "Its commands are the lines one press runs, in the order they run (configure, then \
          build).",
+        // A README's `a && b` came back as one line, which no button ran.
+        "They run without a shell: where the files join steps with `&&` (`cmake -S . -B build \
+         && cmake --build build`), give each step as a line of its own, in that order, and \
+         never a line with a pipe, a redirect or a variable.",
         "Each is a whole line that does the job when run as it is from the project root, taken \
          from the project's own files: a build preset, a script (by its path), a target its \
          build file defines, a step its README states",

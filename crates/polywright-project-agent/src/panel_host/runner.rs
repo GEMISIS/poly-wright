@@ -340,8 +340,8 @@ fn on_path(spec: &CommandSpec, program: &str) -> bool {
 /// Why `spec` can't start in the project at `root`, looked at without
 /// running anything: the program it names isn't installed (not on its
 /// `PATH`, nor installed in one of `apps`), or isn't there (named by its
-/// path, from the folder it runs in), or it names none; `None` when it is
-/// there.
+/// path, from the folder it runs in: [`NOT_THERE_YET`], as a build may
+/// make it), or it names none; `None` when it is there.
 pub(crate) fn unavailable(root: &Path, apps: &[PathBuf], spec: &CommandSpec) -> Option<String> {
     let (cwd, argv) = match resolved(root, apps, spec) {
         Ok(found) => found,
@@ -350,9 +350,26 @@ pub(crate) fn unavailable(root: &Path, apps: &[PathBuf], spec: &CommandSpec) -> 
     let program = &argv[0];
     if program.contains('/') {
         let there = programs::runnable(&cwd.join(program));
-        return (!there).then(|| format!("{program} isn't there"));
+        return (!there).then(|| format!("{program} {NOT_THERE_YET}"));
     }
     (!on_path(spec, program)).then(|| format!("{program} isn't installed"))
+}
+
+/// What is said of a program named by its path that isn't in the project:
+/// one a build makes (`./build/game`) is there once the build ran.
+pub(crate) const NOT_THERE_YET: &str = "isn't there yet";
+
+/// `why` a command can't start ([`unavailable`]), with the command that
+/// builds the project (`build`, its title) when its program isn't there
+/// yet: the build may be what makes it. Never said as a fact: only the
+/// project knows what its build makes.
+pub(crate) fn with_build(why: String, build: Option<String>) -> String {
+    match build {
+        Some(title) if why.ends_with(NOT_THERE_YET) => {
+            format!("{why}; if “{title}” makes it, press that first")
+        }
+        _ => why,
+    }
 }
 
 /// Start `spec`'s process in the project at `root`.

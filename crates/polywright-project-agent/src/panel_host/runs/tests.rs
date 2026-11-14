@@ -89,6 +89,30 @@ fn autonomous_runs_a_check_at_once_and_records_it() {
 
 #[cfg(unix)]
 #[test]
+fn a_run_that_makes_another_commands_program_turns_its_button_on() {
+    // A build makes `./build/game`: Run is off until it ran, and on as
+    // soon as it ended, with no Check again.
+    let build = "mkdir build && printf '#!/bin/sh\\n' > build/game && chmod +x build/game";
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[
+            ("build", &["sh", "-c", build], "check"),
+            ("play", &["./build/game"], "run"),
+        ],
+    );
+    let blocked = || unit.service.panels.availability.blocked();
+    unit.service.check_agents(None);
+    assert_eq!(
+        blocked().get("command/play").map(String::as_str),
+        Some("./build/game isn't there yet")
+    );
+    press(&unit, "build");
+    assert_eq!(ended_run(&unit)["status"], "succeeded");
+    wait_until("the play button to come on", &mut || blocked().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn guide_me_asks_first_and_always_allow_is_remembered() {
     let unit = unit_with(
         AutonomyLevel::GuideMe,

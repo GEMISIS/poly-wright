@@ -8,12 +8,17 @@
 //! line, with the lines before it as its `before` steps. Only when a step
 //! runs in another folder or with other variables than the last line does
 //! each line of the job make an item of its own. Each line is read
-//! without a shell ([`workflow::from_text`]). Two kinds are refused, and
-//! the user and the designer are told which and why ([`refused_text`]):
-//! one that needs a shell (a job with such a step makes no item), and a
-//! program's name alone that no run could start ([`lone_refusal`]:
-//! `run` is no program; `cmake` is one, but the deriver is told never to
-//! give a tool alone that only prints how to use it).
+//! without a shell ([`workflow::from_text`]); one that joins commands
+//! with `&&` is those steps, in order (a README's
+//! `cmake -S . -B build && cmake --build build` was once refused whole).
+//! Two kinds are refused, and the user and the designer are told which
+//! and why ([`refused_text`]): one that needs a shell (a job with such a
+//! step makes no item), and a program's bare name alone that no run could
+//! start ([`lone_refusal`]: `run` is no program; `cmake` is one, but the
+//! deriver is told never to give a tool alone that only prints how to use
+//! it). A program named by its path is made even when it isn't there:
+//! what a build makes (`./build/game`) is there once the build ran, and
+//! its button says so until then.
 //!
 //! What an item runs, as its last line or as a step, is never made again:
 //! a workflow that is a job's step makes no item, nor does one an item
@@ -84,8 +89,8 @@ fn workflows(map: &ProjectMap) -> Vec<(String, String)> {
 }
 
 /// Why a command that needs a shell is not made an item.
-pub(crate) const NEEDS_A_SHELL: &str = "it needs a shell (a pipe, a second command, a \
-    redirect or a variable), and commands run without one";
+pub(crate) const NEEDS_A_SHELL: &str = "it needs a shell (a pipe, `;` or `||`, a redirect \
+    or a variable), and commands run without one";
 
 /// What the designer and the user are told of the commands not made,
 /// before the list.
@@ -113,10 +118,11 @@ pub(crate) struct Plan {
 }
 
 /// Why `spec`, given as `text` by `stage`, is refused when it is a
-/// program's name alone that a run could not start (`cannot_start` says
-/// so): no program by that name was found, and a script of the project
-/// is named by its path. `None` when it is more than one word, or could
-/// start.
+/// program's bare name alone that a run could not start (`cannot_start`
+/// says so): no program by that name was found, and a script of the
+/// project is named by its path. `None` when it is more than one word,
+/// could start, or is named by its path already: a program a build makes
+/// isn't there until the build ran.
 pub(crate) fn lone_refusal(
     stage: &str,
     text: &str,
@@ -126,6 +132,9 @@ pub(crate) fn lone_refusal(
     let [program] = spec.argv.as_slice() else {
         return None;
     };
+    if program.contains('/') {
+        return None;
+    }
     cannot_start(spec)?;
     Some(Refused {
         stage: stage.to_owned(),
@@ -183,8 +192,14 @@ fn job_commands(
     if !lone.is_empty() {
         return (Vec::new(), lone);
     }
+    // A line that joins commands with `&&` gives each as a step.
     let mut spec = last.clone();
-    spec.before = steps.iter().map(|(_, step)| step.argv.clone()).collect();
+    spec.before = steps
+        .iter()
+        .flat_map(|(_, step)| step.before.iter().chain([&step.argv]))
+        .chain(&last.before)
+        .cloned()
+        .collect();
     (vec![spec], Vec::new())
 }
 
@@ -325,22 +340,23 @@ pub(crate) const PREPARE_STAGES: [&str; 6] = [
 /// 13's Playtest ran on a project whose art was never imported, said `No
 /// loader found` and exited 0.
 fn prepared_first(made: &mut [(String, CommandSpec)], sources: &[(String, String)]) {
-    let preparing: Vec<workflow::Parsed> = sources
+    let preparing: Vec<workflow::Steps> = sources
         .iter()
         .filter(|(stage, _)| PREPARE_STAGES.contains(&stage.trim().to_lowercase().as_str()))
-        .filter_map(|(_, text)| workflow::parse(text))
+        .filter_map(|(_, text)| workflow::parse_steps(text))
         .collect();
     // A step runs in its command's folder with its variables: one with its
     // own can't run before another.
     let prepares: Vec<Vec<String>> = preparing
         .iter()
-        .filter(|parsed| parsed.cwd.is_none() && parsed.env.is_empty())
-        .map(|parsed| parsed.argv.clone())
+        .filter(|steps| steps.last.cwd.is_none() && steps.last.env.is_empty())
+        .flat_map(|steps| steps.before.iter().chain([&steps.last.argv]))
+        .cloned()
         .collect();
     let checks = made.iter_mut().filter(|(_, spec)| {
         let prepares_itself = preparing
             .iter()
-            .any(|parsed| parsed.argv == spec.argv && parsed.cwd == spec.cwd);
+            .any(|steps| steps.last.argv == spec.argv && steps.last.cwd == spec.cwd);
         matches!(spec.category, CommandCategory::Check | CommandCategory::Run) && !prepares_itself
     });
     for (_, spec) in checks {
