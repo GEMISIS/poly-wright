@@ -28,6 +28,7 @@ fn dispatching(scripts: Vec<FakeTaskScript>) -> Rig {
         vec![
             calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
             reply("Started it."),
+            reply("It didn't work."),
         ],
         scripts,
         ready(),
@@ -45,8 +46,9 @@ fn started(rig: Rig) -> (Harness, TaskId) {
 
 /// What the Project Agent can learn of the task once it has ended (its
 /// report, as task_status gives it), and whether it failed. The dispatch
-/// itself was answered when the task started, and the task's end starts no
-/// turn: its card is posted instead.
+/// itself was answered when the task started, and the task's end posts its
+/// card: a task that succeeded starts no turn, and one that failed gives the
+/// Project Agent one, on the news of it ([`crate::task_news`]).
 fn report(h: &mut Harness) -> (String, bool) {
     let shown = |seen: &[Event], want: &dyn Fn(&MessageContent) -> bool| {
         seen.iter()
@@ -63,13 +65,21 @@ fn report(h: &mut Harness) -> (String, bool) {
         "{started}"
     );
     assert!(!is_error);
-    h.sync();
-    assert_eq!(h.rig.reasoner.request_count(), 2, "no turn of its own");
     let tasks = h.rig.store.inner.load_tasks().unwrap();
     let record = tasks
         .into_iter()
         .find(|task| task.status.is_terminal())
         .unwrap();
+    match &record.status {
+        TaskStatus::Failed { .. } => {
+            let told = format!("{:?}", h.requests(3)[2].history);
+            assert!(told.contains(crate::task_news::FAILED_LEAD), "{told}");
+        }
+        _ => {
+            h.sync();
+            assert_eq!(h.rig.reasoner.request_count(), 2, "no turn of its own");
+        }
+    }
     let result = record.result.clone().unwrap_or_default();
     (
         task_report(&record, &result),
@@ -329,7 +339,8 @@ fn task_records_that_cannot_be_saved_are_reported() {
 /// Replaces `a_round_with_two_tasks_waits_for_both`: a round's dispatches no
 /// longer hold the turn until every task is done. Each starts, the turn goes
 /// on, both run at once, and each posts its own card when it ends, in
-/// whatever order, with no turn of its own.
+/// whatever order: one that succeeded with no turn of its own, one that
+/// failed with the Project Agent's turn on the news of it.
 #[test]
 fn two_independent_tasks_run_at_once() {
     let rig = Rig::with(
@@ -339,6 +350,7 @@ fn two_independent_tasks_run_at_once() {
                 call("d2", DISPATCH_SPECIALIST, dispatch_args("investigator")),
             ]),
             reply("Both are running."),
+            reply("The tests failed."),
         ],
         Vec::new(),
         ready(),
@@ -370,12 +382,14 @@ fn two_independent_tasks_run_at_once() {
     let saved = h.rig.store.inner.load_tasks().unwrap();
     assert_eq!(saved.len(), 2);
     assert!(saved.iter().all(|task| !task.status.is_terminal()));
-    // The second ends first; each posts its card, and no turn follows.
+    // The second ends first and posts its card, and no turn follows.
     finish(&h, &second, TaskStatus::Succeeded);
     h.message(
         "the second card",
         &|c| matches!(c, MessageContent::TaskFinished { task, .. } if *task == second),
     );
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2);
     finish(
         &h,
         &first,
@@ -387,8 +401,9 @@ fn two_independent_tasks_run_at_once() {
         "the first card",
         &|c| matches!(c, MessageContent::TaskFinished { task, .. } if *task == first),
     );
-    h.sync();
-    assert_eq!(h.rig.reasoner.request_count(), 2);
+    // The first failed: the Project Agent hears of it.
+    let told = format!("{:?}", h.requests(3)[2].history);
+    assert!(told.contains("tests fail"), "{told}");
     h.stop();
 }
 
@@ -624,5 +639,60 @@ fn a_task_stopped_before_its_run_id_came_has_an_unknown_cost() {
         (None, false)
     );
     assert!(ended.run_spend().unpriced);
+    h.stop();
+}
+
+/// The turn a failure's news begins can't start the task again, however
+/// the model asks; the next turn the user begins can.
+#[test]
+fn a_turn_begun_by_failure_news_dispatches_nothing_and_the_user_s_next_turn_does() {
+    let rig = Rig::with(
+        vec![
+            calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
+            reply("Started it."),
+            calls(vec![call(
+                "again",
+                DISPATCH_SPECIALIST,
+                dispatch_args("coder"),
+            )]),
+            reply("The tests fail. Shall I try again?"),
+            calls(vec![call(
+                "retry",
+                DISPATCH_SPECIALIST,
+                dispatch_args("coder"),
+            )]),
+            reply("Started it again."),
+        ],
+        Vec::new(),
+        ready(),
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Do it");
+    let task = h.task_started();
+    finish(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: "tests fail".to_string(),
+        },
+    );
+    let requests = h.requests(4);
+    assert_eq!(
+        result_of(&requests[3], "again"),
+        (crate::task_news::NOTHING_STARTED.to_string(), true)
+    );
+    assert_eq!(h.rig.backend.started().len(), 1);
+    h.message("the Project Agent's words", &|c| {
+        *c == MessageContent::Text {
+            text: "The tests fail. Shall I try again?".to_string(),
+        }
+    });
+    h.say(&conversation, "Yes, try again");
+    let requests = h.requests(6);
+    let (said, is_error) = result_of(&requests[5], "retry");
+    assert!(!is_error, "{said}");
+    assert!(said.starts_with("Started “Make it blue”"), "{said}");
+    assert_eq!(h.rig.backend.wait_started(2).len(), 2);
     h.stop();
 }

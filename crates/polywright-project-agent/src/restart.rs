@@ -189,6 +189,7 @@ impl Service {
                 resolving: false,
                 confirmed: Vec::new(),
                 retry: crate::retired::Retry::Never,
+                asked: false,
             },
         );
     }

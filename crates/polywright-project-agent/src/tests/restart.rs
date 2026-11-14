@@ -351,6 +351,7 @@ fn a_task_already_followed_is_not_picked_up_again() {
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );
@@ -381,6 +382,7 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );

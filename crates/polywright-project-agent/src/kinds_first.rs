@@ -135,6 +135,17 @@ impl Service {
         }
     }
 
+    /// Whether the panel designer's task `record`, as it ended, carries its
+    /// request on through the model designer when [`Service::route_ended`]
+    /// runs: the Project Agent dispatched it this session, it failed for
+    /// want of kinds, and a route may start in its conversation. The route
+    /// then speaks for that failure, starting or with its report.
+    pub(crate) fn routes_on(&self, record: &TaskRecord) -> bool {
+        let home = self.kind_routes().dispatched_home(&record.id);
+        let home = home.filter(|_| self.missing_kinds(record).is_some());
+        home.is_some_and(|home| self.kind_routes().may_start(&home, self.said_in(&home)))
+    }
+
     /// What the panel designer's task `record` found missing, when it
     /// failed for want of kinds, each read as a kind id. Not when it named
     /// one that reads as none: nothing can be designed from it.

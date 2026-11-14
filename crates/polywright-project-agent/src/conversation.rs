@@ -89,6 +89,11 @@ pub(crate) struct Queued {
     /// them, such as a panel's request to fix it, are not, though they
     /// answer a waiting question as the user's words do ([`Queued::user`]).
     pub(crate) typed: bool,
+    /// For news of failed tasks the Project Agent started, each task's part
+    /// of it, in the order they failed; empty for anything else. Failures
+    /// that wait together are one message, and the turn it begins starts
+    /// nothing ([`crate::task_news`], [`Conversation::after_failure`]).
+    pub(crate) failures: Vec<String>,
 }
 
 impl From<String> for Queued {
@@ -109,6 +114,7 @@ impl Queued {
             parts,
             user: true,
             typed: true,
+            failures: Vec::new(),
         }
     }
 
@@ -176,6 +182,12 @@ pub(crate) struct Conversation {
     /// an `ask_user` question does make it theirs, since that answer is
     /// their own words.
     pub(crate) asked_by_user: bool,
+    /// Whether the running turn began with news of failed tasks
+    /// ([`Queued::failures`]): such a turn says what happened and starts no
+    /// task ([`crate::task_news::STARTS_TASKS`]). Kept across `resume` as
+    /// [`Conversation::asked_by_user`] is, and cleared by the user's own
+    /// words.
+    pub(crate) after_failure: bool,
     /// Notices held while a turn runs, posted once it has ended, so a
     /// job's end never comes before the reply that started it.
     pub(crate) held: Vec<MessageContent>,

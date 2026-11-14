@@ -253,6 +253,7 @@ impl Service {
                 conversation.rounds = 0;
                 // The user's answer: the turn it carries on is theirs.
                 conversation.asked_by_user = true;
+                conversation.after_failure = false;
                 drop(state);
                 self.answered(id, &call, asked, answer, choice);
             }
@@ -467,6 +468,7 @@ impl Service {
             ids,
             targets,
             conversations,
+            current,
             ..
         } = state;
         let conversation = conversations
@@ -509,12 +511,17 @@ impl Service {
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
             conversation.asked_by_user = queued_typed;
+            conversation.after_failure = false;
         } else if conversation.resume {
             // The same turn carries on: whoever began it still has.
             conversation.resume = false;
         } else {
+            // News of a failure is told only where the user is looking.
+            let open = current.as_ref() == Some(id);
+            crate::task_news::drop_left_news(&mut conversation.queue, open);
             let queued = conversation.queue.pop_front()?;
             conversation.asked_by_user = queued.typed;
+            conversation.after_failure = !queued.failures.is_empty();
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
                 .iter()

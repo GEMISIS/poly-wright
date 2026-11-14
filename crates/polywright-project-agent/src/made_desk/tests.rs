@@ -230,6 +230,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );

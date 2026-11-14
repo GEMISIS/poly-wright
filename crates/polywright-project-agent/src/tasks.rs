@@ -7,8 +7,9 @@
 //! Agent dispatches runs on its own: the dispatch is told at once that it
 //! started, and the conversation goes on. When it finishes, its changes
 //! land in the project ([`crate::land`]) and its card is posted in the
-//! conversation, with no turn of its own; the next turn reads its result in
-//! the `tasks` context ([`crate::task_tools`]). The scaffolder and the agent
+//! conversation, with no turn of its own unless it failed ([`crate::task_news`]);
+//! the next turn reads its result in the `tasks` context
+//! ([`crate::task_tools`]). The scaffolder and the agent
 //! creator are the exception: their call waits for the result, which does
 //! what [`After`] says. A task picked up again after a restart
 //! ([`crate::restart`]) has no call either.
@@ -20,10 +21,7 @@ use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink};
 use polywright_core::contain;
-use polywright_core::conversation::{
-    MessageContent, Question, QuestionOption, Role, shown_summary,
-};
-use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::conversation::{MessageContent, Role, shown_summary};
 use polywright_core::landing::{FileChange as LandedChange, Workspace};
 use polywright_core::progress::Doing;
 use polywright_core::store::StoreError;
@@ -32,8 +30,7 @@ use polywright_core::task::{
 };
 use polywright_core::worker::{Event, NoticeLevel, Subject, with_details};
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, QuestionId,
-    TaskId,
+    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, TaskId,
 };
 
 use crate::agent_blueprints::why;
@@ -44,7 +41,6 @@ use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::mend::Checked;
-use crate::model_hint::with_model_hint;
 use crate::resolve::Resolving;
 use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
@@ -54,6 +50,7 @@ use crate::task_tools::Began;
 use crate::turn::{STOPPED, conversation};
 use crate::{context, policy};
 use begin::Begun;
+pub(crate) use question::dispatch_question;
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -105,6 +102,9 @@ pub(crate) struct LiveTask {
     pub(crate) resolving: bool,
     /// The user's answers to its yes-or-no questions, as PolyWright passed them on.
     pub(crate) confirmed: Vec<crate::model_registry::Confirmed>,
+    /// Whether its failure opened a request to the user for a model, whose
+    /// card then speaks for it ([`crate::task_news`]).
+    pub(crate) asked: bool,
 }
 
 impl LiveTask {
@@ -514,6 +514,7 @@ impl Service {
                 resolving: false,
                 confirmed: Vec::new(),
                 retry,
+                asked: false,
             },
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
@@ -841,10 +842,7 @@ impl Service {
                 // A task whose models are gone starts again, or says why not.
                 let plain = crate::refusals::plain(status, &live.record.refused);
                 match self.gone_models(&mut live, plain.clone()) {
-                    same if same == plain => self.media_refusal(
-                        (&live.record, live.doing.stage.as_deref()),
-                        with_model_hint(same),
-                    ),
+                    same if same == plain => self.failed_as(&mut live, same),
                     recovered => recovered,
                 }
             }
@@ -861,6 +859,7 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
+        let news = self.failed_task_news((live.caller.as_ref(), live.asked), &record, &checked);
         // A part that breaks its contract is sent for repair once what it
         // made is in the project.
         self.mend(&mut record, checked);
@@ -969,6 +968,7 @@ impl Service {
         }
         self.route_ended(&record, Some(&caller.after));
         self.offer_panel_update();
+        self.tell_failure(news);
     }
 
     /// Gather the task's result, with the files its workspace changed as
@@ -1150,36 +1150,6 @@ pub(crate) fn changed_file(change: &LandedChange) -> ChangedFile {
     }
 }
 
-/// Guide me's question before a dispatch. It takes only its options: an
-/// answer in other words is a message to the Project Agent, not a "no".
-pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
-    Question {
-        id: QuestionId::generate(),
-        prompt: format!(
-            "Run the {} specialist on \"{}\"?\n\n{}",
-            args.specialist, args.title, args.task
-        ),
-        options: vec![
-            QuestionOption {
-                label: "Run it".to_string(),
-                description: "Start it now in its own copy of the project; its changes land \
-                              when it finishes, and you can undo them in History."
-                    .to_string(),
-            },
-            QuestionOption {
-                label: "Not now".to_string(),
-                description: "Don't run it; tell the Project Agent what to do instead.".to_string(),
-            },
-        ],
-        recommended: Some(0),
-        allow_free_text: false,
-        long_answer: false,
-        door: Door::TwoWay,
-        category: DecisionCategory::Code,
-        impact: Impact::High,
-    }
-}
-
 /// How a task's activity ended.
 pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
     match status {
@@ -1193,6 +1163,7 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
 
 mod begin;
 mod call;
+mod question;
 
 #[cfg(test)]
 mod tests;

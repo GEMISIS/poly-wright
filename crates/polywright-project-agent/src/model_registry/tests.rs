@@ -634,6 +634,7 @@ fn running(
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );

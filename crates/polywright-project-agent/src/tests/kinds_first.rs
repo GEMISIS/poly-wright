@@ -647,7 +647,7 @@ fn a_request_handed_on_says_nothing_of_the_hand_off_as_left_out() {
 
 #[test]
 fn a_panel_task_that_fails_otherwise_starts_nothing() {
-    let mut h = rig(Vec::new()).start();
+    let mut h = rig(vec![reply("The panel failed.")]).start();
     let conversation = h.open();
     h.say(&conversation, ASKED);
     let first = h.task_started();
@@ -656,9 +656,10 @@ fn a_panel_task_that_fails_otherwise_starts_nothing() {
     };
     finish(&h, &first, failed, "");
     card(&mut h, &first);
-    h.sync();
+    // Nothing runs for it on its own: the Project Agent is told it failed.
+    let told = format!("{:?}", h.requests(3)[2].history);
+    assert!(told.contains(crate::task_news::FAILED_LEAD), "{told}");
     assert_eq!(h.rig.backend.started().len(), 1);
-    assert_eq!(h.rig.reasoner.request_count(), 2);
     h.stop();
 }
 
@@ -872,6 +873,8 @@ fn after_a_report_only_the_user_s_next_message_can_start_another_route() {
         // again on its own.
         dispatch(),
         reply("I tried again."),
+        // That one fails with no route to start: the Project Agent hears.
+        reply("The panel still needs a level kind."),
         // The user asks again.
         dispatch(),
         reply("Started it."),
@@ -883,7 +886,11 @@ fn after_a_report_only_the_user_s_next_message_can_start_another_route() {
     let again = h.task_started();
     plans_nothing(&h, &again, &["level"]);
     card(&mut h, &again);
-    h.sync();
+    h.message("the Project Agent's words on it", &|c| {
+        *c == MessageContent::Text {
+            text: "The panel still needs a level kind.".to_string(),
+        }
+    });
     assert_eq!(h.rig.backend.started().len(), 3, "no model designer");
     h.say(&conversation, "Yes, add a level kind and try again.");
     let asked_again = h.task_started();

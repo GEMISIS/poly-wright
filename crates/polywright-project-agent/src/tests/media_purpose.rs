@@ -314,11 +314,59 @@ fn refusing_on(models: Value) -> (Unit, polywright_core::task::TaskRecord) {
 const BAD_REQUEST: &str = "the provider rejected the request: HTTP 400 unsupported modalities";
 
 #[test]
+fn the_model_named_for_a_project_agent_is_its_failed_stage_s_only_one() {
+    let (unit, record) = refusing();
+    assert_eq!(
+        unit.service.answered_by(&record, Some("render")),
+        Some("tunesmith-1".to_string())
+    );
+    // A stage the graph doesn't hold names nothing.
+    assert_eq!(unit.service.answered_by(&record, Some("mix")), None);
+}
+
+/// A no-media failure names the model the run's record says answered the
+/// stage, whatever the stage lists; a record naming several names none.
+#[test]
+fn the_model_named_for_a_no_media_failure_is_the_one_the_run_s_record_names() {
+    let two = json!([{"model": "tunesmith-1"}, {"model": "tunesmith-2"}]);
+    let (unit, mut record) = refusing_on(two.clone());
+    record.run_id = Some("run_second".to_string());
+    let answered = |models: &[&str]| -> polywright_backend::fake::AnsweredReply {
+        Ok(Some(models.iter().map(|m| m.to_string()).collect()))
+    };
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(answered(&["acme/tunesmith-2", "tunesmith-2"]));
+    assert_eq!(
+        unit.service.answered_by(&record, Some("render")),
+        Some("tunesmith-2".to_string())
+    );
+    // A record naming both never falls back on the list.
+    let (unit, mut record) = refusing_on(two);
+    record.run_id = Some("run_both".to_string());
+    unit.rig
+        .backend
+        .inner
+        .on_answered_models(answered(&["tunesmith-1", "tunesmith-2"]));
+    assert_eq!(unit.service.answered_by(&record, Some("render")), None);
+    // A silent record falls back on the one model listed.
+    let (unit, mut record) = refusing();
+    record.run_id = Some("run_silent".to_string());
+    assert_eq!(
+        unit.service.answered_by(&record, Some("render")),
+        Some("tunesmith-1".to_string())
+    );
+}
+
+#[test]
 fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
     let (unit, record) = refusing();
-    let said = unit
+    let (said, asked) = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+    // The request's card speaks for the failure: no news is owed.
+    assert!(asked);
     let TaskStatus::Failed { message } = said else {
         unreachable!("{said:?}")
     };
@@ -400,7 +448,8 @@ fn a_refusal_the_record_can_t_place_among_two_listed_models_blames_none() {
     let status = failed(BAD_REQUEST.to_string());
     let said = unit
         .service
-        .media_refusal((&record, Some("render")), status.clone());
+        .media_refusal((&record, Some("render")), status.clone())
+        .0;
     assert_eq!(said, status, "the status goes on as it came");
     let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
     assert!(table.unfit.is_empty(), "{table:?}");
@@ -423,7 +472,8 @@ fn a_refusal_the_record_can_t_place_among_two_listed_models_blames_none() {
     });
     let said = unit
         .service
-        .media_refusal((&record, Some("render")), status.clone());
+        .media_refusal((&record, Some("render")), status.clone())
+        .0;
     assert_eq!(said, status);
 }
 
@@ -440,7 +490,8 @@ fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_
     let before = chrono::Utc::now();
     let said = unit
         .service
-        .media_refusal((&record, Some("render")), failed(refusal.to_string()));
+        .media_refusal((&record, Some("render")), failed(refusal.to_string()))
+        .0;
     let TaskStatus::Failed { message } = said else {
         unreachable!("{said:?}")
     };
@@ -490,7 +541,8 @@ fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_
     unit.rig.settings.fail.set("save");
     let said = unit
         .service
-        .media_refusal((&record, Some("render")), failed(refusal.to_string()));
+        .media_refusal((&record, Some("render")), failed(refusal.to_string()))
+        .0;
     assert!(
         matches!(said, TaskStatus::Failed { message } if message.contains("refused the tools"))
     );
@@ -511,7 +563,8 @@ fn a_refused_request_with_another_model_set_up_says_to_run_again() {
     ]));
     let said = unit
         .service
-        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()));
+        .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+        .0;
     let TaskStatus::Failed { message } = said else {
         unreachable!("{said:?}")
     };
@@ -524,7 +577,8 @@ fn only_a_refusal_of_media_by_a_project_agent_with_a_purpose_is_learned_from() {
     let unchanged = |record: &polywright_core::task::TaskRecord, status: TaskStatus| {
         assert_eq!(
             unit.service
-                .media_refusal((record, Some("render")), status.clone()),
+                .media_refusal((record, Some("render")), status.clone())
+                .0,
             status
         );
     };
@@ -553,6 +607,7 @@ fn a_refusal_that_cannot_read_the_catalog_or_has_no_conversation_still_says_so()
     let TaskStatus::Failed { message } = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+        .0
     else {
         unreachable!()
     };
@@ -568,6 +623,7 @@ fn a_refusal_that_cannot_read_the_catalog_or_has_no_conversation_still_says_so()
     let TaskStatus::Failed { message } = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+        .0
     else {
         unreachable!()
     };
@@ -650,6 +706,7 @@ fn only_a_media_stage_the_task_was_last_in_is_learned_from() {
     let said = |stage: Option<&str>| {
         unit.service
             .media_refusal((&record, stage), failed(BAD_REQUEST.to_string()))
+            .0
     };
     // The planning stage, a stage that isn't there, or none known: no mark.
     for stage in [Some("compose"), Some("nowhere"), None] {
@@ -692,6 +749,7 @@ fn an_unfit_model_does_not_silently_replace_the_graphs_declared_choice() {
     let TaskStatus::Failed { message } = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+        .0
     else {
         unreachable!()
     };
@@ -728,7 +786,8 @@ fn a_project_whose_kinds_cannot_be_read_is_not_learned_from() {
     let status = failed(BAD_REQUEST.to_string());
     assert_eq!(
         unit.service
-            .media_refusal((&record, Some("render")), status.clone()),
+            .media_refusal((&record, Some("render")), status.clone())
+            .0,
         status
     );
 }
@@ -742,6 +801,7 @@ fn unfit_marks_that_cannot_be_saved_are_warned_about_and_the_refusal_still_told(
     let TaskStatus::Failed { message } = unit
         .service
         .media_refusal((&record, Some("render")), failed(BAD_REQUEST.to_string()))
+        .0
     else {
         unreachable!()
     };

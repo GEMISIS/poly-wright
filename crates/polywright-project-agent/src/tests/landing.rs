@@ -1051,6 +1051,7 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );
