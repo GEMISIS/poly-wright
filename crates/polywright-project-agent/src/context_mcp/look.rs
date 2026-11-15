@@ -78,6 +78,13 @@ pub(crate) const LOOK_AGAIN: &str = "Written again after its look: call items__l
     more. It checks each problem in `repaired` again, and the panel counts as repaired only \
     when none is left.";
 
+/// What a write says once a panel its look passed is written again, and
+/// may be looked at once more.
+pub(crate) const CHANGED_SINCE: &str = "Written again after its look passed: call \
+    items__look_panel once more. Only a look at the panel as it is finally written says it is \
+    ready to use; one submitted without it is looked at as it lands, when nothing it finds can \
+    be repaired.";
+
 /// What a write says once a panel's looks are spent and its last one found
 /// problems.
 pub(crate) const FLAGGED: &str = "Its looks are spent: the problems in `flagged` stay with the \
@@ -97,15 +104,22 @@ pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is"
 /// problems that weren't checked again; the problems still required when
 /// this is the file a look judged; the ones to check with one more look
 /// when its look found some and may look again; else what stays flagged.
+/// A panel changed after a look passed it is told to look once more.
 pub(super) fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
     let Some(verdict) = look_desk::read_verdict(root, id) else {
         return;
     };
+    let same = verdict.hash == crate::run_docs::RunDocs::new(root).look_key(text);
     let Some(left) = verdict.left() else {
+        // Changed after a look that passed it: not known to be the panel
+        // that passed, so it is looked at once more while a look can be had.
+        if !same && verdict.looks_left() {
+            answer["next"] = json!(CHANGED_SINCE);
+        }
         return;
     };
     let judged = verdict.judged != look_desk::Judged::Unjudged;
-    if judged && verdict.hash == crate::run_docs::RunDocs::new(root).look_key(text) {
+    if judged && same {
         answer["required"] = json!(left);
         answer["next"] = json!(STILL_BLOCKED);
         return;
