@@ -116,8 +116,10 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         "locked",
         &shots_spec("locked").replace("Shots", "Mine"),
     );
+    // Its look passed the panel as it was finally written.
+    let text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
     let polish = LookVerdict {
-        hash: "h".to_string(),
+        hash: crate::run_docs::RunDocs::new(&work).look_key(&text),
         judged: Judged::Good,
         problems: Vec::new(),
         polish: vec![found("Say Shots, not Items.")],
@@ -291,6 +293,35 @@ fn the_status_line_says_which_panels_still_need_their_look_s_changes() {
         "{said}"
     );
     assert!(report(&["a", "b"], &[], 0).ends_with("All 2 panels added are ready to use."));
+    // One panel, and it is the one flagged: never "0 of the 1 panels".
+    let said = report(&["a"], &["a"], 0);
+    assert!(
+        said.ends_with(
+            "The panel added isn't ready to use: a still needs the changes its look asked for."
+        ),
+        "{said}"
+    );
+    // The magic-demo Gameplay panel: one panel unrepaired beside one no
+    // look judged, and neither is counted as ready.
+    let mixed = Gathered {
+        added: ["a", "b", "c"]
+            .iter()
+            .map(|id| (id.to_string(), id.to_uppercase()))
+            .collect(),
+        unrepaired: BTreeMap::from([("a".to_string(), vec!["cut".to_string()])]),
+        unlooked: BTreeMap::from([("b".to_string(), Unlooked::default())]),
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    mixed.report(&mut result);
+    assert!(
+        result.summary.ends_with(
+            "1 of the 3 panels added is ready to use; a still needs the changes its look asked \
+             for; b isn't known to be ready, not looked at after its last change."
+        ),
+        "{}",
+        result.summary
+    );
     assert!(report(&[], &[], 2).ends_with("No panels were added.\n\nNot added (ask the panel designer again for each):\n- gone-0: refused: it broke\n- gone-1: refused: it broke"));
 }
 
@@ -549,7 +580,8 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     one.report(&mut alone);
     assert!(
         alone.summary.ends_with(
-            "The panel added is ready to use; shots wasn't looked at again after its last change."
+            "The panel added isn't ready to use: shots isn't known to be ready, not looked at \
+             after its last change."
         ),
         "{}",
         alone.summary
@@ -560,8 +592,8 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
             "{UNLOOKED}\n- cards: {cards_why}\n  - {said}\n- shots: {shots_why}\n  - {said}",
             said = problem.said()
         ),
-        "All 2 panels added are ready to use; cards and shots weren't looked at again after \
-         their last change."
+        "0 of the 2 panels added are ready to use; cards and shots aren't known to be ready, \
+         not looked at after their last change."
             .to_string(),
     ] {
         assert!(summary.contains(&line), "{line:?} in {summary}");
