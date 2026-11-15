@@ -95,7 +95,7 @@ impl Service {
             Some(panel) => format!("a rework of the panel \"{panel}\""),
             None => "a new panel".to_owned(),
         };
-        self.begin_proposal(Some(id.clone()), &words, panel, Some(&passed))?;
+        self.begin_proposal(Some(id.clone()), &words, panel, Some(&passed), false)?;
         Ok(format!(
             "Opened a proposal for {what}. The Panel Proposer is working it out with the user in \
              the proposal's own window, and nothing is built until they press Build it. Say so \

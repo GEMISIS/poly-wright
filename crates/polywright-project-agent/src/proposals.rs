@@ -45,6 +45,7 @@ mod draft;
 pub(crate) mod needs;
 mod request;
 mod route;
+pub(crate) mod set;
 
 pub(crate) use brief::command_key;
 pub(crate) use route::{IN_PLACE, rework_refused, reworked};
@@ -144,6 +145,11 @@ impl Proposals {
             let at = kept.proposals.iter().position(|own| own.id == *id)?;
             let removed = kept.proposals.remove(at);
             self.ledger.save(&kept);
+            let talk = &removed.conversation;
+            let next = kept.proposals.iter().find(|own| own.conversation == *talk);
+            if let Some(next) = next {
+                self.hand_on(id, &next.id);
+            }
             removed
         };
         // A folder that can't be removed is left: nothing reads it again.
@@ -239,7 +245,7 @@ impl Service {
     /// turn starts on the user's words.
     fn start_proposal(self: &Arc<Self>, words: &str, reworks: Option<String>) {
         let origin = self.state().current.clone();
-        if let Err(why) = self.begin_proposal(origin.clone(), words, reworks, None) {
+        if let Err(why) = self.begin_proposal(origin.clone(), words, reworks, None, false) {
             let subject = Subject::Conversation(origin.unwrap_or_default());
             self.refuse(subject, why);
         }
@@ -248,13 +254,15 @@ impl Service {
     /// Open a proposal asked from the conversation `origin` for `words`,
     /// the user's own, reworking the panel `reworks` when one is named,
     /// with what the Project Agent `passed` on when it opened it; or why
-    /// none was opened.
+    /// none was opened. As a `set`, it is the first of several panels
+    /// proposed together ([`set`]).
     pub(crate) fn begin_proposal(
         self: &Arc<Self>,
         origin: Option<ConversationId>,
         words: &str,
         reworks: Option<String>,
         passed: Option<&str>,
+        set: bool,
     ) -> Result<PanelProposal, String> {
         if !self.store.exists() {
             return Err(NO_STATE.to_string());
@@ -266,6 +274,20 @@ impl Service {
         if let Some(panel) = reworks.as_deref().filter(|panel| !self.panel_there(panel)) {
             return Err(format!("There is no panel {panel} to rework."));
         }
+        Ok(self.opened_proposal(origin, words, reworks, passed, set))
+    }
+
+    /// Open the proposal that [`Service::begin_proposal`] describes, with
+    /// nothing left to check: kept, shown, and the proposer's first turn
+    /// started on `words`.
+    pub(crate) fn opened_proposal(
+        self: &Arc<Self>,
+        origin: Option<ConversationId>,
+        words: &str,
+        reworks: Option<String>,
+        passed: Option<&str>,
+        set: bool,
+    ) -> PanelProposal {
         let proposal = PanelProposal {
             id: ProposalId::generate(),
             words: words.to_string(),
@@ -276,6 +298,7 @@ impl Service {
             draft: None,
             state: ProposalState::Open,
             made: 0,
+            set,
             at: Utc::now(),
         };
         // Kept before its conversation's first record, which is written
@@ -300,7 +323,7 @@ impl Service {
             None,
             Vec::new(),
         );
-        Ok(proposal)
+        proposal
     }
 
     /// Open: show the proposal `id` again, its conversation read back when
@@ -310,23 +333,36 @@ impl Service {
         let Some(proposal) = self.panels.proposals.get(id) else {
             return self.refuse(Subject::Settings, NO_SUCH_PROPOSAL.to_string());
         };
-        let proposal = match proposal.state {
-            ProposalState::Open | ProposalState::Building { .. } => proposal,
-            ProposalState::Parked => {
-                let opened = self.panels.proposals.change(id, |proposal| {
-                    proposal.state = ProposalState::Open;
-                });
-                self.list_proposals();
-                opened.unwrap_or(proposal)
-            }
+        // One set aside is open again, with every panel of its set.
+        let proposals = &self.panels.proposals;
+        let members = proposals.members(&proposal.conversation);
+        let parked = members
+            .iter()
+            .filter(|member| member.state == ProposalState::Parked);
+        let mut opened = false;
+        for member in parked {
+            proposals.change(&member.id, |member| member.state = ProposalState::Open);
+            opened = true;
+        }
+        if opened {
+            self.list_proposals();
+        }
+        let proposal = PanelProposal {
+            state: match proposal.state {
+                ProposalState::Parked => ProposalState::Open,
+                state => state,
+            },
+            ..proposal
         };
+        // The talk is kept with the first panel of its set.
+        let home = members.first().map_or(id, |first| &first.id);
         {
             let mut state = self.state();
             let conversations = &mut state.conversations;
             conversations
                 .entry(proposal.conversation.clone())
                 .or_insert_with(|| {
-                    let records = self.panels.proposals.records(id);
+                    let records = self.panels.proposals.records(home);
                     Conversation {
                         // Whatever its transcript says, or doesn't: it is
                         // the proposer's.
@@ -377,6 +413,13 @@ impl Service {
         let Some(proposal) = parked else {
             return self.refuse(Subject::Settings, NO_SUCH_PROPOSAL.to_string());
         };
+        // The other panels of its set that are open go with it.
+        let proposals = &self.panels.proposals;
+        for member in proposals.members(&proposal.conversation) {
+            if member.state == ProposalState::Open {
+                proposals.change(&member.id, |member| member.state = ProposalState::Parked);
+            }
+        }
         self.stop_proposer(&proposal.conversation);
         self.list_proposals();
     }
@@ -388,7 +431,10 @@ impl Service {
         let Some(proposal) = self.panels.proposals.remove(id) else {
             return self.refuse(Subject::Settings, NO_SUCH_PROPOSAL.to_string());
         };
-        self.stop_proposer(&proposal.conversation);
+        // The proposer goes on for the panels of its set that are left.
+        if self.panels.proposals.of(&proposal.conversation).is_none() {
+            self.stop_proposer(&proposal.conversation);
+        }
         self.list_proposals();
     }
 
@@ -416,12 +462,15 @@ impl Service {
         args: SetProposalArgs,
     ) -> Result<String, String> {
         let proposals = &self.panels.proposals;
-        let proposal = proposals
-            .of(conversation)
-            .ok_or_else(|| PROPOSAL_GONE.to_string())?;
-        let problems = self.brief_problems(&proposal, &args);
+        let (proposal, fresh) = self.brief_member(conversation, &args.panel_id)?;
+        let mut problems = self.brief_problems(&proposal, &args);
+        problems.extend(self.shared_problems(&proposal, &args));
         if !problems.is_empty() {
             return Err(format!("{}\n- {}", brief::FIX_BRIEF, problems.join("\n- ")));
+        }
+        // A panel new to its set joins it.
+        if fresh {
+            proposals.put(proposal.clone());
         }
         // A proposal written again says anew what is still to be made.
         proposals.change(&proposal.id, |proposal| {
@@ -441,9 +490,7 @@ impl Service {
         args: &DraftPanelArgs,
     ) -> Result<String, String> {
         let proposals = &self.panels.proposals;
-        let proposal = proposals
-            .of(conversation)
-            .ok_or_else(|| PROPOSAL_GONE.to_string())?;
+        let proposal = self.draft_member(conversation, &args.spec)?;
         let notes = self.check_draft(&proposal, &args.spec)?;
         let path = proposals.draft_file(&proposal.id);
         polywright_core::files::write_atomic(&path, args.spec.as_bytes())
@@ -472,5 +519,7 @@ mod build_tests;
 mod needs_tests;
 #[cfg(test)]
 mod route_tests;
+#[cfg(test)]
+mod set_tests;
 #[cfg(test)]
 mod tests;

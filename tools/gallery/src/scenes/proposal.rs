@@ -1,6 +1,7 @@
 //! A panel proposal's window: the step that asks what a new panel is for,
 //! a proposal the proposer is still working out, and one with its draft
-//! drawn from the project's real items beside its conversation.
+//! drawn from the project's real items beside its conversation; and a set
+//! of panels proposed together, each a tab of the one window.
 
 use chrono::Utc;
 use polywright_core::conversation::{Message, MessageContent, Role};
@@ -21,8 +22,9 @@ use crate::studio;
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::script("proposal-asking", asking),
-        Scene::script("proposal-working", |stage| open(stage, false)),
-        Scene::script("proposal-drafted", |stage| open(stage, true)),
+        Scene::script("proposal-working", |stage| open(stage, false, false)),
+        Scene::script("proposal-drafted", |stage| open(stage, true, false)),
+        Scene::script("proposal-set", |stage| open(stage, true, true)),
     ]
 }
 
@@ -82,8 +84,9 @@ fn asking(stage: &mut Stage) {
 }
 
 /// A proposal's window: the proposer still working, or, `drafted`, its
-/// proposal written and its draft drawn.
-fn open(stage: &mut Stage, drafted: bool) {
+/// proposal written and its draft drawn; as a `set`, with a second panel
+/// proposed beside it.
+fn open(stage: &mut Stage, drafted: bool, set: bool) {
     kit::open(stage, studio::model(), &[BRAND]);
     let conversation = ConversationId("conv_proposal".to_owned());
     let brief = ProposalBrief {
@@ -141,8 +144,27 @@ fn open(stage: &mut Stage, drafted: bool) {
         }),
         state: ProposalState::Open,
         made: 0,
+        set,
         at: Utc::now(),
     };
+    // The set's second panel: the brand's approvals, not yet drafted.
+    let second = PanelProposal {
+        id: ProposalId("pp_gallery_approvals".to_owned()),
+        brief: Some(ProposalBrief {
+            title: "Approvals".to_owned(),
+            panel_id: "approvals".to_owned(),
+            purpose: "See which assets wait for approval, and approve them.".to_owned(),
+            main: None,
+            sections: Vec::new(),
+            needs_first: Vec::new(),
+            cant_do_yet: Vec::new(),
+            assumptions: Vec::new(),
+        }),
+        draft: None,
+        ..proposal.clone()
+    };
+    let mut listed = vec![proposal.clone()];
+    listed.extend(set.then_some(second));
     let mut messages = vec![said(Role::User, &proposal.words)];
     if drafted {
         messages.push(said(
@@ -151,9 +173,7 @@ fn open(stage: &mut Stage, drafted: bool) {
              to ask the maker for a change. Should the list show which assets are approved?",
         ));
     }
-    stage.emit(Event::Proposal(ProposalEvent::Listed(vec![
-        proposal.clone(),
-    ])));
+    stage.emit(Event::Proposal(ProposalEvent::Listed(listed)));
     stage.emit(Event::Proposal(ProposalEvent::Opened {
         proposal: proposal.id.clone(),
         conversation: conversation.clone(),

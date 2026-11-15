@@ -115,6 +115,7 @@ fn proposing(brief: Option<ProposalBrief>) -> (Unit, ConversationId) {
         draft: None,
         state: ProposalState::Open,
         made: 0,
+        set: false,
         at: chrono::Utc::now(),
     };
     unit.service.panels.proposals.put(proposal.clone());
@@ -847,6 +848,7 @@ fn the_ledger_keeps_each_proposal_in_a_folder_of_its_own_and_reads_what_it_can()
         draft: None,
         state: ProposalState::Open,
         made: 0,
+        set: false,
         at: chrono::Utc::now(),
     };
     let (first, second) = (named("pp_a"), named("pp_b"));

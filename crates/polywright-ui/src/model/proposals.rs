@@ -36,6 +36,10 @@ pub(crate) struct OpenProposal {
     /// How many times its draft changed since the window opened: a view
     /// made from an earlier one is made again.
     pub(crate) drafts: u64,
+    /// Whether the window moved to this proposal by itself, when the one
+    /// it showed left its set (built, or removed): its draft is still to
+    /// be asked for.
+    pub(crate) moved: bool,
 }
 
 impl Proposals {
@@ -44,10 +48,25 @@ impl Proposals {
         match event {
             ProposalEvent::Listed(proposals) => {
                 self.listed = proposals;
-                // One thrown away elsewhere has no window.
-                let kept = |open: &OpenProposal| self.listed.iter().any(|kept| kept.id == open.id);
-                if !self.open.as_ref().is_some_and(kept) {
-                    self.open = None;
+                let Some(open) = self.open.as_mut() else {
+                    return;
+                };
+                if self.listed.iter().any(|kept| kept.id == open.id) {
+                    return;
+                }
+                // The one shown is gone. Another panel of its set takes
+                // its place, with the same conversation; one thrown away
+                // or built with none left has no window.
+                let talk = &open.talk;
+                let next = self.listed.iter().find(|kept| kept.conversation == *talk);
+                match next {
+                    Some(next) => {
+                        open.id = next.id.clone();
+                        open.draft = None;
+                        open.drafts += 1;
+                        open.moved = true;
+                    }
+                    None => self.open = None,
                 }
             }
             ProposalEvent::Opened {
@@ -56,6 +75,16 @@ impl Proposals {
                 messages,
                 draft,
             } => {
+                // Another panel of the set that is open: the conversation
+                // goes on as it is, a turn under way included.
+                let same = |open: &&mut OpenProposal| open.talk == conversation;
+                if let Some(open) = self.open.as_mut().filter(same) {
+                    open.id = proposal;
+                    open.draft = draft;
+                    open.drafts += 1;
+                    open.moved = false;
+                    return;
+                }
                 let mut talk = Conversation::default();
                 talk.opened(
                     conversation.clone(),
@@ -68,6 +97,7 @@ impl Proposals {
                     talk: conversation,
                     draft,
                     drafts: 1,
+                    moved: false,
                 });
             }
             ProposalEvent::Drafted { proposal, spec, .. } => {
@@ -86,11 +116,29 @@ impl Proposals {
 
     /// The proposals being discussed whose window is not open: each waits
     /// for the user to come back to it.
+    /// A set waits as one, by its first panel.
     pub(crate) fn waiting(&self) -> impl Iterator<Item = &PanelProposal> {
-        let open = self.open.as_ref().map(|open| &open.id);
-        self.listed.iter().filter(move |proposal| {
-            proposal.state == ProposalState::Open && Some(&proposal.id) != open
-        })
+        let open = self.open.as_ref().map(|open| &open.talk);
+        self.listed
+            .iter()
+            .enumerate()
+            .filter(move |(at, proposal)| {
+                let talk = &proposal.conversation;
+                let first = !self.listed[..*at]
+                    .iter()
+                    .any(|before| before.conversation == *talk);
+                proposal.state == ProposalState::Open && Some(talk) != open && first
+            })
+            .map(|(_, proposal)| proposal)
+    }
+
+    /// The proposals discussed in the conversation `talk`, oldest first:
+    /// one, or a set's panels.
+    pub(crate) fn members(&self, talk: &ConversationId) -> Vec<&PanelProposal> {
+        let listed = self.listed.iter();
+        listed
+            .filter(|proposal| proposal.conversation == *talk)
+            .collect()
     }
 
     /// The open proposal's conversation, when `conversation` is its id.

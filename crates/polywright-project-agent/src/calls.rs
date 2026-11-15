@@ -22,8 +22,8 @@ use polywright_backend::tools::{
 };
 use polywright_backend::tools::{COPY_ITEM, CopyItemArgs};
 use polywright_backend::tools::{
-    DESCRIBE_CATALOG, DRAFT_PANEL, DescribeCatalogArgs, DraftPanelArgs, PROPOSE_PANEL,
-    ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
+    DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL, DescribeCatalogArgs, DraftPanelArgs, DropPanelArgs,
+    PROPOSE_PANEL, ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -198,6 +198,9 @@ impl Service {
                 .map(Some),
             SET_PROPOSAL => tools::parse(name, args, schema)
                 .and_then(|args: SetProposalArgs| self.set_proposal(id, args))
+                .map(Some),
+            DROP_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: DropPanelArgs| self.drop_panel(id, &args))
                 .map(Some),
             DRAFT_PANEL => tools::parse(name, args, schema)
                 .and_then(|args: DraftPanelArgs| self.draft_panel(id, &args))

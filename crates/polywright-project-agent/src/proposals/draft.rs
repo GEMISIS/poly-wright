@@ -183,7 +183,9 @@ impl Service {
             Err(error) => return Err(refused(crate::spec_fixes::coach(None, vec![error]))),
         };
         let agents = KnownAgents::new(self.model(), self.button_agents());
-        let model = Proposed::new(&agents, &brief.needs_first);
+        let mut needs = brief.needs_first.clone();
+        needs.extend(self.needs_beside(proposal));
+        let model = Proposed::new(&agents, &needs);
         let catalog = Catalog::builtin();
         let options = panel_spec::ValidateOptions::default();
         let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);

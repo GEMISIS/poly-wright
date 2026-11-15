@@ -16,6 +16,7 @@ fn proposal(words: &str) -> PanelProposal {
         draft: None,
         state: ProposalState::Open,
         made: 0,
+        set: false,
         at: Utc::now(),
     }
 }
@@ -180,11 +181,26 @@ fn a_proposal_is_read_back_as_it_was_kept_and_a_bare_one_fills_in() {
         serde_json::from_str::<PanelProposal>(&text).unwrap(),
         building
     );
+    // One of a set says so, and one waiting its turn to be built.
+    let queued = PanelProposal {
+        state: ProposalState::Queued,
+        set: true,
+        ..whole.clone()
+    };
+    let text = serde_json::to_string(&queued).unwrap();
+    assert!(text.contains(r#""state":"queued""#), "{text}");
+    assert!(text.contains(r#""set":true"#), "{text}");
+    assert_eq!(
+        serde_json::from_str::<PanelProposal>(&text).unwrap(),
+        queued
+    );
+    assert!(!serde_json::to_string(&whole).unwrap().contains("\"set\""));
     // One kept before it had a brief, a draft or a state.
     let bare = r#"{"id": "pp_1", "words": "a panel", "conversation": "conv_p",
         "at": "2026-11-14T00:00:00Z"}"#;
     let read: PanelProposal = serde_json::from_str(bare).unwrap();
     assert_eq!(read.state, ProposalState::Open);
+    assert!(!read.set);
     assert_eq!((read.brief, read.draft, read.reworks), (None, None, None));
     // A brief the proposer wrote with only what it must.
     let brief: ProposalBrief =

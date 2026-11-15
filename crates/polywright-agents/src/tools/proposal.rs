@@ -6,13 +6,12 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
-    DESCRIBE_CATALOG, DRAFT_PANEL, PROPOSE_PANEL, READ_PANEL, SET_PROPOSAL,
+    DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL, PROPOSE_PANEL, READ_PANEL, SET_PROPOSAL,
 };
 use serde_json::json;
 
 use super::{check_environment, find_items, list_dir, panel_id, read_file, search_files, spec};
 
-/// The Panel Proposer's tools.
 /// propose_panel: the Project Agent's way to a new panel or a rework of
 /// one, which opens a proposal and writes nothing.
 pub(super) fn propose_panel() -> ToolSpec {
@@ -45,6 +44,7 @@ pub(super) fn propose_panel() -> ToolSpec {
     )
 }
 
+/// The Panel Proposer's tools.
 pub(crate) fn panel_proposer() -> Vec<ToolSpec> {
     vec![
         read_file(),
@@ -56,6 +56,7 @@ pub(crate) fn panel_proposer() -> Vec<ToolSpec> {
         describe_catalog(),
         set_proposal(),
         draft_panel(),
+        drop_panel(),
     ]
 }
 
@@ -212,6 +213,24 @@ fn draft_panel() -> ToolSpec {
                 "spec": {"type": "string", "description": "The panel's spec, whole, as YAML."}
             },
             "required": ["spec"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// drop_panel: take one panel out of a set of proposed panels.
+fn drop_panel() -> ToolSpec {
+    spec(
+        DROP_PANEL,
+        "Only when the `proposal` context says this proposal is a set of panels: take one \
+         panel out of the set, with its draft, when the user doesn't want it. The set keeps at \
+         least one panel. Nothing is written to the project.",
+        json!({
+            "type": "object",
+            "properties": {
+                "panel_id": {"type": "string", "description": "The id of the panel to drop, as its set_proposal named it."}
+            },
+            "required": ["panel_id"],
             "additionalProperties": false
         }),
     )

@@ -400,28 +400,32 @@ fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does
             "Create this structure for Slimes?\n\nA platformer with slimes.\n\nItems:\n- \
              enemy/slime: Slime\n- enemy/ghost\n\nPanels:\n- Enemies (enemies): edit each \
              enemy\n\nFirst tasks:\n- Draw the slime (artist): does it\n- Plan a level: does \
-             it\n\nAccepting saves the items (empty, for you and the agents to fill), has \
-             the panel designer build the panels and lists the tasks for you to start one by \
-             one. {NOTHING_RUNS}"
+             it\n\nAccepting saves the items (empty, for you and the agents to fill), \
+             drafts the panels for you to look at before any is built and lists the tasks \
+             for you to start one by one. {NOTHING_RUNS}"
         )
     );
     assert_eq!(
         question.options[0].description,
-        "Save the items, build the panels and list the tasks."
+        "Save the items, draft the panels and list the tasks."
     );
     assert_eq!(question.category, DecisionCategory::Product);
     assert!(question.allow_free_text && !question.long_answer);
     let made = ["enemy/slime".to_string(), "enemy/ghost".to_string()];
-    let task = panels_task(&proposal.args, &made);
+    let passed = panels_passed(&proposal.args, &made);
     assert!(
-        task.contains("- Enemies (enemies): edit each enemy"),
-        "{task}"
+        passed.starts_with("The user approved these first panels of the project"),
+        "{passed}"
     );
     assert!(
-        task.ends_with("fill them: enemy/slime, enemy/ghost."),
-        "{task}"
+        passed.contains("- Enemies (enemies): edit each enemy"),
+        "{passed}"
     );
-    assert!(!panels_task(&proposal.args, &[]).contains("Bind each"));
+    assert!(
+        passed.ends_with("fill them: enemy/slime, enemy/ghost."),
+        "{passed}"
+    );
+    assert!(!panels_passed(&proposal.args, &[]).contains("Bind each"));
 }
 
 #[test]
@@ -458,9 +462,11 @@ fn a_structure_with_no_panel_never_mentions_the_panel_designer() {
     args.panels = vec![panel("board")];
     assert_eq!(
         accept_effect(&args),
-        format!("Accepting has the panel designer build the panels. {NOTHING_RUNS}")
+        format!(
+            "Accepting drafts the panels for you to look at before any is built. {NOTHING_RUNS}"
+        )
     );
-    assert_eq!(create_it(&args), "Build the panels.");
+    assert_eq!(create_it(&args), "Draft the panels.");
 }
 
 #[test]

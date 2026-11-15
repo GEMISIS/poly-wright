@@ -83,6 +83,11 @@ pub struct PanelProposal {
     /// a build that stopped part way is taken up from here.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub made: usize,
+    /// Whether it is one of a set: several panels proposed together (a
+    /// new project's first panels), each a proposal of its own, all
+    /// discussed in the one `conversation` and built by one "Build them".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set: bool,
     /// When it was asked for.
     pub at: DateTime<Utc>,
 }
@@ -130,6 +135,9 @@ pub enum ProposalState {
         /// The task that builds it.
         task: crate::TaskId,
     },
+    /// Waiting its turn: the user built its set, whose panels are built
+    /// one after another, and one before it is still being built.
+    Queued,
 }
 
 /// A proposal's draft spec, as last checked: the file is kept beside the

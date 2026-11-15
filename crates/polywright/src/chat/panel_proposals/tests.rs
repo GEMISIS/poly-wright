@@ -20,6 +20,7 @@ fn started(id: &str) -> PanelProposal {
         draft: None,
         state: ProposalState::Open,
         made: 0,
+        set: false,
         at: chrono::Utc::now(),
     }
 }

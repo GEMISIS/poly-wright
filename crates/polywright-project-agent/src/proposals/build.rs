@@ -124,6 +124,17 @@ impl Service {
     /// draft, at the user's gesture. Refused, saying why, when there is
     /// nothing to build yet or the draft no longer checks.
     pub(crate) fn build_proposal(self: &Arc<Self>, id: &ProposalId) {
+        match self.panels.proposals.get(id) {
+            // A set's panels are built one after another.
+            Some(proposal) if proposal.set => self.build_set(&proposal),
+            _ => self.build_one(id),
+        }
+    }
+
+    /// Build the one proposal `id`: its task starts, or the build stops
+    /// there, with why, and the panels of its set that waited their turn
+    /// are open again.
+    pub(crate) fn build_one(self: &Arc<Self>, id: &ProposalId) {
         let refuse = |why: String| self.refuse(Subject::Settings, why);
         let Some(proposal) = self.panels.proposals.get(id) else {
             return refuse(super::NO_SUCH_PROPOSAL.to_string());
@@ -137,6 +148,10 @@ impl Service {
             }
             Err(why) => {
                 // What was made before it stopped is kept, and said.
+                self.panels.proposals.change(id, |proposal| {
+                    proposal.state = ProposalState::Open;
+                });
+                self.release_queue(&proposal.conversation);
                 self.list_proposals();
                 refuse(why);
             }
@@ -274,14 +289,22 @@ impl Service {
         };
         let proposals = &self.panels.proposals;
         match status {
+            // Built: the next panel of its set takes its turn.
             TaskStatus::Succeeded => {
-                proposals.remove(&id);
+                let built = proposals.remove(&id);
+                self.list_proposals();
+                if let Some(built) = built {
+                    self.build_next(&built.conversation);
+                }
             }
             _ => {
-                proposals.change(&id, |proposal| proposal.state = ProposalState::Open);
+                let open = proposals.change(&id, |proposal| proposal.state = ProposalState::Open);
+                if let Some(open) = open {
+                    self.release_queue(&open.conversation);
+                }
+                self.list_proposals();
             }
         }
-        self.list_proposals();
     }
 
     /// The task that made one of the proposal `id`'s needs ended `status`:
@@ -294,10 +317,14 @@ impl Service {
             proposal.state = ProposalState::Open;
             proposal.made += usize::from(made);
         });
-        self.list_proposals();
-        if made && changed.is_some() {
-            let id = id.clone();
-            self.spawn(Box::new(move |service| service.build_proposal(&id)));
+        match changed {
+            Some(_) if made => {
+                let id = id.clone();
+                self.spawn(Box::new(move |service| service.build_one(&id)));
+            }
+            Some(stopped) => self.release_queue(&stopped.conversation),
+            None => {}
         }
+        self.list_proposals();
     }
 }

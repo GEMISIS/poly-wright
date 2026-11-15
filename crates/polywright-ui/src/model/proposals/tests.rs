@@ -19,6 +19,7 @@ pub(crate) fn proposal(id: &str, state: ProposalState) -> PanelProposal {
         draft: None,
         state,
         made: 0,
+        set: false,
         at: chrono::Utc::now(),
     }
 }
@@ -106,6 +107,81 @@ fn the_proposals_are_those_last_listed_and_the_open_one_has_its_window() {
         revision: 2,
         spec: "panel_id: a".to_owned(),
     });
+    assert!(proposals.open.is_none());
+}
+
+/// The panel `id` of a set discussed in `conv_set`.
+pub(crate) fn of_set(id: &str, state: ProposalState) -> PanelProposal {
+    PanelProposal {
+        conversation: ConversationId("conv_set".to_owned()),
+        set: true,
+        ..proposal(id, state)
+    }
+}
+
+#[test]
+fn a_set_has_one_window_that_moves_between_its_panels() {
+    let mut proposals = Proposals::default();
+    let (first, second, other) = (
+        of_set("pp_a", ProposalState::Open),
+        of_set("pp_b", ProposalState::Open),
+        proposal("pp_c", ProposalState::Open),
+    );
+    let talk = first.conversation.clone();
+    let all = vec![first.clone(), second.clone(), other.clone()];
+    proposals.apply(ProposalEvent::Listed(all.clone()));
+    // A set waits as one, by its first panel.
+    assert_eq!(proposals.waiting().collect::<Vec<_>>(), [&first, &other]);
+    assert_eq!(proposals.members(&talk), [&first, &second]);
+    assert_eq!(proposals.members(&other.conversation), [&other]);
+    let apply = |proposals: &mut Proposals, event: Event| {
+        let Event::Proposal(event) = event else {
+            unreachable!()
+        };
+        proposals.apply(event);
+    };
+    apply(
+        &mut proposals,
+        opened(
+            &first,
+            vec![said(Role::User, "a tool")],
+            Some("panel_id: a"),
+        ),
+    );
+    assert_eq!(proposals.waiting().collect::<Vec<_>>(), [&other]);
+    // Another panel of the set shown: the conversation goes on as it is,
+    // and the draft is that panel's.
+    apply(&mut proposals, opened(&second, Vec::new(), None));
+    let window = proposals.open.as_ref().unwrap();
+    assert_eq!(window.id, second.id);
+    assert_eq!(window.conversation.messages.len(), 1, "kept");
+    assert_eq!(
+        (window.draft.as_deref(), window.drafts, window.moved),
+        (None, 2, false)
+    );
+    // The panel shown leaves the set (built, or removed): the window
+    // moves to the one that is left, whose draft is still to be asked for.
+    proposals.apply(ProposalEvent::Listed(vec![first.clone(), other.clone()]));
+    let window = proposals.open.as_ref().unwrap();
+    assert_eq!(window.id, first.id);
+    assert_eq!(
+        (window.draft.as_deref(), window.drafts, window.moved),
+        (None, 3, true)
+    );
+    apply(
+        &mut proposals,
+        opened(&first, Vec::new(), Some("panel_id: a")),
+    );
+    let window = proposals.open.as_ref().unwrap();
+    assert_eq!(
+        (window.draft.as_deref(), window.moved),
+        (Some("panel_id: a"), false)
+    );
+    // The last one gone, so is the window.
+    proposals.apply(ProposalEvent::Listed(vec![other]));
+    assert!(proposals.open.is_none());
+    // With no window open, a list is only kept.
+    proposals.apply(ProposalEvent::Listed(all));
     assert!(proposals.open.is_none());
 }
 
