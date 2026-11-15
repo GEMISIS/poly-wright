@@ -184,6 +184,7 @@ impl Service {
         definition.graph = filer_graph(&definition.graph, &github);
         self.launch(Launch {
             args: DispatchArgs {
+                copy: Vec::new(),
                 repairing: None,
                 specialist: definition.id.clone(),
                 title: "File the bug report on GitHub".to_string(),

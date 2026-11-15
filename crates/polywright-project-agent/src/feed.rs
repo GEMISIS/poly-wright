@@ -289,6 +289,13 @@ impl Service {
             (None, true) => (RunScope::default(), Access::Read),
             (None, false) => (run_scope(specialist, &fed), Access::Propose),
         };
+        // What it was handed to copy from is read, never changed, unless
+        // the task names it as what it works on too.
+        let mut scope = scope;
+        let worked = |key: &String| args.items.contains(key) || args.target.as_ref() == Some(key);
+        scope
+            .mutate_items
+            .retain(|key| !args.copy.contains(key) || worked(key));
         let placement = match args.items.is_empty() && args.target.is_none() {
             true => Placement::Review,
             false => Placement::Direct,

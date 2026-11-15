@@ -276,6 +276,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "acceptance": ["npm test passes", "A todo without a date still renders"],
             "live_view": false,
             "items": ["shot/opening", "character/mira"],
+            "copy": ["enemy/red-slime"],
             "target": "shot/opening",
             "new_panels": [],
             "focus": "the todo list's UI",
@@ -5156,8 +5157,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // Duplicate button because nothing in the catalog copied an item.
     // A sentence that a panel has one button for each thing it does: the
     // check refuses a second with the same pack and settings.
-    assert!(guide.len() < 23_900, "{} bytes", guide.len());
+    // And a sentence for an agent button's `copy`: what its agent places.
+    assert!(guide.len() < 24_250, "{} bytes", guide.len());
     assert!(guide.contains("Never two buttons on one panel with the same pack and settings"));
+    assert!(guide.contains("`copy` (a key or a `$selection`) hands the agent an item to place"));
     assert!(guide.contains("- ctl.copy: A Duplicate button, with no agent run"));
     assert!(guide.contains(
         "`{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}` makes a new item like the selected one"

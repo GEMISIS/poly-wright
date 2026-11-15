@@ -246,6 +246,57 @@ fn a_template_naming_what_the_panel_hasnt_errors_at_the_press_and_starts_nothing
     assert!(h.query_by_label(STARTING).is_none());
 }
 
+/// A list that picks into `asset`, and two buttons that copy for their
+/// agent: what is picked, and a fixed item.
+const COPYING: &str = r#"
+panel_id: copying
+title: Copying
+layout: { single: list }
+selections:
+  asset: { kind: brand_asset }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: maker, copy: $asset, label: "Make a variant", prompt: "Make a variant of what is copied" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, copy: "brand_asset/icon", label: "From the icon", prompt: "Make one from the icon" }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+"#;
+
+#[test]
+fn a_button_hands_its_agent_what_it_copies_and_is_off_with_nothing_to_copy() {
+    let mut h = harness(COPYING, FakeHost::brand(), None);
+    // Nothing picked: the button that copies the selection is off.
+    assert!(h.query_by_label(NOTHING_COPIED).is_some());
+    assert!(disabled(&h, "Make a variant"));
+    // A fixed item is copied whatever is picked, beside what the button
+    // works on (here the list's items, as any button with no item).
+    h.get_by_label("From the icon").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert_eq!(out.invokes[0].copy, [ICON]);
+    assert!(!out.invokes[0].items.contains(&String::new()));
+    // Picked, the selection is what it copies.
+    h.get_by_role_and_label(Role::Button, "Primary logo")
+        .click();
+    h.run_ok();
+    assert!(h.query_by_label(NOTHING_COPIED).is_none());
+    h.get_by_label("Make a variant").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert_eq!(out.invokes[0].copy, [LOGO]);
+    assert_eq!(out.invokes[0].prompt, "Make a variant of what is copied");
+    // A button that copies none hands none.
+    let mut plain = harness(SELECTED, FakeHost::brand(), None);
+    plain.get_by_label("Listed").click();
+    plain.run_ok();
+    assert!(plain.state_mut().taken().invokes[0].copy.is_empty());
+}
+
 #[test]
 fn a_button_with_no_template_is_off_and_says_so() {
     let yaml = SELECTED.replace(r#", prompt: "Other""#, "");

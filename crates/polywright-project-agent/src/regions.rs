@@ -68,8 +68,9 @@ const NEVER_COMPACTED: [&str; 2] = ["task", "brief"];
 
 /// The inputs PolyWright declares on every project agent: what a stage that
 /// makes media must not see, beside the brief.
-pub(crate) const DECLARED_INPUTS: [&str; 8] = [
+pub(crate) const DECLARED_INPUTS: [&str; 9] = [
     ITEMS,
+    crate::copied::COPIED,
     MEDIA,
     PANEL,
     "maintained",

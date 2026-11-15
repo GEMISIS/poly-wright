@@ -101,6 +101,7 @@ impl Service {
             return;
         };
         let args = DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist: CODER.to_string(),
             title: "Add the live view client".to_string(),

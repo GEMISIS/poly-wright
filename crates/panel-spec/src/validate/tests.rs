@@ -1444,6 +1444,32 @@ fn a_copy_button_names_items_there_are_and_a_kind_that_takes_the_copy() {
             "{pack}"
         );
     }
+    // An agent button's `copy` names an item there is, or a selection.
+    let handed = [
+        "{ pack: ctl.invoke, agent: a, copy: $asset, prompt: Make a task of it }",
+        "{ pack: ctl.invoke, agent: a, copy: \"brand_asset/honolulu-shoreline-reference\", prompt: Go }",
+    ];
+    for pack in handed {
+        assert_eq!(errors(&panel(pack)), vec![], "{pack}");
+    }
+    assert_eq!(
+        problems(&panel(
+            "{ pack: ctl.invoke, agent: a, copy: $nope, prompt: Go }"
+        )),
+        vec![(
+            ErrorCode::UnknownSelection,
+            "copy: names no declared selection \"nope\"".to_owned()
+        )]
+    );
+    assert_eq!(
+        problems(&panel(
+            "{ pack: ctl.invoke, agent: a, copy: brand_asset/x, prompt: Go }"
+        )),
+        vec![(
+            ErrorCode::BindingUnresolvable,
+            "copy: there is no item \"brand_asset/x\"".to_owned()
+        )]
+    );
     // A copy of nothing is refused by its params alone.
     let itemless = problems(&panel("{ pack: ctl.copy, select: asset }"));
     assert_eq!(itemless.len(), 1, "{itemless:?}");
