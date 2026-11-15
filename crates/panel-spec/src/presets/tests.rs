@@ -28,7 +28,7 @@ fn the_builtin_presets_load() {
     assert_eq!(presets.bundle_layer("nope"), None);
     let described = presets.describe();
     assert_eq!(described["templates"].as_array().unwrap().len(), 3);
-    assert_eq!(described["bundles"].as_array().unwrap().len(), 10);
+    assert_eq!(described["bundles"].as_array().unwrap().len(), 11);
 }
 
 #[test]
@@ -193,6 +193,10 @@ fn every_builtin_bundle_expands_to_a_clean_spec() {
         ("item-clip-timeline", json!({"item": "clip_track/main"})),
         ("task-board", json!({})),
         ("check-runner", json!({"command": "command/test"})),
+        (
+            "workspace",
+            json!({"command": "command/test", "agent": "coder", "kind": "tile"}),
+        ),
         ("diagram", json!({"doc": "file/docs/overview.md"})),
     ];
     for (id, values) in cases {
@@ -205,7 +209,10 @@ fn every_builtin_bundle_expands_to_a_clean_spec() {
                 KindInfo::new(Shape::any_record()).part("content", "*/*"),
             )
             .with_item("file/docs/overview.md")
-            .with_item_part("file/docs/overview.md", "content", "text/markdown");
+            .with_item_part("file/docs/overview.md", "content", "text/markdown")
+            // The agent a workspace's request box asks.
+            .with_item("agent/coder")
+            .with_agent("coder");
         let errors = validate(&spec, &Catalog::builtin(), &model);
         assert_eq!(errors, vec![], "{id}");
         let text = crate::yaml::to_canonical_yaml(&spec);

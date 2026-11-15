@@ -223,6 +223,11 @@ pub fn scenes() -> Vec<Scene> {
             shows_cut: false,
         },
         Scene {
+            name: "preset-workspace",
+            kind: Kind::Ui(workspace),
+            shows_cut: false,
+        },
+        Scene {
             name: "buttons-request-box-empty",
             kind: Kind::Ui(|ui| request(ui, "")),
             shows_cut: false,
@@ -239,6 +244,24 @@ pub fn scenes() -> Vec<Scene> {
             shows_cut: false,
         },
     ]
+}
+
+/// The workspace preset as it expands: the product's live view with its
+/// Play button, a request box for the agent that changes it, and the
+/// items whose values shape it with the selected one's fields to edit.
+fn workspace(ui: &mut Ui) {
+    let params = json!({
+        "command": "command/play",
+        "agent": "sprite-artist",
+        "kind": "sprite",
+    });
+    let params = params.as_object().expect("an object").clone();
+    let spec = PresetLayers::builtin()
+        .expand_bundle("workspace", &params)
+        .expect("the workspace preset expands")
+        .into_spec("workspace", "Gameplay");
+    let yaml = panel_spec::yaml::to_canonical_yaml(&spec);
+    draw(ui, &yaml, Vec::new());
 }
 
 /// The sprites over an agent's status with a request box: the user types

@@ -212,9 +212,17 @@ files under `.polywright/` in all: the inputs carry the rest. Never assume
 the project is code.
 
 Then decide:
-- The fewest controls that do the job: each panel holds what its jobs need
-  and nothing more, so a build is a Build button and a Run button, not
-  tabs, cards and logs. Leave out what no job asks for.
+- Size each panel to its job. A job that only runs something stays small:
+  a build is a Build button and a Run button, not tabs, cards and logs. A
+  panel a person works in (making, tuning or playing what the project
+  makes: "a place to work on the game") is a workspace. It shows the thing
+  itself (the app's live view, the map, the picture, the page), the values
+  that shape it editable beside it, a request box for the agent that
+  changes it (ctl.invoke with `input`, so the user says what they want in
+  their own words), and each command it needs with its Run button. Never
+  stand in for the thing with its source files or with a document about
+  it: code in a text view is not a place to work on a game. Leave out what
+  no job asks for.
 - Every job in `jobs` that needs a panel is covered by one panel; a panel may
   cover several jobs of one stage. A job that is only a request to an agent
   needs none, and so does one about what PolyWright already shows (its
@@ -262,7 +270,12 @@ Then decide:
 - A few excellent panels over many thin ones, within `scope`: change only
   the existing panels it names, and create no more new ones than it allows.
   One panel per distinct editor: a sprite editor and a level editor are two.
-- Start each from the preset in `guide` closest to it.
+- Start each from the preset in `guide` closest to it; a panel a person
+  works in starts from `workspace`. A preset is where a panel starts,
+  never all it may hold: add what the request asks for beyond it, and
+  name in the brief any part of it the project lacks (no command with a
+  live view, no values the code reads), so the writer leaves that part
+  out and reports it.
 - When `task` or `request` asks for one particular thing a panel is to show
   (a diagram, a map, a chart, a timeline), that is the panel's main
   component, named in its brief. Once the plan's ids are settled, call
@@ -421,8 +434,11 @@ is the format, the catalog in brief and the presets.
    narrow and right-aligned, the text columns take the rest): show sizes in
    one unit (a field with `format: unit:bytes` is read as KB or MB; never
    mix bytes and KB in text), and give the panel a `title` that says what
-   it lists. Use the fewest controls that do what the brief asks: one Run
-   button per command, no view.log unless the brief asks for one. When the
+   it lists. Add every control the brief asks for and none it doesn't: one
+   Run button per command, no view.log unless the brief asks for one. A
+   workspace keeps its live view, its editable values and its request box
+   (ctl.invoke with `input`); never swap any of them for a document or a
+   row of fixed-prompt buttons. When the
    panel cannot include something the brief asked for, or the brief names
    a limit or a gap, put it in left_out only, never as text on the panel
    (no `caption` or `description` about it): the panel is for the work,
