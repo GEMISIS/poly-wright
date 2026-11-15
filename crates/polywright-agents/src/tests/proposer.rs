@@ -3,9 +3,9 @@
 //! project or start anything.
 
 use polywright_backend::tools::{
-    CHECK_ENVIRONMENT, CheckEnvironmentArgs, DESCRIBE_CATALOG, DRAFT_PANEL, DescribeCatalogArgs,
-    DraftPanelArgs, FIND_ITEMS, LIST_DIR, PanelIdArgs, READ_FILE, READ_PANEL, SEARCH_FILES,
-    SET_PROPOSAL, SetProposalArgs,
+    CHECK_ENVIRONMENT, CheckEnvironmentArgs, DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL,
+    DescribeCatalogArgs, DraftPanelArgs, DropPanelArgs, FIND_ITEMS, LIST_DIR, PanelIdArgs,
+    READ_FILE, READ_PANEL, SEARCH_FILES, SET_PROPOSAL, SetProposalArgs,
 };
 use polywright_core::panel_proposal::{FieldSketch, ItemSketch, Limit, Main, NeedFirst, Section};
 use serde_json::{Value, json};
@@ -62,6 +62,7 @@ fn the_proposer_reads_and_proposes_and_can_change_nothing() {
             DESCRIBE_CATALOG,
             SET_PROPOSAL,
             DRAFT_PANEL,
+            DROP_PANEL,
         ]
     );
     // Every tool of the Project Agent's that changes the project or starts
@@ -98,6 +99,7 @@ fn every_proposer_tool_matches_its_argument_type() {
     let tools = catalog().panel_proposer.tools;
     holds::<SetProposalArgs>(&tools, SET_PROPOSAL, proposal());
     holds::<DraftPanelArgs>(&tools, DRAFT_PANEL, json!({"spec": "panel_id: gameplay"}));
+    holds::<DropPanelArgs>(&tools, DROP_PANEL, json!({"panel_id": "sprites"}));
     holds::<DescribeCatalogArgs>(&tools, DESCRIBE_CATALOG, json!({}));
     holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
     holds::<PanelIdArgs>(&tools, READ_PANEL, json!({"id": "gameplay"}));
@@ -180,4 +182,20 @@ fn the_proposer_is_told_to_propose_a_place_to_work_and_draft_it() {
     ] {
         assert!(instructions.contains(said), "{said}");
     }
+}
+
+#[test]
+fn the_proposer_is_told_how_a_set_of_panels_is_proposed() {
+    for phrase in [
+        "# A set of panels",
+        "one set_proposal and one draft_panel for each, told apart by `panel_id`",
+        "List what the project needs first once, in the first panel that uses it",
+        "drop_panel takes one out when the user doesn't want it",
+        "never fold two into one tabbed panel",
+    ] {
+        assert!(PROPOSER.contains(phrase), "says {phrase:?}");
+    }
+    let tools = catalog().panel_proposer.tools;
+    let drop = &tool(&tools, DROP_PANEL).description;
+    assert!(drop.contains("The set keeps at least one panel"), "{drop}");
 }

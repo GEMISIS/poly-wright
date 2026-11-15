@@ -37,7 +37,7 @@ use crate::views::attachments::Held;
 use crate::views::conversation::composer::{Composer, ComposerAction, composer_card};
 use crate::views::messages::{self, UserMeta};
 use crate::widgets::field::TextArea;
-use crate::widgets::{Button, Size, dialog_close, skeleton};
+use crate::widgets::{Button, Size, dialog_close, segmented, skeleton};
 
 /// The window's title while it asks what a new panel is for.
 pub(crate) const NEW_PANEL: &str = "New panel";
@@ -75,6 +75,9 @@ pub(crate) const ASSUMED: &str = "Assumed";
 pub(crate) const REPLY_HINT: &str = "Say what to change…";
 /// What the window's foot says.
 pub(crate) const NOTHING_ADDED: &str = "Nothing is added to the project until the panel is built.";
+/// The same, of a set's panels.
+pub(crate) const NOTHING_ADDED_SET: &str =
+    "Nothing is added to the project until the panels are built.";
 /// The button that builds the panel from the draft as it is drawn.
 pub(crate) const BUILD: &str = "Build it";
 /// Why Build it is off before a draft passed the check.
@@ -136,7 +139,16 @@ enum Did {
     Park(ProposalId),
     /// Threw the proposal away.
     Discard(ProposalId),
+    /// Chose another panel of the set to look at.
+    Show(ProposalId),
 }
+
+/// What the tabs of a set's panels are called.
+pub(crate) const SET_PANELS: &str = "Panels of this proposal";
+/// The button that builds every panel of a set.
+pub(crate) const BUILD_SET: &str = "Build them";
+/// The button that takes the panel shown out of its set.
+pub(crate) const REMOVE_PANEL: &str = "Remove this panel";
 
 /// The dialog's frame.
 fn frame(ui: &Ui) -> egui::Frame {
@@ -157,23 +169,40 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
     }
     // The open proposal is taken out while it is drawn, so the draft and
     // the composer can use the rest of what the window knows.
-    let Some(open) = ctx.model.proposals.open.take() else {
+    let Some(mut open) = ctx.model.proposals.open.take() else {
         ctx.panels.sync_draft(None);
         return;
     };
+    let send = |command| Command::Proposal(command);
+    // The window moved to another panel of the set: its draft is asked for.
+    if std::mem::take(&mut open.moved) {
+        ctx.outbox
+            .push(send(ProposalCommand::Open(open.id.clone())));
+    }
     let did = match ctx.model.proposals.get(&open.id).cloned() {
         Some(proposal) => window(ui, ctx, &open, &proposal),
         // Listed no longer: there is nothing to show.
         None => Some(Did::Close),
     };
-    let closed = did.is_some();
-    let send = |command| Command::Proposal(command);
+    // Showing another panel of the set, or removing one of several,
+    // leaves the window open.
+    let several = ctx.model.proposals.members(&open.talk).len() > 1;
+    let stays = match &did {
+        None | Some(Did::Show(_)) => true,
+        Some(Did::Discard(_)) => several,
+        Some(_) => false,
+    };
+    let closed = !stays;
     match did {
-        None => ctx.model.proposals.open = Some(open),
+        None => {}
         Some(Did::Close) => {}
+        Some(Did::Show(id)) => ctx.outbox.push(send(ProposalCommand::Open(id))),
         Some(Did::Build(id)) => ctx.outbox.push(send(ProposalCommand::Build(id))),
         Some(Did::Park(id)) => ctx.outbox.push(send(ProposalCommand::Park(id))),
         Some(Did::Discard(id)) => ctx.outbox.push(send(ProposalCommand::Discard(id))),
+    }
+    if stays {
+        ctx.model.proposals.open = Some(open);
     }
     if closed {
         ctx.ui_state.proposal.reply.clear();
@@ -253,6 +282,29 @@ fn window(
             ui.add_space(space::S20);
             ui.label(Text::Headline.color(proposal.title(), p.text));
             ui.add_space(space::S12);
+            // A set's panels, each a tab: choosing one shows its proposal
+            // and its draft beside the same conversation.
+            let members = ctx.model.proposals.members(&open.talk);
+            let several = members.len() > 1;
+            if several {
+                let titles: Vec<String> = members.iter().map(|member| member.title()).collect();
+                let labels: Vec<&str> = titles.iter().map(String::as_str).collect();
+                let shown = members.iter().position(|member| member.id == open.id);
+                let mut chosen = shown.unwrap_or_default();
+                segmented(ui, &mut chosen, &labels, SET_PANELS);
+                if Some(chosen) != shown {
+                    did = Some(Did::Show(members[chosen].id.clone()));
+                }
+                ui.add_space(space::S12);
+            }
+            let busy = |member: &&PanelProposal| {
+                matches!(
+                    member.state,
+                    ProposalState::Building { .. } | ProposalState::Queued
+                )
+            };
+            let building = members.iter().any(busy);
+            let undrafted = members.iter().any(|member| member.draft.is_none());
             let foot = 44.0;
             let body = (ui.available_height() - foot).max(0.0);
             ui.horizontal_top(|ui| {
@@ -270,17 +322,21 @@ fn window(
                 });
             });
             ui.add_space(space::S12);
-            let building = matches!(proposal.state, ProposalState::Building { .. });
             ui.horizontal(|ui| {
-                let note = if building { BEING_BUILT } else { NOTHING_ADDED };
+                let note = match (building, several) {
+                    (true, _) => BEING_BUILT,
+                    (false, true) => NOTHING_ADDED_SET,
+                    (false, false) => NOTHING_ADDED,
+                };
                 ui.label(Text::Callout.color(note, p.text_tertiary));
                 // Built or not, its buttons are the build's from here.
                 if building {
                     return;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let off = build_off(open, proposal);
-                    let build = Button::primary(BUILD).enabled(off.is_none()).show(ui);
+                    let off = build_off(open, undrafted);
+                    let label = if several { BUILD_SET } else { BUILD };
+                    let build = Button::primary(label).enabled(off.is_none()).show(ui);
                     if build
                         .on_disabled_hover_text(off.unwrap_or_default())
                         .clicked()
@@ -290,7 +346,8 @@ fn window(
                     if Button::secondary(NOT_NOW).show(ui).clicked() {
                         did = Some(Did::Park(open.id.clone()));
                     }
-                    if Button::ghost(DISCARD).size(Size::Small).show(ui).clicked() {
+                    let discard = if several { REMOVE_PANEL } else { DISCARD };
+                    if Button::ghost(discard).size(Size::Small).show(ui).clicked() {
                         did = Some(Did::Discard(open.id.clone()));
                     }
                 });
@@ -306,13 +363,14 @@ fn window(
     did
 }
 
-/// Why the proposal `proposal`, open as `open`, can't be built yet:
+/// Why the proposal open as `open` can't be built yet, `undrafted` saying
+/// whether it, or a panel of its set, has no draft that passed the check:
 /// nothing when Build it is on. What it needs first is no reason: Build
 /// it makes that first.
-fn build_off(open: &OpenProposal, proposal: &PanelProposal) -> Option<&'static str> {
+fn build_off(open: &OpenProposal, undrafted: bool) -> Option<&'static str> {
     if open.conversation.turn.is_some() {
         Some(BUILD_WORKING)
-    } else if proposal.draft.is_none() || open.draft.is_none() {
+    } else if undrafted || open.draft.is_none() {
         Some(BUILD_NO_DRAFT)
     } else {
         None

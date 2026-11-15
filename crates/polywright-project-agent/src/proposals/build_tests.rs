@@ -41,6 +41,7 @@ pub(super) fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig 
         draft: None,
         state: ProposalState::Open,
         made: 0,
+        set: false,
         at: chrono::Utc::now(),
     });
     if let Some(spec) = spec {
@@ -53,7 +54,7 @@ pub(super) fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig 
 
 /// `rig`, with the panel designer as it ships: a build sends what only
 /// its graph declares.
-fn shipped(mut rig: Rig) -> Rig {
+pub(super) fn shipped(mut rig: Rig) -> Rig {
     let catalog = polywright_agents::catalog();
     let designer = catalog.specialist(PANEL_DESIGNER).cloned();
     rig.catalog.specialists.push(designer.expect("it ships"));
@@ -291,6 +292,7 @@ fn a_proposal_is_built_only_when_there_is_a_draft_that_still_checks_and_somewher
         draft: None,
         state: ProposalState::Open,
         made: 0,
+        set: false,
         at: chrono::Utc::now(),
     });
     std::fs::create_dir_all(proposals.draft_file(&id()).parent().unwrap()).unwrap();

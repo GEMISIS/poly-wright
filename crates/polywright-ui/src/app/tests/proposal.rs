@@ -15,11 +15,12 @@ use polywright_core::{Command, Event, TurnId};
 use polywright_testkit::tracing_guard;
 
 use super::Rig;
-use crate::model::proposals::tests::{opened, proposal};
+use crate::model::proposals::tests::{of_set, opened, proposal};
 use crate::screens::project::drawer::CLOSE as CLOSE_DRAWER;
 use crate::screens::project::proposal::{
-    ASSUMED, BEING_BUILT, BUILD, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, NEEDS, NEW_PANEL,
-    NEW_PANEL_ABOUT, NO_DRAFT, NOT_NOW, NOTHING_ADDED, PROPOSE, PROPOSER, PROPOSING,
+    ASSUMED, BEING_BUILT, BUILD, BUILD_SET, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, NEEDS,
+    NEW_PANEL, NEW_PANEL_ABOUT, NO_DRAFT, NOT_NOW, NOTHING_ADDED, NOTHING_ADDED_SET, PROPOSE,
+    PROPOSER, PROPOSING, REMOVE_PANEL,
 };
 use crate::tests::fixtures::text;
 
@@ -444,4 +445,119 @@ fn closing_keeps_the_proposal_waiting_and_not_now_or_discard_say_so_to_the_worke
     rig.click(&waiting);
     frames(&mut rig);
     assert_eq!(proposal_commands(&rig), [ProposalCommand::Open(open.id)]);
+}
+
+/// The panel `id` of a set, titled `title`, with a draft when `drafted`.
+fn panel_of_set(id: &str, title: &str, drafted: bool) -> PanelProposal {
+    PanelProposal {
+        brief: Some(ProposalBrief {
+            title: title.to_owned(),
+            panel_id: title.to_lowercase(),
+            needs_first: Vec::new(),
+            ..brief()
+        }),
+        draft: drafted.then(|| Draft {
+            revision: 1,
+            hash: "h".to_owned(),
+        }),
+        ..of_set(id, ProposalState::Open)
+    }
+}
+
+#[test]
+fn a_set_s_panels_are_tabs_of_one_window_built_together() {
+    let mut rig = rig();
+    let (sprites, levels) = (
+        panel_of_set("pp_a", "Sprites", true),
+        panel_of_set("pp_b", "Levels", false),
+    );
+    listed(&mut rig, vec![sprites.clone(), levels.clone()]);
+    // The set waits as one row, and opens as one window.
+    assert!(rig.has_label("Proposal: Sprites"));
+    assert!(!rig.has_label("Proposal: Levels"));
+    rig.emit(opened(&sprites, Vec::new(), Some(DRAFT)));
+    frames(&mut rig);
+    rig.commands();
+    // One panel has no draft yet: they can't be built.
+    let build = |rig: &Rig| rig.control(BUILD_SET).accesskit_node().is_disabled();
+    assert!(build(&rig));
+    assert!(!rig.has_label(BUILD), "one button for the set");
+    // Each panel is a tab: choosing one asks for it, and the window stays.
+    rig.click("Levels");
+    frames(&mut rig);
+    assert_eq!(
+        proposal_commands(&rig),
+        [ProposalCommand::Open(levels.id.clone())]
+    );
+    assert!(rig.has_label(NOTHING_ADDED_SET));
+    rig.emit(opened(&levels, Vec::new(), None));
+    frames(&mut rig);
+    assert!(rig.has_label(NO_DRAFT) || rig.has_label(DRAFTING));
+    // Every panel drafted, Build them builds the set.
+    let drafted = panel_of_set("pp_b", "Levels", true);
+    listed(&mut rig, vec![sprites.clone(), drafted.clone()]);
+    rig.emit(opened(&drafted, Vec::new(), Some(DRAFT)));
+    frames(&mut rig);
+    rig.commands();
+    assert!(!build(&rig));
+    rig.click(BUILD_SET);
+    frames(&mut rig);
+    assert_eq!(
+        proposal_commands(&rig),
+        [ProposalCommand::Build(drafted.id.clone())]
+    );
+    assert!(
+        !rig.has_label(NOTHING_ADDED_SET),
+        "the build is the set's from here"
+    );
+}
+
+#[test]
+fn a_panel_removed_from_a_set_or_built_leaves_the_window_on_the_next() {
+    let mut rig = rig();
+    let (sprites, levels) = (
+        panel_of_set("pp_a", "Sprites", true),
+        panel_of_set("pp_b", "Levels", true),
+    );
+    listed(&mut rig, vec![sprites.clone(), levels.clone()]);
+    rig.emit(opened(&sprites, Vec::new(), Some(DRAFT)));
+    frames(&mut rig);
+    rig.commands();
+    // Removing the panel shown takes it out of the set alone.
+    assert!(!rig.has_label(DISCARD));
+    rig.click(REMOVE_PANEL);
+    frames(&mut rig);
+    assert_eq!(
+        proposal_commands(&rig),
+        [ProposalCommand::Discard(sprites.id.clone())]
+    );
+    assert!(rig.has_label(NOTHING_ADDED_SET), "the window stays");
+    // Gone, the window is the next panel's, whose draft it asks for once.
+    listed(&mut rig, vec![levels.clone()]);
+    assert_eq!(
+        proposal_commands(&rig),
+        [ProposalCommand::Open(levels.id.clone())]
+    );
+    frames(&mut rig);
+    assert!(proposal_commands(&rig).is_empty(), "asked once");
+    rig.emit(opened(&levels, Vec::new(), Some(DRAFT)));
+    frames(&mut rig);
+    // The one left is a proposal like any other.
+    assert!(rig.has_label(BUILD) && rig.has_label(DISCARD));
+    assert!(!rig.has_label(BUILD_SET) && !rig.has_label(REMOVE_PANEL));
+    // While a set is built, a panel waiting its turn says so too.
+    let queued = PanelProposal {
+        state: ProposalState::Queued,
+        ..levels.clone()
+    };
+    let building = PanelProposal {
+        state: ProposalState::Building {
+            task: polywright_core::TaskId("task_b".to_owned()),
+        },
+        ..sprites
+    };
+    listed(&mut rig, vec![building, queued]);
+    frames(&mut rig);
+    assert!(rig.has_label(BEING_BUILT));
+    assert!(!rig.has_label(BUILD_SET) && !rig.has_label(NOT_NOW));
 }

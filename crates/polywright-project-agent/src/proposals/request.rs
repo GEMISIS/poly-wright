@@ -37,6 +37,47 @@ pub(crate) const NO_BRIEF: &str = "No proposal is written yet: call set_proposal
 /// What it says of a proposal with no draft yet.
 pub(crate) const NO_DRAFT: &str = "No draft passed the check yet: call draft_panel.";
 
+/// The most tokens of a set's: as much for each of its panels.
+pub(crate) const SET_TOKENS: usize = PROPOSAL_TOKENS * super::set::MAX_SET;
+/// What it says of a set, before its panels.
+pub(crate) const SET: &str = "This proposal is a set of panels, proposed, discussed and built \
+    together: write one set_proposal and one draft_panel for each panel, told apart by \
+    panel_id. Its panels as they stand:";
+
+/// The `proposal` region's text for a set, `members`, each with its draft
+/// spec as last checked; `passed` is what was passed on when it was
+/// opened.
+pub(crate) fn set_text(
+    members: &[(PanelProposal, Option<String>)],
+    passed: Option<&str>,
+) -> String {
+    let words = members.first().map(|(first, _)| first.words.as_str());
+    let mut parts = vec![format!("{ASKED}\n{}", words.unwrap_or_default())];
+    parts.extend(passed.map(|passed| format!("{PASSED}\n{passed}")));
+    parts.push(SET.to_owned());
+    let written = members.iter().filter_map(|(member, draft)| {
+        let brief = member.brief.as_ref()?;
+        let draft = match (&member.draft, draft) {
+            (Some(kept), Some(text)) => format!(
+                "Its draft as it stands (draft {}, which passed the check):\n{text}",
+                kept.revision
+            ),
+            _ => NO_DRAFT.to_owned(),
+        };
+        Some(format!(
+            "Panel {}:\n{}\n{draft}",
+            brief.panel_id,
+            serde_json::to_string_pretty(brief).expect("a brief is JSON")
+        ))
+    });
+    let written: Vec<String> = written.collect();
+    match written.is_empty() {
+        true => parts.push(NO_BRIEF.to_owned()),
+        false => parts.extend(written),
+    }
+    parts.join("\n\n")
+}
+
 /// The `proposal` region's text for `proposal`, whose draft spec as last
 /// checked is `draft`.
 pub(crate) fn proposal_text(
@@ -87,14 +128,25 @@ impl Service {
             self.jobs_input()
                 .map(|jobs| pinned_region(JOBS, Stable, JOBS_TOKENS, jobs)),
         );
-        if let Some(proposal) = self.panels.proposals.of(id) {
-            let draft = self.panels.proposals.draft_text(&proposal.id);
-            let passed = self.panels.proposals.passed(&proposal.id);
-            let text = proposal_text(&proposal, passed.as_deref(), draft.as_deref());
-            request
-                .context
-                .push(pinned_region(PROPOSAL, Rewritten, PROPOSAL_TOKENS, text));
-        }
+        let proposals = &self.panels.proposals;
+        let members = proposals.members(id);
+        let Some(proposal) = members.first() else {
+            return;
+        };
+        let draft = |member: &PanelProposal| proposals.draft_text(&member.id);
+        let passed = proposals.passed(&proposal.id);
+        let (text, tokens) = match proposal.set {
+            true => {
+                let members: Vec<_> = members.iter().map(|m| (m.clone(), draft(m))).collect();
+                (set_text(&members, passed.as_deref()), SET_TOKENS)
+            }
+            false => {
+                let text = proposal_text(proposal, passed.as_deref(), draft(proposal).as_deref());
+                (text, PROPOSAL_TOKENS)
+            }
+        };
+        let region = pinned_region(PROPOSAL, Rewritten, tokens, text);
+        request.context.push(region);
     }
 
     /// The models the proposer's conversation `id` runs on, best first:

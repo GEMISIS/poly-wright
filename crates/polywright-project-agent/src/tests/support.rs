@@ -1404,6 +1404,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 polywright_backend::tools::DESCRIBE_CATALOG,
                 polywright_backend::tools::SET_PROPOSAL,
                 polywright_backend::tools::DRAFT_PANEL,
+                polywright_backend::tools::DROP_PANEL,
             ]
             .into_iter()
             .map(tool)

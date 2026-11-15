@@ -39,6 +39,16 @@ pub struct DraftPanelArgs {
     pub spec: String,
 }
 
+/// Panel Proposer: take one panel out of a set of proposed panels.
+pub const DROP_PANEL: &str = "drop_panel";
+
+/// Arguments of [`DROP_PANEL`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropPanelArgs {
+    /// The id of the panel to drop from the set.
+    pub panel_id: String,
+}
+
 /// Arguments of [`DESCRIBE_CATALOG`]: none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DescribeCatalogArgs {}
@@ -50,9 +60,16 @@ mod tests {
     #[test]
     fn the_proposer_s_tools_are_named_in_snake_case_and_take_what_they_say() {
         assert_eq!(
-            [SET_PROPOSAL, DRAFT_PANEL, DESCRIBE_CATALOG],
-            ["set_proposal", "draft_panel", "describe_catalog"]
+            [SET_PROPOSAL, DRAFT_PANEL, DESCRIBE_CATALOG, DROP_PANEL],
+            [
+                "set_proposal",
+                "draft_panel",
+                "describe_catalog",
+                "drop_panel"
+            ]
         );
+        let dropped: DropPanelArgs = serde_json::from_str(r#"{"panel_id": "sprites"}"#).unwrap();
+        assert_eq!(dropped.panel_id, "sprites");
         assert_eq!(PROPOSE_PANEL, "propose_panel");
         let asked: ProposePanelArgs = serde_json::from_str(r#"{"goal": "play the game"}"#).unwrap();
         assert_eq!(

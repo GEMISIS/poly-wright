@@ -42,11 +42,12 @@
 //! creates, changes or starts something is refused ([`AWAITS_ANSWER`]).
 //! A panel the project already has is never proposed again, since "Create
 //! it" would have the designer rewrite it. Accepting saves the items (empty, through the store, so
-//! they can be undone), has the panel designer build the panels in one
-//! task, and lists the first tasks for the user to start one by one: no
-//! paid run starts from the one click. The question says only what this
+//! they can be undone), proposes the panels together, each with a draft
+//! the user looks at before any is built ([`crate::proposals::set`]), and
+//! lists the first tasks for the user to start one by one: nothing is
+//! built or run from the one click. The question says only what this
 //! proposal does ([`accept_effect`]): one that proposes no panel never
-//! mentions the panel designer. "Change something" sends the user's words
+//! mentions panels. "Change something" sends the user's words
 //! back to the agent, which proposes again.
 
 use std::collections::BTreeSet;
@@ -61,14 +62,11 @@ use polywright_core::item::ItemKey;
 use polywright_core::kind::KindCatalog;
 use polywright_core::{ConversationId, QuestionId};
 
+use crate::context;
 use crate::conversation::Purpose;
 use crate::fence::MAX_NEW_PANELS;
-use crate::generate::NO_DESIGNER;
-use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
-use crate::setup_flow::setup_args;
 use crate::starting::FIX_PROPOSAL;
-use crate::tasks::After;
 use crate::turn::conversation;
 
 /// How the invitation starts when the panels have agent buttons and each
@@ -116,9 +114,6 @@ pub(crate) const FIRST_TASKS: &str = "First tasks, when you're ready:";
 
 /// How the card listing the first tasks ends.
 pub(crate) const START_ONE: &str = "Ask for one by name to start it.";
-
-/// The title of the panel designer's task for the structure's panels.
-pub(crate) const PANELS_TITLE: &str = "Build the first panels";
 
 /// Why a structure with nothing in it is refused.
 pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one item, panel or task";
@@ -312,9 +307,9 @@ impl Service {
     }
 
     /// The user accepted the structure `proposal` for `call` in `id`: save
-    /// its items, have the panel designer build its panels, list its tasks,
-    /// and tell the agent what happened. Runs off the dispatcher, since
-    /// starting a task runs git.
+    /// its items, propose its panels as a set, list its tasks, and tell
+    /// the agent what happened. Runs off the dispatcher, since saving
+    /// items writes files.
     pub(crate) fn structure_accepted(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -371,26 +366,21 @@ impl Service {
             lines.push(format!("Items not saved: {}.", failed.join("; ")));
         }
         if !args.panels.is_empty() {
+            // The panels are proposed together, each with its draft, and
+            // built only once the user says so.
             let ids: Vec<String> = args.panels.iter().map(|panel| panel.id.clone()).collect();
-            let mut dispatch = setup_args(PANEL_DESIGNER, PANELS_TITLE, panels_task(&args, &made));
-            dispatch.new_panels = ids.clone();
-            dispatch.items = made.clone();
-            let designer = self.catalog.specialist(PANEL_DESIGNER).cloned();
-            let started = designer
-                .ok_or_else(|| NO_DESIGNER.to_string())
-                .and_then(|definition| {
-                    self.begin_call(id, call, dispatch, After::Report, definition)
-                });
-            match started {
-                Ok(task) => lines.push(format!(
-                    "The panel designer is building the panels {} (task {}).",
-                    ids.join(", "),
-                    task.0
-                )),
-                Err(problem) => lines.push(format!(
-                    "The panels couldn't be started: {problem} Ask for them any time."
-                )),
-            }
+            let words = {
+                let mut state = self.state();
+                context::requests(&conversation(&mut state, id).records).latest
+            };
+            let passed = panels_passed(&args, &made);
+            self.opened_proposal(Some(id.clone()), &words, None, Some(&passed), true);
+            lines.push(format!(
+                "The panels {} are proposed together, in a window of their own: the Panel \
+                 Proposer drafts each with the user, and none is built until they press Build \
+                 them. Say so in a sentence and leave the panels to it.",
+                ids.join(", ")
+            ));
         }
         if !args.tasks.is_empty() {
             let listed: Vec<String> = args
@@ -574,14 +564,14 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
 pub(crate) const NOTHING_RUNS: &str = "Nothing runs until you ask.";
 
 /// What accepting the structure `args` does, from what it proposes: a
-/// structure with no panel never mentions the panel designer. A proposal
+/// structure with no panel never mentions panels. A proposal
 /// always has something in it ([`EMPTY_STRUCTURE`]).
 pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
     let does = proposed(
         args,
         [
             "saves the items (empty, for you and the agents to fill)",
-            "has the panel designer build the panels",
+            "drafts the panels for you to look at before any is built",
             "lists the tasks for you to start one by one",
         ],
     );
@@ -592,7 +582,7 @@ pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
 pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
     let does = joined(&proposed(
         args,
-        ["save the items", "build the panels", "list the tasks"],
+        ["save the items", "draft the panels", "list the tasks"],
     ));
     let mut chars = does.chars();
     let first: String = chars
@@ -626,9 +616,9 @@ fn joined(parts: &[&str]) -> String {
     }
 }
 
-/// The panel designer's task for the structure's panels: each with what it
-/// shows and edits, bound to the items just made.
-pub(crate) fn panels_task(args: &ProposeStructureArgs, made: &[String]) -> String {
+/// What the Panel Proposer is passed of the structure's panels: each with
+/// what it shows and edits, and the items just made.
+pub(crate) fn panels_passed(args: &ProposeStructureArgs, made: &[String]) -> String {
     let panels: Vec<String> = args
         .panels
         .iter()
@@ -642,8 +632,8 @@ pub(crate) fn panels_task(args: &ProposeStructureArgs, made: &[String]) -> Strin
         })
         .collect();
     let mut text = format!(
-        "Build the first panels of this project, one per tool or editor, as the user approved \
-         them:\n{}",
+        "The user approved these first panels of the project, one per tool or editor. \
+         Propose each, keeping its id:\n{}",
         panels.join("\n")
     );
     if !made.is_empty() {
