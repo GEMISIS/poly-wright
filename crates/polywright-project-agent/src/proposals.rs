@@ -42,6 +42,7 @@ use crate::service::Service;
 mod brief;
 pub(crate) mod build;
 mod draft;
+pub(crate) mod needs;
 mod request;
 
 pub(crate) use brief::command_key;
@@ -242,6 +243,7 @@ impl Service {
             brief: None,
             draft: None,
             state: ProposalState::Open,
+            made: 0,
             at: Utc::now(),
         };
         // Kept before its conversation's first record, which is written
@@ -385,7 +387,11 @@ impl Service {
         if !problems.is_empty() {
             return Err(format!("{}\n- {}", brief::FIX_BRIEF, problems.join("\n- ")));
         }
-        proposals.change(&proposal.id, |proposal| proposal.brief = Some(args));
+        // A proposal written again says anew what is still to be made.
+        proposals.change(&proposal.id, |proposal| {
+            proposal.brief = Some(args);
+            proposal.made = 0;
+        });
         self.list_proposals();
         Ok(brief::KEPT.to_string())
     }
@@ -426,5 +432,7 @@ impl Service {
 
 #[cfg(test)]
 mod build_tests;
+#[cfg(test)]
+mod needs_tests;
 #[cfg(test)]
 mod tests;

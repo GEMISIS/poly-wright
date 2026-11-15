@@ -140,6 +140,7 @@ fn open(stage: &mut Stage, drafted: bool) {
             hash: "gallery".to_owned(),
         }),
         state: ProposalState::Open,
+        made: 0,
         at: Utc::now(),
     };
     let mut messages = vec![said(Role::User, &proposal.words)];

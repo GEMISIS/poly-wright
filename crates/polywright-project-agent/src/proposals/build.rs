@@ -31,6 +31,7 @@ use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::Subject;
 use serde_json::{Value, json};
 
+use super::needs::{Made, made_by};
 use crate::context_mcp::PlannedMain;
 use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
@@ -48,9 +49,6 @@ pub(crate) const NO_DRAFT: &str = "This proposal has no draft that passed the ch
     what you want in it, and build it once its draft is drawn.";
 /// Why a proposal that is building is not built again.
 pub(crate) const BUILDING: &str = "This proposal is being built already.";
-/// Why a proposal that needs things first is not built yet.
-pub(crate) const NEEDS_NEXT: &str = "This proposal needs things made first, which PolyWright \
-    can't do from here yet. Ask the proposer for a version that uses what the project has.";
 /// What a draft the project moved on from says, before the problems.
 pub(crate) const STALE: &str = "The project changed since this draft was drawn, so it no \
     longer checks. Ask the proposer to update it:";
@@ -137,7 +135,11 @@ impl Service {
                 });
                 self.list_proposals();
             }
-            Err(why) => refuse(why),
+            Err(why) => {
+                // What was made before it stopped is kept, and said.
+                self.list_proposals();
+                refuse(why);
+            }
         }
     }
 
@@ -150,12 +152,6 @@ impl Service {
         let (Some(brief), Some(draft)) = (&proposal.brief, draft) else {
             return Err(NO_DRAFT.to_string());
         };
-        if !brief.needs_first.is_empty() {
-            return Err(NEEDS_NEXT.to_string());
-        }
-        // The project may have moved since the draft was drawn.
-        self.check_draft(proposal, &draft)
-            .map_err(|problems| format!("{STALE}\n{problems}"))?;
         // It reports where it was asked for, else where the user is.
         let conversation = {
             let state = self.state();
@@ -165,6 +161,15 @@ impl Service {
                 .or_else(|| state.current.clone())
         };
         let conversation = conversation.ok_or_else(|| NOWHERE.to_string())?;
+        // What it needs first is made first; an agent's part of that is a
+        // task, and the build goes on when it ends ([`super::needs`]).
+        let made = self.make_needs(proposal, &brief.needs_first, &conversation)?;
+        if let Made::Waiting(task) = made {
+            return Ok(task);
+        }
+        // The project may have moved since the draft was drawn.
+        self.check_draft(proposal, &draft)
+            .map_err(|problems| format!("{STALE}\n{problems}"))?;
         let designer = self.catalog.specialist(PANEL_DESIGNER).cloned();
         let definition = designer.ok_or_else(|| NO_DESIGNER.to_string())?;
         let title = format!("Build the {} panel", brief.title.trim());
@@ -260,7 +265,10 @@ impl Service {
     /// A designer task ended `status`: when it built a proposal, the
     /// proposal is done and forgotten once its panel was added, and open
     /// again, as it was, when the build failed or was stopped.
-    pub(crate) fn build_ended(&self, record: &TaskRecord, status: &TaskStatus) {
+    pub(crate) fn build_ended(self: &Arc<Self>, record: &TaskRecord, status: &TaskStatus) {
+        if let Some(id) = made_by(&record.constraints) {
+            return self.need_ended(&id, status);
+        }
         let Some(id) = built_by(&record.constraints) else {
             return;
         };
@@ -274,5 +282,22 @@ impl Service {
             }
         }
         self.list_proposals();
+    }
+
+    /// The task that made one of the proposal `id`'s needs ended `status`:
+    /// made, the build the user started goes on with what comes next;
+    /// otherwise it stops there, and the proposal is open again with what
+    /// was made kept, for Build it to take up.
+    fn need_ended(self: &Arc<Self>, id: &ProposalId, status: &TaskStatus) {
+        let made = *status == TaskStatus::Succeeded;
+        let changed = self.panels.proposals.change(id, |proposal| {
+            proposal.state = ProposalState::Open;
+            proposal.made += usize::from(made);
+        });
+        self.list_proposals();
+        if made && changed.is_some() {
+            let id = id.clone();
+            self.spawn(Box::new(move |service| service.build_proposal(&id)));
+        }
     }
 }

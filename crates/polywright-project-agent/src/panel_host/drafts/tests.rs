@@ -76,6 +76,7 @@ fn drafting(spec: Option<&str>) -> Unit {
         }),
         draft: None,
         state: ProposalState::Open,
+        made: 0,
         at: chrono::Utc::now(),
     };
     let proposals = &unit.service.panels.proposals;

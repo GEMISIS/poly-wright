@@ -79,6 +79,10 @@ pub struct PanelProposal {
     /// Where it stands.
     #[serde(default)]
     pub state: ProposalState,
+    /// How many of what its brief says the project needs first are made:
+    /// a build that stopped part way is taken up from here.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub made: usize,
     /// When it was asked for.
     pub at: DateTime<Utc>,
 }
@@ -98,6 +102,11 @@ impl PanelProposal {
             }
         }
     }
+}
+
+/// Whether `count` is none, which is not written.
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// The most characters of the user's words a proposal with no brief yet

@@ -18,6 +18,7 @@ pub(crate) fn proposal(id: &str, state: ProposalState) -> PanelProposal {
         brief: None,
         draft: None,
         state,
+        made: 0,
         at: chrono::Utc::now(),
     }
 }

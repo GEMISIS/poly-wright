@@ -15,6 +15,7 @@ fn proposal(words: &str) -> PanelProposal {
         brief: None,
         draft: None,
         state: ProposalState::Open,
+        made: 0,
         at: Utc::now(),
     }
 }

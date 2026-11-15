@@ -323,7 +323,8 @@ fn build_it_is_off_until_there_is_a_draft_to_build_and_says_why() {
     rig.emit(opened(&open, Vec::new(), None));
     frames(&mut rig);
     assert!(off(&rig));
-    // Drafted, but it needs things made first.
+    // Drafted: it can be built, what it needs first included (Build it
+    // makes that first).
     let drafted = |brief: ProposalBrief| PanelProposal {
         brief: Some(brief),
         draft: Some(Draft {
@@ -335,9 +336,8 @@ fn build_it_is_off_until_there_is_a_draft_to_build_and_says_why() {
     listed(&mut rig, vec![drafted(brief())]);
     rig.emit(opened(&open, Vec::new(), Some(DRAFT)));
     frames(&mut rig);
-    assert!(off(&rig));
-    // Drafted, with nothing to make first: it can be built, unless the
-    // proposer is still working.
+    assert!(!off(&rig));
+    // Unless the proposer is still working.
     let ready = drafted(ProposalBrief {
         needs_first: Vec::new(),
         ..brief()
