@@ -4829,7 +4829,8 @@ fn the_panel_guides_buttons_pass_the_check() {
         "add no status line",
         "never ctl.create",
         "A job that runs a command gets its Run button, one per command",
-        "the fewest that do the job",
+        "one for each thing the panel's user starts, and no more",
+        "a button with `input` has a fifth, `input`, the text the user typed",
         "no `view.log` of a command unless asked",
     ] {
         assert!(guide.contains(said), "{said}");
@@ -5144,6 +5145,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         "item-clip-timeline",
         "task-board",
         "check-runner",
+        "workspace",
         "diagram",
     ] {
         assert!(guide.contains(&format!("\n## {preset}\n")), "{preset}");
@@ -5184,7 +5186,16 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // And a sentence for an agent button's `copy`: what its agent places.
     // And one for the built-in agent a copy button names when the
     // project has none.
-    assert!(guide.len() < 24_400, "{} bytes", guide.len());
+    // Two kilobytes for a place to work in: the workspace preset (a live
+    // view, values to edit, a request box), the request box's syntax and
+    // when to use one. A panel asked for "to work on the game" came out
+    // as source files in tabs, then as four fixed-prompt buttons, because
+    // the guide said "the fewest that do the job" and showed neither.
+    assert!(guide.len() < 26_800, "{} bytes", guide.len());
+    assert!(guide.contains("`input` gives it a request box above it"));
+    assert!(guide.contains("never a row of buttons with prompts you guessed"));
+    assert!(guide.contains("A preset is where a panel starts, never all it may hold"));
+    assert!(!guide.contains("the fewest that do the job"));
     assert!(guide.contains("name the built-in `item-writer`"));
     assert!(guide.contains("Never two buttons on one panel with the same pack and settings"));
     assert!(guide.contains("`copy` (a key or a `$selection`) hands the agent an item to place"));

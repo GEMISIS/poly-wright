@@ -233,6 +233,48 @@ bundles:
           bind: { item: "${command}" }
           controllers: [ctl.run]
 
+  workspace:
+    summary: "A place to work on what the project makes: it running live, the values that shape it editable beside it, and a request box for the agent that changes it"
+    params:
+      type: object
+      required: [command, agent, kind]
+      properties:
+        command: { type: string, description: "the command item that runs it with a live view (its key)" }
+        agent: { type: string, description: "the agent that changes it, by id" }
+        kind: { type: string, description: "the kind whose items hold the values that shape it" }
+      additionalProperties: false
+    spec:
+      layout:
+        split:
+          direction: horizontal
+          ratio: 0.62
+          a: { split: { direction: vertical, ratio: 0.66, a: live, b: ask } }
+          b: { split: { direction: vertical, ratio: 0.35, a: items, b: values } }
+      selections:
+        picked: { kind: "${kind}", default: first }
+      components:
+        - slot: live
+          component: view.preview_frame
+          props: { command: "${command}" }
+          controllers: [{ pack: ctl.run, command: "${command}", label: Play }]
+        - slot: ask
+          component: view.agent_status
+          bind: { item: "agent/${agent}" }
+          controllers:
+            - pack: ctl.invoke
+              agent: "${agent}"
+              input: { placeholder: "Describe the change you want" }
+              prompt: "{{input}}"
+              label: Send
+        - slot: items
+          component: view.table
+          bind: { items: ["${kind}"] }
+          controllers: [{ pack: ctl.select, into: picked }]
+        - slot: values
+          component: view.field_grid
+          bind: { item: $picked }
+          controllers: [ctl.field_edit]
+
   diagram:
     summary: "A Mermaid diagram drawn from a document: the fenced mermaid block of a Markdown file (file/docs/<name>.md)"
     params:
