@@ -92,7 +92,11 @@ impl Service {
         let mut doc = panel::from_text(&state.panel)
             .map(|file| file.doc)
             .unwrap_or_default();
+        let before = doc.clone();
         merge_patch(&mut doc, args.patch.as_ref().unwrap_or(&Value::Null));
+        if let Some(why) = crate::proposals::reworked(&before, &doc) {
+            return Err(crate::proposals::rework_refused(id, &why));
+        }
         let summary = match args.summary.trim() {
             "" => "changed by the Project Agent",
             summary => summary,

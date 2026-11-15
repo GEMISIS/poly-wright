@@ -23,6 +23,7 @@ fn a_scope_says_what_may_change_and_what_is_context() {
     let scope = Scope {
         panels: ids(&["roadmap"]),
         new: 1,
+        in_place: false,
         existing: ids(&["architecture", "roadmap", "tests"]),
     };
     assert_eq!(
@@ -47,6 +48,7 @@ fn a_scope_lets_in_its_panels_and_as_many_new_ones_as_it_allows() {
         panels: ids(&["roadmap"]),
         new: 2,
         existing: ids(&["roadmap", "tests"]),
+        in_place: false,
     };
     let mut owned = scope.panels.clone();
     assert_eq!(scope.refuses("roadmap", &mut owned), None);
@@ -177,10 +179,34 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
             panels: ids(&["open-todos", "roadmap", "tests"]),
             new: NEW_PANELS,
             existing: existing.clone(),
+            in_place: false,
         }
     );
     let none = service.designer_scope(&["A new panel"]);
     assert!(none.panels.is_empty());
+
+    // A task the Project Agent dispatched changes the panels it names in
+    // place and adds none. PolyWright's line saying so names no panel:
+    // only the task's own words do.
+    let line = crate::proposals::IN_PLACE;
+    let in_place = service.designer_scope(&["Retitle the roadmap", line]);
+    assert_eq!(
+        in_place,
+        Scope {
+            panels: ids(&["roadmap"]),
+            new: 0,
+            existing: existing.clone(),
+            in_place: true,
+        }
+    );
+    // The panel it names is its own, and no new one is.
+    let mut owned = BTreeSet::new();
+    assert_eq!(in_place.refuses("roadmap", &mut owned), None);
+    assert_eq!(owned, ids(&["roadmap"]));
+    assert_eq!(
+        in_place.refuses("fresh", &mut owned).as_deref(),
+        Some("this run may create at most 0 new panels")
+    );
 
     // A new project's starting panels, PolyWright's own task: new panels
     // only, even when its title names one.

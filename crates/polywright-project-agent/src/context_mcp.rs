@@ -1018,7 +1018,8 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         notes,
     } = check_panel(run, args)?;
     let root = copy(run)?;
-    if let Some(refused) = may_write(run, root, &file.id) {
+    if let Some(refused) = may_write(run, root, &file.id).or_else(|| in_place::reworked(run, &file))
+    {
         return Err(refused);
     }
     if !errors.is_empty() {
@@ -1046,6 +1047,7 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
 
 mod args;
 pub(crate) mod docs;
+mod in_place;
 mod join;
 mod look;
 mod model;

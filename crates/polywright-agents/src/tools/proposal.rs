@@ -5,12 +5,46 @@
 //! changes nothing in the project until the user builds it.
 
 use polywright_backend::ToolSpec;
-use polywright_backend::tools::{DESCRIBE_CATALOG, DRAFT_PANEL, READ_PANEL, SET_PROPOSAL};
+use polywright_backend::tools::{
+    DESCRIBE_CATALOG, DRAFT_PANEL, PROPOSE_PANEL, READ_PANEL, SET_PROPOSAL,
+};
 use serde_json::json;
 
 use super::{check_environment, find_items, list_dir, panel_id, read_file, search_files, spec};
 
 /// The Panel Proposer's tools.
+/// propose_panel: the Project Agent's way to a new panel or a rework of
+/// one, which opens a proposal and writes nothing.
+pub(super) fn propose_panel() -> ToolSpec {
+    spec(
+        PROPOSE_PANEL,
+        "Open a proposal for a new panel, or for a rework of one that exists. The Panel \
+         Proposer works the panel out with the user in the proposal's own window, shows them a \
+         draft drawn with the project's real items, and builds nothing until they press Build \
+         it. Answers at once: say in a sentence that the proposal is open, and leave the panel \
+         to it. One panel per call.",
+        json!({
+            "type": "object",
+            "properties": {
+                "goal": {
+                    "type": "string",
+                    "description": "What the user wants the panel for, as far as they said: the work they want to do in it, never how the panel should be laid out or what it must not have."
+                },
+                "panel": {
+                    "type": "string",
+                    "description": "The existing panel to rework, by id. Leave it out for a new panel."
+                },
+                "findings": {
+                    "type": "string",
+                    "description": "What you found that the proposer should know: which files run the thing, which commands and items there are for it, what the app lacks (a live view client). Facts only."
+                }
+            },
+            "required": ["goal"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 pub(crate) fn panel_proposer() -> Vec<ToolSpec> {
     vec![
         read_file(),

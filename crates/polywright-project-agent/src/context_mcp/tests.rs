@@ -977,6 +977,62 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
 }
 
 #[test]
+fn a_designer_changing_panels_in_place_may_not_rework_one() {
+    let f = fixture();
+    // The project keeps `shots`, committed, and `notes`, on this machine.
+    let keep = |id: &str, storage: PanelStorage| {
+        let file = polywright_core::panel::from_text(&spec(id)).unwrap();
+        polywright_core::panel::write_panel(f.root(), storage, &file).unwrap();
+    };
+    keep("shots", PanelStorage::Committed);
+    keep("notes", PanelStorage::Local);
+    let table = |id: &str| {
+        format!(
+            "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    \
+             component: view.table\n    bind: {{ items: [shot] }}\n"
+        )
+    };
+    let panels = || vec!["shots".to_owned(), "notes".to_owned(), "fresh".to_owned()];
+    // A run that may rework writes the table.
+    f.desk(|desk| desk.panels = panels());
+    let (written, error) = f.call("write_panel_spec", json!({"spec": table("shots")}));
+    assert!(!error, "{written}");
+    // One that changes panels in place is refused it, for either panel,
+    // against the panel as the project has it, with why.
+    f.desk(|desk| {
+        desk.panels = panels();
+        desk.panels_in_place = true;
+    });
+    for id in ["shots", "notes"] {
+        let (refused, error) = f.call("write_panel_spec", json!({"spec": table(id)}));
+        assert!(error, "{refused}");
+        assert_eq!(refused["error"]["code"], "OutOfScope", "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert_eq!(
+            message,
+            format!(
+                "this run changes the panel {id} in place, and this write reworks it: its main \
+                 part shows view.table in place of view.field_grid"
+            )
+        );
+        let expected = refused["error"]["expected"].as_str().unwrap();
+        assert!(expected.contains("agreed with the user as a proposal first"));
+    }
+    // A small change is written.
+    let retitled = spec("shots").replace("title: Shots", "title: Every shot");
+    let (written, error) = f.call("write_panel_spec", json!({"spec": retitled}));
+    assert!(!error, "{written}");
+    // A panel the project lacks, or keeps as a file that is no panel, has
+    // nothing to rework: the fence and the check speak for those.
+    let (fresh, error) = f.call("write_panel_spec", json!({"spec": table("fresh")}));
+    assert!(!error, "{fresh}");
+    let broken = polywright_core::panel::panel_path(f.root(), PanelStorage::Committed, "shots");
+    std::fs::write(broken, "panel_id: [").unwrap();
+    let (written, error) = f.call("write_panel_spec", json!({"spec": table("shots")}));
+    assert!(!error, "{written}");
+}
+
+#[test]
 fn a_designer_writes_its_panels_and_as_many_new_ones_as_its_desk_allows() {
     let f = fixture();
     // The project has the panel `locked` already.

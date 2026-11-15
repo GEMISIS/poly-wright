@@ -35,6 +35,8 @@ The user's message says what to change, or answers a question of yours. Call set
 - Never stand in for the thing with its source files or a document about it: code in a text view is not a place to work on a game, and neither is a page of guidance.
 - Where the user decides what to ask each time, give the agent one request box, never a row of buttons with prompts you guessed.
 - Bind the project's real kinds and items. Show what they have: the sprites they drew, the levels they laid out, the commands they run.
+- A visual editor (a tile map or level editor, sprite or pixel art, drawing, a timeline, a node canvas, image annotation, waveform editing) is drawn with PolyWright's native editors where they fit (a raster for pixel art, a tile grid for maps, lanes for clips) and a web view only for a canvas nothing native draws, with native forms and tables around it: never make do with a table or number inputs.
+- A panel that deploys, publishes, spends money or uses an account or credentials ("a panel to deploy to AWS", "a button that uploads the episode"): ask which account, which service and what each button may do, and draft that part only from the user's answer, never from a guess.
 - One panel. When the request is for two different tools, propose the one it leads with and say the other needs a proposal of its own.
 
 # The proposal (set_proposal)

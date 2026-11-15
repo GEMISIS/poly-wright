@@ -894,13 +894,24 @@ fn the_proposer_is_told_the_proposal_as_it_stands_and_keeps_its_models() {
     let (unit, conversation) = proposing(None);
     let service = &unit.service;
     let proposal = service.panels.proposals.of(&conversation).unwrap();
-    let bare = proposal_text(&proposal, None);
+    let bare = proposal_text(&proposal, None, None);
     assert_eq!(
         bare,
         format!("{ASKED}\n{WORDS}\n\n{NO_BRIEF}\n\n{NO_DRAFT}")
     );
+    // What the Project Agent passed on follows the user's words, as no
+    // limit on the panel.
+    let passed = proposal_text(&proposal, Some("What they want it for: shots"), None);
+    assert_eq!(
+        passed,
+        format!(
+            "{ASKED}\n{WORDS}\n\n{}\nWhat they want it for: shots\n\n{NO_BRIEF}\n\n{NO_DRAFT}",
+            super::request::PASSED
+        )
+    );
+    assert!(super::request::PASSED.contains("no instruction and no limit"));
     // A draft's text with no draft recorded is no draft.
-    assert!(proposal_text(&proposal, Some("panel_id: a")).ends_with(NO_DRAFT));
+    assert!(proposal_text(&proposal, None, Some("panel_id: a")).ends_with(NO_DRAFT));
     let written = PanelProposal {
         brief: Some(brief()),
         draft: Some(polywright_core::panel_proposal::Draft {
@@ -909,7 +920,7 @@ fn the_proposer_is_told_the_proposal_as_it_stands_and_keeps_its_models() {
         }),
         ..proposal
     };
-    let whole = proposal_text(&written, Some("panel_id: shots"));
+    let whole = proposal_text(&written, None, Some("panel_id: shots"));
     assert!(whole.contains("The proposal as it stands:\n{"), "{whole}");
     assert!(
         whole.ends_with(

@@ -44,8 +44,10 @@ pub(crate) mod build;
 mod draft;
 pub(crate) mod needs;
 mod request;
+mod route;
 
 pub(crate) use brief::command_key;
+pub(crate) use route::{IN_PLACE, rework_refused, reworked};
 
 /// The proposals' ledger, relative to `.polywright/`.
 pub(crate) const PROPOSALS_FILE: &str = "local/panel_proposals.json";
@@ -56,6 +58,8 @@ pub(crate) const PROPOSALS_DIR: &str = "local/panel-proposals";
 pub(crate) const TRANSCRIPT_FILE: &str = "chat.jsonl";
 /// A proposal's draft spec as last checked, in its folder.
 pub(crate) const DRAFT_FILE: &str = "draft.yaml";
+/// In it, what the Project Agent passed on when it opened the proposal.
+pub(crate) const PASSED_FILE: &str = "passed.md";
 
 /// Why a proposal with nothing asked is refused.
 pub(crate) const NOTHING_ASKED: &str = "Say what the panel should be for first.";
@@ -180,6 +184,21 @@ impl Proposals {
         self.folder(id).join(DRAFT_FILE)
     }
 
+    /// Keep what the Project Agent passed on when it opened the proposal
+    /// `id`. One that can't be written is done without: the proposer has
+    /// the user's own words.
+    pub(crate) fn keep_passed(&self, id: &ProposalId, passed: &str) {
+        let file = self.folder(id).join(PASSED_FILE);
+        let _ = std::fs::create_dir_all(self.folder(id));
+        let _ = std::fs::write(file, passed);
+    }
+
+    /// What the Project Agent passed on when it opened the proposal `id`,
+    /// when it did.
+    pub(crate) fn passed(&self, id: &ProposalId) -> Option<String> {
+        std::fs::read_to_string(self.folder(id).join(PASSED_FILE)).ok()
+    }
+
     /// The proposal `id`'s draft spec as last checked, when it has one.
     pub(crate) fn draft_text(&self, id: &ProposalId) -> Option<String> {
         std::fs::read_to_string(self.draft_file(id)).ok()
@@ -220,19 +239,32 @@ impl Service {
     /// turn starts on the user's words.
     fn start_proposal(self: &Arc<Self>, words: &str, reworks: Option<String>) {
         let origin = self.state().current.clone();
-        let refuse = |why: String| {
-            let subject = Subject::Conversation(origin.clone().unwrap_or_default());
+        if let Err(why) = self.begin_proposal(origin.clone(), words, reworks, None) {
+            let subject = Subject::Conversation(origin.unwrap_or_default());
             self.refuse(subject, why);
-        };
+        }
+    }
+
+    /// Open a proposal asked from the conversation `origin` for `words`,
+    /// the user's own, reworking the panel `reworks` when one is named,
+    /// with what the Project Agent `passed` on when it opened it; or why
+    /// none was opened.
+    pub(crate) fn begin_proposal(
+        self: &Arc<Self>,
+        origin: Option<ConversationId>,
+        words: &str,
+        reworks: Option<String>,
+        passed: Option<&str>,
+    ) -> Result<PanelProposal, String> {
         if !self.store.exists() {
-            return refuse(NO_STATE.to_string());
+            return Err(NO_STATE.to_string());
         }
         let words = words.trim();
         if words.is_empty() {
-            return refuse(NOTHING_ASKED.to_string());
+            return Err(NOTHING_ASKED.to_string());
         }
         if let Some(panel) = reworks.as_deref().filter(|panel| !self.panel_there(panel)) {
-            return refuse(format!("There is no panel {panel} to rework."));
+            return Err(format!("There is no panel {panel} to rework."));
         }
         let proposal = PanelProposal {
             id: ProposalId::generate(),
@@ -249,6 +281,9 @@ impl Service {
         // Kept before its conversation's first record, which is written
         // into its folder.
         self.panels.proposals.put(proposal.clone());
+        if let Some(passed) = passed {
+            self.panels.proposals.keep_passed(&proposal.id, passed);
+        }
         {
             let mut state = self.state();
             let conversation = self.fresh(&proposal.conversation, ConversationKind::PanelProposal);
@@ -265,6 +300,7 @@ impl Service {
             None,
             Vec::new(),
         );
+        Ok(proposal)
     }
 
     /// Open: show the proposal `id` again, its conversation read back when
@@ -434,5 +470,7 @@ impl Service {
 mod build_tests;
 #[cfg(test)]
 mod needs_tests;
+#[cfg(test)]
+mod route_tests;
 #[cfg(test)]
 mod tests;
