@@ -304,6 +304,10 @@ pub struct InvokeAsk {
     /// (its `pieces` param): each again (the default), the missing, or one
     /// more.
     pub pieces: crate::kind::pieces::PiecesAsk,
+    /// The keys of the items the button copies for its agent (its `copy`
+    /// param): source material to place where the prompt says, never what
+    /// the run changes.
+    pub copy: Vec<String>,
 }
 
 impl InvokeAsk {

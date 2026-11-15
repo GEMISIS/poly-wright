@@ -46,7 +46,7 @@ pub(crate) enum Purpose {
     /// The agent's own question, from ask_user.
     Ask,
     /// Guide me's confirmation before a dispatch.
-    Dispatch(DispatchArgs),
+    Dispatch(Box<DispatchArgs>),
     /// The Project Creator's proposal.
     Create(Proposal),
     /// The Project Creator's question whether to make the folder a git

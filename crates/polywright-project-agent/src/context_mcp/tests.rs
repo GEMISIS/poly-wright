@@ -1541,3 +1541,96 @@ fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_
     assert!(allows("items__look_panel"), "{allow:?}");
     assert!(!allows("items__propose_create"), "{allow:?}");
 }
+
+#[test]
+fn a_copy_is_proposed_into_a_new_item_and_onto_the_run_s_own_and_says_what_went() {
+    let f = fixture();
+    f.desk(|_| {});
+    // Mira is outside the run's scope: copied, she is only read. A shot
+    // calls her name its title and keeps her sheet as its frame.
+    let (made, error) = f.call(
+        "propose_copy",
+        json!({
+            "from": "character/mira", "kind": "shot", "id": "mira-shot",
+            "map": {"fields": {"name": "title"}, "parts": {"sheet": "frame"}},
+            "set": {"grid": []}, "note": "a shot of Mira"
+        }),
+    );
+    assert!(!error, "{made}");
+    assert_eq!(made["staged"], true);
+    assert_eq!(
+        made["copied"],
+        "Copied character/mira to shot/mira-shot: its fields title, grid; its parts frame."
+    );
+    // Onto the item it may change, what the shot does not take is named.
+    let (onto, error) = f.call(
+        "propose_copy",
+        json!({"from": "character/mira", "onto": "shot/opening", "fields": ["age", "name"],
+               "parts": ["sheet"], "map": {"parts": {"sheet": "frame"}}}),
+    );
+    assert!(!error, "{onto}");
+    let said = onto["copied"].as_str().unwrap();
+    assert!(
+        said.starts_with("Copied character/mira to shot/opening: its parts frame."),
+        "{said}"
+    );
+    assert!(
+        said.contains("Left out its field name: a shot has no field"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Left out its field age: character/mira has no field"),
+        "{said}"
+    );
+    let staged = f.staged();
+    assert_eq!(staged.len(), 2);
+    let Staged::Proposal { envelope, note, .. } = &staged[0] else {
+        panic!("{staged:?}")
+    };
+    assert_eq!(note, "a shot of Mira");
+    assert_eq!(
+        envelope.base_version, None,
+        "a copy into a new item has no base"
+    );
+    let Staged::Proposal { envelope, .. } = &staged[1] else {
+        panic!("{staged:?}")
+    };
+    assert_eq!(
+        envelope.base_version,
+        Some(1),
+        "the fed version of what it changes"
+    );
+    // Any other proposal says nothing of a copy.
+    let (set, _) = f.call(
+        "propose_set_field",
+        json!({"item": "shot/opening", "path": "/title", "value": "Dawn"}),
+    );
+    assert_eq!(set.get("copied"), None, "{set}");
+    // A copy the run's scope does not reach is refused at once: a kind it
+    // may not create, an item it may not change.
+    assert_eq!(
+        f.refused(
+            "propose_copy",
+            json!({"from": "shot/opening", "kind": "character"})
+        ),
+        "OutOfScope"
+    );
+    assert_eq!(
+        f.refused(
+            "propose_copy",
+            json!({"from": "shot/opening", "onto": "character/mira"})
+        ),
+        "OutOfScope"
+    );
+    assert_eq!(f.refused("propose_copy", json!({})), "SchemaViolation");
+    assert_eq!(
+        f.refused(
+            "propose_copy",
+            json!({"from": "shot/opening", "fields": "all"})
+        ),
+        "SchemaViolation"
+    );
+    assert_eq!(f.staged().len(), 3, "nothing refused is staged");
+    // Nothing is in the project until the run's proposals are placed.
+    assert!(!f.root().join("shot/mira-shot-frame.png").exists());
+}

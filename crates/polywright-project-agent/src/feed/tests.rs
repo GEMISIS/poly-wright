@@ -295,3 +295,68 @@ fn a_fixed_context_feeds_and_scopes_its_one_item() {
         .give_context(&task(), (&reader, &args), copy, &mut scoped(), &mut graph);
     assert_eq!(desk_of(&unit).unwrap().scope, RunScope::default());
 }
+
+#[test]
+fn what_a_task_copies_from_is_fed_to_read_and_left_out_of_its_scope() {
+    let unit = unit();
+    let copy = std::path::Path::new("/copy");
+    // The artist reads characters, so Mira and Ana are fed either way;
+    // copied, Mira is no longer one the run may change.
+    let args = polywright_backend::tools::DispatchArgs {
+        copy: vec!["character/mira".to_owned()],
+        ..handing("storyboard-artist", &["shot/opening"], None)
+    };
+    let mut graph = artist_graph();
+    unit.service.give_context(
+        &task(),
+        (&artist(), &args),
+        copy,
+        &mut Vec::new(),
+        &mut graph,
+    );
+    let desk = desk_of(&unit).unwrap();
+    assert!(desk.fed.contains_key("character/mira"), "still read");
+    assert!(!desk.scope.mutate_items.contains("character/mira"));
+    assert!(desk.scope.mutate_items.contains("character/ana"));
+    assert!(desk.scope.mutate_items.contains("shot/opening"));
+    // Named as what the task works on too, it stays the task's to change.
+    let both = polywright_backend::tools::DispatchArgs {
+        copy: vec!["shot/opening".to_owned()],
+        ..handing("storyboard-artist", &["shot/opening"], None)
+    };
+    let mut graph = artist_graph();
+    unit.service.give_context(
+        &task(),
+        (&artist(), &both),
+        copy,
+        &mut Vec::new(),
+        &mut graph,
+    );
+    assert!(
+        desk_of(&unit)
+            .unwrap()
+            .scope
+            .mutate_items
+            .contains("shot/opening")
+    );
+    // So is the item its output fills.
+    let filled = polywright_backend::tools::DispatchArgs {
+        copy: vec!["shot/opening".to_owned()],
+        ..handing("storyboard-artist", &[], Some("shot/opening"))
+    };
+    let mut graph = artist_graph();
+    unit.service.give_context(
+        &task(),
+        (&artist(), &filled),
+        copy,
+        &mut Vec::new(),
+        &mut graph,
+    );
+    assert!(
+        desk_of(&unit)
+            .unwrap()
+            .scope
+            .mutate_items
+            .contains("shot/opening")
+    );
+}

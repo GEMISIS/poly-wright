@@ -170,6 +170,16 @@ pub(super) fn all_specs() -> Vec<Value> {
     specs
 }
 
+/// A list of names, for a copy's fields, parts or links.
+fn names() -> Value {
+    json!({"type": "array", "items": {"type": "string"}})
+}
+
+/// A copy's renames of one sort: the copied item's name to the target's.
+fn renames() -> Value {
+    json!({"type": "object", "additionalProperties": {"type": "string"}})
+}
+
 /// Every tool's spec, unmarked.
 fn every_spec() -> Vec<Value> {
     let slot = || json!({"type": "string"});
@@ -194,6 +204,12 @@ fn every_spec() -> Vec<Value> {
             "kind": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object"},
             "on_duplicate": {"type": "string", "enum": ["ask", "reuse", "variant_of", "derived_from", "related_to", "create_anyway"]}
         })), &["kind"])}),
+        json!({"name": "propose_copy", "description": "Propose a copy of an item: into a new item (with a name, an id and files of its own) or onto one there is, of its kind or another. It carries the fields, the parts (each file written again as the target's own) and the links, as far as the target's kind takes them; the answer's `copied` says what went and what was left out, with why. With none of fields, parts and links given everything is carried; with any given, only what they name (\"*\" names all of its sort). `map` gives what a carried thing is called on the target, and `set` writes field values on top. The item copied is only read: this is how what the `copied` input holds is placed.", "inputSchema": object(proposal(json!({
+            "from": key(), "onto": key(), "kind": {"type": "string"}, "id": {"type": "string"},
+            "fields": names(), "parts": names(), "links": names(),
+            "map": object(json!({"fields": renames(), "parts": renames(), "links": renames()}), &[]),
+            "set": {"type": "object"}
+        })), &["from"])}),
         json!({"name": "propose_set_field", "description": "Propose a new value for one field, by JSON Pointer (/title). A field that sets a value an item's part is held to is the asker's: changing one on an item you did not make is refused.", "inputSchema": object(proposal(json!({"item": key(), "path": {"type": "string"}, "value": {"description": "Any JSON value; the kind's schema for the field checks it."}})), &["item", "path", "value"])}),
         json!({"name": "propose_set_asset", "description": "Propose pointing an item's slot at a file you wrote, by its project path.", "inputSchema": object(proposal(json!({"item": key(), "slot": slot(), "path": {"type": "string"}})), &["item", "slot", "path"])}),
         json!({"name": "propose_link", "description": "Propose a link from one item to another.", "inputSchema": object(link(), &["from", "link", "to"])}),

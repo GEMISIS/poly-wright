@@ -117,6 +117,7 @@ impl Service {
         }
         let creator = self.catalog.agent_creator.clone();
         let task = DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist: creator.id.clone(),
             title: "Design a specialist".to_string(),

@@ -310,6 +310,13 @@ pub struct DispatchArgs {
     /// when it declares one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<String, String>,
+    /// Items copied for this task, each as `kind/id`: source material to
+    /// place where the task says (into a new item, onto another, of the
+    /// same kind or another), never what the task changes. Their fields,
+    /// links and files go in its `copied` context, and its run places what
+    /// it carries with `propose_copy`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copy: Vec<String>,
     /// Set by PolyWright alone, for the repair of a part that broke its
     /// contract: what the part was first asked for. The task's plan keeps
     /// it, which is how landing knows the task is a repair.
@@ -1558,6 +1565,7 @@ mod tests {
         assert_eq!(
             args,
             DispatchArgs {
+                copy: Vec::new(),
                 repairing: None,
                 specialist: "coder".to_string(),
                 title: "Add a button".to_string(),
@@ -1834,6 +1842,7 @@ mod tests {
     #[test]
     fn arguments_serialize_back_to_what_the_model_sent() {
         let args = DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist: "coder".to_string(),
             title: "t".to_string(),

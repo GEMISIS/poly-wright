@@ -68,6 +68,7 @@ fn launch(specialist: &str) -> Launch {
     definition.id = specialist.to_string();
     Launch {
         args: DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist: specialist.to_string(),
             title: "A board".to_string(),

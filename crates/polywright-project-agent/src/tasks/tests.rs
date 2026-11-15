@@ -331,6 +331,7 @@ fn a_specialists_question_says_what_approve_does() {
 #[test]
 fn guide_me_asks_before_running_a_specialist() {
     let args = DispatchArgs {
+        copy: Vec::new(),
         repairing: None,
         specialist: "coder".to_string(),
         title: "Fix it".to_string(),

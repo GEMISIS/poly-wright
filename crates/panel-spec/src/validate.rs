@@ -841,6 +841,9 @@ impl Check<'_> {
             Some(item) => self.named_item("item", item, at),
             None => resolved.and_then(|r| r.kind.clone()),
         };
+        if let Some(copy) = attached.param_str("copy") {
+            self.named_item("copy", copy, at);
+        }
         let subjectless = attached.param_str("item").is_none()
             && attached.param_str("slice").is_none()
             && resolved.is_none();

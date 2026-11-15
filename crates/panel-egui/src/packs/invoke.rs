@@ -66,6 +66,20 @@ pub const NOTHING_TO_RUN: &str = "No command to run";
 /// Why an agent button with no prompt template is off (a spec the check
 /// never saw).
 pub const NO_PROMPT: &str = "This button has no prompt";
+
+/// Why a button that copies an item for its agent is off while the
+/// selection it copies from holds none.
+pub const NOTHING_COPIED: &str = "Select what to copy first";
+
+/// The items a button copies for its agent: its `copy` param, a key or
+/// what a `$selection` holds now; `None` for a button that copies none.
+fn copied(cx: &PackCx<'_>, state: &ViewState) -> Option<Vec<String>> {
+    let copy = cx.attached.param_str("copy")?;
+    Some(match copy.strip_prefix('$') {
+        Some(name) => state.selected(name).to_vec(),
+        None => vec![copy.to_owned()],
+    })
+}
 /// The button beside a running one that stops its work.
 pub const STOP: &str = "Stop";
 /// What a button whose work is going says.
@@ -323,6 +337,7 @@ impl ControllerPack for Invoke {
             .and_then(|name| name.strip_prefix('$'))
             .and_then(|name| state.region(name).cloned());
         let (items, only) = prompt::subject(cx.attached, cx.binding, state, slice);
+        let copy = copied(cx, state);
         let template = cx.attached.param_str("prompt").map(str::to_owned);
         let label = cx
             .attached
@@ -338,6 +353,7 @@ impl ControllerPack for Invoke {
             region,
             halo: cx.attached.params.get("halo").and_then(Value::as_f64),
             pieces: cx.attached.param_str("pieces").map(str::to_owned),
+            copy: copy.clone().unwrap_or_default(),
         };
         let key = request.key();
         let live = live_state(cx, cx.host.actions(), state, &key);
@@ -350,6 +366,8 @@ impl ControllerPack for Invoke {
             Some(format!("{CANT_RUN}: {why}"))
         } else if request.items.is_empty() && only {
             Some(select_first(cx))
+        } else if copy.is_some_and(|copy| copy.is_empty()) {
+            Some(NOTHING_COPIED.to_owned())
         } else {
             None
         };

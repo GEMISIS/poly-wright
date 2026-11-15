@@ -245,6 +245,7 @@ impl Service {
         };
         self.launch(Launch {
             args: DispatchArgs {
+                copy: Vec::new(),
                 repairing: None,
                 specialist: PANEL_DESIGNER.to_string(),
                 title: title.to_string(),

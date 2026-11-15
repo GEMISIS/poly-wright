@@ -139,6 +139,13 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
                 .to_owned(),
         );
     }
+    if !ask.copy.is_empty() {
+        parts.push(format!(
+            "Copied for this request, which the copied input describes: {}. It is what to \
+             place where the request says, never what to change.",
+            ask.copy.join(", ")
+        ));
+    }
     parts.join("\n\n")
 }
 
@@ -247,6 +254,7 @@ impl Service {
         };
         let (count, missing) = pieces_asked(ask, held);
         let args = DispatchArgs {
+            copy: ask.copy.clone(),
             repairing: None,
             specialist: ask.agent.clone(),
             title: task_title.clone(),
@@ -384,6 +392,15 @@ mod tests {
             ..whole
         };
         assert!(task_text(&silent).starts_with("Work on"));
+        // What it copies is named as what to place, never what to change.
+        let copying = InvokeAsk {
+            copy: vec!["enemy/slime".to_owned()],
+            ..ask(&[], None)
+        };
+        assert!(task_text(&copying).ends_with(
+            "Copied for this request, which the copied input describes: enemy/slime. It \
+                 is what to place where the request says, never what to change."
+        ));
     }
 
     #[test]

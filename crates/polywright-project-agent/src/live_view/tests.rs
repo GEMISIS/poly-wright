@@ -4,6 +4,7 @@ use super::*;
 
 fn args(live_view: bool) -> DispatchArgs {
     DispatchArgs {
+        copy: Vec::new(),
         repairing: None,
         specialist: "coder".to_string(),
         title: "Add a live view".to_string(),

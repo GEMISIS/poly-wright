@@ -364,6 +364,7 @@ impl Service {
         self.agents_starting(agents);
         for agent in agents {
             let args = DispatchArgs {
+                copy: Vec::new(),
                 repairing: None,
                 specialist: creator.id.clone(),
                 title: format!("Design the {} agent", agent.name),

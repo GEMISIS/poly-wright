@@ -224,6 +224,7 @@ pub(crate) fn brush() -> ModelInfo {
 /// A dispatch of `specialist` handing it `items`, filling `target`.
 pub(crate) fn handing(specialist: &str, items: &[&str], target: Option<&str>) -> DispatchArgs {
     DispatchArgs {
+        copy: Vec::new(),
         repairing: None,
         specialist: specialist.to_string(),
         title: "Draw the opening".to_string(),

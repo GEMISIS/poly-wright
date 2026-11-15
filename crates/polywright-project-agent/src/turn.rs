@@ -290,7 +290,7 @@ impl Service {
                 // Creating its worktree runs git: not on the dispatcher.
                 let (id, call) = (id.clone(), call.to_string());
                 self.spawn(Box::new(move |service| {
-                    service.dispatch_confirmed(&id, &call, args);
+                    service.dispatch_confirmed(&id, &call, *args);
                 }));
             }
             Purpose::Dispatch(_) => {

@@ -225,6 +225,44 @@ pub(super) struct Layer {
     pub note: String,
 }
 
+/// `propose_copy`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Copy {
+    /// The item copied.
+    pub from: String,
+    /// The item copied onto, when it is not a new one.
+    #[serde(default)]
+    pub onto: Option<String>,
+    /// The new item's kind, when it is not the copied item's.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The new item's id, when the run names one.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The fields carried.
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
+    /// The parts carried.
+    #[serde(default)]
+    pub parts: Option<Vec<String>>,
+    /// The links carried.
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+    /// What each is called on the target.
+    #[serde(default)]
+    pub map: panel_spec::slice::CopyMap,
+    /// Field values written on top.
+    #[serde(default)]
+    pub set: Map<String, Value>,
+    /// Where it goes; the run's default when left out.
+    #[serde(default)]
+    pub placement: Option<Placement>,
+    /// What it is.
+    #[serde(default)]
+    pub note: String,
+}
+
 /// `register_type`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

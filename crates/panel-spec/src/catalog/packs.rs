@@ -205,6 +205,13 @@ pub fn packs() -> Vec<PackSpec> {
                     "item": {"type": "string"},
                     "slot": {"type": "string"},
                     "slice": {"type": "string", "format": SELECTION_FORMAT},
+                    "copy": {
+                        "type": "string",
+                        "description": "An item copied for the agent, a key or a $selection: \
+                                        what its prompt says to place elsewhere (into a new \
+                                        item, onto another, of another kind), never what the \
+                                        run changes"
+                    },
                     "prompt": {
                         "type": "string",
                         "description": "A Mustache template: {{item.<field>}}, {{items}}, \

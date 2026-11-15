@@ -240,7 +240,8 @@ impl Service {
             return self.dispatch_edit((id, call), args);
         }
         if policy::ask_before_dispatch(&self.preferences(), self.spends(&args.specialist)) {
-            self.pose(id, call, self.question_for(&args), Purpose::Dispatch(args));
+            let question = self.question_for(&args);
+            self.pose(id, call, question, Purpose::Dispatch(Box::new(args)));
             return Ok(None);
         }
         let title = args.title.clone();
@@ -430,6 +431,13 @@ impl Service {
         context.extend(handed.guide.clone());
         context.extend(handed.animation.clone());
         context.extend(handed.pieces.clone());
+        // What it was handed to place elsewhere, not to change. A plan of
+        // an item's values places nothing: the part's own run gets it.
+        if !planning {
+            let copied = self.hand_copied(&args, &graph, &workspace.dir);
+            handed.attachments.extend(copied.attachments);
+            context.extend(copied.context);
+        }
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }

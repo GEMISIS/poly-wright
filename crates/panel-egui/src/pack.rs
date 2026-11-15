@@ -52,6 +52,10 @@ pub struct InvokeRequest {
     /// from the pack's `pieces` param: `remake` (each again, in place),
     /// `missing` (those whose file is gone) or `add` (one more).
     pub pieces: Option<String>,
+    /// The keys of the items it copies for its agent, from the pack's
+    /// `copy` param (a key, or what a `$selection` holds): source material
+    /// for the run to place, never what it changes.
+    pub copy: Vec<String>,
 }
 
 impl InvokeRequest {

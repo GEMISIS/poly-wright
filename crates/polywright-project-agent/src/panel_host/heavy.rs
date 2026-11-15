@@ -267,6 +267,7 @@ impl Service {
         let conversation = conversation.unwrap_or_else(|| self.open_conversation());
         let key = input.key().to_string();
         let args = DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist: polywright_agents::MEDIA_READER_ID.to_owned(),
             title: format!("{} on {key}", request.transform),

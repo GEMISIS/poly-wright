@@ -496,6 +496,7 @@ impl Service {
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         Launch {
             args: DispatchArgs {
+                copy: Vec::new(),
                 repairing: None,
                 specialist: CONFLICT_RESOLVER.to_string(),
                 title: format!("Settle {count} {}", plural(count, "conflict", "conflicts")),

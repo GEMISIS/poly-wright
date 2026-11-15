@@ -123,6 +123,7 @@ impl Service {
                     // What marks a task as a repair is PolyWright's own:
                     // a model's call never sets it.
                     let args = DispatchArgs {
+                        copy: Vec::new(),
                         repairing: None,
                         ..args
                     };
