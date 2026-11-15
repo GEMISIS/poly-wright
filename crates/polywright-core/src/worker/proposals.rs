@@ -27,6 +27,10 @@ pub enum ProposalCommand {
     /// Show a proposal: its conversation so far and its draft. Answers
     /// with [`ProposalEvent::Opened`]; starts nothing.
     Open(ProposalId),
+    /// Build the proposal's panel from its approved draft ("Build it"):
+    /// the panel designer starts from the draft, and the build reports in
+    /// the conversation the panel was asked for in.
+    Build(ProposalId),
     /// Set a proposal aside ("Not now"): it is kept, and its proposer
     /// stops working on it.
     Park(ProposalId),

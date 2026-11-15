@@ -40,6 +40,7 @@ use crate::ledger::Ledger;
 use crate::service::Service;
 
 mod brief;
+pub(crate) mod build;
 mod draft;
 mod request;
 
@@ -190,6 +191,7 @@ impl Service {
         match command {
             ProposalCommand::Start { words, reworks } => self.start_proposal(&words, reworks),
             ProposalCommand::Open(id) => self.open_proposal(&id),
+            ProposalCommand::Build(id) => self.build_proposal(&id),
             ProposalCommand::Park(id) => self.park_proposal(&id),
             ProposalCommand::Discard(id) => self.discard_proposal(&id),
         }
@@ -271,7 +273,7 @@ impl Service {
             return self.refuse(Subject::Settings, NO_SUCH_PROPOSAL.to_string());
         };
         let proposal = match proposal.state {
-            ProposalState::Open => proposal,
+            ProposalState::Open | ProposalState::Building { .. } => proposal,
             ProposalState::Parked => {
                 let opened = self.panels.proposals.change(id, |proposal| {
                     proposal.state = ProposalState::Open;
@@ -422,5 +424,7 @@ impl Service {
     }
 }
 
+#[cfg(test)]
+mod build_tests;
 #[cfg(test)]
 mod tests;

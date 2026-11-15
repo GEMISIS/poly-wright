@@ -163,6 +163,22 @@ fn a_proposal_is_read_back_as_it_was_kept_and_a_bare_one_fills_in() {
     assert!(text.contains(r#""need":"live_view""#), "{text}");
     assert!(text.contains(r#""state":"parked""#), "{text}");
     assert_eq!(serde_json::from_str::<PanelProposal>(&text).unwrap(), whole);
+    // One being built says which task builds it.
+    let building = PanelProposal {
+        state: ProposalState::Building {
+            task: crate::TaskId("task_b".to_owned()),
+        },
+        ..whole.clone()
+    };
+    let text = serde_json::to_string(&building).unwrap();
+    assert!(
+        text.contains(r#""state":{"building":{"task":"task_b"}}"#),
+        "{text}"
+    );
+    assert_eq!(
+        serde_json::from_str::<PanelProposal>(&text).unwrap(),
+        building
+    );
     // One kept before it had a brief, a draft or a state.
     let bare = r#"{"id": "pp_1", "words": "a panel", "conversation": "conv_p",
         "at": "2026-11-14T00:00:00Z"}"#;

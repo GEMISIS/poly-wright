@@ -105,7 +105,7 @@ impl PanelProposal {
 pub const TITLE_CHARS: usize = 48;
 
 /// Where a proposal stands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalState {
     /// Being discussed: its window is, or may be, open.
@@ -114,6 +114,13 @@ pub enum ProposalState {
     /// Set aside by the user ("Not now"): kept, and shown only when they
     /// ask for it.
     Parked,
+    /// Being built ("Build it"): the panel designer is making its panel
+    /// from the approved draft. Built, the proposal is done and forgotten;
+    /// a build that failed leaves it open again.
+    Building {
+        /// The task that builds it.
+        task: crate::TaskId,
+    },
 }
 
 /// A proposal's draft spec, as last checked: the file is kept beside the

@@ -18,8 +18,8 @@ use super::Rig;
 use crate::model::proposals::tests::{opened, proposal};
 use crate::screens::project::drawer::CLOSE as CLOSE_DRAWER;
 use crate::screens::project::proposal::{
-    ASSUMED, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, NEEDS, NEW_PANEL, NEW_PANEL_ABOUT, NO_DRAFT,
-    NOT_NOW, NOTHING_ADDED, PROPOSE, PROPOSER, PROPOSING,
+    ASSUMED, BEING_BUILT, BUILD, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, NEEDS, NEW_PANEL,
+    NEW_PANEL_ABOUT, NO_DRAFT, NOT_NOW, NOTHING_ADDED, PROPOSE, PROPOSER, PROPOSING,
 };
 use crate::tests::fixtures::text;
 
@@ -311,6 +311,61 @@ fn a_proposal_with_no_draft_says_so_and_one_that_stopped_says_why() {
 }
 
 #[test]
+fn build_it_is_off_until_there_is_a_draft_to_build_and_says_why() {
+    let mut rig = rig();
+    let off = |rig: &Rig| rig.control(BUILD).accesskit_node().is_disabled();
+    // No draft yet.
+    let open = asked(Some(ProposalBrief {
+        needs_first: Vec::new(),
+        ..brief()
+    }));
+    listed(&mut rig, vec![open.clone()]);
+    rig.emit(opened(&open, Vec::new(), None));
+    frames(&mut rig);
+    assert!(off(&rig));
+    // Drafted, but it needs things made first.
+    let drafted = |brief: ProposalBrief| PanelProposal {
+        brief: Some(brief),
+        draft: Some(Draft {
+            revision: 1,
+            hash: "h".to_owned(),
+        }),
+        ..open.clone()
+    };
+    listed(&mut rig, vec![drafted(brief())]);
+    rig.emit(opened(&open, Vec::new(), Some(DRAFT)));
+    frames(&mut rig);
+    assert!(off(&rig));
+    // Drafted, with nothing to make first: it can be built, unless the
+    // proposer is still working.
+    let ready = drafted(ProposalBrief {
+        needs_first: Vec::new(),
+        ..brief()
+    });
+    listed(&mut rig, vec![ready.clone()]);
+    frames(&mut rig);
+    assert!(!off(&rig));
+    rig.emit(Event::TurnStarted {
+        conversation: open.conversation.clone(),
+        turn: TurnId("turn_p".to_owned()),
+    });
+    frames(&mut rig);
+    assert!(off(&rig));
+    // Being built, the window says so and offers nothing more.
+    let building = PanelProposal {
+        state: ProposalState::Building {
+            task: polywright_core::TaskId("task_b".to_owned()),
+        },
+        ..ready
+    };
+    listed(&mut rig, vec![building]);
+    frames(&mut rig);
+    assert!(rig.has_label(BEING_BUILT));
+    assert!(!rig.has_label(BUILD) && !rig.has_label(NOT_NOW));
+    assert!(!rig.has_label(NOTHING_ADDED));
+}
+
+#[test]
 fn closing_keeps_the_proposal_waiting_and_not_now_or_discard_say_so_to_the_worker() {
     let mut rig = rig();
     let open = asked(Some(brief()));
@@ -346,10 +401,23 @@ fn closing_keeps_the_proposal_waiting_and_not_now_or_discard_say_so_to_the_worke
     frames(&mut rig);
     assert!(!rig.has_label(NOTHING_ADDED));
     assert!(proposal_commands(&rig).is_empty());
-    // Not now sets it aside; Discard throws it away.
+    // Not now sets it aside; Discard throws it away; Build it builds it.
+    let drafted = PanelProposal {
+        brief: Some(ProposalBrief {
+            needs_first: Vec::new(),
+            ..brief()
+        }),
+        draft: Some(Draft {
+            revision: 1,
+            hash: "h".to_owned(),
+        }),
+        ..open.clone()
+    };
+    listed(&mut rig, vec![drafted]);
     for (button, command) in [
         (NOT_NOW, ProposalCommand::Park(open.id.clone())),
         (DISCARD, ProposalCommand::Discard(open.id.clone())),
+        (BUILD, ProposalCommand::Build(open.id.clone())),
     ] {
         rig.emit(opened(&open, Vec::new(), Some(DRAFT)));
         frames(&mut rig);

@@ -689,4 +689,4 @@ mod left_out;
 mod owed;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

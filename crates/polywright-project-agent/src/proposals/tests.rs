@@ -27,7 +27,7 @@ use crate::tests::support::{Harness, Rig, Unit, call, calls, gated, reply};
 const WORDS: &str = "A panel where I can work on the shots";
 
 /// The proposal the proposer writes for [`WORDS`].
-fn brief() -> ProposalBrief {
+pub(super) fn brief() -> ProposalBrief {
     ProposalBrief {
         title: "Shots".to_owned(),
         panel_id: "shots".to_owned(),
@@ -52,7 +52,7 @@ fn brief() -> ProposalBrief {
 
 /// A spec of the panel `id` that checks against the story's kinds: the
 /// opening shot's fields, to edit.
-fn shots_spec(id: &str) -> String {
+pub(super) fn shots_spec(id: &str) -> String {
     format!(
         "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    \
          component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n    \
@@ -61,7 +61,7 @@ fn shots_spec(id: &str) -> String {
 }
 
 /// A rig for the story's project, its reasoner scripted with `steps`.
-fn story(steps: Vec<crate::tests::support::Step>) -> Rig {
+pub(super) fn story(steps: Vec<crate::tests::support::Step>) -> Rig {
     let rig = Rig::new(steps);
     with_story(&rig);
     rig
