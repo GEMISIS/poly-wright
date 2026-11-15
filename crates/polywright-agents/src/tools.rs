@@ -88,10 +88,10 @@ const FOCUS_HELP: &str = "What its work centres on, in plain words about the wor
     agent whose work goes wherever each task leads.";
 
 /// What `new_panels` on a dispatch means.
-const NEW_PANELS_HELP: &str = "For the panel_designer: the id of each new panel the task asks for, \
-    one per distinct tool or editor (a level editor and a sprite editor are two panels, never one \
-    tabbed panel), at most 6. It may create that many new panels, and one when this is left out; \
-    an existing panel it may change is named by its id in the task.";
+const NEW_PANELS_HELP: &str = "Leave it out: PolyWright sets it for the panels a setup or an \
+    accepted structure starts. A new panel goes through propose_panel, and a panel_designer \
+    task that names one here is refused; an existing panel it may change is named by its id in \
+    the task.";
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -135,6 +135,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         restore_panel(),
         report_bug(),
         propose_structure(),
+        proposal::propose_panel(),
     ]
 }
 
@@ -506,8 +507,7 @@ fn read_panel() -> ToolSpec {
     spec(
         READ_PANEL,
         "Read a panel as it is now: its version, its file and its assets (web/, transforms/, \
-         schemas/). To change it, dispatch the panel_designer and name the panel's id in the \
-         task.",
+         schemas/). To change it: a small change with edit_panel, a rework with propose_panel.",
         panel_id(),
     )
 }

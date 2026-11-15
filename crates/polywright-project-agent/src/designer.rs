@@ -109,6 +109,7 @@ impl Service {
             placement: Placement::Review,
             panels: known.scope.panels.iter().chain(&named).cloned().collect(),
             new_panels: known.scope.new.saturating_sub(named.len()),
+            panels_in_place: known.scope.in_place,
             local_panels: known.storage == PanelStorage::Local,
             workspace: Some(copy.to_path_buf()),
             ..RunDesk::default()

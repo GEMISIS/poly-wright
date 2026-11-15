@@ -225,6 +225,7 @@ impl Service {
         call: &str,
         args: DispatchArgs,
     ) -> Result<Option<String>, String> {
+        let args = self.routed(args)?;
         let problem = self.dispatch_problem(&args.specialist);
         let problem = problem.or_else(|| self.inputs_problem(&args));
         if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {

@@ -97,7 +97,7 @@ pub(crate) const AWAITS_ANSWER: &str = "The proposal is waiting for the user's a
 
 /// The tools refused while a structure is proposed ([`AWAITS_ANSWER`]):
 /// each creates, changes or starts something.
-pub(crate) const FENCED: [&str; 10] = [
+pub(crate) const FENCED: [&str; 11] = [
     polywright_backend::tools::DISPATCH_SPECIALIST,
     polywright_backend::tools::FOLLOW_UP_TASK,
     polywright_backend::tools::CREATE_SPECIALIST,
@@ -108,6 +108,7 @@ pub(crate) const FENCED: [&str; 10] = [
     polywright_backend::tools::KEEP_ATTACHMENT,
     polywright_backend::tools::EDIT_PANEL,
     polywright_backend::tools::RESTORE_PANEL,
+    polywright_backend::tools::PROPOSE_PANEL,
 ];
 
 /// How the card listing the first tasks starts.

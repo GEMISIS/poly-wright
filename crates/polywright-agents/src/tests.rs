@@ -8,8 +8,8 @@ use polywright_backend::tools::{
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
     DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK, FieldType,
     FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MERGE_ITEMS,
-    MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
-    PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposeProjectArgs,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PANEL, PROPOSE_PROJECT,
+    PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposePanelArgs, ProposeProjectArgs,
     ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     RUN_JOB, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, RunJobArgs,
@@ -328,7 +328,10 @@ fn every_project_agent_tool_matches_its_argument_type() {
     let new_panels = &dispatch.parameters["properties"]["new_panels"];
     assert_eq!(new_panels["maxItems"], 6);
     let says = new_panels["description"].as_str().unwrap();
-    assert!(says.contains("one per distinct tool or editor"), "{says}");
+    assert!(
+        says.contains("A new panel goes through propose_panel"),
+        "{says}"
+    );
     let seven = json!({"specialist": "panel_designer", "title": "t", "task": "t",
         "new_panels": ["a", "b", "c", "d", "e", "f", "g"]});
     assert!(check(&dispatch.parameters, &seven, "seven").is_err());
@@ -477,12 +480,32 @@ fn every_tool_schema_is_one_a_model_api_takes() {
 #[test]
 fn the_project_agent_has_no_way_to_write_a_panel() {
     let catalog = catalog();
-    let tools = &catalog.project_agent.tools;
-    assert!(tools.iter().all(|tool| tool.name != "propose_panel"));
-    // The panel format is the designer's, not the Project Agent's.
+    // The panel format is the designer's and the proposer's, not the
+    // Project Agent's.
     let instructions = &catalog.project_agent.instructions;
     assert!(!instructions.contains(&crate::guide::panel_guide()));
-    assert!(!instructions.contains("propose_panel"));
+    // Its one way to a new panel opens a proposal, which takes what the
+    // user wants and what was found: no spec, no layout, no limits.
+    let tools = &catalog.project_agent.tools;
+    let propose = tools
+        .iter()
+        .find(|tool| tool.name == PROPOSE_PANEL)
+        .unwrap();
+    let properties = propose.parameters["properties"].as_object().unwrap();
+    let taken: Vec<&str> = properties.keys().map(String::as_str).collect();
+    assert_eq!(taken, ["findings", "goal", "panel"]);
+    assert_eq!(propose.parameters["required"], json!(["goal"]));
+    holds::<ProposePanelArgs>(
+        tools,
+        PROPOSE_PANEL,
+        json!({"goal": "play the game", "panel": "gameplay", "findings": "run.sh starts it"}),
+    );
+    // The instructions route a new panel and a rework to it, and never
+    // to the designer.
+    assert!(instructions.contains("call propose_panel with what they asked for"));
+    assert!(
+        instructions.contains("never dispatch the `panel_designer` for a new panel or a rework")
+    );
 }
 
 #[test]
@@ -791,7 +814,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             PANEL_VERSIONS,
             RESTORE_PANEL,
             REPORT_BUG,
-            PROPOSE_STRUCTURE
+            PROPOSE_STRUCTURE,
+            PROPOSE_PANEL
         ]
     );
     assert_eq!(
@@ -900,15 +924,16 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "their conversation would be included",
         "exclude it in the Report dialog",
         "never say a report was filed",
-        "dispatch the `panel_designer`",
+        "call propose_panel with what they asked for and what you found",
         "Make a panel that",
         "name the panel's id in the task",
         "never a message through chat",
         "`agent` sink",
-        "read it with read_panel; to change it, dispatch the `panel_designer`",
-        "You never write a panel yourself, however small",
+        "A small change to a panel that exists you make yourself with edit_panel",
+        "Read the panel first with read_panel, and never rebuild it from memory",
+        "PolyWright refuses an edit that reworks the panel",
         "tell the user plainly what went wrong",
-        "Never ask it to rebuild a panel from memory",
+        "It changes that panel in place, adds none, and reads the panel as it is",
         "restore the matching one with restore_panel",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
@@ -1001,26 +1026,31 @@ fn the_project_agent_asks_before_dispatching_an_unclear_request() {
         "The specialists ask the user too, under the same rules",
         "Call check_environment when the answer depends on the user's own setup",
         "the panels in the `panels` context",
-        "or each new panel you name in `new_panels` (one per distinct tool or editor",
     ] {
         at(phrase);
     }
     assert!(at("# Information before questions") < at("Before you dispatch any task"));
-    // A panel: what it shows, its data and its controls, asked about first.
+    // A panel is agreed as a proposal, whatever the user's autonomy: the
+    // Project Agent opens it and asks nothing the proposer will.
     for phrase in [
-        "first make sure you know what it should show, where its data comes from, and what its controls do",
-        "Look first: the project's files, check_environment, and the panels that exist",
-        "make a panel to deploy to AWS",
-        "one-way doors always",
-        "Autonomous decides, records the assumption with record_assumption, and keeps it revertible",
-        "and the answers and assumptions it rests on",
+        "A panel is agreed with the user before it is built",
+        "builds nothing until they press Build it",
+        "never ask the questions the proposer will ask",
+        "Look first only as far as it helps the proposer",
+        "One panel per proposal",
+        "the proposer asks which account, which service and what the button may do",
     ] {
         at(phrase);
     }
-    assert!(
-        at("ask before dispatching: one-way doors always")
-            < at("Then dispatch the `panel_designer`")
-    );
+    // What a panel that touches an account may do is asked by the proposer.
+    let proposer = &catalog.panel_proposer.instructions;
+    for phrase in [
+        "a panel to deploy to AWS",
+        "ask which account, which service and what each button may do",
+        "never from a guess",
+    ] {
+        assert!(proposer.contains(phrase), "says {phrase:?}");
+    }
 }
 
 #[test]
@@ -1155,7 +1185,7 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
     assert!(!text.contains("recurring in this project"));
     assert!(!text.contains("For a small panel you can write yourself"));
     let read = &tool(&catalog.project_agent.tools, READ_PANEL).description;
-    assert!(read.contains("dispatch the panel_designer"), "{read}");
+    assert!(read.contains("a rework with propose_panel"), "{read}");
 }
 
 #[test]
@@ -1247,7 +1277,7 @@ fn the_project_agent_makes_a_mock_s_change_in_the_real_source() {
         "`[change request from panel \"<title>\" (<id>) ...] ...`",
         "Dispatch a task that makes the change in the project's real source",
         "not only for code",
-        "follow it up with the `panel_designer` (follow_up_task) to redraw the mock",
+        "follow it up with the `panel_designer` (follow_up_task), naming the mock's panel id in the task, to redraw the mock",
         "Never only edit the mock.",
         // What landed is what the task says landed.
         "What landed is what the task's card and its report (task_status) say landed",
@@ -1269,12 +1299,17 @@ fn the_project_agent_never_assumes_a_project_is_software() {
         "the user's partner for this project",
         "You don't do the work yourself",
         "\"keep the intro under a minute\"",
-        // A visual editor is drawn natively where it can be, never as
-        // number inputs.
-        "a raster for pixel art, a tile grid for maps",
-        "never tell it to make do with a table or number inputs",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    // A visual editor is drawn natively where it can be, never as number
+    // inputs: the proposer's to say, who drafts the panel.
+    let proposer = &catalog.panel_proposer.instructions;
+    for phrase in [
+        "a raster for pixel art, a tile grid for maps",
+        "never make do with a table or number inputs",
+    ] {
+        assert!(proposer.contains(phrase), "says {phrase:?}");
     }
     for skew in ["building this product", "write code yourself", "App.tsx"] {
         assert!(!text.contains(skew), "{skew}");
@@ -2256,12 +2291,17 @@ fn live_views_are_proposed_with_evidence_and_their_client_is_asked_for() {
     for words in [
         "# Live views of the user's app",
         "search_files for `PIPEUI_VIEW`",
-        "whatever their autonomy",
-        "dispatch the `coder` with live_view true",
-        "`polywright surface-test -- <the run command>` passes",
-        "follow it up with the `panel_designer`",
+        "call propose_panel for the panel and say in `findings`",
+        "something the project needs first",
+        "the user sees that before anything is added",
+        "building the panel has the `coder` add the client first",
+        "dispatch the `coder` with live_view true and the panel's error",
     ] {
         assert!(agent.contains(words), "instructions: {words}");
+    }
+    // The client is no longer asked for and built from chat, panel after.
+    for gone in ["4. When they agree", "5. When the coder's task finishes"] {
+        assert!(!agent.contains(gone), "instructions: {gone}");
     }
 }
 

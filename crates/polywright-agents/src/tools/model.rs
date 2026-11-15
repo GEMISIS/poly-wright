@@ -62,7 +62,7 @@ pub(super) fn place_output() -> ToolSpec {
 pub(super) fn edit_panel() -> ToolSpec {
     spec(
         EDIT_PANEL,
-        "Change a panel's spec in place with a small diff, such as attaching a controller pack          to make a preview editable, rebinding a component or retitling it: a JSON Merge Patch          of its spec, as read_panel shows it (each key replaces the spec's, null removes one, an          object merges). It is checked against the catalog and the model first: what doesn't          check comes back as structured problems, and nothing is saved. Saved, the version          before is kept, so restore_panel undoes it. A new panel is the panel_designer's.",
+        "Change a panel's spec in place with a small diff, such as attaching a controller pack          to make a preview editable, changing a table's columns or retitling it: a JSON Merge Patch          of its spec, as read_panel shows it (each key replaces the spec's, null removes one, an          object merges). It is checked against the catalog and the model first: what doesn't          check comes back as structured problems, and nothing is saved. Saved, the version          before is kept, so restore_panel undoes it. A change that reworks the panel (a part removed, showing something else or bound to another kind, several parts added) is refused: that, and a new panel, go through propose_panel.",
         json!({
             "type": "object",
             "properties": {

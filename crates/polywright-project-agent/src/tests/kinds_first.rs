@@ -16,7 +16,7 @@ use polywright_core::{Command, ConversationId, Event, QuestionId, TaskId};
 use polywright_testkit::wait_until;
 use serde_json::json;
 
-use super::designer::{designed, finish, record, with_designer, write_spec};
+use super::designer::{designed, finish, record, with_designer, with_panel, write_spec};
 use super::support::*;
 use crate::context::EARLIER_CONTEXT;
 use crate::kinds_first::{
@@ -25,17 +25,17 @@ use crate::kinds_first::{
 };
 use crate::panels::{NEEDS_KINDS, PANEL_DESIGNER};
 
-/// The panel the user asks for.
-const TITLE: &str = "Make a level panel";
+/// The change to a panel the user asks for.
+const TITLE: &str = "Add levels to the overview panel";
 
 /// What the Project Agent dispatches for it.
-const TASK: &str = "One panel to lay out the game's levels.";
+const TASK: &str = "List the game's levels on the overview panel.";
 
 /// What the panel must do, as the dispatch says it.
 const ACCEPT: &str = "Every level is listed.";
 
 /// What the user says.
-const ASKED: &str = "Make a level panel";
+const ASKED: &str = "Add levels to the overview panel";
 
 /// A kind of the project's own, with no fields or parts, named `name`.
 fn bare(id: &str, name: &str) -> KindDef {
@@ -75,7 +75,8 @@ fn dispatch() -> Step {
 fn rig(after: Vec<Step>) -> Rig {
     let mut steps = vec![dispatch(), reply("I started the panel.")];
     steps.extend(after);
-    let mut rig = with_designer(Rig::new(steps)).with_lander();
+    let rig = with_designer(Rig::new(steps)).with_lander();
+    let mut rig = with_panel(rig, "overview", "Overview");
     rig.catalog.model_designer.graph = model_designer_stub();
     rig.store.inner.save_kind(&tileset()).unwrap();
     rig
@@ -303,12 +304,16 @@ fn a_panel_that_needs_a_kind_has_it_designed_added_and_then_made() {
         words.unwrap().1,
         format!("{ASKED}\n\n{ADDED_FOR_IT} level.")
     );
-    write_spec(&again, "levels", &super::designer::spec("levels", "Levels"));
+    write_spec(
+        &again,
+        "overview",
+        &super::designer::spec("overview", "Overview and levels"),
+    );
     finish(
         &h,
         &resumed,
         TaskStatus::Succeeded,
-        &designed(&["levels"], &[]),
+        &designed(&["overview"], &[]),
     );
     let (status, summary) = card(&mut h, &resumed);
     assert_eq!(status, TaskStatus::Succeeded, "{summary}");
@@ -331,8 +336,8 @@ fn a_second_panel_request_is_its_tasks_request_and_the_first_only_earlier_contex
     let files = calls(vec![call(
         "f",
         DISPATCH_SPECIALIST,
-        json!({"specialist": PANEL_DESIGNER, "title": "Make a files panel",
-               "task": "One panel listing the project's files."}),
+        json!({"specialist": PANEL_DESIGNER, "title": "Files on the overview panel",
+               "task": "List the project's files on the overview panel."}),
     )]);
     let steps = vec![
         files,
@@ -340,7 +345,8 @@ fn a_second_panel_request_is_its_tasks_request_and_the_first_only_earlier_contex
         dispatch(),
         reply("I started the level panel."),
     ];
-    let mut rig = with_designer(Rig::new(steps)).with_lander();
+    let rig = with_designer(Rig::new(steps)).with_lander();
+    let mut rig = with_panel(rig, "overview", "Overview");
     rig.catalog.model_designer.graph = model_designer_stub();
     rig.store.inner.save_kind(&tileset()).unwrap();
     let mut h = rig.start();

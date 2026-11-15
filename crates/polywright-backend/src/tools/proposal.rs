@@ -1,5 +1,5 @@
-//! The Panel Proposer's tools: names and argument types
-//! ([`polywright_core::panel_proposal`]).
+//! The Panel Proposer's tools, and the Project Agent's tool that opens a
+//! proposal: names and argument types ([`polywright_core::panel_proposal`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,23 @@ pub const DRAFT_PANEL: &str = "draft_panel";
 /// Panel Proposer: the panel components, packs and transforms there are,
 /// each with its props.
 pub const DESCRIBE_CATALOG: &str = "describe_catalog";
+
+/// Project Agent: open a proposal for a new panel, or for a rework of one
+/// that exists, which the Panel Proposer agrees with the user.
+pub const PROPOSE_PANEL: &str = "propose_panel";
+
+/// Arguments of [`PROPOSE_PANEL`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposePanelArgs {
+    /// What the user wants the panel for, as far as they said.
+    pub goal: String,
+    /// The existing panel to rework, by id; left out for a new panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
+    /// What the Project Agent found that the proposer should know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub findings: Option<String>,
+}
 
 /// Arguments of [`SET_PROPOSAL`]: the proposal's brief, whole.
 pub type SetProposalArgs = polywright_core::panel_proposal::ProposalBrief;
@@ -35,6 +52,19 @@ mod tests {
         assert_eq!(
             [SET_PROPOSAL, DRAFT_PANEL, DESCRIBE_CATALOG],
             ["set_proposal", "draft_panel", "describe_catalog"]
+        );
+        assert_eq!(PROPOSE_PANEL, "propose_panel");
+        let asked: ProposePanelArgs = serde_json::from_str(r#"{"goal": "play the game"}"#).unwrap();
+        assert_eq!(
+            asked,
+            ProposePanelArgs {
+                goal: "play the game".to_owned(),
+                ..ProposePanelArgs::default()
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&asked).unwrap(),
+            r#"{"goal":"play the game"}"#
         );
         let draft: DraftPanelArgs = serde_json::from_str(r#"{"spec": "panel_id: a"}"#).unwrap();
         assert_eq!(draft.spec, "panel_id: a");
