@@ -7,6 +7,7 @@
 //! - **The spec:** a valid panel id and a title; inside the session's
 //!   write fence ([`ValidateOptions::allowed_panels`], `OutOfScope`); not a
 //!   second panel with an existing panel's title (`PossibleDuplicate`).
+//! - Two buttons of the panel that do the same thing.
 //! - **Layout:** the template exists and its slots are known and filled;
 //!   splits, tabs and grids are well formed; every component has a slot the
 //!   layout names exactly once, and every layout slot has a component.
@@ -30,6 +31,7 @@ mod names;
 mod notes;
 mod resolve;
 mod template;
+mod twins;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -106,6 +108,7 @@ pub fn validate_all(
     }
     check.header_notes();
     check.twice_shown();
+    check.twin_buttons();
     check.out
 }
 
