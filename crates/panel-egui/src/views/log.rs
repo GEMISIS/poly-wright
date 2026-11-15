@@ -111,6 +111,10 @@ pub fn describe(mutation: &Mutation) -> String {
             Some(path) => format!("made {field} of {item} follow {name} in {path}"),
             None => format!("unbound {field} of {item} from {name}"),
         },
+        Mutation::CopyItem { from, onto, .. } => match onto {
+            Some(onto) => format!("copied {from} onto {onto}"),
+            None => format!("copied {from}"),
+        },
     }
 }
 

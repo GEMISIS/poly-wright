@@ -128,6 +128,23 @@ fn field(format: &str, description: &str) -> Value {
     object(json!({"field": named(format, description)}), &[])
 }
 
+/// A copy's list of what to carry of one sort: with any of the three
+/// given, only what they name is carried (`"*"` names all of its sort).
+fn carried(what: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "description": format!(
+            "{what}; with none of fields, parts and links given, everything is carried"
+        )
+    })
+}
+
+/// A copy's renames of one sort: the copied item's name to the target's.
+fn renames() -> Value {
+    json!({"type": "object", "additionalProperties": {"type": "string"}})
+}
+
 /// Every built-in pack.
 pub fn packs() -> Vec<PackSpec> {
     let label = json!({"type": "string"});
@@ -312,6 +329,43 @@ pub fn packs() -> Vec<PackSpec> {
             object(
                 json!({"kind": {"type": "string"}, "select": {"type": "string"}, "label": label}),
                 &["kind"],
+            ),
+        ))),
+        standalone(selecting(pack(
+            "ctl.copy",
+            "A Duplicate button, with no agent run: copies an item (item: a key or a $selection) \
+             with its fields, links and its parts' files into a new item of its own name, selected \
+             into select; onto: copies onto an item there is; kind: the new item's kind, when \
+             another; fields, parts, links: carry only those; map: their names on the target",
+            &[],
+            &[CopyItem],
+            None,
+            object(
+                json!({
+                    "item": {
+                        "type": "string",
+                        "description": "The item copied: a key (kind/id) or a $selection"
+                    },
+                    "onto": {
+                        "type": "string",
+                        "description": "The item copied onto, a key or a $selection; a new \
+                                        item is made without it"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "The new item's kind, when it is not the copied item's"
+                    },
+                    "fields": carried("The fields carried"),
+                    "parts": carried("The parts carried, by slot"),
+                    "links": carried("The links carried"),
+                    "map": object(
+                        json!({"fields": renames(), "parts": renames(), "links": renames()}),
+                        &[],
+                    ),
+                    "select": {"type": "string"},
+                    "label": label
+                }),
+                &["item"],
             ),
         ))),
     ]

@@ -20,6 +20,7 @@ A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes)
 - A table sizes its columns itself (number and size columns narrow and right-aligned): show sizes in one unit. No component has a title of its own: the panel's `title` heads it, or a tab's `title` where it shares the panel. Say what the panel could not include in your report (left_out), never as text on the panel: no `caption` or `description` about a limit or a gap.
 - A kind is editable where a component bound to it carries an editing pack (ctl.field_edit, ctl.text_edit, ctl.pixel_edit, ctl.tile_paint, ctl.arrange, ...).
 - A kind with several items, or asked for several (three levels), gets a New button (ctl.create) where its items are listed.
+- An item is duplicated, or its values, files or links put on another, by a copy button (ctl.copy; Buttons, below): never by an agent button or a New button.
 - Tune only the values the project's code reads: `jobs` lists, for each real item, the values the code reads and those it doesn't. A slider or field on a value no code reads changes nothing; leave it out, or show it read-only.
 - A value the code reads, through its item's values file or a bound constant, reaches the code as it is edited. Never add an agent button that applies, syncs or pushes such values (`Apply tuning`): it starts a paid run for what the edit already did. Agent buttons do what an edit can't: make a part, change what the code does.
 - Bind a sprite's animation or sheet to the item that owns it, by its part (`bind: {item: character/frog, asset: sprite}`), never to its bare file (`file/art/frog.png`): the item knows its frames. Show any animated part with the sprite-viewer preset: its raw sheet (view.image_canvas) beside one view.animation (transport, state tabs), both on the same item and part. A view.sprite_sheet strip may join them, with no ctl.transport (two transports play it twice).
@@ -87,6 +88,7 @@ Two buttons start work, and each shows its own state (starting, waiting for appr
 - `prompt` is required: a Mustache template rendered at the press. Three tags only: `{{name}}` inserts a value, `{{#name}}...{{/name}}` renders when it is set (non-empty), `{{^name}}...{{/name}}` renders when it is empty; no else, comments or helpers. Four roots: `item` (the button's item: `item.key`, `item.kind`, `item.id` and its kind's fields, `item.title`, `item.description`), `items` (a list of such), `selection.<name>` (a declared selection's item; a list for `cardinality: many`) and `slot.<slot>` (another component's bound item). A name the panel can't provide (a field the kind lacks, an undeclared selection) fails the press. Inside `{ }` flow YAML a template must be quoted: `prompt: "Redraw {{item.title}}"`.
 - Fallback for an optional field: `{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}`.
 When to add them: the fewest that do the job. A job that runs a command gets its Run button, one per command; an agent that makes items gets a button in the panel where those items are edited.
+A third button copies, and starts nothing: `{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}` makes a new item like the selected one (its fields and links, its parts' files as its own, named `Frog copy`) and selects it; name the selection the panel's list picks into for both. `onto` (a key or a `$selection`) copies onto an item that is there instead; `kind` makes the copy of another kind; `fields`, `parts` and `links` carry only what they name; `map` gives their names on the target (`map: {parts: {sprite: body}}`). What the target's kind does not take is left out and said at the press. Making something new from an item (a sprite redrawn) is an agent button's.
 
 # Example: buttons
 ```yaml
@@ -99,6 +101,7 @@ selections:
 header:
   - controllers: [{pack: ctl.run, command: command/test, label: Run tests}]
   - controllers: [{pack: ctl.invoke, agent: sprite-artist, item: $sprite, slot: sheet, prompt: "Redraw {{item.title}}'s sheet", label: Regenerate}]
+  - controllers: [{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}]
 components:
   - slot: list
     component: view.gallery

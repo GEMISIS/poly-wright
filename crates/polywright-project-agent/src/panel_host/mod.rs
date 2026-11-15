@@ -721,11 +721,14 @@ impl Service {
         };
         let at = Where::new().panel(panel).component(component).pack(pack);
         let mut errors = Vec::new();
+        let mut notes = Vec::new();
         for mutation in mutations {
-            let kind = match &mutation {
-                Mutation::CreateItem { kind, .. } => Some(kind.clone()),
-                _ => None,
-            };
+            // A create and a copy into a new item make one the panel may
+            // select; a variant kept from an edit makes one it does not.
+            let makes = matches!(
+                &mutation,
+                Mutation::CreateItem { .. } | Mutation::CopyItem { onto: None, .. }
+            );
             let saving = match &mutation {
                 Mutation::CommitAsset { item, slot } => Some((item.clone(), slot.clone())),
                 _ => None,
@@ -740,14 +743,24 @@ impl Service {
                 .on_duplicate(OnDuplicate::CreateAnyway);
             match self.model().apply(envelope) {
                 Ok(applied) => {
-                    if let (Some(kind), Some(key)) = (kind, applied.created) {
+                    // What a copy left out is said, never dropped quietly.
+                    notes.extend(applied.copied.iter().flat_map(|copied| {
+                        copied.skipped_lines().into_iter().map(|line| {
+                            let said = format!("{} was copied without {line}", copied.from);
+                            PanelError::new(ErrorCode::SchemaViolation, said)
+                                .note()
+                                .at(at.clone())
+                        })
+                    }));
+                    if let (true, Some(key)) = (makes, applied.created) {
                         if pack == fresh::CREATE {
                             self.start_like_siblings(&key, &origin);
                         }
+                        let kind = key.split_once('/').map_or(key.as_str(), |(kind, _)| kind);
                         self.emit(Event::Panel(PanelEvent::Created {
                             panel: panel.to_owned(),
-                            kind,
-                            key,
+                            kind: kind.to_owned(),
+                            key: key.clone(),
                         }));
                     }
                 }
@@ -772,6 +785,12 @@ impl Service {
             }
         }
         self.refused(panel, errors);
+        if !notes.is_empty() {
+            self.emit(Event::Panel(PanelEvent::Noted {
+                panel: panel.to_owned(),
+                notes,
+            }));
+        }
     }
 
     /// Tell the panel `panel` of `errors`, when there are any.

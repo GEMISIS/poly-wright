@@ -876,6 +876,67 @@ pub enum Mutation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// Copy `from` into a new item, or onto the item `onto`: its fields,
+    /// its parts (each file written again as the target's own, where the
+    /// target's kind lays it out) and its links, as far as the target's
+    /// kind takes them. What it does not take is left out and said in the
+    /// answer, never an error. With none of `fields`, `parts` and `links`
+    /// given everything is carried; with any given, only what they name
+    /// (`"*"` names all of its sort). The copy records `from` as what it
+    /// was made from, and is linked to nothing for it.
+    CopyItem {
+        /// The item copied, which is only read.
+        from: String,
+        /// The existing item copied onto; a new item is made without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        onto: Option<String>,
+        /// The new item's kind, `from`'s when absent. Not with `onto`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        /// The new item's id; the store picks one when absent. Not with
+        /// `onto`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// The fields carried, by their names on `from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fields: Option<Vec<String>>,
+        /// The parts carried, by their slots on `from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<String>>,
+        /// The links carried, by their names on `from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        links: Option<Vec<String>>,
+        /// What a carried field, part or link is called on the target,
+        /// where that differs.
+        #[serde(default, skip_serializing_if = "CopyMap::is_empty")]
+        map: CopyMap,
+        /// Field values written on top of what is carried.
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        set: Map<String, Value>,
+    },
+}
+
+/// What a copy's fields, parts and links are called on its target, each by
+/// its name on the item copied ([`Mutation::CopyItem`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyMap {
+    /// Fields: the source's name to the target's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
+    /// Parts: the source's slot to the target's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, String>,
+    /// Links: the source's name to the target's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<String, String>,
+}
+
+impl CopyMap {
+    /// Whether it renames nothing.
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.parts.is_empty() && self.links.is_empty()
+    }
 }
 
 /// A mutation's kind, for `emits` whitelists.
@@ -927,11 +988,13 @@ pub enum MutationKind {
     ForkWorkingCopy,
     /// [`Mutation::Rebind`].
     Rebind,
+    /// [`Mutation::CopyItem`].
+    CopyItem,
 }
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 23] = [
+    pub const ALL: [MutationKind; 24] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
@@ -955,6 +1018,7 @@ impl MutationKind {
         MutationKind::RebaseWorkingCopy,
         MutationKind::ForkWorkingCopy,
         MutationKind::Rebind,
+        MutationKind::CopyItem,
     ];
 
     /// Whether it edits an item's authored content (fields or assets),
@@ -976,6 +1040,7 @@ impl MutationKind {
                 | MutationKind::RebaseWorkingCopy
                 | MutationKind::ForkWorkingCopy
                 | MutationKind::Rebind
+                | MutationKind::CopyItem
         )
     }
 }
@@ -1007,16 +1072,19 @@ impl Mutation {
             Mutation::RebaseWorkingCopy { .. } => MutationKind::RebaseWorkingCopy,
             Mutation::ForkWorkingCopy { .. } => MutationKind::ForkWorkingCopy,
             Mutation::Rebind { .. } => MutationKind::Rebind,
+            Mutation::CopyItem { .. } => MutationKind::CopyItem,
         }
     }
 
     /// The item it touches first (the new item's kind for a create, the
-    /// kind id for a registration).
+    /// kind id for a registration, the item copied onto or else the one
+    /// copied for a copy).
     pub fn subject(&self) -> &str {
         match self {
             Mutation::CreateItem { kind, .. } | Mutation::RegisterType { kind, .. } => kind,
             Mutation::AddLink { from, .. } | Mutation::RemoveLink { from, .. } => from,
             Mutation::MergeItems { survivor, .. } => survivor,
+            Mutation::CopyItem { from, onto, .. } => onto.as_ref().unwrap_or(from),
             Mutation::SetField { item, .. }
             | Mutation::SetAsset { item, .. }
             | Mutation::SetPartValue { item, .. }

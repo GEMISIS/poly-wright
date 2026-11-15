@@ -72,6 +72,9 @@ pub(crate) struct TestStore {
     pub(crate) fail: Failures,
     /// With "gate_decisions" in `fail`, reading the ledger waits here.
     pub(crate) gate: Latch,
+    /// The project's folder, once a test asks for the store to read and
+    /// write the project's files there ([`TestStore::on_disk`]).
+    pub(crate) files: Mutex<Option<std::path::PathBuf>>,
 }
 
 fn store_error(op: &str) -> StoreError {
@@ -90,6 +93,12 @@ impl TestStore {
         } else {
             Ok(())
         }
+    }
+
+    /// Have the store read and write the project's files in `root`, as a
+    /// store on disk does: a part's file is there for a change to copy.
+    pub(crate) fn on_disk(&self, root: &Path) {
+        *self.files.lock().unwrap() = Some(root.to_path_buf());
     }
 
     /// Every transcript record of `conversation`.
@@ -158,6 +167,9 @@ impl ItemStore for TestStore {
     }
     fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
         self.inner.save_mime_rows(rows)
+    }
+    fn project_root(&self) -> Option<std::path::PathBuf> {
+        self.files.lock().unwrap().clone()
     }
 }
 
@@ -1326,6 +1338,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,
                 SAVE_ITEM,
+                polywright_backend::tools::COPY_ITEM,
                 FIND_ITEMS,
                 MERGE_ITEMS,
                 PLACE_OUTPUT,
@@ -1512,6 +1525,7 @@ impl Rig {
             inner: MemoryStateStore::default(),
             fail: Failures::default(),
             gate: Latch::default(),
+            files: Mutex::default(),
         });
         store.inner.init(&ProjectManifest::named("demo")).unwrap();
         // Every task's workspace changes the same two files unless a test
@@ -1567,6 +1581,7 @@ impl Rig {
             inner: MemoryStateStore::default(),
             fail: Failures::default(),
             gate: Latch::default(),
+            files: Mutex::default(),
         });
         self
     }

@@ -255,6 +255,40 @@ fn a_pending_create_is_kept_only_with_its_create_item() {
 }
 
 #[test]
+fn a_pending_create_is_kept_with_a_copy_into_a_new_item_only() {
+    let copy = |onto: Option<&str>| Mutation::CopyItem {
+        from: "k/a".into(),
+        onto: onto.map(str::to_owned),
+        kind: None,
+        id: None,
+        fields: None,
+        parts: None,
+        links: None,
+        map: Default::default(),
+        set: Map::new(),
+    };
+    let pending = PendingCreate {
+        kind: "k".into(),
+        select: None,
+    };
+    let attached = PackRef::new("ctl.copy");
+    for (onto, kept) in [(None, Some(pending.clone())), (Some("k/b"), None)] {
+        let (out, errors) = enforced(
+            "ctl.copy",
+            &attached,
+            PackOutput {
+                mutations: vec![copy(onto)],
+                pending_create: Some(pending.clone()),
+                ..PackOutput::default()
+            },
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(out.mutations.len(), 1);
+        assert_eq!(out.pending_create, kept);
+    }
+}
+
+#[test]
 fn applying_a_write_reports_whether_it_changed_anything() {
     let mut state = ViewState::default();
     assert!(apply_write(&mut state, write("asset", items(&["k/a"]))));
@@ -264,7 +298,7 @@ fn applying_a_write_reports_whether_it_changed_anything() {
     assert!(state.selections.is_empty());
     assert!(!apply_write(&mut state, write("asset", items(&[]))));
     assert!(apply_write(&mut state, write("region", region())));
-    assert_eq!(MutationKind::ALL.len(), 23);
+    assert_eq!(MutationKind::ALL.len(), 24);
 }
 
 #[test]
@@ -366,6 +400,25 @@ fn a_bridge_may_change_only_what_its_component_is_bound_to() {
         binding: None,
     };
     assert!(bound.covers(&create("doc")));
+    // A copy into a new item is a creation, of the kind it names or the
+    // copied item's; a copy onto an item changes that item.
+    let copy = |from: &str, onto: Option<&str>, kind: Option<&str>| Mutation::CopyItem {
+        from: from.into(),
+        onto: onto.map(str::to_owned),
+        kind: kind.map(str::to_owned),
+        id: None,
+        fields: None,
+        parts: None,
+        links: None,
+        map: Default::default(),
+        set: Map::new(),
+    };
+    assert!(bound.covers(&copy("doc/a", None, None)));
+    assert!(bound.covers(&copy("note/n", None, Some("doc"))));
+    assert!(!bound.covers(&copy("doc/a", None, Some("note"))));
+    assert!(!bound.covers(&copy("note/n", None, None)));
+    assert!(bound.covers(&copy("note/n", Some("doc/a"), None)));
+    assert!(!bound.covers(&copy("doc/a", Some("note/n"), None)));
     // Nothing shown yet: nothing to change.
     let bound = Bound {
         slice: &ModelSlice::Pending,

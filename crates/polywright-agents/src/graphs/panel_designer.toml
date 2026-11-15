@@ -236,6 +236,11 @@ Then decide:
   several of (three levels, five songs), gets a New button (ctl.create)
   where its items are listed, so the user makes the rest: say so in the
   brief.
+- When `request` asks to duplicate or copy an item, or to put one item's
+  values, files or links on another, plan a copy button (ctl.copy) on the
+  selected item, where its items are listed: PolyWright copies the item
+  with its files, with no agent and no run. Never an agent button for a
+  copy, and never a New button in its place: say so in the brief.
 - Each command item `workflow` lists that a job runs gets one Run button
   (ctl.run), and one only, labelled with the command's title (Build,
   Run tests), on the panel of the job that runs it. Buttons show their own live state and say how

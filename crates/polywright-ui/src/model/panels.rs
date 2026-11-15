@@ -139,6 +139,15 @@ impl Panels {
         self.get(id).is_some_and(HostedPanel::failed)
     }
 
+    /// Keep `said` for the panel `panel`'s banner, the newest
+    /// [`MAX_REFUSALS`] of what it was told.
+    fn say(&mut self, panel: String, said: Vec<panel_spec::PanelError>) {
+        let kept = self.refusals.entry(panel).or_default();
+        kept.extend(said);
+        let over = kept.len().saturating_sub(MAX_REFUSALS);
+        kept.drain(..over);
+    }
+
     /// The panel host said something.
     pub(crate) fn apply(&mut self, event: PanelEvent) {
         match event {
@@ -168,11 +177,11 @@ impl Panels {
             }
             PanelEvent::Refused { panel, errors } => {
                 self.refused.insert(panel.clone());
-                let kept = self.refusals.entry(panel).or_default();
-                kept.extend(errors);
-                let over = kept.len().saturating_sub(MAX_REFUSALS);
-                kept.drain(..over);
+                self.say(panel, errors);
             }
+            // Said where a refusal is, but nothing was refused: what the
+            // panel waits on (a copy to select) still comes.
+            PanelEvent::Noted { panel, notes } => self.say(panel, notes),
             PanelEvent::Created { panel, kind, key } => self.created.push((panel, kind, key)),
             PanelEvent::Approval { panel, ask } => {
                 let waiting = self.approvals.entry(panel).or_default();

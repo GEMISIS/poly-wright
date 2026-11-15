@@ -48,6 +48,17 @@ impl Bound<'_> {
         let shown = |key: &str| items.iter().any(|item| item == key);
         match mutation {
             Mutation::CreateItem { kind, .. } => self.kinds().contains(&kind.as_str()),
+            // A copy into a new item creates one too, of the kind it
+            // names or else the copied item's.
+            Mutation::CopyItem {
+                from,
+                onto: None,
+                kind,
+                ..
+            } => {
+                let own = from.split_once('/').map_or(from.as_str(), |(kind, _)| kind);
+                self.kinds().contains(&kind.as_deref().unwrap_or(own))
+            }
             Mutation::RegisterType { .. } => false,
             Mutation::MergeItems {
                 survivor,
@@ -180,10 +191,14 @@ pub fn enforce(
             Err(error) => errors.push(*error),
         }
     }
-    let creates = output
-        .mutations
-        .iter()
-        .any(|mutation| matches!(mutation, panel_spec::slice::Mutation::CreateItem { .. }));
+    // A copy with nothing to copy onto makes an item too.
+    let creates = output.mutations.iter().any(|mutation| {
+        matches!(
+            mutation,
+            panel_spec::slice::Mutation::CreateItem { .. }
+                | panel_spec::slice::Mutation::CopyItem { onto: None, .. }
+        )
+    });
     if !creates {
         output.pending_create = None;
     }

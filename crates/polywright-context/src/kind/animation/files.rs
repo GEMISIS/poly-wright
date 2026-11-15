@@ -190,6 +190,48 @@ impl Names {
     fn frame(&self, state: &str, n: usize) -> String {
         format!("{}-{state}-{n}.png", self.stem)
     }
+
+    /// What `name`, a file beside the index `old`, is called beside this
+    /// one: named after this index as it was after the old one
+    /// (`slime-sprite-key.png` beside `slime-sprite.json` is
+    /// `boss-sprite-key.png` beside `boss-sprite.json`); a file not named
+    /// after the old index keeps its name, behind this one's.
+    fn renamed(&self, old: &Names, name: &str) -> String {
+        match name.strip_prefix(old.stem.as_str()) {
+            Some(rest) => format!("{}{rest}", self.stem),
+            None => format!("{}-{name}", self.stem),
+        }
+    }
+}
+
+/// Where `file`, one of the files of a part whose index is at `old`, goes
+/// when the index moves to `new`: beside the new index, named after it as
+/// it was named after the old one. It is the name [`renamed`] gives the
+/// file in the index, so the index and its files move as one.
+pub fn moved_beside(old: &ProjectPath, new: &ProjectPath, file: &ProjectPath) -> String {
+    let (old, new) = (Names::of(old), Names::of(new));
+    let beside = file
+        .as_str()
+        .strip_prefix(&format!("{}/", old.folder))
+        .unwrap_or(file.file_name());
+    new.beside(&new.renamed(&old, beside))
+}
+
+/// The index `bytes`, kept at `old`, as it reads kept at `new`: the sheet,
+/// the key pose and each frame's file it names called what
+/// [`moved_beside`] calls them. `None` when `bytes` are no index.
+pub fn renamed(bytes: &[u8], old: &ProjectPath, new: &ProjectPath) -> Option<Vec<u8>> {
+    let mut index: Index = serde_json::from_slice(bytes).ok()?;
+    let (old, new) = (Names::of(old), Names::of(new));
+    let rename = |name: &mut String| *name = new.renamed(&old, name);
+    index.sheet.iter_mut().for_each(rename);
+    index.key.iter_mut().for_each(rename);
+    for frame in index.states.iter_mut().flat_map(|state| &mut state.frames) {
+        if let Frame::File { file } = frame {
+            rename(file);
+        }
+    }
+    Some(serde_json::to_vec_pretty(&index).expect("an index always serializes"))
 }
 
 /// Whether `part` is an index of `slot`: the one definition, for every
