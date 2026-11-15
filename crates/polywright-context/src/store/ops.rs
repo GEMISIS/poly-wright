@@ -451,22 +451,28 @@ impl<'a> Ctx<'a> {
         self.refuse(record, problems)
     }
 
-    /// Refused as a schema violation naming `problems`, unless there are none.
+    /// Refused as a schema violation naming `problems`, unless there are
+    /// none. An agent, another program and PolyWright itself are told
+    /// them by the kind's own terms (a pointer, the rule broken), which
+    /// they fix a value by. The person is told what wasn't saved and
+    /// what to do in a form's words ([`ItemRecord::plain_problems`]), with
+    /// the kind's terms kept behind, as what was found.
     fn refuse(&self, record: &ItemRecord, problems: Vec<String>) -> Result<(), Refusal> {
-        match problems.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::Rejected(
-                panel_spec::error::PanelError::new(
-                    ErrorCode::SchemaViolation,
-                    format!(
-                        "{} doesn't fit its kind: {}",
-                        record.key(),
-                        problems.join("; ")
-                    ),
-                )
-                .actual(problems.join("; ")),
-            )),
+        if problems.is_empty() {
+            return Ok(());
         }
+        let found = problems.join("; ");
+        let message = match self.actor {
+            Actor::User => format!(
+                "{} wasn't saved. {}",
+                record.label(),
+                record.plain_problems(&self.catalog).join(" ")
+            ),
+            _ => format!("{} doesn't fit its kind: {found}", record.key()),
+        };
+        Err(Refusal::Rejected(
+            panel_spec::error::PanelError::new(ErrorCode::SchemaViolation, message).actual(found),
+        ))
     }
 
     /// Refused as a schema violation, with why in words, unless `kind`'s

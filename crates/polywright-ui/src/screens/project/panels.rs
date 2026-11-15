@@ -721,6 +721,11 @@ fn details(error: &PanelError) -> Option<String> {
     if !at.is_empty() {
         lines.push(format!("At {at}"));
     }
+    // What was found, in the kind's own terms: the message is for the
+    // person, this for whoever fixes the kind or the panel.
+    if let Some(found) = &error.actual {
+        lines.push(format!("Found: {found}"));
+    }
     lines.push(format!("Code: {}", error.code));
     Some(lines.join("\n"))
 }

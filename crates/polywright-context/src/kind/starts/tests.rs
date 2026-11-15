@@ -52,6 +52,7 @@ required = ["name"]
 [fields.properties.windows.items.properties.name]
 type = "string"
 pattern = "^[a-z][a-z0-9_]*$"
+x-pattern-hint = "Use lowercase letters, digits or _, starting with a letter."
 "#,
     )
 }
@@ -116,4 +117,38 @@ fn the_core_kinds_and_a_kind_with_no_fields_start() {
     assert_eq!(problems, Vec::new());
     assert_eq!(catalog.create_problem("note"), None);
     assert_eq!(catalog.create_problem("memo"), None);
+}
+
+#[test]
+fn a_pattern_with_no_words_for_the_person_typing_is_a_kept_problem() {
+    let coded = kind(
+        r#"
+id = "ticket"
+name = "Ticket"
+description = "A ticket"
+
+[fields]
+type = "object"
+
+[fields.properties.code]
+type = "string"
+pattern = "^[A-Z]{3}-[0-9]{4}$"
+
+[fields.properties.day]
+type = "string"
+pattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+x-pattern-hint = "Use a date like 2026-01-31."
+"#,
+    );
+    let (catalog, problems) = KindCatalog::with_project(vec![coded]);
+    assert!(catalog.get("ticket").is_some());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].kept);
+    assert!(
+        problems[0]
+            .message
+            .starts_with("its field at \"/code\" has a \"pattern\" but no \"x-pattern-hint\""),
+        "{}",
+        problems[0].message
+    );
 }

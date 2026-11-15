@@ -123,7 +123,7 @@ pub(super) fn definition() -> Value {
             "name": {"type": "string"},
             "description": {"type": "string"},
             "extends": {"type": "string"},
-            "fields": {"type": "object", "description": "Its fields, as a JSON Schema."},
+            "fields": {"type": "object", "description": "Its fields, as a JSON Schema. A string with a `pattern` also gives `x-pattern-hint`: what fits it, in a sentence for the person typing, such as \"Use a date like 2026-01-31.\"; a form shows them that, never the pattern, and a pattern without one is refused. A field a row of a list must hold, whose rules a blank value breaks, gives a `default` that fits, or no row can be added."},
             "parts": {"type": "array", "items": part},
             "refs": {"type": "array", "items": link},
             "layout": {"type": "object"},

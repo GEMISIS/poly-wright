@@ -103,6 +103,7 @@ fn sheet() -> String {
 pub(super) fn spec_properties() -> Value {
     json!({
         "frame_size": {"type": "string", "pattern": SIZE_PATTERN,
+                       "x-pattern-hint": "Use a width and height in pixels, like 32x32.",
                        "description": "Every frame's size, <width>x<height> in pixels, such as 32x32."},
         "fps": {"type": "integer", "minimum": 1, "maximum": MAX_FPS, "default": DEFAULT_FPS,
                 "description": "Frames per second of a state with none of its own."},
