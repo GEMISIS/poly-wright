@@ -360,6 +360,25 @@ fn every_project_agent_tool_matches_its_argument_type() {
         KEEP_ATTACHMENT,
         json!({"attachment": "attachment/drop", "kind": "character", "item": "mira", "slot": "sheet"}),
     );
+    holds::<polywright_backend::tools::CopyItemArgs>(
+        &tools,
+        polywright_backend::tools::COPY_ITEM,
+        json!({
+            "from": "enemy/red-slime",
+            "kind": "boss",
+            "id": "red-king",
+            "fields": ["hp"],
+            "parts": ["*"],
+            "links": [],
+            "map": {"fields": {"hp": "health"}, "parts": {"sprite": "body"}, "links": {}},
+            "set": {"name": "Red King"}
+        }),
+    );
+    holds::<polywright_backend::tools::CopyItemArgs>(
+        &tools,
+        polywright_backend::tools::COPY_ITEM,
+        json!({"from": "enemy/red-slime", "onto": "enemy/blue-slime"}),
+    );
     holds::<SaveItemArgs>(
         &tools,
         SAVE_ITEM,
@@ -761,6 +780,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
             SAVE_ITEM,
+            polywright_backend::tools::COPY_ITEM,
             FIND_ITEMS,
             MERGE_ITEMS,
             PLACE_OUTPUT,
@@ -5132,7 +5152,14 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // is the canvas's too (#359: a tall one was sent back three times), and
     // that what a person reaches first goes above or beside it.
     // A clause for view.web: its page is one the project has (#360).
-    assert!(guide.len() < 22_550, "{} bytes", guide.len());
+    // A pack and a paragraph for the copy button: a panel run refused a
+    // Duplicate button because nothing in the catalog copied an item.
+    assert!(guide.len() < 23_900, "{} bytes", guide.len());
+    assert!(guide.contains("- ctl.copy: A Duplicate button, with no agent run"));
+    assert!(guide.contains(
+        "`{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}` makes a new item like the selected one"
+    ));
+    assert!(guide.contains("never by an agent button or a New button"));
     assert!(guide.contains(
         "a web page the project already has, with the bridge; a panel run never makes the page"
     ));

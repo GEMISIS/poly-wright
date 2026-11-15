@@ -339,6 +339,34 @@ fn every_origin_and_mutation_says_itself() {
             },
             "speed of character/beetle no longer follows MOVE_SPEED",
         ),
+        (
+            Mutation::CopyItem {
+                from: item(),
+                onto: None,
+                kind: None,
+                id: None,
+                fields: None,
+                parts: None,
+                links: None,
+                map: Default::default(),
+                set: Default::default(),
+            },
+            "Copied note/a",
+        ),
+        (
+            Mutation::CopyItem {
+                from: item(),
+                onto: Some("note/b".to_owned()),
+                kind: None,
+                id: None,
+                fields: None,
+                parts: None,
+                links: None,
+                map: Default::default(),
+                set: Default::default(),
+            },
+            "Copied note/a onto note/b",
+        ),
     ];
     for (mutation, said) in cases {
         assert_eq!(summary(&mutation, 1), said);

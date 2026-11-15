@@ -246,7 +246,7 @@ fn live_button(
 /// Why a fixed-context button with no item is off: its selection (its
 /// own `item`'s, or its component's binding's) names a kind ("Select a
 /// sprite first") or doesn't.
-fn select_first(cx: &PackCx<'_>) -> String {
+pub(super) fn select_first(cx: &PackCx<'_>) -> String {
     let bound = match cx.binding.map(|binding| &binding.source) {
         Some(panel_spec::Source::Item(ItemRef::Selection(name))) => Some(name.as_str()),
         _ => None,

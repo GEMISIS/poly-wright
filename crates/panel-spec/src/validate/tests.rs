@@ -585,7 +585,7 @@ fn packs_exist_and_apply() {
     assert_eq!(wrong.code, ErrorCode::PackNotApplicable);
     assert_eq!(
         wrong.suggestions,
-        vec!["ctl.annotate", "ctl.create", "ctl.field_edit"]
+        vec!["ctl.annotate", "ctl.copy", "ctl.create"]
     );
     let near = only(&single(
         "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n    controllers: [ctl.text_edit]\n",
@@ -596,7 +596,7 @@ fn packs_exist_and_apply() {
     assert_eq!(error.code, ErrorCode::PackNotApplicable);
     assert_eq!(
         error.suggestions,
-        vec!["ctl.create", "ctl.invoke", "ctl.run"]
+        vec!["ctl.copy", "ctl.create", "ctl.invoke", "ctl.run"]
     );
     let on_unknown = problems(&single(
         "    component: view.nope\n    controllers: [ctl.navigate]\n",
@@ -1361,4 +1361,91 @@ fn a_table_caption_is_a_nonempty_note_of_bounded_length() {
     assert!(!errors(&table("\"   \"")).is_empty());
     assert!(!errors(&table(&format!("\"{}\"", "x".repeat(301)))).is_empty());
     assert!(!errors(&table("3")).is_empty());
+}
+
+#[test]
+fn a_copy_button_names_items_there_are_and_a_kind_that_takes_the_copy() {
+    let panel = |pack: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: main\nselections:\n  asset: {{ kind: brand_asset }}\n  task: {{ kind: task }}\n  region: {{ of: main }}\nheader:\n  - controllers: [{pack}]\ncomponents:\n  - slot: main\n    component: view.image_canvas\n    bind: {{ item: $asset, asset: content }}\n    controllers: [{{ pack: ctl.select_region, into: region }}]\n"
+        )
+    };
+    let clean = [
+        "{ pack: ctl.copy, item: $asset, select: asset }",
+        "{ pack: ctl.copy, item: \"brand_asset/honolulu-shoreline-reference\", select: asset, label: Duplicate }",
+        "{ pack: ctl.copy, item: \"brand_asset/honolulu-shoreline-reference\", onto: $asset, fields: [title], parts: [content], links: [], map: { fields: { title: title } } }",
+        "{ pack: ctl.copy, item: $asset, kind: task, select: task }",
+        "{ pack: ctl.copy, item: $task, onto: $asset, select: asset }",
+    ];
+    for pack in clean {
+        assert_eq!(errors(&panel(pack)), vec![], "{pack}");
+    }
+    let refused: Vec<(&str, ErrorCode, &str)> = vec![
+        (
+            "{ pack: ctl.copy, item: $nope, select: asset }",
+            ErrorCode::UnknownSelection,
+            "item: names no declared selection \"nope\"",
+        ),
+        (
+            "{ pack: ctl.copy, item: $region }",
+            ErrorCode::UnknownSelection,
+            "item: region holds a region, not an item",
+        ),
+        (
+            "{ pack: ctl.copy, item: brand_asset/x }",
+            ErrorCode::BindingUnresolvable,
+            "item: there is no item \"brand_asset/x\"",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: $nope }",
+            ErrorCode::UnknownSelection,
+            "onto: names no declared selection \"nope\"",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: $task, kind: task }",
+            ErrorCode::SchemaViolation,
+            "kind: is a new item's, and onto names the item copied onto: give one",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: archive/old }",
+            ErrorCode::MutationNotPermitted,
+            "archive is locked; its items can't be copied onto here",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: report/weekly }",
+            ErrorCode::MutationNotPermitted,
+            "report is derived; its items can't be copied onto here",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, kind: archive }",
+            ErrorCode::MutationNotPermitted,
+            "archive is locked; its items can't be created here",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, kind: tsk }",
+            ErrorCode::BindingUnresolvable,
+            "there is no kind \"tsk\" to create",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, select: task }",
+            ErrorCode::ShapeMismatch,
+            "task holds task items, but this writes brand_asset items",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: $task, select: asset }",
+            ErrorCode::ShapeMismatch,
+            "asset holds brand_asset items, but this writes task items",
+        ),
+    ];
+    for (pack, code, message) in refused {
+        assert_eq!(
+            problems(&panel(pack)),
+            vec![(code, message.to_owned())],
+            "{pack}"
+        );
+    }
+    // A copy of nothing is refused by its params alone.
+    let itemless = problems(&panel("{ pack: ctl.copy, select: asset }"));
+    assert_eq!(itemless.len(), 1, "{itemless:?}");
+    assert_eq!(itemless[0].0, ErrorCode::SchemaViolation);
 }

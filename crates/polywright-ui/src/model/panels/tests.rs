@@ -181,6 +181,20 @@ fn refusals_approvals_and_runs_follow_the_list() {
         panel: "b".to_owned(),
         errors: Vec::new(),
     });
+    assert!(panels.take_refused().contains("b"));
+    // What the host only has to say is shown where a refusal is, and
+    // gives up nothing the panel waits on.
+    let note = panel_spec::PanelError::new(
+        panel_spec::ErrorCode::SchemaViolation,
+        "k/a was copied without its part sprite: a.png is not there",
+    )
+    .note();
+    panels.apply(PanelEvent::Noted {
+        panel: "b".to_owned(),
+        notes: vec![note.clone()],
+    });
+    assert!(panels.take_refused().is_empty());
+    assert_eq!(panels.refusals["b"], [note]);
     // A panel gone takes what it had.
     panels.apply(PanelEvent::Listed(vec![hosted("a")]));
     assert!(panels.running.is_empty() && panels.approvals.is_empty());

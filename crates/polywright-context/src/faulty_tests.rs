@@ -268,6 +268,21 @@ fn sheet(make: fn(String, String) -> Mutation) -> Mutation {
     make("character/mira".into(), "sheet".into())
 }
 
+/// A copy of `from`: a new item, or onto `onto`, which takes its town.
+fn copy_item(from: &str, onto: Option<&str>) -> Mutation {
+    Mutation::CopyItem {
+        from: from.into(),
+        onto: onto.map(str::to_owned),
+        kind: None,
+        id: None,
+        fields: None,
+        parts: None,
+        links: None,
+        map: panel_spec::slice::CopyMap::default(),
+        set: fields(json!({"town": "Rome"})),
+    }
+}
+
 /// Whether applying `mutation` worked.
 fn applies(store: &Store, mutation: Mutation) -> bool {
     store.apply(env(mutation)).is_ok()
@@ -608,6 +623,13 @@ fn changes() -> Vec<(&'static str, Change)> {
                     value: json!({"name": "Tomas", "town": "Bergen", "age": 2}),
                 },
             )
+        }),
+        ("copy", |s| applies(s, copy_item("character/tomas", None))),
+        ("copy onto", |s| {
+            applies(s, copy_item("character/tomas", Some("character/mira")))
+        }),
+        ("copy onto a bound item", |s| {
+            applies(s, copy_item("character/mira", Some("character/tomas")))
         }),
         ("rebind", |s| {
             s.rebind(

@@ -228,6 +228,34 @@ fn every_mutation_reads_in_words() {
             "unbound speed of k/a from SPEED",
         ),
         (
+            Mutation::CopyItem {
+                from: "k/a".into(),
+                onto: None,
+                kind: None,
+                id: None,
+                fields: None,
+                parts: None,
+                links: None,
+                map: Default::default(),
+                set: Default::default(),
+            },
+            "copied k/a",
+        ),
+        (
+            Mutation::CopyItem {
+                from: "k/a".into(),
+                onto: Some("k/b".into()),
+                kind: None,
+                id: None,
+                fields: None,
+                parts: None,
+                links: None,
+                map: Default::default(),
+                set: Default::default(),
+            },
+            "copied k/a onto k/b",
+        ),
+        (
             Mutation::SetPartValue {
                 item: "k/a".into(),
                 slot: "layout".into(),

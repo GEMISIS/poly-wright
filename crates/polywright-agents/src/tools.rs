@@ -6,6 +6,7 @@
 //! sides together.
 
 use polywright_backend::ToolSpec;
+use polywright_backend::tools::COPY_ITEM;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, FOLLOW_UP_TASK,
     KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
@@ -122,6 +123,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         check_capability(),
         keep_attachment(),
         save_item(),
+        copy_item(),
         find_items(),
         merge_items(),
         place_output(),
@@ -880,6 +882,60 @@ pub(crate) fn save_item() -> ToolSpec {
                 }
             },
             "required": ["kind", "item"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn copy_item() -> ToolSpec {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    let renames = |description: &str| {
+        json!({
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": description
+        })
+    };
+    spec(
+        COPY_ITEM,
+        "Copy an item yourself, at no agent run: into a new item (a duplicate, with a name, an \
+         id and files of its own) or onto an item that is there, of the same kind or another. \
+         It carries the fields, the parts (each file written again as the copy's own, so the \
+         two never share one) and the links, as far as the target's kind takes them; what it \
+         does not take is left out and named in the result with why, never guessed. Use it \
+         whenever the user asks to duplicate or copy an item, or to give one item another's \
+         values, files or links: never retype an item with save_item, and never dispatch an \
+         agent to copy. To turn an item into one of another kind, name the kind, map what \
+         is called differently there, and set what you change on the way. A two-way door: \
+         follow the user's autonomy setting. The result says what was copied to where and \
+         what was left out.",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": text("The item copied, as kind/id, such as \"enemy/red-slime\". It is only read."),
+                "onto": text("The existing item to copy onto, as kind/id: what is carried replaces its own, and it keeps what it is called unless `fields` names that. Leave it out to make a new item."),
+                "kind": text("The new item's kind when it is not the copied item's, such as \"boss\". Not with `onto`."),
+                "id": text("The new item's id; leave it out to get the copied item's with -copy. Not with `onto`."),
+                "fields": names("The fields to carry, by the copied item's names. With none of fields, parts and links given, everything is carried; with any given, only what they name (\"*\" names all of its sort, and an empty list none)."),
+                "parts": names("The parts to carry, by the copied item's slots, such as [\"sprite\"]. A part's own spec values go with it."),
+                "links": names("The links to carry, by the copied item's names."),
+                "map": {
+                    "type": "object",
+                    "description": "What a carried thing is called on the target, where that differs: the copied item's name to the target's.",
+                    "properties": {
+                        "fields": renames("Fields, such as {\"hp\": \"health\"}."),
+                        "parts": renames("Parts, such as {\"sprite\": \"body\"}."),
+                        "links": renames("Links.")
+                    },
+                    "additionalProperties": false
+                },
+                "set": {
+                    "type": "object",
+                    "description": "Field values to write on top of what is carried, by the target kind's names: the copy's own name, or a value changed on the way. One the kind does not take refuses the copy."
+                }
+            },
+            "required": ["from"],
             "additionalProperties": false
         }),
     )

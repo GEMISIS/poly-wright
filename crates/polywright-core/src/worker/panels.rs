@@ -363,7 +363,16 @@ pub enum PanelEvent {
         /// Why, each agent-legible.
         errors: Vec<PanelError>,
     },
-    /// A panel's create made an item.
+    /// The host did what a panel asked, and has something to say of it:
+    /// what a copy left out. Unlike [`PanelEvent::Refused`], nothing the
+    /// panel waits on is given up.
+    Noted {
+        /// The panel.
+        panel: String,
+        /// What it has to say, each a note.
+        notes: Vec<PanelError>,
+    },
+    /// A panel's create, or its copy into a new item, made an item.
     Created {
         /// The panel.
         panel: String,

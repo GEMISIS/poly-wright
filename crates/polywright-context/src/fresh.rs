@@ -225,5 +225,61 @@ pub fn fresh_fields(
     changed
 }
 
+/// Make `fields`, those of a copy of an item of a kind whose fields
+/// `schema` describes, its own among `others` (the kind's other items'
+/// fields, the item copied among them when it is of the kind): a name
+/// another item is called takes ` copy`, then ` copy 2` and on (`Red Slime
+/// copy`), and each ordinal another item has takes the first number free
+/// from its own up, within its `maximum`. Unlike a New button's fields
+/// ([`fresh_fields`]), a copy's ordinal is never at a default it was left
+/// at: it is the copied item's, so it always moves off it. Returns what
+/// changed, by field.
+pub fn copy_fields(
+    schema: &Value,
+    fields: &mut Map<String, Value>,
+    others: &[&Map<String, Value>],
+) -> Vec<String> {
+    let mut changed = Vec::new();
+    let labels: Vec<String> = others.iter().filter_map(|other| label(other)).collect();
+    let named = NAME_FIELDS
+        .iter()
+        .find_map(|field| Some((*field, fields.get(*field)?.as_str()?.to_owned())))
+        .filter(|(_, name)| name_taken(name, &labels));
+    if let Some((field, name)) = named {
+        let called = |n: usize| match n {
+            1 => format!("{name} copy"),
+            n => format!("{name} copy {n}"),
+        };
+        // Fewer labels than numbers: one is always free.
+        let to = (1..).map(called).find(|to| !name_taken(to, &labels));
+        fields.insert(field.to_owned(), Value::from(to.unwrap_or(name)));
+        changed.push(field.to_owned());
+    }
+    let properties = schema["properties"].as_object().into_iter().flatten();
+    for (field, property) in properties {
+        let held = fields
+            .get(field)
+            .and_then(Value::as_i64)
+            .filter(|_| property["type"] == "integer" && ordinal(field));
+        let Some(held) = held else {
+            continue;
+        };
+        let numbered = Ordinal {
+            field: field.clone(),
+            default: held,
+            range: (held, property["maximum"].as_i64().unwrap_or(i64::MAX)),
+            used: others
+                .iter()
+                .filter_map(|other| other.get(field)?.as_i64())
+                .collect(),
+        };
+        if let Some(free) = numbered.first(0, |_| true).filter(|free| *free != held) {
+            fields.insert(numbered.field.clone(), Value::from(free));
+            changed.push(numbered.field);
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests;

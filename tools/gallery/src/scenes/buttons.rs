@@ -102,6 +102,7 @@ header:
   - component: view.agent_status
     bind: { item: agent/sprite-artist }
   - controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: $hero, slot: sheet, prompt: "Draw {{item.title}}'s sheet again", label: "Regenerate" }]
+  - controllers: [{ pack: ctl.copy, item: $hero, select: hero, label: "Duplicate" }]
 components:
   - slot: list
     component: view.table

@@ -208,6 +208,10 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
             Some(path) => format!("{field} of {item} now follows {name} in {path}"),
             None => format!("{field} of {item} no longer follows {name}"),
         },
+        Mutation::CopyItem { from, onto, .. } => match onto {
+            Some(onto) => format!("Copied {from} onto {onto}"),
+            None => format!("Copied {from}"),
+        },
     };
     match effects {
         0 | 1 => said,

@@ -17,6 +17,7 @@ use crate::kind::contracts::held;
 use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
+mod copy;
 mod external;
 pub(super) mod items;
 mod kinds;
@@ -177,6 +178,30 @@ impl<'a> Ctx<'a> {
                 name,
                 path,
             } => rebind::rebind(self, item, field, name, path.as_deref()),
+            Mutation::CopyItem {
+                from,
+                onto,
+                kind,
+                id,
+                fields,
+                parts,
+                links,
+                map,
+                set,
+            } => copy::copy(
+                self,
+                &copy::Ask {
+                    from,
+                    onto: onto.as_deref(),
+                    kind: kind.as_deref(),
+                    id: id.as_deref(),
+                    fields: fields.as_deref(),
+                    parts: parts.as_deref(),
+                    links: links.as_deref(),
+                    map,
+                    set,
+                },
+            ),
         }
     }
 
@@ -313,17 +338,24 @@ impl<'a> Ctx<'a> {
     /// they are never held to it, and neither is the person accepting a
     /// run's proposal (see [`Envelope::accepted`]).
     pub fn keeps_specs(&self, before: &ItemRecord, after: &ItemRecord) -> Result<(), Refusal> {
+        let moved = self.moves(before, after);
+        match moved.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::Rejected(held::refusal(&before.key(), &moved))),
+        }
+    }
+
+    /// What a run's change of `before` to `after` moves that is the
+    /// asker's to change ([`held::moved`]); nothing for an item the run
+    /// made, and for a change that is no run's.
+    pub fn moves(&self, before: &ItemRecord, after: &ItemRecord) -> Vec<held::Moved> {
         let run = self
             .envelope
             .is_some_and(|envelope| envelope.scope.is_some());
         let def = self.catalog.get(before.kind.as_str());
-        let (true, Some(def)) = (run && !self.made_it(before), def) else {
-            return Ok(());
-        };
-        let moved = held::moved(def, before, after);
-        match moved.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::Rejected(held::refusal(&before.key(), &moved))),
+        match (run && !self.made_it(before), def) {
+            (true, Some(def)) => held::moved(def, before, after),
+            _ => Vec::new(),
         }
     }
 

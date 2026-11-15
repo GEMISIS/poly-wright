@@ -160,6 +160,38 @@ fn a_numbered_name_is_taken_by_itself_or_by_it_and_more_after_a_mark() {
 }
 
 #[test]
+fn a_copy_takes_a_name_and_ordinals_no_other_item_has() {
+    let pond = map(json!({"title": "Pond", "level_number": 1, "fly_count": 12}));
+    let untitled = map(json!({"title": 7, "order": 4}));
+    let mut fields = pond.clone();
+    let changed = copy_fields(&level_schema(), &mut fields, &[&pond, &untitled]);
+    assert_eq!(changed, ["title", "level_number"]);
+    assert_eq!(fields["title"], "Pond copy");
+    assert_eq!(fields["level_number"], 2, "never the copied item's");
+    assert_eq!(fields["fly_count"], 12, "a count is no ordinal");
+    // The next copy is numbered; an ordinal with no number left stays.
+    let first = fields.clone();
+    let third = map(json!({"title": "Marsh", "level_number": 3}));
+    let mut fields = pond.clone();
+    copy_fields(&level_schema(), &mut fields, &[&pond, &first, &third]);
+    assert_eq!(fields["title"], "Pond copy 2");
+    assert_eq!(fields["level_number"], 1);
+    // A name no other item has is kept, and one that is no text is left.
+    let mut free = map(json!({"title": "Dune", "level_number": 2}));
+    assert_eq!(
+        copy_fields(&level_schema(), &mut free, &[&pond]),
+        [] as [&str; 0]
+    );
+    let mut odd = map(json!({"title": 7}));
+    assert!(copy_fields(&level_schema(), &mut odd, &[&pond]).is_empty());
+    // With no title, an item is named by its name.
+    let named = map(json!({"name": "Reed"}));
+    let mut fields = named.clone();
+    copy_fields(&json!({}), &mut fields, &[&named]);
+    assert_eq!(fields["name"], "Reed copy");
+}
+
+#[test]
 fn an_ordinal_numbers_or_orders_and_never_counts() {
     for field in [
         "level_number",

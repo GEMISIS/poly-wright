@@ -722,6 +722,60 @@ pub struct SaveItemArgs {
     pub text: Option<ItemText>,
 }
 
+/// Copy an item into a new item, or onto one that is there, of its own
+/// kind or another: its fields, its parts' files written again as the
+/// copy's own, and its links, as far as the target's kind takes them.
+pub const COPY_ITEM: &str = "copy_item";
+
+/// Arguments of [`COPY_ITEM`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CopyItemArgs {
+    /// The item copied, as `kind/id`.
+    pub from: String,
+    /// The existing item copied onto, as `kind/id`; a new item is made
+    /// without one.
+    #[serde(default)]
+    pub onto: Option<String>,
+    /// The new item's kind, when it is not the copied item's.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The new item's id; one is picked when absent.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The fields carried. With none of `fields`, `parts` and `links`
+    /// given, everything is carried.
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
+    /// The parts carried, by slot.
+    #[serde(default)]
+    pub parts: Option<Vec<String>>,
+    /// The links carried.
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+    /// What each is called on the target, where that differs.
+    #[serde(default)]
+    pub map: CopyNames,
+    /// Field values written on top of what is carried.
+    #[serde(default)]
+    pub set: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What a copy's fields, parts and links are called on its target, each
+/// by its name on the item copied, in [`CopyItemArgs`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyNames {
+    /// Fields: the copied item's name to the target's.
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+    /// Parts: the copied item's slot to the target's.
+    #[serde(default)]
+    pub parts: BTreeMap<String, String>,
+    /// Links: the copied item's name to the target's.
+    #[serde(default)]
+    pub links: BTreeMap<String, String>,
+}
+
 /// Change a panel's spec in place, by a diff: attach a pack, rebind a
 /// component, retitle it. Checked against the catalog and the model before
 /// it is saved, and kept as a version, so it can be undone.
