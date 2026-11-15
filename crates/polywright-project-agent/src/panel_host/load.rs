@@ -26,18 +26,20 @@ pub(crate) fn catalog() -> &'static Catalog {
 }
 
 /// Every panel of `workspace`, in the project at `root`, checked against
-/// `store`'s model, with its view state from `sessions`.
+/// `store`'s model and the kinds `items` holds, with its view state from
+/// `sessions`.
 pub(crate) fn list(
     root: &Path,
     workspace: &WorkspaceManifest,
     store: &dyn ModelInfo,
+    items: &Store,
     sessions: &Sessions,
 ) -> Vec<HostedPanel> {
     workspace
         .views
         .iter()
         .map(|view| {
-            let (spec, errors) = check(root, view, store);
+            let (spec, errors) = check(root, view, store, items);
             HostedPanel {
                 id: view.id.clone(),
                 title: view.title.clone(),
@@ -54,6 +56,7 @@ fn check(
     root: &Path,
     view: &ViewSpec,
     store: &dyn ModelInfo,
+    items: &Store,
 ) -> (Option<Arc<panel_spec::PanelSpec>>, Vec<PanelError>) {
     let at = || Where::new().panel(&view.id);
     if let Some(error) = &view.error {
@@ -75,7 +78,11 @@ fn check(
         }
     };
     let options = ValidateOptions::default();
-    let errors = panel_spec::validate_with(&spec, catalog(), store, &options);
+    let mut errors = panel_spec::validate_with(&spec, catalog(), store, &options);
+    // A button that can add nothing its kind takes (a kind changed since,
+    // or a panel from before the check) is said with the panel's
+    // problems, where it can be asked to be fixed, before it is pressed.
+    errors.extend(crate::start_buttons::errors(&spec, items));
     (Some(Arc::new(spec)), errors)
 }
 

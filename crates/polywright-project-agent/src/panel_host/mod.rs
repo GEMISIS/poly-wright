@@ -478,6 +478,7 @@ impl Service {
             &self.project.root,
             &workspace,
             &crate::known_agents::KnownAgents::new(self.model(), self.button_agents()),
+            self.model(),
             &self.panels.sessions,
         );
         let mut gone = Vec::new();

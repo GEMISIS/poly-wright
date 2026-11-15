@@ -248,6 +248,10 @@ pub fn with_spec_fields(mut def: KindDef) -> KindDef {
                 continue;
             };
             let mut property = property.clone();
+            // Each of its elements named once, held when an item is saved.
+            if contract.named_once() == Some(param.as_str()) {
+                property[panel_spec::schema::UNIQUE_MARK] = json!("name");
+            }
             if let Some(value) = slot.spec.get(&param) {
                 property["default"] = value.clone();
             }

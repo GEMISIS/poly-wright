@@ -10,6 +10,7 @@
 //! not have its tiles entered, its form showed them as an empty line and
 //! the agent then refused the set for having none.
 
+pub use panel_spec::schema::start::row_noun;
 use panel_spec::schema::{LINK_MARK, WHERE_MARK, WHERE_PROBLEM_MARK};
 pub use panel_spec::schema::{humanize, plural};
 use serde_json::{Map, Value};
@@ -124,6 +125,9 @@ pub struct Field {
     /// Whether its object's schema lists it as `required`: a row added to
     /// a [`FieldKind::Rows`] list starts with it.
     pub required: bool,
+    /// Its own schema, when it is a list of rows ([`FieldKind::Rows`]):
+    /// what a row added to it starts by, and what its cells are held to.
+    pub list: Option<Value>,
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -160,6 +164,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             default: None,
             each: None,
             required: false,
+            list: None,
         })
         .collect()
 }
@@ -197,7 +202,9 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                     min,
                     max,
                 );
+            let list = matches!(kind, FieldKind::Rows(_)).then(|| property.clone());
             Field {
+                list,
                 key: key.clone(),
                 label: text("title").unwrap_or_else(|| humanize(key)),
                 help: text("description"),
@@ -251,27 +258,6 @@ fn names<'a>(schema: &'a Value, key: &str) -> Vec<&'a str> {
         .and_then(Value::as_array)
         .map(|items| items.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default()
-}
-
-/// Endings of a word in "s" whose "s" is not a plural's to strip
-/// ("Status", "Glass", "Axis", "Series"), or whose singular is not the
-/// word less its "s" ("Entities", "Boxes", "Batches", "Houses").
-const NOT_A_PLAIN_S: [&str; 8] = ["ss", "us", "is", "ies", "xes", "ches", "shes", "ses"];
-
-/// What one row of a list labelled `label` is called, lowercase, for "Add
-/// tile": its items' `title` (`each`); else, when the label is one word in
-/// a plain plural "s", the word without it ("Tiles" is "tile"); else none,
-/// and the caller says "row". Conservative: a wrong word is worse than a
-/// plain one.
-pub fn row_noun(label: &str, each: Option<&str>) -> Option<String> {
-    if let Some(title) = each {
-        return Some(title.to_lowercase());
-    }
-    let lower = label.to_lowercase();
-    let plain = !lower.contains(' ')
-        && lower.ends_with('s')
-        && !NOT_A_PLAIN_S.iter().any(|tail| lower.ends_with(tail));
-    plain.then(|| lower.trim_end_matches('s').to_owned())
 }
 
 /// How many `rows` a list labelled `label` holds: "3 tiles" by its row's

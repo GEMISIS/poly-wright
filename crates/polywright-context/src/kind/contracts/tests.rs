@@ -516,3 +516,25 @@ fn an_item_may_give_its_own_pieces_over_the_kind_s() {
         .unwrap();
     assert_eq!(panel_spec::contract::image::pieces_of(&spec.spec).len(), 2);
 }
+
+#[test]
+fn a_list_a_contract_names_once_is_held_to_it_when_an_item_is_saved() {
+    // The tile sheet's own rule (each tile named once) was only checked
+    // when its part was made: an item naming one twice saved.
+    let (catalog, problems) = KindCatalog::with_project(vec![tileset()]);
+    assert_eq!(problems, Vec::new());
+    let twice = json!({"tiles": [
+        {"name": "grass", "shape": "fill"}, {"name": "grass", "shape": "fill"}
+    ]});
+    let found = catalog.field_errors("tileset", &twice);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pointer, "/tiles/1/name");
+    assert_eq!(
+        found[0].message,
+        "\"grass\" is used again: each needs its own name"
+    );
+    let once = json!({"tiles": [
+        {"name": "grass", "shape": "fill"}, {"name": "sand", "shape": "fill"}
+    ]});
+    assert_eq!(catalog.field_errors("tileset", &once), Vec::new());
+}

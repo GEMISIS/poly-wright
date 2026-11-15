@@ -12,7 +12,7 @@ fn a_new_item_starts_at_its_kind_s_defaults_with_a_name_of_its_own() {
         "trigger": {"type": "string", "enum": ["hop", "hit"]}
     }});
     let taken = vec!["Sound effect 1".to_owned(), "Hop".to_owned()];
-    let fields = starting_fields("sound_effect", Some(&schema), &taken);
+    let fields = starting_fields("sound_effect", Some(&schema), &taken).unwrap();
     assert_eq!(
         Value::Object(fields),
         json!({"duration": 0.5, "title": "Sound effect 2"})
@@ -20,12 +20,12 @@ fn a_new_item_starts_at_its_kind_s_defaults_with_a_name_of_its_own() {
     // Named by `name` when it has no title; a default name is kept.
     let named = json!({"properties": {"name": {"type": "string", "default": "Untitled"}}});
     assert_eq!(
-        Value::Object(starting_fields("track", Some(&named), &[])),
+        Value::Object(starting_fields("track", Some(&named), &[]).unwrap()),
         json!({"name": "Untitled"})
     );
     let by_name = json!({"properties": {"name": {"type": "string"}}});
     assert_eq!(
-        Value::Object(starting_fields("track", Some(&by_name), &[])),
+        Value::Object(starting_fields("track", Some(&by_name), &[]).unwrap()),
         json!({"name": "Track 1"})
     );
     // Live run 8: `Level 1: Pondside Hop` takes `Level 1`; `Level 10`
@@ -33,11 +33,40 @@ fn a_new_item_starts_at_its_kind_s_defaults_with_a_name_of_its_own() {
     let titled = json!({"properties": {"title": {"type": "string"}}});
     let taken = vec!["Level 1: Pondside Hop".to_owned(), "Level 10".to_owned()];
     assert_eq!(
-        Value::Object(starting_fields("level", Some(&titled), &taken)),
+        Value::Object(starting_fields("level", Some(&titled), &taken).unwrap()),
         json!({"title": "Level 2"})
     );
     // Nothing that names it, or no schema: nothing made up.
     let unnamed = json!({"properties": {"size": {"type": "integer"}}});
-    assert!(starting_fields("tile", Some(&unnamed), &[]).is_empty());
-    assert!(starting_fields("tile", None, &[]).is_empty());
+    assert!(
+        starting_fields("tile", Some(&unnamed), &[])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(starting_fields("tile", None, &[]).unwrap().is_empty());
+}
+
+#[test]
+fn a_new_item_fits_its_kind_s_own_rules_or_says_why_none_can() {
+    // A name with a pattern takes the form that fits, and a field the
+    // item must hold starts at a value that fits.
+    let schema = json!({"required": ["name", "theme", "size"], "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+        "theme": {"enum": ["forest", "cave"]},
+        "size": {"type": "integer", "minimum": 8}
+    }});
+    let taken = vec!["tile_set_1".to_owned()];
+    assert_eq!(
+        Value::Object(starting_fields("tile_set", Some(&schema), &taken).unwrap()),
+        json!({"name": "tile_set_2", "theme": "forest", "size": 8})
+    );
+    // One nothing fits: why, for the button.
+    let stuck = json!({"required": ["code"], "properties": {
+        "code": {"type": "string", "minLength": 3}
+    }});
+    let why = starting_fields("tile_set", Some(&stuck), &[]).unwrap_err();
+    assert!(
+        why.starts_with("A tile set can't be made here: its \"code\" has no starting value"),
+        "{why}"
+    );
 }
