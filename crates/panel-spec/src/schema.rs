@@ -21,6 +21,8 @@
 //!   fields in, as a parsed object does not keep it; `x-widget: "slider"`
 //!   asks a bounded number to be edited with a slider; `x-project-file: true`
 //!   marks a string as the path of a file of the project that must exist;
+//!   `x-pattern-hint` says beside a `pattern` what to type, for the person
+//!   typing ([`plain`]);
 //!   `x-unique: "name"` on a list of objects is the one of these a value
 //!   is held to ([`UNIQUE_MARK`]): each element named once.
 //!
@@ -66,6 +68,7 @@ pub const ANNOTATIONS: &[&str] = &[
     "x-multiline",
     "x-widget",
     UNIQUE_MARK,
+    plain::PATTERN_HINT,
     crate::catalog::PROJECT_FILE_KEY,
 ];
 
@@ -999,6 +1002,7 @@ pub fn plural(words: &str) -> String {
     format!("{words}s")
 }
 
+pub mod plain;
 pub mod start;
 
 #[cfg(test)]

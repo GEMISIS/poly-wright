@@ -615,7 +615,7 @@ fn create_for_a_kind_no_item_can_start_for_is_not_pressed_and_says_why() {
     );
     assert!(
         harness
-            .query_by_label_contains("A brand asset can't be made here: its \"code\"")
+            .query_by_label_contains("A brand asset can't be made yet: its setup needs a fix")
             .is_some()
     );
     harness.get_by_label("Add one").click();

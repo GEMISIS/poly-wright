@@ -188,7 +188,7 @@ fn a_list_no_row_can_start_for_has_no_add_to_press_and_says_why() {
     );
     assert!(
         harness
-            .query_by_label_contains("A door can't be added: its \"code\"")
+            .query_by_label_contains("A door can't be added yet: this list's setup needs a fix")
             .is_some()
     );
     harness.get_by_label("Add door").click();
@@ -331,8 +331,8 @@ fn a_row_added_is_committed_at_once_at_its_defaults() {
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
-    // Typed after the name it started with.
-    assert_eq!(last(&harness, "/tiles")[0]["name"], json!("tile_1reed"));
+    // The new row's name is selected, so what is typed replaces it.
+    assert_eq!(last(&harness, "/tiles")[0]["name"], json!("reed"));
 }
 
 #[test]
@@ -696,18 +696,44 @@ fn a_cell_the_list_s_rules_refuse_says_so_and_holds_the_list_unsaved() {
     let list = tileset_schema()["properties"]["tiles"].clone();
     let rows = json!([{"name": "grass", "shape": "fill"}, {"name": "Grass", "shape": "fill"},
         {"name": "grass", "shape": "fill"}]);
-    let found = cell_problems(&list, rows.as_array().unwrap());
+    let found = cell_problems(&list, "tile", rows.as_array().unwrap());
     let at: Vec<(usize, &str)> = found
         .iter()
         .map(|(at, key, _)| (*at, key.as_str()))
         .collect();
     assert_eq!(at, [(1, "name"), (2, "name")]);
+    // In words for the person typing: what to type, never the pattern.
+    assert_eq!(
+        found[0].2,
+        format!("{} {HELD}", panel_spec::schema::plain::NAME_SAYS)
+    );
     assert_eq!(
         found[1].2,
-        "\"grass\" is used again: each needs its own name"
+        format!("Another tile is already called grass. {HELD}")
     );
-    // What is wrong with the list itself is not a cell's.
-    assert!(cell_problems(&json!({"type": "array", "minItems": 1}), &[]).is_empty());
+    assert!(found.iter().all(|(_, _, said)| !said.contains('^')));
+    // What is wrong with the list itself is not a cell's, a cell is said
+    // once, and a rule with no words for it is still a sentence.
+    assert!(cell_problems(&json!({"type": "array", "minItems": 1}), "tile", &[]).is_empty());
+    let twice = json!({"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string", "minLength": 3, "pattern": "^[a-z]+$"}}}});
+    assert_eq!(
+        cell_problems(&twice, "tile", &[json!({"name": "A"})]).len(),
+        1
+    );
+    let nested = json!({"type": "array", "x-unique": "size",
+        "items": {"type": "object", "properties": {"size": {"type": "string"}}}});
+    let same = [json!({"size": "big"}), json!({"size": "big"})];
+    assert_eq!(
+        cell_problems(&nested, "tile", &same)[0].2,
+        format!("Another tile is already called big. {HELD}")
+    );
+    let odd = json!({"type": "array",
+        "items": {"type": "object", "properties": {"size": {"not": {"const": 3}}}}});
+    assert_eq!(
+        cell_problems(&odd, "tile", &[json!({"size": 3})])[0].2,
+        format!("This value doesn't fit here. {HELD}")
+    );
 
     let mut harness = view_harness(FieldGrid, tileset(three_tiles(), true), size());
     harness
@@ -720,6 +746,11 @@ fn a_cell_the_list_s_rules_refuse_says_so_and_holds_the_list_unsaved() {
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
-    assert!(harness.query_by_label_contains("does not match").is_some());
+    assert!(
+        harness
+            .query_by_label_contains("Use lowercase letters, digits, _ or -")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("does not match").is_none());
     assert!(edits(&harness).is_empty());
 }

@@ -14,7 +14,9 @@
 //! as it is is still a row). Undo, versions and the scope of
 //! `ctl.field_edit` see one edit of one field, as for any other.
 
+use egui::text::{CCursor, CCursorRange};
 use egui::{Align, Id, Layout, Pos2, Response, RichText, Sense, Stroke, Ui, WidgetInfo, vec2};
+use panel_spec::schema::plain::plain;
 use panel_spec::schema::start::{self, Names};
 use serde_json::Value;
 
@@ -68,7 +70,8 @@ pub fn summary(field: &Field, columns: &[Field], rows: &[Value]) -> String {
 /// one row (`items`): what the shared rule starts it with
 /// ([`panel_spec::schema::start`]), so it fits the list's own rules (a
 /// tile whose name has a pattern is `tile_1`, not blank). Or why no row
-/// can start, in a line for the button: the kind then says how one does.
+/// can start, as the kind's author is told it: the kind then says how
+/// one does.
 pub fn new_row(items: &Value, noun: &str, rows: &[Value]) -> Result<Value, String> {
     let taken = |key: &str, name: &str| start::held(rows, key, name);
     start::start(items, &Names::of_rows(noun, &taken))
@@ -79,23 +82,66 @@ pub fn new_row(items: &Value, noun: &str, rows: &[Value]) -> Result<Value, Strin
         })
 }
 
-/// What is wrong with the cells of `rows`, by the schema of their list
-/// (`list`): the row, the column's key and what is wrong, for each value
-/// the list's own rules refuse (a name off its pattern, a name another
-/// row has). Said by the cell, and a list with any is not saved until it
-/// has none: what a save would refuse is said where it is typed, not in
+/// What the person is told under an Add button no row can start for:
+/// nothing they did, and who fixes it. The reason, in the kind's own
+/// terms, shows on hover and in the panel's problems.
+pub fn stuck_caption(noun: &str) -> String {
+    format!(
+        "A {noun} can't be added yet: this list's setup needs a fix. Ask the Project Agent to \
+         fix this panel."
+    )
+}
+
+/// What is said after a cell's problem: its list is held until it fits.
+pub const HELD: &str = "This list isn't saved until that's fixed.";
+
+/// What is wrong with the cells of `rows`, a list of `noun`s, by the
+/// schema of their list (`list`): the row, the column's key and what is
+/// wrong, once for each cell whose value the list's own rules refuse (a
+/// name off its pattern, a name another row has). Said by the cell in
+/// words for the person typing ([`plain`]: what to type, never a
+/// pattern), and a list with any is not saved until it has none
+/// ([`HELD`]): what a save would refuse is said where it is typed, not in
 /// an error over the panel.
-pub fn cell_problems(list: &Value, rows: &[Value]) -> Vec<(usize, String, String)> {
-    panel_spec::schema::validate(list, &Value::Array(rows.to_vec()))
-        .into_iter()
-        .filter_map(|error| {
-            // A cell's pointer is `/<row>/<column>`, perhaps with more after.
-            let mut tokens = error.pointer.splitn(4, '/').skip(1);
-            let at = tokens.next().and_then(|at| at.parse().ok());
-            let key = tokens.next().map(str::to_owned);
-            at.zip(key).map(|(at, key)| (at, key, error.message))
-        })
-        .collect()
+pub fn cell_problems(list: &Value, noun: &str, rows: &[Value]) -> Vec<(usize, String, String)> {
+    let mut found: Vec<(usize, String, String)> = Vec::new();
+    for error in panel_spec::schema::validate(list, &Value::Array(rows.to_vec())) {
+        // A cell's pointer is `/<row>/<column>`, perhaps with more after.
+        let mut tokens = error.pointer.splitn(4, '/').skip(1);
+        let at = tokens.next().and_then(|at| at.parse::<usize>().ok());
+        let Some((at, key)) = at.zip(tokens.next()) else {
+            continue;
+        };
+        if found
+            .iter()
+            .any(|(row, column, _)| *row == at && column == key)
+        {
+            continue;
+        }
+        let property = &list["items"]["properties"][key];
+        let value = &rows[at][key];
+        // A value that fits its own column breaks a rule of the list:
+        // the one it has is each row named once.
+        let said = plain(property, value).unwrap_or_else(|| {
+            let name = crate::fields::json_text(value);
+            format!("Another {noun} is already called {name}.")
+        });
+        found.push((at, key.to_owned(), format!("{said} {HELD}")));
+    }
+    found
+}
+
+/// Give the text cell `id`, holding `text`, the keyboard with all of it
+/// selected: a row just added is renamed by typing, its starting name
+/// (`tile_1`) replaced, not typed after.
+fn select_all(ui: &Ui, id: Id, text: &Value) {
+    ui.memory_mut(|memory| memory.request_focus(id));
+    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    let end = CCursor::new(crate::fields::json_text(text).chars().count());
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
+    state.store(ui.ctx(), id);
 }
 
 /// The narrowest a column gets, by what it edits: a toggle needs a box,
@@ -260,7 +306,7 @@ impl Grid<'_> {
             return;
         };
         let theme = self.cx.theme;
-        let list = field.list.as_ref().unwrap_or(&Value::Null);
+        let list = field.schema.as_ref().unwrap_or(&Value::Null);
         let noun = row_noun(&field.label, field.each.as_deref()).unwrap_or_else(|| "row".into());
         let shown = ui.vertical(|ui| {
             // The name sits on its header as a field's on its input.
@@ -269,7 +315,7 @@ impl Grid<'_> {
             let want = wants(ui, columns, rows);
             let (widths, scroll) = column_widths(columns, &want, ui.available_width());
             let start = new_row(&list["items"], &noun, rows);
-            let problems = cell_problems(list, rows);
+            let problems = cell_problems(list, &noun, rows);
             let table = Table {
                 start: &start,
                 problems: &problems,
@@ -293,7 +339,8 @@ impl Grid<'_> {
         if let Some(value) = shown.inner.applied(rows) {
             // Held as a draft while a cell breaks the list's rules: the
             // cell says what is wrong, and nothing is sent to be refused.
-            let fits = rows_of(&value).is_some_and(|rows| cell_problems(list, rows).is_empty());
+            let fits =
+                rows_of(&value).is_some_and(|rows| cell_problems(list, &noun, rows).is_empty());
             self.edited(field, value, commit && fits);
         }
     }
@@ -322,6 +369,18 @@ impl Table<'_> {
             self.header(ui);
         }
         ui.spacing_mut().item_spacing.y = self.theme.gap;
+        // The row Add just added, until it is drawn: its first text cell
+        // is given the keyboard, its starting text selected.
+        let fresh_id = self.id.with("fresh");
+        let fresh: Option<usize> = ui.data(|data| data.get_temp(fresh_id));
+        let renamed = self
+            .columns
+            .iter()
+            .find(|column| column.kind == FieldKind::Text)
+            .map(|column| column.key.as_str());
+        if fresh.is_some_and(|fresh| fresh < count) {
+            ui.data_mut(|data| data.remove::<usize>(fresh_id));
+        }
         for (at, row) in rows.iter().enumerate() {
             ui.horizontal_top(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
@@ -334,6 +393,9 @@ impl Table<'_> {
                         let id = self.id.with(at).with(&column.key);
                         let name = format!("{} {}", column.label, at + 1);
                         let value = column.held(row.get(&column.key)).unwrap_or(&Value::Null);
+                        if fresh == Some(at) && renamed == Some(column.key.as_str()) {
+                            select_all(ui, id, value);
+                        }
                         let edit = control::control(ui, column, id, Place::Cell(&name), value);
                         if let Some(edit) = edit {
                             if edit.changed {
@@ -380,14 +442,16 @@ impl Table<'_> {
             Ok(row) if pressed.clicked() => {
                 outcome.added = Some(row.clone());
                 outcome.commit = true;
+                ui.data_mut(|data| data.insert_temp(fresh_id, count));
             }
             Ok(_) => {}
             Err(why) => {
                 ui.label(
-                    RichText::new(why)
+                    RichText::new(stuck_caption(self.noun))
                         .size(self.theme.caption_size)
                         .color(self.theme.text_tertiary),
-                );
+                )
+                .on_hover_text(why);
             }
         }
         outcome

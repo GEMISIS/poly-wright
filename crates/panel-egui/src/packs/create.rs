@@ -102,7 +102,7 @@ impl ControllerPack for Create {
         // kind's own rules refuse. A kind no item can start for says why
         // on the button instead of failing when pressed.
         let started = match refused {
-            Some(why) => Err(why),
+            Some(why) => Err((why, None)),
             None => {
                 let schema = cx.host.kind_schema(kind);
                 let taken: Vec<String> = cx
@@ -111,15 +111,31 @@ impl ControllerPack for Create {
                     .iter()
                     .map(|pick| pick.label.clone())
                     .collect();
-                starting_fields(kind, schema.as_ref(), &taken)
+                // Said to the person in plain words, with the reason in
+                // the kind's own terms on hover.
+                starting_fields(kind, schema.as_ref(), &taken).map_err(|why| {
+                    let what = humanize(kind).to_lowercase();
+                    let plain = format!(
+                        "A {what} can't be made yet: its setup needs a fix. Ask the Project \
+                         Agent to fix this panel."
+                    );
+                    (plain, Some(why))
+                })
             }
         };
         ui.horizontal_wrapped(|ui| {
             let press = controls::button(ui, &label, ButtonStyle::Primary, started.is_ok());
             let fields = match started {
                 Ok(fields) => fields,
-                Err(why) => {
-                    reason(ui, cx, &why);
+                Err((why, detail)) => {
+                    let said = ui.label(
+                        egui::RichText::new(why)
+                            .size(cx.theme.caption_size)
+                            .color(cx.theme.text_tertiary),
+                    );
+                    if let Some(detail) = detail {
+                        said.on_hover_text(detail);
+                    }
                     return;
                 }
             };
