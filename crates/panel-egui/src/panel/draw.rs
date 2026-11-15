@@ -34,6 +34,10 @@ use crate::views::card;
 /// component's state can't collide with it.
 pub const LAYOUT_STATE: &str = "\0layout";
 
+/// What a panel that is only looked at says under the controls it draws
+/// off ([`PanelView::set_look_only`]).
+pub const LOOK_ONLY: &str = "Works once the panel is built";
+
 /// Remember tab `at` for the tab row `path` in the layout's state `slot`,
 /// whatever was there: anything that isn't the layout's own shape (a
 /// saved state from elsewhere) is replaced, never indexed into.
@@ -367,7 +371,12 @@ impl PanelView {
             let linked = self.linked.get(&instance.id).map(Arc::clone);
             let linked = linked.as_deref();
             let mut needs = ViewNeeds::default();
-            for attached in &instance.packs {
+            // Only looked at, a view is told nothing by the packs that
+            // would edit through it: its fields and canvas draw read-only.
+            let looking = |attached: &&super::Attached| {
+                !(self.look_only && crate::pack::acts(&attached.spec))
+            };
+            for attached in instance.packs.iter().filter(looking) {
                 registry
                     .pack_or_none(&attached.spec.id)
                     .configure(&attached.pack, &mut needs);
@@ -621,9 +630,14 @@ impl PanelView {
                 if !(instance.header && instance.component.is_none()) {
                     ui.add_space(theme.gap);
                 }
+                let look_only = self.look_only;
                 let controls = ui.vertical(|ui| {
+                    let mut off = false;
                     for at in wanted {
                         let attached = &instance.packs[at];
+                        // Only looked at, what would act is drawn off.
+                        let acts = look_only && crate::pack::acts(&attached.spec);
+                        off |= acts;
                         let cx = PackCx {
                             theme,
                             host,
@@ -637,13 +651,19 @@ impl PanelView {
                             linked,
                             scope: &scope,
                         };
-                        let output = registry.pack_or_none(&attached.spec.id).affordances(
-                            ui,
-                            &cx,
-                            &mut self.state,
-                            &slice,
-                        );
+                        let pack = registry.pack_or_none(&attached.spec.id);
+                        let state = &mut self.state;
+                        let output = ui
+                            .add_enabled_ui(!acts, |ui| pack.affordances(ui, &cx, state, &slice))
+                            .inner;
                         outputs.push((at, output));
+                    }
+                    if off {
+                        ui.label(
+                            egui::RichText::new(LOOK_ONLY)
+                                .size(theme.caption_size)
+                                .color(theme.text_tertiary),
+                        );
                     }
                 });
                 if alone {
@@ -688,6 +708,11 @@ impl PanelView {
     ) -> bool {
         let mut changed: Vec<String> = Vec::new();
         for (at, output) in outputs {
+            // Only looked at, a panel changes nothing and starts nothing.
+            let output = match self.look_only {
+                true => output.looking(),
+                false => output,
+            };
             if output.is_empty() {
                 continue;
             }

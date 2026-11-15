@@ -129,6 +129,10 @@ impl Service {
 
     /// The spec's named bindings of the panel `panel`.
     pub(crate) fn named(&self, panel: &str) -> BTreeMap<String, Binding> {
+        // A proposal's draft has its own ([`super::drafts`]).
+        if let Some(named) = self.draft_named(panel) {
+            return named;
+        }
         lock(&self.panels.hosted)
             .get(panel)
             .and_then(|hosted| {
@@ -154,6 +158,7 @@ impl Service {
                 let at = (self.model(), self.transforms());
                 let slice = resolve(at, &request.binding, &request.state, &named);
                 let slice = self.agent_stand_in(&request.binding, slice);
+                let slice = self.draft_placeholder(panel, &request.binding, slice);
                 let slice = self.with_starts(slice);
                 let slice = self.with_holds(slice);
                 gone.extend(

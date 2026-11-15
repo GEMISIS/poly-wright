@@ -34,6 +34,25 @@ impl ProposalId {
     }
 }
 
+/// What the id a proposal's draft is drawn under starts with: no panel's
+/// id can (a panel id has no colon), so nothing kept for a panel is ever
+/// a draft's, and a request under it is known to be about a draft.
+pub const DRAFT_PREFIX: &str = "draft:";
+
+/// The id the draft of the proposal `id` is drawn under, as a panel is
+/// under its own.
+pub fn draft_panel(id: &ProposalId) -> String {
+    format!("{DRAFT_PREFIX}{}", id.0)
+}
+
+/// The proposal whose draft the panel id `panel` names; `None` for a
+/// panel's own id.
+pub fn proposal_of_draft(panel: &str) -> Option<ProposalId> {
+    panel
+        .strip_prefix(DRAFT_PREFIX)
+        .map(|id| ProposalId(id.to_owned()))
+}
+
 /// One panel proposal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelProposal {

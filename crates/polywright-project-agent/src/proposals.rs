@@ -43,6 +43,8 @@ mod brief;
 mod draft;
 mod request;
 
+pub(crate) use brief::command_key;
+
 /// The proposals' ledger, relative to `.polywright/`.
 pub(crate) const PROPOSALS_FILE: &str = "local/panel_proposals.json";
 /// Where each proposal's conversation and draft are kept, relative to
