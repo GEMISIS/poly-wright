@@ -957,6 +957,41 @@ fn agent_button(params: &str) -> String {
 }
 
 #[test]
+fn a_request_box_and_its_prompt_must_agree() {
+    // An agent button whose params are `params`, its prompt among them.
+    let boxed = |params: &str| {
+        let yaml = agent_button(&format!("agent: artist, {params}")).replace("prompt: Redo, ", "");
+        errors_with_agents(&yaml, &["artist"])
+    };
+    // What the user types goes where the prompt says, whole or in a section.
+    for params in [
+        "input: {}, prompt: \"{{input}}\"",
+        "input: { placeholder: What to change, multiline: false }, prompt: \"Change: {{input}}\"",
+        "input: { optional: true }, prompt: \"Redo{{#input}}: {{input}}{{/input}}\"",
+    ] {
+        assert_eq!(boxed(params), vec![], "{params}");
+    }
+    // A prompt that asks for it with no box to type it in.
+    let unboxed = boxed("prompt: \"{{input}}\"");
+    assert_eq!(unboxed.len(), 1, "{unboxed:?}");
+    assert_eq!(unboxed[0].0, ErrorCode::TemplateError);
+    assert!(unboxed[0].1.contains("this button has none"), "{unboxed:?}");
+    // A box whose text the prompt never uses.
+    let unused = boxed("input: {}, prompt: Redo");
+    assert_eq!(unused.len(), 1, "{unused:?}");
+    assert_eq!(unused[0].0, ErrorCode::TemplateError);
+    assert!(unused[0].1.contains("never says {{input}}"), "{unused:?}");
+    // It is text: nothing is under it.
+    let deeper = boxed("input: {}, prompt: \"{{input}} {{input.title}}\"");
+    assert_eq!(deeper.len(), 1, "{deeper:?}");
+    assert!(deeper[0].1.contains("with no fields"), "{deeper:?}");
+    // The box takes only what it knows.
+    let extra = boxed("input: { rows: 3 }, prompt: \"{{input}}\"");
+    assert_eq!(extra.len(), 1, "{extra:?}");
+    assert_eq!(extra[0].0, ErrorCode::SchemaViolation);
+}
+
+#[test]
 fn an_agent_buttons_agent_item_and_slot_are_checked() {
     let clean = agent_button("agent: artist, item: game.sprite/hero, slot: frames");
     assert_eq!(errors_with_agents(&clean, &["artist"]), vec![]);

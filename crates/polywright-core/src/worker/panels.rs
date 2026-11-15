@@ -308,6 +308,10 @@ pub struct InvokeAsk {
     /// param): source material to place where the prompt says, never what
     /// the run changes.
     pub copy: Vec<String>,
+    /// What the user typed in the button's request box, when it has one
+    /// (its `input` param): their own words, which the prompt holds where
+    /// its template says `{{input}}`, and which name the task.
+    pub typed: Option<String>,
 }
 
 impl InvokeAsk {

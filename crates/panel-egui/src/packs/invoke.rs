@@ -24,6 +24,14 @@
 //!   components. One click starts the agent; the button never asks the
 //!   user anything. A template that names what the panel hasn't is an
 //!   error at the press, in [`PackOutput::errors`], and nothing starts.
+//! - **Request box.** With an `input` param the button has a text box
+//!   above it, kept in the pack's state: what the user types is their own
+//!   request, rendered where the template says `{{input}}` and sent with
+//!   the press ([`InvokeRequest::typed`]). The button is off until
+//!   something is typed (unless `optional`), Enter in a one-line box
+//!   sends, and the box empties once the press is sent. It is how a panel
+//!   lets its user say what an agent should do, where a row of buttons
+//!   could only offer what its designer foresaw.
 //! - **Live state.** Each button reads its work's state from the host
 //!   ([`crate::ViewHost::actions`], by its [`ActionKey`]): while it is
 //!   waiting or going the button is off, with a spinner or a caption and a
@@ -80,6 +88,64 @@ fn copied(cx: &PackCx<'_>, state: &ViewState) -> Option<Vec<String>> {
         None => vec![copy.to_owned()],
     })
 }
+
+/// Why a button with a request box is off while nothing is typed in it.
+pub const TYPE_FIRST: &str = "Type a request first";
+/// What a request box says while it is empty, when its spec names no
+/// placeholder; also what a screen reader calls it.
+pub const REQUEST_HINT: &str = "Describe what you want";
+
+/// A button's request box, from its `input` param.
+struct Input {
+    /// What the box says while it is empty.
+    placeholder: String,
+    /// Whether it takes several lines (the default) or one.
+    multiline: bool,
+    /// Whether the button works with nothing typed.
+    optional: bool,
+}
+
+/// The request box the button of `cx` has, when its pack has an `input`
+/// param.
+fn input_of(cx: &PackCx<'_>) -> Option<Input> {
+    let input = cx.attached.params.get("input")?.as_object()?;
+    let flag =
+        |name: &str, default: bool| input.get(name).and_then(Value::as_bool).unwrap_or(default);
+    Some(Input {
+        placeholder: input
+            .get("placeholder")
+            .and_then(Value::as_str)
+            .unwrap_or(REQUEST_HINT)
+            .to_owned(),
+        multiline: flag("multiline", true),
+        optional: flag("optional", false),
+    })
+}
+
+/// Draw the request box `input` of the button of `cx`, kept in the pack's
+/// state between frames: what is typed in it now, and whether Enter was
+/// just pressed in a one-line box (which sends, as the button does).
+fn request_box(
+    ui: &mut Ui,
+    cx: &PackCx<'_>,
+    state: &mut ViewState,
+    input: &Input,
+) -> (String, bool) {
+    let draft = pack_state(state, cx);
+    let mut text = draft
+        .get("input")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let id = cx.id.with("input");
+    let field = controls::text_field(ui, id, "", &input.placeholder, input.multiline, &mut text);
+    let entered = !input.multiline
+        && field.lost_focus()
+        && ui.input(|keys| keys.key_pressed(egui::Key::Enter));
+    draft["input"] = json!(text);
+    (text, entered)
+}
+
 /// The button beside a running one that stops its work.
 pub const STOP: &str = "Stop";
 /// What a button whose work is going says.
@@ -281,14 +347,15 @@ pub(super) fn select_first(cx: &PackCx<'_>) -> String {
     }
 }
 
-/// The prompt `template` rendered for a button working on `items`, or
+/// The prompt `template` rendered for a button working on `items`, with
+/// what was `typed` in its request box when it has one (`{{input}}`), or
 /// why it couldn't be, as the panel's banner says it.
 fn render_prompt(
     cx: &PackCx<'_>,
     state: &ViewState,
     slice: &ModelSlice,
     template: &str,
-    items: &[String],
+    (items, typed): (&[String], Option<&str>),
 ) -> Result<String, PanelError> {
     let subject = Subject {
         host: cx.host,
@@ -297,13 +364,16 @@ fn render_prompt(
         state,
         slice,
     };
-    let context = subject.context(items);
+    let mut context = subject.context(items);
+    if let Some(typed) = typed {
+        context["input"] = json!(typed);
+    }
     template::render(template, &context).map_err(|error| {
         PanelError::new(ErrorCode::TemplateError, format!("prompt: {error}"))
             .at(Where::new().component(cx.instance).pack("ctl.invoke"))
             .expected(
-                "a name the button has: item.<field>, items, selection.<name>.<field> or \
-                 slot.<name>.<field>",
+                "a name the button has: item.<field>, items, selection.<name>.<field>, \
+                 slot.<name>.<field>, or input when it has a request box",
             )
             .actual(template.to_owned())
     })
@@ -343,6 +413,16 @@ impl ControllerPack for Invoke {
             .attached
             .param_str("label")
             .map_or_else(|| format!("{ASK} {}", humanize(&agent)), str::to_owned);
+        // Its request box, above the button: what is typed is the user's
+        // own words, and goes where the template says `{{input}}`.
+        let input = input_of(cx);
+        let boxed = input
+            .as_ref()
+            .map(|input| request_box(ui, cx, state, input));
+        let typed = boxed.as_ref().map(|(text, _)| text.trim().to_owned());
+        let entered = boxed.is_some_and(|(_, entered)| entered);
+        let unasked = input.is_some_and(|input| !input.optional)
+            && typed.as_ref().is_some_and(String::is_empty);
         let request = InvokeRequest {
             agent: agent.clone(),
             prompt: String::new(),
@@ -354,6 +434,7 @@ impl ControllerPack for Invoke {
             halo: cx.attached.params.get("halo").and_then(Value::as_f64),
             pieces: cx.attached.param_str("pieces").map(str::to_owned),
             copy: copy.clone().unwrap_or_default(),
+            typed,
         };
         let key = request.key();
         let live = live_state(cx, cx.host.actions(), state, &key);
@@ -368,17 +449,25 @@ impl ControllerPack for Invoke {
             Some(select_first(cx))
         } else if copy.is_some_and(|copy| copy.is_empty()) {
             Some(NOTHING_COPIED.to_owned())
+        } else if unasked {
+            Some(TYPE_FIRST.to_owned())
         } else {
             None
         };
         let shown = (label.as_str(), missing.as_deref());
         let drawn = live_button(ui, cx, shown, (live.as_ref(), ""), Whose::Agent);
-        if drawn.pressed
-            && let Some(template) = &template
-        {
-            match render_prompt(cx, state, slice, template, &request.items) {
+        // Enter in a one-line request box sends, when the button is on.
+        let going = live.as_ref().is_some_and(ActionState::is_live);
+        let sent = drawn.pressed || (entered && missing.is_none() && !going);
+        if sent && let Some(template) = &template {
+            let subject = (request.items.as_slice(), request.typed.as_deref());
+            match render_prompt(cx, state, slice, template, subject) {
                 Ok(prompt) => {
                     pressed(cx, state, &key);
+                    // Sent: the box is empty for the next request.
+                    if request.typed.is_some() {
+                        pack_state(state, cx)["input"] = json!("");
+                    }
                     out.invoke = Some(InvokeRequest { prompt, ..request });
                 }
                 Err(error) => {
