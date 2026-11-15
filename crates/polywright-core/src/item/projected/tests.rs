@@ -330,6 +330,12 @@ fn a_conversation_reads_as_a_conversation_item() {
     assert_eq!(item.fields["title"], CREATOR_TITLE);
     assert_eq!((item.created, item.updated), (None, None));
 
+    let proposal = [TranscriptRecord::opened(ConversationKind::PanelProposal)];
+    assert_eq!(
+        conversation_item(&id, &proposal).fields["kind"],
+        "panel_proposal"
+    );
+
     let unknown = conversation_item(&id, &[]);
     assert_eq!(
         Value::Object(unknown.fields),

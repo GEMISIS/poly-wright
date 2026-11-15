@@ -727,6 +727,10 @@ fn an_opened_record_says_which_kind_of_conversation_it_starts() {
             ConversationKind::Creator(CreatorMode::ExistingProject),
             r#"{"record":"opened","creator":true,"mode":"existing_project"}"#,
         ),
+        (
+            ConversationKind::PanelProposal,
+            r#"{"record":"opened","creator":false,"proposal":true}"#,
+        ),
     ];
     for (kind, json) in kinds {
         let record = TranscriptRecord::opened(kind);

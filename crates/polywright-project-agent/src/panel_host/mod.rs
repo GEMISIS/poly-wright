@@ -140,6 +140,8 @@ pub(crate) struct PanelHost {
     pub(crate) repairs: crate::mend::Repairs,
     /// The panel requests waiting on kinds ([`crate::kinds_first`]).
     pub(crate) routes: crate::kinds_first::Routes,
+    /// The panel proposals being discussed ([`crate::proposals`]).
+    pub(crate) proposals: crate::proposals::Proposals,
     /// The dispatches waiting on a plan of their item's values
     /// ([`crate::spec_first`]).
     pub(crate) spec_plans: crate::spec_first::Plans,
@@ -205,6 +207,7 @@ impl PanelHost {
             repairs: crate::mend::Repairs::new(root),
             spec_plans: crate::spec_first::Plans::new(root),
             routes: crate::kinds_first::Routes::new(root),
+            proposals: crate::proposals::Proposals::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
             texts: texts::Texts::new(root),

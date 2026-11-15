@@ -468,6 +468,7 @@ impl ChatState {
             | Event::PanelVersionPreview { .. }
             | Event::Browse(_)
             | Event::Panel(_)
+            | Event::Proposal(_)
             | Event::AgentPage(_)
             | Event::AttachmentStaged { .. }
             | Event::AttachmentPicture { .. }

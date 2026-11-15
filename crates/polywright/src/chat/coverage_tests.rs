@@ -29,6 +29,7 @@
 //! | `Panel` (a job asked for in the conversation, waiting for an OK) | `/run once`, `/run always`, `/run deny` |
 //! | `Panel` (a pressed run waiting for an OK) | not acted on: it waits on its panel in the window |
 //! | `Workspace` (a proposed panel) | `/accept`, `/decline` |
+//! | `Proposal` (a panel proposal) | not acted on: started and discussed in its window |
 //! | every other event | not acted on |
 //!
 //! | Command | Typed |
@@ -91,6 +92,11 @@ const WINDOW_PAGES: &str = "news for the window's own pages (activity, agents, f
 /// (`RunAsk::asked_in`) is the chat's to answer, with `/run`.
 const PRESSED: &str = "a run button pressed in the window raised it, and it waits on that panel; \
     the chat answers only the jobs asked for in the conversation";
+/// Why a panel proposal is not the chat's yet: one is started only from
+/// its window (nothing typed here starts one), and discussed and listed
+/// there, so none can be waiting on someone using the chat.
+const PROPOSAL_WINDOW: &str = "a panel proposal is started from its window, where it is \
+    discussed and listed; the chat starts none, so none waits on it";
 const PRINTED: &str = "printed for the user to read; nothing in it is answered by typing";
 
 /// The role of `event`.
@@ -119,6 +125,7 @@ fn event_role(event: &Event) -> Role {
         }
         Event::Panel(PanelEvent::Approval { .. }) => Role::Not(PRESSED),
         Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
+        Event::Proposal(_) => Role::Not(PROPOSAL_WINDOW),
         Event::Panel(_) => Role::Not(WINDOW_PAGES),
         Event::Integrations { .. } => Role::Not(
             "says whether a report can be filed from PolyWright; the chat keeps it for /report \
@@ -258,6 +265,7 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadHistory
         | Command::LoadWorkspace
         | Command::Panel(_)
+        | Command::Proposal(_)
         | Command::RenameView { .. }
         | Command::MoveView { .. }
         | Command::MovePanel { .. }

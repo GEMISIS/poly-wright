@@ -658,6 +658,8 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
                 | Event::Panel(_)
                 | Event::ConversationOpened { .. }
                 | Event::CallsSpent(_)
+                // The panel proposals it keeps, listed: none here.
+                | Event::Proposal(_)
         )),
         0
     );

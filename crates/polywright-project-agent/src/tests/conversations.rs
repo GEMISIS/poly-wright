@@ -251,6 +251,7 @@ fn reopening_the_creators_interview_restores_it() {
         TranscriptRecord::Opened {
             creator: true,
             mode: None,
+            proposal: false,
         },
         TranscriptRecord::Message {
             message: new_message(

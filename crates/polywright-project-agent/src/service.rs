@@ -641,6 +641,7 @@ impl Service {
                 self.send_attached(&conversation, text, None, Some(file), attachments);
             }
             Command::Panel(command) => self.panel(command),
+            Command::Proposal(command) => self.proposal_command(command),
             Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
             Command::UndoEntry { seq, force } => {
                 self.spawn(Box::new(move |service| service.undo_entry(seq, force)));
@@ -670,6 +671,7 @@ impl Service {
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
                 &self.catalog.existing_project_creator
             }
+            ConversationKind::PanelProposal => &self.catalog.panel_proposer,
         }
     }
 

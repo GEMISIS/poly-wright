@@ -83,6 +83,9 @@ pub enum TranscriptRecord {
         /// there were modes have none: they are new projects.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<CreatorMode>,
+        /// Whether it is the Panel Proposer's, about a panel proposal.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        proposal: bool,
     },
     /// A message shown in the conversation.
     Message {
@@ -104,10 +107,17 @@ impl TranscriptRecord {
             ConversationKind::ProjectAgent => Self::Opened {
                 creator: false,
                 mode: None,
+                proposal: false,
             },
             ConversationKind::Creator(mode) => Self::Opened {
                 creator: true,
                 mode: Some(mode),
+                proposal: false,
+            },
+            ConversationKind::PanelProposal => Self::Opened {
+                creator: false,
+                mode: None,
+                proposal: true,
             },
         }
     }
@@ -116,10 +126,12 @@ impl TranscriptRecord {
     /// starts; `None` for any other record.
     pub fn kind(&self) -> Option<ConversationKind> {
         match self {
+            Self::Opened { proposal: true, .. } => Some(ConversationKind::PanelProposal),
             Self::Opened { creator: false, .. } => Some(ConversationKind::ProjectAgent),
             Self::Opened {
                 creator: true,
                 mode,
+                ..
             } => Some(ConversationKind::Creator(mode.unwrap_or_default())),
             Self::Message { .. } | Self::ModelItems { .. } => None,
         }

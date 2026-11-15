@@ -21,6 +21,10 @@ use polywright_backend::tools::{
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
 use polywright_backend::tools::{COPY_ITEM, CopyItemArgs};
+use polywright_backend::tools::{
+    DESCRIBE_CATALOG, DRAFT_PANEL, DescribeCatalogArgs, DraftPanelArgs, SET_PROPOSAL,
+    SetProposalArgs,
+};
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
     ConversationKind, MessageContent, Question, QuestionOption, Role,
@@ -189,6 +193,14 @@ impl Service {
                 .map(|_| Some(self.check_environment())),
             PROPOSE_VERSION_CONTROL => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_version_control(id, &call.id, args)),
+            SET_PROPOSAL => tools::parse(name, args, schema)
+                .and_then(|args: SetProposalArgs| self.set_proposal(id, args))
+                .map(Some),
+            DRAFT_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: DraftPanelArgs| self.draft_panel(id, &args))
+                .map(Some),
+            DESCRIBE_CATALOG => tools::parse::<DescribeCatalogArgs>(name, args, schema)
+                .map(|_| Some(panel_spec::catalog::describe_catalog().to_string())),
             _ => Err(unknown_tool(name, agent)),
         }
     }

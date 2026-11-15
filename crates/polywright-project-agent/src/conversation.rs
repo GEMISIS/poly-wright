@@ -286,7 +286,11 @@ impl Service {
         conversation: &mut Conversation,
         record: TranscriptRecord,
     ) {
-        if self.store.exists() {
+        if conversation.kind.is_proposal() {
+            // A proposal's talk is kept with the proposal, never among the
+            // project's conversations ([`crate::proposals`]).
+            self.keep_proposal_record(id, &record);
+        } else if self.store.exists() {
             self.save_record(id, &record);
         }
         conversation.records.push(record);
@@ -385,6 +389,9 @@ impl Service {
         self.show_waiting();
         self.deliver_news();
         self.say_ledger();
+        // The proposals left open are listed, and nothing more: none
+        // starts work until the user writes in it.
+        self.list_proposals();
         id
     }
 

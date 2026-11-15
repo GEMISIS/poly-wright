@@ -1,0 +1,184 @@
+//! The Panel Proposer's tools: what it reads the project with, and the two
+//! it proposes with, `set_proposal` (what the panel is for and holds) and
+//! `draft_panel` (its spec, checked before it is kept). It has no tool
+//! that writes a file, changes an item or starts anything: a proposal
+//! changes nothing in the project until the user builds it.
+
+use polywright_backend::ToolSpec;
+use polywright_backend::tools::{DESCRIBE_CATALOG, DRAFT_PANEL, READ_PANEL, SET_PROPOSAL};
+use serde_json::json;
+
+use super::{check_environment, find_items, list_dir, panel_id, read_file, search_files, spec};
+
+/// The Panel Proposer's tools.
+pub(crate) fn panel_proposer() -> Vec<ToolSpec> {
+    vec![
+        read_file(),
+        list_dir(),
+        search_files(),
+        find_items(),
+        read_panel(),
+        check_environment(),
+        describe_catalog(),
+        set_proposal(),
+        draft_panel(),
+    ]
+}
+
+/// read_panel, as the proposer uses it: to see a panel it is asked to
+/// rework.
+fn read_panel() -> ToolSpec {
+    spec(
+        READ_PANEL,
+        "Read a panel as it is now: its version, its file and its assets. Read the panel a \
+         proposal reworks before you propose its change, and keep what the request does not \
+         change.",
+        panel_id(),
+    )
+}
+
+/// describe_catalog: every component, pack and transform, with its props.
+fn describe_catalog() -> ToolSpec {
+    spec(
+        DESCRIBE_CATALOG,
+        "The panel components, controller packs and transforms there are, each with what it \
+         accepts and its exact props. Read it when a draft needs a prop the panel format \
+         above does not spell out.",
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// set_proposal: the proposal's words, whole, each time.
+fn set_proposal() -> ToolSpec {
+    spec(
+        SET_PROPOSAL,
+        "Write the proposal the user reads beside the draft: what the panel is for, what it \
+         holds, what the project needs first, and what it can't do yet. Send the whole \
+         proposal every time, as it now stands; it replaces the one before.",
+        json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "The panel's title, a word or two."},
+                "panel_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{1,64}$",
+                    "description": "The panel's id: lowercase letters, digits and dashes. The reworked panel's own id for a rework."
+                },
+                "purpose": {"type": "string", "description": "What the user does in the panel, in a sentence or two, in their words for it."},
+                "main": {
+                    "type": "object",
+                    "description": "The one thing the panel is for, when the request is for one above all (the game running, a map, a diagram): the built panel is held to showing it.",
+                    "properties": {
+                        "component": {"type": "string", "description": "The catalog component that shows it, such as view.preview_frame."},
+                        "what": {"type": "string", "description": "What it is, in a few words, as the request says it."}
+                    },
+                    "required": ["component", "what"],
+                    "additionalProperties": false
+                },
+                "sections": {
+                    "type": "array",
+                    "description": "Each part of the panel, in the order the user meets them.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "What the part is called."},
+                            "shows": {"type": "string", "description": "What it shows, and from which of the project's kinds or items."},
+                            "controls": {"type": "array", "items": {"type": "string"}, "description": "What the user does in it, a control each, in plain words."}
+                        },
+                        "required": ["name", "shows"],
+                        "additionalProperties": false
+                    }
+                },
+                "needs_first": {
+                    "type": "array",
+                    "description": "What the project lacks that the panel needs. Each is made first, in this order, when the user presses Build it, which approves them all: write exactly what will be made. Each entry is one of five needs, named by `need`, with that need's fields: kind (id, fields, why): a kind of item the project does not keep; items (kind, items, why): items to make, of a kind the project keeps or a kind need above; command (id, title, argv, why): a command the project has no command item for; live_view (command, why): the app drawing live into the panel, through a small client added to it that does nothing unless PolyWright launches it; task (specialist, title, what): work for one of the project's agents, such as making the code read the values the panel edits.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "need": {"enum": ["kind", "items", "command", "live_view", "task"], "description": "Which need this is."},
+                            "id": {"type": "string", "description": "kind: the kind's id, a short lowercase word such as tuning. command: its id; the draft names it command/<id>."},
+                            "fields": {
+                                "type": "array",
+                                "description": "kind: every field an item of it holds. The user approves these with the panel.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {"type": "string", "description": "The field's name, in snake_case."},
+                                        "holds": {"type": "string", "description": "What it holds: text, number, integer, boolean, or an enum's choices as a|b|c."},
+                                        "about": {"type": "string", "description": "What it is for, with its unit when it has one."}
+                                    },
+                                    "required": ["name", "holds", "about"],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "kind": {"type": "string", "description": "items: their kind, by id."},
+                            "items": {
+                                "type": "array",
+                                "description": "items: each item to make.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string", "description": "The item's id: lowercase letters, digits, - and _. The draft names it <kind>/<id>."},
+                                        "name": {"type": "string", "description": "What it is called."}
+                                    },
+                                    "required": ["id", "name"],
+                                    "additionalProperties": false
+                                }
+                            },
+                            "title": {"type": "string", "description": "command: what its Run button says, such as Build. task: the task's title."},
+                            "argv": {"type": "array", "items": {"type": "string"}, "description": "command: what it runs, the program then each argument, as the project's own files say."},
+                            "command": {"type": "string", "description": "live_view: the command that runs the app, by key (command/<id>): one the project has, or a command need above."},
+                            "specialist": {"type": "string", "description": "task: the agent, by id: one `kinds` lists, or a built-in."},
+                            "what": {"type": "string", "description": "task: what it is to do, bounded, in a few sentences."},
+                            "why": {"type": "string", "description": "kind, items, command, live_view: why the panel needs it, in a sentence the user reads."}
+                        },
+                        "required": ["need"],
+                        "additionalProperties": false
+                    }
+                },
+                "cant_do_yet": {
+                    "type": "array",
+                    "description": "What the request asked for that no panel can do yet. Said here, never as text on the panel.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "what": {"type": "string", "description": "What it is."},
+                            "why": {"type": "string", "description": "Why not."}
+                        },
+                        "required": ["what", "why"],
+                        "additionalProperties": false
+                    }
+                },
+                "assumptions": {"type": "array", "items": {"type": "string"}, "description": "What you decided without asking, a sentence each, for the user to correct."}
+            },
+            "required": ["title", "panel_id", "purpose", "sections"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// draft_panel: the proposal's spec, whole, checked before it is kept.
+fn draft_panel() -> ToolSpec {
+    spec(
+        DRAFT_PANEL,
+        "Write the proposed panel's draft: its whole spec, as the panel format above describes \
+         it. It is checked as a built panel's is, and drawn for the user with the project's \
+         real items once it passes; a refusal lists every problem with the exact edit that \
+         fixes it, so make those edits and send the whole spec again. It may bind a kind, an \
+         item or a command that set_proposal lists under needs_first, as if it were there. \
+         Nothing is written to the project.",
+        json!({
+            "type": "object",
+            "properties": {
+                "spec": {"type": "string", "description": "The panel's spec, whole, as YAML."}
+            },
+            "required": ["spec"],
+            "additionalProperties": false
+        }),
+    )
+}

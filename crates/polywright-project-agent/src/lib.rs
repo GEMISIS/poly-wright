@@ -127,6 +127,7 @@ mod pictures;
 mod pieces;
 mod place;
 pub mod policy;
+mod proposals;
 mod provider_setup;
 mod readers;
 mod record;

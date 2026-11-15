@@ -30,6 +30,7 @@ use super::*;
 mod blueprints;
 mod caps;
 mod explorer;
+mod proposer;
 mod resolver;
 mod setup;
 mod stable;

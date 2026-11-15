@@ -20,6 +20,7 @@ pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod panel_versions;
 pub(crate) mod panels;
+pub(crate) mod proposals;
 pub(crate) mod setup;
 pub(crate) mod task_agents;
 pub(crate) mod tasks;
@@ -92,6 +93,8 @@ pub(crate) struct Model {
     pub(crate) panels: panels::Panels,
     /// The panels' kept versions.
     pub(crate) panel_versions: panel_versions::PanelVersions,
+    /// The project's panel proposals.
+    pub(crate) proposals: proposals::Proposals,
     /// What the worker said about attachments.
     pub(crate) attachments: attachments::Attachments,
     /// The agents' pages the user opened.
@@ -130,6 +133,7 @@ impl Default for Model {
             files: Files::default(),
             browse: browse::Browse::default(),
             panels: panels::Panels::default(),
+            proposals: proposals::Proposals::default(),
             panel_versions: panel_versions::PanelVersions::default(),
             attachments: attachments::Attachments::default(),
             agent_pages: agent_pages::AgentPages::default(),
@@ -306,6 +310,7 @@ impl Model {
             Event::PanelVersionPreview { panel, seq, diff } => {
                 self.panel_versions.previewed(panel, seq, diff.as_deref());
             }
+            Event::Proposal(event) => self.proposals.apply(event),
             Event::Panel(event) => {
                 // What names a file's owner may have changed.
                 let owners = matches!(event, PanelEvent::Model(_) | PanelEvent::Listed(_));
@@ -561,6 +566,7 @@ impl Model {
             | Command::LoadAttachmentPicture { .. }
             | Command::LoadFileMedia { .. }
             | Command::Panel(_)
+            | Command::Proposal(_)
             | Command::Browse(_)
             | Command::AgentPage(_) => {}
         }
@@ -683,7 +689,9 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Panel(command) => self.panels.sent(command),
-            Command::StageAttachment { .. } | Command::LoadFileMedia { .. } => {}
+            Command::StageAttachment { .. }
+            | Command::LoadFileMedia { .. }
+            | Command::Proposal(_) => {}
             Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
             Command::AgentPage(command) => self.agent_pages.sent(command),
