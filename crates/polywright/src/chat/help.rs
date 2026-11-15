@@ -23,6 +23,10 @@ answers it in your own words.
   /decisions       list the decision ledger
   /keep            keep this project's state in .polywright/
   /continue        carry on setting the project up, when it is paused
+  /panel TEXT      propose a panel for what TEXT asks; nothing is built yet
+  /proposal TEXT   say what to change in the proposal being discussed
+  /build           build that proposal's panel from its draft
+  /later           set that proposal aside
   /stop            stop the Project Agent's turn
   /quit            leave (tasks keep running in Leviath)
 When a task needs a model none of yours has, it prints as a numbered model
