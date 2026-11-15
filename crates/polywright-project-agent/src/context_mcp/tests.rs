@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use polywright_context::backend::FsItems;
 use polywright_core::store::{FsStateStore, StateStore};
 
-use super::look::{FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED, UNCHECKED};
+use super::look::{
+    CHANGED_SINCE, FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED, UNCHECKED,
+};
 use super::*;
 use crate::look_desk::{self, panel_hash};
 
@@ -1095,6 +1097,21 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     );
     let (spent, _) = f.call(LOOK_TOOL, args.clone());
     assert!(spent.get("flagged").is_none(), "{spent}");
+    // A first look that passed it, and the panel written again since: it
+    // is not known to be the panel that passed, so it is looked at again;
+    // written as the look saw it, nothing more is said.
+    let seen = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
+    second.hash = look_desk::LookRequest::for_file(work, &seen, String::new())
+        .unwrap()
+        .hash;
+    second.round = 1;
+    look_desk::write_verdict(work, "shots", &second);
+    let (same, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
+    assert!(same.get("next").is_none(), "{same}");
+    let changed = spec("shots").replace("title: Shots", "title: The shots");
+    let (changed, _) = f.call("write_panel_spec", json!({"spec": changed}));
+    assert_eq!(changed["next"], CHANGED_SINCE, "{changed}");
+    f.call("write_panel_spec", json!({"spec": spec("shots")}));
     // A file that isn't a panel says so.
     std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
     let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();

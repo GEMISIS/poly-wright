@@ -1,11 +1,12 @@
 //! The look a panel is owed when it lands.
 //!
-//! A panel written again after a look found something blocking, while
-//! looks remain, is owed one more look ([`crate::look_desk::owed`]). Its
-//! writer is asked to take it (`LOOK_AGAIN`), and one that does can still
-//! repair what it finds. One that submits without it (live run 10's) would
-//! land a panel nobody looked at after its last change, so PolyWright
-//! takes that look itself as the task's panels are gathered
+//! A panel no look judged as it was finally written is owed one while one
+//! can be had ([`crate::look_desk::owed`]): one never looked at, and one
+//! written again after its last look while looks remain. Its writer is
+//! asked to take the look after a repair (`LOOK_AGAIN`), and one that does
+//! can still repair what it finds. One that submits without it (live run
+//! 10's) would land a panel nobody looked at after its last change, so
+//! PolyWright takes that look itself as the task's panels are gathered
 //! ([`Service::gather_panels`]): for the panels that land, once the run's
 //! scope and what it delivers have decided which those are, and before
 //! what their looks came to is read ([`Service::read_looks`]). Every task's
@@ -108,10 +109,7 @@ impl Service {
         // Its spec has just checked, so it reads.
         let request = LookRequest::for_file(work, &text, String::new()).ok();
         request.and_then(|request| {
-            look_desk::owed(work, id, &request.hash).map(|last| LookRequest {
-                brief: last.brief,
-                ..request
-            })
+            look_desk::owed(work, id, &request.hash).map(|brief| LookRequest { brief, ..request })
         })
     }
 
@@ -130,7 +128,7 @@ impl Service {
                 gathered.polish.insert(id.clone(), polish);
             }
             match self.standing(work, id) {
-                Standing::Clear => {}
+                Standing::Passed => {}
                 Standing::Unrepaired(blocking) => {
                     gathered.unrepaired.insert(id.clone(), said(&blocking));
                 }

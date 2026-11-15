@@ -254,10 +254,12 @@ impl LookVerdict {
         self
     }
 
-    /// Whether the panel it judged may be looked at once more: it found
-    /// something blocking, and looks remain ([`MOST_LOOKS`]).
+    /// Whether the panel it judged may be looked at once more when it is
+    /// written again: the look judged it, and looks remain ([`MOST_LOOKS`]).
+    /// One that found it good is looked at again too: a file changed after
+    /// its look passed is not known to be the panel that passed.
     pub(crate) fn looks_left(&self) -> bool {
-        self.judged == Judged::Repair && self.round.max(1) < MOST_LOOKS
+        self.judged != Judged::Unjudged && self.round.max(1) < MOST_LOOKS
     }
 
     /// What would polish the panel it judged, when nothing blocks it: what
@@ -296,17 +298,19 @@ impl LookVerdict {
 /// How the looks leave a panel as it was finally written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// Nothing they found blocking is left, or none looked.
-    Clear,
+    /// A look at it as it was finally written found nothing blocking: the
+    /// only standing that is ready to use.
+    Passed,
     /// A look at it as it was finally written found these blocking.
     Unrepaired(Vec<LookFinding>),
-    /// Written again after its last look found these blocking, or the look
-    /// after its repair couldn't judge it: not looked at again after its
-    /// last change, so not known either way (live run 9's designer fixed
-    /// its panels in a last write, after its looks ran out). `why` says
-    /// why no look judged it, in a sentence.
+    /// No look judged it as it was finally written, so it is not known
+    /// either way: none was taken, it was written again after its last
+    /// look (live run 9's designer fixed its panels in a last write, after
+    /// its looks ran out), or its last look couldn't judge it (the
+    /// magic-demo Gameplay panel, whose summary called it ready to use).
+    /// `why` says why no look judged it, in a sentence.
     Unlooked {
-        /// What its last look found, or was to check again.
+        /// What its last look found blocking, or was to check again.
         found: Vec<LookFinding>,
         /// Why no look judged it as finally written.
         why: String,
@@ -319,22 +323,26 @@ pub(crate) const LOOKS_SPENT: &str = "It was looked at as often as a panel is.";
 /// Why a panel was not looked at again: no look could be asked for.
 pub(crate) const LOOK_UNASKED: &str = "Its look couldn't be asked for.";
 
+/// Why a panel was not looked at: no look of it was ever taken.
+pub(crate) const NEVER_LOOKED: &str = "No look of it was taken.";
+
 /// How the looks at panel `id` in the workspace at `work` leave it as
 /// finally written, known by `key` (its spec and the documents it binds,
-/// [`crate::run_docs::RunDocs::look_key`]): unrepaired only when a look at
-/// that very panel found it blocked.
+/// [`crate::run_docs::RunDocs::look_key`]): passed or unrepaired only when
+/// a look at that very panel said so.
 pub(crate) fn standing(work: &Path, id: &str, key: &str) -> Standing {
     let Some(verdict) = read_verdict(work, id) else {
-        return Standing::Clear;
+        return Standing::Unlooked {
+            found: Vec::new(),
+            why: NEVER_LOOKED.to_string(),
+        };
     };
-    match verdict.left() {
-        None => Standing::Clear,
-        Some(left) if verdict.judged == Judged::Repair && verdict.hash == key => {
-            Standing::Unrepaired(left)
-        }
-        Some(found) => Standing::Unlooked {
-            found,
+    match verdict.judged {
+        Judged::Good if verdict.hash == key => Standing::Passed,
+        Judged::Repair if verdict.hash == key => Standing::Unrepaired(verdict.problems),
+        _ => Standing::Unlooked {
             why: unlooked_why(&verdict),
+            found: verdict.left().unwrap_or_default(),
         },
     }
 }
@@ -353,12 +361,16 @@ fn unlooked_why(verdict: &LookVerdict) -> String {
     }
 }
 
-/// The last look at panel `id` in the workspace at `work` when the panel,
-/// as finally written (known by `key`), is owed another: that look found
-/// something blocking, looks remain, and the panel was written again
-/// since. `None` when none is owed.
-pub(crate) fn owed(work: &Path, id: &str, key: &str) -> Option<LookVerdict> {
-    read_verdict(work, id).filter(|verdict| verdict.looks_left() && verdict.hash != key)
+/// What the look panel `id` in the workspace at `work` is owed, as finally
+/// written (known by `key`), is told the panel is for, as its last look
+/// was: no look judged that file, and one can still be had (none was taken
+/// yet, or the last one judged another file and looks remain). `None` when
+/// none is owed.
+pub(crate) fn owed(work: &Path, id: &str, key: &str) -> Option<String> {
+    match read_verdict(work, id) {
+        None => Some(String::new()),
+        Some(last) => (last.looks_left() && last.hash != key).then_some(last.brief),
+    }
 }
 
 /// What a waiting check learned about its panel's look.
@@ -437,8 +449,9 @@ pub(crate) fn requests(work: &Path) -> Vec<(String, LookRequest)> {
 /// Have the service look at panel `id`, whose file in the workspace at
 /// `work` hashes to `request.hash`, and wait up to `wait` for the verdict,
 /// reading every `poll`. A `wait` of zero asks for no look. A panel judged
-/// already in this build, under another hash, is looked at once more when
-/// that look found it blocked (told what to check again), and never after.
+/// already in this build, under another hash, is looked at once more while
+/// looks remain (told what the look before found blocking, to check
+/// again), and never after a look that couldn't judge it.
 pub(crate) fn ask(
     work: &Path,
     id: &str,
