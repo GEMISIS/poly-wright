@@ -1,0 +1,273 @@
+# PolyWright's item writer: makes and changes the project's items from other
+# items or from the task's words, sent to Leviath as an inline run graph.
+#
+# write -> report
+#
+# It works on the model alone, through PolyWright's own context tools
+# (`items__*`, an MCP server PolyWright attaches at launch with the run's
+# desk): it reads the kinds and the items, carries what an item holds with
+# items__propose_copy (the store's one copy: fields, files and links, as far
+# as the target's kind takes them) and sets fields and links with the other
+# propose tools. What it proposes is judged at once and placed when the run
+# ends, within the scope its desk gives it: the items the task names, and new
+# items of the project's kinds. What the task copies from (`copied`) is read
+# and never changed.
+#
+# It has no files of its own: no read, write or shell tool is offered, and
+# each is denied for the whole graph. It makes no media either. A part it
+# can't carry is reported, for the agent that makes it.
+#
+# Stages carry a role whose models PolyWright fills in at load, naming no
+# provider (the provider route is Leviath's), so Leviath starts each one on
+# the user's own provider preference. There is no compaction model: Leviath
+# runs one only on the provider it names, which would bypass that preference.
+
+[graph]
+title = "PolyWright item writer"
+description = "Makes or changes the project's items from other items or from words: copies one into a new item or onto another, of its kind or another, and fills fields and links"
+entry = "write"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to make or change among the project's items, and why: the kind to make, what to carry and what to change on the way."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "What it must not do, one per line."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "How to tell it is done, one criterion per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "The user's latest messages, for intent. The task says what to make."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "media"
+type = { kind = "text", multiline = true }
+description = "Which models make and read the project's media (pictures, audio, video, 3D), which agents make each kind's media, and the rule never to make media as text or code."
+binds = [{ region = "media" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The project's items this task works on (their kind, id and what they hold), one per line. Their files are attached, in `attachments`."
+binds = [{ region = "items" }]
+
+[[graph.inputs]]
+name = "copied"
+type = { kind = "text", multiline = true }
+description = "The items copied for this task, one per line: what to place where the task says, with items__propose_copy, never what to change. Their files are attached, in `attachments`."
+binds = [{ region = "copied" }]
+
+[[graph.inputs]]
+name = "panel"
+type = { kind = "text", multiline = true }
+description = "The title of the panel the user started this task from, when they did. Empty otherwise."
+binds = [{ region = "panel" }]
+
+[[graph.inputs]]
+name = "selection"
+type = { kind = "text", multiline = true }
+description = "The region of the one item a panel's button was pressed on, with its halo, as JSON: the part to change; what is around it is there to read. Empty when the task is on whole items."
+binds = [{ region = "selection" }]
+
+[[graph.inputs]]
+name = "scope"
+type = { kind = "text", multiline = true }
+description = "The one part of the one item a panel's button fixes this task to, in words: change only that. Empty otherwise."
+binds = [{ region = "scope" }]
+
+[[graph.inputs]]
+name = "live_view_protocol"
+type = { kind = "text", multiline = true }
+description = "How to check and build a live app view's client, when the task concerns one: the protocol text."
+binds = [{ region = "live_view_protocol" }]
+
+# What the work centres on, in words, with how to treat it: PolyWright's
+# focus contract.
+[[graph.inputs]]
+name = "focus"
+type = { kind = "text", multiline = true }
+description = "What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change."
+binds = [{ region = "focus" }]
+
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change."
+binds = [{ region = "project_map" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "The item writer needs a task: what to make or change, and the kind to make.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "5%", volatility = "stable", description = "The items this task works on: what it may change. Their files are in `attachments`.", describe_in_prompt = true },
+    { name = "copied", kind = "pinned", budget = "5%", volatility = "stable", description = "The items copied for this task: what to place where the task says, never what to change. Their files are in `attachments`.", describe_in_prompt = true },
+    { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "selection", kind = "pinned", budget = "1%", volatility = "stable", description = "The region of the item a panel's button was pressed on, when one was.", describe_in_prompt = true },
+    { name = "scope", kind = "pinned", budget = "1%", volatility = "stable", description = "The one part of the one item this task is fixed to, when it is.", describe_in_prompt = true },
+    { name = "live_view_protocol", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "focus", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "attachments", kind = "pinned", budget = "8%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on and copies from, each captioned with its item.", describe_in_prompt = true },
+    # What was proposed and what each copy left out, as it went. The report
+    # is written from this, and the edge into it waits until it holds
+    # something.
+    { name = "done", kind = "pinned", budget = "6%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    # The kinds and the items it read.
+    { name = "model", kind = "compacting", budget = { percent = "25%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "model_history", kind = { kind = "compact_history", source = "model" }, budget = { percent = "3%", max = 24000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
+]
+
+# ─── Stage 1: Write ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "write"
+description = "Read the kinds and the items, then propose the copies and the field and link changes the task asks for"
+model_role = "defined"
+model = { allow_user_default = false, effort = "medium" }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "context_write", "context_append", "context_read", "items__describe_registry", "items__find_items", "items__read_item", "items__describe_part", "items__propose_copy", "items__propose_create", "items__propose_set_field", "items__propose_link", "items__propose_unlink"]
+max_iterations = 30
+allow_blocking_tools = true
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { items__describe_registry = "model", items__find_items = "model", items__read_item = "model", items__describe_part = "model" }, keep_results = true }
+system_prompt = """
+You are the item writer working for PolyWright. A project keeps items of
+its own kinds (an enemy, a level, a shot), each with fields, links to other
+items and files in named parts. You make and change items: `task` says
+what, `acceptance` how to tell it is done, `constraints` what not to do,
+`request` the user's own words.
+
+- `items` are the items the task works on: the ones you may change.
+- `copied` are items handed to you to take from: read them, place what they
+  hold where the task says, and never change them.
+
+You work through the items__ tools alone. You have no file, shell or media
+tool: never write an item's record or a file by hand, and never describe a
+picture, sound or other file in place of making it.
+
+1. Look first, in a few calls. items__describe_registry gives each kind's
+   fields, parts and links: read the kinds you take from and make into.
+   items__read_item gives an item whole. A kind the task names that the
+   registry lacks can't be made: say so in `done` and take `report`.
+2. To take what an item holds somewhere else, call items__propose_copy:
+   `from` the item; `onto` an item there is, or `kind` (and `id`) for a new
+   one, which is the copied item's kind when left out. It carries the
+   fields, each part's files (written again as the target's own) and the
+   links, as far as the target's kind takes them, and the new item records
+   what it was copied from. Never retype an item's fields into
+   items__propose_create to copy it: that loses its files and where it came
+   from.
+   - Another kind names things differently: give `map` what each carried
+     field, part and link is called there, read from the two kinds in the
+     registry ({"fields": {"hp": "health"}, "parts": {"sprite": "body"}}).
+     Map only what means the same thing; leave the rest out.
+   - What the task changes on the way, and a field the target's kind
+     requires that the item copied lacks, go in `set`, by the target kind's
+     own field names and types. A value the kind does not take refuses the
+     copy: read the error, fix the value, and try once more.
+   - To carry only some of it, name them in `fields`, `parts` and `links`.
+3. Read the answer's `copied`: what went, and each thing left out with why.
+   A field or link left out because the target's kind has none is not an
+   error: leave it. One left out that the task needs (a value that did not
+   fit) you set next. A part left out can't be made here.
+4. For what the task asks beyond a copy, use items__propose_set_field (one
+   field, by JSON Pointer, such as /title), items__propose_link and
+   items__propose_unlink on an item you may change, and
+   items__propose_create for an item made from the task's words alone.
+   Give a new item the fields the task's words answer; never invent the
+   rest.
+5. After each proposal, record it (context_append to `done`): the item, what
+   was proposed, and what a copy left out. When every point of `acceptance`
+   is met, or what remains can't be done here, take the `report` edge.
+
+Ask the user only when `task` and `request` leave open which item or kind
+is meant in a way that changes what you make: one focused ask_user_choice
+question, with 2-4 readings as options. If no answer comes, or you have no
+ask tool, take the reading that fits `request` best and say which you took.
+A refusal that says something is out of your scope is final: record it and
+go on with the rest."""
+
+[[graph.edges]]
+name = "report"
+from = "write"
+to = "report"
+hint = "Every proposal the task needs is made, or what remains can't be done here"
+gate = { require_regions = ["done"], max_attempts = 2, message = "Record what you proposed in `done` (context_append), each item with what a copy left out, before reporting." }
+
+# A failed inference or a revisit-exhausted stage still hands back what was
+# proposed.
+[[graph.edges]]
+name = "report_error"
+from = "write"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "report_dead_end"
+from = "write"
+to = "report"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "report"
+description = "Say what was made and changed, and what was left out"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 8
+allow_complete = true
+require_output = true
+output = { format = "markdown", instructions = "At most about 200 words. Sections, in this order: Done (bullets: each item made or changed, by kind/id, with what it took from where); Left out (bullets: what a copy did not carry and why, and any part that still has to be made, with the kind of agent that makes it); Not done (what the task asked that could not be done here, and why). Leave out a section with nothing in it." }
+system_prompt = """
+Report for the Project Agent what this task did, from `done`.
+
+1. Done: each item made or changed, by its kind/id, and what it took from
+   which item.
+2. Left out: what a copy did not carry, with why as the tool said it. A
+   part that still has to be made (a picture, a sound) is said here, for
+   the agent that makes that kind's media: this task makes none.
+3. Not done: what `task` asked that could not be done, and why.
+
+What you proposed is placed when the task ends; say "proposed", never
+"saved", of an item the answer said waits for review. If `error_report`
+says the work was cut off, say so first. Never state as done anything
+`done` does not hold.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""
