@@ -65,7 +65,8 @@ pub(crate) const HOLDS: &str = "What it holds";
 /// See [`HOLDS`].
 pub(crate) const NEEDS: &str = "Needs first";
 /// What is said under [`NEEDS`].
-pub(crate) const NEEDS_ABOUT: &str = "Made first, in this order, when the panel is built.";
+pub(crate) const NEEDS_ABOUT: &str =
+    "Build it makes these first, in this order, and approves them with the panel.";
 /// See [`HOLDS`].
 pub(crate) const CANT: &str = "Can't do yet";
 /// See [`HOLDS`].
@@ -80,9 +81,6 @@ pub(crate) const BUILD: &str = "Build it";
 pub(crate) const BUILD_NO_DRAFT: &str = "Once its draft is drawn, you can build it.";
 /// Why Build it is off while the proposer works.
 pub(crate) const BUILD_WORKING: &str = "The proposer is still working on it.";
-/// Why Build it is off for a proposal that needs things made first.
-pub(crate) const BUILD_NEEDS: &str =
-    "It needs things made first, which can't be done from here yet.";
 /// What the window's foot says while the proposal is being built.
 pub(crate) const BEING_BUILT: &str =
     "The panel designer is building it from this draft. Its task reports in the conversation.";
@@ -309,18 +307,13 @@ fn window(
 }
 
 /// Why the proposal `proposal`, open as `open`, can't be built yet:
-/// nothing when Build it is on.
+/// nothing when Build it is on. What it needs first is no reason: Build
+/// it makes that first.
 fn build_off(open: &OpenProposal, proposal: &PanelProposal) -> Option<&'static str> {
-    let needs = proposal
-        .brief
-        .as_ref()
-        .is_some_and(|brief| !brief.needs_first.is_empty());
     if open.conversation.turn.is_some() {
         Some(BUILD_WORKING)
     } else if proposal.draft.is_none() || open.draft.is_none() {
         Some(BUILD_NO_DRAFT)
-    } else if needs {
-        Some(BUILD_NEEDS)
     } else {
         None
     }

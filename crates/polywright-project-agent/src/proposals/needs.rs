@@ -1,0 +1,276 @@
+//! What a proposal says the project gets first, made when its panel is
+//! built ([`NeedFirst`]).
+//!
+//! "Build it" approves the needs with the panel: the user saw each one,
+//! with a kind's exact fields, in the proposal. They are made in the order
+//! the proposal lists them, before the panel designer starts, so the panel
+//! it builds binds things that are there:
+//!
+//! - a **kind** is added by PolyWright itself, with exactly the fields the
+//!   proposal shows (no agent designs it again, so nothing differs from
+//!   what was approved);
+//! - **items** and a **command** are saved, as the Project Agent saves one;
+//! - the app's **live view** and a **task** are work for an agent, each a
+//!   task of its own, in the conversation the build reports in. The build
+//!   goes on when it ends well, and stops there when it does not.
+//!
+//! How far a proposal's needs are made is kept with it
+//! ([`PanelProposal::made`]), so a build that stopped part way is taken up
+//! where it stopped when the user presses Build it again, and a need is
+//! never made twice. Everything made is the project's as any change is:
+//! in History, with undo.
+
+use std::sync::Arc;
+
+use polywright_backend::tools::{ProposedKind, SaveItemArgs};
+use polywright_core::kind::COMMAND;
+use polywright_core::panel_proposal::{FieldSketch, NeedFirst, PanelProposal, ProposalId};
+use polywright_core::{ConversationId, TaskId};
+use serde_json::{Map, Value, json};
+
+use crate::service::Service;
+use crate::setup_flow::setup_args;
+use crate::tasks::Launch;
+
+/// The constraint that marks a task as making one of a proposal's needs,
+/// before the proposal's id: its record keeps it, so its end is known for
+/// what it is, a restart between included.
+pub(crate) const MAKES: &str = "Makes what the panel proposal needs first, for proposal ";
+
+/// What a need that could not be made says, before which and why.
+pub(crate) const NOT_MADE: &str = "The build stopped at what the proposal needs first";
+
+/// The agent that adds an app's live view client.
+pub(crate) const LIVE_VIEW_AGENT: &str = "coder";
+
+/// The proposal a task with these `constraints` makes a need of, when it
+/// makes one.
+pub(crate) fn made_by(constraints: &[String]) -> Option<ProposalId> {
+    constraints.iter().find_map(|line| {
+        let id = line.strip_prefix(MAKES)?.trim_end_matches('.');
+        Some(ProposalId(id.to_owned()))
+    })
+}
+
+/// What making a proposal's needs came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Made {
+    /// Every need is made: the panel can be built.
+    All,
+    /// A task is making the next one: the build goes on when it ends.
+    Waiting(TaskId),
+}
+
+/// How one need is made.
+enum Step {
+    /// PolyWright made it, or could not, and why.
+    Done(Result<(), String>),
+    /// An agent's work: the task to start.
+    Task {
+        /// The agent, by id.
+        agent: String,
+        /// The task's title.
+        title: String,
+        /// What it is to do.
+        task: String,
+        /// Whether it adds the app's live view client.
+        live_view: bool,
+    },
+}
+
+/// `id` as a name people read: `tile_set` is "Tile set".
+fn humanize(id: &str) -> String {
+    let words = id.replace(['_', '-'], " ");
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => words,
+    }
+}
+
+/// The kind a proposal sketches as `id` with `fields`, as PolyWright adds
+/// it: each field with what it holds and what it is for, exactly as the
+/// proposal shows them.
+pub(crate) fn sketched_kind(id: &str, fields: &[FieldSketch], why: &str) -> ProposedKind {
+    let fields: Vec<Value> = fields.iter().map(sketched_field).collect();
+    let kind = json!({
+        "id": id,
+        "name": humanize(id),
+        "description": why,
+        "fields": fields,
+    });
+    serde_json::from_value(kind).expect("a sketched kind is a kind")
+}
+
+/// One sketched field, as a kind's field: its type from what it `holds`
+/// (text when it says something else), an enum's choices as its options.
+fn sketched_field(field: &FieldSketch) -> Value {
+    let holds = field.holds.trim();
+    let kind = match holds {
+        "number" | "integer" | "boolean" => holds,
+        _ => "string",
+    };
+    let mut made = json!({"name": field.name, "type": kind, "description": field.about});
+    if holds.contains('|') {
+        let choices: Vec<&str> = holds.split('|').map(str::trim).collect();
+        made["options"] = json!(choices.join(", "));
+    }
+    made
+}
+
+impl Service {
+    /// The fields an item of `kind` called `name` starts with: its name,
+    /// in the kind's `name` field, else its `title`, when it has either.
+    fn named_fields(&self, kind: &str, name: &str) -> Map<String, Value> {
+        let kinds = self.store.load_kinds().unwrap_or_default();
+        let schema = kinds
+            .iter()
+            .find(|known| known.id.as_str() == kind)
+            .and_then(|kind| serde_json::to_value(kind).ok());
+        let has = |field: &str| {
+            schema
+                .as_ref()
+                .and_then(|kind| kind["fields"]["properties"].get(field))
+                .is_some()
+        };
+        let field = ["name", "title"].into_iter().find(|field| has(field));
+        field
+            .map(|field| Map::from_iter([(field.to_owned(), json!(name))]))
+            .unwrap_or_default()
+    }
+
+    /// Save the item `kind`/`id` with `fields`.
+    fn save_need(&self, kind: &str, id: &str, fields: Map<String, Value>) -> Result<(), String> {
+        let save = SaveItemArgs {
+            kind: kind.to_owned(),
+            item: id.to_owned(),
+            fields,
+            links: Vec::new(),
+            text: None,
+        };
+        self.save_item(&save).map(|_| ())
+    }
+
+    /// How `need` is made: by PolyWright now, with how that went, or by an
+    /// agent, as the task to start.
+    fn make(&self, need: &NeedFirst) -> Step {
+        match need {
+            NeedFirst::Kind { id, fields, why } => {
+                let kind = sketched_kind(id, fields, why);
+                let saved = self.save_kinds(&[kind], true);
+                Step::Done(saved.map_err(|error| error.to_string()))
+            }
+            NeedFirst::Items { kind, items, .. } => Step::Done(items.iter().try_for_each(|item| {
+                self.save_need(kind, &item.id, self.named_fields(kind, &item.name))
+            })),
+            NeedFirst::Command {
+                id, title, argv, ..
+            } => {
+                let fields = json!({"title": title, "argv": argv});
+                let fields = fields.as_object().cloned().unwrap_or_default();
+                Step::Done(self.save_need(COMMAND, id, fields))
+            }
+            NeedFirst::Task {
+                specialist,
+                title,
+                what,
+            } => Step::Task {
+                agent: specialist.clone(),
+                title: title.clone(),
+                task: what.clone(),
+                live_view: false,
+            },
+            NeedFirst::LiveView { command, why } => {
+                let argv = self.command_argv(command);
+                let task = format!(
+                    "Add PolyWright's live view client to the app that {command} runs (`{argv}`), \
+                     so it draws into a panel: {why}. The client only runs when `PIPEUI_VIEW` is \
+                     set, so normal runs are unchanged, and it adds no new dependency. It is \
+                     done when `polywright surface-test -- {argv}` passes and the project's own \
+                     tests still pass."
+                );
+                Step::Task {
+                    agent: LIVE_VIEW_AGENT.to_owned(),
+                    title: format!("Add a live view to {command}"),
+                    task,
+                    live_view: true,
+                }
+            }
+        }
+    }
+
+    /// What the command item `key` runs, as one line; its key when it
+    /// can't be read.
+    fn command_argv(&self, key: &str) -> String {
+        let item = polywright_core::item::ItemKey::parse(key)
+            .ok()
+            .and_then(|key| self.item(&key).ok().flatten());
+        let argv = item.and_then(|item| item.fields.get("argv").cloned());
+        let words: Vec<String> = argv
+            .and_then(|argv| serde_json::from_value(argv).ok())
+            .unwrap_or_default();
+        match words.is_empty() {
+            true => key.to_owned(),
+            false => words.join(" "),
+        }
+    }
+
+    /// Make `needs`, what `proposal` needs first, from where it stands, reporting
+    /// in `conversation`: every need PolyWright makes itself, up to the
+    /// first that is an agent's work, which is started. Why not, when one
+    /// can't be made: the build stops there, with what was made kept.
+    pub(crate) fn make_needs(
+        self: &Arc<Self>,
+        proposal: &PanelProposal,
+        needs: &[NeedFirst],
+        conversation: &ConversationId,
+    ) -> Result<Made, String> {
+        let proposals = &self.panels.proposals;
+        for (at, need) in needs.iter().enumerate().skip(proposal.made) {
+            let stopped = |why: String| format!("{NOT_MADE} ({}): {why}", need.said());
+            match self.make(need) {
+                Step::Done(made) => made.map_err(stopped)?,
+                Step::Task {
+                    agent,
+                    title,
+                    task,
+                    live_view,
+                } => {
+                    let asked = (agent.as_str(), title.as_str(), task, live_view);
+                    let task = self.start_need(proposal, asked, conversation);
+                    return task.map(Made::Waiting).map_err(stopped);
+                }
+            }
+            proposals.change(&proposal.id, |proposal| proposal.made = at + 1);
+        }
+        Ok(Made::All)
+    }
+
+    /// Start the task that makes a need of `proposal`, in `conversation`:
+    /// `agent` doing `task`, titled `title`, adding a live view client
+    /// when `live_view`.
+    fn start_need(
+        self: &Arc<Self>,
+        proposal: &PanelProposal,
+        (agent, title, task, live_view): (&str, &str, String, bool),
+        conversation: &ConversationId,
+    ) -> Result<TaskId, String> {
+        let definition = self.item_agent(agent, conversation)?;
+        let mut args = setup_args(agent, title, task);
+        args.live_view = live_view;
+        args.constraints = vec![format!("{MAKES}{}.", proposal.id.0)];
+        let context = self.call_context(&args, proposal.words.clone());
+        let launched = self.launch_refusing(Launch {
+            args,
+            definition,
+            conversation: conversation.clone(),
+            caller: None,
+            scout: None,
+            context,
+            allow: Vec::new(),
+            filing: false,
+            resolving: None,
+        });
+        launched.map_err(String::from)
+    }
+}

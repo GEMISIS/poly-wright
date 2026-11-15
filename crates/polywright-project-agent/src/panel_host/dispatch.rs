@@ -326,7 +326,7 @@ impl Service {
     /// The agent `agent` as a task runs it: a built-in one, or the
     /// project's own, routed to a model that handles what it works with, as
     /// the Project Agent's dispatch routes it.
-    fn item_agent(
+    pub(crate) fn item_agent(
         &self,
         agent: &str,
         conversation: &ConversationId,

@@ -4,17 +4,15 @@
 use polywright_backend::tools::DraftPanelArgs;
 use polywright_core::conversation::MessageContent;
 use polywright_core::panel::{self, PanelStorage};
-use polywright_core::panel_proposal::{
-    NeedFirst, PanelProposal, ProposalBrief, ProposalId, ProposalState,
-};
+use polywright_core::panel_proposal::{PanelProposal, ProposalBrief, ProposalId, ProposalState};
 use polywright_core::task::{TaskDisposition, TaskStatus};
 use polywright_core::worker::{ProposalCommand, ProposalEvent, Subject};
 use polywright_core::{Command, Event, TaskId};
 use serde_json::json;
 
 use super::build::{
-    BUILDING, BUILDS, NEEDS_NEXT, NO_DESIGNER, NO_DRAFT, NOWHERE, STALE, built_by,
-    enter_at_writers, plan, writer_brief,
+    BUILDING, BUILDS, NO_DESIGNER, NO_DRAFT, NOWHERE, STALE, built_by, enter_at_writers, plan,
+    writer_brief,
 };
 use super::tests::{brief, shots_spec, story};
 use super::*;
@@ -24,13 +22,13 @@ use crate::tests::designer::{designed, finish, record};
 use crate::tests::support::{Harness, Rig};
 
 /// The proposal the tests build.
-fn id() -> ProposalId {
+pub(super) fn id() -> ProposalId {
     ProposalId("pp_build".to_owned())
 }
 
 /// A rig of the story's project with the panel designer, a real copy per
 /// task, and a proposal whose `brief` and draft `spec` are kept as given.
-fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig {
+pub(super) fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig {
     let rig = shipped(story(Vec::new())).with_lander();
     let proposals = Proposals::new(&rig.project.root);
     proposals.put(PanelProposal {
@@ -42,6 +40,7 @@ fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig {
         brief,
         draft: None,
         state: ProposalState::Open,
+        made: 0,
         at: chrono::Utc::now(),
     });
     if let Some(spec) = spec {
@@ -62,14 +61,17 @@ fn shipped(mut rig: Rig) -> Rig {
 }
 
 /// Press Build it in `h`.
-fn build(h: &Harness) {
+pub(super) fn build(h: &Harness) {
     h.send(Command::Proposal(ProposalCommand::Build(id())));
 }
 
 /// The proposals as last listed in `h`, once that list is one `ready`
 /// takes: lists come from the worker's own threads, between a task's
 /// other news, so the latest is looked at, never the next.
-fn listed(h: &mut Harness, ready: &dyn Fn(&[PanelProposal]) -> bool) -> Vec<PanelProposal> {
+pub(super) fn listed(
+    h: &mut Harness,
+    ready: &dyn Fn(&[PanelProposal]) -> bool,
+) -> Vec<PanelProposal> {
     let latest = |events: &[Event]| {
         events.iter().rev().find_map(|event| match event {
             Event::Proposal(ProposalEvent::Listed(proposals)) => Some(proposals.clone()),
@@ -83,7 +85,7 @@ fn listed(h: &mut Harness, ready: &dyn Fn(&[PanelProposal]) -> bool) -> Vec<Pane
 }
 
 /// Whether `proposals` is the one proposal, standing as `state` says.
-fn stands(proposals: &[PanelProposal], state: fn(&ProposalState) -> bool) -> bool {
+pub(super) fn stands(proposals: &[PanelProposal], state: fn(&ProposalState) -> bool) -> bool {
     matches!(proposals, [one] if state(&one.state))
 }
 
@@ -171,6 +173,9 @@ fn a_build_reports_where_the_panel_was_asked_for_else_where_the_user_is() {
     let task = h.task_started();
     assert_eq!(record(&h, &task).conversation, Some(main.clone()));
     h.rig.backend.started_task(&task);
+    listed(&mut h, &|all| {
+        stands(all, |state| matches!(state, ProposalState::Building { .. }))
+    });
     finish(&h, &task, TaskStatus::Cancelled, "");
     listed(&mut h, &|all| {
         stands(all, |state| *state == ProposalState::Open)
@@ -264,21 +269,6 @@ fn a_proposal_is_built_only_when_there_is_a_draft_that_still_checks_and_somewher
         assert_eq!(h.refused(&Subject::Settings), NO_DRAFT);
         h.stop();
     }
-    // Things to make first, which a build can't yet.
-    let needy = ProposalBrief {
-        needs_first: vec![NeedFirst::Command {
-            id: "play".to_owned(),
-            title: "Play".to_owned(),
-            argv: vec!["./game".to_owned()],
-            why: "to run it".to_owned(),
-        }],
-        ..brief()
-    };
-    let mut h = building(Some(needy), Some(&shots_spec("shots"))).start();
-    h.open();
-    build(&h);
-    assert_eq!(h.refused(&Subject::Settings), NEEDS_NEXT);
-    h.stop();
     // A draft the project moved on from: the shot it binds is gone.
     let stale = shots_spec("shots").replace("shot/opening", "shot/closing");
     let mut h = building(Some(brief()), Some(&stale)).start();
@@ -300,6 +290,7 @@ fn a_proposal_is_built_only_when_there_is_a_draft_that_still_checks_and_somewher
         brief: Some(brief()),
         draft: None,
         state: ProposalState::Open,
+        made: 0,
         at: chrono::Utc::now(),
     });
     std::fs::create_dir_all(proposals.draft_file(&id()).parent().unwrap()).unwrap();
