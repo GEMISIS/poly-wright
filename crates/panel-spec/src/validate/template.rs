@@ -3,7 +3,9 @@
 //!
 //! The context a press renders against has four roots: `item` and `items`
 //! (what the button works on), `selection.<name>` (each declared
-//! selection) and `slot.<name>` (each component, by slot). Under each, an
+//! selection) and `slot.<name>` (each component, by slot); a button with a
+//! request box (`input:`) has a fifth, `input`, the text the user typed,
+//! and its prompt must say `{{input}}`. Under each of the four, an
 //! item has `key`, `kind`, `id` and its kind's fields. When a root's kind
 //! is known here (the button's `item:` kind, a selection's `kind`, a
 //! component's bound kind), a field named under it must be one of the
@@ -21,8 +23,12 @@ use crate::spec::PackRef;
 use crate::suggest;
 use crate::template;
 
-/// The roots a template may name.
-pub const ROOTS: [&str; 4] = ["item", "items", "selection", "slot"];
+/// The roots a template may name. `input` is only there for a button with
+/// a request box (its `input` param): what the user typed, as text.
+pub const ROOTS: [&str; 5] = ["item", "items", "selection", "slot", INPUT];
+
+/// The root that holds what the user typed in a button's request box.
+pub const INPUT: &str = "input";
 
 /// What every item in the context has besides its kind's fields.
 pub const ITEM_KEYS: [&str; 3] = ["key", "kind", "id"];
@@ -64,7 +70,9 @@ impl Check<'_> {
                 return;
             }
         };
-        for (frames, name) in template.scoped_names() {
+        let names = template.scoped_names();
+        self.request_box(attached, names.iter().any(|(_, name)| name == INPUT), at);
+        for (frames, name) in names {
             let problem = match self.frame(&frames, kind) {
                 Some(Holds::Items(frame_kind)) if !is_absolute(&name) => {
                     self.field_of(&name, frame_kind.as_deref(), &name)
@@ -76,6 +84,30 @@ impl Check<'_> {
                 self.push(error, at.clone());
             }
         }
+    }
+
+    /// The agent button `attached`'s request box and its prompt agree: a
+    /// prompt that says `{{input}}` (`named`) needs the box that fills it,
+    /// and a box whose text the prompt never uses would be typed into for
+    /// nothing.
+    fn request_box(&mut self, attached: &PackRef, named: bool, at: &Where) {
+        let boxed = attached.params.contains_key(INPUT);
+        let error = match (boxed, named) {
+            (true, true) | (false, false) => return,
+            (false, true) => PanelError::new(
+                ErrorCode::TemplateError,
+                "prompt: {{input}} is what the user types in the button's request box, and \
+                 this button has none",
+            )
+            .expected("input: {} on the button, or a prompt without {{input}}"),
+            (true, false) => PanelError::new(
+                ErrorCode::TemplateError,
+                "input: the button has a request box, but its prompt never says {{input}}, so \
+                 what the user types would go nowhere",
+            )
+            .expected("{{input}} in the prompt, where the user's request belongs"),
+        };
+        self.push(error, at.clone());
     }
 
     /// What the innermost of `frames` (section names, outermost first)
@@ -107,6 +139,16 @@ impl Check<'_> {
         let second = segments.next();
         let third = segments.next();
         match root {
+            // Text, with nothing under it; whether the button has the box
+            // that fills it is checked once, for the whole prompt.
+            INPUT => second.map(|_| {
+                PanelError::new(
+                    ErrorCode::TemplateError,
+                    format!("prompt: {{{{{name}}}}}: input is the text the user typed, with no fields"),
+                )
+                .expected("{{input}}")
+                .actual(name.to_owned())
+            }),
             "item" | "items" => second.and_then(|field| self.field_of(field, kind, name)),
             "selection" => {
                 let selection = second?;

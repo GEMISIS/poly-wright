@@ -56,6 +56,11 @@ pub struct InvokeRequest {
     /// `copy` param (a key, or what a `$selection` holds): source material
     /// for the run to place, never what it changes.
     pub copy: Vec<String>,
+    /// What the user typed in the button's request box, trimmed, when the
+    /// pack has an `input` param: their own words, which the prompt holds
+    /// where its template says `{{input}}`. `None` for a button with no
+    /// request box.
+    pub typed: Option<String>,
 }
 
 impl InvokeRequest {

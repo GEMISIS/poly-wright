@@ -195,7 +195,8 @@ pub fn packs() -> Vec<PackSpec> {
              it is fed and may change, or on the bound item (a selection as its slice); its \
              prompt is a Mustache template ({{item.title}}, {{#x}}...{{/x}}, {{^x}}...{{/x}}) \
              rendered from the item, the selections and the other components when pressed; \
-             pieces: add draws one more of a slot's pictures",
+             pieces: add draws one more of a slot's pictures; input: a request box above \
+             the button, what the user types going where the prompt says {{input}}",
             &[],
             &[],
             None,
@@ -216,7 +217,36 @@ pub fn packs() -> Vec<PackSpec> {
                         "type": "string",
                         "description": "A Mustache template: {{item.<field>}}, {{items}}, \
                                         {{selection.<name>.<field>}}, {{slot.<name>.<field>}}; \
-                                        {{#x}}...{{/x}} when x is set, {{^x}}...{{/x}} when it isn't"
+                                        {{#x}}...{{/x}} when x is set, {{^x}}...{{/x}} when it isn't; \
+                                        {{input}} is what the user typed, with input:"
+                    },
+                    "input": {
+                        "type": "object",
+                        "description": "A request box above the button: the user types what \
+                                        they want and the prompt holds it at {{input}}. For a \
+                                        request the user words each time (ask the coder for a \
+                                        change), where fixed buttons could only offer what \
+                                        was foreseen. Put it on a component in a slot, never \
+                                        in the header",
+                        "properties": {
+                            "placeholder": {
+                                "type": "string",
+                                "description": "What the empty box says (default: Describe \
+                                                what you want)"
+                            },
+                            "multiline": {
+                                "type": "boolean",
+                                "description": "Several lines (default true); false is one \
+                                                line, sent with Enter"
+                            },
+                            "optional": {
+                                "type": "boolean",
+                                "description": "The button also works with nothing typed \
+                                                (default false); write the prompt with \
+                                                {{#input}}...{{/input}}"
+                            }
+                        },
+                        "additionalProperties": false
                     },
                     "label": label,
                     "halo": {"type": "number", "minimum": 0},

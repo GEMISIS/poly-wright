@@ -587,6 +587,7 @@ pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
             .and_then(PiecesAsk::parse)
             .unwrap_or_default(),
         copy: request.copy,
+        typed: request.typed,
     }
 }
 

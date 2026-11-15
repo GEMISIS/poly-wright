@@ -155,6 +155,131 @@ fn a_press_the_host_never_heard_of_is_let_go() {
     assert!(h.query_by_label(STARTING).is_some());
 }
 
+/// A request box on the logo's card, with `input` as its `input` param and
+/// `prompt` as its template.
+fn request_panel(input: &str, prompt: &str) -> String {
+    format!(
+        r#"
+panel_id: ask
+title: Ask
+layout: main
+components:
+  - slot: main
+    component: view.item_card
+    bind: {{ item: "brand_asset/logo" }}
+    controllers: [{{ pack: ctl.invoke, agent: maker, label: "Send", input: {input}, prompt: "{prompt}" }}]
+"#
+    )
+}
+
+/// Type `text` into the request box labelled `label`.
+fn type_request(h: &mut egui_kittest::Harness<'static, Bench>, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run_ok();
+    h.get_by_label(label).type_text(text);
+    h.run_ok();
+}
+
+#[test]
+fn a_request_box_sends_what_the_user_typed_where_the_prompt_says() {
+    // The magic-demo Gameplay panel had four buttons with fixed prompts
+    // and nowhere to say what to build.
+    let yaml = request_panel(
+        "{ placeholder: What to change }",
+        "For {{item.title}}: {{input}}",
+    );
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    // Nothing typed: off, saying why.
+    assert!(disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_some());
+    type_request(&mut h, "What to change", "  a bluer sky ");
+    assert!(!disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_none());
+    h.get_by_label("Send").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1, "{:?}", out.errors);
+    let asked = &out.invokes[0];
+    assert_eq!(asked.prompt, "For Primary logo: a bluer sky");
+    assert_eq!(asked.typed.as_deref(), Some("a bluer sky"));
+    assert_eq!(asked.items, [LOGO]);
+    // Sent, the box is empty for the next request: once the work ended,
+    // the button is off again until something is typed.
+    let done = ActionKey::agent("maker", vec![LOGO.to_owned()], None);
+    h.state_mut().host.actions = vec![action(done, ActionState::Done)];
+    h.state_mut().view.refresh();
+    h.run_ok();
+    assert!(disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_some());
+}
+
+#[test]
+fn what_is_typed_in_a_request_box_is_kept_with_the_panel() {
+    let yaml = request_panel("{}", "{{input}}");
+    let mut saved = ViewState::default();
+    saved
+        .components
+        .insert("main/ctl.invoke".into(), json!({"input": "double jump"}));
+    let mut h = harness(&yaml, FakeHost::brand(), Some(saved));
+    // What was typed before the panel was closed is still there to send.
+    assert!(!disabled(&h, "Send"));
+    h.get_by_label("Send").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes[0].prompt, "double jump");
+}
+
+#[test]
+fn enter_in_a_one_line_request_box_sends_only_when_the_button_is_on() {
+    let yaml = request_panel("{ multiline: false }", "{{input}}");
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    // Enter with nothing typed sends nothing.
+    h.get_by_label(REQUEST_HINT).focus();
+    h.run_ok();
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    assert!(h.state_mut().taken().invokes.is_empty());
+    type_request(&mut h, REQUEST_HINT, "faster run");
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1, "{:?}", out.errors);
+    assert_eq!(out.invokes[0].prompt, "faster run");
+    // While that work starts, Enter on more text asks nothing more.
+    type_request(&mut h, REQUEST_HINT, "and a dash");
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    assert!(h.state_mut().taken().invokes.is_empty());
+}
+
+#[test]
+fn an_optional_request_box_sends_with_nothing_typed() {
+    let yaml = request_panel("{ optional: true }", "Redo{{#input}}: {{input}}{{/input}}");
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    assert!(!disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_none());
+    h.get_by_label("Send").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1, "{:?}", out.errors);
+    assert_eq!(out.invokes[0].prompt, "Redo");
+    assert_eq!(out.invokes[0].typed.as_deref(), Some(""));
+}
+
+#[test]
+fn a_button_with_no_request_box_types_nothing() {
+    let mut h = harness(REGENERATE, FakeHost::brand(), None);
+    h.get_by_label("Regenerate logo").click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().invokes[0].typed, None);
+    // An `input` that is no object (a spec the check never saw) is none.
+    let yaml = request_panel("yes", "Go").replace("label: \"Send\"", "label: \"Go\"");
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    h.get_by_label("Go").click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().invokes[0].typed, None);
+}
+
 const SELECTED: &str = r#"
 panel_id: pick
 title: Pick

@@ -222,7 +222,49 @@ pub fn scenes() -> Vec<Scene> {
             kind: Kind::Ui(build_header),
             shows_cut: false,
         },
+        Scene {
+            name: "buttons-request-box-empty",
+            kind: Kind::Ui(|ui| request(ui, "")),
+            shows_cut: false,
+        },
+        Scene {
+            name: "buttons-request-box-typed",
+            kind: Kind::Ui(|ui| {
+                request(
+                    ui,
+                    "A moss-green frog that blinks while it waits, and \
+                     crouches before it jumps.\nKeep its outline two pixels thick.",
+                )
+            }),
+            shows_cut: false,
+        },
     ]
+}
+
+/// The sprites over an agent's status with a request box: the user types
+/// what they want made and sends it, where fixed buttons could only offer
+/// what the panel's designer foresaw.
+const REQUEST: &str = r#"
+panel_id: ask
+title: Ask the artist
+layout: { split: { direction: vertical, ratio: 0.5, a: tiles, b: ask } }
+components:
+  - slot: tiles
+    component: view.gallery
+    bind: { items: [sprite] }
+  - slot: ask
+    component: view.agent_status
+    bind: { item: agent/sprite-artist }
+    controllers: [{ pack: ctl.invoke, agent: sprite-artist, input: { placeholder: "Describe the sprite you want" }, prompt: "{{input}}", label: "Send to the artist" }]
+"#;
+
+/// The request box holding `typed`: off until something is typed.
+fn request(ui: &mut Ui, typed: &str) {
+    let mut saved = ViewState::default();
+    saved
+        .components
+        .insert("ask/ctl.invoke".into(), json!({"input": typed}));
+    draw_with(ui, REQUEST, Vec::new(), Some(saved));
 }
 
 /// A build panel as the designer is asked for one: a Build and a Run
