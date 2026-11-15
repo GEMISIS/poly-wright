@@ -5154,7 +5154,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // A clause for view.web: its page is one the project has (#360).
     // A pack and a paragraph for the copy button: a panel run refused a
     // Duplicate button because nothing in the catalog copied an item.
+    // A sentence that a panel has one button for each thing it does: the
+    // check refuses a second with the same pack and settings.
     assert!(guide.len() < 23_900, "{} bytes", guide.len());
+    assert!(guide.contains("Never two buttons on one panel with the same pack and settings"));
     assert!(guide.contains("- ctl.copy: A Duplicate button, with no agent run"));
     assert!(guide.contains(
         "`{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}` makes a new item like the selected one"

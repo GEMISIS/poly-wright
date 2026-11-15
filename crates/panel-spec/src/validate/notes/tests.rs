@@ -172,7 +172,7 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
     // The tiles tab's view works on $tile through its own button.
     let yaml = panel(TABS, CHANGE_BOTH).replace(
         "controllers: [{pack: ctl.select, into: tile}]",
-        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q, prompt: Go}]",
+        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q, prompt: Go on}]",
     );
     let found = notes(&yaml);
     assert!(
