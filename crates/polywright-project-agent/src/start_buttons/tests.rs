@@ -48,6 +48,7 @@ required = ["name"]
 [fields.properties.windows.items.properties.name]
 type = "string"
 pattern = "^[a-z][a-z0-9_]*$"
+x-pattern-hint = "Use lowercase letters, digits or _, starting with a letter."
 "#,
     )
     .unwrap();

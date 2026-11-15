@@ -10,6 +10,7 @@
 //! value is refused with the fix (a `default` that fits) rather than
 //! found by a user's first press.
 
+use panel_spec::schema::plain;
 use panel_spec::schema::start::{self, Names};
 
 use super::{KindCatalog, KindDef, KindProblem};
@@ -77,7 +78,12 @@ fn starts(def: &KindDef) -> Vec<String> {
         let field = error.pointer.trim_start_matches('/');
         format!("its field {field:?} {}", error.message)
     });
-    rows.chain(defaults).collect()
+    // A pattern nobody is told how to fit: the person typing would be
+    // shown nothing they can act on.
+    let hints = plain::hint_problems(schema)
+        .into_iter()
+        .map(|error| format!("its field at {:?} {}", error.pointer, error.message));
+    rows.chain(defaults).chain(hints).collect()
 }
 
 /// What in a row has no starting value: "a row's "name" has no …".
