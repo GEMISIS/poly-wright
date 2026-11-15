@@ -16,12 +16,14 @@ fn tileset_schema() -> Value {
         "tile_size": {"type": "integer", "minimum": 1},
         "tiles": {
             "type": "array",
+            "x-unique": "name",
             "description": "The tiles, in sheet order",
             "items": {
                 "type": "object",
                 "required": ["name", "shape"],
                 "properties": {
-                    "name": {"type": "string", "description": "What map cells call it"},
+                    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                             "description": "What map cells call it"},
                     "shape": {"enum": ["fill", "subject"]},
                     "look": {"type": "string"}
                 }
@@ -124,12 +126,11 @@ fn a_summary_counts_the_rows_and_names_them() {
 
 #[test]
 fn a_new_row_starts_with_what_is_required_or_given() {
-    let columns = columns_of(json!({"type": "array", "items": {"type": "object",
-    "required": ["a", "b", "c", "d", "e", "f", "g", "h", "i"],
+    let items = json!({"type": "object",
+    "required": ["a", "b", "d", "e", "f", "g", "h", "i"],
     "properties": {
         "a": {"type": "string"},
         "b": {"enum": ["fill", "subject"]},
-        "c": {"enum": []},
         "d": {"type": "number", "minimum": 2},
         "e": {"type": "integer"},
         "f": {"type": "boolean"},
@@ -138,12 +139,61 @@ fn a_new_row_starts_with_what_is_required_or_given() {
         "i": {"type": "integer", "default": 16},
         "j": {"type": "string", "default": "plain"},
         "k": {"type": "string"}
-    }}}));
+    }});
     assert_eq!(
-        new_row(&columns),
-        json!({"a": "", "b": "fill", "c": null, "d": 2, "e": 0, "f": false,
+        new_row(&items, "tile", &[]).unwrap(),
+        json!({"a": "", "b": "fill", "d": 2, "e": 0, "f": false,
                "g": [], "h": [], "i": 16, "j": "plain"})
     );
+}
+
+#[test]
+fn a_new_row_fits_the_list_s_own_rules_or_says_why_none_can() {
+    // 2026-11-14, magic-demo: Add tile added a blank name the tile
+    // sheet's pattern refuses.
+    let items = tileset_schema()["properties"]["tiles"]["items"].clone();
+    let first = new_row(&items, "tile", &[]).unwrap();
+    assert_eq!(first, json!({"name": "tile_1", "shape": "fill"}));
+    assert_eq!(
+        new_row(&items, "tile", &[first]).unwrap(),
+        json!({"name": "tile_2", "shape": "fill"})
+    );
+    let stuck = json!({"type": "object", "required": ["code"],
+        "properties": {"code": {"type": "string", "minLength": 3}}});
+    let why = new_row(&stuck, "tile", &[]).unwrap_err();
+    assert!(
+        why.starts_with("A tile can't be added: its \"code\" has no starting value"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_list_no_row_can_start_for_has_no_add_to_press_and_says_why() {
+    let item = crate::tests::item("level", "one", json!({}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "level".into(),
+        json!({"type": "object", "properties": {"doors": {"type": "array", "items": {
+            "type": "object", "required": ["code"],
+            "properties": {"code": {"type": "string", "minLength": 3}}
+        }}}}),
+    );
+    let mut harness = view_harness(FieldGrid, bench, size());
+    assert!(
+        harness
+            .get_by_label("Add door")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("A door can't be added: its \"code\"")
+            .is_some()
+    );
+    harness.get_by_label("Add door").click();
+    harness.run_ok();
+    assert!(edits(&harness).is_empty());
 }
 
 #[test]
@@ -267,7 +317,7 @@ fn a_row_added_is_committed_at_once_at_its_defaults() {
     harness.run_ok();
     assert_eq!(
         last(&harness, "/tiles"),
-        json!([{"name": "", "shape": "fill"}])
+        json!([{"name": "tile_1", "shape": "fill"}])
     );
     assert_eq!(edits(&harness).len(), 1);
     // A cell given afterwards commits the list again.
@@ -281,7 +331,8 @@ fn a_row_added_is_committed_at_once_at_its_defaults() {
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
-    assert_eq!(last(&harness, "/tiles")[0]["name"], json!("reed"));
+    // Typed after the name it started with.
+    assert_eq!(last(&harness, "/tiles")[0]["name"], json!("tile_1reed"));
 }
 
 #[test]
@@ -636,4 +687,39 @@ fn emptying_a_number_cell_that_was_set_brings_its_value_back() {
     harness.run_ok();
     assert_eq!(spin(&harness, "Fps 2").as_deref(), Some("12"));
     assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
+}
+
+#[test]
+fn a_cell_the_list_s_rules_refuse_says_so_and_holds_the_list_unsaved() {
+    // A name off its pattern, and one another tile has: said by the
+    // cell, with nothing sent to be refused.
+    let list = tileset_schema()["properties"]["tiles"].clone();
+    let rows = json!([{"name": "grass", "shape": "fill"}, {"name": "Grass", "shape": "fill"},
+        {"name": "grass", "shape": "fill"}]);
+    let found = cell_problems(&list, rows.as_array().unwrap());
+    let at: Vec<(usize, &str)> = found
+        .iter()
+        .map(|(at, key, _)| (*at, key.as_str()))
+        .collect();
+    assert_eq!(at, [(1, "name"), (2, "name")]);
+    assert_eq!(
+        found[1].2,
+        "\"grass\" is used again: each needs its own name"
+    );
+    // What is wrong with the list itself is not a cell's.
+    assert!(cell_problems(&json!({"type": "array", "minItems": 1}), &[]).is_empty());
+
+    let mut harness = view_harness(FieldGrid, tileset(three_tiles(), true), size());
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name 2")
+        .focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name 2")
+        .type_text(" pit");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(harness.query_by_label_contains("does not match").is_some());
+    assert!(edits(&harness).is_empty());
 }

@@ -983,6 +983,7 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
             let catalog = Catalog::builtin();
             let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
             found.extend(crate::apply_buttons::notes(&spec, &run.store));
+            found.extend(crate::start_buttons::errors(&spec, &run.store));
             found.extend(docs.iter().flat_map(|docs| docs.diagram_errors(&spec)));
             let project = run.store.root();
             let places: Vec<&Path> = run

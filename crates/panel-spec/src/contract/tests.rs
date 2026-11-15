@@ -1451,3 +1451,12 @@ fn the_schemas_say_the_tolerance_a_length_is_held_to() {
         assert!(said.contains("within 10% of it (at least 0.05 s"), "{said}");
     }
 }
+
+#[test]
+fn the_contracts_with_a_list_named_once_say_which() {
+    let lists: Vec<Option<&str>> = ALL.iter().map(|contract| contract.named_once()).collect();
+    assert_eq!(lists.iter().flatten().count(), 3);
+    assert_eq!(Contract::TileSheet.named_once(), Some("tiles"));
+    assert_eq!(Contract::SpriteAnimation.named_once(), Some("states"));
+    assert_eq!(Contract::Image.named_once(), Some("pieces"));
+}

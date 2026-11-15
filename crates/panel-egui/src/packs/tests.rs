@@ -597,6 +597,32 @@ fn create_without_a_kind_says_so() {
     );
 }
 
+#[test]
+fn create_for_a_kind_no_item_can_start_for_is_not_pressed_and_says_why() {
+    let mut host = FakeHost::brand();
+    host.schemas.insert(
+        "brand_asset".into(),
+        serde_json::json!({"required": ["code"], "properties": {
+            "code": {"type": "string", "minLength": 3}
+        }}),
+    );
+    let mut harness = run(CREATE, host, None);
+    assert!(
+        harness
+            .get_by_label("Add one")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("A brand asset can't be made here: its \"code\"")
+            .is_some()
+    );
+    harness.get_by_label("Add one").click();
+    harness.run_ok();
+    assert!(harness.state_mut().taken().submissions.is_empty());
+}
+
 const ARRANGE: &str = r#"
 panel_id: order
 title: Order
