@@ -32,6 +32,7 @@ mod nav_room;
 mod panel_files;
 mod panels;
 mod permissions;
+mod proposal;
 mod providers;
 mod refusals;
 mod release;

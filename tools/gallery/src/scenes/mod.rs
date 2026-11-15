@@ -53,6 +53,7 @@ mod onboarding;
 mod panels;
 mod permissions;
 mod project;
+mod proposal;
 mod report;
 mod saved_agents;
 mod settings;
@@ -183,6 +184,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(report::scenes());
     scenes.extend(onboarding::scenes());
     scenes.extend(permissions::scenes());
+    scenes.extend(proposal::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
     scenes.extend(setup::scenes());

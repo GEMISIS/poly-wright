@@ -20,8 +20,8 @@ mod need;
 mod scope;
 
 pub use draw::{
-    COMFORTABLE_PANE, LAYOUT_STATE, MIN_CELL, MIN_PANE, PANE_INSET, UNKNOWN_PANE, columns_that_fit,
-    pane_heights, pane_widths, row_heights, set_tab, side_height,
+    COMFORTABLE_PANE, LAYOUT_STATE, LOOK_ONLY, MIN_CELL, MIN_PANE, PANE_INSET, UNKNOWN_PANE,
+    columns_that_fit, pane_heights, pane_widths, row_heights, set_tab, side_height,
 };
 pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, Need, pane_least};
 
@@ -132,6 +132,8 @@ pub struct PanelView {
     /// size its pane by ([`held`]): a new view of the spec starts with none.
     held: BTreeMap<String, held::Held>,
     theme: Arc<Theme>,
+    /// Whether it is only looked at ([`PanelView::set_look_only`]).
+    look_only: bool,
     resolves: usize,
     /// Whether a panel of one component fills the room it is drawn in, as
     /// a pane does ([`PanelView::fill_room`]).
@@ -223,6 +225,7 @@ impl PanelView {
             pane_short: None,
             held: BTreeMap::new(),
             theme: Arc::new(Theme::default()),
+            look_only: false,
             resolves: 0,
             fills: false,
             filled: None,
@@ -269,6 +272,18 @@ impl PanelView {
     /// The look to draw with (dark by default).
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = Arc::new(theme);
+    }
+
+    /// Make the panel one that is only looked at, or not: a draft of a
+    /// panel that is not built yet, drawn with the project's real items.
+    /// Its tabs, selections, scrolling, zoom and playback work; the
+    /// controls of every pack that would change the project or start work
+    /// ([`crate::pack::acts`]) are drawn off, saying [`draw::LOOK_ONLY`],
+    /// and whatever such a pack returns is dropped before it leaves the
+    /// panel, so nothing a person does in it edits an item, makes one,
+    /// asks an agent or runs a command.
+    pub fn set_look_only(&mut self, look_only: bool) {
+        self.look_only = look_only;
     }
 
     /// The panel's id.

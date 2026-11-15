@@ -48,6 +48,7 @@ mod availability;
 mod bindings;
 mod chat_runs;
 mod dispatch;
+mod drafts;
 pub(crate) mod frames;
 mod fresh;
 mod heavy;
@@ -596,6 +597,10 @@ impl Service {
         );
         if !run_only {
             self.start_panels();
+        }
+        // A proposal's draft is only looked at ([`drafts`]).
+        if drafts::refused_for_draft(&command) {
+            return tracing::warn!("a request to act for a proposal's draft was dropped");
         }
         match command {
             PanelCommand::Resolve { panel, requests } => {

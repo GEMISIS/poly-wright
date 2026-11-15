@@ -276,7 +276,7 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
         ui_state.page = Page::Panel(id);
     }
     if new_panel {
-        ui_state.ask_agent(Some(crate::screens::project::nav::NEW_PANEL_PROMPT));
+        ui_state.proposal.ask();
     }
 }
 

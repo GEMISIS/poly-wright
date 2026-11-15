@@ -1,81 +1,106 @@
-//! The project's panel proposals, as the worker last listed them
+//! The project's panel proposals, as the worker last listed them, and the
+//! one whose window is open, with its own conversation and its draft
 //! ([`polywright_core::panel_proposal`]).
+//!
+//! A proposal's conversation is beside the project's, never in its place:
+//! the window holds it here, and the events about it are told apart from
+//! the open conversation's by its id ([`Proposals::talk`]).
 
-use polywright_core::panel_proposal::PanelProposal;
+use polywright_core::ConversationId;
+use polywright_core::conversation::ConversationKind;
+use polywright_core::panel_proposal::{PanelProposal, ProposalId, ProposalState};
 use polywright_core::worker::ProposalEvent;
+
+use super::conversation::Conversation;
 
 /// The panel proposals the project keeps.
 #[derive(Debug, Default)]
 pub(crate) struct Proposals {
     /// Every proposal, oldest first.
     pub(crate) listed: Vec<PanelProposal>,
+    /// The one whose window is open.
+    pub(crate) open: Option<OpenProposal>,
+}
+
+/// The proposal whose window is open.
+#[derive(Debug)]
+pub(crate) struct OpenProposal {
+    /// The proposal.
+    pub(crate) id: ProposalId,
+    /// Its conversation with the Panel Proposer.
+    pub(crate) conversation: Conversation,
+    /// That conversation's id.
+    pub(crate) talk: ConversationId,
+    /// Its draft spec as last checked, when it has one.
+    pub(crate) draft: Option<String>,
+    /// How many times its draft changed since the window opened: a view
+    /// made from an earlier one is made again.
+    pub(crate) drafts: u64,
 }
 
 impl Proposals {
     /// Apply news about the proposals.
     pub(crate) fn apply(&mut self, event: ProposalEvent) {
         match event {
-            ProposalEvent::Listed(proposals) => self.listed = proposals,
-            // A proposal's conversation and its draft are its window's.
-            ProposalEvent::Opened { .. } | ProposalEvent::Drafted { .. } => {}
+            ProposalEvent::Listed(proposals) => {
+                self.listed = proposals;
+                // One thrown away elsewhere has no window.
+                let kept = |open: &OpenProposal| self.listed.iter().any(|kept| kept.id == open.id);
+                if !self.open.as_ref().is_some_and(kept) {
+                    self.open = None;
+                }
+            }
+            ProposalEvent::Opened {
+                proposal,
+                conversation,
+                messages,
+                draft,
+            } => {
+                let mut talk = Conversation::default();
+                talk.opened(
+                    conversation.clone(),
+                    messages,
+                    ConversationKind::PanelProposal,
+                );
+                self.open = Some(OpenProposal {
+                    id: proposal,
+                    conversation: talk,
+                    talk: conversation,
+                    draft,
+                    drafts: 1,
+                });
+            }
+            ProposalEvent::Drafted { proposal, spec, .. } => {
+                if let Some(open) = self.open.as_mut().filter(|open| open.id == proposal) {
+                    open.draft = Some(spec);
+                    open.drafts += 1;
+                }
+            }
         }
+    }
+
+    /// The proposal `id`, when the project still keeps it.
+    pub(crate) fn get(&self, id: &ProposalId) -> Option<&PanelProposal> {
+        self.listed.iter().find(|proposal| proposal.id == *id)
+    }
+
+    /// The proposals being discussed whose window is not open: each waits
+    /// for the user to come back to it.
+    pub(crate) fn waiting(&self) -> impl Iterator<Item = &PanelProposal> {
+        let open = self.open.as_ref().map(|open| &open.id);
+        self.listed.iter().filter(move |proposal| {
+            proposal.state == ProposalState::Open && Some(&proposal.id) != open
+        })
+    }
+
+    /// The open proposal's conversation, when `conversation` is its id.
+    pub(crate) fn talk(&mut self, conversation: &ConversationId) -> Option<&mut Conversation> {
+        self.open
+            .as_mut()
+            .filter(|open| open.talk == *conversation)
+            .map(|open| &mut open.conversation)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use polywright_core::ConversationId;
-    use polywright_core::panel_proposal::{ProposalId, ProposalState};
-
-    use super::*;
-
-    fn proposal(id: &str, state: ProposalState) -> PanelProposal {
-        PanelProposal {
-            id: ProposalId(id.to_owned()),
-            words: "a gameplay panel".to_owned(),
-            reworks: None,
-            origin: None,
-            conversation: ConversationId(format!("conv_{id}")),
-            brief: None,
-            draft: None,
-            state,
-            at: chrono::Utc::now(),
-        }
-    }
-
-    #[test]
-    fn the_proposals_are_those_last_listed() {
-        let mut proposals = Proposals::default();
-        let (open, parked) = (
-            proposal("pp_a", ProposalState::Open),
-            proposal("pp_b", ProposalState::Parked),
-        );
-        proposals.apply(ProposalEvent::Listed(vec![open.clone(), parked.clone()]));
-        assert_eq!(proposals.listed, [open.clone(), parked]);
-        // A proposal's conversation and draft change no list.
-        proposals.apply(ProposalEvent::Opened {
-            proposal: open.id.clone(),
-            conversation: open.conversation.clone(),
-            messages: Vec::new(),
-            draft: None,
-        });
-        proposals.apply(ProposalEvent::Drafted {
-            proposal: open.id.clone(),
-            revision: 1,
-            spec: "panel_id: a".to_owned(),
-        });
-        assert_eq!(proposals.listed.len(), 2);
-        // Listed again, the list is the new one.
-        proposals.apply(ProposalEvent::Listed(Vec::new()));
-        assert!(proposals.listed.is_empty());
-        // They reach the model as any event does, and sending a proposal's
-        // command leaves nothing pending.
-        let mut model = crate::model::Model::default();
-        let event = ProposalEvent::Listed(vec![open.clone()]);
-        model.apply(polywright_core::Event::Proposal(event), 0.0);
-        assert_eq!(model.proposals.listed, std::slice::from_ref(&open));
-        let park = polywright_core::worker::ProposalCommand::Park(open.id);
-        model.sent(&polywright_core::Command::Proposal(park));
-        assert!(model.workspace.pending.is_empty());
-    }
-}
+pub(crate) mod tests;

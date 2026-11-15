@@ -131,6 +131,26 @@ impl PackOutput {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    /// What of it only looks: the selections it writes and where its
+    /// playback moves. What would change the project or start work (its
+    /// mutations, a creation, an agent or run request, a stop, a check
+    /// again) is left out, with the errors about them: a panel that is
+    /// only looked at does none of it ([`crate::PanelView::set_look_only`]).
+    pub fn looking(self) -> Self {
+        Self {
+            selection_writes: self.selection_writes,
+            press: self.press,
+            ..Self::default()
+        }
+    }
+}
+
+/// Whether the pack `spec` describes changes the project or starts work,
+/// by its catalog entry: it emits mutations, or may ask an agent or run a
+/// command. One that only selects, moves the view or plays does not.
+pub fn acts(spec: &panel_spec::PackSpec) -> bool {
+    !spec.emits.is_empty() || spec.emits_from_params || spec.may_invoke || spec.may_run
 }
 
 /// What a pack is given besides the slice.

@@ -22,6 +22,12 @@ fn proposal(words: &str) -> PanelProposal {
 #[test]
 fn a_proposal_is_called_by_its_title_or_the_start_of_what_was_asked() {
     assert!(ProposalId::generate().0.starts_with("pp_"));
+    // Its draft is drawn under an id no panel can have.
+    let id = ProposalId("pp_1".to_owned());
+    assert_eq!(draft_panel(&id), "draft:pp_1");
+    assert!(!crate::panel::valid_panel_id(&draft_panel(&id)));
+    assert_eq!(proposal_of_draft("draft:pp_1"), Some(id));
+    assert_eq!(proposal_of_draft("gameplay"), None);
     // No brief yet: the first line of the user's words, cut when long.
     let short = proposal("  A gameplay panel \nwhere I can work on the game");
     assert_eq!(short.title(), "A gameplay panel");

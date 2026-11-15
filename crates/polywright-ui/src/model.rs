@@ -146,6 +146,20 @@ impl Default for Model {
 }
 
 impl Model {
+    /// The conversation an event or command about `conversation` is for:
+    /// the open proposal's own when it is that one
+    /// ([`proposals::Proposals::talk`]), else the open conversation, which
+    /// takes only what is about itself.
+    fn talk(
+        &mut self,
+        conversation: &polywright_core::ConversationId,
+    ) -> &mut conversation::Conversation {
+        match self.proposals.talk(conversation) {
+            Some(talk) => talk,
+            None => &mut self.conversation,
+        }
+    }
+
     /// Apply one event from the worker, received at `now`, queueing any cue
     /// it deserves.
     pub(crate) fn apply(&mut self, event: Event, now: f64) {
@@ -227,22 +241,26 @@ impl Model {
             Event::MessageAdded {
                 conversation,
                 message,
-            } => self.conversation.added(&conversation, message),
+            } => self.talk(&conversation).added(&conversation, message),
             Event::TurnStarted { conversation, turn } => {
-                self.conversation.turn_started(&conversation, turn);
+                self.talk(&conversation).turn_started(&conversation, turn);
             }
             Event::ReplyDelta {
                 conversation,
                 turn,
                 text,
-            } => self.conversation.reply_delta(&conversation, turn, &text),
+            } => self
+                .talk(&conversation)
+                .reply_delta(&conversation, turn, &text),
             Event::ThinkingDelta {
                 conversation,
                 turn,
                 text,
-            } => self.conversation.thinking_delta(&conversation, turn, &text),
+            } => self
+                .talk(&conversation)
+                .thinking_delta(&conversation, turn, &text),
             Event::TurnFinished { conversation, turn } => {
-                self.conversation.turn_finished(&conversation, &turn);
+                self.talk(&conversation).turn_finished(&conversation, &turn);
             }
             Event::TaskUpdated(record) => {
                 // Setting up reports its own end; its tasks are part of it.
@@ -611,7 +629,10 @@ impl Model {
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
-            Command::SendMessage { text, .. } | Command::AskAboutFile { text, .. } => {
+            Command::SendMessage {
+                conversation, text, ..
+            } => self.talk(conversation).outgoing.push(text.clone()),
+            Command::AskAboutFile { text, .. } => {
                 self.conversation.outgoing.push(text.clone());
             }
             Command::AnswerQuestion {
@@ -624,7 +645,7 @@ impl Model {
             Command::ChangeAssumption { decision, .. } => {
                 self.conversation.changing.insert(decision.clone());
             }
-            Command::StopTurn(_) => self.conversation.stopping = true,
+            Command::StopTurn(conversation) => self.talk(conversation).stopping = true,
             Command::AnswerTask { task, .. } => {
                 self.tasks.answering.insert(task.clone());
             }

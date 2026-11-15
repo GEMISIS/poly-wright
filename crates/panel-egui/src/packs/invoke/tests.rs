@@ -267,6 +267,90 @@ fn an_optional_request_box_sends_with_nothing_typed() {
 }
 
 #[test]
+fn a_panel_only_looked_at_selects_and_draws_what_would_act_off() {
+    // A proposal's draft: drawn with the real items, to look around in.
+    let mut h = harness(SELECTED, FakeHost::brand(), None);
+    h.state_mut().view.set_look_only(true);
+    h.run_ok();
+    // Picking a row still selects it, and the card beside it follows.
+    h.get_by_role_and_label(Role::Button, "Primary logo")
+        .click();
+    h.run_ok();
+    assert_eq!(h.state().view.view_state().selected("asset"), [LOGO]);
+    // Every agent button is off, whatever is selected, and says why once
+    // for its row.
+    for label in ["Redo", "Scoped", "Listed"] {
+        assert!(disabled(&h, label), "{label}");
+    }
+    assert!(h.query_all_by_label(crate::panel::LOOK_ONLY).count() >= 1);
+    // Nothing a press would have asked leaves the panel.
+    let out = h.state_mut().taken();
+    assert!(out.invokes.is_empty() && out.submissions.is_empty());
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    // Looked at no longer, its buttons work again.
+    h.state_mut().view.set_look_only(false);
+    h.run_ok();
+    assert!(!disabled(&h, "Redo"));
+    assert!(h.query_by_label(crate::panel::LOOK_ONLY).is_none());
+    h.get_by_label("Redo").click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().invokes.len(), 1);
+}
+
+#[test]
+fn what_only_looks_keeps_selections_and_drops_what_would_act() {
+    use crate::pack::{PackOutput, SelectionWrite, acts};
+    use panel_spec::slice::{Mutation, SelectionValue};
+    let write = SelectionWrite {
+        name: "asset".to_owned(),
+        value: SelectionValue::Items {
+            items: vec![LOGO.to_owned()],
+        },
+    };
+    let acting = PackOutput {
+        mutations: vec![Mutation::Annotate {
+            item: LOGO.to_owned(),
+            note: "bluer".to_owned(),
+            region: None,
+        }],
+        selection_writes: vec![write.clone()],
+        invoke: Some(InvokeRequest::default()),
+        run: Some(RunRequest {
+            command: "command/build".to_owned(),
+            component: String::new(),
+        }),
+        stop: Some(key(LOGO)),
+        recheck: Some("maker".to_owned()),
+        ..PackOutput::default()
+    };
+    let looked = acting.looking();
+    assert_eq!(
+        looked,
+        PackOutput {
+            selection_writes: vec![write],
+            ..PackOutput::default()
+        }
+    );
+    // By its catalog entry: what selects, moves the view or plays only
+    // looks; what edits, makes, asks an agent or runs acts.
+    let catalog = panel_spec::Catalog::builtin();
+    for (pack, acting) in [
+        ("ctl.select", false),
+        ("ctl.navigate", false),
+        ("ctl.transport", false),
+        ("ctl.select_region", false),
+        ("ctl.field_edit", true),
+        ("ctl.create", true),
+        ("ctl.copy", true),
+        ("ctl.invoke", true),
+        ("ctl.run", true),
+        ("ctl.web_bridge", true),
+    ] {
+        assert_eq!(acts(&catalog.packs[pack]), acting, "{pack}");
+    }
+}
+
+#[test]
 fn a_button_with_no_request_box_types_nothing() {
     let mut h = harness(REGENERATE, FakeHost::brand(), None);
     h.get_by_label("Regenerate logo").click();

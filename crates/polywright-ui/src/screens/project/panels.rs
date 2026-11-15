@@ -17,6 +17,7 @@
 //! debounces it into the session file). Nothing here reads the disk.
 
 pub(crate) mod bridge;
+pub(crate) mod draft;
 pub(crate) mod file_page;
 pub(crate) mod frames;
 pub(crate) mod host;
@@ -182,6 +183,9 @@ pub(crate) struct PanelViews {
     pub(crate) live: LiveFrames,
     /// The picture, sound or video the file page shows, when it shows one.
     pub(crate) file: Option<file_page::FilePage>,
+    /// The open proposal's draft the pages were last put in step with: the
+    /// id its page is under, and which draft that was ([`draft`]).
+    draft: Option<(String, u64)>,
 }
 
 impl Default for PanelViews {
@@ -191,6 +195,7 @@ impl Default for PanelViews {
             catalog: Arc::new(Catalog::builtin()),
             live: LiveFrames::default(),
             file: None,
+            draft: None,
         }
     }
 }
@@ -282,9 +287,11 @@ impl PanelViews {
     /// state), and drop the rest.
     fn listed(&mut self, panels: &[HostedPanel]) {
         self.pages.retain(|id, _| {
-            panels
-                .iter()
-                .any(|panel| &panel.id == id && panel.spec.is_some())
+            // A proposal's draft is no listed panel, and stays.
+            polywright_core::panel_proposal::proposal_of_draft(id).is_some()
+                || panels
+                    .iter()
+                    .any(|panel| &panel.id == id && panel.spec.is_some())
         });
         for panel in panels {
             let Some(spec) = &panel.spec else {
@@ -295,32 +302,43 @@ impl PanelViews {
                 Some(page) => Some(page.view.view_state().clone()),
                 None => panel.saved.clone(),
             };
-            // Each panel's registry has its own web bridge, which knows the
-            // panel's web views.
-            let bridge = Arc::new(BridgeState::new(&panel.id));
-            let mut registry = Registry::builtin();
-            registry.add_pack(Box::new(WebBridge {
-                state: Arc::clone(&bridge),
-            }));
-            let view = PanelView::new(
-                (**spec).clone(),
-                Arc::clone(&self.catalog),
-                PresetLayers::builtin_ref(),
-                Arc::new(registry),
-                state,
-            );
-            let page = PanelPage {
-                view,
-                spec: Arc::clone(spec),
-                cache: SliceCache::default(),
-                pictures: Pictures::default(),
-                media: Media::default(),
-                frames: VideoFrames::default(),
-                bridge,
-                dark: None,
-                prompts: Vec::new(),
-            };
+            let page = self.page(&panel.id, spec, state);
             self.pages.insert(panel.id.clone(), page);
+        }
+    }
+
+    /// A page for the panel `id` from `spec`, its view starting from
+    /// `state`.
+    fn page(
+        &self,
+        id: &str,
+        spec: &Arc<PanelSpec>,
+        state: Option<panel_spec::ViewState>,
+    ) -> PanelPage {
+        // Each panel's registry has its own web bridge, which knows the
+        // panel's web views.
+        let bridge = Arc::new(BridgeState::new(id));
+        let mut registry = Registry::builtin();
+        registry.add_pack(Box::new(WebBridge {
+            state: Arc::clone(&bridge),
+        }));
+        let view = PanelView::new(
+            (**spec).clone(),
+            Arc::clone(&self.catalog),
+            PresetLayers::builtin_ref(),
+            Arc::new(registry),
+            state,
+        );
+        PanelPage {
+            view,
+            spec: Arc::clone(spec),
+            cache: SliceCache::default(),
+            pictures: Pictures::default(),
+            media: Media::default(),
+            frames: VideoFrames::default(),
+            bridge,
+            dark: None,
+            prompts: Vec::new(),
         }
     }
 }
