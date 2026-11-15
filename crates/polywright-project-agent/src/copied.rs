@@ -69,15 +69,19 @@ impl Service {
             self.item(&key)?
                 .ok_or_else(|| format!("There is no item {key} in this project to copy."))?;
         }
-        let places = self
-            .project_specialist(&args.specialist)
-            .is_some_and(|own| !(own.consumes.is_empty() && own.produces.is_empty()));
+        // The item writer is built in for exactly this; a project's own
+        // agent places one when it works on items.
+        let places = args.specialist == polywright_agents::ITEM_WRITER_ID
+            || self
+                .project_specialist(&args.specialist)
+                .is_some_and(|own| !(own.consumes.is_empty() && own.produces.is_empty()));
         match places {
             true => Ok(()),
             false => Err(format!(
                 "The {} specialist works on no items, so it has nothing to place a copy with. \
-                 Copy the item yourself with copy_item, or dispatch an agent made for this \
-                 project that consumes or produces the kinds involved.",
+                 Copy the item yourself with copy_item, or dispatch the item writer \
+                 (item-writer), or an agent made for this project that consumes or produces \
+                 the kinds involved.",
                 args.specialist
             )),
         }

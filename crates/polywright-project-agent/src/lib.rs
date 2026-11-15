@@ -85,6 +85,7 @@ mod generate;
 mod inputs;
 mod installed;
 mod item_tools;
+mod item_writer;
 mod items;
 mod job_graph;
 mod json_error;

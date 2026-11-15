@@ -1594,6 +1594,10 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         (CONFLICT_RESOLVER_ID, "report") => setup(Fast, None, "low"),
         (INVESTIGATOR_ID, "investigate") => setup(Open, None, "medium"),
         (INVESTIGATOR_ID, "report") => setup(Fast, None, "low"),
+        // Mapping one kind's fields onto another's is well defined once
+        // the two are read.
+        (crate::ITEM_WRITER_ID, "write") => setup(Defined, None, "medium"),
+        (crate::ITEM_WRITER_ID, "report") => setup(Fast, None, "low"),
         (JOB_DERIVER_ID, "study") => setup(Open, None, "medium"),
         (JOB_DERIVER_ID, "jobs") => setup(Fast, None, "low"),
         (MODEL_DESIGNER_ID, "design") => setup(Open, None, "medium"),
@@ -1756,7 +1760,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn the_specialists_are_the_contracted_five() {
+fn the_specialists_are_the_contracted_six() {
     let catalog = catalog();
     let found: Vec<(&str, &str, bool)> = catalog
         .specialists
@@ -1768,6 +1772,7 @@ fn the_specialists_are_the_contracted_five() {
         [
             (CODER_ID, "Coder", false),
             (INVESTIGATOR_ID, "Investigator", true),
+            (crate::ITEM_WRITER_ID, "Item writer", false),
             (SCAFFOLDER_ID, "Project setup", false),
             (PANEL_DESIGNER_ID, "Panel designer", false),
             (MEDIA_EDITOR_ID, "Media editor", false),
@@ -1862,16 +1867,34 @@ fn every_graph_is_a_well_formed_inline_graph() {
         }
         // Every specialist that may touch the project's media hears which
         // models and agents make it.
-        if [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID].contains(&id.as_str()) {
+        let hears = [
+            CODER_ID,
+            INVESTIGATOR_ID,
+            crate::ITEM_WRITER_ID,
+            SCAFFOLDER_ID,
+            PANEL_DESIGNER_ID,
+        ];
+        if hears.contains(&id.as_str()) {
             expected.push(MEDIA_INPUT);
         }
         expected.push(AUTONOMY_INPUT);
         // Items are dispatched to these four: what a dispatch sends is named.
         // A panel's button sends the three the Project Agent dispatches a
         // selection and a scope too.
-        let takes_items = [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID];
+        let takes_items = [
+            CODER_ID,
+            INVESTIGATOR_ID,
+            crate::ITEM_WRITER_ID,
+            SCAFFOLDER_ID,
+            PANEL_DESIGNER_ID,
+        ];
         if takes_items.contains(&id.as_str()) {
-            expected.extend([ITEMS_INPUT, PANEL_INPUT]);
+            expected.push(ITEMS_INPUT);
+            // The item writer is handed what a task copies from, too.
+            if id == crate::ITEM_WRITER_ID {
+                expected.push("copied");
+            }
+            expected.push(PANEL_INPUT);
             if id != PANEL_DESIGNER_ID {
                 expected.extend(["selection", "scope"]);
             }
@@ -1884,7 +1907,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
         }
         // The working agents take a focus in words, and the project map as
         // orientation.
-        if [CODER_ID, INVESTIGATOR_ID].contains(&id.as_str()) {
+        if [CODER_ID, INVESTIGATOR_ID, crate::ITEM_WRITER_ID].contains(&id.as_str()) {
             expected.extend(["focus", PROJECT_MAP_INPUT]);
         }
         assert_eq!(input_names, expected, "{id}: inputs");
@@ -3840,6 +3863,7 @@ fn askers(id: &str) -> &'static [&'static str] {
         SCAFFOLDER_ID => &["plan"],
         PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
+        crate::ITEM_WRITER_ID => &["write"],
         AGENT_CREATOR_ID => &["study"],
         _ => &[],
     }
@@ -5158,7 +5182,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // A sentence that a panel has one button for each thing it does: the
     // check refuses a second with the same pack and settings.
     // And a sentence for an agent button's `copy`: what its agent places.
-    assert!(guide.len() < 24_250, "{} bytes", guide.len());
+    // And one for the built-in agent a copy button names when the
+    // project has none.
+    assert!(guide.len() < 24_400, "{} bytes", guide.len());
+    assert!(guide.contains("name the built-in `item-writer`"));
     assert!(guide.contains("Never two buttons on one panel with the same pack and settings"));
     assert!(guide.contains("`copy` (a key or a `$selection`) hands the agent an item to place"));
     assert!(guide.contains("- ctl.copy: A Duplicate button, with no agent run"));

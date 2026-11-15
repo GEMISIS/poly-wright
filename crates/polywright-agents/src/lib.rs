@@ -104,6 +104,9 @@ pub const PROJECT_CREATOR_ID: &str = "project-creator";
 pub const CODER_ID: &str = "coder";
 /// The investigator specialist's id: read-only answers about the project.
 pub const INVESTIGATOR_ID: &str = "investigator";
+/// The item writer's id: makes and changes the project's items from other
+/// items or from words, through the store alone.
+pub const ITEM_WRITER_ID: &str = "item-writer";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.
 pub const SCAFFOLDER_ID: &str = "scaffolder";

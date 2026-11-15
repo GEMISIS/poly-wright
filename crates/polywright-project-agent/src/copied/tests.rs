@@ -83,6 +83,9 @@ fn a_copy_is_refused_for_what_is_no_item_and_for_an_agent_that_places_none() {
         "{unread}"
     );
     unit.rig.store.fail.clear("load_item");
+    // The item writer is built in to place copies.
+    let writer = copying(polywright_agents::ITEM_WRITER_ID, &["character/mira"]);
+    assert_eq!(service.items_problem(&writer), None);
     // The coder works on no items, and has nothing to place a copy with;
     // nor has a project agent that reads and makes none.
     let coder = copying("coder", &["character/mira"]);
@@ -92,6 +95,7 @@ fn a_copy_is_refused_for_what_is_no_item_and_for_an_agent_that_places_none() {
         "{why}"
     );
     assert!(why.contains("copy_item"), "{why}");
+    assert!(why.contains("(item-writer)"), "{why}");
     let mut idle = artist();
     idle.id = "idler".to_owned();
     idle.consumes.clear();

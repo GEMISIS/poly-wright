@@ -534,6 +534,11 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
+        // The item writer proposes through them, within what its task
+        // names.
+        if args.specialist == polywright_agents::ITEM_WRITER_ID {
+            self.writer_desk(&task, &args, &workdir, &mut graph);
+        }
         // The model designer checks its model through the context tools.
         if args.specialist == self.catalog.model_designer.id {
             self.model_desk(&task, &workdir, &mut graph);
