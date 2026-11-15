@@ -12,6 +12,7 @@
 
 use egui::{Id, Margin, Ui, vec2};
 use panel_spec::length;
+use panel_spec::schema::plain::plain;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
 
@@ -321,6 +322,9 @@ struct Grid<'a> {
     out: &'a mut ViewResponse,
 }
 
+/// What is said after a field's problem: its value is held until it fits.
+pub const HELD: &str = "It isn't saved until that's fixed.";
+
 impl Grid<'_> {
     /// The value to show for `field`: the draft if the user is editing it.
     fn current(&self, field: &Field) -> Value {
@@ -346,8 +350,28 @@ impl Grid<'_> {
             && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
     }
 
-    /// Remember the draft; when `commit`, report it as an edit.
+    /// What is wrong with `value`, typed into `field`, in words for the
+    /// person typing ([`plain`]): text or a number its own rules refuse.
+    /// `None` when it fits, when the field has no schema, and for nothing
+    /// (a field left empty is not a value) or any other kind of field,
+    /// whose control only offers what fits.
+    fn problem(field: &Field, value: &Value) -> Option<String> {
+        let typed = matches!(
+            field.kind,
+            FieldKind::Text | FieldKind::Number | FieldKind::Integer
+        );
+        let schema = field
+            .schema
+            .as_ref()
+            .filter(|_| typed && !value.is_null())?;
+        plain(schema, value)
+    }
+
+    /// Remember the draft; when `commit`, report it as an edit. A value
+    /// its field's own rules refuse stays a draft: the field says what is
+    /// wrong ([`Self::problem`]), and nothing is sent to be refused.
     fn edited(&mut self, field: &Field, value: Value, commit: bool) {
+        let commit = commit && Self::problem(field, &value).is_none();
         let original = stored(self.item, field);
         self.state["draft"][&field.pointer] = value.clone();
         // What was sent for this version of the item is not sent again, so
@@ -387,6 +411,15 @@ impl Grid<'_> {
         let current = self.current(field);
         if self.may_edit(field) {
             self.input(ui, field, &current);
+            // What is typed and doesn't fit is said here, in words, and
+            // held: never an error over the panel for a mistyped value.
+            if let Some(why) = Self::problem(field, &current) {
+                ui.label(
+                    egui::RichText::new(format!("{why} {HELD}"))
+                        .size(theme.caption_size)
+                        .color(theme.error),
+                );
+            }
         } else {
             self.read_only(ui, field, &current);
         }

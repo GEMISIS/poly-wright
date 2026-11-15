@@ -125,9 +125,10 @@ pub struct Field {
     /// Whether its object's schema lists it as `required`: a row added to
     /// a [`FieldKind::Rows`] list starts with it.
     pub required: bool,
-    /// Its own schema, when it is a list of rows ([`FieldKind::Rows`]):
-    /// what a row added to it starts by, and what its cells are held to.
-    pub list: Option<Value>,
+    /// Its own schema, when it was read from one: what a value typed
+    /// into it is held to, and, for a list of rows
+    /// ([`FieldKind::Rows`]), what a row added to it starts by.
+    pub schema: Option<Value>,
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -164,7 +165,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             default: None,
             each: None,
             required: false,
-            list: None,
+            schema: None,
         })
         .collect()
 }
@@ -202,9 +203,8 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                     min,
                     max,
                 );
-            let list = matches!(kind, FieldKind::Rows(_)).then(|| property.clone());
             Field {
-                list,
+                schema: Some(property.clone()),
                 key: key.clone(),
                 label: text("title").unwrap_or_else(|| humanize(key)),
                 help: text("description"),
