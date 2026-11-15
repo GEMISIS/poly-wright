@@ -47,12 +47,25 @@ impl Service {
         id: &ConversationId,
         settings: &UserSettings,
     ) -> Vec<String> {
+        self.kept_models(id, settings, Role::Open)
+    }
+
+    /// The models the conversation `id` runs on, best first, when it runs
+    /// on `role`'s rather than the chat's (the setup interview on the open
+    /// role's, a panel proposal on the design role's): chosen at its first
+    /// turn and kept, as [`Service::interview_models`] says.
+    pub(crate) fn kept_models(
+        &self,
+        id: &ConversationId,
+        settings: &UserSettings,
+        role: Role,
+    ) -> Vec<String> {
         if let Some(chosen) = self.state().interview_models.get(id) {
             return chosen.clone();
         }
         let known = self.models_known();
         let models = known.as_ref().map(|snapshot| snapshot.0.as_slice());
-        let chosen = role_models(settings.model_override(), Role::Open, models, true);
+        let chosen = role_models(settings.model_override(), role, models, true);
         if known.is_some() {
             let mut state = self.state();
             state.interview_models.insert(id.clone(), chosen.clone());

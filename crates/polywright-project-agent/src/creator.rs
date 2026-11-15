@@ -131,12 +131,12 @@ impl Service {
                     mode: CreatorMode::ExistingProject,
                 }
             }
-            ConversationKind::Creator(CreatorMode::NewProject) | ConversationKind::ProjectAgent => {
-                Proposal {
-                    args,
-                    mode: CreatorMode::NewProject,
-                }
-            }
+            ConversationKind::Creator(CreatorMode::NewProject)
+            | ConversationKind::ProjectAgent
+            | ConversationKind::PanelProposal => Proposal {
+                args,
+                mode: CreatorMode::NewProject,
+            },
         };
         let lines = self.proposal_lines(&proposal.args);
         self.pose(

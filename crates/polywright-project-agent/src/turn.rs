@@ -596,6 +596,10 @@ impl Service {
             if let polywright_core::conversation::ConversationKind::Creator(_) = kind {
                 self.interview(id, &mut request);
             }
+            // A proposal's turn is the Panel Proposer's.
+            if kind.is_proposal() {
+                self.proposing(id, &mut request);
+            }
             let sink = self.turn_sink(id, turn);
             let ended = self.runtime.block_on(self.reasoner.turn(request, sink));
             // Every call that reached a provider is counted, failed or not.

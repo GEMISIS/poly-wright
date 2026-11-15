@@ -12,6 +12,9 @@ use polywright_core::kind::KindRef;
 use polywright_core::specialist::RegionChoice;
 use serde::{Deserialize, Serialize};
 
+mod proposal;
+pub use proposal::*;
+
 /// Read a file inside the project.
 pub const READ_FILE: &str = "read_file";
 /// List a directory inside the project.

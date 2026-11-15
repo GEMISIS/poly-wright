@@ -308,6 +308,11 @@ pub fn conversation_item(id: &ConversationId, records: &[TranscriptRecord]) -> I
             record.fields.insert("kind".to_owned(), json!("creator"));
             record.fields.insert("mode".to_owned(), json!(mode));
         }
+        Some(ConversationKind::PanelProposal) => {
+            record
+                .fields
+                .insert("kind".to_owned(), json!("panel_proposal"));
+        }
         None => {}
     }
     let times: Vec<DateTime<Utc>> = records

@@ -42,15 +42,24 @@ pub enum ConversationKind {
     ProjectAgent,
     /// The Project Creator's interview, in this mode.
     Creator(CreatorMode),
+    /// The Panel Proposer's, about one panel proposal
+    /// ([`crate::panel_proposal`]): a conversation of its own, beside the
+    /// project's, shown in the proposal's window and kept with it.
+    PanelProposal,
 }
 
 impl ConversationKind {
     /// Whether this is the Project Creator's interview, in either mode.
     pub fn is_creator(self) -> bool {
         match self {
-            Self::ProjectAgent => false,
+            Self::ProjectAgent | Self::PanelProposal => false,
             Self::Creator(_) => true,
         }
+    }
+
+    /// Whether this is the Panel Proposer's conversation about a proposal.
+    pub fn is_proposal(self) -> bool {
+        self == Self::PanelProposal
     }
 }
 
@@ -625,6 +634,7 @@ mod tests {
                 ConversationKind::Creator(CreatorMode::ExistingProject),
                 r#"{"creator":"existing_project"}"#,
             ),
+            (ConversationKind::PanelProposal, r#""panel_proposal""#),
         ];
         for (kind, json) in kinds {
             assert_eq!(serde_json::to_string(&kind).unwrap(), json);
@@ -642,6 +652,10 @@ mod tests {
         assert!(!ConversationKind::ProjectAgent.is_creator());
         assert!(ConversationKind::Creator(CreatorMode::NewProject).is_creator());
         assert!(ConversationKind::Creator(CreatorMode::ExistingProject).is_creator());
+        // The Panel Proposer's is neither's, and only its own is a proposal's.
+        assert!(!ConversationKind::PanelProposal.is_creator());
+        assert!(ConversationKind::PanelProposal.is_proposal());
+        assert!(!ConversationKind::ProjectAgent.is_proposal());
     }
 
     #[test]

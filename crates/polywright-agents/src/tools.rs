@@ -23,6 +23,8 @@ mod jobs;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
+mod proposal;
+pub(crate) use proposal::panel_proposer;
 mod stages;
 
 use dispatch::dispatch_specialist;
