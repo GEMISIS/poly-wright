@@ -10,7 +10,7 @@
 //! │ │                                 │ │  the game on top…      │
 //! │ └─────────────────────────────────┘ │                        │
 //! │ WHAT IT HOLDS  NEEDS FIRST  CAN'T…  │ [ Say what to change ] │
-//! │ Nothing is added to the project until it is built. [Not now] │
+//! │ Nothing is added until it is built.    [Not now] [Build it] │
 //! └──────────────────────────────────────────────────────────────┘
 //! ```
 //!
@@ -19,12 +19,14 @@
 //! proposal with their words; and a proposal that waits, from the panel
 //! list. The window never opens itself and starts nothing: the proposer
 //! works when the user writes to it. Closing it keeps the proposal as it
-//! is, to come back to; "Not now" sets it aside.
+//! is, to come back to; "Not now" sets it aside; "Build it" has the panel
+//! designer build the panel from the draft as it is drawn, and is off
+//! until a draft passed the check and the proposer has stopped working.
 
 use eframe::egui::{self, Align, Align2, Id, Layout, Margin, Stroke, Ui, vec2};
 use polywright_core::Command;
 use polywright_core::conversation::{MessageContent, Role};
-use polywright_core::panel_proposal::{PanelProposal, ProposalBrief, ProposalId};
+use polywright_core::panel_proposal::{PanelProposal, ProposalBrief, ProposalId, ProposalState};
 use polywright_core::worker::ProposalCommand;
 
 use super::Ctx;
@@ -72,6 +74,18 @@ pub(crate) const ASSUMED: &str = "Assumed";
 pub(crate) const REPLY_HINT: &str = "Say what to change…";
 /// What the window's foot says.
 pub(crate) const NOTHING_ADDED: &str = "Nothing is added to the project until the panel is built.";
+/// The button that builds the panel from the draft as it is drawn.
+pub(crate) const BUILD: &str = "Build it";
+/// Why Build it is off before a draft passed the check.
+pub(crate) const BUILD_NO_DRAFT: &str = "Once its draft is drawn, you can build it.";
+/// Why Build it is off while the proposer works.
+pub(crate) const BUILD_WORKING: &str = "The proposer is still working on it.";
+/// Why Build it is off for a proposal that needs things made first.
+pub(crate) const BUILD_NEEDS: &str =
+    "It needs things made first, which can't be done from here yet.";
+/// What the window's foot says while the proposal is being built.
+pub(crate) const BEING_BUILT: &str =
+    "The panel designer is building it from this draft. Its task reports in the conversation.";
 /// The button that sets the proposal aside.
 pub(crate) const NOT_NOW: &str = "Not now";
 /// The button that throws the proposal away.
@@ -118,6 +132,8 @@ impl ProposalUi {
 enum Did {
     /// Closed it: the proposal stays as it is.
     Close,
+    /// Asked for the panel to be built from the draft.
+    Build(ProposalId),
     /// Set the proposal aside.
     Park(ProposalId),
     /// Threw the proposal away.
@@ -157,6 +173,7 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
     match did {
         None => ctx.model.proposals.open = Some(open),
         Some(Did::Close) => {}
+        Some(Did::Build(id)) => ctx.outbox.push(send(ProposalCommand::Build(id))),
         Some(Did::Park(id)) => ctx.outbox.push(send(ProposalCommand::Park(id))),
         Some(Did::Discard(id)) => ctx.outbox.push(send(ProposalCommand::Discard(id))),
     }
@@ -255,9 +272,23 @@ fn window(
                 });
             });
             ui.add_space(space::S12);
+            let building = matches!(proposal.state, ProposalState::Building { .. });
             ui.horizontal(|ui| {
-                ui.label(Text::Callout.color(NOTHING_ADDED, p.text_tertiary));
+                let note = if building { BEING_BUILT } else { NOTHING_ADDED };
+                ui.label(Text::Callout.color(note, p.text_tertiary));
+                // Built or not, its buttons are the build's from here.
+                if building {
+                    return;
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let off = build_off(open, proposal);
+                    let build = Button::primary(BUILD).enabled(off.is_none()).show(ui);
+                    if build
+                        .on_disabled_hover_text(off.unwrap_or_default())
+                        .clicked()
+                    {
+                        did = Some(Did::Build(open.id.clone()));
+                    }
                     if Button::secondary(NOT_NOW).show(ui).clicked() {
                         did = Some(Did::Park(open.id.clone()));
                     }
@@ -275,6 +306,24 @@ fn window(
         did = Some(Did::Close);
     }
     did
+}
+
+/// Why the proposal `proposal`, open as `open`, can't be built yet:
+/// nothing when Build it is on.
+fn build_off(open: &OpenProposal, proposal: &PanelProposal) -> Option<&'static str> {
+    let needs = proposal
+        .brief
+        .as_ref()
+        .is_some_and(|brief| !brief.needs_first.is_empty());
+    if open.conversation.turn.is_some() {
+        Some(BUILD_WORKING)
+    } else if proposal.draft.is_none() || open.draft.is_none() {
+        Some(BUILD_NO_DRAFT)
+    } else if needs {
+        Some(BUILD_NEEDS)
+    } else {
+        None
+    }
 }
 
 /// A section's heading.

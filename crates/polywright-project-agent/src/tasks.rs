@@ -534,6 +534,8 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
+        // One building a proposal starts from its approved draft.
+        self.seed_build(&task, &args.constraints, &workdir, &mut graph);
         // The item writer proposes through them, within what its task
         // names.
         if args.specialist == polywright_agents::ITEM_WRITER_ID {
@@ -1034,6 +1036,7 @@ impl Service {
             Some(panels) => panels.outcome(status, &mut result),
             None => status,
         };
+        self.build_ended(&record, &status);
         // What its files were kept as is said only of a task that succeeded.
         let checked = kept.checked.clone();
         kept.say(&status, &mut result);
