@@ -1,6 +1,6 @@
-use chrono::Utc;
 use egui_kittest::kittest::Queryable;
 use panel_spec::slice::{Actor, Mutation, Origin};
+use polywright_core::clock::Timestamp;
 use polywright_core::inbox::Envelope;
 
 use super::*;
@@ -15,7 +15,7 @@ fn entry(id: &str, target: Option<&str>, diff: &str) -> InboxEntry {
         proposal: Envelope::new(change, Actor::User, Origin::System),
         target: target.map(str::to_owned),
         diff: diff.to_owned(),
-        created: Utc::now(),
+        created: Timestamp::now(),
     }
 }
 

@@ -9,6 +9,7 @@ use leviath_runtime::spec::issues::SpecPath;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_context::testing::Seed;
 use polywright_core::capability::{Direction, ModelInfo};
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::settings::UserSettings;
@@ -105,7 +106,7 @@ fn sound_designer() -> ProjectSpecialist {
         graph: graph(),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 

@@ -3,10 +3,10 @@
 //! brief and reports named the model the run left out, for takes the next
 //! model made).
 
-use chrono::Utc;
 use polywright_backend::TaskRequest;
 use polywright_core::capability::ModelInfo;
 use polywright_core::capability::limits::{Limits, note_take};
+use polywright_core::clock::Timestamp;
 use polywright_core::settings::UserSettings;
 use serde_json::{Value, json};
 
@@ -72,7 +72,7 @@ fn clip_short(made: Option<f64>) -> UserSettings {
             &mut limits,
             "lyria-3-clip-preview",
             (60.0, made),
-            Utc::now(),
+            Timestamp::now(),
         );
     }
     UserSettings {

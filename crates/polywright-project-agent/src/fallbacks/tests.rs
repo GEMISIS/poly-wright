@@ -1,4 +1,5 @@
 use polywright_core::capability::{ProviderAuth, ProviderInfo};
+use polywright_core::clock::Timestamp;
 
 use super::*;
 
@@ -234,7 +235,7 @@ fn a_run_drops_the_models_marked_unfit_while_the_stage_keeps_another() {
 fn a_run_drops_the_models_recorded_short_of_the_ask_while_one_set_up_can_run() {
     use polywright_core::capability::limits::{Limits, note_take};
     let mut limits = Limits::new();
-    note_take(&mut limits, "sora-2", (20.0, 8.0), chrono::Utc::now());
+    note_take(&mut limits, "sora-2", (20.0, 8.0), Timestamp::now());
     let makers = models();
     let others = ["grok-imagine-video-1.5".to_string()];
     fn with<'a>(
@@ -262,7 +263,7 @@ fn a_run_drops_the_models_recorded_short_of_the_ask_while_one_set_up_can_run() {
     );
     assert_eq!(names(&graph, 1), ["sora-2", "sora-2-pro"]);
     // Every listed model recorded short: the run goes to the others.
-    note_take(&mut limits, "sora-2-pro", (20.0, 9.0), chrono::Utc::now());
+    note_take(&mut limits, "sora-2-pro", (20.0, 9.0), Timestamp::now());
     let passed = dropped_short(&mut graph, "generate", with(set, &limits), 20.0).unwrap();
     assert_eq!(passed.started, "grok-imagine-video-1.5");
     assert_eq!(passed.gone.len(), 2);
@@ -289,8 +290,8 @@ fn a_run_does_not_leave_out_a_model_for_a_length_it_landed() {
     use polywright_core::capability::limits::{Limits, note_take};
     let mut limits = Limits::new();
     // sora-2 made 20 s as asked, then 30 s of a 40 s ask.
-    note_take(&mut limits, "sora-2", (20.0, 19.0), chrono::Utc::now());
-    note_take(&mut limits, "sora-2", (40.0, 30.0), chrono::Utc::now());
+    note_take(&mut limits, "sora-2", (20.0, 19.0), Timestamp::now());
+    note_take(&mut limits, "sora-2", (40.0, 30.0), Timestamp::now());
     let makers = models();
     let others = ["grok-imagine-video-1.5".to_string()];
     let mut graph = campaign_graph();

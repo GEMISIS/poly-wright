@@ -1,6 +1,7 @@
 //! The proposals' model: the list, the open one's own conversation, and
 //! its draft.
 
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::worker::ProposalCommand;
 use polywright_core::{Command, Event, MessageId, TurnId};
@@ -21,7 +22,7 @@ pub(crate) fn proposal(id: &str, state: ProposalState) -> PanelProposal {
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     }
 }
 
@@ -33,7 +34,7 @@ fn said(role: Role, text: &str) -> Message {
         panel: None,
         attachments: Vec::new(),
         file: None,
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
         content: MessageContent::Text {
             text: text.to_owned(),
         },

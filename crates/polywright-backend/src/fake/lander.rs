@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::Utc;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::landing::{FileChange, LandError, LandRecord, Lander, Landing, Workspace};
 
 /// A [`Lander`] that plays scripted landings.
@@ -148,11 +148,11 @@ impl State {
         match self.history.iter_mut().find(|record| record.task == *task) {
             Some(record) => {
                 record.files.extend(files);
-                record.at = Utc::now();
+                record.at = Timestamp::now();
             }
             None => self.history.push(LandRecord {
                 task: task.clone(),
-                at: Utc::now(),
+                at: Timestamp::now(),
                 files: files.collect(),
                 undone: false,
             }),

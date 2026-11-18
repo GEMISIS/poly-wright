@@ -3,7 +3,7 @@
 //! drawn from the project's real items beside its conversation; and a set
 //! of panels proposed together, each a tab of the one window.
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::panel_proposal::{
     Draft, FieldSketch, Limit, Main, NeedFirst, PanelProposal, ProposalBrief, ProposalId,
@@ -69,7 +69,7 @@ fn said(role: Role, text: &str) -> Message {
         panel: None,
         attachments: Vec::new(),
         file: None,
-        at: Utc::now(),
+        at: Timestamp::now(),
         content: MessageContent::Text {
             text: text.to_owned(),
         },
@@ -146,7 +146,7 @@ fn open(stage: &mut Stage, drafted: bool, set: bool) {
         made: 0,
         set,
         left: Vec::new(),
-        at: Utc::now(),
+        at: Timestamp::now(),
     };
     // The set's second panel: the brand's approvals, not yet drafted.
     let second = PanelProposal {

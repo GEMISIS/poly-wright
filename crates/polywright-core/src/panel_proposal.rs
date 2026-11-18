@@ -17,7 +17,7 @@
 //! survives a restart, and nothing of it reaches the project until it is
 //! built.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -95,7 +95,7 @@ pub struct PanelProposal {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
     /// When it was asked for.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl PanelProposal {

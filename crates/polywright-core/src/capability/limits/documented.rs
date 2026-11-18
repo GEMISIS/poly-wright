@@ -19,7 +19,7 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Duration, Utc};
+use crate::clock::{Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::{Landed, Limits, Observed, TIMED, exceeds, makers_for};
@@ -51,7 +51,7 @@ pub struct Documented {
     #[serde(default)]
     pub source_url: String,
     /// When it was found, or corrected.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Whether the user set it: it then wins over everything.
     #[serde(default)]
     pub corrected_by_user: bool,
@@ -75,14 +75,14 @@ pub struct Lookup {
     /// Where it stands.
     pub state: LookupState,
     /// When it started, or ended.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl Lookup {
     /// When the model may be looked up again: a look-up that found
     /// nothing after [`LOOK_AGAIN_DAYS`], one that failed (or was lost to
     /// a restart while looking) after [`RETRY_DAYS`].
-    pub fn again_at(&self) -> DateTime<Utc> {
+    pub fn again_at(&self) -> Timestamp {
         let wait = match self.state {
             LookupState::Unknown => LOOK_AGAIN_DAYS,
             LookupState::Looking | LookupState::Failed => RETRY_DAYS,
@@ -119,7 +119,7 @@ impl Observed {
     /// Whether a shortfall of `made` seconds at `at` shows the model makes
     /// less than its documented limit, while the shortfall kept predates
     /// it: the new one replaces the kept one, however long that is.
-    pub(super) fn belies_docs(&self, made: f64, at: DateTime<Utc>) -> bool {
+    pub(super) fn belies_docs(&self, made: f64, at: Timestamp) -> bool {
         let Some(doc) = &self.documented else {
             return false;
         };
@@ -131,7 +131,7 @@ impl Observed {
 /// Of `models`, those to look up at `now` ([`to_look_up`]), each once,
 /// stamped in `limits` as being looked up: the caller saves `limits` in
 /// the same write it read them in, then starts the look-ups.
-pub fn begin_lookups(limits: &mut Limits, models: &[String], now: DateTime<Utc>) -> Vec<String> {
+pub fn begin_lookups(limits: &mut Limits, models: &[String], now: Timestamp) -> Vec<String> {
     let mut begun: Vec<String> = Vec::new();
     for model in models.iter().map(|model| bare_id(model).to_string()) {
         if begun.contains(&model) || !to_look_up(limits, &model, now) {
@@ -144,7 +144,7 @@ pub fn begin_lookups(limits: &mut Limits, models: &[String], now: DateTime<Utc>)
 }
 
 /// Keep in `limits` where looking `model` up stands, as of `at`.
-pub fn note_lookup(limits: &mut Limits, model: &str, state: LookupState, at: DateTime<Utc>) {
+pub fn note_lookup(limits: &mut Limits, model: &str, state: LookupState, at: Timestamp) {
     let entry = limits.entry(bare_id(model).to_string()).or_default();
     entry.lookup = Some(Lookup { state, at });
 }
@@ -157,7 +157,7 @@ pub fn note_documented(
     limits: &mut Limits,
     model: &str,
     (seconds, source_url): (f64, &str),
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> bool {
     if !is_length(seconds) {
         note_lookup(limits, model, LookupState::Unknown, at);
@@ -184,7 +184,7 @@ pub fn note_documented(
 /// Keep in `limits` the user's correction: `model` makes at most
 /// `seconds`, as of `at`, with the source it had kept. Whether it was
 /// written: a length that is no length ([`is_length`]) is not.
-pub fn correct(limits: &mut Limits, model: &str, seconds: f64, at: DateTime<Utc>) -> bool {
+pub fn correct(limits: &mut Limits, model: &str, seconds: f64, at: Timestamp) -> bool {
     if !is_length(seconds) {
         return false;
     }
@@ -206,7 +206,7 @@ pub fn correct(limits: &mut Limits, model: &str, seconds: f64, at: DateTime<Utc>
 
 /// Whether `model` is to be looked up at `now`: it has no documented
 /// limit nor a correction, and no look-up of it waits ([`Lookup::again_at`]).
-pub fn to_look_up(limits: &Limits, model: &str, now: DateTime<Utc>) -> bool {
+pub fn to_look_up(limits: &Limits, model: &str, now: Timestamp) -> bool {
     let Some(entry) = limits.get(bare_id(model)) else {
         return true;
     };
@@ -274,12 +274,12 @@ pub enum LimitSource {
     /// time given.
     NotSaid {
         /// When it may be looked up again.
-        again: DateTime<Utc>,
+        again: Timestamp,
     },
     /// The last look-up failed; tried again at the time given.
     Failed {
         /// When it may be looked up again.
-        again: DateTime<Utc>,
+        again: Timestamp,
     },
     /// Nothing says it, and it was never looked up.
     Unknown,

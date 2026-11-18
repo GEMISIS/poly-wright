@@ -1,6 +1,6 @@
 //! Conversations with the Project Agent.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{BlobRef, Part};
 use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,7 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     /// When it was written.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What it says.
     pub content: MessageContent,
 }
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_message_round_trips() {
-        let at = DateTime::from_timestamp(1_700_000_000, 5).unwrap();
+        let at = Timestamp::from_unix(1_700_000_000, 5).unwrap();
         for (index, content) in every_content().into_iter().enumerate() {
             let message = Message {
                 id: MessageId(format!("msg_{index}")),
@@ -529,7 +529,7 @@ mod tests {
             panel: None,
             attachments: vec![attachment.clone()],
             file: None,
-            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             content: MessageContent::Text {
                 text: "this".into(),
             },
@@ -667,7 +667,7 @@ mod tests {
             panel: None,
             attachments: Vec::new(),
             file: None,
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
             },
@@ -685,7 +685,7 @@ mod tests {
             panel: Some("roadmap".to_string()),
             attachments: Vec::new(),
             file: None,
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
             },
@@ -719,7 +719,7 @@ mod tests {
                 (12, 18),
                 "const a = 1;",
             ))),
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "why?".to_string(),
             },

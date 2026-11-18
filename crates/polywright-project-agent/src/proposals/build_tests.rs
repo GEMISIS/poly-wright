@@ -43,7 +43,7 @@ pub(super) fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig 
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     });
     if let Some(spec) = spec {
         let file = proposals.draft_file(&id());
@@ -295,7 +295,7 @@ fn a_proposal_is_built_only_when_there_is_a_draft_that_still_checks_and_somewher
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     });
     std::fs::create_dir_all(proposals.draft_file(&id()).parent().unwrap()).unwrap();
     std::fs::write(proposals.draft_file(&id()), shots_spec("shots")).unwrap();

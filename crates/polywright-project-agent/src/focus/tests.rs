@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::landing::{FileChange as Landed, Lander};
 use polywright_core::project_map::Area;
@@ -405,7 +405,7 @@ fn record(specialist: &str) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,

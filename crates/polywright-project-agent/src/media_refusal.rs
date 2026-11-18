@@ -21,9 +21,9 @@
 //! ([`tools_refused`]), which a dispatch orders the stage's models by
 //! ([`Service::dispatch_unfit`]).
 
-use chrono::Utc;
 use polywright_core::capability::resolve::{Scope, StageNeed, bare_id};
 use polywright_core::capability::{routing, tools_refused};
+use polywright_core::clock::Timestamp;
 use polywright_core::task::{TaskRecord, TaskStatus};
 
 use crate::designing::waits;
@@ -234,7 +234,8 @@ impl Service {
     fn tools_refused(&self, model: &str, message: &str) -> TaskStatus {
         let said: String = message.chars().take(REASON_CHARS).collect();
         let mut settings = self.user_settings();
-        let until = tools_refused::note(&mut settings.tools_refused, model, &said, Utc::now());
+        let until =
+            tools_refused::note(&mut settings.tools_refused, model, &said, Timestamp::now());
         if let Err(error) = self.settings.save(&settings) {
             self.warn(format!("Could not save your settings: {error}"));
         }
@@ -242,7 +243,7 @@ impl Service {
             "{} refused the tools PolyWright's media stage sends; retried after {}. Until \
              then PolyWright tries the stage's other models first. Run the task again.",
             bare_id(model),
-            until.format("%Y-%m-%d")
+            polywright_core::clock::date(until.utc().date())
         ))
     }
 }

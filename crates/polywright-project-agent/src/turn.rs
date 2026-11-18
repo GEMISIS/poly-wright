@@ -19,10 +19,10 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
 use polywright_core::attachment::StagedAttachment;
+use polywright_core::clock::Timestamp;
 use polywright_core::contain;
 use polywright_core::conversation::{
     Answer, Attachment, FileContext, Message, MessageContent, NoticeTone, Question, Role,
@@ -331,7 +331,7 @@ impl Service {
     ) {
         let record = DecisionRecord {
             id: DecisionId::generate(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             conversation: Some(id.clone()),
             task: None,
             summary: question
@@ -408,7 +408,7 @@ impl Service {
             return self.refuse_with(NoticeLevel::Warning, subject, message);
         };
         let superseded = DecisionRecord {
-            at: Utc::now(),
+            at: Timestamp::now(),
             status: DecisionStatus::Superseded,
             ..old.clone()
         };

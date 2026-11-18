@@ -686,7 +686,7 @@ fn entry(item: &str, diff: &str) -> inbox::InboxEntry {
         ),
         target: None,
         diff: diff.to_owned(),
-        created: Utc::now(),
+        created: Timestamp::now(),
     }
 }
 

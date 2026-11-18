@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{ConversationId, DecisionId, TaskId};
@@ -153,7 +153,7 @@ pub struct DecisionRecord {
     /// The decision's id.
     pub id: DecisionId,
     /// When it was recorded.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// The conversation it came from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<ConversationId>,
@@ -205,7 +205,7 @@ mod tests {
     fn record(revert: Option<&str>) -> DecisionRecord {
         DecisionRecord {
             id: DecisionId("dec_1".to_string()),
-            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             conversation: Some(ConversationId("conv_1".to_string())),
             task: Some(TaskId("task_1".to_string())),
             summary: "Storage".to_string(),

@@ -8,12 +8,12 @@ use polywright_context::{Actor, Origin};
 use std::io::Cursor;
 use std::sync::Arc;
 
-use chrono::Utc;
 use image::{ImageFormat, RgbaImage};
 use leviath_core::mime::hydrate::{Family, family_of};
 use leviath_core::mime::{Blob, MimeRegistry, MimeType, sha256_hex};
 use polywright_backend::tools::KeepAttachmentArgs;
 use polywright_core::attachment::{AttachmentSource, MAX_ATTACHMENT_BYTES, StagedAttachment};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::Attachment;
 use polywright_core::item::{ItemKey, ItemRecord, ItemRef, PartRef};
 use polywright_core::kind::{self, KindCatalog, KindId, KindRef, PartSlot};
@@ -112,7 +112,7 @@ impl Service {
         for staged in staged {
             let item = ItemId::generate();
             let mut record = ItemRecord::new(attachment_kind(), item.clone());
-            record.created = Some(Utc::now());
+            record.created = Some(Timestamp::now());
             record.fields.insert("name".to_string(), json!(staged.name));
             record.parts.push(PartRef {
                 slot: CONTENT.to_string(),
@@ -190,7 +190,7 @@ impl Service {
         let made = existing.is_none();
         let mut record = existing.unwrap_or_else(|| {
             let mut fresh = ItemRecord::new(key.kind.clone(), key.id.clone());
-            fresh.created = Some(Utc::now());
+            fresh.created = Some(Timestamp::now());
             fresh
         });
         let replaced: Vec<PartRef> = match slot.many {
@@ -216,7 +216,7 @@ impl Service {
         provenance.from.retain(|had| *had != from);
         provenance.from.push(from.clone());
         record.provenance = Some(provenance);
-        record.updated = Some(Utc::now());
+        record.updated = Some(Timestamp::now());
         let problems = record.problems(&catalog);
         if !problems.is_empty() {
             return Err(format!(

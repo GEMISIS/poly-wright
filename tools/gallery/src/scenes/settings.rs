@@ -475,7 +475,7 @@ fn limit_unknown(stage: &mut Stage) {
         landed: Vec::new(),
         learned: false,
     };
-    let again = chrono::Utc::now() + chrono::Duration::days(29);
+    let again = polywright_core::clock::Timestamp::now() + polywright_core::clock::Duration::days(29);
     let rows = vec![
         unknown("lyria-3-clip-preview", LimitSource::Looking),
         unknown("stable-audio-2.5", LimitSource::Unknown),
@@ -544,13 +544,13 @@ fn limit_seen_end(stage: &mut Stage) {
     // 55 s of a 30 s ask, a miss the landed take does not show wrong.
     let learned = |model: &str, takes: &[(f64, f64)]| {
         let mut limits = Limits::new();
-        let now = chrono::Utc::now();
+        let now = polywright_core::clock::Timestamp::now();
         for (n, take) in (0..).zip(takes) {
             note_take(
                 &mut limits,
                 model,
                 *take,
-                now + chrono::Duration::minutes(n),
+                now + polywright_core::clock::Duration::minutes(n),
             );
         }
         MediaLimit::of(model, &limits[model])

@@ -8,8 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::landing::{FileChange, LandError, LandRecord};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ pub(crate) struct Record {
     /// The task.
     pub(crate) task: TaskId,
     /// When it last landed something.
-    pub(crate) at: DateTime<Utc>,
+    pub(crate) at: Timestamp,
     /// Whether it has been undone.
     #[serde(default)]
     pub(crate) undone: bool,
@@ -50,7 +50,7 @@ impl Record {
     pub(crate) fn new(task: &TaskId) -> Self {
         Self {
             task: task.clone(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             undone: false,
             files: Vec::new(),
         }
@@ -59,7 +59,7 @@ impl Record {
     /// Note that `path` went from the contents hashed `before` to those
     /// hashed `after`. A file noted before keeps its first `before`.
     pub(crate) fn note(&mut self, path: &str, before: Option<String>, after: Option<String>) {
-        self.at = Utc::now();
+        self.at = Timestamp::now();
         match self.files.iter_mut().find(|entry| entry.path == path) {
             Some(entry) => entry.after = after,
             None => self.files.push(Entry {

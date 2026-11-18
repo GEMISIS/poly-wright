@@ -75,7 +75,7 @@ fn record(plan: ItemPlan) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: Some("run_1".to_string()),
         result: None,

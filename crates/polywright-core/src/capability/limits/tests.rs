@@ -1,14 +1,12 @@
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use polywright_context::kind::{Contract, ContractRef, KindDef, KindId, PartSlot};
 use serde_json::json;
 
 use super::*;
 use crate::capability::ProviderInfo;
 
-fn at() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-10-29T10:00:00Z")
-        .unwrap()
-        .to_utc()
+fn at() -> Timestamp {
+    crate::clock::Timestamp::parse_rfc3339("2026-10-29T10:00:00Z").unwrap()
 }
 
 fn model(provider: &str, id: &str, outputs: &[&str], on: bool) -> ModelInfo {
@@ -461,8 +459,8 @@ fn a_model_reaches_a_length_not_over_its_most_nor_under_its_least() {
 }
 
 /// `at()` and `minutes` later.
-fn later(minutes: i64) -> DateTime<Utc> {
-    at() + chrono::Duration::minutes(minutes)
+fn later(minutes: i64) -> Timestamp {
+    at() + crate::clock::Duration::minutes(minutes)
 }
 
 /// `record`, its times left out: what it says, whenever it was learned.

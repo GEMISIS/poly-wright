@@ -30,7 +30,6 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
 use polywright_core::ConversationId;
@@ -40,6 +39,7 @@ use polywright_core::capability::resolve::{
 use polywright_core::capability::roles::{self, StageRole};
 use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, needs_a_model, stage_models,
@@ -543,7 +543,7 @@ impl Service {
             graph,
             stages,
             roles: stage_roles,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             consumes,
             produces,
         };

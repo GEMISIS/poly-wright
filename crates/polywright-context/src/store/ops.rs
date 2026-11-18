@@ -1,7 +1,7 @@
 //! Judging a change: what it reads, the checks it must pass, and the
 //! [`Plan`] of records it writes, which [`super::commit`] applies.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::MimeRegistry;
 use panel_spec::error::ErrorCode;
 use panel_spec::model::EditPolicy;
@@ -40,7 +40,7 @@ pub(super) struct Ctx<'a> {
     /// The change and how to judge it, when it came in an envelope.
     pub envelope: Option<&'a Envelope>,
     /// The time now, for what it stamps.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// Check `envelope`'s change against `backend` and apply it, logged in
@@ -109,7 +109,7 @@ impl<'a> Ctx<'a> {
             catalog,
             actor,
             envelope,
-            now: Utc::now(),
+            now: Timestamp::now(),
         })
     }
 

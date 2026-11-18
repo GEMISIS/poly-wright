@@ -108,7 +108,7 @@ fn a_new_item_knows_only_its_kind_and_id() {
 #[test]
 fn an_item_round_trips_through_yaml_with_leviath_s_blob_metadata() {
     let mut item = shot();
-    item.created = Some(DateTime::from_timestamp(1_700_000_000, 0).unwrap());
+    item.created = Some(Timestamp::from_unix(1_700_000_000, 0).unwrap());
     item.updated = item.created;
     item.fields
         .insert("note".to_string(), json!("wide, at dusk"));

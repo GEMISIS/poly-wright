@@ -12,7 +12,7 @@ fn entry(name: &str, seconds: u64) -> RecentEntry {
     RecentEntry {
         path: PathBuf::from("/work").join(name),
         name: name.to_string(),
-        last_opened: DateTime::from(at(seconds)),
+        last_opened: Timestamp::from(at(seconds)),
     }
 }
 
@@ -45,7 +45,7 @@ fn touching_puts_the_project_first_and_keeps_it_once() {
     let entries = vec![entry("a", 3), entry("b", 2), entry("c", 1)];
     let entries = touched(entries, entry("c", 9));
     assert_eq!(names(&entries), ["c", "a", "b"]);
-    assert_eq!(entries[0].last_opened, DateTime::<Utc>::from(at(9)));
+    assert_eq!(entries[0].last_opened, Timestamp::from(at(9)));
     let entries = touched(entries, entry("d", 10));
     assert_eq!(names(&entries), ["d", "c", "a", "b"]);
 }
@@ -129,7 +129,7 @@ fn saved_recents_load_back_newest_first() {
     assert!(text.contains("name = \"b\""), "{text}");
     let loaded = store.load();
     assert_eq!(names(&loaded), ["b", "a"]);
-    assert_eq!(loaded[1].last_opened, DateTime::<Utc>::from(at(4)));
+    assert_eq!(loaded[1].last_opened, Timestamp::from(at(4)));
 }
 
 #[test]

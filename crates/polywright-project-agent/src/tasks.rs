@@ -17,9 +17,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::Receiver};
 
-use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink};
+use polywright_core::clock::Timestamp;
 use polywright_core::contain;
 use polywright_core::conversation::{MessageContent, Role, shown_summary};
 use polywright_core::landing::{FileChange as LandedChange, Workspace};
@@ -450,7 +450,7 @@ impl Service {
             workdir: workdir.clone(),
             branch: None,
             base: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             status: TaskStatus::Queued,
             run_id: None,
             result: None,

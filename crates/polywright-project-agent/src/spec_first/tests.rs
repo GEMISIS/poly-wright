@@ -9,6 +9,7 @@ use polywright_backend::TurnItem;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
@@ -1127,7 +1128,7 @@ fn plan_record(status: TaskStatus) -> TaskRecord {
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result: None,

@@ -34,7 +34,7 @@ pub fn conv() -> ConversationId {
 /// A message from `role`. Built through serde so fields added later with
 /// defaults never break the gallery.
 pub fn message(role: Role, content: MessageContent, minutes_ago: u64) -> Message {
-    let at: chrono::DateTime<chrono::Utc> = ago(minutes_ago).into();
+    let at: polywright_core::clock::Timestamp = ago(minutes_ago).into();
     serde_json::from_value(serde_json::json!({
         "id": MessageId::generate(),
         "role": role,

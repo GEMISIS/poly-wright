@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use panel_spec::ActionState;
 use serde::{Deserialize, Serialize};
 
@@ -457,7 +457,7 @@ pub struct TaskRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     /// When it was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Where it stands.
     pub status: TaskStatus,
     /// The backend's own id for the run, such as a Leviath run id.
@@ -979,7 +979,7 @@ mod tests {
         assert_eq!(states[6], ActionState::Stopped);
         let older = record();
         let mut newer = record();
-        newer.created_at += chrono::Duration::seconds(5);
+        newer.created_at += crate::clock::Duration::seconds(5);
         newer.status = TaskStatus::NeedsAttention {
             reason: "approve".to_string(),
         };
@@ -997,7 +997,7 @@ mod tests {
     fn about(at: i64, status: TaskStatus, target: Option<&str>, from: &[&str]) -> TaskRecord {
         let key = |text: &str| crate::item::ItemKey::parse(text).unwrap();
         let mut task = record();
-        task.created_at += chrono::Duration::seconds(at);
+        task.created_at += crate::clock::Duration::seconds(at);
         task.status = status;
         task.landing = Some(TaskLanding {
             items: Some(ItemPlan {
@@ -1056,7 +1056,7 @@ mod tests {
             workdir: PathBuf::from("/p/.polywright/worktrees/task_1"),
             branch: Some("polywright/task_1".to_string()),
             base: Some("0123abcd".to_string()),
-            created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            created_at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             status: TaskStatus::Succeeded,
             run_id: Some("run_9".to_string()),
             result: Some(TaskResult {

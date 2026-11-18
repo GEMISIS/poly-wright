@@ -553,7 +553,10 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
                 graph: "null".parse().expect("json"),
                 stages: Vec::new(),
                 roles: Vec::new(),
-                created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+                created_at: polywright_core::clock::Timestamp::parse_rfc3339(
+                    "2026-10-18T09:00:00Z",
+                )
+                .expect("time"),
                 consumes: Vec::new(),
                 produces: Vec::new(),
             },
@@ -678,7 +681,8 @@ fn a_proposal_shown_again_keeps_its_card_and_where_the_decision_stands() {
             graph: serde_json::Value::Null,
             stages: Vec::new(),
             roles: Vec::new(),
-            created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+            created_at: polywright_core::clock::Timestamp::parse_rfc3339("2026-10-18T09:00:00Z")
+                .expect("time"),
             consumes: Vec::new(),
             produces: Vec::new(),
         },

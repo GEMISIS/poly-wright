@@ -2,7 +2,7 @@ use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 
 use super::*;
 use crate::conversation::{MessageContent, Role};
@@ -16,8 +16,8 @@ use crate::{DecisionId, MessageId, TaskId};
 use polywright_context::bound::reads::ReadSite;
 use polywright_testkit::{TempProject, tracing_guard, with_silenced_panics};
 
-fn at(seconds: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(1_700_000_000 + seconds, 0).unwrap()
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix(1_700_000_000 + seconds, 0).unwrap()
 }
 
 fn manifest() -> ProjectManifest {

@@ -1,7 +1,7 @@
 use super::*;
 
-fn at(text: &str) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(text).unwrap().to_utc()
+fn at(text: &str) -> Timestamp {
+    crate::clock::Timestamp::parse_rfc3339(text).unwrap()
 }
 
 fn need(stage: &str, purpose: Option<&str>) -> StageNeed {
@@ -38,7 +38,7 @@ fn a_refusal_holds_seven_days_by_the_bare_model_then_lapses() {
 #[test]
 fn while_it_holds_the_model_is_unfit_for_every_media_purpose_and_then_it_is_not() {
     // Marks are read against the clock, so this one is now.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut refused = ToolsRefused::new();
     note(&mut refused, "gemini-omni-1.2-flash", "no tools", now);
     let needs = [

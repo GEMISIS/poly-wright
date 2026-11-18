@@ -1,8 +1,8 @@
 //! Limit reports go out newest last, and a forget with nothing to forget
 //! says nothing.
 
-use chrono::Utc;
 use polywright_core::capability::limits::{Limits, documented, note_take};
+use polywright_core::clock::Timestamp;
 use polywright_core::settings::UserSettings;
 
 use super::*;
@@ -11,8 +11,13 @@ use crate::tests::support::*;
 /// A clip model seen short of 60 s, and one documented with nothing seen.
 fn settings() -> UserSettings {
     let mut limits = Limits::new();
-    note_take(&mut limits, "tune-clip", (60.0, 30.8), Utc::now());
-    documented::note_documented(&mut limits, "tune-pro", (40.0, "https://a"), Utc::now());
+    note_take(&mut limits, "tune-clip", (60.0, 30.8), Timestamp::now());
+    documented::note_documented(
+        &mut limits,
+        "tune-pro",
+        (40.0, "https://a"),
+        Timestamp::now(),
+    );
     UserSettings {
         limits,
         ..UserSettings::default()

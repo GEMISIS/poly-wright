@@ -6,6 +6,7 @@ use panel_spec::slice::{ModelSlice, Mutation, ViewState};
 use panel_spec::{Binding, ItemRef, ModelInfo, Source};
 use polywright_core::ConversationId;
 use polywright_core::Event;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel_proposal::{
     FieldSketch, ItemSketch, NeedFirst, PanelProposal, ProposalBrief, ProposalId, ProposalState,
     draft_panel,
@@ -87,7 +88,7 @@ fn drafting_with(needs: Vec<NeedFirst>, spec: Option<&str>) -> Unit {
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     };
     let proposals = &unit.service.panels.proposals;
     proposals.put(proposal);

@@ -6,10 +6,10 @@
 use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
-use chrono::Utc;
 use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
 use polywright_core::capability::resolve::Scope;
 use polywright_core::capability::{CapabilityStatus, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::{SettingsStore, UserSettings};
@@ -399,7 +399,7 @@ fn coder_task(name: &str) -> TaskRecord {
         workdir: PathBuf::from("/w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: Some(TaskResult {
@@ -514,7 +514,7 @@ fn an_old_audio_rule_no_longer_routes_and_its_notice_shows_once() {
                     model: "lyria-002".to_string(),
                     purpose: "speech".to_string(),
                     reason: "it sings".to_string(),
-                    decided_at: Utc::now(),
+                    decided_at: Timestamp::now(),
                     until: None,
                 }],
             },
@@ -626,7 +626,7 @@ fn retiring_tables_that_cannot_be_read_or_moved_is_warned_about() {
                     model: "lyria-002".to_string(),
                     purpose: "speech".to_string(),
                     reason: "it sings".to_string(),
-                    decided_at: Utc::now(),
+                    decided_at: Timestamp::now(),
                     until: None,
                 }],
             },

@@ -11,7 +11,7 @@
 //! ([`ProjectSpecialist::content_needs`]), beside any `needs` it names
 //! itself.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{MimeRegistry, MimeType};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -128,7 +128,7 @@ pub struct ProjectSpecialist {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<crate::capability::roles::StageRole>,
     /// When it was accepted.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl ProjectSpecialist {
@@ -366,7 +366,7 @@ mod tests {
             }),
             stages: Vec::new(),
             roles: Vec::new(),
-            created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            created_at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
         }
     }
 

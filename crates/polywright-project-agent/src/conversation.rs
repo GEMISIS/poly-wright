@@ -10,10 +10,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use chrono::Utc;
 use leviath_core::mime::Part;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{CancelToken, TurnItem};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, Message, MessageContent, Question, Role,
 };
@@ -263,7 +263,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         panel: None,
         attachments: Vec::new(),
         file: None,
-        at: Utc::now(),
+        at: Timestamp::now(),
         content,
     }
 }

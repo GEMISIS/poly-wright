@@ -3,9 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use polywright_context::testing::Seed;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::item::PartRef;
 use polywright_core::report::CodeReport;
 use polywright_core::store::StateStore;
@@ -116,7 +116,7 @@ fn record(result: Option<TaskResult>) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result,

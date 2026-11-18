@@ -82,7 +82,7 @@ fn machine() -> UserSettings {
         seconds: Some(Shortfall {
             asked: 60.0,
             made,
-            at: Utc::now(),
+            at: Timestamp::now(),
         }),
         ..Observed::default()
     };
@@ -393,9 +393,19 @@ fn the_user_s_correction_wins_and_a_length_that_is_none_is_refused() {
 fn forgetting_what_was_seen_keeps_a_documented_and_a_corrected_limit_and_shows_the_rows_again() {
     let mut settings = machine();
     let limits = &mut settings.limits;
-    documented::note_documented(limits, "lyria-3-clip-preview", (30.0, CARD), Utc::now());
-    limits::note_take(limits, "lyria-3-clip-preview", (20.0, 28.0), Utc::now());
-    documented::correct(limits, "lyria-002", 40.0, Utc::now());
+    documented::note_documented(
+        limits,
+        "lyria-3-clip-preview",
+        (30.0, CARD),
+        Timestamp::now(),
+    );
+    limits::note_take(
+        limits,
+        "lyria-3-clip-preview",
+        (20.0, 28.0),
+        Timestamp::now(),
+    );
+    documented::correct(limits, "lyria-002", 40.0, Timestamp::now());
     let unit = Rig::new(Vec::new()).settings(settings).unit();
     // Both at once: whichever report goes out last carries both.
     for model in ["lyria-3-clip-preview", "lyria-002"] {

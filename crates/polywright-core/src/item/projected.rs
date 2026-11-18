@@ -8,7 +8,7 @@
 //! bytes PolyWright writes for the object, so a file edited by hand shows
 //! as [changed](super::PartStatus::Changed).
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
 use panel_spec::path::ProjectPath;
 use serde_json::{Value, json};
@@ -315,7 +315,7 @@ pub fn conversation_item(id: &ConversationId, records: &[TranscriptRecord]) -> I
         }
         None => {}
     }
-    let times: Vec<DateTime<Utc>> = records
+    let times: Vec<Timestamp> = records
         .iter()
         .filter_map(|record| match record {
             TranscriptRecord::Message { message } => Some(message.at),

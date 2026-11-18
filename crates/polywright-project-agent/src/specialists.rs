@@ -18,12 +18,12 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
 use polywright_core::agent_versions::AgentChange;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::NoticeTone;
 use polywright_core::creation::AgentOutcome;
 use polywright_core::decision::{
@@ -296,7 +296,7 @@ impl Service {
         };
         let specialist = ProjectSpecialist {
             stages: Vec::new(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             ..proposed.specialist
         };
         if let Err(error) = self.store.save_specialist(&specialist) {
@@ -559,7 +559,7 @@ pub(crate) fn user_decision(
 ) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId::generate(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: conversation.cloned(),
         task: None,
         summary,

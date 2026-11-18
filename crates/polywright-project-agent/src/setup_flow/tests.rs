@@ -1,3 +1,4 @@
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::CreatorMode;
 use polywright_core::creation::CreationRecord;
 use polywright_core::task::TaskResult;
@@ -116,7 +117,7 @@ fn a_task_s_answer_is_read_only_when_it_succeeded() {
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: Some(TaskResult {

@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{Blob, BlobRef, MimeRegistry, MimeType, sha256_hex};
 use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Region};
@@ -79,10 +79,10 @@ pub struct ItemRecord {
     pub kind: KindId,
     /// When it was made, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
     /// When it last changed, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated: Option<DateTime<Utc>>,
+    pub updated: Option<Timestamp>,
     /// Its field values, which its kind's fields schema describes.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub fields: Map<String, Value>,
@@ -136,7 +136,7 @@ pub struct Annotation {
     /// Who wrote it.
     pub by: Actor,
     /// When.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// How a derived item is computed: a transform over input items, at the

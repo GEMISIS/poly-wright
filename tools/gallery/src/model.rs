@@ -127,7 +127,7 @@ impl Model {
             graph: serde_json::json!({}),
             stages: Vec::new(),
             roles: Vec::new(),
-            created_at: chrono::Utc::now(),
+            created_at: polywright_core::clock::Timestamp::now(),
         };
         self.state
             .save_specialist(&specialist)

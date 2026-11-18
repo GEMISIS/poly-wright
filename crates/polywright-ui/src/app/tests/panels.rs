@@ -5,6 +5,7 @@
 //! the panel is made of; and nothing reaches the worker that the user did
 //! not do.
 
+use polywright_core::clock::Timestamp;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -850,7 +851,7 @@ fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
         ),
         target: None,
         diff: String::new(),
-        created: chrono::Utc::now(),
+        created: Timestamp::now(),
     };
     rig.emit(Event::Inbox(vec![waiting]));
     settle(&mut rig);

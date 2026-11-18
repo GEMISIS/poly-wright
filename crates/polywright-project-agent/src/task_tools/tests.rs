@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use chrono::Duration;
+use polywright_core::clock::Duration;
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 
 use super::*;
@@ -40,7 +40,7 @@ fn record(status: TaskStatus, result: Option<TaskResult>) -> TaskRecord {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result,

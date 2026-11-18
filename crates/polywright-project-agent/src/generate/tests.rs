@@ -1,6 +1,6 @@
 //! The starting panels' generation: its words, its designer's part and its cards.
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::task::TaskDisposition;
 
 use super::*;
@@ -43,7 +43,7 @@ fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
         workdir: "/w".into(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: None,
         result: None,

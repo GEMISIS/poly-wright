@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
@@ -364,7 +364,7 @@ fn tidy(manifest: ProjectManifest) -> ProjectManifest {
 pub(crate) fn data_sharing(model: &str) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId::generate(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: None,
         task: None,
         summary: format!("Use the data-sharing model {model}"),

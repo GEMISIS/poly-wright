@@ -2,6 +2,7 @@
 //! confirmed Undo, Land anyway and Try again.
 
 use eframe::egui;
+use polywright_core::clock::Timestamp;
 use polywright_core::task::{
     ChangedFile, FileChange, TaskDisposition, TaskLanding, TaskRecord, TaskResult,
 };
@@ -168,7 +169,7 @@ fn opening_history_asks_for_it_again() {
 fn change(seq: u64, summary: &str, undone: bool) -> polywright_core::timeline::TimelineEntry {
     polywright_core::timeline::TimelineEntry {
         seq,
-        at: chrono::DateTime::<chrono::Utc>::from(time(1_000_000 + seq)),
+        at: Timestamp::from(time(1_000_000 + seq)),
         actor: "user".to_string(),
         origin: "panel brand".to_string(),
         kind: polywright_core::timeline::TimelineKind::Mutation,
@@ -182,7 +183,7 @@ fn change(seq: u64, summary: &str, undone: bool) -> polywright_core::timeline::T
 fn changes_to_the_model_share_the_timeline_and_undo_from_it() {
     let _trace = tracing_guard();
     let mut record = landed_task("t1", "Add a footer", &["app.js"]);
-    record.created_at = chrono::DateTime::<chrono::Utc>::from(time(1_000_001));
+    record.created_at = Timestamp::from(time(1_000_001));
     let mut rig = history_with(vec![record], vec![land_record("t1", 1, &["app.js"])]);
     let landed = polywright_core::timeline::TimelineEntry {
         kind: polywright_core::timeline::TimelineKind::Landed {
@@ -633,7 +634,7 @@ fn without_a_worker_the_diff_can_be_asked_for_again() {
 #[test]
 fn times_read_relative_for_a_week_then_as_dates() {
     let now = time(30 * 86_400);
-    let at = |secs: u64| chrono::DateTime::<chrono::Utc>::from(time(secs));
+    let at = |secs: u64| Timestamp::from(time(secs));
     assert_eq!(when(at(30 * 86_400 - 5 * 60), now), "5 min ago");
     assert_eq!(when(at(0), now), "Jan 1");
     let tasks = crate::model::tasks::Tasks {

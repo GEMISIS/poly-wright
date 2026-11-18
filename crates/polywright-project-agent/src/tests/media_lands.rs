@@ -10,6 +10,7 @@ use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{RunFile, TaskEvent};
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::settings::UserSettings;
@@ -98,7 +99,7 @@ pub(crate) fn composer() -> ProjectSpecialist {
         graph: composer_graph(),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -574,7 +575,7 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),
-        chrono::Utc::now(),
+        Timestamp::now(),
     );
     let settings = UserSettings {
         limits,

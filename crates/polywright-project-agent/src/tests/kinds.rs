@@ -2,13 +2,13 @@
 //! story project's kinds, its items with real files, and an agent that
 //! draws shots' frames from its characters.
 
-use chrono::Utc;
 use leviath_core::mime::{Blob, MimeRegistry, MimeType};
 use panel_spec::path::ProjectPath;
 use polywright_backend::tools::DispatchArgs;
 use polywright_context::testing::Seed;
 use polywright_core::ItemId;
 use polywright_core::capability::ModelInfo;
+use polywright_core::clock::Timestamp;
 use polywright_core::item::{ItemKey, ItemRecord, ItemRef, PartRef};
 use polywright_core::kind::{KindDef, KindId, KindRef};
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
@@ -187,7 +187,7 @@ pub(crate) fn artist() -> ProjectSpecialist {
         ]))
         .unwrap(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 

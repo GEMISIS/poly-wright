@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::sync::{MutexGuard, PoisonError};
 
 use panel_spec::Catalog;
+use polywright_core::clock::{self, Timestamp};
 use polywright_core::panel::{self, PanelStorage};
 use polywright_core::panel_versions::{self, ChangedBy, PanelState, PanelVersion};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
@@ -27,7 +28,19 @@ pub(crate) fn restored(version: &PanelVersion) -> String {
     format!(
         "Restored version {}, from {}",
         version.seq,
-        version.at.format("%-d %b %H:%M UTC")
+        when(version.at)
+    )
+}
+
+/// When a version was kept, as its list and its restore say it: `18 Aug
+/// 19:32 UTC`.
+pub(crate) fn when(at: Timestamp) -> String {
+    let at = at.utc();
+    format!(
+        "{} {} {} UTC",
+        at.day(),
+        clock::month_abbrev(at),
+        clock::hour_minute(at)
     )
 }
 

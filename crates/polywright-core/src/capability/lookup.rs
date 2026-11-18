@@ -259,7 +259,7 @@ pub fn find_models(
     let needs = stage.content();
     // A mark that lapsed (a model its provider couldn't serve a while ago)
     // counts as none.
-    let now = chrono::Utc::now();
+    let now = crate::clock::Timestamp::now();
     let mut fitting: Vec<(Fitness, Option<&UnfitModel>, ModelInfo)> =
         routing::candidates(&mime, query.direction, catalog)
             .into_iter()

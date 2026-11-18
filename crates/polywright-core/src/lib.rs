@@ -13,6 +13,7 @@ pub mod agents;
 pub mod attachment;
 pub mod blueprints;
 pub mod capability;
+pub use polywright_context::clock;
 pub mod command;
 pub mod contain;
 pub mod conversation;

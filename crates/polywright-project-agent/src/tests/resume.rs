@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use chrono::Utc;
 use polywright_backend::TaskEvent;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::landing::Lander;
@@ -63,7 +63,7 @@ pub(crate) fn task(
         workdir: PathBuf::from(format!("/work/{id}")),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: run.map(str::to_string),
         result: Some(TaskResult {

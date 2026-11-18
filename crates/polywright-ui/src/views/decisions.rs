@@ -44,7 +44,8 @@ pub(crate) fn relative(then: SystemTime, now: SystemTime) -> Option<String> {
 /// When a decision was recorded, as the ledger shows it: relative to `wall`
 /// for the last week, then a short date such as `Oct 3`.
 pub(crate) fn when(record: &DecisionRecord, wall: SystemTime) -> String {
-    relative(record.at.into(), wall).unwrap_or_else(|| record.at.format("%b %-d").to_string())
+    relative(record.at.into(), wall)
+        .unwrap_or_else(|| polywright_core::clock::month_day(record.at.utc()))
 }
 
 /// What "Change" puts in the composer for a decision summed up as

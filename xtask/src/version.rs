@@ -175,7 +175,20 @@ fn rejoin(original: &str, lines: Vec<String>) -> String {
 
 /// Today's local date as `YYYY-MM-DD`, for the changelog heading.
 pub fn today() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    let now = local_now();
+    format!(
+        "{:04}-{:02}-{:02}",
+        now.year(),
+        u8::from(now.month()),
+        now.day()
+    )
+}
+
+/// The current instant on the host's calendar; UTC when the host cannot say
+/// its offset.
+pub fn local_now() -> time::OffsetDateTime {
+    let now = time::OffsetDateTime::now_utc();
+    now.to_offset(time::UtcOffset::local_offset_at(now).unwrap_or(time::UtcOffset::UTC))
 }
 
 // ── Check ────────────────────────────────────────────────────────────────────
