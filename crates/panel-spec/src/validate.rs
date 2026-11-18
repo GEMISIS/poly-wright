@@ -108,6 +108,7 @@ pub fn validate_all(
     }
     check.header_notes();
     check.twice_shown();
+    check.unshown_picks();
     check.twin_buttons();
     check.out
 }

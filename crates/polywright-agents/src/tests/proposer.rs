@@ -195,6 +195,9 @@ fn the_proposer_is_told_to_write_each_item_s_values_itself() {
         "No agent fills an item in later (a coder cannot change items), so never list a task \
          for that.",
         "A field's `about` says what it is, never what it is today.",
+        "is view.graph over those items, with the dependency a link between them",
+        "A list of a kind the project has no items of shows nothing to pick",
+        "The draft then shows the picked item's own with `item: $system.tuning`.",
         "A task that makes the code read values the panel edits names those items in `reads`.",
         "never tell it to read an item's record or anything under `.polywright/`",
         "give the kind a link (`holds`: link:<kind>) and link each item to its own",

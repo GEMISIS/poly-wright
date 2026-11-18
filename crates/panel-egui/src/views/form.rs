@@ -70,13 +70,14 @@ impl ViewComponent for FieldGrid {
         let mut fields = fields_of(cx, item);
         let asked = props.strings("fields");
         pick(&mut fields, &asked);
-        // Picked fields that leave the item's name out say whose they are
-        // (live run 9's Tuning tab: the hero's and the enemy's speeds in
-        // two cards that looked the same).
+        // Fields that leave the item's name out say whose they are (live
+        // run 9's Tuning tab: the hero's and the enemy's speeds in two
+        // cards that looked the same; and a form of a kind with no name,
+        // which showed the same blank fields whichever item was picked).
         let named = fields
             .iter()
             .any(|field| TITLE_FIELDS.contains(&field.key.as_str()));
-        if !asked.is_empty() && !named {
+        if !named {
             ui.label(
                 egui::RichText::new(item_title(item))
                     .size(cx.theme.heading_size)
