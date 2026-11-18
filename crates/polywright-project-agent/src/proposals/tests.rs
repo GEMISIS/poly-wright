@@ -116,6 +116,7 @@ fn proposing(brief: Option<ProposalBrief>) -> (Unit, ConversationId) {
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     };
     unit.service.panels.proposals.put(proposal.clone());
@@ -625,6 +626,20 @@ fn a_draft_is_kept_only_once_it_passes_the_check_a_built_panel_does() {
     // Before its proposal.
     assert_eq!(draft(&shots_spec("shots")).unwrap_err(), BRIEF_FIRST);
     service.set_proposal(&conversation, brief()).unwrap();
+    // A list that picks into a selection nothing shows: the proposer can
+    // still bind it or take it out, so the draft is not kept.
+    let unshown = shots_spec("shots").replace(
+        "layout: main",
+        "layout: { split: { direction: \
+        horizontal, a: list, b: main } }\nselections:\n  shot: { kind: shot, default: first }",
+    ) + "  - slot: list\n    component: view.table\n    bind: { items: [shot] }\n    \
+           controllers: [{ pack: ctl.select, into: shot }]\n";
+    let refused = draft(&unshown).unwrap_err();
+    assert!(refused.starts_with(FIX_DRAFT), "{refused}");
+    assert!(
+        refused.contains("nothing on this panel shows or works on what they picked"),
+        "{refused}"
+    );
     // Not a spec at all.
     let unparsed = draft("panel_id: shots\ntitle: Shots\nlayout: [\n").unwrap_err();
     assert!(unparsed.starts_with(FIX_DRAFT), "{unparsed}");
@@ -855,6 +870,7 @@ fn the_ledger_keeps_each_proposal_in_a_folder_of_its_own_and_reads_what_it_can()
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     };
     let (first, second) = (named("pp_a"), named("pp_b"));

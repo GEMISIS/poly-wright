@@ -69,6 +69,11 @@ pub(crate) const NEEDS_ABOUT: &str =
     "Build it makes these first, in this order, and approves them with the panel.";
 /// See [`HOLDS`].
 pub(crate) const CANT: &str = "Can't do yet";
+/// What making its needs left undone, as a heading.
+pub(crate) const LEFT: &str = "Left undone";
+/// What that list is.
+pub(crate) const LEFT_ABOUT: &str =
+    "What the tasks that made these said they did not finish. The panel's build is told.";
 /// See [`HOLDS`].
 pub(crate) const ASSUMED: &str = "Assumed";
 /// What the composer says while it is empty.
@@ -439,13 +444,14 @@ fn brief(
             }
         });
     if let Some(brief) = &proposal.brief {
-        parts(ui, brief);
+        parts(ui, brief, &proposal.left);
     }
 }
 
-/// What a proposal says of its panel: its sections, what it needs first,
-/// what it can't do yet and what was assumed.
-fn parts(ui: &mut Ui, brief: &ProposalBrief) {
+/// What a proposal says of its panel: its sections, what it needs first
+/// with what making that has `left` undone so far, what it can't do yet
+/// and what was assumed.
+fn parts(ui: &mut Ui, brief: &ProposalBrief, left: &[String]) {
     let p = colors(ui);
     if !brief.sections.is_empty() {
         heading(ui, HOLDS);
@@ -465,6 +471,14 @@ fn parts(ui: &mut Ui, brief: &ProposalBrief) {
         for (at, need) in brief.needs_first.iter().enumerate() {
             let said = format!("{}. {}", at + 1, need.said());
             ui.add(egui::Label::new(Text::Callout.color(said, p.text_secondary)).wrap());
+        }
+    }
+    if !left.is_empty() {
+        heading(ui, LEFT);
+        ui.label(Text::Caption.color(LEFT_ABOUT, p.text_tertiary));
+        ui.add_space(space::S4);
+        for undone in left {
+            line(ui, undone);
         }
     }
     if !brief.cant_do_yet.is_empty() {

@@ -20,6 +20,7 @@ pub(crate) fn proposal(id: &str, state: ProposalState) -> PanelProposal {
         state,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     }
 }

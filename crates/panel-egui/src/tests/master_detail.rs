@@ -543,3 +543,105 @@ components:
     click_row(&mut harness, "Primary logo");
     assert!(harness.state_mut().taken().opens.is_empty());
 }
+
+/// A list of systems, and the picked one's tuning through its link, with
+/// the button that makes one where there is none.
+const WORKSHOP: &str = r#"
+panel_id: workshop
+title: Workshop
+layout: { split: { direction: horizontal, a: systems, b: tuning } }
+selections:
+  system: { kind: system, cardinality: one, default: first }
+components:
+  - slot: systems
+    component: view.table
+    bind: { items: [system] }
+    controllers: [{ pack: ctl.select, into: system }]
+  - slot: tuning
+    component: view.field_grid
+    bind: { item: $system.tuning }
+    controllers: [{ pack: ctl.create, kind: tuning, link: $system.tuning }]
+"#;
+
+/// Physics with its tuning, spells with none; a tuning item already has
+/// the id the spells' would take first.
+fn workshop() -> Harness<'static, Bench> {
+    let mut host = FakeHost::default();
+    let mut physics = item("system", "physics", json!({"name": "Physics"}));
+    physics
+        .refs
+        .insert("tuning".into(), vec!["tuning/physics-tuning".into()]);
+    for one in [
+        physics,
+        item("system", "spells", json!({"name": "Spells"})),
+        item("tuning", "physics-tuning", json!({"gravity": 0.5})),
+        item("tuning", "spells-tuning", json!({"gravity": 9})),
+    ] {
+        host.items.insert(one.key.clone(), one);
+    }
+    panel_harness(view_of(WORKSHOP, None), host, egui::vec2(1000.0, 800.0))
+}
+
+#[test]
+fn a_picked_item_with_nothing_linked_is_given_one_made_and_linked_in_one_change() {
+    let mut harness = workshop();
+    // Physics has its tuning: nothing to add.
+    assert!(harness.query_by_label("Add tuning").is_none());
+    // Spells has none: the button makes one and links it, together, under
+    // an id of its own.
+    click_row(&mut harness, "Spells");
+    harness.get_by_label("Add tuning").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.submissions.len(), 1);
+    assert_eq!(out.submissions[0].pack, "ctl.create");
+    let made = &out.submissions[0].mutations;
+    assert!(
+        matches!(&made[0], Mutation::CreateItem { kind, id, .. }
+            if kind == "tuning" && id.as_deref() == Some("spells-tuning-2")),
+        "{made:?}"
+    );
+    assert_eq!(
+        made[1],
+        Mutation::AddLink {
+            from: "system/spells".into(),
+            link: "tuning".into(),
+            to: "tuning/spells-tuning-2".into(),
+        }
+    );
+    assert_eq!(made.len(), 2);
+    // Linked, the button is gone.
+    let state = harness.state_mut();
+    state.host.apply(&made[0]);
+    let spells = state.host.items.get_mut("system/spells").unwrap();
+    spells
+        .refs
+        .insert("tuning".into(), vec!["tuning/spells-tuning-2".into()]);
+    state.view.refresh();
+    harness.run_ok();
+    assert!(harness.query_by_label("Add tuning").is_none());
+}
+
+#[test]
+fn a_create_button_whose_link_is_no_link_says_so_and_a_label_of_its_own_is_kept() {
+    let odd = WORKSHOP.replace("link: $system.tuning }", "link: tuning }");
+    let harness = panel_harness(
+        view_of(&odd, None),
+        FakeHost::default(),
+        egui::vec2(1000.0, 800.0),
+    );
+    assert!(
+        harness
+            .query_by_label("This button's link names no link of a picked item")
+            .is_some()
+    );
+    let named = WORKSHOP.replace(
+        "link: $system.tuning }",
+        "link: $system.tuning, label: Tune it }",
+    );
+    let mut host = FakeHost::default();
+    let spells = item("system", "spells", json!({"name": "Spells"}));
+    host.items.insert(spells.key.clone(), spells);
+    let harness = panel_harness(view_of(&named, None), host, egui::vec2(1000.0, 800.0));
+    assert!(harness.query_by_label("Tune it").is_some());
+}

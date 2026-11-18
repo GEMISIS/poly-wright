@@ -404,7 +404,57 @@ fn a_pick_nothing_shows_is_noted_and_one_anything_reads_is_not() {
     tile_only(reading("    bind: {selection: level}\n"));
     // Neither bound nor named: both are still unshown.
     assert_eq!(reading("    bind: {item: level/one}\n").len(), 2);
+    // While the panel is written, its writer can still act on it: an
+    // error there, with the same words.
+    let writing = ValidateOptions {
+        writing: true,
+        ..ValidateOptions::default()
+    };
+    let spec = parse_panel(&bare).unwrap();
+    let held = crate::validate::validate_with(&spec, &Catalog::builtin(), &agents(), &writing);
+    assert_eq!(held.len(), 2, "{held:#?}");
+    assert!(held.iter().all(|problem| problem.message.contains(UNSHOWN)));
     // A named binding that reads it counts for the panel.
     let named = bare.replace("header:", "bindings:\n  picked: {item: $level}\nheader:");
     tile_only(unshown(&named));
+}
+
+#[test]
+fn a_create_button_s_link_is_a_link_of_the_picked_kind_to_the_kind_it_makes() {
+    // A level links to its tiles: a button on the picked level's tiles
+    // makes a tile.
+    let model = agents().with_kind(
+        "level",
+        crate::KindInfo::new(crate::Shape::record([("title", crate::Shape::Text)]))
+            .link("tiles", Some("tile")),
+    );
+    let found = |link: &str| -> Vec<String> {
+        let yaml = panel(SPLIT, CHANGE_BOTH).replace(
+            "controllers: [{pack: ctl.select, into: tile}]",
+            &format!("controllers: [{{pack: ctl.select, into: tile}}, {{pack: ctl.create, kind: tile, link: {link}}}]"),
+        );
+        let spec = parse_panel(&yaml).unwrap();
+        let all = crate::validate::validate(&spec, &Catalog::builtin(), &model);
+        all.into_iter().map(|problem| problem.message).collect()
+    };
+    assert_eq!(found("$level.tiles"), Vec::<String>::new());
+    assert_eq!(
+        found("tiles"),
+        ["link: \"tiles\" names no link of a picked item"]
+    );
+    assert_eq!(
+        found("$level.tile"),
+        [
+            "link: level has no link \"tile\" to a tile, so the tile this button makes would be \
+          linked from nothing"
+        ]
+    );
+    // A link to another kind, and a selection that is not there.
+    assert_eq!(found("$tile.tiles").len(), 1);
+    let gone = found("$nowhere.tiles");
+    assert!(
+        gone.iter()
+            .any(|said| said.starts_with("link: $nowhere has no link")),
+        "{gone:?}"
+    );
 }

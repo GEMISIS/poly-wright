@@ -42,6 +42,7 @@ pub(super) fn building(brief: Option<ProposalBrief>, spec: Option<&str>) -> Rig 
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     });
     if let Some(spec) = spec {
@@ -293,6 +294,7 @@ fn a_proposal_is_built_only_when_there_is_a_draft_that_still_checks_and_somewher
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     });
     std::fs::create_dir_all(proposals.draft_file(&id()).parent().unwrap()).unwrap();

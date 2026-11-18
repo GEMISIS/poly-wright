@@ -89,6 +89,11 @@ pub struct PanelProposal {
     /// discussed in the one `conversation` and built by one "Build them".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub set: bool,
+    /// What the tasks that made its needs said they left undone, a line
+    /// each, naming the task: shown with the proposal while it is built,
+    /// and told to the panel's build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
     /// When it was asked for.
     pub at: DateTime<Utc>,
 }

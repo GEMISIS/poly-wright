@@ -1351,3 +1351,57 @@ fn an_agent_being_set_up_or_whose_setup_failed_stands_in_for_its_item() {
         found
     );
 }
+
+#[test]
+fn a_create_button_s_item_is_made_under_its_id_and_linked_from_the_picked_one() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    let model = service.model();
+    // An album links to its cover, a brand asset; one album has none.
+    let kind = Mutation::RegisterType {
+        kind: "album".to_owned(),
+        definition: json!({
+            "name": "Album",
+            "fields": {"type": "object", "properties": {"title": {"type": "string"}}},
+            "refs": [{"name": "cover", "kind": "brand_asset"}],
+        }),
+    };
+    model.apply(user(kind)).unwrap();
+    let album = Mutation::CreateItem {
+        kind: "album".to_owned(),
+        id: Some("first".to_owned()),
+        fields: fields(json!({"title": "First"})),
+    };
+    model.apply(user(album)).unwrap();
+    // What the button sends when "Add cover" is pressed on it.
+    service.panel(PanelCommand::Submit {
+        panel: "brand-assets".to_owned(),
+        component: "cover".to_owned(),
+        pack: "ctl.create".to_owned(),
+        mutations: vec![
+            Mutation::CreateItem {
+                kind: "brand_asset".to_owned(),
+                id: Some("first-cover".to_owned()),
+                fields: fields(json!({"title": "Brand asset 3"})),
+            },
+            Mutation::AddLink {
+                from: "album/first".to_owned(),
+                link: "cover".to_owned(),
+                to: "brand_asset/first-cover".to_owned(),
+            },
+        ],
+    });
+    let made = wait_for(&unit, "what was made", |event| match event {
+        Event::Panel(PanelEvent::Created { key, .. }) => Some(key.clone()),
+        _ => None,
+    });
+    assert_eq!(made, "brand_asset/first-cover");
+    // Made under the id it was sent with, and linked.
+    wait_until("the link", &mut || {
+        let key = polywright_core::item::ItemKey::parse("album/first").unwrap();
+        let album = service.model().backend().load_item(&key).unwrap().unwrap();
+        album.refs.iter().any(|to| {
+            to.name == "cover" && to.kind.as_str() == "brand_asset" && to.id.0 == "first-cover"
+        })
+    });
+}

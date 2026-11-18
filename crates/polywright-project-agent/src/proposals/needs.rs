@@ -57,10 +57,6 @@ pub(crate) fn made_by(constraints: &[String]) -> Option<ProposalId> {
     })
 }
 
-/// In a proposal's folder, what the tasks that made its needs said they
-/// left undone, a line each.
-pub(crate) const LEFT_FILE: &str = "left.md";
-
 /// What the task titled `title` said it left undone in `result`: a
 /// coder's caveats, another agent's findings on its own work, each a line
 /// that names the task.
@@ -81,23 +77,10 @@ pub(crate) fn left_undone(title: &str, result: &TaskResult) -> Vec<String> {
 
 impl super::Proposals {
     /// Keep `left`, what a task that made one of the proposal `id`'s needs
-    /// left undone, with what earlier ones did. One that can't be written
-    /// is done without: the task's own report has it.
+    /// left undone, with what earlier ones did, each on a line of its own.
     pub(crate) fn keep_left(&self, id: &ProposalId, left: &[String]) {
-        if left.is_empty() {
-            return;
-        }
-        let mut all = self.left(id);
-        all.extend(left.iter().map(|line| line.replace('\n', " ")));
-        let _ = std::fs::create_dir_all(self.folder(id));
-        let _ = std::fs::write(self.folder(id).join(LEFT_FILE), all.join("\n"));
-    }
-
-    /// What the tasks that made the proposal `id`'s needs left undone, a
-    /// line each.
-    pub(crate) fn left(&self, id: &ProposalId) -> Vec<String> {
-        let kept = std::fs::read_to_string(self.folder(id).join(LEFT_FILE)).unwrap_or_default();
-        kept.lines().map(str::to_owned).collect()
+        let lines = left.iter().map(|line| line.replace('\n', " "));
+        self.change(id, |proposal| proposal.left.extend(lines));
     }
 }
 

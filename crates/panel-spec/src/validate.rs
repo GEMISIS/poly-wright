@@ -60,6 +60,9 @@ pub struct ValidateOptions<'a> {
     pub presets: Option<&'a PresetLayers>,
     /// The panel ids this authoring session may write; any when `None`.
     pub allowed_panels: Option<&'a [String]>,
+    /// The spec is being written now: a note its writer can still act on
+    /// (a pick nothing shows) is an error.
+    pub writing: bool,
 }
 
 /// Every error with `spec`, against `catalog`, `model` and the built-in
@@ -108,7 +111,7 @@ pub fn validate_all(
     }
     check.header_notes();
     check.twice_shown();
-    check.unshown_picks();
+    check.picks(options.writing);
     check.twin_buttons();
     check.out
 }

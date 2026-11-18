@@ -59,6 +59,7 @@ fn member(panel: &str, drafted: bool) -> PanelProposal {
         state: ProposalState::Open,
         made: 0,
         set: true,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     }
 }

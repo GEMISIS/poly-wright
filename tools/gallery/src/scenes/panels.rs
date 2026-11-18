@@ -240,7 +240,7 @@ components:
   - slot: tuning
     component: view.field_grid
     bind: { item: $system.tuning }
-    controllers: [ctl.field_edit]
+    controllers: [ctl.field_edit, { pack: ctl.create, kind: tuning, link: $system.tuning }]
 "#;
 
 /// A game system, linked to what it needs and to its own numbers.

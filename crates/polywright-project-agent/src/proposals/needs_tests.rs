@@ -718,11 +718,11 @@ fn what_a_need_s_task_left_undone_is_kept_and_told_to_the_build() {
     let rig = building(Some(gameplay(made_here())), Some(GAMEPLAY));
     let proposals = Proposals::new(&rig.project.root);
     proposals.keep_left(&id(), &[]);
-    assert_eq!(proposals.left(&id()), Vec::<String>::new());
+    assert_eq!(proposals.get(&id()).unwrap().left, Vec::<String>::new());
     proposals.keep_left(&id(), &left_undone("Read the tuning", &coded));
     proposals.keep_left(&id(), &["Fill it: two\nlines".to_owned()]);
     assert_eq!(
-        proposals.left(&id()),
+        proposals.get(&id()).unwrap().left,
         [
             "Read the tuning: The items are still empty.",
             "Fill it: two lines"

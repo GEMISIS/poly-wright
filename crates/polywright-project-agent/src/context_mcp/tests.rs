@@ -1707,3 +1707,50 @@ fn a_copy_is_proposed_into_a_new_item_and_onto_the_run_s_own_and_says_what_went(
     // Nothing is in the project until the run's proposals are placed.
     assert!(!f.root().join("shot/mira-shot-frame.png").exists());
 }
+
+#[test]
+fn a_pick_nothing_shows_holds_a_panel_back_while_it_is_written_and_not_in_place() {
+    let f = fixture();
+    // A list of shots picks into a selection no part shows.
+    let unshown = "panel_id: shots\ntitle: Shots\nlayout: { split: { direction: horizontal, a: \
+        list, b: main } }\nselections:\n  shot: { kind: shot, default: first }\ncomponents:\n  \
+        - slot: list\n    component: view.table\n    bind: { items: [shot] }\n    controllers: \
+        [{ pack: ctl.select, into: shot }]\n  - slot: main\n    component: view.field_grid\n    \
+        bind: { item: \"shot/opening\" }\n    controllers: [ctl.field_edit]\n";
+    let said = "nothing on this panel shows or works on what they picked";
+    // A writer making the panel is refused it, in the check and the write.
+    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
+    let (checked, _) = f.call("check_panel_spec", json!({"spec": unshown}));
+    let errors = checked["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{checked}");
+    assert!(
+        errors[0]["message"].as_str().unwrap().contains(said),
+        "{checked}"
+    );
+    let (written, error) = f.call("write_panel_spec", json!({"spec": unshown}));
+    assert!(error, "{written}");
+    assert_eq!(written["written"], false, "{written}");
+    // Bound to the pick, it is written.
+    let shown = unshown.replace("{ item: \"shot/opening\" }", "{ item: $shot }");
+    let (written, error) = f.call("write_panel_spec", json!({"spec": shown}));
+    assert!(!error, "{written}");
+    // A run changing the panel in place may not take the list out, so it
+    // is told and not held back.
+    let file = polywright_core::panel::from_text(unshown).unwrap();
+    polywright_core::panel::write_panel(f.root(), PanelStorage::Committed, &file).unwrap();
+    f.desk(|desk| {
+        desk.panels = vec!["shots".to_owned()];
+        desk.panels_in_place = true;
+    });
+    let retitled = unshown.replace("title: Shots", "title: Every shot");
+    let (checked, error) = f.call("check_panel_spec", json!({"spec": retitled}));
+    assert!(!error);
+    assert_eq!(checked["errors"], json!([]), "{checked}");
+    let noted = checked["notes"].as_array().unwrap();
+    assert!(
+        noted
+            .iter()
+            .any(|note| note["message"].as_str().unwrap().contains(said)),
+        "{checked}"
+    );
+}

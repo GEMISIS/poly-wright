@@ -153,6 +153,12 @@ fn said(proposal: &PanelProposal) -> Option<String> {
             lines.push(format!("    {}. {}", at + 1, need.said()));
         }
     }
+    if !proposal.left.is_empty() {
+        lines.push("  Left undone by what made these:".to_string());
+        for undone in &proposal.left {
+            lines.push(format!("    - {undone}"));
+        }
+    }
     if !brief.cant_do_yet.is_empty() {
         lines.push("  Can't do yet:".to_string());
         for limit in &brief.cant_do_yet {
