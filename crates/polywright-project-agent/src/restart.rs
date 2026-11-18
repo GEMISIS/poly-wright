@@ -88,8 +88,6 @@ impl Service {
         if self.resumed.swap(true, Ordering::SeqCst) {
             return;
         }
-        // A panel request cut short between its steps says so, once.
-        self.routes_interrupted();
         // Before setting up: its agents whose design waits stay waiting.
         self.restore_waiting();
         let creation = self.resume_creation();

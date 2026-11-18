@@ -4644,6 +4644,32 @@ fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
 }
 
 #[test]
+fn a_panel_that_cannot_be_built_is_said_never_forced_through() {
+    // The plan stage ends with what is missing, and nothing takes the
+    // panel's place; its report promises nothing about the kinds.
+    let catalog = catalog();
+    let graph = specialist(&catalog, PANEL_DESIGNER_ID).graph.to_string();
+    let graph = graph.replace("\\n", " ");
+    for told in [
+        "The task then ends saying which kinds are missing and why, and nothing is added",
+        "Never plan a lesser panel in its place to have something to show.",
+        "never say anything will be done about the kinds",
+    ] {
+        assert!(graph.contains(told), "{told}");
+    }
+    assert!(
+        !graph.contains("carries the request on"),
+        "the hand-off is gone"
+    );
+    // And the Project Agent, told of it, makes up for nothing.
+    let said = &catalog.project_agent.instructions;
+    assert!(said.contains(
+        "could not build it: say exactly that and why, and never make up for it with \
+         edit_panel, another dispatch or a lesser panel"
+    ));
+}
+
+#[test]
 fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     let catalog = catalog();
     let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;

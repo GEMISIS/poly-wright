@@ -302,9 +302,10 @@ panel can be planned without it, write no plan: call items__no_plan
 {"missing_kinds": [<each missing kind's id>], "why": "<a sentence>"} and
 end your turn. Each entry is a kind id alone, a short lower-case id such
 as "level" or "tile_set", never words about it: say what each holds (its
-fields, such as name and hit points) in why. PolyWright carries the
-request on from there: the model designer designs the missing kinds, the
-user is asked to add them, and this request runs again. When the panels
+fields, such as name and hit points) in why. The task then ends saying
+which kinds are missing and why, and nothing is added: whoever asked is
+told, and the user can have the panel proposed with those kinds. Never
+plan a lesser panel in its place to have something to show. When the panels
 `task` asks for exist already, so there is nothing to add, call
 items__no_plan {"missing_kinds": [], "why": "<which
 panels already cover it>"} and end your turn.
@@ -491,11 +492,10 @@ writer submitted as written goes in panels, with the jobs its plan entry
 lists; each planned panel no writer submitted, or one submitted with
 written false, goes in failed, with why in a plain sentence. When there is
 no plan, `no_plan` holds the plan stage's reason: leave panels and failed
-empty and put its why in notes. When it names missing kinds, leave
-left_out empty too: PolyWright carries the request on (the model designer
-designs those kinds, the user adds them, and the request runs again), so
-nothing of it is left out, and never say the kinds, the model designer or
-an approval were not started or not done. If `error_report` says a stage
+empty and put its why in notes. When it names missing kinds, the task
+ends saying which and why, and nothing is added in the panel's place:
+PolyWright says that itself, so do not repeat it in left_out, and never
+say anything will be done about the kinds. If `error_report` says a stage
 failed, say so in notes. For a panel whose report carries a `left_out`,
 say nothing in left_out: PolyWright prints that writer's list itself, in
 full, and a second wording would print each thing twice. Your left_out

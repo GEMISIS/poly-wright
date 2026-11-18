@@ -88,7 +88,13 @@ pub(crate) const NOTHING_TO_ADD: &str = "Nothing to add:";
 
 /// How a panel designer task whose plan needed kinds the project lacks
 /// ends, before them.
-pub(crate) const NEEDS_KINDS: &str = "No panels were planned: the model designer must first add";
+pub(crate) const NEEDS_KINDS: &str = "No panels were planned: the project would first need";
+
+/// What follows it: nothing was built in the panel's place, and how the
+/// panel is had with its kinds.
+pub(crate) const PROPOSE_KINDS: &str = "Nothing was added in its place. A panel that needs a \
+    new kind goes through a proposal (propose_panel): it lists the kind, and the user approves \
+    it with the panel.";
 
 /// Why a panel the designer reported is not there, when the task's changes
 /// could not be read, before the error.
@@ -164,10 +170,6 @@ pub(crate) struct Gathered {
     pub(crate) unchanged: Vec<String>,
     /// Why the plan stage planned no panel, when it said so.
     pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
-    /// Whether its request goes on to the model designer for the kinds it
-    /// found missing ([`Service::hands_on`]): what its summary says it
-    /// left out is then the hand-off itself, and is not said.
-    pub(crate) handed_on: bool,
     /// What the request asked for that the panels leave out, each with
     /// why, as their writers said it on the run's desk.
     pub(crate) left_out: Vec<LeftOut>,
@@ -262,7 +264,6 @@ impl Service {
         let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
         (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
-        gathered.handed_on = self.hands_on(record, &gathered);
         gathered.left_out = crate::context_mcp::left_out_of(root, run);
         let spec_of = |id: &str| {
             // Read just now: gone since, it reads as no spec, so not delivered.
@@ -450,18 +451,11 @@ impl Gathered {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
         }
         // What the writers kept on the desk, then whatever else the summary
-        // adds, each once. A request handed on for kinds (the model designer
-        // designs them, then it runs again) leaves nothing out: what the
-        // summary adds would be about the hand-off itself (live run B2's
-        // "the model-designer approval flow was not started"). What writers
-        // kept is said.
-        let summary_said: Vec<LeftOut> = match self.handed_on {
-            true => Vec::new(),
-            false => designed
-                .iter()
-                .flat_map(|designed| designed.left_out.iter().cloned())
-                .collect(),
-        };
+        // adds, each once.
+        let summary_said: Vec<LeftOut> = designed
+            .iter()
+            .flat_map(|designed| designed.left_out.iter().cloned())
+            .collect();
         // A panel's title, as added or as the summary named it, finds its
         // id when an entry names the panel by its title.
         let titles: Vec<(&str, &str)> = self
@@ -630,7 +624,7 @@ fn needs_kinds(said: &crate::context_mcp::NoPlan) -> Option<String> {
     (!kinds.is_empty()).then(|| {
         let what = if kinds.len() == 1 { "kind" } else { "kinds" };
         format!(
-            "{NEEDS_KINDS} the {} {what}. {}",
+            "{NEEDS_KINDS} the {} {what}. {} {PROPOSE_KINDS}",
             join(&kinds),
             said.why.trim()
         )

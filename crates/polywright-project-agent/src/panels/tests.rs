@@ -733,7 +733,8 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
         .unwrap();
     let mut result = TaskResult::default();
     gathered.report(&mut result);
-    let failed = format!("{NEEDS_KINDS} the level and tileset kinds. Levels need them.");
+    let failed =
+        format!("{NEEDS_KINDS} the level and tileset kinds. Levels need them. {PROPOSE_KINDS}");
     assert!(result.summary.starts_with(&failed), "{}", result.summary);
     assert_eq!(
         gathered.outcome(TaskStatus::Succeeded, &mut result),
@@ -768,7 +769,7 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     };
     assert_eq!(
         needs_kinds(&one).unwrap(),
-        format!("{NEEDS_KINDS} the level kind. x")
+        format!("{NEEDS_KINDS} the level kind. x {PROPOSE_KINDS}")
     );
 }
 
@@ -825,10 +826,9 @@ fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
 }
 
 #[test]
-fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
-    // Live run B2's summary listed "the model-designer approval flow was
-    // not started", false a moment later: the request goes on through the
-    // model designer, so nothing of it is left out.
+fn a_plan_that_planned_nothing_for_want_of_kinds_says_so_and_all_it_left_out() {
+    // Nothing carries the request on: the task ends saying which kinds
+    // are missing, how the panel is had with them, and what was left out.
     let said = vec![
         entry(Some("enemies"), "Enemies panel", "no plan was written"),
         entry(
@@ -842,24 +842,26 @@ fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
         missing_kinds: vec!["enemy".to_string()],
         why: "No enemy kind.".to_string(),
     });
-    // What a writer kept is said even so.
+    // It says so, with what a writer kept and what its summary adds:
+    // nothing is handed on in its place.
     let kept = entry(Some("bosses"), "phase", "no phase field");
-    let handed_on = Gathered {
+    let unplanned = Gathered {
         no_plan: no_plan.clone(),
-        handed_on: true,
         left_out: vec![kept.clone()],
         ..Gathered::default()
     };
-    let summary = summarized(&handed_on, said.clone());
+    let summary = summarized(&unplanned, said.clone());
     assert!(
-        summary.starts_with(&format!("{NEEDS_KINDS} the enemy kind.")),
+        summary.starts_with(&format!(
+            "{NEEDS_KINDS} the enemy kind. No enemy kind. {PROPOSE_KINDS}"
+        )),
         "{summary}"
     );
     assert!(
         summary.contains(&format!("{LEFT_OUT}\n- bosses: phase: no phase field")),
         "{summary}"
     );
-    assert!(!summary.contains("approval flow"), "{summary}");
+    assert!(summary.contains("approval flow"), "{summary}");
     // Kinds missing, but the request not handed on (not the Project
     // Agent's dispatch, say): every line is said.
     let kept_here = Gathered {
@@ -886,7 +888,7 @@ fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
     };
     assert_eq!(
         needs_kinds(&unread).unwrap(),
-        format!("{NEEDS_KINDS} the \"3d model\" kind. x")
+        format!("{NEEDS_KINDS} the \"3d model\" kind. x {PROPOSE_KINDS}")
     );
 }
 
@@ -1120,19 +1122,6 @@ fn a_summary_entry_is_not_said_of_a_panel_its_writer_kept_records_for() {
         "{summary}"
     );
     assert!(!summary.contains("reworded") && !summary.contains("map view"));
-    // A request handed on still says what the writers kept, and only that.
-    let handed_on = Gathered {
-        handed_on: true,
-        ..gathered
-    };
-    let said = summarized(&handed_on, vec![entry(None, "a calendar", "x")]);
-    assert!(
-        said.contains(&format!(
-            "{LEFT_OUT}\n- files: owner: no owner field\n- maps: no tile layer to draw"
-        )),
-        "{said}"
-    );
-    assert!(!said.contains("calendar"), "{said}");
 }
 
 #[test]

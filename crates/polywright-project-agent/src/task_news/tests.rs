@@ -55,7 +55,7 @@ fn failing(message: &str) -> TaskRecord {
 fn news_from(home: &ConversationId, n: usize, message: &str) -> Option<Failure> {
     let caller = caller_in(home, "call_1", After::Report);
     let record = failing_n(n, message);
-    failure_news(Some(&caller), &record, &Checked::default(), (false, false))
+    failure_news(Some(&caller), &record, &Checked::default(), false)
 }
 
 /// Wait until the reasoner has had `count` requests.
@@ -75,13 +75,7 @@ fn queue(unit: &Unit, id: &ConversationId) -> Vec<Queued> {
 #[test]
 fn a_failed_task_the_project_agent_started_is_told_with_its_title_agent_and_failure() {
     let record = failing("Leviath reported an error");
-    let news = failure_news(
-        Some(&dispatch()),
-        &record,
-        &Checked::default(),
-        (false, false),
-    )
-    .unwrap();
+    let news = failure_news(Some(&dispatch()), &record, &Checked::default(), false).unwrap();
     assert_eq!(news.home, ConversationId("conv_1".to_owned()));
     assert_eq!(
         news_text(std::slice::from_ref(&news.part)),
@@ -110,7 +104,7 @@ fn only_a_failure_no_one_else_speaks_for_is_told() {
     let none = Checked::default();
     let record = failing("it broke");
     let told = |caller: Option<&Caller>, record: &TaskRecord, checked: &Checked| {
-        failure_news(caller, record, checked, (false, false)).is_some()
+        failure_news(caller, record, checked, false).is_some()
     };
     assert!(told(Some(&dispatch()), &record, &none));
     // It succeeded, or the user stopped it.
@@ -126,12 +120,10 @@ fn only_a_failure_no_one_else_speaks_for_is_told() {
     // which took its caller along.
     assert!(!told(None, &record, &none));
     // A call that waits (the scaffolder's) has the result as its answer;
-    // a part of setting up and a panel request's step report their own
-    // way.
+    // a part of setting up reports its own way.
     for after in [
         After::Scaffold("game".to_owned()),
         After::Setup("panels".to_owned()),
-        After::Kinds(record.id.clone()),
     ] {
         assert!(!told(Some(&caller("call_1", after)), &record, &none));
     }
@@ -172,11 +164,8 @@ fn only_a_failure_no_one_else_speaks_for_is_told() {
         sound: Vec::new(),
     };
     assert!(!told(Some(&dispatch()), &record, &refused));
-    // A panel request that goes on through the model designer, and a
-    // failure that opened a request for a model: those speak.
-    for spoken in [(true, false), (false, true)] {
-        assert!(failure_news(Some(&dispatch()), &record, &none, spoken).is_none());
-    }
+    // A failure that opened a request for a model: that speaks.
+    assert!(failure_news(Some(&dispatch()), &record, &none, true).is_none());
 }
 
 #[test]

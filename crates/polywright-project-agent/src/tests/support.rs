@@ -1463,16 +1463,6 @@ pub(crate) fn catalog() -> AgentCatalog {
     }
 }
 
-/// A model designer's stub graph whose one stage hands its answer to the
-/// store's `check_model`, as the shipped graph's design stage does.
-pub(crate) fn model_designer_stub() -> Value {
-    json!({"stages": [{
-        "name": "design",
-        "tools": ["submit_output"],
-        "output": {"validator_tool": {"tool": "items__check_model", "content_arg": "submission"}},
-    }]})
-}
-
 /// [`catalog`], setting projects up through their jobs: its job deriver
 /// has a graph.
 pub(crate) fn jobs_catalog() -> AgentCatalog {

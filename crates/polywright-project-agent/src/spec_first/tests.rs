@@ -863,7 +863,7 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
             said,
             "The project's kinds have no mosaic kind any more, so mosaic/forest-temple's sheet \
              can't be made. Undo the change that removed it in History, or ask for a panel for \
-             mosaic items, which has the kind designed again for you to add."
+             mosaic items: its proposal lists the kind for you to approve with the panel."
         );
     }
     let gone_part = SpecGap {
