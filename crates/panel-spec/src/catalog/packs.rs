@@ -359,12 +359,23 @@ pub fn packs() -> Vec<PackSpec> {
         )),
         standalone(selecting(pack(
             "ctl.create",
-            "A New button: creates an item (duplicate-checked) and selects it",
+            "A New button: creates an item (duplicate-checked) and selects it; with link: \
+             $selection.link, on the part bound to that, it shows only while the picked item \
+             links to nothing there, and makes the item and links it",
             &[],
-            &[CreateItem],
+            &[CreateItem, AddLink],
             None,
             object(
-                json!({"kind": {"type": "string"}, "select": {"type": "string"}, "label": label}),
+                json!({
+                    "kind": {"type": "string"},
+                    "select": {"type": "string"},
+                    "label": label,
+                    "link": {
+                        "type": "string",
+                        "description": "$selection.link: the new item is what the picked item \
+                                        links to by that link, for a part bound to the same"
+                    }
+                }),
                 &["kind"],
             ),
         ))),

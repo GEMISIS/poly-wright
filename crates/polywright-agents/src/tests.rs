@@ -5287,7 +5287,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // And a sentence for a graph of items in place of a written diagram
     // of them: a panel's diagram named each system's status, which no
     // item held, so it was wrong from the day it was drawn.
-    assert!(guide.len() < 27_700, "{} bytes", guide.len());
+    // And one for the button that makes what a picked item links to
+    // when it has none: the part said "No tuning yet" with no way on.
+    assert!(guide.len() < 27_900, "{} bytes", guide.len());
+    assert!(guide.contains("`{pack: ctl.create, kind: tileset, link: $asset.tileset}`"));
     assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
     assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));
     assert!(guide.contains("`input` gives it a request box above it"));

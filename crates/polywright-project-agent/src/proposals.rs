@@ -300,6 +300,7 @@ impl Service {
             state: ProposalState::Open,
             made: 0,
             set,
+            left: Vec::new(),
             at: Utc::now(),
         };
         // Kept before its conversation's first record, which is written

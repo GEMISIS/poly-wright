@@ -215,10 +215,7 @@ impl Service {
                 brief.panel_id
             ),
         };
-        let task = format!(
-            "{task}{}",
-            left_said(&self.panels.proposals.left(&proposal.id))
-        );
+        let task = format!("{task}{}", left_said(&proposal.left));
         let mut args = setup_args(PANEL_DESIGNER, &title, task);
         args.constraints = vec![format!("{BUILDS}{}.", proposal.id.0)];
         if proposal.reworks.is_none() {

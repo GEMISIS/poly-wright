@@ -1,5 +1,10 @@
 //! `ctl.create`: a "New" button (`New brand asset`) for a kind.
 //!
+//! With `link: $selection.link`, on the part bound to the same, it is the
+//! way out of that part's empty state: it shows only while the picked item
+//! links to nothing there, and makes the item under an id of its own, then
+//! links it ([`Linking`]).
+//!
 //! It emits one `CreateItem` (the store runs its duplicate check), with
 //! the kind's defaults and a name of its own ([`starting_fields`]), and
 //! remembers that the result should be selected into the pack's `select`
@@ -7,6 +12,7 @@
 //! confirms what was made.
 
 use egui::Ui;
+use panel_spec::ItemRef;
 use panel_spec::schema::start::{Names, start};
 use panel_spec::slice::{ModelSlice, Mutation, MutationKind, ViewState};
 use serde_json::{Map, Value};
@@ -68,6 +74,49 @@ pub fn starting_fields(
     })
 }
 
+/// What a button with a `link` works on now.
+enum Linking {
+    /// It has no `link`: a plain New button.
+    None,
+    /// Nothing to add: nothing is picked, or the picked item has its link.
+    Hidden,
+    /// The picked item, by key, and the link it lacks.
+    Missing(String, String),
+    /// Its `link` is not `$selection.link`.
+    Unreadable,
+}
+
+/// What the button `cx` attaches works on, with the picks in `state`.
+fn linking(cx: &PackCx<'_>, state: &ViewState) -> Linking {
+    let Some(text) = cx.attached.param_str("link") else {
+        return Linking::None;
+    };
+    let ItemRef::Linked { selection, link } = ItemRef::parse(text) else {
+        return Linking::Unreadable;
+    };
+    let picked = state.selected(&selection).first();
+    let from = picked.and_then(|key| cx.scope.item(key));
+    match from {
+        Some(from) if from.refs.get(&link).is_none_or(Vec::is_empty) => {
+            Linking::Missing(from.key, link)
+        }
+        _ => Linking::Hidden,
+    }
+}
+
+/// An id for the item made for `from`'s `link` that none of `taken`
+/// (keys of its kind) has: `physics-tuning`, then `physics-tuning-2`.
+fn linked_id(kind: &str, from: &str, link: &str, taken: &[String]) -> String {
+    let owner = from.split_once('/').map_or(from, |(_, id)| id);
+    let base = format!("{owner}-{link}");
+    let free = |id: &String| !taken.contains(&format!("{kind}/{id}"));
+    let numbered = (2..).map(|n| format!("{base}-{n}"));
+    std::iter::once(base.clone())
+        .chain(numbered)
+        .find(free)
+        .unwrap_or(base)
+}
+
 impl ControllerPack for Create {
     fn id(&self) -> &'static str {
         "ctl.create"
@@ -81,7 +130,7 @@ impl ControllerPack for Create {
         &self,
         ui: &mut Ui,
         cx: &PackCx<'_>,
-        _state: &mut ViewState,
+        state: &mut ViewState,
         _slice: &ModelSlice,
     ) -> PackOutput {
         let mut out = PackOutput::default();
@@ -89,8 +138,20 @@ impl ControllerPack for Create {
             reason(ui, cx, "This button names no kind");
             return out;
         };
+        let missing = match linking(cx, state) {
+            Linking::None => None,
+            Linking::Hidden => return out,
+            Linking::Missing(from, link) => Some((from, link)),
+            Linking::Unreadable => {
+                reason(ui, cx, "This button's link names no link of a picked item");
+                return out;
+            }
+        };
         let label = cx.attached.param_str("label").map_or_else(
-            || format!("New {}", humanize(kind).to_lowercase()),
+            || match &missing {
+                Some((_, link)) => format!("Add {}", humanize(link).to_lowercase()),
+                None => format!("New {}", humanize(kind).to_lowercase()),
+            },
             str::to_owned,
         );
         let refused = refusal(
@@ -101,16 +162,12 @@ impl ControllerPack for Create {
         // What it would make, before it is pressed: never an item the
         // kind's own rules refuse. A kind no item can start for says why
         // on the button instead of failing when pressed.
+        let picks = cx.host.pickable(kind, &serde_json::Map::new());
         let started = match refused {
             Some(why) => Err((why, None)),
             None => {
                 let schema = cx.host.kind_schema(kind);
-                let taken: Vec<String> = cx
-                    .host
-                    .pickable(kind, &serde_json::Map::new())
-                    .iter()
-                    .map(|pick| pick.label.clone())
-                    .collect();
+                let taken: Vec<String> = picks.iter().map(|pick| pick.label.clone()).collect();
                 // Said to the person in plain words, with the reason in
                 // the kind's own terms on hover.
                 starting_fields(kind, schema.as_ref(), &taken).map_err(|why| {
@@ -140,11 +197,21 @@ impl ControllerPack for Create {
                 }
             };
             if press.clicked() {
+                // What a picked item lacks is made under an id of its own,
+                // so the link that follows can name it.
+                let keys: Vec<String> = picks.iter().map(|pick| pick.key.clone()).collect();
+                let linked = missing.map(|(from, link)| {
+                    let id = linked_id(kind, &from, &link, &keys);
+                    let to = format!("{kind}/{id}");
+                    (id, Mutation::AddLink { from, link, to })
+                });
+                let (id, link) = linked.unzip();
                 out.mutations.push(Mutation::CreateItem {
                     kind: kind.to_owned(),
-                    id: None,
+                    id,
                     fields,
                 });
+                out.mutations.extend(link);
                 out.pending_create = Some(PendingCreate {
                     kind: kind.to_owned(),
                     select: cx.attached.param_str("select").map(str::to_owned),

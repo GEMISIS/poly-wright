@@ -17,6 +17,7 @@ fn proposal(words: &str) -> PanelProposal {
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: Utc::now(),
     }
 }

@@ -866,7 +866,13 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
             if let Some(docs) = &docs {
                 model = docs.model(model);
             }
-            let options = panel_spec::ValidateOptions::default();
+            // A writer can still act on what a saved panel is only told.
+            // One changing a panel in place can't: it may not take a
+            // part out, so what was there before is not its to answer for.
+            let options = panel_spec::ValidateOptions {
+                writing: !run.desk.panels_in_place,
+                ..Default::default()
+            };
             let catalog = Catalog::builtin();
             let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
             found.extend(crate::apply_buttons::notes(&spec, &run.store));

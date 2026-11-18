@@ -202,7 +202,10 @@ impl Service {
         needs.extend(self.needs_beside(proposal));
         let model = Proposed::new(&agents, &needs);
         let catalog = Catalog::builtin();
-        let options = panel_spec::ValidateOptions::default();
+        let options = panel_spec::ValidateOptions {
+            writing: true,
+            ..Default::default()
+        };
         let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
         // A page it shows is one the project has.
         let places = [self.project.root.as_path()];

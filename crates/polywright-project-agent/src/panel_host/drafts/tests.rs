@@ -86,6 +86,7 @@ fn drafting_with(needs: Vec<NeedFirst>, spec: Option<&str>) -> Unit {
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     };
     let proposals = &unit.service.panels.proposals;

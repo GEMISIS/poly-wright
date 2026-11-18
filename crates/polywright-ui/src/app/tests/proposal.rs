@@ -18,9 +18,9 @@ use super::Rig;
 use crate::model::proposals::tests::{of_set, opened, proposal};
 use crate::screens::project::drawer::CLOSE as CLOSE_DRAWER;
 use crate::screens::project::proposal::{
-    ASSUMED, BEING_BUILT, BUILD, BUILD_SET, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, NEEDS,
-    NEW_PANEL, NEW_PANEL_ABOUT, NO_DRAFT, NOT_NOW, NOTHING_ADDED, NOTHING_ADDED_SET, PROPOSE,
-    PROPOSER, PROPOSING, REMOVE_PANEL,
+    ASSUMED, BEING_BUILT, BUILD, BUILD_SET, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, LEFT,
+    LEFT_ABOUT, NEEDS, NEW_PANEL, NEW_PANEL_ABOUT, NO_DRAFT, NOT_NOW, NOTHING_ADDED,
+    NOTHING_ADDED_SET, PROPOSE, PROPOSER, PROPOSING, REMOVE_PANEL,
 };
 use crate::tests::fixtures::text;
 
@@ -196,6 +196,18 @@ fn the_window_shows_the_proposal_its_draft_and_its_own_conversation() {
     for heading in [HOLDS, NEEDS, CANT, ASSUMED] {
         assert!(rig.has_label(&heading.to_uppercase()), "{heading}");
     }
+    // Nothing was left undone, so nothing says so; once a need's task says
+    // it left something, the window lists it.
+    assert!(!rig.has_label(&LEFT.to_uppercase()));
+    let stopped = PanelProposal {
+        left: vec!["Read the tuning: The items are still empty.".to_owned()],
+        ..written.clone()
+    };
+    listed(&mut rig, vec![stopped]);
+    assert!(rig.has_label(&LEFT.to_uppercase()));
+    assert!(rig.has_label(LEFT_ABOUT));
+    assert!(rig.has_label("• Read the tuning: The items are still empty."));
+    listed(&mut rig, vec![written.clone()]);
     assert!(rig.has_label(PROPOSER));
     assert!(!rig.has_label(DRAFTING), "the draft is drawn");
     // The draft is drawn under its own id, and asks only to be read.

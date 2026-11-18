@@ -40,6 +40,7 @@ fn proposal() -> PanelProposal {
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     }
 }

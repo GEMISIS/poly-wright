@@ -21,6 +21,7 @@ fn started(id: &str) -> PanelProposal {
         state: ProposalState::Open,
         made: 0,
         set: false,
+        left: Vec::new(),
         at: chrono::Utc::now(),
     }
 }
@@ -116,6 +117,21 @@ fn a_proposal_prints_when_it_is_written_and_again_only_when_it_changes() {
         !again.contains("Needs first") && !again.contains("Can't do yet"),
         "{again}"
     );
+    assert!(!again.contains("Left undone"), "{again}");
+    // A build that stopped leaves it open with what was left undone: said.
+    let stopped = PanelProposal {
+        left: vec!["Read the tuning: The items are still empty.".to_owned()],
+        ..drafted.clone()
+    };
+    let after = proposals.apply(listed(vec![stopped]));
+    assert!(
+        after.contains(
+            "  Left undone by what made these:\n    - Read the tuning: The items are still \
+             empty.\n"
+        ),
+        "{after}"
+    );
+    assert_ne!(proposals.apply(listed(vec![drafted.clone()])), "");
     // Set aside or being built, it is not the chat's to print; thrown
     // away and proposed again, it prints as new.
     for state in [

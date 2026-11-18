@@ -145,6 +145,7 @@ fn open(stage: &mut Stage, drafted: bool, set: bool) {
         state: ProposalState::Open,
         made: 0,
         set,
+        left: Vec::new(),
         at: Utc::now(),
     };
     // The set's second panel: the brand's approvals, not yet drafted.

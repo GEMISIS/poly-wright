@@ -55,6 +55,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
     let options = ValidateOptions {
         presets: Some(&presets),
         allowed_panels: Some(&allowed),
+        writing: false,
     };
     let out = validate_with(&spec, &Catalog::builtin(), &model(), &options);
     assert_eq!(out.len(), 1);
@@ -64,6 +65,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
     let options = ValidateOptions {
         presets: None,
         allowed_panels: Some(&fine),
+        writing: false,
     };
     assert_eq!(
         validate_with(&spec, &Catalog::builtin(), &model(), &options),
@@ -74,6 +76,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
     let options = ValidateOptions {
         presets: Some(&none),
         allowed_panels: None,
+        writing: false,
     };
     let out = validate_with(&spec, &Catalog::builtin(), &model(), &options);
     assert_eq!(out[0].code, ErrorCode::LayoutSlotMismatch);
