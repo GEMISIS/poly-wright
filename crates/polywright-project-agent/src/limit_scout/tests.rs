@@ -8,7 +8,7 @@ use polywright_core::capability::limits::{LimitSource, Lookup, MediaLimit, Obser
 use polywright_core::conversation::CreatorMode;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::worker::Command;
+use polywright_core::worker::{Command, Event};
 use polywright_testkit::wait_until;
 use serde_json::{Value, json};
 
@@ -82,7 +82,7 @@ fn machine() -> UserSettings {
         seconds: Some(Shortfall {
             asked: 60.0,
             made,
-            at: Utc::now(),
+            at: Timestamp::now(),
         }),
         ..Observed::default()
     };
@@ -387,4 +387,55 @@ fn the_user_s_correction_wins_and_a_length_that_is_none_is_refused() {
     let lyria = row(&rows, "lyria-3-clip-preview");
     assert_eq!(lyria.source, LimitSource::Corrected { source_url: None });
     assert_eq!(lyria.seconds, Some(45.0));
+}
+
+#[test]
+fn forgetting_what_was_seen_keeps_a_documented_and_a_corrected_limit_and_shows_the_rows_again() {
+    let mut settings = machine();
+    let limits = &mut settings.limits;
+    documented::note_documented(
+        limits,
+        "lyria-3-clip-preview",
+        (30.0, CARD),
+        Timestamp::now(),
+    );
+    limits::note_take(
+        limits,
+        "lyria-3-clip-preview",
+        (20.0, 28.0),
+        Timestamp::now(),
+    );
+    documented::correct(limits, "lyria-002", 40.0, Timestamp::now());
+    let unit = Rig::new(Vec::new()).settings(settings).unit();
+    // Both at once: whichever report goes out last carries both.
+    for model in ["lyria-3-clip-preview", "lyria-002"] {
+        unit.service.handle(Command::ForgetSeenLimit {
+            model: model.to_string(),
+        });
+    }
+    let events = unit.events();
+    let kept = unit.service.user_settings().limits;
+    let clip = &kept["lyria-3-clip-preview"];
+    assert_eq!((clip.seconds.as_ref(), clip.overrun.as_ref()), (None, None));
+    assert_eq!(clip.limit(), Some(30.0));
+    let two = &kept["lyria-002"];
+    assert_eq!((two.seconds.as_ref(), two.limit()), (None, Some(40.0)));
+    let rows = events.into_iter().filter_map(|event| match event {
+        Event::MediaLimits { limits, .. } => Some(limits),
+        _ => None,
+    });
+    let rows = rows.last().expect("the limits were shown again");
+    let clip = row(&rows, "lyria-3-clip-preview");
+    let url = CARD.to_string();
+    assert_eq!(clip.source, LimitSource::Documented { source_url: url });
+    assert_eq!((clip.least, clip.learned), (None, false));
+    assert_eq!(row(&rows, "lyria-002").seconds, Some(40.0));
+}
+
+#[test]
+fn forgetting_a_model_with_no_record_leaves_the_settings_as_they_were() {
+    let settings = machine();
+    let unit = Rig::new(Vec::new()).settings(settings.clone()).unit();
+    unit.service.forget_seen_limit("veo-3.1-lite");
+    assert_eq!(unit.service.user_settings().limits, settings.limits);
 }

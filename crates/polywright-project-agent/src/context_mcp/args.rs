@@ -225,6 +225,44 @@ pub(super) struct Layer {
     pub note: String,
 }
 
+/// `propose_copy`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Copy {
+    /// The item copied.
+    pub from: String,
+    /// The item copied onto, when it is not a new one.
+    #[serde(default)]
+    pub onto: Option<String>,
+    /// The new item's kind, when it is not the copied item's.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The new item's id, when the run names one.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The fields carried.
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
+    /// The parts carried.
+    #[serde(default)]
+    pub parts: Option<Vec<String>>,
+    /// The links carried.
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+    /// What each is called on the target.
+    #[serde(default)]
+    pub map: panel_spec::slice::CopyMap,
+    /// Field values written on top.
+    #[serde(default)]
+    pub set: Map<String, Value>,
+    /// Where it goes; the run's default when left out.
+    #[serde(default)]
+    pub placement: Option<Placement>,
+    /// What it is.
+    #[serde(default)]
+    pub note: String,
+}
+
 /// `register_type`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -294,6 +332,19 @@ pub(super) struct CheckMade {
     pub slot: String,
 }
 
+/// `check_part`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CheckPart {
+    /// The file the run wrote, by its path in the run's copy of the
+    /// project.
+    pub path: String,
+    /// The item whose part it is for.
+    pub item: String,
+    /// The part.
+    pub slot: String,
+}
+
 /// `media_join`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,6 +373,49 @@ pub(super) struct Look {
     pub panel: String,
     /// What the panel is for.
     pub brief: String,
+}
+
+/// `write_doc`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Doc {
+    /// Where, under `docs/`.
+    pub path: String,
+    /// The document's text.
+    pub text: String,
+    /// The panel it is for, by id.
+    pub panel: String,
+}
+
+/// `read_panel_spec`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PanelId {
+    /// The panel's id.
+    pub panel: String,
+}
+
+/// `plan_main`: every main of the plan.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Mains {
+    /// Each panel's, once.
+    pub mains: Vec<Main>,
+}
+
+/// One panel's main component, in `plan_main`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Main {
+    /// The panel's id.
+    pub panel: String,
+    /// The catalog component that shows what the request is for.
+    pub component: String,
+    /// What it is, as the request names it.
+    pub what: String,
+    /// The page of the project it shows, for a component that shows one.
+    #[serde(default)]
+    pub entry: Option<String>,
 }
 
 /// `check_model`: a model, or the model designer's whole answer.

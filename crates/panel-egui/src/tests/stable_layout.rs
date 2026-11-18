@@ -116,7 +116,11 @@ fn a_runs_output_arriving_moves_nothing_already_on_screen() {
             harness.query_by_label("Failed: 3 error lines").is_some(),
             "at {size:?}"
         );
-        assert!(harness.query_by_label("ERROR: third").is_some());
+        assert!(
+            harness
+                .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: third")
+                .is_some()
+        );
         assert!(
             harness
                 .query_by_label_contains("ran command/check: failed, exit 1, 3 errors")
@@ -133,6 +137,65 @@ fn a_runs_output_arriving_moves_nothing_already_on_screen() {
             (run_after.min - run.min).length() < 0.5,
             "at {size:?} the Run button moved from {run:?} to {run_after:?}"
         );
+    }
+}
+
+/// The check's run going, with `output` printed so far, on its step
+/// `step` of three.
+fn going(harness: &mut Harness<'static, Bench>, output: &str, step: Option<usize>) {
+    let bench = harness.state_mut();
+    bench.host.actions = vec![panel_spec::Action {
+        key: panel_spec::ActionKey::command("command/check"),
+        state: panel_spec::ActionState::Running,
+        title: "Check".into(),
+        since_ms: 0,
+        said: String::new(),
+        output: output.to_owned(),
+        step: step.map(|at| panel_spec::RunStep {
+            at,
+            of: 3,
+            argv: "godot --headless --import".into(),
+        }),
+    }];
+    bench.view.refresh();
+    harness.run_ok();
+}
+
+#[test]
+fn output_arriving_while_a_run_goes_moves_nothing_either() {
+    // Issue #284: the card shows what a run prints as it prints it, in the
+    // block that holds the finished run's, so nothing moves for it.
+    for size in SIZES {
+        let mut harness = panel_harness(view_of(IMPLEMENT, None), host(), size);
+        let (code, run) = places(&harness);
+        let moved = |harness: &Harness<'static, Bench>, when: &str| {
+            let (code_now, run_now) = places(harness);
+            assert!(
+                (code_now.min - code.min).length() < 0.5
+                    && (code_now.max - code.max).length() < 0.5
+                    && (run_now.min - run.min).length() < 0.5,
+                "at {size:?} {when}: {code_now:?} {run_now:?}"
+            );
+        };
+        going(&mut harness, "", None);
+        assert!(
+            harness
+                .query_by_label(crate::views::status::RUNNING_NO_OUTPUT)
+                .is_some()
+        );
+        moved(&harness, "running with nothing printed");
+        let lines: Vec<String> = (1..=30).map(|n| format!("Importing asset {n}")).collect();
+        going(&mut harness, &lines.join("\n"), Some(1));
+        assert!(
+            harness
+                .query_by_label("Step 1 of 3: godot --headless --import")
+                .is_some()
+        );
+        assert!(harness.query_by_label(&lines.join("\n")).is_some());
+        moved(&harness, "running with output");
+        harness.state_mut().host.actions.clear();
+        run_ends(&mut harness);
+        moved(&harness, "ended");
     }
 }
 

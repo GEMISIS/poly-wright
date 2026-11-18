@@ -227,6 +227,12 @@ fn rounds_are_counted_per_panel_and_say_what_is_left() {
     let last = rounds.answer("a", json_answer(), false);
     assert_eq!(last["rounds_left"], 0);
     assert!(last["next"].as_str().unwrap().starts_with("No rounds"));
+    // What it says to submit is the answer the writer's schema takes.
+    let next = last["next"].as_str().unwrap();
+    assert!(
+        next.contains(polywright_agents::NOT_WRITTEN_ANSWER),
+        "{next}"
+    );
     // Past the last, it stays at none.
     assert_eq!(rounds.answer("a", json_answer(), false)["rounds_left"], 0);
     // A count that can't be kept still answers.

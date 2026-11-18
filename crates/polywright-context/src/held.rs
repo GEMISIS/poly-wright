@@ -227,9 +227,10 @@ impl Store {
     }
 
     /// Apply `held`'s proposal over the item as it is now, whatever changed
-    /// since (the resolver's or the user's choice to keep the agent's).
+    /// since: the user's choice to keep the agent's, so accepted
+    /// ([`Envelope::accepted`]).
     pub fn force_held(&self, held: &HeldPlacement) -> Result<Applied, Refusal> {
-        let mut envelope = held.proposal.clone();
+        let mut envelope = held.proposal.clone().accepted();
         envelope.base_version = None;
         self.apply(envelope)
     }

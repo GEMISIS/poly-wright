@@ -23,6 +23,7 @@ pub(crate) mod open;
 pub(crate) mod panel;
 pub(crate) mod panels;
 pub(crate) mod permission;
+pub(crate) mod proposal;
 pub(crate) mod setup_strip;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
@@ -344,6 +345,7 @@ impl ProjectScreen {
         self.ui_state.watch = shell.prefs.agents;
         web::before(ui.ctx(), self);
         self.panels.sync(ui.ctx(), &mut self.model.panels);
+        self.panels.sync_file(ui.ctx(), &mut self.model.files);
         let mut ctx = Ctx {
             project: &self.project,
             model: &mut self.model,
@@ -367,6 +369,8 @@ impl ProjectScreen {
         // An agent's request for the user's OK, over whichever mode; and a
         // file only the user can decide how to land.
         permission::show(ui, &mut ctx);
+        // A panel proposal's window, over the workspace.
+        proposal::show(ui, &mut ctx);
         let mut out = Out {
             outbox: &mut *ctx.outbox,
         };
@@ -435,6 +439,8 @@ fn workspace(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     // menu strip where menus live in the window and the word that setting
     // up is paused take room above it too. The floating drawer fills it.
     let within = ui.available_rect_before_wrap();
+    let page = ctx.ui_state.page.clone();
+    ctx.ui_state.nav_reveal.note(&page);
     if !ctx.ui_state.nav_hidden {
         nav::show(ui, ctx);
     }

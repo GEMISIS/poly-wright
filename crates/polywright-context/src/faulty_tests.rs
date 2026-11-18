@@ -268,6 +268,21 @@ fn sheet(make: fn(String, String) -> Mutation) -> Mutation {
     make("character/mira".into(), "sheet".into())
 }
 
+/// A copy of `from`: a new item, or onto `onto`, which takes its town.
+fn copy_item(from: &str, onto: Option<&str>) -> Mutation {
+    Mutation::CopyItem {
+        from: from.into(),
+        onto: onto.map(str::to_owned),
+        kind: None,
+        id: None,
+        fields: None,
+        parts: None,
+        links: None,
+        map: panel_spec::slice::CopyMap::default(),
+        set: fields(json!({"town": "Rome"})),
+    }
+}
+
 /// Whether applying `mutation` worked.
 fn applies(store: &Store, mutation: Mutation) -> bool {
     store.apply(env(mutation)).is_ok()
@@ -583,6 +598,21 @@ fn changes() -> Vec<(&'static str, Change)> {
             s.mark_stale_if_changed("character/mira", "sheet").is_ok()
         }),
         ("undo a link", |s| s.undo(5, Actor::User, false).is_ok()),
+        ("undo an unlink", |s| {
+            let unlinked = s
+                .apply(env(Mutation::RemoveLink {
+                    from: "character/tomas".into(),
+                    link: "friends".into(),
+                    to: "character/mira".into(),
+                }))
+                .ok()
+                .and_then(|applied| applied.seq);
+            // The unlink is logged whatever its undo meets.
+            unlinked.is_some_and(|seq| {
+                let _undone = s.undo(seq, Actor::User, false);
+                true
+            })
+        }),
         ("undo a create", |s| s.undo(3, Actor::User, true).is_ok()),
         ("set a bound field", |s| {
             applies(
@@ -593,6 +623,13 @@ fn changes() -> Vec<(&'static str, Change)> {
                     value: json!({"name": "Tomas", "town": "Bergen", "age": 2}),
                 },
             )
+        }),
+        ("copy", |s| applies(s, copy_item("character/tomas", None))),
+        ("copy onto", |s| {
+            applies(s, copy_item("character/tomas", Some("character/mira")))
+        }),
+        ("copy onto a bound item", |s| {
+            applies(s, copy_item("character/mira", Some("character/tomas")))
         }),
         ("rebind", |s| {
             s.rebind(

@@ -55,6 +55,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
     let options = ValidateOptions {
         presets: Some(&presets),
         allowed_panels: Some(&allowed),
+        writing: false,
     };
     let out = validate_with(&spec, &Catalog::builtin(), &model(), &options);
     assert_eq!(out.len(), 1);
@@ -64,6 +65,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
     let options = ValidateOptions {
         presets: None,
         allowed_panels: Some(&fine),
+        writing: false,
     };
     assert_eq!(
         validate_with(&spec, &Catalog::builtin(), &model(), &options),
@@ -74,6 +76,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
     let options = ValidateOptions {
         presets: Some(&none),
         allowed_panels: None,
+        writing: false,
     };
     let out = validate_with(&spec, &Catalog::builtin(), &model(), &options);
     assert_eq!(out[0].code, ErrorCode::LayoutSlotMismatch);
@@ -250,7 +253,7 @@ fn components_and_their_props() {
             ),
             (
                 ErrorCode::SchemaViolation,
-                "props/bogus: the property \"bogus\" is not allowed".to_owned()
+                "props/bogus: the property \"bogus\" is not allowed; it takes entry".to_owned()
             ),
         ]
     );
@@ -442,6 +445,8 @@ fn selection_bindings() {
         ("view.image_canvas", "{ item: $one, asset: frames }"),
         ("view.gallery", "{ selection: many, asset: nope }"),
         ("view.gallery", "{ linked: [$one, frames] }"),
+        // What the picked item links to.
+        ("view.field_grid", "{ item: $one.frames }"),
     ];
     for (component, bind) in good {
         let props = if component == "view.web" {
@@ -490,6 +495,26 @@ fn selection_bindings() {
             "{ selection: nope }",
             ErrorCode::UnknownSelection,
             "$nope is not a declared selection",
+        ),
+        (
+            "{ item: $one.frame }",
+            ErrorCode::BindingUnresolvable,
+            "game.sprite has no link \"frame\", so $one.frame names no item",
+        ),
+        (
+            "{ item: $nope.frames }",
+            ErrorCode::UnknownSelection,
+            "$nope is not a declared selection",
+        ),
+        (
+            "{ item: $any.whatever }",
+            ErrorCode::BindingUnresolvable,
+            "$any declares no kind, so what it holds can't be checked against what uses it",
+        ),
+        (
+            "{ item: $many.frames }",
+            ErrorCode::ShapeMismatch,
+            "$many holds many items; item: needs one",
         ),
     ];
     // A selection of no kind passes nothing: what it holds is unknown.
@@ -585,7 +610,7 @@ fn packs_exist_and_apply() {
     assert_eq!(wrong.code, ErrorCode::PackNotApplicable);
     assert_eq!(
         wrong.suggestions,
-        vec!["ctl.annotate", "ctl.create", "ctl.field_edit"]
+        vec!["ctl.annotate", "ctl.copy", "ctl.create"]
     );
     let near = only(&single(
         "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n    controllers: [ctl.text_edit]\n",
@@ -596,7 +621,7 @@ fn packs_exist_and_apply() {
     assert_eq!(error.code, ErrorCode::PackNotApplicable);
     assert_eq!(
         error.suggestions,
-        vec!["ctl.create", "ctl.invoke", "ctl.run"]
+        vec!["ctl.copy", "ctl.create", "ctl.invoke", "ctl.run"]
     );
     let on_unknown = problems(&single(
         "    component: view.nope\n    controllers: [ctl.navigate]\n",
@@ -853,6 +878,85 @@ fn a_tile_map_takes_no_legend_from_its_panel() {
     assert!(!other.message.contains("legend"), "{}", other.message);
 }
 
+#[test]
+fn a_prop_a_component_does_not_take_is_refused_with_what_it_takes_and_a_title_with_where_it_goes() {
+    // Live run 10: a table's `title`, refused twice before its writer
+    // found where a heading goes.
+    let table = |props: &str| {
+        only(&single(&format!(
+            "    component: view.table\n    bind: {{ items: [task] }}\n    props: {props}\n"
+        )))
+    };
+    let titled = table("{ title: Files }");
+    assert_eq!(titled.code, ErrorCode::SchemaViolation);
+    assert_eq!(
+        titled.message,
+        "props/title: the property \"title\" is not allowed; it takes caption, columns, \
+         extensions; a component has no title of its own: the panel's `title` names what it \
+         shows, and where it shares the panel, put it in a tab, whose `title` heads it \
+         (`{tabs: [{title: Files, content: files}, ...]}`)"
+    );
+    assert_eq!(titled.suggestions, ["delete props.title"]);
+    // Any other prop it doesn't take says what it does.
+    let other = table("{ rows: 3 }");
+    assert_eq!(
+        other.message,
+        "props/rows: the property \"rows\" is not allowed; it takes caption, columns, extensions"
+    );
+    assert!(other.suggestions.is_empty(), "{other:?}");
+    // Set by a binding: what it takes, then the note.
+    let bound = only(&single(
+        "    component: view.table\n    bind: { items: [task], title: Files }\n",
+    ));
+    assert_eq!(
+        bound.message,
+        "view.table has no prop \"title\" for a binding to set; it takes caption, columns, \
+         extensions; a component has no title of its own: the panel's `title` names what it \
+         shows, and where it shares the panel, put it in a tab, whose `title` heads it \
+         (`{tabs: [{title: Files, content: files}, ...]}`)"
+    );
+    let catalog = Catalog::builtin();
+    let takes: Vec<&str> = catalog.component("view.tile_grid").unwrap().props["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let legend = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", legend: {} }\n",
+    ));
+    assert_eq!(
+        legend.message,
+        format!(
+            "view.tile_grid has no prop \"legend\" for a binding to set; it takes {}; a tile \
+             map's tiles are its contracts' (its cells name the linked tile set's tiles, cut by \
+             that set's tile_sheet@1 spec), never the panel's: remove it",
+            takes.join(", ")
+        )
+    );
+    // A component that declares the prop is told only what is wrong with
+    // its value: never that it takes none.
+    let mut declares = Catalog::builtin();
+    let table = declares.components.get_mut("view.table").unwrap();
+    table.props["properties"]["title"] = serde_json::json!({"type": "string"});
+    let spec = parse_panel(&single(
+        "    component: view.table\n    bind: { items: [task] }\n    props: { title: 3 }\n",
+    ))
+    .unwrap();
+    let wrong = validate(&spec, &declares, &model());
+    assert_eq!(wrong.len(), 1, "{wrong:#?}");
+    assert!(
+        !wrong[0].message.contains("no title of its own"),
+        "{}",
+        wrong[0].message
+    );
+    assert!(
+        wrong[0].suggestions.is_empty(),
+        "{:?}",
+        wrong[0].suggestions
+    );
+}
+
 /// Every problem with `yaml` against the fixture model knowing `agents`.
 fn errors_with_agents(yaml: &str, agents: &[&str]) -> Vec<(ErrorCode, String)> {
     let spec = parse_panel(yaml).unwrap();
@@ -875,6 +979,41 @@ fn agent_button(params: &str) -> String {
          bind: {{ item: game.sprite/hero, asset: frames }}\n    controllers: \
          [{{ pack: ctl.select_region, into: area }}]\n"
     )
+}
+
+#[test]
+fn a_request_box_and_its_prompt_must_agree() {
+    // An agent button whose params are `params`, its prompt among them.
+    let boxed = |params: &str| {
+        let yaml = agent_button(&format!("agent: artist, {params}")).replace("prompt: Redo, ", "");
+        errors_with_agents(&yaml, &["artist"])
+    };
+    // What the user types goes where the prompt says, whole or in a section.
+    for params in [
+        "input: {}, prompt: \"{{input}}\"",
+        "input: { placeholder: What to change, multiline: false }, prompt: \"Change: {{input}}\"",
+        "input: { optional: true }, prompt: \"Redo{{#input}}: {{input}}{{/input}}\"",
+    ] {
+        assert_eq!(boxed(params), vec![], "{params}");
+    }
+    // A prompt that asks for it with no box to type it in.
+    let unboxed = boxed("prompt: \"{{input}}\"");
+    assert_eq!(unboxed.len(), 1, "{unboxed:?}");
+    assert_eq!(unboxed[0].0, ErrorCode::TemplateError);
+    assert!(unboxed[0].1.contains("this button has none"), "{unboxed:?}");
+    // A box whose text the prompt never uses.
+    let unused = boxed("input: {}, prompt: Redo");
+    assert_eq!(unused.len(), 1, "{unused:?}");
+    assert_eq!(unused[0].0, ErrorCode::TemplateError);
+    assert!(unused[0].1.contains("never says {{input}}"), "{unused:?}");
+    // It is text: nothing is under it.
+    let deeper = boxed("input: {}, prompt: \"{{input}} {{input.title}}\"");
+    assert_eq!(deeper.len(), 1, "{deeper:?}");
+    assert!(deeper[0].1.contains("with no fields"), "{deeper:?}");
+    // The box takes only what it knows.
+    let extra = boxed("input: { rows: 3 }, prompt: \"{{input}}\"");
+    assert_eq!(extra.len(), 1, "{extra:?}");
+    assert_eq!(extra[0].0, ErrorCode::SchemaViolation);
 }
 
 #[test]
@@ -953,6 +1092,25 @@ fn a_run_buttons_command_is_a_command_item() {
     let missing = only(&header("command/tset"));
     assert_eq!(missing.code, ErrorCode::BindingUnresolvable);
     assert_eq!(missing.suggestions, vec!["command/test"]);
+    // It says why: issue #308's designer planned a Run button on a command
+    // item no line had made.
+    assert_eq!(
+        missing.message,
+        "command: there is no command item \"command/tset\""
+    );
+    // A command card bound to an item that isn't there is refused too.
+    let card = "panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n    \
+                component: view.command\n    bind: { item: command/play }\n    controllers: \
+                [ctl.run]\n";
+    let unbound = only(card);
+    assert_eq!(unbound.code, ErrorCode::BindingUnresolvable);
+    assert!(
+        unbound
+            .message
+            .contains("there is no item \"command/play\""),
+        "{}",
+        unbound.message
+    );
     let other = only(&header("doc/readme"));
     assert_eq!(other.code, ErrorCode::ShapeMismatch);
     assert!(other.message.contains("is a doc"), "{}", other.message);
@@ -1263,4 +1421,117 @@ fn a_table_caption_is_a_nonempty_note_of_bounded_length() {
     assert!(!errors(&table("\"   \"")).is_empty());
     assert!(!errors(&table(&format!("\"{}\"", "x".repeat(301)))).is_empty());
     assert!(!errors(&table("3")).is_empty());
+}
+
+#[test]
+fn a_copy_button_names_items_there_are_and_a_kind_that_takes_the_copy() {
+    let panel = |pack: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: main\nselections:\n  asset: {{ kind: brand_asset }}\n  task: {{ kind: task }}\n  region: {{ of: main }}\nheader:\n  - controllers: [{pack}]\ncomponents:\n  - slot: main\n    component: view.image_canvas\n    bind: {{ item: $asset, asset: content }}\n    controllers: [{{ pack: ctl.select_region, into: region }}]\n"
+        )
+    };
+    let clean = [
+        "{ pack: ctl.copy, item: $asset, select: asset }",
+        "{ pack: ctl.copy, item: \"brand_asset/honolulu-shoreline-reference\", select: asset, label: Duplicate }",
+        "{ pack: ctl.copy, item: \"brand_asset/honolulu-shoreline-reference\", onto: $asset, fields: [title], parts: [content], links: [], map: { fields: { title: title } } }",
+        "{ pack: ctl.copy, item: $asset, kind: task, select: task }",
+        "{ pack: ctl.copy, item: $task, onto: $asset, select: asset }",
+    ];
+    for pack in clean {
+        assert_eq!(errors(&panel(pack)), vec![], "{pack}");
+    }
+    let refused: Vec<(&str, ErrorCode, &str)> = vec![
+        (
+            "{ pack: ctl.copy, item: $nope, select: asset }",
+            ErrorCode::UnknownSelection,
+            "item: names no declared selection \"nope\"",
+        ),
+        (
+            "{ pack: ctl.copy, item: $region }",
+            ErrorCode::UnknownSelection,
+            "item: region holds a region, not an item",
+        ),
+        (
+            "{ pack: ctl.copy, item: brand_asset/x }",
+            ErrorCode::BindingUnresolvable,
+            "item: there is no item \"brand_asset/x\"",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: $nope }",
+            ErrorCode::UnknownSelection,
+            "onto: names no declared selection \"nope\"",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: $task, kind: task }",
+            ErrorCode::SchemaViolation,
+            "kind: is a new item's, and onto names the item copied onto: give one",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: archive/old }",
+            ErrorCode::MutationNotPermitted,
+            "archive is locked; its items can't be copied onto here",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: report/weekly }",
+            ErrorCode::MutationNotPermitted,
+            "report is derived; its items can't be copied onto here",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, kind: archive }",
+            ErrorCode::MutationNotPermitted,
+            "archive is locked; its items can't be created here",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, kind: tsk }",
+            ErrorCode::BindingUnresolvable,
+            "there is no kind \"tsk\" to create",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, select: task }",
+            ErrorCode::ShapeMismatch,
+            "task holds task items, but this writes brand_asset items",
+        ),
+        (
+            "{ pack: ctl.copy, item: $asset, onto: $task, select: asset }",
+            ErrorCode::ShapeMismatch,
+            "asset holds brand_asset items, but this writes task items",
+        ),
+    ];
+    for (pack, code, message) in refused {
+        assert_eq!(
+            problems(&panel(pack)),
+            vec![(code, message.to_owned())],
+            "{pack}"
+        );
+    }
+    // An agent button's `copy` names an item there is, or a selection.
+    let handed = [
+        "{ pack: ctl.invoke, agent: a, copy: $asset, prompt: Make a task of it }",
+        "{ pack: ctl.invoke, agent: a, copy: \"brand_asset/honolulu-shoreline-reference\", prompt: Go }",
+    ];
+    for pack in handed {
+        assert_eq!(errors(&panel(pack)), vec![], "{pack}");
+    }
+    assert_eq!(
+        problems(&panel(
+            "{ pack: ctl.invoke, agent: a, copy: $nope, prompt: Go }"
+        )),
+        vec![(
+            ErrorCode::UnknownSelection,
+            "copy: names no declared selection \"nope\"".to_owned()
+        )]
+    );
+    assert_eq!(
+        problems(&panel(
+            "{ pack: ctl.invoke, agent: a, copy: brand_asset/x, prompt: Go }"
+        )),
+        vec![(
+            ErrorCode::BindingUnresolvable,
+            "copy: there is no item \"brand_asset/x\"".to_owned()
+        )]
+    );
+    // A copy of nothing is refused by its params alone.
+    let itemless = problems(&panel("{ pack: ctl.copy, select: asset }"));
+    assert_eq!(itemless.len(), 1, "{itemless:?}");
+    assert_eq!(itemless[0].0, ErrorCode::SchemaViolation);
 }

@@ -140,7 +140,9 @@ impl Service {
             return ModelSlice::Item { item };
         };
         for slot in maps(&def) {
-            let made = item.part(slot).is_some() || record.parts.iter().any(|p| p.slot == slot);
+            // Whether the slot holds any file: its first is as good as any.
+            let made =
+                item.first_part(slot).is_some() || record.parts.iter().any(|p| p.slot == slot);
             if let Some(start) = self.start_of(&catalog, &record, slot).filter(|_| !made) {
                 item.starts.insert(slot.to_owned(), start);
             }

@@ -10,7 +10,7 @@
 //! click sorts, and with `ctl.arrange` a row drags to a new place.
 
 use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
-use panel_spec::slice::{ModelSlice, SliceItem};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem};
 use serde_json::{Value, json};
 
 use crate::fields::{FieldKind, count_rows, from_schema, from_values, humanize, json_text};
@@ -32,6 +32,8 @@ pub const ROW: f32 = 30.0;
 pub const HEADER: f32 = 30.0;
 /// The tallest the rows get before they scroll.
 pub const MAX_ROWS_HEIGHT: f32 = 400.0;
+/// How many rows a table filling its pane shows at least.
+pub const LEAST_ROWS: usize = 4;
 /// A cell's side padding.
 pub const PAD: f32 = 8.0;
 /// The narrowest a column gets.
@@ -78,6 +80,12 @@ pub struct Column {
     /// Whether its rows are files, as the binding says (its kind is `file`
     /// or extends it): a file's name then shows its path.
     pub files: bool,
+    /// What the kind's schema gives a row that has set nothing for it: shown
+    /// as the form shows it ([`with_units`] reads it).
+    pub default: Option<Value>,
+    /// Whether it leads the table: a row with nothing in it is called by its
+    /// title ([`item_title`]) instead, so a row always says which item it is.
+    pub lead: bool,
 }
 
 /// The units a count of bytes is read in, smallest first.
@@ -96,6 +104,7 @@ pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
             let field = fields.iter().find(|field| field.key == column.spec);
             Column {
                 unit: field.and_then(|field| field.unit.clone()),
+                default: field.and_then(|field| field.default.clone()),
                 numeric: field.is_some_and(|field| {
                     matches!(field.kind, FieldKind::Number | FieldKind::Integer)
                 }),
@@ -175,7 +184,11 @@ pub fn with_numbers(columns: Vec<Column>, items: &[SliceItem]) -> Vec<Column> {
 /// 10's Godot table listed bare byte counts).
 pub fn shown(item: &SliceItem, column: &Column) -> String {
     let text = cell_of(item, column);
-    let number = item.fields.get(&column.spec).and_then(Value::as_f64);
+    let number = item
+        .fields
+        .get(&column.spec)
+        .or(column.default.as_ref())
+        .and_then(Value::as_f64);
     match (column.unit.as_deref(), number) {
         (Some("bytes"), Some(bytes)) => match column.size_unit {
             Some(unit) => in_unit(bytes, unit),
@@ -218,7 +231,7 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
         }
         named
     };
-    let columns = specs
+    let columns: Vec<Column> = specs
         .into_iter()
         .map(|spec| Column {
             header: match spec.strip_prefix(PART_STATUS) {
@@ -230,6 +243,16 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             numeric: false,
             size_unit: None,
             files,
+            default: None,
+            lead: false,
+        })
+        .collect();
+    let columns = columns
+        .into_iter()
+        .enumerate()
+        .map(|(at, column)| Column {
+            lead: at == 0,
+            ..column
         })
         .collect();
     let schema = kind_of(cx, items).and_then(|kind| cx.host.kind_schema(kind));
@@ -301,7 +324,15 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem], files: bool) -> Vec<String> {
 /// What `column` shows for `item`, a file's name as its path when the
 /// column's rows are files or the item is one.
 fn cell_of(item: &SliceItem, column: &Column) -> String {
-    cell_as(item, &column.spec, column.files || item.kind == FILE_KIND)
+    let file = column.files || item.kind == FILE_KIND;
+    let text = match (item.fields.get(&column.spec), &column.default) {
+        (None, Some(default)) => value_text(&column.spec, Some(default)),
+        _ => cell_as(item, &column.spec, file),
+    };
+    match column.lead && text.trim().is_empty() {
+        true => item_title(item),
+        false => text,
+    }
 }
 
 /// What a column shows for `item`.
@@ -312,8 +343,10 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
 /// What the column `spec` shows for `item`, a `file`'s name as its path.
 fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
     if let Some(slot) = spec.strip_prefix(PART_STATUS) {
+        // The part a view of the slot shows (a sprite's sheet, not its
+        // index recorded first).
         return item
-            .part(slot)
+            .media_part(slot)
             .map_or("not made yet", |part| part_status_text(part.status))
             .to_owned();
     }
@@ -332,16 +365,21 @@ fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
                 (name, _) => name.unwrap_or_default().to_owned(),
             }
         }
-        _ => match item.fields.get(spec) {
-            Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
-            // A list of objects by how many, as "6 tiles", not as JSON
-            // (live run 2026-11-10's tile sets).
-            Some(Value::Array(rows)) if !rows.is_empty() && rows.iter().all(Value::is_object) => {
-                count_rows(rows.len(), &humanize(spec), None)
-            }
-            Some(value) => json_text(value),
-            None => String::new(),
-        },
+        _ => value_text(spec, item.fields.get(spec)),
+    }
+}
+
+/// What a cell of the field `spec` shows for its `value`, empty for none.
+fn value_text(spec: &str, value: Option<&Value>) -> String {
+    match value {
+        Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
+        // A list of objects by how many, as "6 tiles", not as JSON
+        // (live run 2026-11-10's tile sets).
+        Some(Value::Array(rows)) if !rows.is_empty() && rows.iter().all(Value::is_object) => {
+            count_rows(rows.len(), &humanize(spec), None)
+        }
+        Some(value) => json_text(value),
+        None => String::new(),
     }
 }
 
@@ -398,9 +436,11 @@ impl ViewComponent for Table {
         state: &mut ComponentState,
     ) -> ViewResponse {
         // The note is shown in every state, under the table, and the rows
-        // leave it room.
+        // leave it room: the table's bottom edge, the space after it and
+        // the note's lines.
         let note = caption(ui, cx.theme, props);
-        let reserved = note.as_ref().map_or(0.0, |galley| galley.size().y + INSET);
+        let under = ui.spacing().item_spacing.y + INSET;
+        let reserved = note.as_ref().map_or(0.0, |galley| galley.size().y + under);
         let out = self.table(ui, cx, slice, props, state, reserved);
         if let Some(galley) = note {
             ui.add_space(INSET);
@@ -430,6 +470,7 @@ impl Table {
             return ViewResponse::default();
         };
         let theme = cx.theme;
+        let top = ui.cursor().top();
         let kept = super::with_extensions(items, props);
         let items = kept.as_slice();
         if items.is_empty() {
@@ -473,6 +514,12 @@ impl Table {
                 header_hit =
                     header(ui, cx, columns, &widths, marked).and_then(|at| kept.get(at).copied());
                 let arrange = cx.needs.reorder && sort.is_none();
+                // It grows: in its pane, it needs what stands over its rows,
+                // a few of them, its bottom edge and its note.
+                let few = order.len().min(LEAST_ROWS) as f32 * ROW;
+                let edge = INSET + 1.0;
+                let least = ui.cursor().top() - top + few + edge + reserved;
+                crate::view::keep_least_height(ui, cx, least);
                 let (most, least) =
                     rows_height(cx.fill, ui.available_height() - reserved, order.len());
                 let busy = busy_items(cx);
@@ -700,6 +747,30 @@ pub fn badge_inset(columns: &[Column], widths: &[f32]) -> f32 {
     }
 }
 
+/// The column a running row's badge sits at the end of: the last, or the
+/// one before a numeric last column ([`badge_inset`]).
+pub fn badge_column(columns: &[Column]) -> usize {
+    let last = columns.len().saturating_sub(1);
+    match columns.last() {
+        Some(column) if column.numeric => last.saturating_sub(1),
+        _ => last,
+    }
+}
+
+/// The room a running row's badge takes at the end of its column, a
+/// little space before it included.
+fn badge_room(ui: &Ui, theme: &crate::Theme) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        RUNNING_BADGE.to_owned(),
+        theme.font(theme.caption_size),
+        theme.pending,
+    );
+    galley.size().x + BADGE_CHROME + PAD / 2.0
+}
+
+/// What a running badge adds around its word: its dot and its ends.
+pub const BADGE_CHROME: f32 = 16.0;
+
 /// Where a text of `text_width` starts in `column`'s cell of `width` at
 /// `left`: after its padding, or, for a numeric column, flush right of what
 /// it leaves clear (`gutter`).
@@ -781,6 +852,37 @@ pub fn row_hover(item: &SliceItem, cut: &[&Column], left_out: &[Column]) -> Opti
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// Why each part a status column of `columns` shows of `item` reads out of
+/// date because its file no longer meets what the item asks of it now
+/// ([`panel_spec::slice::SliceSpec::unmet`]), a line each in the
+/// contract's own words (`Music is out of date: expected ..., found ...`),
+/// each problem about a place in the file said at it, as its other tellings
+/// say it (`at /grid/0/1: expected ...`). Nothing for a part that reads
+/// otherwise.
+pub fn out_of_date(item: &SliceItem, columns: &[Column]) -> Vec<String> {
+    let slots = columns
+        .iter()
+        .filter_map(|column| column.spec.strip_prefix(PART_STATUS));
+    slots
+        .filter_map(|slot| {
+            let part = item.media_part(slot)?;
+            let unmet = &item.specs.get(slot)?.unmet;
+            let why: Vec<String> = unmet
+                .iter()
+                .map(|error| {
+                    let what = format!("expected {}, found {}", error.expected, error.actual);
+                    match error.pointer.is_empty() {
+                        true => what,
+                        false => format!("at {}: {what}", error.pointer),
+                    }
+                })
+                .collect();
+            let stale = part.status == PartStatus::Stale && !why.is_empty();
+            stale.then(|| format!("{} is out of date: {}", humanize(slot), why.join("; ")))
+        })
+        .collect()
+}
+
 /// One row; its response (click, hover, drag). What it can't show whole
 /// (its cut cells, the `left_out` columns) is told on hover, and is its
 /// accessibility value, so a reader or a headless listing of the panel
@@ -807,9 +909,15 @@ fn row(
     }
     let mut left = rect.left();
     let mut cut = Vec::new();
+    // A running row's badge has its own room at the end of the column it
+    // sits in: that column's text stops short of it.
+    let badge = running.then(|| (badge_column(columns), badge_room(ui, theme)));
     for (place, (column, width)) in columns.iter().zip(widths).enumerate() {
         let text = shown(item, column);
-        let gutter = right_gutter(columns, place);
+        let gutter = match badge {
+            Some((at, room)) if at == place => right_gutter(columns, place) + room,
+            _ => right_gutter(columns, place),
+        };
         let room = width - 2.0 * PAD - gutter;
         let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), room);
         if short {
@@ -833,7 +941,9 @@ fn row(
         label = format!("{label} ({RUNNING_BADGE})");
     }
     let cut: Vec<&Column> = cut.iter().map(|at| &columns[*at]).collect();
-    let hidden = row_hover(item, &cut, left_out);
+    let mut lines: Vec<String> = row_hover(item, &cut, left_out).into_iter().collect();
+    lines.extend(out_of_date(item, columns));
+    let hidden = (!lines.is_empty()).then(|| lines.join("\n"));
     let told = hidden.clone();
     response.widget_info(move || egui::WidgetInfo {
         current_text_value: told.clone(),

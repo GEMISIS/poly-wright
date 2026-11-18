@@ -18,12 +18,12 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
 use polywright_core::agent_versions::AgentChange;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::NoticeTone;
 use polywright_core::creation::AgentOutcome;
 use polywright_core::decision::{
@@ -117,6 +117,8 @@ impl Service {
         }
         let creator = self.catalog.agent_creator.clone();
         let task = DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist: creator.id.clone(),
             title: "Design a specialist".to_string(),
             task: creator_task(&args),
@@ -132,6 +134,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         };
         let after = After::Design(Box::new(args));
@@ -293,7 +296,7 @@ impl Service {
         };
         let specialist = ProjectSpecialist {
             stages: Vec::new(),
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             ..proposed.specialist
         };
         if let Err(error) = self.store.save_specialist(&specialist) {
@@ -425,6 +428,9 @@ impl Service {
             .specialists
             .iter()
             .map(|specialist| AgentSummary {
+                // One whose models are picked for each task says so where
+                // its model would be.
+                models_note: models_note(specialist),
                 id: specialist.id.clone(),
                 name: specialist.name.clone(),
                 description: specialist.description.clone(),
@@ -477,6 +483,7 @@ impl Service {
                 })
                 .unwrap_or_default();
             let mut summary = AgentSummary {
+                models_note: None,
                 id: specialist.id,
                 name: specialist.name,
                 description: specialist.description,
@@ -552,7 +559,7 @@ pub(crate) fn user_decision(
 ) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId::generate(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: conversation.cloned(),
         task: None,
         summary,
@@ -847,6 +854,13 @@ pub(crate) fn as_definition(specialist: &ProjectSpecialist) -> SpecialistDefinit
         read_only: specialist.read_only,
         graph,
     }
+}
+
+/// How `definition`'s models are picked, when it names none of its own
+/// ([`SpecialistDefinition::models_per_task`]): the media editor's.
+pub(crate) fn models_note(definition: &SpecialistDefinition) -> Option<String> {
+    let note = polywright_agents::media_editor::MODELS_NOTE;
+    definition.models_per_task().then(|| note.to_owned())
 }
 
 #[cfg(test)]

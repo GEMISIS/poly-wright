@@ -17,7 +17,8 @@ fn full_jobs() -> Value {
             "kinds": ["enemy"],
             "files": ["enemies/slime.toml"],
             "agents": ["sprite-artist"],
-            "commands": ["godot --headless --quit"]
+            "commands": ["godot --headless --quit"],
+            "no_command": ""
         }],
         "notes": "Levels change most."
     })
@@ -83,6 +84,176 @@ fn the_deriver_only_reads_and_answers_in_json_after_an_open_study() {
 }
 
 #[test]
+fn the_deriver_is_given_the_jobs_there_are_and_told_to_keep_their_ids() {
+    // Issue #358: worked out again, the jobs came back under other ids.
+    let graph = &catalog().job_deriver.graph;
+    let input = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .find(|input| input["name"] == "current_jobs")
+        .expect("the jobs there are");
+    assert_ne!(input["required"], true, "the first time there are none");
+    assert_eq!(input["binds"][0]["region"], "current_jobs");
+    let study = prompt_words(designer_stage(graph, "study"));
+    for phrase in [
+        "When `current_jobs` is there",
+        "keep the id and title of every job that still stands",
+        "change a job only where the project changed",
+        "give a new id only to a job that is new",
+        "leave a job out only when what it worked on is gone",
+        "Record each job that still stands in `jobs_found` with the id and title \
+         `current_jobs` gives it, and say which jobs are new",
+    ] {
+        assert!(study.contains(phrase), "{phrase:?} in {study}");
+    }
+    let jobs = prompt_words(designer_stage(graph, "jobs"));
+    let phrase = "When `current_jobs` is there, a job `jobs_found` records under an id from it \
+                  keeps that id and title exactly; only a job that is new gets a new id";
+    assert!(jobs.contains(phrase), "{phrase:?} in {jobs}");
+}
+
+#[test]
+fn the_deriver_asks_for_one_job_per_action_with_whole_command_lines() {
+    // Issue #268: one job "Build and run the game" with the commands
+    // `cmake`, `c++` and `run`, and a job for the tasks the app shows.
+    let graph = &catalog().job_deriver.graph;
+    let study = prompt_words(designer_stage(graph, "study"));
+    for phrase in [
+        "One job per action, named by its verb: Build, Run, Test, Export, never \"Build and run\".",
+        "Its commands are the lines one press runs, in the order they run (configure, then \
+         build).",
+        // A README's `a && b` came back as one line, which no button ran.
+        "They run without a shell: where the files join steps with `&&` (`cmake -S . -B build \
+         && cmake --build build`), give each step as a line of its own, in that order, and \
+         never a line with a pipe, a redirect or a variable.",
+        "Each is a whole line that does the job when run as it is from the project root, taken \
+         from the project's own files: a build preset, a script (by its path), a target its \
+         build file defines, a step its README states",
+        "A tool's name alone only when running it alone does the job (`make` in a project with \
+         a Makefile), never one that only prints how to use it (`cmake`, `c++`, `npm`); and \
+         never a guess",
+        "list no command, and say in `jobs_found` which job has none and why",
+        "Give no job to what PolyWright already shows (its tasks, decisions and agents' work",
+    ] {
+        assert!(study.contains(phrase), "{phrase:?} in {study}");
+    }
+    // Its examples come from more than one kind of project.
+    for example in [
+        "`cmake --build --preset debug`",
+        "`npm run dev`",
+        "`./tools/render.sh chapter-3`",
+        "`make docs`",
+    ] {
+        assert!(study.contains(example), "{example}");
+    }
+    let jobs = prompt_words(designer_stage(graph, "jobs"));
+    assert!(
+        jobs.contains("commands the whole lines `jobs_found` holds, none when it found none"),
+        "{jobs}"
+    );
+    assert!(jobs.contains("with each job that has no command and why"));
+    assert!(!jobs.contains("commands exactly as the inputs give them"));
+}
+
+#[test]
+fn the_deriver_reads_the_starting_setup_and_says_why_a_job_has_no_command() {
+    // Issue #308: the jobs were worked out on an empty tree, so the run
+    // and test jobs came back with no command and nothing said why.
+    let graph = &catalog().job_deriver.graph;
+    let inputs = graph["inputs"].as_array().expect("inputs");
+    let proposal = inputs
+        .iter()
+        .find(|input| input["name"] == "proposal")
+        .expect("a proposal input");
+    assert_eq!(proposal["binds"][0]["region"], "proposal");
+    let study = prompt_words(designer_stage(graph, "study"));
+    for phrase in [
+        "through `kinds`, `workflow`, `project_map`, `proposal` and the files.",
+        // Review of #308: the proposal is what was asked for, not what
+        // was made.
+        "A line the starting setup in `proposal` names counts when what it runs is in the \
+         files (its script in the package file, its target in the build file, its program \
+         there); where they differ the files win, and with no files to check it against it \
+         counts as it stands.",
+        "when neither the files nor `proposal` name such a line, list no command",
+        "(its `no_command`, such as \"no project file names a run line\")",
+    ] {
+        assert!(study.contains(phrase), "{phrase:?} in {study}");
+    }
+    let jobs = prompt_words(designer_stage(graph, "jobs"));
+    assert!(
+        jobs.contains(
+            "no_command, for a job that runs a command (a build, a run, the tests) and has none, \
+             why in a few words (\"no project file names a run line\"), \"\" for any other job."
+        ),
+        "{jobs}"
+    );
+}
+
+#[test]
+fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
+    // Issue #268: four tabs, three cards of one name, three logs and
+    // paragraphs of caveats, for a build and a run.
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let plan = prompt_words(designer_stage(graph, "plan"));
+    for phrase in [
+        "Size each panel to its job. A job that only runs something stays small: a build is a \
+         Build button and a Run button, not tabs, cards and logs.",
+        "A panel a person works in (making, tuning or playing what the project makes: \"a place \
+         to work on the game\") is a workspace.",
+        "a request box for the agent that changes it (ctl.invoke with `input`, so the user says \
+         what they want in their own words)",
+        "Never stand in for the thing with its source files or with a document about it",
+        "a panel a person works in starts from `workspace`. A preset is where a panel starts, \
+         never all it may hold",
+        "and so does one about what PolyWright already shows (its tasks, decisions, agents and \
+         conversations have views of their own): plan no table, tab or panel for them unless \
+         `request` asks for one.",
+        "Each command item `workflow` lists that a job runs gets one Run button (ctl.run), and \
+         one only, labelled with the command's title (Build, Run tests), on the panel of the \
+         job that runs it.",
+        "A Run button or view.command card is planned only on a command item `workflow` lists, \
+         never on one that isn't there: nothing in this run can make one. A job `jobs` says has \
+         no command yet gets no Run button and no command card; it gets no panel either only \
+         when `jobs` says so.",
+        "and no view.log of a command (that lists the item's changes, not what it printed) \
+         unless `request` asks for one.",
+        "A command `workflow` says was not made gets no button.",
+        "go in the brief for the writer to report, never as text on the panel.",
+    ] {
+        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
+    }
+    assert!(!plan.contains("Every job that runs a command gets a Run button"));
+    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
+    for phrase in [
+        "Add every control the brief asks for and none it doesn't: one Run button per command, \
+         no view.log unless the brief asks for one.",
+        "A workspace keeps its live view, its editable values and its request box (ctl.invoke \
+         with `input`); never swap any of them for a document or a row of fixed-prompt buttons.",
+        "put it in left_out only, never as text on the panel (no `caption` or `description` \
+         about it)",
+    ] {
+        assert!(writer.contains(phrase), "{phrase:?} in {writer}");
+    }
+    for gone in [
+        "set the table's `caption` prop",
+        "so the note is visible on the panel",
+    ] {
+        assert!(!writer.contains(gone), "{gone}");
+    }
+    // The guide says the same, and its check-runner is one card, no log.
+    let guide = crate::guide::panel_guide();
+    assert!(!guide.contains("caption: \"Owner unavailable"));
+    assert!(guide.contains("never as text on the panel"));
+    let (_, runner) = guide.split_once("\n## check-runner\n").unwrap();
+    let (runner, _) = runner.split_once("\n## ").unwrap_or((runner, ""));
+    assert!(runner.contains("view.command"), "{runner}");
+    assert!(!runner.contains("view.log"), "{runner}");
+}
+
+#[test]
 fn the_jobs_schema_matches_their_type() {
     let schema = answer_schema(&catalog().job_deriver);
     let full = full_jobs();
@@ -94,12 +265,21 @@ fn the_jobs_schema_matches_their_type() {
         properties(job),
         value_keys(&serde_json::to_value(&derived.jobs[0]).unwrap())
     );
-    let wrong =
-        json!({"jobs": [{"id": "a", "title": "A", "frequency": "hourly", "need": "panel"}]});
+    let wrong = json!({"jobs": [{"id": "a", "title": "A", "frequency": "hourly", "need": "panel",
+                                  "no_command": ""}]});
     assert!(
         check(&schema, &wrong, "jobs").is_err(),
         "frequencies are closed"
     );
+    // Review of #308: the deriver must say why a job has no command, or
+    // that it doesn't apply ("").
+    assert!(required(job).contains("no_command"), "{job}");
+    let unsaid =
+        json!({"jobs": [{"id": "a", "title": "A", "frequency": "daily", "need": "panel"}]});
+    assert!(check(&schema, &unsaid, "jobs").is_err());
+    let said = json!({"jobs": [{"id": "a", "title": "A", "frequency": "daily", "need": "panel",
+                                "no_command": ""}]});
+    check(&schema, &said, "jobs").expect("\"\" when it doesn't apply");
 }
 
 #[test]
@@ -182,6 +362,34 @@ fn no_agent_the_project_does_not_have_is_started_given_a_job_or_handed_work() {
     let rule = "An agent `setup` marks \"(not available: ...)\" or \"(not wanted: ...)\" is not \
                 in the project: plan no hand-off to or from it.";
     assert!(creator.contains(rule), "{creator}");
+}
+
+#[test]
+fn the_model_designer_names_a_field_that_sets_a_spec_value_as_the_spec_reads_it() {
+    // Live run 9: the designer gave a music kind a `length` field and its
+    // part a fixed `seconds`, so the field set nothing.
+    let catalog = catalog();
+    let design = prompt_words(designer_stage(&catalog.model_designer.graph, "design"));
+    for rule in [
+        // PolyWright gives the field; the value goes in the spec.
+        "PolyWright gives a kind a field for every value its parts' specs give, under the name \
+         the spec reads it from: the parameter's own name (`seconds`, `width`), or \
+         `<part>_<parameter>` when two of the kind's parts take a parameter of that name. Each \
+         item starts from the spec's value and may set its own.",
+        "put the value in the part's spec; you need not declare the field.",
+        // One declared is held to the name, the type and the kind's value.
+        "When you do declare one (for its description), use that name, the contract's type for \
+         it and no default of its own.",
+        "Never another word for it (`length`, `duration`), and never a field for a value the \
+         spec doesn't give: such a field sets nothing, and check_model refuses it.",
+    ] {
+        assert!(design.contains(rule), "{rule}\n{design}");
+    }
+    // It sits with the part-spec guidance, before the refs.
+    let at = |words: &str| design.find(words).expect(words);
+    let says = at("PolyWright gives a kind a field");
+    assert!(at("- `spec`:") < says && says < at("A ref is"));
+    assert!(!design.contains("give the kind that field under that name"));
 }
 
 #[test]

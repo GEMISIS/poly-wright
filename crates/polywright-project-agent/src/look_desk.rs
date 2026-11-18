@@ -23,12 +23,18 @@
 //! while a look found something blocking, once more after the writer
 //! rewrote it, told what it was to fix ([`LookRequest::repairing`]). A
 //! panel counts as repaired only when a later look finds nothing
-//! blocking ([`unrepaired`]): written again is not repaired. Live run 12's
+//! blocking ([`LookVerdict::left`]): written again is not repaired. Live run 12's
 //! writers had one repair round: two panels' second looks still found
 //! problems their writers then fixed, and nothing looked again. Any other look
 //! at a panel already judged asks nothing more. A verdict that doesn't come
 //! in time is written by the tool itself as [`Judged::Unjudged`], so the
 //! wait happens once.
+//!
+//! A panel written again after a look that found something blocking,
+//! while looks remain, is owed one more ([`owed`]). When its writer submits
+//! without it, PolyWright takes it as the panel lands, through the same
+//! desk ([`place`], [`wait_for`]), so the look never rests on the writer asking
+//! (live run 10's writer submitted instead).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -83,6 +89,25 @@ pub(crate) struct LookRequest {
     /// again to fix: empty on a first look.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) repairing: Vec<LookFinding>,
+}
+
+impl LookRequest {
+    /// A look, for `brief`, at the panel whose file in the workspace at
+    /// `work` reads `text`: known by its look key (its spec and the
+    /// documents it binds, [`crate::run_docs::RunDocs::look_key`]), with
+    /// its title and description, its round and what it is to check again
+    /// left for [`place`] to say. Why not, when `text` is no panel.
+    pub(crate) fn for_file(work: &Path, text: &str, brief: String) -> Result<Self, String> {
+        let file = polywright_core::panel::from_text(text).map_err(|error| error.to_string())?;
+        Ok(Self {
+            hash: crate::run_docs::RunDocs::new(work).look_key(text),
+            title: file.title,
+            description: file.description,
+            brief,
+            round: 0,
+            repairing: Vec::new(),
+        })
+    }
 }
 
 /// What a finding asks the panel's writer to do.
@@ -194,6 +219,11 @@ pub(crate) struct LookVerdict {
     /// ([`LookRequest::repairing`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) repairing: Vec<LookFinding>,
+    /// What the panel is for, as the look was told it
+    /// ([`LookRequest::brief`]): the look owed when the panel lands is told
+    /// it again ([`owed`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) brief: String,
 }
 
 /// How a verdict that couldn't be judged starts, before why.
@@ -211,15 +241,25 @@ impl LookVerdict {
             summary: format!("{UNJUDGED}{why}"),
             round: 0,
             repairing: Vec::new(),
+            brief: String::new(),
         }
     }
 
-    /// It as the answer to `request`: its round, and what that look was
-    /// to check again.
+    /// It as the answer to `request`: its round, what that look was to
+    /// check again, and what the panel is for.
     pub(crate) fn answering(mut self, request: &LookRequest) -> Self {
         self.round = request.round;
         self.repairing.clone_from(&request.repairing);
+        self.brief.clone_from(&request.brief);
         self
+    }
+
+    /// Whether the panel it judged may be looked at once more when it is
+    /// written again: the look judged it, and looks remain ([`MOST_LOOKS`]).
+    /// One that found it good is looked at again too: a file changed after
+    /// its look passed is not known to be the panel that passed.
+    pub(crate) fn looks_left(&self) -> bool {
+        self.judged != Judged::Unjudged && self.round.max(1) < MOST_LOOKS
     }
 
     /// What would polish the panel it judged, when nothing blocks it: what
@@ -232,19 +272,12 @@ impl LookVerdict {
     }
 }
 
-/// What blocks the panel `id` in the workspace at `work` that is not
-/// known to be repaired: the problems of its last look when that found
-/// any, whatever was written since (a rewrite no look checked is not known
-/// to fix them); what its first look found when the look after its repair
-/// couldn't judge it. `None` when its last look found nothing blocking, or
-/// it had none.
-pub(crate) fn unrepaired(work: &Path, id: &str) -> Option<Vec<LookFinding>> {
-    read_verdict(work, id).and_then(|verdict| verdict.left())
-}
-
 impl LookVerdict {
-    /// What it leaves blocking, not known to be repaired
-    /// ([`unrepaired`]).
+    /// What it leaves blocking that is not known to be repaired: its
+    /// problems when it found any, whatever was written since (a rewrite no
+    /// look checked is not known to fix them); what the look before it
+    /// found when it was the look after a repair and couldn't judge it.
+    /// `None` when it found nothing blocking.
     pub(crate) fn left(&self) -> Option<Vec<LookFinding>> {
         match self.judged {
             Judged::Repair => Some(self.problems.clone()),
@@ -252,35 +285,91 @@ impl LookVerdict {
             Judged::Good | Judged::Unjudged => None,
         }
     }
+
+    /// Why it couldn't judge its panel, as its summary says after
+    /// [`UNJUDGED`], with no closing stop.
+    pub(crate) fn unjudged_why(&self) -> &str {
+        let said = self.summary.trim();
+        let why = said.strip_prefix(UNJUDGED).unwrap_or(said);
+        why.trim_end_matches('.')
+    }
 }
 
 /// How the looks leave a panel as it was finally written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// Nothing they found blocking is left, or none looked.
-    Clear,
+    /// A look at it as it was finally written found nothing blocking: the
+    /// only standing that is ready to use.
+    Passed,
     /// A look at it as it was finally written found these blocking.
     Unrepaired(Vec<LookFinding>),
-    /// Written again after its last look found these blocking, or the look
-    /// after its repair couldn't judge it: not looked at again after its
-    /// last change, so not known either way (live run 9's designer fixed
-    /// its panels in a last write, after its looks ran out).
-    Unlooked(Vec<LookFinding>),
+    /// No look judged it as it was finally written, so it is not known
+    /// either way: none was taken, it was written again after its last
+    /// look (live run 9's designer fixed its panels in a last write, after
+    /// its looks ran out), or its last look couldn't judge it (the
+    /// magic-demo Gameplay panel, whose summary called it ready to use).
+    /// `why` says why no look judged it, in a sentence.
+    Unlooked {
+        /// What its last look found blocking, or was to check again.
+        found: Vec<LookFinding>,
+        /// Why no look judged it as finally written.
+        why: String,
+    },
 }
 
+/// Why a panel was not looked at again: its looks were spent.
+pub(crate) const LOOKS_SPENT: &str = "It was looked at as often as a panel is.";
+
+/// Why a panel was not looked at again: no look could be asked for.
+pub(crate) const LOOK_UNASKED: &str = "Its look couldn't be asked for.";
+
+/// Why a panel was not looked at: no look of it was ever taken.
+pub(crate) const NEVER_LOOKED: &str = "No look of it was taken.";
+
 /// How the looks at panel `id` in the workspace at `work` leave it as
-/// finally written, `text`: unrepaired only when a look at that very file
-/// found it blocked.
-pub(crate) fn standing(work: &Path, id: &str, text: &str) -> Standing {
+/// finally written, known by `key` (its spec and the documents it binds,
+/// [`crate::run_docs::RunDocs::look_key`]): passed or unrepaired only when
+/// a look at that very panel said so.
+pub(crate) fn standing(work: &Path, id: &str, key: &str) -> Standing {
     let Some(verdict) = read_verdict(work, id) else {
-        return Standing::Clear;
+        return Standing::Unlooked {
+            found: Vec::new(),
+            why: NEVER_LOOKED.to_string(),
+        };
     };
-    match verdict.left() {
-        None => Standing::Clear,
-        Some(left) if verdict.judged == Judged::Repair && verdict.hash == panel_hash(text) => {
-            Standing::Unrepaired(left)
-        }
-        Some(left) => Standing::Unlooked(left),
+    match verdict.judged {
+        Judged::Good if verdict.hash == key => Standing::Passed,
+        Judged::Repair if verdict.hash == key => Standing::Unrepaired(verdict.problems),
+        _ => Standing::Unlooked {
+            why: unlooked_why(&verdict),
+            found: verdict.left().unwrap_or_default(),
+        },
+    }
+}
+
+/// Why `verdict`, the last look at a panel written again since or one
+/// that couldn't judge it, is the last: the look couldn't judge it, and
+/// why; its looks were spent; or no look could be asked for.
+fn unlooked_why(verdict: &LookVerdict) -> String {
+    match verdict.judged {
+        Judged::Unjudged => format!(
+            "Its last look couldn't judge it: {}.",
+            verdict.unjudged_why()
+        ),
+        _ if !verdict.looks_left() => LOOKS_SPENT.to_string(),
+        _ => LOOK_UNASKED.to_string(),
+    }
+}
+
+/// What the look panel `id` in the workspace at `work` is owed, as finally
+/// written (known by `key`), is told the panel is for, as its last look
+/// was: no look judged that file, and one can still be had (none was taken
+/// yet, or the last one judged another file and looks remain). `None` when
+/// none is owed.
+pub(crate) fn owed(work: &Path, id: &str, key: &str) -> Option<String> {
+    match read_verdict(work, id) {
+        None => Some(String::new()),
+        Some(last) => (last.looks_left() && last.hash != key).then_some(last.brief),
     }
 }
 
@@ -316,7 +405,9 @@ pub(crate) fn read_verdict(work: &Path, id: &str) -> Option<LookVerdict> {
 /// Leave `verdict` on panel `id` in the workspace at `work`, its request
 /// taken away first: a look asked again once the verdict is seen is never
 /// the one taken away. One that can't be written is only logged: the
-/// check then stops waiting at [`LOOK_WAIT`].
+/// check then stops waiting at [`LOOK_WAIT`]. A workspace that is gone
+/// gets none: a look that ended after its task's copy was closed (one
+/// taken as the task landed, past its wait) never makes the copy again.
 pub(crate) fn write_verdict(work: &Path, id: &str, verdict: &LookVerdict) {
     let (Some(file), Some(request)) = (
         desk_file(work, id, "verdict"),
@@ -324,6 +415,9 @@ pub(crate) fn write_verdict(work: &Path, id: &str, verdict: &LookVerdict) {
     ) else {
         return tracing::warn!(panel = %id, "a look verdict for no panel's id was not written");
     };
+    if !work.is_dir() {
+        return tracing::info!(panel = %id, "a look ended after its workspace was closed");
+    }
     let _ = std::fs::remove_file(request);
     let text = serde_json::to_string_pretty(verdict).expect("a verdict is JSON");
     let written =
@@ -355,8 +449,9 @@ pub(crate) fn requests(work: &Path) -> Vec<(String, LookRequest)> {
 /// Have the service look at panel `id`, whose file in the workspace at
 /// `work` hashes to `request.hash`, and wait up to `wait` for the verdict,
 /// reading every `poll`. A `wait` of zero asks for no look. A panel judged
-/// already in this build, under another hash, is looked at once more when
-/// that look found it blocked (told what to check again), and never after.
+/// already in this build, under another hash, is looked at once more while
+/// looks remain (told what the look before found blocking, to check
+/// again), and never after a look that couldn't judge it.
 pub(crate) fn ask(
     work: &Path,
     id: &str,
@@ -367,40 +462,91 @@ pub(crate) fn ask(
     if wait.is_zero() {
         return Looked::Skipped;
     }
+    match place(work, id, request) {
+        Placed::Answered(known) => Looked::Verdict(known),
+        Placed::Skipped => Looked::Skipped,
+        Placed::Asked(request) => {
+            Looked::Verdict(wait_for(work, id, &request, Instant::now() + wait, poll))
+        }
+    }
+}
+
+/// What leaving a request for a look on the desk came to ([`place`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Placed {
+    /// The file it names is judged already: its verdict.
+    Answered(LookVerdict),
+    /// No look is asked: the panel was judged under another hash, and is
+    /// not looked at again, or the request couldn't be left.
+    Skipped,
+    /// It was left, as its round and what it is to check again say.
+    Asked(LookRequest),
+}
+
+impl Placed {
+    /// The request left, when one was.
+    pub(crate) fn asked(self) -> Option<LookRequest> {
+        match self {
+            Placed::Asked(request) => Some(request),
+            Placed::Answered(_) | Placed::Skipped => None,
+        }
+    }
+}
+
+/// Leave `request` for a look at panel `id` in the workspace at `work`,
+/// with its round and what the look before found blocking, as [`ask`]
+/// does before it waits. PolyWright's own looks as a task's panels land
+/// leave every request first and wait after, so they are judged together
+/// ([`crate::panels`]).
+pub(crate) fn place(work: &Path, id: &str, request: &LookRequest) -> Placed {
     let mut request = request.clone();
     match read_verdict(work, id) {
-        Some(known) if known.hash == request.hash => return Looked::Verdict(known),
-        Some(known) if known.judged == Judged::Repair && known.round.max(1) < MOST_LOOKS => {
+        Some(known) if known.hash == request.hash => return Placed::Answered(known),
+        Some(known) if known.looks_left() => {
             request.round = known.round.max(1) + 1;
             request.repairing = known.problems;
         }
-        Some(_) => return Looked::Skipped,
+        Some(_) => return Placed::Skipped,
         None => request.round = 1,
     }
-    let request = &request;
     let Some(file) = desk_file(work, id, "request") else {
-        return Looked::Skipped;
+        return Placed::Skipped;
     };
-    let text = serde_json::to_string_pretty(request).expect("a request is JSON");
+    let text = serde_json::to_string_pretty(&request).expect("a request is JSON");
     let asked =
         std::fs::create_dir_all(work.join(LOOK_DIR)).and_then(|()| std::fs::write(&file, text));
-    if asked.is_err() {
-        return Looked::Skipped;
+    match asked {
+        Ok(()) => Placed::Asked(request),
+        Err(_) => Placed::Skipped,
     }
-    let started = Instant::now();
+}
+
+/// The verdict on the file `request` names, for panel `id` in the
+/// workspace at `work`, read every `poll` until `deadline`; past it, one
+/// that says the look wasn't judged in time, left on the desk so the wait
+/// happens once.
+pub(crate) fn wait_for(
+    work: &Path,
+    id: &str,
+    request: &LookRequest,
+    deadline: Instant,
+    poll: Duration,
+) -> LookVerdict {
     loop {
         if let Some(known) = read_verdict(work, id).filter(|known| known.hash == request.hash) {
-            return Looked::Verdict(known);
+            return known;
         }
-        if started.elapsed() >= wait {
-            let late = LookVerdict::unjudged(&request.hash, "its look wasn't judged in time")
-                .answering(request);
+        if Instant::now() >= deadline {
+            let late = LookVerdict::unjudged(&request.hash, LATE).answering(request);
             write_verdict(work, id, &late);
-            return Looked::Verdict(late);
+            return late;
         }
         std::thread::sleep(poll);
     }
 }
+
+/// Why a look whose verdict didn't come within its wait wasn't judged.
+pub(crate) const LATE: &str = "its look wasn't judged in time";
 
 #[cfg(test)]
 pub(crate) mod tests;

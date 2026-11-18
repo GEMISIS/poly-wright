@@ -40,6 +40,7 @@ pub mod creation;
 pub mod help;
 pub mod input;
 pub mod keyboard;
+pub mod panel_proposals;
 pub mod render;
 pub mod reply;
 pub mod state;
@@ -409,6 +410,10 @@ mod coverage_tests;
 #[cfg(test)]
 #[path = "asks_tests.rs"]
 mod asks_tests;
+
+#[cfg(test)]
+#[path = "jobs_tests.rs"]
+mod jobs_tests;
 
 #[cfg(test)]
 #[path = "setup_over_tests.rs"]

@@ -48,6 +48,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
     let running = ctx.model.creation.running();
+    let why = ctx.model.creation.pause;
     // The action first, from the right: in a narrow window the sentence
     // gives way to it, and is whole in its tooltip.
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -61,9 +62,9 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             status_dot(ui, Tone::Warning, false);
             ui.label(Text::BodyStrong.color(TITLE, p.text));
-            let rest = Text::Callout.color(paused_rest(running), p.text_secondary);
+            let rest = Text::Callout.color(paused_rest(why, running), p.text_secondary);
             ui.add(Label::new(rest).truncate())
-                .on_hover_text(paused_note(running));
+                .on_hover_text(paused_note(why, running));
         });
     });
 }

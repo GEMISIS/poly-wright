@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel::{PanelFile, PanelStorage, write_panel};
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskStatus};
@@ -23,6 +23,7 @@ fn a_scope_says_what_may_change_and_what_is_context() {
     let scope = Scope {
         panels: ids(&["roadmap"]),
         new: 1,
+        in_place: false,
         existing: ids(&["architecture", "roadmap", "tests"]),
     };
     assert_eq!(
@@ -47,6 +48,7 @@ fn a_scope_lets_in_its_panels_and_as_many_new_ones_as_it_allows() {
         panels: ids(&["roadmap"]),
         new: 2,
         existing: ids(&["roadmap", "tests"]),
+        in_place: false,
     };
     let mut owned = scope.panels.clone();
     assert_eq!(scope.refuses("roadmap", &mut owned), None);
@@ -121,7 +123,7 @@ fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
         workdir: "/w".into(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,
@@ -177,10 +179,34 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
             panels: ids(&["open-todos", "roadmap", "tests"]),
             new: NEW_PANELS,
             existing: existing.clone(),
+            in_place: false,
         }
     );
     let none = service.designer_scope(&["A new panel"]);
     assert!(none.panels.is_empty());
+
+    // A task the Project Agent dispatched changes the panels it names in
+    // place and adds none. PolyWright's line saying so names no panel:
+    // only the task's own words do.
+    let line = crate::proposals::IN_PLACE;
+    let in_place = service.designer_scope(&["Retitle the roadmap", line]);
+    assert_eq!(
+        in_place,
+        Scope {
+            panels: ids(&["roadmap"]),
+            new: 0,
+            existing: existing.clone(),
+            in_place: true,
+        }
+    );
+    // The panel it names is its own, and no new one is.
+    let mut owned = BTreeSet::new();
+    assert_eq!(in_place.refuses("roadmap", &mut owned), None);
+    assert_eq!(owned, ids(&["roadmap"]));
+    assert_eq!(
+        in_place.refuses("fresh", &mut owned).as_deref(),
+        Some("this run may create at most 0 new panels")
+    );
 
     // A new project's starting panels, PolyWright's own task: new panels
     // only, even when its title names one.
@@ -195,6 +221,8 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
 fn launch(specialist: &str) -> Launch {
     Launch {
         args: DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist: specialist.to_string(),
             title: "A tests panel".to_string(),
             task: "Show how the tests stand.".to_string(),
@@ -210,6 +238,7 @@ fn launch(specialist: &str) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         },
         definition: polywright_backend::SpecialistDefinition {
@@ -391,8 +420,10 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
     let unit = Rig::new(Vec::new()).unit();
     let lander = &unit.rig.lander;
     let record = designer_task(None, "Roadmap");
+    // The roadmap panel it added shows docs/roadmap.md.
     let gathered = || Gathered {
         added: vec![("roadmap".to_string(), "Roadmap".to_string())],
+        shown_docs: ["docs/roadmap.md".to_string()].into(),
         ..Gathered::default()
     };
     // Without its workspace, the task says it could not be checked.
@@ -421,6 +452,7 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         &record.id,
         vec![
             Landed::Added("docs/roadmap.md".to_string()),
+            Landed::Added("docs/unshown.md".to_string()),
             Landed::Modified("src/App.tsx".to_string()),
             Landed::Added(".polywright/panels/tests.yaml".to_string()),
             Landed::Modified("package.json".to_string()),
@@ -430,10 +462,12 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
     unit.service.fence(&record, &mut fenced);
     assert_eq!(fenced.reverted, [".polywright/panels/tests.yaml"]);
     assert_eq!(fenced.kept_out, ["package.json", "src/App.tsx"]);
+    // A document no panel that lands shows goes back, named.
+    assert_eq!(fenced.docs_back, ["docs/unshown.md"]);
     assert_eq!(fenced.unfenced, None);
     assert_eq!(
         lander.calls().last().unwrap(),
-        "revert task_d .polywright/panels/tests.yaml package.json src/App.tsx"
+        "revert task_d .polywright/panels/tests.yaml package.json src/App.tsx docs/unshown.md"
     );
 
     // When they cannot be put back, or listed, the task says so.
@@ -474,7 +508,10 @@ fn a_fence_that_cannot_put_back_lands_only_what_it_allows() {
         ],
     );
     lander.fail("revert");
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered {
+        shown_docs: ["docs/roadmap.md".to_string()].into(),
+        ..Gathered::default()
+    };
     unit.service.fence(&record, &mut gathered);
     assert_eq!(gathered.allowed, Some(vec!["docs/roadmap.md".to_string()]));
     gathered.hold(&mut record);

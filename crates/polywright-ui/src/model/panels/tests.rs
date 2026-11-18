@@ -27,6 +27,8 @@ fn ask(run: u64) -> RunAsk {
         scripts: Vec::new(),
         category: "check".to_owned(),
         can_remember: true,
+        asked_in: None,
+        panel_title: "T".to_owned(),
     }
 }
 
@@ -179,10 +181,90 @@ fn refusals_approvals_and_runs_follow_the_list() {
         panel: "b".to_owned(),
         errors: Vec::new(),
     });
+    assert!(panels.take_refused().contains("b"));
+    // What the host only has to say is shown where a refusal is, and
+    // gives up nothing the panel waits on.
+    let note = panel_spec::PanelError::new(
+        panel_spec::ErrorCode::SchemaViolation,
+        "k/a was copied without its part sprite: a.png is not there",
+    )
+    .note();
+    panels.apply(PanelEvent::Noted {
+        panel: "b".to_owned(),
+        notes: vec![note.clone()],
+    });
+    assert!(panels.take_refused().is_empty());
+    assert_eq!(panels.refusals["b"], [note]);
     // A panel gone takes what it had.
     panels.apply(PanelEvent::Listed(vec![hosted("a")]));
     assert!(panels.running.is_empty() && panels.approvals.is_empty());
     assert!(panels.answering.is_empty() && panels.refusals.is_empty());
+}
+
+#[test]
+fn a_job_asked_for_in_the_chat_waits_there_and_on_its_panel_and_one_answer_closes_both() {
+    let mut panels = Panels::default();
+    let here = ConversationId("conv_1".to_owned());
+    let elsewhere = ConversationId("conv_2".to_owned());
+    let chat = |run, asked_in: &ConversationId| RunAsk {
+        asked_in: Some(asked_in.clone()),
+        ..ask(run)
+    };
+    // A press's approval stays on its panel.
+    panels.apply(PanelEvent::Approval {
+        panel: "play".to_owned(),
+        ask: ask(1),
+    });
+    panels.apply(PanelEvent::Approval {
+        panel: "play".to_owned(),
+        ask: chat(5, &here),
+    });
+    panels.apply(PanelEvent::Approval {
+        panel: "checks".to_owned(),
+        ask: chat(3, &here),
+    });
+    // Asked for in another conversation: shown there, and on its panel.
+    panels.apply(PanelEvent::Approval {
+        panel: "checks".to_owned(),
+        ask: chat(8, &elsewhere),
+    });
+    let shown = |panels: &Panels, open| -> Vec<(String, u64)> {
+        panels
+            .chat_approvals(open)
+            .into_iter()
+            .map(|(panel, ask)| (panel.to_owned(), ask.run))
+            .collect()
+    };
+    let at = |panel: &str, run| (panel.to_owned(), run);
+    assert_eq!(
+        shown(&panels, Some(&here)),
+        [at("checks", 3), at("play", 5)]
+    );
+    assert_eq!(shown(&panels, Some(&elsewhere)), [at("checks", 8)]);
+    assert!(shown(&panels, None).is_empty(), "no conversation open");
+    assert_eq!(panels.approvals["checks"].len(), 2);
+    assert_eq!(panels.approvals["play"].len(), 2);
+    // Answered in the chat: the same command the panel sends, answering
+    // in both places until the worker closes it, then gone from both.
+    panels.sent(&PanelCommand::Approve {
+        panel: "play".to_owned(),
+        run: 5,
+        verdict: RunVerdict::Once,
+    });
+    assert!(panels.answering.contains(&("play".to_owned(), 5)));
+    panels.apply(PanelEvent::ApprovalClosed {
+        panel: "play".to_owned(),
+        run: 5,
+    });
+    assert_eq!(panels.chat_approvals(Some(&here)).len(), 1);
+    assert_eq!(panels.approvals["play"].len(), 1, "the press's stays");
+    // Answered on the panel: gone from the chat as well.
+    panels.apply(PanelEvent::ApprovalClosed {
+        panel: "checks".to_owned(),
+        run: 3,
+    });
+    assert!(panels.chat_approvals(Some(&here)).is_empty());
+    assert_eq!(panels.chat_approvals(Some(&elsewhere)).len(), 1);
 }
 
 #[test]
@@ -234,6 +316,9 @@ fn action(item: &str, state: panel_spec::ActionState) -> Action {
         state,
         title: "artist".to_owned(),
         since_ms: 1,
+        said: String::new(),
+        output: String::new(),
+        step: None,
     }
 }
 

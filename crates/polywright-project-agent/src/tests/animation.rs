@@ -7,6 +7,7 @@ use std::io::Cursor;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_core::item::ItemRecord;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::StateStore;
@@ -52,6 +53,35 @@ states = [{ name = "wiggle", frames = 2 }]
     .iter()
     .map(|text| toml::from_str(text).unwrap())
     .collect()
+}
+
+/// The knight, a hero, written in the project at `root` with its sprite
+/// kept as one sheet beside its index: a key pose, an idle of two frames
+/// and a walk of three, every frame `color`. The knight, and its sheet's
+/// path.
+pub(crate) fn knight_sheet(root: &std::path::Path, color: [u8; 4]) -> (ItemRecord, String) {
+    use polywright_core::kind::animation::files::{self, Animation, Strip};
+    let catalog = polywright_core::kind::KindCatalog::with_project(animated_kinds()).0;
+    let spec = catalog.slot("hero", "sprite").unwrap().animation().unwrap();
+    let frame = || RgbaImage::from_pixel(4, 4, Rgba(color));
+    let strip = |name: &str, count: usize| Strip {
+        name: name.to_owned(),
+        fps: None,
+        looping: true,
+        frames: (0..count).map(|_| frame()).collect(),
+    };
+    let animation = Animation {
+        key: Some(frame()),
+        states: vec![strip("idle", 2), strip("walk", 3)],
+    };
+    let mut knight = item("hero/knight");
+    let layout = polywright_core::kind::Layout::new("art/heroes", "{id}/{slot}.{ext}");
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let sprite = ("sprite", &spec);
+    files::write(root, &mut knight, sprite, &layout, &animation, &registry).unwrap();
+    let sheet = files::picture_part(Some(root), &knight, "sprite", "image/").unwrap();
+    let sheet = knight.parts[sheet].path.as_str().to_owned();
+    (knight, sheet)
 }
 
 /// An agent that draws `kind`'s pictures, designed as the storyboard
@@ -191,6 +221,25 @@ fn an_animated_part_s_agent_runs_on_the_frames_graph() {
 }
 
 #[test]
+fn a_part_asked_to_be_made_again_is_made_by_its_maker_not_the_editor() {
+    // The knight's sprite is there already; asked to make it again, the
+    // Project Agent dispatches the animator with target and slot, and the
+    // animator runs its whole job, never the media editor.
+    let rig = dispatching(animator("hero"), json!({"slot": "sprite"}));
+    let (knight, _) = knight_sheet(&rig.project.root, [0, 0, 255, 255]);
+    rig.store.inner.save_item(&knight).unwrap();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the knight again from scratch");
+    h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    assert_eq!(request.specialist, "hero-animator");
+    let stages = names(&request.graph);
+    assert!(stages.iter().any(|stage| stage == "key_pose"), "{stages:?}");
+    h.stop();
+}
+
+#[test]
 fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     use polywright_core::kind::animation::job::AnimationAsk;
     let rig = Rig::new(Vec::new());
@@ -218,7 +267,13 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     ] {
         std::fs::create_dir_all(root.join("art/heroes/knight")).unwrap();
         std::fs::write(root.join(path), &bytes).unwrap();
-        sheet.push(part("sprite", path, "image/png", &bytes));
+        // The index is JSON, the rest pictures: only a JSON the slice can
+        // carry is an index.
+        let mime = match path.ends_with(".json") {
+            true => "application/json",
+            false => "image/png",
+        };
+        sheet.push(part("sprite", path, mime, &bytes));
     }
     knight.parts = sheet;
     rig.store.inner.save_item(&knight).unwrap();

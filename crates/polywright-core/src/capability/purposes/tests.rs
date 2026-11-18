@@ -342,3 +342,46 @@ fn no_media_model_of_the_snapshot_is_verified_for_code_or_prose() {
     assert!(seen > 10);
     assert_eq!(fitness("gemini-3.1-pro-preview", "code"), Fitness::Verified);
 }
+
+#[test]
+fn editing_a_file_is_a_purpose_of_its_medium_and_only_known_editors_are_verified() {
+    assert_eq!(edit_of("image/png"), "image_edit");
+    assert_eq!(edit_of("audio/wav"), "audio_edit");
+    assert_eq!(edit_of("Video/MP4"), "video_edit");
+    // The picture models Leviath sends an edit for.
+    for id in [
+        "gpt-image-1",
+        "chatgpt-image-latest",
+        "gemini-3-pro-image-preview",
+        "nano-banana-pro-preview",
+        "gemini-nano-banana-2.1",
+        "grok-imagine-image",
+        "muse-image-1.0",
+    ] {
+        assert_eq!(fitness(id, "image_edit"), Fitness::Verified, "{id}");
+    }
+    // Speech and conversation models take and give sound, but never edit it.
+    for id in [
+        "gpt-audio-mini",
+        "gpt-realtime-2",
+        "gpt-4o-mini-tts",
+        "grok-tts",
+    ] {
+        assert_eq!(fitness(id, "audio_edit"), Fitness::Unfit, "{id}");
+    }
+    assert_eq!(
+        fitness("grok-imagine-video", "video_edit"),
+        Fitness::Verified
+    );
+    // Nothing else is known either way.
+    assert_eq!(fitness("imagen-4", "image_edit"), Fitness::Unverified);
+    assert_eq!(fitness("gemini-4-argon", "image_edit"), Fitness::Unverified);
+    assert_eq!(fitness("acme-sound-1", "audio_edit"), Fitness::Unverified);
+    assert_eq!(fitness("gemini-omni-1", "video_edit"), Fitness::Unverified);
+    let editors: Vec<String> = makers("image_edit")
+        .into_iter()
+        .map(|m| m.provider)
+        .collect();
+    assert_eq!(editors, ["openai", "google", "grok", "meta"]);
+    assert!(makers("audio_edit").is_empty());
+}

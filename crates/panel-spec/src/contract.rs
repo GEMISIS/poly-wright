@@ -117,6 +117,29 @@ pub struct ContractError {
     pub actual: String,
     /// How to fix it, in a sentence.
     pub fix: String,
+    /// The spec's parameters whose values a file is held to here, when one
+    /// of them is the reason it is refused (`seconds` for a sound's length,
+    /// `width` and `height` for a picture's size); empty otherwise. Whoever
+    /// knows the kind and the item says who sets each one: the item, by a
+    /// field of its own, or the kind, for every item.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<String>,
+    /// Which way what was measured falls outside what it is held to, when
+    /// that is the problem (a sound shorter or longer than its spec
+    /// admits); `None` otherwise. Two findings off the same way at the same
+    /// check are the same shortfall, whatever each measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<Off>,
+}
+
+/// Which way a measured value falls outside what it is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Off {
+    /// Less than it admits: a sound too short.
+    Under,
+    /// More than it admits: a sound too long.
+    Over,
 }
 
 impl ContractError {
@@ -127,13 +150,29 @@ impl ContractError {
             expected: expected.into(),
             actual: actual.into(),
             fix: String::new(),
+            params: Vec::new(),
+            off: None,
         }
+    }
+
+    /// It, its measured value `off` the way given ([`ContractError::off`]).
+    #[must_use]
+    pub fn off(mut self, off: Off) -> Self {
+        self.off = Some(off);
+        self
     }
 
     /// It, with how to fix it.
     #[must_use]
     pub fn fix(mut self, fix: impl Into<String>) -> Self {
         self.fix = fix.into();
+        self
+    }
+
+    /// It, held to the spec's `params` ([`ContractError::params`]).
+    #[must_use]
+    pub fn held_by(mut self, params: &[&str]) -> Self {
+        self.params = params.iter().map(|param| (*param).to_owned()).collect();
         self
     }
 
@@ -352,6 +391,20 @@ impl Contract {
         matches!(self, Self::TileMap | Self::Values | Self::Data)
     }
 
+    /// The list of its spec whose elements are each named once (a tile
+    /// sheet's `tiles`, a sprite's `states`, a picture set's `pieces`),
+    /// when it has one: a kind's field for it is marked so
+    /// ([`schema::UNIQUE_MARK`]), and an item that names one twice is
+    /// refused when it is saved, not when its part is made.
+    pub fn named_once(self) -> Option<&'static str> {
+        match self {
+            Self::Image => Some("pieces"),
+            Self::TileSheet => Some("tiles"),
+            Self::SpriteAnimation => Some("states"),
+            _ => None,
+        }
+    }
+
     /// The parameters it is made and read by, as a JSON Schema object.
     pub fn spec_schema(self) -> Value {
         let properties = match self {
@@ -419,6 +472,30 @@ impl Contract {
         }
     }
 
+    /// The parameters whose value names one of the kind's refs, through
+    /// which the part is read: a map's `tileset` names the link to the set
+    /// whose tiles its cells name. What the link points at is part of what
+    /// the part is held to.
+    pub const fn links(self) -> &'static [&'static str] {
+        match self {
+            Self::TileMap => &["tileset"],
+            _ => &[],
+        }
+    }
+
+    /// The other names a kind's field might give its spec's `param`,
+    /// meaning the same: a sound's or clip's `seconds` is its `length` or
+    /// `duration`. An item sets a parameter only by the field its own name
+    /// gives, so a field of one of these names sets nothing, which the
+    /// kind's design check says. Empty for a parameter with no other name.
+    pub fn other_names(self, param: &str) -> &'static [&'static str] {
+        match (self, param) {
+            (Self::Audio | Self::Video, "seconds") => &["length", "duration"],
+            (Self::Audio, "loop") => &["looping", "loops"],
+            _ => &[],
+        }
+    }
+
     /// The JSON Schema its file holds to, for a JSON part (the tile map,
     /// the values file) or a sprite's index; `None` for media.
     pub fn file_schema(self) -> Option<Value> {
@@ -454,15 +531,11 @@ pub fn schemas() -> Value {
 }
 
 /// `layers` (contract-wide first, then a kind's values, then an item's)
-/// merged into one spec for `contract`, each parameter the last layer's
-/// that gives it, with the schema's defaults for the rest; then checked
-/// for `need`: the schema, the parameters `need` requires, and the
-/// contract's own rules.
-pub fn resolve(
-    contract: Contract,
-    layers: &[&Map<String, Value>],
-    need: Need,
-) -> Result<Value, Vec<ContractError>> {
+/// merged into one spec for `contract`, unchecked: each parameter the last
+/// layer's that gives it (a null gives nothing), with the schema's
+/// defaults for the rest. What [`resolve`] checks, and what a part is held
+/// to.
+pub fn layered(contract: Contract, layers: &[&Map<String, Value>]) -> Map<String, Value> {
     let schema = contract.spec_schema();
     let mut spec = Map::new();
     for (name, property) in schema["properties"].as_object().into_iter().flatten() {
@@ -477,7 +550,18 @@ pub fn resolve(
             }
         }
     }
-    let spec = Value::Object(spec);
+    spec
+}
+
+/// [`layered`], then checked for `need`: the schema, the parameters
+/// `need` requires, and the contract's own rules.
+pub fn resolve(
+    contract: Contract,
+    layers: &[&Map<String, Value>],
+    need: Need,
+) -> Result<Value, Vec<ContractError>> {
+    let schema = contract.spec_schema();
+    let spec = Value::Object(layered(contract, layers));
     let mut errors = from_schema(schema::validate(&schema, &spec), &spec);
     for name in contract.required(need) {
         if spec.get(*name).is_none() {
@@ -690,23 +774,26 @@ fn unreadable_spec(contract: ContractRef) -> ContractError {
 
 /// `facts` as a picture (its size and whether it has an alpha channel),
 /// or the problem that it is no picture for `contract`.
-fn picture(contract: ContractRef, facts: &FileFacts) -> Result<(u32, u32, bool), ContractError> {
+fn picture(
+    contract: ContractRef,
+    facts: &FileFacts,
+) -> Result<(u32, u32, bool), Box<ContractError>> {
     match facts {
         FileFacts::Image {
             width,
             height,
             alpha,
         } => Ok((*width, *height, *alpha)),
-        other => Err(wrong_kind(contract, other)),
+        other => Err(Box::new(wrong_kind(contract, other))),
     }
 }
 
 /// `facts` as a JSON document, or the problem that it is none for
 /// `contract`.
-fn document(contract: ContractRef, facts: &FileFacts) -> Result<&Value, ContractError> {
+fn document(contract: ContractRef, facts: &FileFacts) -> Result<&Value, Box<ContractError>> {
     match facts {
         FileFacts::Json(doc) => Ok(doc),
-        other => Err(wrong_kind(contract, other)),
+        other => Err(Box::new(wrong_kind(contract, other))),
     }
 }
 
@@ -722,30 +809,35 @@ pub fn check(
     let found = match contract.contract {
         Contract::Image => match facts {
             FileFacts::Pieces(names) => Ok(image::check_pieces(spec, names)),
-            _ => picture(contract, facts).map(|(width, height, alpha)| {
-                let Some(image) = image::ImageSpec::of(spec) else {
-                    return vec![unreadable_spec(contract)];
-                };
-                let mut errors = image::check_size((width, height), image.size());
-                if image.alpha && !alpha {
-                    errors.push(
-                        ContractError::new(
-                            "",
-                            "a picture with a transparent background (an alpha channel)",
-                            "one without an alpha channel",
-                        )
-                        .fix("make it again on a transparent background, kept as a PNG"),
-                    );
-                }
-                errors
-            }),
+            _ => picture(contract, facts)
+                .map_err(|error| *error)
+                .map(|(width, height, alpha)| {
+                    let Some(image) = image::ImageSpec::of(spec) else {
+                        return vec![unreadable_spec(contract)];
+                    };
+                    let mut errors = image::check_size((width, height), image.size());
+                    if image.alpha && !alpha {
+                        errors.push(
+                            ContractError::new(
+                                "",
+                                "a picture with a transparent background (an alpha channel)",
+                                "one without an alpha channel",
+                            )
+                            .fix("make it again on a transparent background, kept as a PNG")
+                            .held_by(&["alpha"]),
+                        );
+                    }
+                    errors
+                }),
         },
-        Contract::TileSheet => picture(contract, facts).map(|(width, height, _)| {
-            match tile_sheet::SheetSpec::of(spec) {
-                Some(sheet) => tile_sheet::check_picture((width, height), &sheet),
-                None => vec![unreadable_spec(contract)],
-            }
-        }),
+        Contract::TileSheet => {
+            picture(contract, facts)
+                .map_err(|error| *error)
+                .map(|(width, height, _)| match tile_sheet::SheetSpec::of(spec) {
+                    Some(sheet) => tile_sheet::check_picture((width, height), &sheet),
+                    None => vec![unreadable_spec(contract)],
+                })
+        }
         Contract::SpriteAnimation => {
             let Some(sprite) = sprite::SpriteSpec::of(spec) else {
                 return vec![unreadable_spec(contract)];
@@ -758,18 +850,19 @@ pub fn check(
                 other => Err(wrong_kind(contract, other)),
             }
         }
-        Contract::TileMap => {
-            document(contract, facts).map(|doc| match tile_map::MapSpec::of(spec) {
+        Contract::TileMap => document(contract, facts)
+            .map_err(|error| *error)
+            .map(|doc| match tile_map::MapSpec::of(spec) {
                 Some(map) => tile_map::read(doc, &map, linked.tiles.as_deref())
                     .err()
                     .unwrap_or_default(),
                 None => vec![unreadable_spec(contract)],
-            })
-        }
-        Contract::Values => {
-            document(contract, facts).map(|doc| values::check(doc, linked.fields.as_ref()))
-        }
+            }),
+        Contract::Values => document(contract, facts)
+            .map_err(|error| *error)
+            .map(|doc| values::check(doc, linked.fields.as_ref())),
         Contract::Data => document(contract, facts)
+            .map_err(|error| *error)
             .map(|doc| from_schema(schema::validate(&spec["schema"], doc), doc)),
         Contract::Audio => match facts {
             FileFacts::Audio { seconds, .. } => Ok(match media::AudioSpec::of(spec) {

@@ -730,6 +730,59 @@ fn a_markdown_file_previews_with_its_graphs() {
 }
 
 #[test]
+fn a_markdown_preview_keeps_to_a_narrow_window() {
+    let _trace = tracing_guard();
+    let size = egui::vec2(900.0, 580.0);
+    let mut rig = super::Setup {
+        size,
+        ..super::Setup::default()
+    }
+    .build()
+    .loaded();
+    rig.emit(Event::MessageAdded {
+        conversation: conv(),
+        message: text(Who::Agent, REPLY),
+    });
+    rig.harness.run();
+    rig.set_focused(true);
+    rig.click("the doc");
+    rig.commands();
+    let chain = (0..6)
+        .map(|at| format!("n{at}[Step number {at}]"))
+        .collect::<Vec<_>>()
+        .join(" --> ");
+    let words = "Every plan lives in the local store first, so it works offline, and \
+                 the relay only ever sees encrypted changes on their way.";
+    rig.emit(Event::FileOpened {
+        path: "docs/sync.md".to_owned(),
+        content: FileContent::Text(format!(
+            "# Sync\n\n{words}\n\n```mermaid\nflowchart LR\n  {chain}\n```\n"
+        )),
+    });
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.click("Preview");
+    // The text wraps inside the window, and the chart is drawn whole in
+    // the document: all six steps, none past the window's right edge (the
+    // page scrolls to the ones under its bottom).
+    let paragraph = rig.harness.get_by_label(words).rect();
+    assert!(paragraph.right() <= size.x, "{paragraph:?}");
+    let shown: Vec<egui::Rect> = (0..6)
+        .filter_map(|at| {
+            rig.harness
+                .query_by_label(&format!("Step number {at}"))
+                .map(|node| node.rect())
+        })
+        .collect();
+    assert_eq!(shown.len(), 6, "{shown:?}");
+    assert!(
+        shown
+            .iter()
+            .all(|rect| rect.left() >= 0.0 && rect.right() <= size.x),
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn a_message_about_a_file_shows_it_and_opens_it() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();

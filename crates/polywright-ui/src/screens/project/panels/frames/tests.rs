@@ -177,3 +177,27 @@ fn a_frame_is_asked_at_its_fingerprint_and_an_older_answer_is_dropped() {
             .is_some()
     );
 }
+
+#[test]
+fn a_video_whose_frames_failed_is_called_so() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    // Never asked of: not failed.
+    assert!(!frames.failed(("a", "b")));
+    frames.frame("p", AT, None, (0, Pace::Still));
+    assert!(!frames.failed(AT));
+    frames.arrived(&egui, NONE, 0, Err("no decoder".to_owned()));
+    assert!(frames.failed(AT));
+    assert!(!frames.failed(("a", "b")));
+}
+
+#[test]
+fn a_video_that_showed_a_frame_is_not_failed_by_a_later_one() {
+    let egui = Context::default();
+    let frames = VideoFrames::default();
+    frames.frame("p", AT, None, (0, Pace::Still));
+    frames.frame("p", AT, None, (100, Pace::Still));
+    frames.arrived(&egui, NONE, 0, shot(2));
+    frames.arrived(&egui, NONE, 100, Err("the tail".to_owned()));
+    assert!(!frames.failed(AT));
+}

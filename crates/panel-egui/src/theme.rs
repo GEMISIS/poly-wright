@@ -147,7 +147,7 @@ impl Theme {
     /// amber, what broke red, anything else quiet.
     pub fn status(&self, word: &str) -> Color32 {
         match word.to_ascii_lowercase().as_str() {
-            "ready" | "ok" | "done" | "passed" | "made" | "idle" => self.ok,
+            "ready" | "ok" | "done" | "passed" | "succeeded" | "made" | "idle" => self.ok,
             "working" | "running" | "pending" | "queued" | "busy" => self.pending,
             "waiting"
             | "waiting_on_you"
@@ -156,7 +156,7 @@ impl Theme {
             | "needs_review"
             | "invalid"
             | "breaks its contract" => self.warn,
-            "failed" | "error" | "broken" | "blocked" | "can't run" => self.error,
+            "failed" | "timed_out" | "error" | "broken" | "blocked" | "can't run" => self.error,
             "info" => self.info,
             _ => self.text_tertiary,
         }

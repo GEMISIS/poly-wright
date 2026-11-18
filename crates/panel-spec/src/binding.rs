@@ -38,22 +38,48 @@ pub enum ItemRef {
     Key(String),
     /// `$name`: whatever the selection `name` holds.
     Selection(String),
+    /// `$name.link`: the item that the one the selection `name` holds
+    /// links to through `link`, the first when it links to several. What
+    /// a part beside a list shows of what the picked item owns (a
+    /// system's tuning numbers), following the list as `$name` does.
+    Linked {
+        /// The selection whose item is followed.
+        selection: String,
+        /// The link (ref slot) name.
+        link: String,
+    },
 }
 
 impl ItemRef {
-    /// Parse `text`: `$name` is a selection, anything else a key.
+    /// Parse `text`: `$name` is a selection, `$name.link` what its item
+    /// links to, anything else a key.
     pub fn parse(text: &str) -> ItemRef {
-        match text.strip_prefix('$') {
-            Some(name) => ItemRef::Selection(name.to_owned()),
-            None => ItemRef::Key(text.to_owned()),
+        let Some(name) = text.strip_prefix('$') else {
+            return ItemRef::Key(text.to_owned());
+        };
+        match name.split_once('.') {
+            Some((selection, link)) => ItemRef::Linked {
+                selection: selection.to_owned(),
+                link: link.to_owned(),
+            },
+            None => ItemRef::Selection(name.to_owned()),
         }
     }
 
-    /// The selection name, for a `$name` reference.
+    /// The selection it reads, for a `$name` or `$name.link` reference.
     pub fn selection(&self) -> Option<&str> {
         match self {
             ItemRef::Selection(name) => Some(name),
+            ItemRef::Linked { selection, .. } => Some(selection),
             ItemRef::Key(_) => None,
+        }
+    }
+
+    /// The link it follows from its selection's item, for `$name.link`.
+    pub fn link(&self) -> Option<&str> {
+        match self {
+            ItemRef::Linked { link, .. } => Some(link),
+            _ => None,
         }
     }
 }
@@ -63,6 +89,7 @@ impl fmt::Display for ItemRef {
         match self {
             ItemRef::Key(key) => f.write_str(key),
             ItemRef::Selection(name) => write!(f, "${name}"),
+            ItemRef::Linked { selection, link } => write!(f, "${selection}.{link}"),
         }
     }
 }
@@ -104,12 +131,13 @@ pub enum Source {
     Named(String),
     /// One item.
     Item(ItemRef),
-    /// Every item of a kind whose fields equal `filter`'s values.
+    /// Every item of a kind whose fields match `filter`.
     Items {
         /// The kind.
         kind: String,
-        /// Field values every item must have (`{status: open}`); empty for
-        /// all.
+        /// Field values every item must have (`{status: open}`), or one of
+        /// a list of them (`{status: [open, held]}`; a list field holds
+        /// one), matched as a ref's `where` is; empty for all.
         filter: Map<String, Value>,
     },
     /// The items `from`'s link `link` points at.

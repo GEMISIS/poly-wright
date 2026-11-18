@@ -56,6 +56,9 @@ pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";
 /// How the panel designer's `request` starts at creation.
 pub(crate) const STARTING_REQUEST: &str = "The starting panels for this new project.";
 
+/// How the proposal the user accepted starts, in the starting request.
+pub(crate) const ACCEPTED_LEAD: &str = "The proposal the user accepted:";
+
 /// The Panels step while the designer surveys and plans.
 pub(crate) const PLANNING: &str = "Planning panels";
 
@@ -242,6 +245,8 @@ impl Service {
         };
         self.launch(Launch {
             args: DispatchArgs {
+                copy: Vec::new(),
+                repairing: None,
                 specialist: PANEL_DESIGNER.to_string(),
                 title: title.to_string(),
                 task: task.to_string(),
@@ -257,6 +262,7 @@ impl Service {
                 slot: None,
                 count: None,
                 missing: false,
+                file: None,
                 inputs: Default::default(),
             },
             definition,
@@ -388,7 +394,7 @@ pub(crate) fn storage_word(storage: PanelStorage) -> &'static str {
 /// before its files do.
 pub(crate) fn starting_request(args: &ProposeProjectArgs) -> String {
     let mut request = format!(
-        "{STARTING_REQUEST}\n\nThe proposal the user accepted:\nName: {}\nDescription: {}\n\
+        "{STARTING_REQUEST}\n\n{ACCEPTED_LEAD}\nName: {}\nDescription: {}\n\
          Kind: {}\nTools: {}\nWhy: {}",
         args.name,
         args.description,

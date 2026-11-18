@@ -258,12 +258,12 @@ fn a_worker_s_cost_is_unknown_once_a_call_goes_unpriced() {
         tree_run(
             "w1",
             "a",
-            json!({ "costUsd": "0.25", "costPricedUsd": "0.25", "unpricedCalls": 0 }),
+            json!({ "costUsd": "0.25", "costPricedUsd": "0.25", "unknownCalls": 0 }),
         ),
         tree_run(
             "w2",
             "b",
-            json!({ "costUsd": null, "costPricedUsd": "0.1", "unpricedCalls": 2 }),
+            json!({ "costUsd": null, "costPricedUsd": "0.1", "unknownCalls": 2 }),
         ),
         tree_run("w3", "c", Value::Null),
     ]);

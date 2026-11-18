@@ -111,6 +111,10 @@ pub fn describe(mutation: &Mutation) -> String {
             Some(path) => format!("made {field} of {item} follow {name} in {path}"),
             None => format!("unbound {field} of {item} from {name}"),
         },
+        Mutation::CopyItem { from, onto, .. } => match onto {
+            Some(onto) => format!("copied {from} onto {onto}"),
+            None => format!("copied {from}"),
+        },
     }
 }
 
@@ -190,6 +194,9 @@ impl ViewComponent for Log {
         let mut newest: Vec<_> = entries.iter().collect();
         newest.sort_by_key(|entry| std::cmp::Reverse(entry.seq));
         let mut out = ViewResponse::default();
+        // It grows: in its pane it needs a few entries.
+        let few = newest.len().min(super::table::LEAST_ROWS) as f32 * ROW;
+        crate::view::keep_least_height(ui, cx, few);
         let height = log_height(cx.fill, ui.available_height(), newest.len());
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("entries"))

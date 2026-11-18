@@ -75,28 +75,18 @@ impl Service {
     /// Give the model designer's task `task`, working in `copy`, a desk
     /// that reads (its `check_model` is the context server's, which holds
     /// each sound's or clip's length to the desk's ceilings), and declare
-    /// the context tools on `graph`. A task a panel request started to add
-    /// kinds ([`crate::tasks::After::Kinds`]) has the project's kinds on
-    /// its desk, which its model is checked beside ([`crate::kinds_first`]).
+    /// the context tools on `graph`.
     pub(crate) fn model_desk(
         &self,
         task: &polywright_core::TaskId,
         copy: &std::path::Path,
         graph: &mut serde_json::Value,
     ) {
-        let adds = self.state().tasks.get(task).is_some_and(|live| {
-            let after = live.caller.as_ref().map(|caller| &caller.after);
-            matches!(after, Some(crate::tasks::After::Kinds(_)))
-        });
         let desk = polywright_context::stage::RunDesk {
             run: task.0.clone(),
             agent: self.catalog.model_designer.id.clone(),
             workspace: Some(copy.to_path_buf()),
             ceilings: self.ceilings(),
-            kinds: match adds {
-                true => self.store.load_kinds().unwrap_or_default(),
-                false => Vec::new(),
-            },
             ..polywright_context::stage::RunDesk::default()
         };
         if let Err(error) = self.open_desk(&desk, graph, crate::context_mcp::Access::Read) {

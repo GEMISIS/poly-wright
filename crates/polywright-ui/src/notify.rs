@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use polywright_core::TaskId;
+use polywright_core::worker::SetupPause;
 
 use crate::model::alerts::Alert;
 
@@ -71,9 +72,15 @@ pub(crate) fn notification(alert: &Alert, name: &str, root: &Path) -> Notificati
             "Setting it up finished. Open it to start working.".to_string(),
             None,
         ),
-        Alert::SetupPaused => (
+        Alert::SetupPaused(SetupPause::ReadBack) => (
             format!("Setting up “{name}” is paused"),
             "Nothing new starts until you continue. Open it to continue setting up.".to_string(),
+            None,
+        ),
+        Alert::SetupPaused(SetupPause::StartingSetup) => (
+            format!("Setting up “{name}” is paused"),
+            "Its starting setup didn't make it into the project. Open it to continue setting up."
+                .to_string(),
             None,
         ),
         Alert::TaskEnded {
@@ -149,10 +156,21 @@ mod tests {
     #[test]
     fn a_paused_setup_says_what_it_waits_for() {
         assert_eq!(
-            words(Alert::SetupPaused),
+            words(Alert::SetupPaused(SetupPause::ReadBack)),
             (
                 "Setting up “web demo” is paused".to_string(),
                 "Nothing new starts until you continue. Open it to continue setting up."
+                    .to_string(),
+                None
+            )
+        );
+        // Paused for its starting setup, it says what happened instead.
+        assert_eq!(
+            words(Alert::SetupPaused(SetupPause::StartingSetup)),
+            (
+                "Setting up “web demo” is paused".to_string(),
+                "Its starting setup didn't make it into the project. Open it to continue \
+                 setting up."
                     .to_string(),
                 None
             )

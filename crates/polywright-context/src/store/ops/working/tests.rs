@@ -163,9 +163,14 @@ fn a_drawing_and_a_masked_agent_layer_commit_to_a_new_file_version() {
         .unwrap()
         .unwrap();
     let (catalog, _) = KindCatalog::with_project(p.store.backend().load_kinds().unwrap());
-    let part = slice_item(&record, &catalog, Some(p.root()))
-        .parts
-        .remove(0);
+    let part = slice_item(
+        &record,
+        &catalog,
+        Some(p.root()),
+        &crate::kind::contracts::files::unlinked,
+    )
+    .parts
+    .remove(0);
     let working = part.working.unwrap();
     assert_eq!(working.layers.len(), 3);
     assert!(!working.stale);
@@ -274,9 +279,14 @@ fn a_commit_over_a_file_changed_outside_is_held_as_stale() {
         .unwrap()
         .unwrap();
     let (catalog, _) = KindCatalog::with_project(p.store.backend().load_kinds().unwrap());
-    let part = slice_item(&record, &catalog, Some(p.root()))
-        .parts
-        .remove(0);
+    let part = slice_item(
+        &record,
+        &catalog,
+        Some(p.root()),
+        &crate::kind::contracts::files::unlinked,
+    )
+    .parts
+    .remove(0);
     assert!(part.working.unwrap().stale);
     assert_eq!(part.status, PartStatus::Stale);
     // Put back, it is not stale any more.
@@ -847,7 +857,12 @@ fn each_file_of_a_slot_that_holds_many_is_edited_on_its_own() {
     let key = ItemKey::parse(MIRA).unwrap();
     let record = p.store.backend().load_item(&key).unwrap().unwrap();
     let catalog = p.store.catalog().unwrap();
-    let shown = slice_item(&record, &catalog, Some(p.root()));
+    let shown = slice_item(
+        &record,
+        &catalog,
+        Some(p.root()),
+        &crate::kind::contracts::files::unlinked,
+    );
     let layers: Vec<usize> = shown
         .parts
         .iter()

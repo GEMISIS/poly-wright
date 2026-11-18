@@ -21,6 +21,8 @@
 //!   fingerprint.
 //! - **Videos' still frames** ([`VideoFrames`]): a poster, a scrub
 //!   position or a thumbnail, decoded on the worker at the playhead's step.
+//! - **Sound** ([`crate::sound::Here`]): where the sound a timeline plays
+//!   is, and why one can't be heard.
 //! - **Live previews** ([`LiveFrames`]): a running preview's newest frame.
 //! - **The model** ([`ModelSnapshot`]): each kind's schema and edit policy,
 //!   and the items a ref field can point at, as the worker last sent them.
@@ -191,8 +193,8 @@ enum Picture {
         /// Its pixels, for a canvas that composites over it.
         raster: Arc<Raster>,
     },
-    /// The worker could not decode it.
-    Failed,
+    /// The worker could not load it, with its reason, in its words.
+    Failed(String),
 }
 
 /// Each picture by item and slot, with the fingerprint it was asked at.
@@ -224,11 +226,13 @@ impl Pictures {
         if asked.as_deref() != sha {
             return;
         }
-        *entry = match picture.ok().and_then(|image| {
-            let raster = Raster::from_rgba(image.width, image.height, &image.rgba)?;
-            Some((image, raster))
-        }) {
-            Some((image, raster)) => {
+        let ready = picture.and_then(|image| {
+            let raster = Raster::from_rgba(image.width, image.height, &image.rgba)
+                .ok_or_else(|| "Its pixels don't fit its size.".to_owned())?;
+            Ok((image, raster))
+        });
+        *entry = match ready {
+            Ok((image, raster)) => {
                 let size = [image.width as usize, image.height as usize];
                 let pixels = ColorImage::from_rgba_unmultiplied(size, &image.rgba);
                 let name = format!("panel-picture:{item}#{slot}");
@@ -239,19 +243,41 @@ impl Pictures {
                     raster: Arc::new(raster),
                 }
             }
-            None => Picture::Failed,
+            Err(why) => Picture::Failed(why),
         };
     }
 
     /// Forget the pictures whose part the newest slice showing their item
     /// ([`SliceCache::part`]) has at another fingerprint than the one they
-    /// were asked at. A picture no slice shows is kept.
+    /// were asked at, and the ones that failed whenever a slice shows their
+    /// item (a file read mid-write fails once and is fine a moment later):
+    /// each is asked again, at the rate the model changes and never per
+    /// frame. A picture no slice shows is kept.
     pub(crate) fn follow(&mut self, cache: &SliceCache) {
-        self.pictures.borrow_mut().retain(|(item, slot), (sha, _)| {
-            cache
-                .part(item, slot)
-                .is_none_or(|part| part.sha256 == *sha)
-        });
+        self.pictures
+            .borrow_mut()
+            .retain(|(item, slot), (sha, picture)| {
+                let shown = cache.item(item).is_some();
+                if shown && matches!(picture, Picture::Failed(_)) {
+                    return false;
+                }
+                cache
+                    .part(item, slot)
+                    .is_none_or(|part| part.sha256 == *sha)
+            });
+    }
+
+    /// Why the picture in `slot` of `item` failed, when it has: only looks,
+    /// and asks for nothing (a picture never asked for has not failed).
+    fn failure(&self, item: &str, slot: &str) -> Option<String> {
+        match self
+            .pictures
+            .borrow()
+            .get(&(item.to_owned(), slot.to_owned()))
+        {
+            Some((_, Picture::Failed(why))) => Some(why.clone()),
+            _ => None,
+        }
     }
 
     /// The picture in `slot` of `item`, asked for when there is none yet.
@@ -307,6 +333,8 @@ pub(crate) struct UiHost<'a> {
     pub(crate) actions: &'a [Action],
     /// Every task, as the worker last told them: where each agent stands.
     pub(crate) tasks: &'a [TaskRecord],
+    /// What its timelines hear of the sound they play.
+    pub(crate) sound: crate::sound::Here,
 }
 
 impl UiHost<'_> {
@@ -343,8 +371,8 @@ impl UiHost<'_> {
 }
 
 impl ViewHost for UiHost<'_> {
-    fn actions(&self) -> Vec<Action> {
-        self.actions.to_vec()
+    fn actions(&self) -> &[Action] {
+        self.actions
     }
 
     fn agent_state(&self, agent: &str) -> Option<ActionState> {
@@ -372,15 +400,32 @@ impl ViewHost for UiHost<'_> {
         self.model.kinds.get(kind)?.extends.clone()
     }
 
-    fn pickable(&self, kind: &str) -> Vec<(String, String)> {
-        self.model.pickable.get(kind).cloned().unwrap_or_default()
+    fn pickable(
+        &self,
+        kind: &str,
+        filter: &serde_json::Map<String, Value>,
+    ) -> std::sync::Arc<Vec<panel_spec::Pick>> {
+        self.model.pickable.picks(kind, filter)
+    }
+
+    fn pick_misfit(
+        &self,
+        kind: &str,
+        filter: &serde_json::Map<String, Value>,
+        key: &str,
+    ) -> Option<String> {
+        self.model.pickable.misfit(kind, filter, key)
     }
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {
         self.picture(item, slot, |picture| match picture {
             Picture::Ready { texture, .. } => Some(texture.id()),
-            Picture::Asked | Picture::Failed => None,
+            Picture::Asked | Picture::Failed(_) => None,
         })
+    }
+
+    fn image_failure(&self, item: &str, slot: &str) -> Option<String> {
+        self.pictures.failure(item, slot)
     }
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
@@ -393,7 +438,7 @@ impl ViewHost for UiHost<'_> {
     fn raster(&self, item: &str, slot: &str) -> Option<Arc<Raster>> {
         self.picture(item, slot, |picture| match picture {
             Picture::Ready { raster, .. } => Some(Arc::clone(raster)),
-            Picture::Asked | Picture::Failed => None,
+            Picture::Asked | Picture::Failed(_) => None,
         })
     }
 
@@ -421,6 +466,19 @@ impl ViewHost for UiHost<'_> {
 
     fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
         self.track(item, slot)?.duration_ms
+    }
+
+    fn frames_failed(&self, item: &str, slot: &str) -> bool {
+        // A live web view plays the video whatever the decoder says.
+        !self.web_live && self.frames.failed((item, slot))
+    }
+
+    fn heard(&self, instance: &str) -> Option<panel_egui::Heard> {
+        self.sound.heard.get(instance).copied()
+    }
+
+    fn playback_note(&self, instance: &str) -> Option<String> {
+        self.sound.notes.get(instance).cloned()
     }
 
     fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {

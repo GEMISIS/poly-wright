@@ -13,7 +13,11 @@
 //! ```
 //!
 //! Either line may be cut short, so the longer reading of the arguments
-//! wins. A prompt without these lines is a question, shown as it is.
+//! wins; the request's own whole call, when it has one, wins over both
+//! ([`read_call`]). A prompt without these lines is a question, shown as it
+//! is.
+
+use polywright_core::ToolCall;
 
 use crate::model::tasks;
 
@@ -78,8 +82,8 @@ pub(crate) fn read(prompt: &str) -> Request {
         .lines()
         .map(str::trim)
         .find(|line| line.starts_with(APPROVE_RUNS))
-        .and_then(|line| line.split('"').nth(1))
-        .map(str::trim);
+        .and_then(tasks::quoted)
+        .map(|runs| runs.trim().to_string());
     let mut header = None;
     let mut summary = None;
     let mut text = Vec::new();
@@ -89,7 +93,7 @@ pub(crate) fn read(prompt: &str) -> Request {
         if trimmed.starts_with(APPROVE) {
             continue;
         }
-        if runs.is_some_and(|runs| runs == trimmed) {
+        if runs.as_deref() == Some(trimmed) {
             summary = Some(split_summary(trimmed));
             continue;
         }
@@ -121,6 +125,19 @@ pub(crate) fn read(prompt: &str) -> Request {
         approve,
         words,
     }
+}
+
+/// Read `prompt`, with the whole call it is about when the request has
+/// it: the call's arguments, as they are, replace the cut-down reading of
+/// them from the prompt's lines, which stay the one-line summary.
+pub(crate) fn read_call(prompt: &str, call: Option<&ToolCall>) -> Request {
+    let mut request = read(prompt);
+    if let (Some(action), Some(call)) = (&mut request.action, call)
+        && !call.arguments.trim().is_empty()
+    {
+        action.arguments = Some(call.arguments.clone());
+    }
+    request
 }
 
 /// How the line saying what Allow does for a tool starts.

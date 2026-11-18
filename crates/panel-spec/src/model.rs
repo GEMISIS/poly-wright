@@ -60,6 +60,20 @@ pub struct LinkInfo {
     pub target: Option<String>,
 }
 
+/// An item a link's picker knows of: what it is, what it is called, and
+/// whether the link takes it (its `where`, [`crate::schema::WHERE_MARK`]).
+/// Why it doesn't is asked for by key, for a held item only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    /// The item, as `kind/id`.
+    pub key: String,
+    /// What it is called.
+    pub label: String,
+    /// Whether the link takes it. A picker offers only the ones it takes,
+    /// and flags a held one it doesn't.
+    pub takes: bool,
+}
+
 /// What a kind looks like, for validation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KindInfo {

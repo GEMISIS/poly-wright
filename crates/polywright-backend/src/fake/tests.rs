@@ -385,6 +385,26 @@ async fn a_run_s_files_are_missing_until_scripted() {
 }
 
 #[tokio::test]
+async fn a_run_holds_no_parts_until_scripted() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert_eq!(backend.run_parts("run_1".to_string()).await, Ok(vec![]));
+    let part = crate::RunPart {
+        sha256: "ab".repeat(32),
+        name: Some("take.mp3".to_string()),
+        mime_type: "audio/mpeg".to_string(),
+    };
+    backend.on_run_parts(Ok(vec![part.clone()]));
+    assert_eq!(backend.run_parts("run_1".to_string()).await, Ok(vec![part]));
+    assert_eq!(
+        backend.calls(),
+        [
+            FakeBackendCall::RunParts("run_1".to_string()),
+            FakeBackendCall::RunParts("run_1".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_fake_backend_survives_poisoned_locks() {
     let backend = FakeBackend::new(
         ready(),
@@ -1036,4 +1056,42 @@ async fn a_fake_lists_its_blueprints_as_agents_and_removes_one_at_the_revision_s
         name: "lint".into(),
         digest: lint.digest,
     }));
+}
+
+#[tokio::test]
+async fn the_models_that_answered_a_stage_are_none_until_queued_then_play_in_order() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let ask = || backend.answered_models("run_1".to_string(), "compose".to_string());
+    assert_eq!(ask().await, Ok(Some(Vec::new())));
+    let down = BackendError::Unavailable("lev is not running".to_string());
+    let one = vec!["acme/long-form".to_string()];
+    backend
+        .on_answered_models(Err(down.clone()))
+        .on_answered_models(Ok(Some(one.clone())));
+    assert_eq!(ask().await, Err(down));
+    assert_eq!(ask().await, Ok(Some(one.clone())));
+    assert_eq!(ask().await, Ok(Some(one)));
+    let asked = FakeBackendCall::AnsweredModels {
+        run_id: "run_1".to_string(),
+        stage: "compose".to_string(),
+    };
+    assert_eq!(backend.calls(), vec![asked; 4]);
+}
+
+#[tokio::test]
+async fn the_model_a_stage_failed_on_is_none_until_queued_then_plays_in_order() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let ask = || backend.failed_on("run_1".to_string(), "compose".to_string());
+    assert_eq!(ask().await, Ok(None));
+    let down = BackendError::Unavailable("lev is not running".to_string());
+    backend
+        .on_failed_on(Err(down.clone()))
+        .on_failed_on(Ok(Some("short-clip".to_string())));
+    assert_eq!(ask().await, Err(down));
+    assert_eq!(ask().await, Ok(Some("short-clip".to_string())));
+    let asked = FakeBackendCall::FailedOn {
+        run_id: "run_1".to_string(),
+        stage: "compose".to_string(),
+    };
+    assert_eq!(backend.calls(), vec![asked; 3]);
 }

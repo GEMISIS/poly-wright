@@ -153,6 +153,10 @@ pub(crate) struct State {
     /// How many answers to yes-or-no questions were kept this session: the
     /// number of the latest ([`crate::model_registry::Confirmed`]).
     pub(crate) answers_kept: u64,
+    /// What the user was last told of the commands seeding refused
+    /// ([`crate::seed_commands::refused_text`]), so the same notice is
+    /// not said again on each designer launch.
+    pub(crate) refused_told: Option<String>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -218,6 +222,9 @@ pub(crate) struct Service {
     /// model, news for the Project Agent), kept until it is settled
     /// ([`crate::waiting`]).
     pub(crate) kept: crate::waiting::Kept,
+    /// What finished runs' records said of the models that answered a
+    /// stage ([`crate::answered`]).
+    pub(crate) answers: crate::answered::Answers,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// The file browser's open folders.
@@ -281,6 +288,9 @@ pub(crate) struct Service {
     /// that must not lose another's ([`Service::change_settings`],
     /// [`Service::record_in_settings`]).
     pub(crate) settings_lock: Mutex<()>,
+    /// The order Models & media's limit reports go out in
+    /// ([`crate::limit_reports`]).
+    pub(crate) limit_reports: crate::limit_reports::ReportOrder,
     state: Mutex<State>,
 }
 
@@ -342,6 +352,7 @@ impl Service {
             calls,
             kept,
             editor: Editor::default(),
+            answers: crate::answered::Answers::default(),
             browser,
             looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
@@ -362,6 +373,7 @@ impl Service {
             blueprint_sessions: Mutex::new(BTreeMap::new()),
             leviath_listing: Default::default(),
             settings_lock: Mutex::new(()),
+            limit_reports: Default::default(),
             state: Mutex::new(State::default()),
         })
     }
@@ -588,6 +600,9 @@ impl Service {
                     service.correct_media_limit(&model, seconds);
                 }));
             }
+            Command::ForgetSeenLimit { model } => {
+                self.spawn(Box::new(move |service| service.forget_seen_limit(&model)));
+            }
             Command::AcceptSpecialist(proposal) => {
                 self.spawn(Box::new(move |service| {
                     service.accept_specialist(&proposal);
@@ -615,13 +630,18 @@ impl Service {
             Command::CloseFile(path) => self.close_file(&path),
             Command::SaveFile { path, text, base } => self.save_file(path, text, &base),
             Command::CompareFile { path, mine, theirs } => self.compare_file(path, &mine, &theirs),
+            Command::LoadFileMedia { path, read, ask } => self.load_file_media(path, read, ask),
             Command::AskAboutFile {
                 conversation,
                 text,
                 file,
                 attachments,
-            } => self.send_attached(&conversation, text, None, Some(file), attachments),
+            } => {
+                let file = self.owned_now(file);
+                self.send_attached(&conversation, text, None, Some(file), attachments);
+            }
             Command::Panel(command) => self.panel(command),
+            Command::Proposal(command) => self.proposal_command(command),
             Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
             Command::UndoEntry { seq, force } => {
                 self.spawn(Box::new(move |service| service.undo_entry(seq, force)));
@@ -651,6 +671,7 @@ impl Service {
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
                 &self.catalog.existing_project_creator
             }
+            ConversationKind::PanelProposal => &self.catalog.panel_proposer,
         }
     }
 

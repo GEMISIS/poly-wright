@@ -73,6 +73,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: None,
     };
     let items = items();
@@ -158,6 +159,7 @@ fn a_files_path_says_which_file_a_row_is_when_the_binding_lists_files() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("file"),
     };
     let named = props(json!({"columns": ["path", "size"]}));
@@ -226,6 +228,8 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             numeric: false,
             size_unit: None,
             files: false,
+            default: None,
+            lead: false,
         },
         Column {
             spec: "t".into(),
@@ -234,6 +238,8 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             numeric: false,
             size_unit: None,
             files: false,
+            default: None,
+            lead: false,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None, false), [0, 1, 2]);
@@ -540,6 +546,8 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         numeric: false,
         size_unit: None,
         files: false,
+        default: None,
+        lead: false,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -613,6 +621,79 @@ fn a_title_an_item_shortened_shows_its_whole_line_on_hover() {
     );
 }
 
+/// A theme whose sound, there as made, no longer meets the 4 s its item
+/// asks now.
+fn out_of_date_theme() -> SliceItem {
+    let mut theme = item("tune", "theme", json!({"title": "Theme", "seconds": 4}));
+    let mut sound = panel_spec::slice::SlicePart::made("sound", "music/theme.wav", "audio/wav");
+    sound.status = PartStatus::Stale;
+    theme.parts.push(sound);
+    let mut spec =
+        crate::tests::contracts::spec(panel_spec::contract::Contract::Audio, json!({"seconds": 4}));
+    spec.unmet = vec![
+        panel_spec::contract::ContractError::new(
+            "",
+            "a sound of about 4 s (within 10%, 3.6-4.4 s)",
+            "one of 2.0 s",
+        )
+        .fix("make it again at the spec's length"),
+    ];
+    theme.specs.insert("sound".to_owned(), spec);
+    theme
+}
+
+#[test]
+fn a_row_s_hover_says_where_in_the_file_each_problem_is() {
+    let mut theme = out_of_date_theme();
+    let spec = theme.specs.get_mut("sound").unwrap();
+    spec.unmet.push(panel_spec::contract::ContractError::new(
+        "/grid/0/1",
+        "a tile of the set",
+        "\"lava\"",
+    ));
+    let columns = columns_of(&["title", "part_status:sound"]);
+    let said = out_of_date(&theme, &columns);
+    assert_eq!(said.len(), 1, "{said:?}");
+    // About the whole file: as it reads now; about a place: the place.
+    assert!(
+        said[0].ends_with(
+            "found one of 2.0 s; at /grid/0/1: expected a tile of the set, found \"lava\""
+        ),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_row_out_of_date_says_why_on_hover() {
+    let theme = out_of_date_theme();
+    let columns = columns_of(&["title", "part_status:sound", "part_status:art"]);
+    let why = "Sound is out of date: expected a sound of about 4 s (within 10%, 3.6-4.4 s), \
+               found one of 2.0 s";
+    assert_eq!(out_of_date(&theme, &columns), [why]);
+    assert_eq!(cell(&theme, "part_status:sound"), "out of date");
+    // A part that reads otherwise, a slot with no spec, or none shown:
+    // nothing.
+    let mut being_made = theme.clone();
+    being_made.parts[0].status = PartStatus::Pending;
+    assert!(out_of_date(&being_made, &columns).is_empty());
+    let mut no_spec = theme.clone();
+    no_spec.specs.clear();
+    assert!(out_of_date(&no_spec, &columns).is_empty());
+    assert!(out_of_date(&theme, &columns[..1]).is_empty());
+    let bench = ViewBench::new(ModelSlice::Collection { items: vec![theme] })
+        .props(json!({"columns": ["title", "part_status:sound"]}));
+    let mut harness = view_harness(Table, bench, egui::vec2(700.0, 300.0));
+    let row = harness.get_by_role_and_label(Role::Button, "Theme").rect();
+    harness.hover_at(row.center());
+    for _ in 0..90 {
+        harness.step();
+    }
+    assert!(
+        harness.query_by_role_and_label(Role::Label, why).is_some(),
+        "why, on hover"
+    );
+}
+
 /// Columns of `specs`, each headed by its spec.
 fn columns_of(specs: &[&str]) -> Vec<Column> {
     specs
@@ -624,6 +705,8 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             numeric: false,
             size_unit: None,
             files: false,
+            default: None,
+            lead: false,
         })
         .collect()
 }
@@ -657,6 +740,8 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 numeric: false,
                 size_unit: None,
                 files: false,
+                default: None,
+                lead: false,
             })
             .to_vec(),
         Some(&schema),
@@ -832,9 +917,14 @@ fn a_numeric_last_column_keeps_a_gutter_and_the_badge_goes_left_of_it() {
     assert_eq!(right_gutter(&columns, 1), 0.0);
     // The running badge sits left of a numeric last column, never on it.
     assert_eq!(badge_inset(&columns, &[200.0, 80.0, 90.0]), 0.0);
+    assert_eq!(badge_column(&columns), 2);
     columns.pop();
     assert_eq!(badge_inset(&columns, &[200.0, 80.0]), 80.0);
     assert_eq!(badge_inset(&[], &[]), 0.0);
+    // Its column's text stops short of it: the one before the number.
+    assert_eq!(badge_column(&columns), 0);
+    assert_eq!(badge_column(&columns[1..]), 0);
+    assert_eq!(badge_column(&[]), 0);
 }
 
 #[test]
@@ -985,6 +1075,7 @@ fn a_files_table_without_columns_leads_with_the_path_and_names_by_it() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("script"),
     };
     let scripts = vec![item(
@@ -1040,6 +1131,7 @@ fn a_kind_extending_task_is_listed_newest_first() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        screen: None,
         kind: Some("job"),
     };
     assert!(bound_to(&cx, TASK_KIND));
@@ -1092,4 +1184,90 @@ components:
         note.bottom() <= size.y && note.right() <= size.x,
         "the caption is pushed out of the window: {note:?}"
     );
+}
+
+#[test]
+fn a_slots_status_is_that_of_the_part_a_view_of_it_shows() {
+    use panel_spec::slice::SlicePart;
+    // A sprite as recorded: the index and the key made, the sheet not.
+    let mut sprite = item("character", "a", json!({}));
+    let mut index = SlicePart::made("sprite", "a.json", "application/json");
+    index.value = Some(json!({"sheet": "a.png"}));
+    sprite.parts.push(index);
+    sprite
+        .parts
+        .push(SlicePart::made("sprite", "a-key.png", "image/png"));
+    let mut sheet = SlicePart::made("sprite", "a.png", "image/png");
+    sheet.status = PartStatus::Missing;
+    sprite.parts.push(sheet);
+    let key = item("character", "b", json!({}));
+    assert_eq!(cell(&key, "part_status:sprite"), "not made yet");
+    // The sheet is what the slot shows, though two files before it are made.
+    let shown = sprite.media_part("sprite").unwrap().status;
+    assert_eq!(shown, PartStatus::Missing);
+    assert_ne!(cell(&sprite, "part_status:sprite"), "made");
+}
+
+#[test]
+fn a_row_with_nothing_in_its_leading_cell_is_called_by_its_title() {
+    // A theme saved with a title and no name, under a table led by name.
+    let theme = item("theme", "dusk", json!({"title": "Dusk", "mood": "calm"}));
+    let bare = item("theme", "dawn", json!({"mood": "bright"}));
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![theme, bare],
+    });
+    bench.props = json!({"columns": ["name", "mood"]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let harness = view_harness(Table, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Dusk")
+            .is_some()
+    );
+    // With no title either, the id half of its key.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "dawn")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_cell_of_an_unset_field_shows_what_the_form_shows() {
+    let hero = item("hero", "ann", json!({"title": "Ann"}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item: hero.clone() });
+    bench.host.schemas.insert(
+        "hero".into(),
+        json!({"type": "object", "properties": {
+            "title": {"type": "string"},
+            "hp": {"type": "integer", "default": 100, "format": "unit:hp"}
+        }}),
+    );
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &bench.host,
+        id: egui::Id::unique("t"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        screen: None,
+        kind: Some("hero"),
+    };
+    let items = std::slice::from_ref(&hero);
+    let columns = columns_for(&props(json!({"columns": ["title", "hp"]})), &cx, items);
+    assert_eq!(shown(&hero, &columns[1]), "100 hp");
+    let set = item("hero", "bob", json!({"title": "Bob", "hp": 7}));
+    assert_eq!(shown(&set, &columns[1]), "7 hp");
+    // The form beside it says the same.
+    let harness = view_harness(crate::views::FieldGrid, bench, size());
+    assert!(harness.query_by_label("100 hp").is_some());
 }

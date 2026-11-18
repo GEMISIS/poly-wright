@@ -36,6 +36,7 @@ pub(crate) fn spec(contract: Contract, spec: Value) -> SliceSpec {
         contract: ContractRef::current(contract),
         spec,
         problems: Vec::new(),
+        unmet: Vec::new(),
     }
 }
 
@@ -48,6 +49,7 @@ pub(crate) fn incomplete(contract: Contract, missing: &str) -> SliceSpec {
             ContractError::new(&format!("/{missing}"), format!("its {missing}"), "nothing")
                 .fix(format!("give the part's spec its {missing}")),
         ],
+        unmet: Vec::new(),
     }
 }
 

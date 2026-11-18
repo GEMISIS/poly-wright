@@ -6,6 +6,7 @@
 //! items:     [ <item>, … ]                 the button's items, 0..n
 //! selection: { <declared>: item | [items] | region | null, … }
 //! slot:      { <component slot>: item | [items] | value | null, … }
+//! input:     "what the user typed"         only for a button with a request box
 //! ```
 //!
 //! Every name the spec can refer to is there, as `null` when it has no

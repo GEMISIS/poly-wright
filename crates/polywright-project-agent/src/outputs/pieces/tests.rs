@@ -3,9 +3,9 @@
 use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use panel_spec::contract::image::PieceSpec;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::pieces::{PieceShape, PiecesJob};
 use polywright_core::kind::{KindId, Layout};
 use polywright_core::landing::Lander;
@@ -217,6 +217,7 @@ fn a_fill_is_never_taken_for_a_sheet() {
 
 fn record(job: PiecesJob) -> TaskRecord {
     let plan = ItemPlan {
+        repairing: None,
         agent: "sprite-artist".to_string(),
         produces: Vec::new(),
         from: Vec::new(),
@@ -227,6 +228,7 @@ fn record(job: PiecesJob) -> TaskRecord {
         animation: None,
         pieces: Some(job),
         makes: vec!["image/*".to_string()],
+        passed_over: None,
     };
     TaskRecord {
         id: task(),
@@ -238,7 +240,7 @@ fn record(job: PiecesJob) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: Some("run_1".to_string()),
         result: None,
@@ -473,16 +475,24 @@ fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lan
     assert_eq!((tile.width(), tile.height()), (32, 32), "kept as drawn");
     // A record that can't be read, in a task of its own.
     let (unit, dir) = rig();
-    let records = dir.join(".polywright/items/tileset");
-    std::fs::create_dir_all(&records).unwrap();
-    std::fs::write(records.join("pond.yaml"), "not: [yaml").unwrap();
     stage(&dir, &[("1.png", drawn(32))]);
+    unit.rig.store.fail.set("load_item");
     let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    unit.rig.store.fail.clear("load_item");
     assert!(
         says(&result.notes, "PolyWright couldn't read tileset/pond"),
         "{:?}",
         result.notes
     );
+    // Nor one the task was given.
+    let (unit, dir) = rig();
+    let records = dir.join(".polywright/items/tileset");
+    std::fs::create_dir_all(&records).unwrap();
+    std::fs::write(records.join("pond.yaml"), "not: [yaml").unwrap();
+    stage(&dir, &[("1.png", drawn(32))]);
+    let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
+    let said = "PolyWright couldn't read what the task was given: tileset/pond";
+    assert!(says(&result.notes, said), "{:?}", result.notes);
 }
 
 #[test]

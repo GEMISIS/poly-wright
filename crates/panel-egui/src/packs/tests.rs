@@ -139,28 +139,31 @@ fn navigate_pans_zooms_and_picks_into_a_selection() {
         .rect()
         .center();
     harness.hover_at(center);
-    harness.drag_at(center);
     harness.run_ok();
-    for step in [(30.0, 10.0), (60.0, 20.0)] {
-        harness.hover_at(center + egui::vec2(step.0, step.1));
+    for _ in 0..2 {
+        harness.event(egui::Event::Zoom(2.0));
         harness.run_ok();
     }
-    harness.drop_at(center + egui::vec2(60.0, 20.0));
-    harness.run_ok();
-    let here = &harness.state().view.view_state().components["g"];
-    assert!(here["pan"][0].as_f64().unwrap() > 0.0);
+    let zoom = harness.state().view.view_state().components["g"]["zoom"]
+        .as_f64()
+        .unwrap();
+    assert!(zoom > 1.0);
+    // Zoomed in, the graph is more than the canvas shows: a drag moves it.
     let center = harness
         .get_by_role_and_label(Role::Button, "Level One")
         .rect()
         .center();
     harness.hover_at(center);
+    harness.drag_at(center);
     harness.run_ok();
-    harness.event(egui::Event::Zoom(2.0));
+    for step in [(-30.0, -10.0), (-60.0, -20.0)] {
+        harness.hover_at(center + egui::vec2(step.0, step.1));
+        harness.run_ok();
+    }
+    harness.drop_at(center + egui::vec2(-60.0, -20.0));
     harness.run_ok();
-    let zoom = harness.state().view.view_state().components["g"]["zoom"]
-        .as_f64()
-        .unwrap();
-    assert!(zoom > 1.0);
+    let here = &harness.state().view.view_state().components["g"];
+    assert!(here["pan"][0].as_f64().unwrap() < 0.0, "{here}");
     // A click on a node picks it.
     harness
         .get_by_role_and_label(Role::Button, "Level Two")
@@ -206,6 +209,44 @@ fn fit_puts_the_view_back() {
         &fit,
     );
     assert_eq!(fresh.components["main"]["zoom"], json!(1.0));
+}
+
+#[test]
+fn an_exact_view_is_kept_as_asked_and_a_drag_keeps_a_small_zoom() {
+    let theme = crate::theme::Theme::default();
+    let host = FakeHost::default();
+    let decls = std::collections::BTreeMap::new();
+    let attached = panel_spec::PackRef::new("ctl.navigate");
+    let cx = crate::tests::pack_cx(&theme, &host, &attached, &decls, None);
+    let mut state = ViewState::default();
+    let handle = |state: &mut ViewState, response: crate::view::ViewResponse| {
+        Navigate.handle_input(
+            &cx,
+            state,
+            &panel_spec::slice::ModelSlice::Pending,
+            &response,
+        );
+    };
+    // A whole chart shown far under the least zoom a factor keeps.
+    let all = crate::view::ViewResponse {
+        view: Some(([0.0, 0.0], 0.05)),
+        ..Default::default()
+    };
+    handle(&mut state, all);
+    assert_eq!(
+        state.components["main"],
+        json!({"pan": [0.0, 0.0], "zoom": 0.05_f32})
+    );
+    // Dragged from there, it keeps that zoom.
+    let drag = crate::view::ViewResponse {
+        pan: Some([-10.0, 0.0]),
+        ..Default::default()
+    };
+    handle(&mut state, drag);
+    assert_eq!(
+        state.components["main"],
+        json!({"pan": [-10.0, 0.0], "zoom": 0.05_f32})
+    );
 }
 
 #[test]
@@ -556,6 +597,32 @@ fn create_without_a_kind_says_so() {
     );
 }
 
+#[test]
+fn create_for_a_kind_no_item_can_start_for_is_not_pressed_and_says_why() {
+    let mut host = FakeHost::brand();
+    host.schemas.insert(
+        "brand_asset".into(),
+        serde_json::json!({"required": ["code"], "properties": {
+            "code": {"type": "string", "minLength": 3}
+        }}),
+    );
+    let mut harness = run(CREATE, host, None);
+    assert!(
+        harness
+            .get_by_label("Add one")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("A brand asset can't be made yet: its setup needs a fix")
+            .is_some()
+    );
+    harness.get_by_label("Add one").click();
+    harness.run_ok();
+    assert!(harness.state_mut().taken().submissions.is_empty());
+}
+
 const ARRANGE: &str = r#"
 panel_id: order
 title: Order
@@ -725,7 +792,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
 fn every_pack_this_crate_runs_is_in_the_catalog() {
     let catalog = panel_spec::Catalog::builtin();
     let packs = builtin();
-    assert_eq!(packs.len(), 13);
+    assert_eq!(packs.len(), 14);
     for pack in packs {
         assert!(catalog.pack(pack.id()).is_some(), "{}", pack.id());
     }
@@ -757,7 +824,7 @@ fn with_script(policy: EditPolicy, fields: serde_json::Value) -> FakeHost {
 }
 
 #[test]
-fn a_script_s_editor_fills_its_pane_and_a_stacked_one_keeps_its_cap() {
+fn a_script_s_editor_fills_its_pane_and_under_fields_takes_what_they_leave() {
     // Live run 8's Gameplay Code showed about 14 lines of a script, and
     // empty space under them.
     let beside = "
@@ -780,15 +847,17 @@ components:
     // The pane is the window's height, less the panel's title and the
     // editor's mode tabs.
     assert!(height > size().y * 0.7, "{height}");
-    // Stacked with another component, it keeps to its cap.
+    // Under the fields, it takes what they leave: it runs to the bottom
+    // of the window, the fields whole over it.
     let stacked = beside.replace(
         "layout: { split: { direction: horizontal, ratio: 0.3, a: side, b: code } }",
         "layout: { template: editor, main: [side, code] }",
     );
     let host = with_script(EditPolicy::Authored, json!({"text": "extends Node"}));
     let harness = run(&stacked, host, None);
-    let height = harness.get_text_input("extends Node").rect().height();
-    assert!(height < size().y * 0.5, "{height}");
+    let editor = harness.get_text_input("extends Node").rect();
+    assert!(editor.bottom() > size().y * 0.85, "{editor:?}");
+    assert!(crate::cutoff::cut_off(&harness.ctx).is_empty());
 }
 
 #[test]

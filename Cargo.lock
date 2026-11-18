@@ -1132,20 +1132,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2228,6 +2214,17 @@ name = "fancy-regex"
 version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
+dependencies = [
+ "bit-set 0.8.0",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
+name = "fancy-regex"
+version = "0.20.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
@@ -3379,15 +3376,15 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.60.2"
+version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a42a11b47492e6a2cc76e9c7bcc8077776cb31dac444e0795d7f61bcc6441c08"
+checksum = "0e37f27df77c7887edbc5f5a59ecd8e5ec4a669319266ec1b61068667a603183"
 dependencies = [
  "ahash",
  "bytecount",
  "data-encoding",
  "email_address",
- "fancy-regex",
+ "fancy-regex 0.20.2",
  "fraction",
  "getrandom 0.3.4",
  "itoa",
@@ -3407,18 +3404,18 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-regex"
-version = "0.60.2"
+version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "107aeb6ff14b8deb5610096a8ce5c554ec89806b521147eaeb3cae05b07edb7a"
+checksum = "7e41151614b6c927e21982be8bef5a26741ae5a0ae6a781eedee2aa930a980e6"
 dependencies = [
  "regex-syntax",
 ]
 
 [[package]]
 name = "jsonschema-value"
-version = "0.60.2"
+version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e281d6b177bb4834f2ffd6f92aa0443cffe29c996b251c8d94eb6f456186feba"
+checksum = "1515b9a91134ef67d7bac95c2d76fbc7e383c4c55ee544204ceec8088f881fef"
 dependencies = [
  "ahash",
  "bytecount",
@@ -3530,10 +3527,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "dirs",
  "glob",
  "hex",
@@ -3544,13 +3540,14 @@ dependencies = [
  "sha2 0.11.1",
  "siphasher",
  "thiserror 2.0.21",
+ "time",
  "toml",
 ]
 
 [[package]]
 name = "leviath-net"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "encoding_rs",
  "http",
@@ -3564,13 +3561,12 @@ dependencies = [
 [[package]]
 name = "leviath-providers"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.23.1",
  "bytes",
- "chrono",
  "crc32fast",
  "futures-core",
  "leviath-core",
@@ -3593,13 +3589,12 @@ dependencies = [
 [[package]]
 name = "leviath-runtime"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bevy_ecs",
  "bevy_tasks",
- "chrono",
  "crc32fast",
  "futures-core",
  "hex",
@@ -3624,7 +3619,7 @@ dependencies = [
 [[package]]
 name = "leviath-scripting"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "base64 0.23.1",
  "leviath-core",
@@ -3639,7 +3634,7 @@ dependencies = [
 [[package]]
 name = "leviath-sys"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "fs4",
  "keyring",
@@ -3655,10 +3650,9 @@ dependencies = [
 [[package]]
 name = "leviath-tools"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7adc40083068e220b84cbb57078a4759848a23da#7adc40083068e220b84cbb57078a4759848a23da"
+source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
 dependencies = [
  "anyhow",
- "chrono",
  "csv",
  "dirs",
  "globset",
@@ -4238,6 +4232,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -5174,7 +5177,6 @@ name = "polywright"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
  "dirs",
  "eframe",
@@ -5214,6 +5216,7 @@ name = "polywright-agents"
 version = "0.1.0"
 dependencies = [
  "panel-spec",
+ "pipeui-graph",
  "polywright-backend",
  "polywright-core",
  "serde",
@@ -5224,12 +5227,15 @@ dependencies = [
 [[package]]
 name = "polywright-audio"
 version = "0.1.0"
+dependencies = [
+ "symphonia",
+ "tempfile",
+]
 
 [[package]]
 name = "polywright-backend"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "leviath-core",
  "polywright-core",
  "polywright-testkit",
@@ -5244,12 +5250,12 @@ name = "polywright-context"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "ignore",
  "image",
  "leviath-core",
  "media-frames",
  "panel-spec",
+ "polywright-audio",
  "polywright-testkit",
  "serde",
  "serde_json",
@@ -5257,6 +5263,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "toml",
  "tracing",
  "uuid",
@@ -5267,7 +5274,6 @@ name = "polywright-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "dirs",
  "dunce",
  "ignore",
@@ -5291,7 +5297,6 @@ dependencies = [
 name = "polywright-landing"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "diffy",
  "dunce",
  "ignore",
@@ -5360,7 +5365,6 @@ name = "polywright-project-agent"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "diffy",
  "dunce",
  "ignore",
@@ -5371,8 +5375,10 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "panel-spec",
+ "pipeui-graph",
  "pipeui-surface",
  "pipeui-sys",
+ "png",
  "polywright-agents",
  "polywright-backend",
  "polywright-context",
@@ -5420,7 +5426,6 @@ dependencies = [
 name = "polywright-ui"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "eframe",
  "egui_kittest",
  "leviath-core",
@@ -5759,9 +5764,9 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.60.2"
+version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f42818036d3b37cda6bd4c494543158a36e431cb717015ef7c93acc6ba214d3b"
+checksum = "a028057ef852c58a42d75e09da87b5e733f4030f4c7411728955e4f87203a577"
 dependencies = [
  "ahash",
  "fluent-uri",
@@ -7099,7 +7104,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bstr",
- "fancy-regex",
+ "fancy-regex 0.19.2",
  "regex",
  "rustc-hash 2.1.3",
 ]
@@ -7111,7 +7116,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",
@@ -8903,9 +8910,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cargo-husky",
- "chrono",
  "serde_json",
  "tempfile",
+ "time",
  "toml",
 ]
 

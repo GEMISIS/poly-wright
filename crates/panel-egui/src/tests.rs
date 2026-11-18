@@ -27,11 +27,16 @@ use crate::view::{
     ComponentState, Props, ViewComponent, ViewCx, ViewHost, ViewNeeds, ViewResponse,
 };
 
+mod chart_fit;
 pub(crate) mod contracts;
+mod diagram_height;
 mod map_starts;
 mod master_detail;
+mod media_fill;
 pub(crate) mod media_panels;
 mod overflow;
+mod panel_fit;
+mod room_sizing;
 mod run13_layouts;
 mod stable_layout;
 mod tile_maps;
@@ -115,6 +120,8 @@ pub(crate) struct FakeHost {
     pub durations: BTreeMap<String, u64>,
     /// Surface frames, by source.
     pub frames: BTreeMap<String, TextureId>,
+    /// The videos whose frames can't be read, by source.
+    pub frames_failed: std::collections::BTreeSet<String>,
     /// Where the buttons' work stands.
     pub actions: Vec<panel_spec::Action>,
     /// Where each agent stands by its newest task.
@@ -123,8 +130,18 @@ pub(crate) struct FakeHost {
     pub agent_tasks: BTreeMap<String, String>,
     /// Why each agent that can't run can't.
     pub unavailable: BTreeMap<String, String>,
+    /// What the worker holds, when the host answers for pictures the way
+    /// it does ([`FakeHost::worker`]): the size of each picture it can
+    /// decode, by project path.
+    pub worker: Option<BTreeMap<String, [u32; 2]>>,
+    /// The sounds and videos views asked about, as `item@slot`, in order.
+    pub timed: std::cell::RefCell<Vec<String>>,
     /// The pictures views drew, as `item@slot`, in order.
     pub asked: std::cell::RefCell<Vec<String>>,
+    /// What is heard of each instance's sound, by instance.
+    pub heard: std::cell::RefCell<BTreeMap<String, crate::playback::Heard>>,
+    /// Why each instance's sound can't be heard, by instance.
+    pub notes: BTreeMap<String, String>,
 }
 
 impl FakeHost {
@@ -239,6 +256,21 @@ impl FakeHost {
         one.version += 1;
     }
 
+    /// The project path the worker opens for the address `slot` of `item`:
+    /// the file the item's own slice shows there ([`SliceItem::media_part`],
+    /// the one reading of an address), and its size when it is a picture
+    /// the worker decodes. `None` when the host answers by maps instead.
+    fn opened(&self, item: &str, slot: &str) -> Option<(Option<String>, Option<[u32; 2]>)> {
+        let pictures = self.worker.as_ref()?;
+        let path = self
+            .items
+            .get(item)
+            .and_then(|one| one.media_part(slot))
+            .and_then(|part| part.path.clone());
+        let size = path.as_ref().and_then(|path| pictures.get(path)).copied();
+        Some((path, size))
+    }
+
     /// What `map` holds for the file in `slot` of `item`: under
     /// `item@slot`, else under the item alone.
     fn of<T: Clone>(map: &BTreeMap<String, T>, item: &str, slot: &str) -> Option<T> {
@@ -248,12 +280,26 @@ impl FakeHost {
     }
 
     /// The key an item reference names, given the selections.
-    fn key_of(reference: &ItemRef, state: &ViewState) -> Option<String> {
+    fn key_of(&self, reference: &ItemRef, state: &ViewState) -> Option<String> {
         match reference {
             ItemRef::Key(key) => Some(key.clone()),
             ItemRef::Selection(name) => state.selected(name).first().cloned(),
+            ItemRef::Linked { selection, link } => {
+                let from = self.items.get(state.selected(selection).first()?)?;
+                from.refs.get(link)?.first().cloned()
+            }
         }
     }
+}
+
+/// Whether `item` matches `filter`: each field equal to the value, or one
+/// of a list; the model's matching, simply.
+fn fake_takes(item: &SliceItem, filter: &Map<String, Value>) -> bool {
+    filter.iter().all(|(field, want)| {
+        let got = item.fields.get(field);
+        let listed = want.as_array().map(Vec::as_slice).unwrap_or_default();
+        got == Some(want) || got.is_some_and(|got| listed.contains(got))
+    })
 }
 
 impl ViewHost for FakeHost {
@@ -265,17 +311,31 @@ impl ViewHost for FakeHost {
         self.extends.get(kind).cloned()
     }
 
-    fn pickable(&self, kind: &str) -> Vec<(String, String)> {
-        self.items
+    fn pickable(&self, kind: &str, filter: &Map<String, Value>) -> Arc<Vec<panel_spec::Pick>> {
+        let picks = self
+            .items
             .values()
             .filter(|item| item.kind == kind)
-            .map(|item| (item.key.clone(), crate::views::item_title(item)))
-            .collect()
+            .map(|item| panel_spec::Pick {
+                key: item.key.clone(),
+                label: crate::views::item_title(item),
+                takes: fake_takes(item, filter),
+            });
+        Arc::new(picks.collect())
+    }
+
+    fn pick_misfit(&self, _kind: &str, filter: &Map<String, Value>, key: &str) -> Option<String> {
+        let item = self.items.get(key)?;
+        let label = crate::views::item_title(item);
+        (!fake_takes(item, filter)).then(|| format!("{label} isn't one it takes"))
     }
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<TextureId> {
         self.asked.borrow_mut().push(format!("{item}@{slot}"));
-        Self::of(&self.images, item, slot)
+        match self.opened(item, slot) {
+            Some((_, size)) => size.map(|_| TextureId::Managed(0)),
+            None => Self::of(&self.images, item, slot),
+        }
     }
 
     fn kind_policy(&self, kind: &str) -> EditPolicy {
@@ -290,8 +350,21 @@ impl ViewHost for FakeHost {
         self.layer_rasters.get(layer).cloned()
     }
 
+    fn frames_failed(&self, item: &str, _slot: &str) -> bool {
+        self.frames_failed.contains(item)
+    }
+
+    fn image_failure(&self, item: &str, slot: &str) -> Option<String> {
+        let (path, size) = self.opened(item, slot)?;
+        let path = path.filter(|_| size.is_none())?;
+        Some(format!("{path} isn't a picture PolyWright shows."))
+    }
+
     fn image_size(&self, item: &str, slot: &str) -> Option<[u32; 2]> {
-        Self::of(&self.sizes, item, slot)
+        match self.opened(item, slot) {
+            Some((_, size)) => size,
+            None => Self::of(&self.sizes, item, slot),
+        }
     }
 
     fn waveform(&self, item: &str, _slot: &str, buckets: usize) -> Option<Vec<f32>> {
@@ -302,16 +375,29 @@ impl ViewHost for FakeHost {
         Some((0..buckets).map(|at| wave[at % wave.len()]).collect())
     }
 
-    fn duration_ms(&self, item: &str, _slot: &str) -> Option<u64> {
+    fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
+        self.timed.borrow_mut().push(format!("{item}@{slot}"));
         self.durations.get(item).copied()
     }
 
+    fn heard(&self, instance: &str) -> Option<crate::playback::Heard> {
+        self.heard.borrow().get(instance).copied()
+    }
+
+    fn playback_note(&self, instance: &str) -> Option<String> {
+        self.notes.get(instance).cloned()
+    }
+
     fn frame(&self, request: &crate::view::FrameRequest<'_>) -> Option<TextureId> {
+        let slot = request.slot.unwrap_or_default();
+        self.timed
+            .borrow_mut()
+            .push(format!("{}@{slot}", request.source));
         self.frames.get(request.source).copied()
     }
 
-    fn actions(&self) -> Vec<panel_spec::Action> {
-        self.actions.clone()
+    fn actions(&self) -> &[panel_spec::Action] {
+        &self.actions
     }
 
     fn agent_state(&self, agent: &str) -> Option<panel_spec::ActionState> {
@@ -341,7 +427,7 @@ impl PanelHost for FakeHost {
         };
         match &binding.source {
             Source::Item(reference) => {
-                let Some(key) = Self::key_of(reference, state) else {
+                let Some(key) = self.key_of(reference, state) else {
                     return missing("That item");
                 };
                 match (self.items.get(&key), &binding.asset) {
@@ -362,7 +448,7 @@ impl PanelHost for FakeHost {
                     .collect(),
             },
             Source::Linked { from, link } => {
-                let Some(key) = Self::key_of(from, state) else {
+                let Some(key) = self.key_of(from, state) else {
                     return missing("That item");
                 };
                 let targets = self
@@ -379,7 +465,7 @@ impl PanelHost for FakeHost {
                 }
             }
             Source::Field { item, path } => {
-                let Some(key) = Self::key_of(item, state) else {
+                let Some(key) = self.key_of(item, state) else {
                     return missing("That item");
                 };
                 let value = self
@@ -529,6 +615,8 @@ pub(crate) struct ViewBench {
     pub region: Option<panel_spec::slice::Region>,
     pub playback: panel_spec::slice::Playback,
     pub fill: bool,
+    /// Its pane's share of the first screen, when it has one.
+    pub screen: Option<f32>,
     /// The items the view's item links to, when it draws from them.
     pub linked: Option<ModelSlice>,
     /// The kind its binding names.
@@ -549,6 +637,7 @@ impl ViewBench {
             region: None,
             playback: Default::default(),
             fill: false,
+            screen: None,
             linked: None,
             kind: None,
         }
@@ -587,6 +676,7 @@ pub(crate) fn view_harness(
                     linked: bench.linked.as_ref(),
                     fill: bench.fill,
                     alone: bench.fill,
+                    screen: bench.screen,
                     kind: bench.kind.as_deref(),
                 };
                 let props = Props::new(&bench.props);

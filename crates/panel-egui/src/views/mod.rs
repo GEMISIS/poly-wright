@@ -197,26 +197,31 @@ pub fn thumbnail(
     side: f32,
 ) -> Response {
     let part = picture_part(item, slot);
+    // The exact file chosen, not what the bare slot means.
+    let address = part.map(|(part, _)| item.address_of_part(part));
     let max_side = (side * 2.0).ceil() as u32;
-    let texture = part.and_then(|(part, video)| match video {
-        true => cx.host.frame(&FrameRequest {
-            kind: SurfaceKind::Video,
-            source: &item.key,
-            slot: Some(&part.slot),
-            position_ms: POSTER_MS,
-            playing: false,
-            max_side,
-        }),
-        false => cx.host.image(&item.key, &part.slot, max_side),
-    });
+    let texture = part
+        .zip(address.as_deref())
+        .and_then(|((_, video), address)| match video {
+            true => cx.host.frame(&FrameRequest {
+                kind: SurfaceKind::Video,
+                source: &item.key,
+                slot: Some(address),
+                position_ms: POSTER_MS,
+                playing: false,
+                max_side,
+            }),
+            false => cx.host.image(&item.key, address, max_side),
+        });
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     let theme = cx.theme;
     match texture {
         Some(id) => {
             // The picture's true size, when known: the texture's is the
             // same shape, only ever scaled down whole.
-            let shape = part
-                .and_then(|(part, _)| picture_size(ui, cx, &item.key, &part.slot, Some(id)))
+            let shape = address
+                .as_deref()
+                .and_then(|address| picture_size(ui, cx, &item.key, address, Some(id)))
                 .map(|[w, h]| aspect(vec2(w as f32, h as f32)));
             let at = shape.map_or(rect, |shape| contained(shape, rect));
             if at != rect {

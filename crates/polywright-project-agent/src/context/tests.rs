@@ -764,6 +764,18 @@ fn the_latest_file_asked_about_is_the_latest_user_texts() {
     );
     let moved_on = [about_file("this?", file), text(Role::User, "and?")];
     assert_eq!(latest_file(&moved_on), None);
+    // An item's part names the item and the part, which focus holds.
+    let part = polywright_core::conversation::FilePart {
+        item: "sprite/hero".to_owned(),
+        slot: "sheet".to_owned(),
+    };
+    let sheet = FileContext::media("art/hero.png", "image/png", Some(part));
+    assert_eq!(
+        file_line(&sheet),
+        "The user is asking from the editor, about `art/hero.png`: it is in [file_refs] → ### \
+         [art/hero.png]. It is the `sheet` part of `sprite/hero`: what they ask of it is that \
+         part's agent's work."
+    );
 }
 
 #[test]

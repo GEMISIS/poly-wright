@@ -61,6 +61,16 @@ folder = "levels"
 file = "{id}-{slot}.{ext}"
 "#,
         r#"
+id = "tune"
+name = "Tune"
+fields = { type = "object", properties = { title = { type = "string" }, mood = { type = "string", enum = ["calm", "tense"] }, role = { type = "string", enum = ["theme", "stinger"] }, tempo = { type = "string", enum = ["slow", "fast"], default = "slow" } } }
+"#,
+        r#"
+id = "foe"
+name = "Foe"
+fields = { type = "object", properties = { tags = { type = "array", items = { type = "string", enum = ["fast", "small"] } }, size = { type = "string", enum = ["small", "large"] } } }
+"#,
+        r#"
 id = "odd"
 name = "Odd"
 [[parts]]
@@ -110,6 +120,118 @@ fn text(slot: &str, content: &str) -> Option<ItemText> {
 
 fn load(unit: &Unit, text: &str) -> ItemRecord {
     unit.service.store.load_item(&key(text)).unwrap().unwrap()
+}
+
+#[test]
+fn making_an_item_with_a_fixed_value_field_left_out_names_the_field_and_its_values() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Theme", "role": "theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    // The default counts as a value; nothing is filled in.
+    assert_eq!(
+        said,
+        "Made tune/theme.\nLeft empty: mood (calm or tense). Set any the request already \
+         answers with save_item."
+    );
+    assert_eq!(load(&unit, "tune/theme").fields.get("mood"), None);
+}
+
+#[test]
+fn making_an_item_with_every_fixed_value_field_set_says_only_made() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": "calm", "role": "theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert_eq!(said, "Made tune/theme.");
+}
+
+#[test]
+fn a_field_with_a_default_is_not_left_empty_though_the_record_does_not_hold_it() {
+    // The kind's default is what a reader falls back to, so the record
+    // holds nothing for it and the answer does not name it.
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": "calm", "role": "theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert!(!said.contains("tempo"));
+    assert_eq!(load(&unit, "tune/theme").fields.get("tempo"), None);
+}
+
+#[test]
+fn saving_an_existing_item_adds_nothing_unless_the_save_empties_a_fixed_value_field() {
+    let unit = story();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": "calm"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    // The item was made without a role; changing its title says nothing new.
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Theme"})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert_eq!(said, "Saved tune/theme.");
+    // Removing a value it held leaves that field empty, and says so.
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"mood": null})),
+            ..saving("tune", "theme")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Saved tune/theme.\nLeft empty: mood (calm or tense). Set any the request already \
+         answers with save_item."
+    );
+}
+
+#[test]
+fn a_list_of_fixed_values_left_empty_is_named_as_one_that_takes_several() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"tags": [], "size": "small"})),
+            ..saving("foe", "imp")
+        })
+        .unwrap();
+    // An empty list is no value; the fields come by name.
+    assert_eq!(
+        said,
+        "Made foe/imp.\nLeft empty: tags (any of fast, small). Set any the request already \
+         answers with save_item."
+    );
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"tags": ["fast"], "size": null})),
+            ..saving("foe", "bat")
+        })
+        .unwrap();
+    // A null size is no size.
+    assert_eq!(
+        said,
+        "Made foe/bat.\nLeft empty: size (small or large). Set any the request already \
+         answers with save_item."
+    );
 }
 
 #[test]
@@ -564,7 +686,7 @@ fn entry(item: &str, diff: &str) -> inbox::InboxEntry {
         ),
         target: None,
         diff: diff.to_owned(),
-        created: Utc::now(),
+        created: Timestamp::now(),
     }
 }
 
@@ -668,5 +790,337 @@ fn a_save_whose_check_copy_cannot_be_made_writes_nothing() {
             .load_item(&key("scene/pilot"))
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn a_link_its_where_does_not_take_is_refused_with_why() {
+    let rig = Rig::new(Vec::new());
+    let person = r#"
+id = "person"
+name = "Person"
+[fields]
+type = "object"
+properties = { name = { type = "string" }, role = { type = "string", enum = ["author", "reviewer", "lead"] } }
+"#;
+    let meeting = r#"
+id = "meeting"
+name = "Meeting"
+fields = { type = "object", properties = { title = { type = "string" } } }
+[[refs]]
+name = "reviewers"
+kind = "person"
+many = true
+where = { role = ["reviewer", "lead"] }
+"#;
+    for text in [person, meeting] {
+        let kind: KindDef = toml::from_str(text).unwrap();
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    for (id, name, role) in [("ada", "Ada", "author"), ("bo", "Bo", "reviewer")] {
+        unit.service
+            .save_item(&SaveItemArgs {
+                fields: fields(json!({"name": name, "role": role})),
+                ..saving("person", id)
+            })
+            .unwrap();
+    }
+    let refused = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Standup"})),
+            links: links("reviewers", &["person/bo", "person/ada"]),
+            ..saving("meeting", "standup")
+        })
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "PolyWright couldn't save meeting/standup: Reviewers takes a person whose role is \
+         reviewer or lead; Ada's role is author"
+    );
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("meeting/standup"))
+            .unwrap()
+            .is_none()
+    );
+    unit.service
+        .save_item(&SaveItemArgs {
+            links: links("reviewers", &["person/bo"]),
+            ..saving("meeting", "standup")
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_field_the_kind_does_not_name_is_refused_with_the_kinds_fields() {
+    let unit = story();
+    let refused = |args: SaveItemArgs| unit.service.save_item(&args).unwrap_err();
+    // A scene calls its name `title`: `name` is the usual mistake.
+    let said = refused(SaveItemArgs {
+        fields: fields(json!({"name": "Pilot"})),
+        ..saving("scene", "pilot")
+    });
+    assert_eq!(
+        said,
+        "scene/pilot wouldn't fit its kind: its field \"name\" is not a field of a scene, \
+         which calls it \"title\" (its fields are title)."
+    );
+    // A close spelling is suggested, and a stranger just lists the fields.
+    let said = refused(SaveItemArgs {
+        fields: fields(json!({"titel": "Pilot", "area": "pond"})),
+        ..saving("scene", "pilot")
+    });
+    assert!(said.contains("did you mean \"title\"?"));
+    assert!(said.contains("\"area\" is not a field of a scene (its fields are title)"));
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
+    // Its own field saves.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Pilot"})),
+            ..saving("scene", "pilot")
+        })
+        .unwrap();
+    // A kind with no fields schema takes any.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"anything": 1})),
+            ..saving("note", "n")
+        })
+        .unwrap();
+}
+
+#[test]
+fn an_old_record_with_an_unknown_field_loads_and_saves_again() {
+    let unit = story();
+    let mut old = ItemRecord::new(
+        polywright_core::kind::KindId::new("scene").unwrap(),
+        polywright_core::ItemId("old".to_string()),
+    );
+    old.fields = fields(json!({"title": "Old", "area": "pond"}));
+    unit.rig.store.inner.save_item(&old).unwrap();
+    assert_eq!(load(&unit, "scene/old").fields["area"], "pond");
+    // Another field changes: the one it never named is kept as it was.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Older"})),
+            ..saving("scene", "old")
+        })
+        .unwrap();
+    let kept = load(&unit, "scene/old");
+    assert_eq!(kept.fields["title"], "Older");
+    assert_eq!(kept.fields["area"], "pond");
+    // Changing it is refused; nulling it drops it.
+    let changed = SaveItemArgs {
+        fields: fields(json!({"area": "lake"})),
+        ..saving("scene", "old")
+    };
+    assert!(unit.service.save_item(&changed).is_err());
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"area": null})),
+            ..saving("scene", "old")
+        })
+        .unwrap();
+    assert!(!load(&unit, "scene/old").fields.contains_key("area"));
+}
+
+#[test]
+fn a_kind_that_takes_more_fields_keeps_taking_them() {
+    let rig = Rig::new(Vec::new());
+    let open = r#"
+id = "bag"
+name = "Bag"
+fields = { type = "object", properties = { name = { type = "string" } }, additionalProperties = true }
+"#;
+    let kind: KindDef = toml::from_str(open).unwrap();
+    rig.store.inner.save_kind(&kind).unwrap();
+    let unit = rig.unit();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"name": "A", "extra": 1})),
+            ..saving("bag", "a")
+        })
+        .unwrap();
+}
+
+/// A copy of `from`, with everything carried into a new item.
+fn copying(from: &str) -> CopyItemArgs {
+    CopyItemArgs {
+        from: from.to_string(),
+        ..CopyItemArgs::default()
+    }
+}
+
+/// The story with a pilot scene: titled, cast, and scripted.
+fn piloted() -> Unit {
+    let unit = story();
+    unit.rig.store.on_disk(&unit.rig.project.root);
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "The pilot"})),
+            links: links("cast", &["character/mira"]),
+            text: text("script", "# The pilot\n"),
+            ..saving("scene", "pilot")
+        })
+        .unwrap();
+    unit
+}
+
+#[test]
+fn an_item_is_copied_with_a_name_and_a_script_of_its_own() {
+    let unit = piloted();
+    let said = unit.service.copy_item(&copying("scene/pilot")).unwrap();
+    assert_eq!(
+        said,
+        "Copied scene/pilot to scene/pilot-copy: its fields title; its parts script; its links \
+         cast."
+    );
+    let copy = load(&unit, "scene/pilot-copy");
+    assert_eq!(copy.fields["title"], "The pilot copy");
+    assert_eq!(copy.refs, vec![link("cast", "character/mira")]);
+    assert_eq!(copy.parts[0].path.as_str(), "scenes/pilot-copy-script.md");
+    let root = &unit.rig.project.root;
+    assert_eq!(
+        std::fs::read_to_string(root.join("scenes/pilot-copy-script.md")).unwrap(),
+        "# The pilot\n"
+    );
+    let by = copy.provenance.unwrap();
+    assert_eq!(by.from, vec![key("scene/pilot")]);
+    assert_eq!(by.agent.as_deref(), Some("project-agent"));
+}
+
+#[test]
+fn an_item_is_copied_onto_another_and_into_another_kind_with_what_was_left_out_said() {
+    let unit = piloted();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "The finale"})),
+            ..saving("scene", "finale")
+        })
+        .unwrap();
+    // Onto the finale: only its script, and a title set on the way.
+    let onto = CopyItemArgs {
+        onto: Some("scene/finale".to_string()),
+        parts: Some(vec!["script".to_string()]),
+        set: fields(json!({"title": "The end"})),
+        ..copying("scene/pilot")
+    };
+    let said = unit.service.copy_item(&onto).unwrap();
+    assert_eq!(
+        said,
+        "Copied scene/pilot to scene/finale: its fields title; its parts script."
+    );
+    let finale = load(&unit, "scene/finale");
+    assert_eq!(finale.fields["title"], "The end");
+    assert_eq!(finale.parts[0].path.as_str(), "scenes/finale-script.md");
+    // Into a note, which keeps a text as its body and links nothing.
+    let mut map = polywright_backend::tools::CopyNames::default();
+    map.parts.insert("script".to_string(), "body".to_string());
+    let note = CopyItemArgs {
+        kind: Some("note".to_string()),
+        id: Some("pilot-notes".to_string()),
+        map,
+        ..copying("scene/pilot")
+    };
+    let said = unit.service.copy_item(&note).unwrap();
+    let (did, left) = said.split_once('\n').unwrap();
+    assert_eq!(
+        did,
+        "Copied scene/pilot to note/pilot-notes: its fields title; its parts body."
+    );
+    assert_eq!(left, "Left out its link cast: a note has no link \"cast\".");
+    assert_eq!(load(&unit, "note/pilot-notes").parts[0].slot, "body");
+    // With nothing it names there, nothing is copied, and it says so.
+    let nothing = CopyItemArgs {
+        onto: Some("scene/finale".to_string()),
+        fields: Some(vec!["mood".to_string()]),
+        ..copying("scene/pilot")
+    };
+    let said = unit.service.copy_item(&nothing).unwrap();
+    assert!(
+        said.starts_with("Copied nothing from scene/pilot to scene/finale.\nLeft out its field"),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_cannot_be_copied_says_why_and_writes_nothing() {
+    let unit = piloted();
+    let refused = |args: &CopyItemArgs| unit.service.copy_item(args).unwrap_err();
+    assert!(refused(&copying("pilot")).contains("doesn't name an item"));
+    let onto = CopyItemArgs {
+        onto: Some("finale".to_string()),
+        ..copying("scene/pilot")
+    };
+    assert!(refused(&onto).contains("doesn't name an item"));
+    assert_eq!(
+        refused(&copying("scene/gone")),
+        "PolyWright couldn't copy scene/gone: there is no item scene/gone"
+    );
+    // PolyWright's own kinds are no target, by name, by the item copied
+    // onto, or by the item copied.
+    let own = "is PolyWright's own, not an item to copy into";
+    let as_task = CopyItemArgs {
+        kind: Some("task".to_string()),
+        ..copying("scene/pilot")
+    };
+    assert!(refused(&as_task).contains(own));
+    let onto_task = CopyItemArgs {
+        onto: Some("task/t1".to_string()),
+        ..copying("scene/pilot")
+    };
+    assert!(refused(&onto_task).contains(own));
+    assert!(refused(&copying("agent/coder")).contains(own));
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot-copy"))
+            .unwrap()
+            .is_none()
+    );
+    // A command is the Project Agent's to copy, as it is to make.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(
+                json!({"title": "Run tests", "argv": ["cargo", "test"], "category": "check"}),
+            ),
+            ..saving("command", "test")
+        })
+        .unwrap();
+    let said = unit.service.copy_item(&copying("command/test")).unwrap();
+    assert!(
+        said.starts_with("Copied command/test to command/test-copy"),
+        "{said}"
+    );
+}
+
+#[test]
+fn copy_item_is_a_tool_the_project_agent_calls() {
+    let rig = Rig::new(vec![
+        calls(vec![call(
+            "c",
+            polywright_backend::tools::COPY_ITEM,
+            json!({"from": "shot/opening", "set": {"title": "The opening, again"}}),
+        )]),
+        reply("Copied it."),
+    ]);
+    with_story(&rig);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Duplicate the opening shot");
+    h.turn_finished();
+    let (said, failed) = result_of(&h.requests(2)[1], "c");
+    assert!(
+        !failed && said.starts_with("Copied shot/opening to shot/opening-copy: its fields title"),
+        "{said}"
     );
 }

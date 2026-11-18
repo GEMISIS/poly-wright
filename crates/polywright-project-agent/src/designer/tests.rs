@@ -4,6 +4,7 @@
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{SpecialistDefinition, StageTime, TaskEvent};
 use polywright_context::stage::StagedRun;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel::{PanelFile, write_panel};
 use polywright_core::task::TaskStatus;
 use polywright_testkit::wait_until;
@@ -29,7 +30,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         workdir: workdir.to_path_buf(),
         branch: Some("polywright/task_p".to_string()),
         base: Some("abc123".to_string()),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: run.map(str::to_string),
         result: None,
@@ -68,6 +69,8 @@ fn launch(specialist: &str) -> Launch {
     definition.id = specialist.to_string();
     Launch {
         args: DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist: specialist.to_string(),
             title: "A board".to_string(),
             task: "Change the roadmap and make a board.".to_string(),
@@ -83,6 +86,7 @@ fn launch(specialist: &str) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         },
         definition,
@@ -189,7 +193,10 @@ fn a_designer_s_desk_names_its_panels_and_its_looks_are_answered_while_it_runs()
     answered(&request.workdir, "board");
     assert_eq!(
         read_verdict(&request.workdir, "board"),
-        Some(LookVerdict::unjudged("h1", crate::panel_look::NO_CAMERA))
+        Some(LookVerdict {
+            round: 1,
+            ..LookVerdict::unjudged("h1", crate::panel_look::NO_CAMERA)
+        })
     );
     // Asked again for the same file as soon as the verdict is seen, it is
     // not looked at again: the request stays, unanswered.

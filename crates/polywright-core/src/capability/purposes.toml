@@ -24,7 +24,7 @@ key_url = "https://aistudio.google.com/apikey"
 [[family]]
 pattern = "*tts*"
 serves = ["speech", "voice", "narration", "voice_over", "dialogue"]
-avoid = ["music", "song", "soundtrack", "score", "sound_effect", "foley", "sfx", "ambient"]
+avoid = ["music", "song", "soundtrack", "score", "sound_effect", "foley", "sfx", "ambient", "audio_edit"]
 provider = "openai"
 family = "text to speech"
 key_url = "https://platform.openai.com/api-keys"
@@ -32,7 +32,7 @@ key_url = "https://platform.openai.com/api-keys"
 [[family]]
 pattern = "gpt-*audio*"
 serves = ["speech", "voice", "narration", "voice_over", "dialogue", "conversation"]
-avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect"]
+avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect", "audio_edit"]
 provider = "openai"
 family = "GPT audio"
 key_url = "https://platform.openai.com/api-keys"
@@ -40,7 +40,7 @@ key_url = "https://platform.openai.com/api-keys"
 [[family]]
 pattern = "gpt-realtime*"
 serves = ["speech", "voice", "narration", "voice_over", "dialogue", "conversation"]
-avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect"]
+avoid = ["music", "song", "soundtrack", "score", "jingle", "ambient", "sound_effect", "audio_edit"]
 provider = "openai"
 family = "GPT realtime"
 key_url = "https://platform.openai.com/api-keys"
@@ -120,6 +120,64 @@ serves = ["3d_model", "mesh", "prop"]
 provider = "meshy"
 family = "Meshy"
 key_url = "https://www.meshy.ai/settings/api"
+
+# Changing a file the model is given, keeping it the same kind of file:
+# `<medium>_edit` (`image_edit`, `audio_edit`, `video_edit`), what the media
+# editor asks of the one model that takes the file's type in and gives it
+# out. Only families Leviath's own provider code sends an edit for are here:
+# OpenAI's and Meta's image models (`/images/edits` with the image handed
+# over), xAI's Imagine images (the same images routes) and video
+# (`/videos/edits` when the stage hands it a clip), and Google's image
+# models (the images a stage hands an image model to edit). The speech and
+# conversation families avoid `audio_edit` above. Any other model that takes
+# and gives a file's type is unverified for its edit.
+[[family]]
+pattern = "gpt-image*"
+serves = ["image_edit"]
+provider = "openai"
+family = "GPT image"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "chatgpt-image*"
+serves = ["image_edit"]
+provider = "openai"
+family = "GPT image"
+key_url = "https://platform.openai.com/api-keys"
+
+[[family]]
+pattern = "gemini*image*"
+serves = ["image_edit"]
+provider = "google"
+family = "Gemini image"
+key_url = "https://aistudio.google.com/apikey"
+
+[[family]]
+pattern = "*nano-banana*"
+serves = ["image_edit"]
+provider = "google"
+family = "Nano Banana"
+key_url = "https://aistudio.google.com/apikey"
+
+[[family]]
+pattern = "grok-imagine-image*"
+serves = ["image_edit"]
+provider = "grok"
+family = "Grok Imagine image"
+key_url = "https://console.x.ai"
+
+[[family]]
+pattern = "muse-image*"
+serves = ["image_edit"]
+provider = "meta"
+family = "Muse image"
+
+[[family]]
+pattern = "grok-imagine-video*"
+serves = ["video_edit"]
+provider = "grok"
+family = "Grok Imagine video"
+key_url = "https://console.x.ai"
 
 # Words in an agent's or kind's description that say what its media is for,
 # for agents made before a need carried a purpose. The first entry whose

@@ -32,7 +32,7 @@ const COMPONENTS: [&str; 22] = [
     "view.agent_status",
 ];
 
-const PACKS: [&str; 14] = [
+const PACKS: [&str; 15] = [
     "ctl.navigate",
     "ctl.field_edit",
     "ctl.annotate",
@@ -47,6 +47,7 @@ const PACKS: [&str; 14] = [
     "ctl.select",
     "ctl.select_region",
     "ctl.create",
+    "ctl.copy",
 ];
 
 const TRANSFORMS: [&str; 7] = [
@@ -202,7 +203,7 @@ fn hosts_extend_and_describe() {
     );
     assert_eq!(table["selectors"], json!(["subset"]));
     let describe = describe_catalog();
-    assert_eq!(describe["packs"].as_array().unwrap().len(), 14);
+    assert_eq!(describe["packs"].as_array().unwrap().len(), 15);
     assert_eq!(describe["transforms"].as_array().unwrap().len(), 7);
     let pixel = describe["packs"]
         .as_array()
@@ -245,4 +246,27 @@ fn names_are_read_from_a_propertys_format() {
     assert!(marked(&catalog.component("view.table").unwrap().props, "columns").is_some());
     assert!(marked(&catalog.pack("ctl.arrange").unwrap().params, "field").is_some());
     assert!(marked(&catalog.transform("tf.tabulate").unwrap().params, "columns").is_some());
+}
+
+#[test]
+fn only_the_packs_whose_controls_act_on_what_a_view_shows_say_so() {
+    let catalog = Catalog::builtin();
+    let acting: Vec<&str> = PACKS
+        .iter()
+        .copied()
+        .filter(|id| catalog.pack(id).is_some_and(|pack| pack.acts_on_view))
+        .collect();
+    assert_eq!(acting, ["ctl.navigate", "ctl.pixel_edit", "ctl.transport"]);
+}
+
+#[test]
+fn the_props_that_name_a_project_file_are_marked_in_the_catalog() {
+    let catalog = Catalog::builtin();
+    let marked: Vec<(&str, Vec<&str>)> = catalog
+        .components
+        .values()
+        .map(|component| (component.id.as_str(), component.project_files()))
+        .filter(|(_, files)| !files.is_empty())
+        .collect();
+    assert_eq!(marked, [("view.web", vec!["entry"])]);
 }

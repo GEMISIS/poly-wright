@@ -89,6 +89,30 @@ fn autonomous_runs_a_check_at_once_and_records_it() {
 
 #[cfg(unix)]
 #[test]
+fn a_run_that_makes_another_commands_program_turns_its_button_on() {
+    // A build makes `./build/game`: Run is off until it ran, and on as
+    // soon as it ended, with no Check again.
+    let build = "mkdir build && printf '#!/bin/sh\\n' > build/game && chmod +x build/game";
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[
+            ("build", &["sh", "-c", build], "check"),
+            ("play", &["./build/game"], "run"),
+        ],
+    );
+    let blocked = || unit.service.panels.availability.blocked();
+    unit.service.check_agents(None);
+    assert_eq!(
+        blocked().get("command/play").map(String::as_str),
+        Some("./build/game isn't there yet")
+    );
+    press(&unit, "build");
+    assert_eq!(ended_run(&unit)["status"], "succeeded");
+    wait_until("the play button to come on", &mut || blocked().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn guide_me_asks_first_and_always_allow_is_remembered() {
     let unit = unit_with(
         AutonomyLevel::GuideMe,
@@ -376,6 +400,29 @@ fn a_run_that_ends_before_it_is_noted_going_leaves_nothing_going() {
     assert!(ask.env.is_empty() && ask.scripts.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_run_whose_end_is_heard_before_it_is_noted_running_stays_ended() {
+    let unit = unit_with(AutonomyLevel::Autonomous, &[("quick", &["true"], "check")]);
+    // It ends while its start is on the way to saying it runs.
+    *lock(&unit.service.panels.runs.noting) = std::time::Duration::from_millis(500);
+    press(&unit, "quick");
+    let told = told_until_ended(&unit, "quick");
+    assert_eq!(told.last().unwrap().state, ActionState::Done);
+    wait_until("the press handled", &mut || {
+        unit.service.busy.load(Ordering::SeqCst) == 0
+    });
+    // Its start went on to say it runs: the button heard nothing of it.
+    let key = panel_spec::ActionKey::command("command/quick");
+    let running_again = unit.link.drain().into_iter().any(|event| match event {
+        Event::Panel(PanelEvent::Actions { actions, .. }) => actions
+            .iter()
+            .any(|action| action.key == key && action.state.is_live()),
+        _ => false,
+    });
+    assert!(!running_again, "a run that ended never runs again");
+}
+
 /// The state of `command/<id>` told to the checks panel next whose word
 /// is `word`.
 fn state_told(unit: &Unit, id: &str, word: &'static str) -> panel_spec::Action {
@@ -455,8 +502,54 @@ fn a_failed_run_says_why_on_its_button() {
             reason: "no such file".to_owned()
         }
     );
+    // Its button says what happened in words, with the error's first line
+    // (issue #268: a run too short to see seemed to do nothing).
+    assert_eq!(failed.said, "Run bad failed: no such file");
+    assert_eq!(
+        last_run(&unit, "bad")["said"],
+        "Run bad failed: no such file"
+    );
     press(&unit, "good");
-    state_told(&unit, "good", "done");
+    let done = state_told(&unit, "good", "done");
+    assert_eq!(done.said, "Passed in under a second");
+    assert_eq!(last_run(&unit, "good")["said"], "Passed in under a second");
+}
+
+#[test]
+fn a_run_that_failed_saying_no_error_line_says_why_its_button_does() {
+    let ended = Ended {
+        panel: "checks".to_owned(),
+        run: 1,
+        command: "command/build".to_owned(),
+        item: "run/build-1".to_owned(),
+        title: "Build".to_owned(),
+        activity: polywright_core::ActivityId(1),
+        spec: polywright_core::command::workflow::from_text("build", "make all").unwrap(),
+        started: std::time::Instant::now(),
+    };
+    let failed = |reason: &str| ActionState::Failed {
+        reason: reason.to_owned(),
+    };
+    let said = |state: &ActionState| said_of(&ended, RunStatus::Failed, state, &[]);
+    assert_eq!(
+        said(&failed("It exited with code 2.")),
+        "Build failed: it exited with code 2."
+    );
+    assert_eq!(said(&failed("")), "Build failed");
+    // A line the program printed goes in as it printed it.
+    assert_eq!(
+        said(&failed("CMake Error at CMakeLists.txt:3")),
+        "Build failed: CMake Error at CMakeLists.txt:3"
+    );
+    let first = ["error: one".to_owned(), "error: two".to_owned()];
+    assert_eq!(
+        said_of(&ended, RunStatus::Failed, &failed("x"), &first),
+        "Build failed: error: one"
+    );
+    assert_eq!(
+        said_of(&ended, RunStatus::Succeeded, &ActionState::Done, &[]),
+        "Built in under a second"
+    );
 }
 
 #[test]
@@ -617,6 +710,91 @@ fn what_a_command_declares_before_it_runs_first_in_the_same_press() {
     assert_eq!(run["status"], "succeeded");
     assert_eq!(run["stdout"], "imported\nbuilt\nmain\n");
     state_told(&unit, "play", "done");
+}
+
+/// Every state of `command/<id>` told to the checks panel until one says
+/// its run ended.
+fn told_until_ended(unit: &Unit, id: &str) -> Vec<panel_spec::Action> {
+    let key = panel_spec::ActionKey::command(&format!("command/{id}"));
+    let mut told = Vec::new();
+    wait_until("the run to end", &mut || {
+        for event in unit.link.drain() {
+            if let Event::Panel(PanelEvent::Actions { panel, actions }) = event
+                && panel == "checks"
+            {
+                told.extend(actions.into_iter().filter(|action| action.key == key));
+            }
+        }
+        told.last()
+            .is_some_and(|action: &panel_spec::Action| !action.state.is_live())
+    });
+    told
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_going_tells_its_step_and_what_it_printed_and_its_record_ends_the_same() {
+    // The command goes on until the test, having seen both its lines on
+    // the card, says so (a bound of its own, so a failing run ends).
+    let command = "echo game; echo oops >&2; n=0; \
+                   while [ ! -e go ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done";
+    let unit = declaring(
+        "play",
+        json!({
+            "before": [["sh", "-c", "echo configured"], ["sh", "-c", "echo built >&2"]],
+            "argv": ["sh", "-c", command]
+        }),
+    );
+    press(&unit, "play");
+    let key = panel_spec::ActionKey::command("command/play");
+    let mut told: Vec<panel_spec::Action> = Vec::new();
+    wait_until("both its lines shown going", &mut || {
+        for event in unit.link.drain() {
+            if let Event::Panel(PanelEvent::Actions { panel, actions }) = event
+                && panel == "checks"
+            {
+                told.extend(actions.into_iter().filter(|action| action.key == key));
+            }
+        }
+        told.iter().any(|action| {
+            action.state == ActionState::Running
+                && action.output.contains("game")
+                && action.output.contains("oops")
+        })
+    });
+    std::fs::write(unit.service.panels.runs.root.join("go"), "").unwrap();
+    told.extend(told_until_ended(&unit, "play"));
+    let running: Vec<&panel_spec::Action> = told
+        .iter()
+        .filter(|action| action.state == ActionState::Running)
+        .collect();
+    // The last step it was told on is the command, the third.
+    let step = running.iter().rev().find_map(|action| action.step.clone());
+    assert_eq!(
+        step.map(|step| step.words()),
+        Some(format!("Step 3 of 3: sh -c {command}"))
+    );
+    let shown = running
+        .iter()
+        .rev()
+        .map(|action| action.output.clone())
+        .find(|output| !output.is_empty())
+        .unwrap_or_default();
+    // Once it ended, its card's record holds the text it showed going.
+    let last = last_run(&unit, "play");
+    assert_eq!(last["log"], shown, "{told:?}");
+    // The steps print in turn; two lines on two pipes of one process may
+    // arrive either way round.
+    assert!(
+        [
+            "configured\nbuilt\ngame\noops",
+            "configured\nbuilt\noops\ngame"
+        ]
+        .contains(&shown.as_str()),
+        "{shown}"
+    );
+    let ended = told.last().unwrap();
+    assert!(ended.output.is_empty() && ended.step.is_none(), "{ended:?}");
 }
 
 #[cfg(unix)]

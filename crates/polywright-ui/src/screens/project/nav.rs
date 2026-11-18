@@ -14,11 +14,19 @@
 //! ┌ nav ───────────────┐
 //! │ NORTHSTAR PANELS   │  pages and panels, scrolling
 //! │ …                  │
+//! │ ────────────────── │
+//! │ History … Agents   │  always whole
+//! │ FILES (open ones)  │  scrolling
 //! ├──── drag ──────────┤
 //! │ ▾ FILES      ⌕  +  │  the file browser, scrolling
 //! │ …                  │
 //! └────────────────────┘
 //! ```
+//!
+//! How the height is shared is [`room`]'s: whatever the window, the
+//! panels and the open files scroll in their own room and the four tabs
+//! between them stay whole. When a page is shown its row scrolls into
+//! view.
 //!
 //! A panel's row shows its state (proposed, being saved, updated since the
 //! user last looked, failed), and its context menu renames it in place,
@@ -38,26 +46,40 @@ use crate::model::workspace::{GeneratedView, Workspace};
 use crate::theme::{Text, colors, control, radius, shell, space};
 use crate::views::Page;
 use crate::widgets::{
-    Confirm, FILE_ROW, NavItem, NavState, SECTION_HEADER, confirm_popover, context_menu, divider,
-    menu_item, nav_row, section_label, splitter, submenu, text_field,
+    Confirm, NavItem, NavState, confirm_popover, context_menu, divider, edge_fade, menu_item,
+    nav_row, section_label, splitter, submenu, text_field,
 };
+
+pub(crate) mod room;
+
+pub(crate) use room::files_height;
+use room::{Lists, SPLIT_GAP, held_share};
 
 /// What the divider between the pages and the files is called.
 pub(crate) const RESIZE_FILES: &str = "Resize Files";
 
-/// The least room the pages keep above the files.
-const PAGES_MIN: f32 = 120.0;
-
-/// The space either side of the divider.
-const SPLIT_GAP: f32 = 6.0;
-
 /// How wide a panel's menus are.
 pub(crate) const MENU_WIDTH: f32 = 220.0;
 
-/// What "New panel" puts in the composer, for the user to finish: the
-/// Project Agent has the panel designer build it, or proposes a small one
-/// itself.
-pub(crate) const NEW_PANEL_PROMPT: &str = "Make a panel that ";
+/// The proposals that wait for the user, each with what its row says:
+/// those being discussed whose window is not open.
+fn waiting(ctx: &Ctx<'_>) -> Vec<(polywright_core::panel_proposal::ProposalId, String)> {
+    ctx.model
+        .proposals
+        .waiting()
+        .map(|proposal| {
+            let said = format!("{}: {}", super::proposal::WAITING, proposal.title());
+            (proposal.id.clone(), said)
+        })
+        .collect()
+}
+
+/// Open the proposal `id`'s window: the worker answers with its
+/// conversation and its draft, and starts nothing.
+fn open_proposal(ctx: &mut Ctx<'_>, id: polywright_core::panel_proposal::ProposalId) {
+    let open = polywright_core::worker::ProposalCommand::Open(id);
+    ctx.outbox.push(Command::Proposal(open));
+}
 
 /// A panel being renamed in place: which, and the name being written.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,20 +229,42 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         return;
     }
     let full = ui.available_rect_before_wrap();
-    let pages_id = Id::unique("polywright-nav-pages-height");
-    let needed = ui
-        .data(|data| data.get_temp::<f32>(pages_id))
-        .unwrap_or(PAGES_MIN);
-    let files = files_height(full.height(), ctx.prefs.files, needed);
+    let open = crate::views::editor::nav_listed(ctx);
+    let lists = Lists {
+        label: label_height(ui, &list_label(ctx), full.width()),
+        open_label: label_height(ui, crate::views::editor::FILES, full.width()),
+        panels: ctx.model.workspace.views.len(),
+        open: open.len(),
+    };
+    let files = files_height(full.height(), ctx.prefs.files, lists.need(), lists.least());
     let split = full.bottom() - files - SPLIT_GAP;
-    let top = Rect::from_min_max(full.min, pos2(full.right(), split - SPLIT_GAP));
+    let top = Rect::from_min_max(
+        full.min,
+        pos2(full.right(), (split - SPLIT_GAP).max(full.top())),
+    );
     let bottom = Rect::from_min_max(pos2(full.left(), split + SPLIT_GAP), full.max);
-    let measured = ui
-        .scope_builder(UiBuilder::new().max_rect(top), |ui| pages(ui, ctx))
-        .inner;
-    if (measured - needed).abs() > 0.5 {
-        ui.data_mut(|data| data.insert_temp(pages_id, measured));
-        ui.ctx().request_repaint();
+    let heights = lists.share(top.height());
+    let list = Rect::from_min_size(top.min, vec2(top.width(), heights.list));
+    let tabs = Rect::from_min_size(list.left_bottom(), vec2(top.width(), room::TABS));
+    let rest = Rect::from_min_size(tabs.left_bottom(), vec2(top.width(), heights.open));
+    ui.scope_builder(UiBuilder::new().max_rect(list), |ui| panel_list(ui, ctx));
+    ui.scope_builder(UiBuilder::new().max_rect(tabs), |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(top));
+        built_in_tabs(ui, ctx);
+    });
+    if heights.open > 0.0 {
+        ui.scope_builder(UiBuilder::new().max_rect(rest), |ui| {
+            let output = egui::ScrollArea::vertical()
+                .id_salt("polywright-nav-open-files")
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = room::GAP;
+                    ui.add_space(room::GAP);
+                    crate::views::editor::nav_group(ui, ctx, open);
+                });
+            edge_fade(ui, &output, colors(ui).sidebar);
+        });
     }
     ui.scope_builder(UiBuilder::new().max_rect(bottom), |ui| {
         super::files::show(ui, ctx);
@@ -242,7 +286,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 && let Some(pointer) = divider.interact_pointer_pos()
             {
                 let share = (full.bottom() - pointer.y - SPLIT_GAP) / full.height();
-                ctx.prefs.files.share = share.clamp(shell::FILES_SHARE_MIN, shell::FILES_SHARE_MAX);
+                ctx.prefs.files.share = held_share(share, full.height(), lists.least());
             }
         }
     }
@@ -282,6 +326,17 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ctx.ui_state.page = page;
         }
     }
+    for (id, said) in waiting(ctx) {
+        let item = NavItem {
+            label: "",
+            icon: Some(Icon::Sparkle),
+            subtle: true,
+            ..NavItem::default()
+        };
+        if nav_row(ui, item).on_hover_text(&said).clicked() {
+            open_proposal(ctx, id);
+        }
+    }
     let add = NavItem {
         label: "",
         icon: Some(Icon::Plus),
@@ -289,37 +344,51 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         ..NavItem::default()
     };
     if nav_row(ui, add).on_hover_text("New panel").clicked() {
-        ctx.ui_state.ask_agent(Some(NEW_PANEL_PROMPT));
+        ctx.ui_state.proposal.ask();
     }
 }
 
-/// How tall the files are in a nav `height` tall: their share of it,
-/// keeping room for a few rows and for the pages above; just their header
-/// while folded. At the share they start with, they also leave the pages
-/// all of the `pages` height they need, so none of them hides under the
-/// files; a share the user dragged to is theirs.
-pub(crate) fn files_height(height: f32, files: crate::prefs::FilesPrefs, pages: f32) -> f32 {
-    if files.folded {
-        return SECTION_HEADER;
-    }
-    let least = SECTION_HEADER + 3.0 * FILE_ROW;
-    let pages = match files.share == shell::FILES_SHARE {
-        true => pages.max(PAGES_MIN),
-        false => PAGES_MIN,
-    };
-    let most = (height - pages - 2.0 * SPLIT_GAP).max(least);
-    (height * files.share).clamp(least, most)
+/// Whether the nav owes the page shown a scroll to its row: owed from the
+/// frame the page changes until its row is first drawn, however late that
+/// is (the nav compact or hidden, the panel not there yet, its row being
+/// renamed), and then paid once, so the user can scroll away after.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NavReveal {
+    /// The page last noted.
+    seen: Option<Page>,
+    /// Whether its row is still to be brought into view.
+    owed: bool,
 }
 
-/// The project's pages and panels, scrolling in their room; the height
-/// they need to show whole.
-fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) -> f32 {
-    ui.spacing_mut().item_spacing.y = 2.0;
-    let label = format!("{} panels", ctx.project.name);
-    egui::ScrollArea::vertical()
+impl NavReveal {
+    /// Note the page shown this frame: a page other than the last one is
+    /// owed a scroll to its row.
+    pub(crate) fn note(&mut self, page: &Page) {
+        if self.seen.as_ref() != Some(page) {
+            self.seen = Some(page.clone());
+            self.owed = true;
+        }
+    }
+
+    /// Bring `row`, the row of the page shown, into its list's view if
+    /// that is still owed.
+    pub(crate) fn reveal(&mut self, row: &Response) {
+        if std::mem::take(&mut self.owed) {
+            row.scroll_to_me(None);
+        }
+    }
+}
+
+/// The project's name, Project start, the panels and New panel, scrolling
+/// in their room.
+fn panel_list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    let label = list_label(ctx);
+    let output = egui::ScrollArea::vertical()
         .id_salt("polywright-nav-list")
+        .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = room::GAP;
             ui.add_space(space::S4);
             section_label(ui, &label);
             ui.add_space(space::S8);
@@ -328,6 +397,19 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) -> f32 {
             for index in 0..count {
                 panel_row(ui, ctx, index, count);
             }
+            // A proposal being discussed waits here until it is built,
+            // set aside or thrown away.
+            for (id, said) in waiting(ctx) {
+                let item = NavItem {
+                    label: &said,
+                    icon: Some(Icon::Sparkle),
+                    subtle: true,
+                    ..NavItem::default()
+                };
+                if nav_row(ui, item).clicked() {
+                    open_proposal(ctx, id);
+                }
+            }
             let new_panel = NavItem {
                 label: "New panel",
                 icon: Some(Icon::Plus),
@@ -335,32 +417,56 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) -> f32 {
                 ..NavItem::default()
             };
             if nav_row(ui, new_panel).clicked() {
-                ctx.ui_state.ask_agent(Some(NEW_PANEL_PROMPT));
+                ctx.ui_state.proposal.ask();
             }
-            ui.add_space(space::S12);
-            divider(ui);
-            ui.add_space(space::S12);
-            let waiting = needing_you(ctx);
-            let waiting = (waiting > 0).then(|| waiting.to_string());
-            page_row(ui, ctx, Page::History, Icon::Diff, waiting.as_deref());
-            let inbox = ctx.model.panels.inbox.as_ref().map_or(0, Vec::len);
-            let inbox = (inbox > 0).then(|| inbox.to_string());
-            page_row(ui, ctx, Page::Inbox, Icon::Bell, inbox.as_deref());
-            let decisions = ctx.model.ledger.records.len();
-            let counted = decisions > 0 && ctx.prefs.detail().every_badge();
-            let decisions = counted.then(|| decisions.to_string());
-            page_row(ui, ctx, Page::Decisions, Icon::Book, decisions.as_deref());
-            let agents = ctx
-                .model
-                .agents
-                .list
-                .as_ref()
-                .map(|list| list.len().to_string());
-            page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
-            crate::views::editor::nav_group(ui, ctx);
-        })
-        .content_size
+        });
+    edge_fade(ui, &output, colors(ui).sidebar);
+}
+
+/// The panel list's label: the project's name.
+fn list_label(ctx: &Ctx<'_>) -> String {
+    format!("{} panels", ctx.project.name)
+}
+
+/// How tall a section label saying `text` is in a nav `width` wide,
+/// wrapped as [`section_label`] wraps it.
+fn label_height(ui: &Ui, text: &str, width: f32) -> f32 {
+    let label = egui::WidgetText::from(Text::Label.color(text, colors(ui).text_tertiary));
+    label
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Wrap),
+            width,
+            egui::FontSelection::Default,
+        )
+        .size()
         .y
+}
+
+/// History, Inbox, Decisions and Agents under a hairline, each with its
+/// count: always whole, in a room of their own.
+fn built_in_tabs(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    ui.spacing_mut().item_spacing.y = room::GAP;
+    ui.add_space(room::GAP + space::S12);
+    divider(ui);
+    ui.add_space(space::S12);
+    let waiting = needing_you(ctx);
+    let waiting = (waiting > 0).then(|| waiting.to_string());
+    page_row(ui, ctx, Page::History, Icon::Diff, waiting.as_deref());
+    let inbox = ctx.model.panels.inbox.as_ref().map_or(0, Vec::len);
+    let inbox = (inbox > 0).then(|| inbox.to_string());
+    page_row(ui, ctx, Page::Inbox, Icon::Bell, inbox.as_deref());
+    let decisions = ctx.model.ledger.records.len();
+    let counted = decisions > 0 && ctx.prefs.detail().every_badge();
+    let decisions = counted.then(|| decisions.to_string());
+    page_row(ui, ctx, Page::Decisions, Icon::Book, decisions.as_deref());
+    let agents = ctx
+        .model
+        .agents
+        .list
+        .as_ref()
+        .map(|list| list.len().to_string());
+    page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
 }
 
 /// A row for a built-in page.
@@ -372,7 +478,12 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
         icon: Some(icon),
         ..NavItem::default()
     };
-    if nav_row(ui, item).clicked() {
+    let row = nav_row(ui, item);
+    // The four tabs sit in nothing that scrolls; Project start does.
+    if item.selected && page == Page::ProjectStart {
+        ctx.ui_state.nav_reveal.reveal(&row);
+    }
+    if row.clicked() {
         match page {
             // The Agents page reads the list fresh each time it opens,
             // History what has landed and changed, and the Inbox what
@@ -434,6 +545,9 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     );
     handle.dnd_set_drag_payload(Dragged(index));
     let response = nav_row(ui, item);
+    if selected {
+        ctx.ui_state.nav_reveal.reveal(&response);
+    }
     if handle.dragged()
         && let Some(pointer) = handle.interact_pointer_pos()
     {

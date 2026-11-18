@@ -19,15 +19,20 @@ impl PanelHost for Bare {
 fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     let host = Bare;
     assert!(host.kind_schema("k").is_none());
-    assert!(host.pickable("k").is_empty());
+    assert!(host.pickable("k", &Map::new()).is_empty());
+    assert!(host.pick_misfit("k", &Map::new(), "k/a").is_none());
     assert!(host.image("k/a", "s", 64).is_none());
     assert_eq!(host.kind_policy("k"), EditPolicy::Authored);
     assert!(host.tombstone("k/a").is_none());
     assert!(host.raster("k/a", "s").is_none());
     assert!(host.layer_raster("k/a", "s", "l").is_none());
     assert!(host.image_size("k/a", "s").is_none());
+    assert!(host.image_failure("k/a", "s").is_none());
     assert!(host.waveform("k/a", "s", 8).is_none());
     assert!(host.duration_ms("k/a", "s").is_none());
+    assert!(!host.frames_failed("k/a", "s"));
+    assert!(host.heard("main").is_none());
+    assert!(host.playback_note("main").is_none());
     let request = crate::view::FrameRequest {
         kind: crate::view::SurfaceKind::Web,
         source: "page.html",

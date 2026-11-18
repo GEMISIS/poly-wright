@@ -14,8 +14,8 @@ use polywright_core::{MessageDelivery, TaskId};
 use crate::{
     Backend, BackendError, BlueprintAgent, BoxFuture, CredentialError, CredentialProvider,
     InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
-    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnFailure,
-    TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    RunFile, RunPart, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent,
+    TurnFailure, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -127,6 +127,20 @@ pub enum FakeBackendCall {
     },
     /// `stage_times`, with the run.
     StageTimes(String),
+    /// `answered_models`, with the run and the stage.
+    AnsweredModels {
+        /// The run.
+        run_id: String,
+        /// The stage.
+        stage: String,
+    },
+    /// `failed_on`, with the run and the stage.
+    FailedOn {
+        /// The run.
+        run_id: String,
+        /// The stage.
+        stage: String,
+    },
     /// `run_file`, with the run and the file.
     RunFile {
         /// The run.
@@ -134,6 +148,8 @@ pub enum FakeBackendCall {
         /// The file.
         file: RunFile,
     },
+    /// `run_parts`, with the run.
+    RunParts(String),
     /// `agent_detail`, with the run.
     AgentDetail(String),
     /// `blueprints`, with the names asked about.
@@ -192,6 +208,10 @@ pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
 pub type RegionReply = Result<Option<String>, BackendError>;
 /// What `stage_times` answers.
 pub type StageTimesReply = Result<Vec<StageTime>, BackendError>;
+/// What `answered_models` answers.
+pub type AnsweredReply = Result<Option<Vec<String>>, BackendError>;
+/// What `failed_on` answers.
+pub type FailedOnReply = Result<Option<String>, BackendError>;
 /// What `agent_detail` answers.
 pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 /// What `send_message` answers.
@@ -202,6 +222,8 @@ pub type ProgressReply = Result<String, BackendError>;
 pub type WithdrawalReply = Result<bool, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
+/// What `run_parts` answers.
+pub type RunPartsReply = Result<Vec<RunPart>, BackendError>;
 /// What `blueprints` answers.
 pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
 /// What `installed_agents` answers.
@@ -236,10 +258,13 @@ struct Replies {
     cancel_run: VecDeque<DoneReply>,
     regions: VecDeque<RegionReply>,
     stage_times: VecDeque<StageTimesReply>,
+    answered: VecDeque<AnsweredReply>,
+    failed_on: VecDeque<FailedOnReply>,
     details: VecDeque<AgentDetailReply>,
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
     files: VecDeque<RunFileReply>,
+    parts: VecDeque<RunPartsReply>,
     blueprints: VecDeque<BlueprintsReply>,
     install_blueprint: VecDeque<DoneReply>,
     update_blueprint: VecDeque<DoneReply>,
@@ -275,6 +300,7 @@ impl FakeBackend {
     /// order, with the last repeating. With nothing queued, `models`,
     /// `providers`, `validate_graph`, `mcp_servers`, `mime_rows`,
     /// `worker_outputs`, `run_region` and `stage_times` find nothing,
+    /// `answered_models` finds no answered call, `failed_on` no failed try,
     /// `run_file` finds no such file, `upsert_mime_row` answers the row it
     /// was given, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
@@ -430,6 +456,18 @@ impl FakeBackend {
         self
     }
 
+    /// Queue an answer to `answered_models`.
+    pub fn on_answered_models(&self, reply: AnsweredReply) -> &Self {
+        self.replies().answered.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `failed_on`.
+    pub fn on_failed_on(&self, reply: FailedOnReply) -> &Self {
+        self.replies().failed_on.push_back(reply);
+        self
+    }
+
     /// Queue an answer to `agent_detail`.
     pub fn on_agent_detail(&self, reply: AgentDetailReply) -> &Self {
         self.replies().details.push_back(reply);
@@ -451,6 +489,12 @@ impl FakeBackend {
     /// Queue an answer for `run_file`.
     pub fn on_run_file(&self, reply: RunFileReply) -> &Self {
         self.replies().files.push_back(reply);
+        self
+    }
+
+    /// Queue an answer for `run_parts`; none queued, a run holds no parts.
+    pub fn on_run_parts(&self, reply: RunPartsReply) -> &Self {
+        self.replies().parts.push_back(reply);
         self
     }
 
@@ -753,10 +797,28 @@ impl Backend for FakeBackend {
         Box::pin(async move { reply })
     }
 
+    fn answered_models(&self, run_id: String, stage: String) -> BoxFuture<'_, AnsweredReply> {
+        self.record(FakeBackendCall::AnsweredModels { run_id, stage });
+        let reply = next(&mut self.replies().answered, Ok(Some(Vec::new())));
+        Box::pin(async move { reply })
+    }
+
+    fn failed_on(&self, run_id: String, stage: String) -> BoxFuture<'_, FailedOnReply> {
+        self.record(FakeBackendCall::FailedOn { run_id, stage });
+        let reply = next(&mut self.replies().failed_on, Ok(None));
+        Box::pin(async move { reply })
+    }
+
     fn run_file(&self, run_id: String, file: RunFile) -> BoxFuture<'_, RunFileReply> {
         let missing = Err(BackendError::NotFound(format!("{run_id} has no {file:?}")));
         self.record(FakeBackendCall::RunFile { run_id, file });
         let reply = next(&mut self.replies().files, missing);
+        Box::pin(async move { reply })
+    }
+
+    fn run_parts(&self, run_id: String) -> BoxFuture<'_, RunPartsReply> {
+        self.record(FakeBackendCall::RunParts(run_id));
+        let reply = next(&mut self.replies().parts, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use polywright_backend::tools::LeftOut;
 
-use super::{check_written, mark};
+use super::{MAIN_DIR, PlannedMain, check_written, mains_of, mark};
 
 fn verdict(staged: &std::path::Path, answer: serde_json::Value) -> serde_json::Value {
     check_written(staged, &json!({"submission": answer.to_string()}))
@@ -22,6 +22,10 @@ fn an_answer_passes_only_for_a_panel_written_in_this_run_or_one_said_unwritten()
     let reason = refused["reason"].as_str().unwrap();
     assert!(reason.contains("not written in this run"), "{reason}");
     assert!(reason.contains("\"written\": false"), "{reason}");
+    assert!(
+        reason.contains(polywright_agents::NOT_WRITTEN_ANSWER),
+        "{reason}"
+    );
     // Written: it passes.
     mark(staged, "sprites");
     assert_eq!(verdict(staged, named), json!({"ok": true}));
@@ -194,4 +198,190 @@ fn what_a_plan_stage_named_is_read_back_as_kind_ids() {
     // A reason that doesn't read is none.
     std::fs::write(staged.dir().join("no_plan.json"), "not json").unwrap();
     assert_eq!(super::no_plan_of(root.path(), "r1"), None);
+}
+
+#[test]
+fn a_plan_records_what_its_panels_are_for_as_one_set_it_may_replace() {
+    let f = super::super::tests::fixture();
+    let locked = polywright_core::panel::from_text(&super::super::tests::spec("locked")).unwrap();
+    polywright_core::panel::write_panel(
+        f.root(),
+        polywright_core::panel::PanelStorage::Committed,
+        &locked,
+    )
+    .unwrap();
+    f.desk(|desk| {
+        desk.panels = vec!["arch".to_owned()];
+        desk.new_panels = 1;
+    });
+    let main = |panel: &str, component: &str, what: &str| json!({"panel": panel, "component": component, "what": what});
+    let record = |mains: Vec<serde_json::Value>| f.call("plan_main", json!({"mains": mains}));
+    let read = || mains_of(f.root(), &f.site.run);
+    let (noted, error) = record(vec![
+        main("arch", " view.diagram ", " the architecture diagram "),
+        main("flows", "view.chart", "the flow chart"),
+    ]);
+    assert!(!error, "{noted}");
+    assert_eq!(noted, json!({"noted": ["arch", "flows"]}));
+    assert_eq!(
+        read()["arch"],
+        PlannedMain {
+            component: "view.diagram".to_string(),
+            what: "the architecture diagram".to_string(),
+            entry: None,
+        }
+    );
+    // Called again, the set is replaced: an id that changed leaves nothing.
+    let (_, error) = record(vec![main("code-map", "view.diagram", "the map")]);
+    assert!(!error);
+    assert_eq!(read().keys().collect::<Vec<_>>(), ["code-map"]);
+    // A panel the run may not write, a second new one, or a bad id, is
+    // refused, saying which it may; nothing changes.
+    let may = "the panels it may change are arch, and it may create 1 new panel";
+    let two = "this run may create 1 new panel, and the plan names 2 new panels";
+    for (wrong, said) in [
+        (vec![main("locked", "view.diagram", "x")], may),
+        (
+            vec![
+                main("one", "view.diagram", "x"),
+                main("two", "view.diagram", "x"),
+            ],
+            two,
+        ),
+        (vec![main("../x", "view.diagram", "x")], may),
+    ] {
+        let (value, error) = record(wrong);
+        assert!(error, "{value}");
+        assert_eq!(value["error"]["code"], "OutOfScope", "{value}");
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(message.contains(said), "{message}");
+    }
+    assert_eq!(read().keys().collect::<Vec<_>>(), ["code-map"]);
+    let (value, _) = record(vec![main("arch", "view.diagrm", "x")]);
+    assert_eq!(value["error"]["code"], "UnknownComponent");
+    assert_eq!(value["error"]["suggestions"][0], "view.diagram");
+    let (value, _) = record(vec![main("arch", "view.diagram", "  ")]);
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("in a few words")
+    );
+    // Arguments that don't fit are refused before anything is read.
+    let run = super::super::Run::open(&f.site).unwrap();
+    let wrong = super::plan_main(&run, &json!({"mains": 1})).unwrap_err();
+    assert_eq!(wrong.code, panel_spec::error::ErrorCode::SchemaViolation);
+    // An empty set clears it.
+    let (_, error) = record(Vec::new());
+    assert!(!error);
+    assert!(read().is_empty());
+    // A desk with no panel of its own says so.
+    f.desk(|desk| desk.new_panels = 1);
+    let (value, _) = record(vec![main("locked", "view.diagram", "x")]);
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("may change are none")
+    );
+    // What PolyWright reads back: each well-formed record, by panel.
+    let (_, _) = {
+        f.desk(|desk| desk.panels = vec!["arch".to_owned()]);
+        record(vec![main("arch", "view.diagram", "the diagram")])
+    };
+    let kept = polywright_context::stage::StagedRun::new(f.root(), &f.site.run)
+        .dir()
+        .join(MAIN_DIR);
+    std::fs::write(kept.join("broken"), "{").unwrap();
+    std::fs::write(
+        kept.join("Bad Id"),
+        r#"{"component": "view.chart", "what": "x"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(kept.join("folder")).unwrap();
+    assert_eq!(read().keys().collect::<Vec<_>>(), ["arch"]);
+    assert!(mains_of(f.root(), "none").is_empty());
+    // Where it can't be kept, it says so.
+    std::fs::remove_dir_all(&kept).unwrap();
+    std::fs::write(&kept, "a file").unwrap();
+    let (value, _) = record(vec![main("arch", "view.diagram", "x")]);
+    assert_eq!(value["error"]["code"], "MutationNotPermitted", "{value}");
+}
+
+#[test]
+fn a_main_that_shows_a_page_needs_a_page_the_project_has() {
+    let f = super::super::tests::fixture();
+    f.desk(|desk| desk.new_panels = 1);
+    let record = |main: serde_json::Value| f.call("plan_main", json!({"mains": [main]}));
+    let web = |entry: serde_json::Value| json!({"panel": "arch", "component": "view.web", "what": "canvas", "entry": entry});
+    let read = || mains_of(f.root(), &f.site.run);
+    // No page named: refused, suggesting the built-in views.
+    let (value, error) =
+        record(json!({"panel": "arch", "component": "view.web", "what": "canvas"}));
+    assert!(error, "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(message.contains("name it as \"entry\""), "{message}");
+    for built in ["view.graph", "view.diagram", "view.chart", "view.table"] {
+        assert!(message.contains(built), "{built} in {message}");
+    }
+    assert!(message.contains("a coding task must build the page first"));
+    // A page that is not there: refused, naming the path.
+    let (value, error) = record(web(json!("web/canvas.html")));
+    assert!(error, "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("no page named \"web/canvas.html\" is in the project"),
+        "{message}"
+    );
+    // A path that cannot name a project file says so.
+    let (value, error) = record(web(json!("../out.html")));
+    assert!(error, "{value}");
+    assert!(read().is_empty());
+    // A page the run's copy has is kept, with its page.
+    std::fs::create_dir_all(f.workspace.path().join("web")).unwrap();
+    std::fs::write(f.workspace.path().join("web/canvas.html"), "<html></html>").unwrap();
+    let (value, error) = record(web(json!(" web/canvas.html ")));
+    assert!(!error, "{value}");
+    assert_eq!(read()["arch"].entry.as_deref(), Some("web/canvas.html"));
+    // A built-in view needs none, and an entry given it is not kept.
+    let (value, error) =
+        record(json!({"panel": "arch", "component": "view.graph", "what": "g", "entry": "x"}));
+    assert!(!error, "{value}");
+    assert_eq!(read()["arch"].entry, None);
+    // A record made before there was an entry is read.
+    let kept = polywright_context::stage::StagedRun::new(f.root(), &f.site.run)
+        .dir()
+        .join(MAIN_DIR);
+    std::fs::write(
+        kept.join("arch"),
+        r#"{"component": "view.web", "what": "x"}"#,
+    )
+    .unwrap();
+    assert_eq!(read()["arch"].entry, None);
+    // A page only the project has (in a folder its ignore files leave out of
+    // the copy) is there too.
+    std::fs::create_dir_all(f.root().join("dist")).unwrap();
+    std::fs::write(f.root().join("dist/index.html"), "<html></html>").unwrap();
+    let (value, error) = record(web(json!("dist/index.html")));
+    assert!(!error, "{value}");
+    assert_eq!(read()["arch"].entry.as_deref(), Some("dist/index.html"));
+    // A run with no copy asks the project alone: a page there is planned, one
+    // that is nowhere is refused with the same words.
+    f.desk(|desk| {
+        desk.new_panels = 1;
+        desk.workspace = None;
+    });
+    let (value, error) = record(web(json!("dist/index.html")));
+    assert!(!error, "{value}");
+    let (value, error) = record(web(json!("web/canvas.html")));
+    assert!(error, "{value}");
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("no page named \"web/canvas.html\" is in the project. A panel writer"),
+        "{message}"
+    );
+    assert!(
+        message.contains("(view.chart, view.diagram, view.graph, view.table)"),
+        "{message}"
+    );
 }

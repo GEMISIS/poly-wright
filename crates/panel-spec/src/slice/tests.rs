@@ -124,7 +124,55 @@ fn every_mutation() -> Vec<Mutation> {
             name: "SPEED".into(),
             path: Some("a.gd".into()),
         },
+        Mutation::CopyItem {
+            from: item(),
+            onto: None,
+            kind: Some("k".into()),
+            id: Some("3".into()),
+            fields: Some(vec!["title".into()]),
+            parts: Some(vec!["*".into()]),
+            links: Some(Vec::new()),
+            map: CopyMap {
+                fields: [("title".to_owned(), "name".to_owned())].into(),
+                ..CopyMap::default()
+            },
+            set: [("speed".to_owned(), json!(2))].into_iter().collect(),
+        },
     ]
+}
+
+#[test]
+fn a_copy_is_about_the_item_copied_onto_else_the_one_copied() {
+    let copy = |onto: Option<&str>| Mutation::CopyItem {
+        from: "k/1".into(),
+        onto: onto.map(str::to_owned),
+        kind: None,
+        id: None,
+        fields: None,
+        parts: None,
+        links: None,
+        map: CopyMap::default(),
+        set: serde_json::Map::new(),
+    };
+    assert_eq!(copy(None).subject(), "k/1");
+    assert_eq!(copy(Some("k/2")).subject(), "k/2");
+    // What it leaves out is left out of its JSON too.
+    assert_eq!(
+        serde_json::to_value(copy(None)).unwrap(),
+        json!({"op": "CopyItem", "from": "k/1"})
+    );
+    assert!(CopyMap::default().is_empty());
+    let parts = CopyMap {
+        parts: [("sprite".to_owned(), "body".to_owned())].into(),
+        ..CopyMap::default()
+    };
+    let links = CopyMap {
+        links: [("lair".to_owned(), "home".to_owned())].into(),
+        ..CopyMap::default()
+    };
+    assert!(!parts.is_empty() && !links.is_empty());
+    // A copy edits what an item's author wrote.
+    assert!(MutationKind::CopyItem.edits_authored());
 }
 
 #[test]
@@ -154,7 +202,7 @@ fn mutations_know_their_kind_and_subject() {
         .into_iter()
         .filter(|k| k.edits_authored())
         .collect();
-    assert_eq!(authored.len(), 14);
+    assert_eq!(authored.len(), 15);
 }
 
 #[test]
@@ -211,8 +259,8 @@ fn slices() {
     item.parts
         .push(SlicePart::made("content", "a.png", "image/png"));
     assert_eq!(item.key, "k/1");
-    assert_eq!(item.part("content").unwrap().status, PartStatus::Made);
-    assert!(item.part("nope").is_none());
+    assert_eq!(item.first_part("content").unwrap().status, PartStatus::Made);
+    assert!(item.first_part("nope").is_none());
     let entry = LogEntry {
         seq: 1,
         at: "2026-10-27T00:00:00Z".into(),
@@ -373,6 +421,39 @@ fn working_copies() {
 }
 
 #[test]
+fn a_part_out_of_date_for_what_its_item_asks_did_not_change_outside() {
+    let mut item = SliceItem::new("tune", "theme");
+    let mut part = SlicePart::made("sound", "music/theme.wav", "audio/wav");
+    item.parts.push(part.clone());
+    assert!(!item.changed_outside(&part));
+    // Changed since it was recorded: changed outside.
+    part.status = PartStatus::Stale;
+    assert!(item.changed_outside(&part));
+    // Out of date only because the item asks another value now: not.
+    let unmet = crate::contract::ContractError::new("", "a sound of about 4 s", "one of 2.0 s");
+    item.specs.insert(
+        "sound".to_owned(),
+        SliceSpec {
+            contract: crate::contract::ContractRef::current(crate::contract::Contract::Audio),
+            spec: json!({"seconds": 4}),
+            problems: Vec::new(),
+            unmet: vec![unmet],
+        },
+    );
+    assert!(!item.changed_outside(&part));
+    // A working copy whose base moved has changed under it, whatever.
+    part.working = Some(WorkingInfo {
+        stale: true,
+        ..WorkingInfo::default()
+    });
+    assert!(item.changed_outside(&part));
+    let json = json!(item.specs["sound"]);
+    assert_eq!(json["unmet"][0]["expected"], "a sound of about 4 s");
+    let back: SliceSpec = serde_json::from_value(json).unwrap();
+    assert_eq!(back, item.specs["sound"]);
+}
+
+#[test]
 fn a_slot_of_many_files_shows_its_picture_not_its_index() {
     let mut item = SliceItem::new("character", "frog");
     item.parts.push(SlicePart::made(
@@ -388,7 +469,10 @@ fn a_slot_of_many_files_shows_its_picture_not_its_index() {
     item.parts
         .push(SlicePart::made("song", "audio/frog.ogg", "audio/ogg"));
     let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
-    assert_eq!(path(item.part("sprite")), Some("art/frog.json".into()));
+    assert_eq!(
+        path(item.first_part("sprite")),
+        Some("art/frog.json".into())
+    );
     assert_eq!(
         path(item.part_of_type("sprite", "image/")),
         Some("art/frog.png".into())
@@ -403,6 +487,7 @@ fn a_slot_of_many_files_shows_its_picture_not_its_index() {
         .retain(|part| part.slot == "song" || part.mime.is_none());
     assert_eq!(path(item.media_part("sprite")), Some("art/frog.bin".into()));
     assert!(item.media_part("none").is_none());
+    assert!(item.part_of_type("none", "image/").is_none());
 }
 
 #[test]
@@ -471,13 +556,13 @@ fn each_file_of_a_slot_that_holds_many_has_its_own_address() {
     set.parts
         .push(SlicePart::made("tiles", "art/c.json", "application/json"));
     let path = |part: Option<&SlicePart>| part.and_then(|part| part.path.clone());
-    assert_eq!(path(set.part("tiles#2")), Some("art/b.png".into()));
+    assert_eq!(path(set.first_part("tiles#2")), Some("art/b.png".into()));
     assert_eq!(path(set.media_part("tiles#2")), Some("art/b.png".into()));
     assert_eq!(
         path(set.part_of_type("tiles#3", "image/")),
         Some("art/c.json".into())
     );
-    assert!(set.part("tiles#4").is_none());
+    assert!(set.first_part("tiles#4").is_none());
     // The slot alone names its first picture: that one's address is the
     // slot; the others' their place.
     assert_eq!(set.address(0), Some("tiles".into()));
@@ -506,4 +591,37 @@ fn a_region_or_a_layer_with_a_key_it_doesnt_take_is_refused() {
     let mut typo = layer;
     typo["visble"] = json!(false);
     assert!(serde_json::from_value::<EditLayer>(typo).is_err());
+}
+
+#[test]
+fn a_part_s_address_names_exactly_it_whatever_the_order_of_types() {
+    for sound_first in [true, false] {
+        let mut item = SliceItem::new("voice", "a");
+        let sound = SlicePart::made("take", "a.wav", "audio/wav");
+        let cover = SlicePart::made("take", "a.png", "image/png");
+        let (first, second) = match sound_first {
+            true => (sound, cover),
+            false => (cover, sound),
+        };
+        item.parts = vec![first, second];
+        // The bare slot is the picture; the sound is named by its place.
+        let at = |mime: &str| item.part_of_type("take", mime).unwrap();
+        let sound_at = if sound_first { "take#1" } else { "take#2" };
+        assert_eq!(item.address_of_part(at("audio/")), sound_at);
+        assert_eq!(item.address_of_part(at("image/")), "take");
+        // Each opens the file it was made from.
+        for mime in ["audio/", "image/"] {
+            let part = at(mime);
+            let address = item.address_of_part(part);
+            let opened = item.media_part(&address).map(|opened| opened.path.clone());
+            assert_eq!(opened, Some(part.path.clone()));
+        }
+    }
+    // A part made up for a slot not made yet is its own slot.
+    let item = SliceItem::new("voice", "a");
+    let made_up = SlicePart {
+        slot: "take".into(),
+        ..SlicePart::default()
+    };
+    assert_eq!(item.address_of_part(&made_up), "take");
 }

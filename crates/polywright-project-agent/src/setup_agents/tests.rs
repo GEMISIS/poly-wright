@@ -463,6 +463,7 @@ fn the_gap_review_names_no_agent_setting_up_could_not_make_but_one_still_designe
         files: Vec::new(),
         agents: vec!["sprite-artist".to_string(), "game-coder".to_string()],
         commands: Vec::new(),
+        no_command: String::new(),
     };
     let jobs = polywright_core::jobs::Jobs {
         jobs: vec![job],

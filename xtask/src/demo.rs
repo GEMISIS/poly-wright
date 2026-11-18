@@ -77,7 +77,16 @@ pub fn run(mode: DemoMode) -> Result<()> {
 
 /// The local time, for a folder name: `20261018-091500`.
 pub fn stamp() -> String {
-    chrono::Local::now().format("%Y%m%d-%H%M%S").to_string()
+    let now = crate::version::local_now();
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    )
 }
 
 /// A new folder under `temp`, `polywright-demo-<stamp>[-N]/todo-web`, whose

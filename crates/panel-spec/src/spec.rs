@@ -81,7 +81,7 @@ impl ComponentInstance {
     /// Whether it shows the selection `name` (its binding reads it) or
     /// picks into it (a pack's `into`, or `item: $name`).
     pub fn shows_selection(&self, name: &str) -> bool {
-        let selected = |item: &ItemRef| matches!(item, ItemRef::Selection(own) if own == name);
+        let selected = |item: &ItemRef| item.selection() == Some(name);
         let bound = self
             .bind
             .as_ref()

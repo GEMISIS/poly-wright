@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use polywright_backend::tools::{DispatchArgs, FollowUpTaskArgs, StopTaskArgs, TaskStatusArgs};
+use polywright_core::clock::Timestamp;
 use polywright_core::store::StoreError;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::{Command, ConversationId, TaskId};
@@ -39,6 +39,12 @@ pub(crate) enum Began {
     Started(TaskId),
     /// It is held for a model.
     Held,
+    /// Its task started on a model PolyWright can't vouch for, which these
+    /// words say ([`crate::media_edit::editors`]).
+    Noted(TaskId, String),
+    /// Nothing started, and nothing waits: no model set up can do it, and
+    /// the user is asked to connect one, as these words say.
+    Unmet(String),
 }
 
 impl Began {
@@ -47,14 +53,16 @@ impl Began {
         match self {
             Self::Started(task) => started(title, task),
             Self::Held => crate::capabilities::held(title),
+            Self::Noted(task, note) => format!("{} {note}", started(title, task)),
+            Self::Unmet(words) => words.clone(),
         }
     }
 
     /// The task that started, if one did.
     pub(crate) fn task(self) -> Option<TaskId> {
         match self {
-            Self::Started(task) => Some(task),
-            Self::Held => None,
+            Self::Started(task) | Self::Noted(task, _) => Some(task),
+            Self::Held | Self::Unmet(_) => None,
         }
     }
 }
@@ -84,7 +92,7 @@ impl Service {
             return Ok(context::tasks_list(&tasks, ALL_TASKS));
         };
         let record = find(&tasks, &task)?;
-        let mut report = status_report(record, Utc::now());
+        let mut report = status_report(record, Timestamp::now());
         report.push_str(&self.live_detail(&record.id));
         Ok(report)
     }
@@ -148,9 +156,18 @@ impl Service {
         let items = plan.map_or_else(Vec::new, |plan| {
             plan.from.iter().map(ToString::to_string).collect()
         });
+        // The media editor again changes the same file, whose item and
+        // part it works out from the file itself.
+        let file = earlier
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.edit.as_ref());
+        let file = file.filter(|_| earlier.specialist == specialist);
+        let file = file.map(|edit| edit.path.clone());
         let target = plan
             .and_then(|plan| plan.target.as_ref())
-            .map(ToString::to_string);
+            .map(ToString::to_string)
+            .filter(|_| file.is_none());
         // The same installed agent again takes the inputs it was given,
         // those named now replacing them; it takes nothing else.
         let mut inputs = match earlier.specialist == specialist {
@@ -159,10 +176,18 @@ impl Service {
         };
         inputs.extend(args.inputs);
         let installed = self.installed_agent(&specialist).is_some();
+        // The media editor's task is its model's whole prompt: the new ask
+        // alone, the file as it is now attached as what came before.
+        let task = match file {
+            Some(_) => args.task,
+            None => format!("{}\n\n{}", args.task, seed(earlier)),
+        };
         let dispatch = DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist,
             title: args.title,
-            task: format!("{}\n\n{}", args.task, seed(earlier)),
+            task,
             constraints: args.constraints,
             acceptance: args.acceptance,
             live_view: args.live_view,
@@ -176,6 +201,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file,
             inputs,
         };
         self.dispatch(id, call, dispatch)
@@ -232,8 +258,8 @@ pub(crate) fn seed(earlier: &TaskRecord) -> String {
 
 /// task_status's report on one task at `now`: who does it and since when,
 /// then where it stands and what it was asked, or how it ended.
-pub(crate) fn status_report(record: &TaskRecord, now: DateTime<Utc>) -> String {
-    let minutes = (now - record.created_at).num_minutes();
+pub(crate) fn status_report(record: &TaskRecord, now: Timestamp) -> String {
+    let minutes = (now - record.created_at).whole_minutes();
     let mut report = format!(
         "Task [{}]: “{}”, by the {} specialist, started {}.\n",
         record.id.0,

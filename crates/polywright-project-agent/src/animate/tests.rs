@@ -513,6 +513,126 @@ fn a_state_redrawn_in_part_draws_its_first_frame_from_the_one_before_it() {
     );
 }
 
+#[test]
+fn a_remake_s_steps_say_how_many_times_the_pictures_polywright_staged_are_enlarged() {
+    // The kept key pose and the frame before the state's first.
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let knight = knight(root.path());
+    let mut ask = walk();
+    ask.frame = Some(2);
+    let aimed = (&catalog(), Some(&knight.key()), Some(&knight));
+    let at = (root.path(), copy.path());
+    let seeded = prepare(&animator("hero"), &asking(Some(ask)), aimed, at);
+    let seeded = seeded.unwrap().unwrap();
+    let all_256 = seeded.enlarged.values().all(|by| *by == 256);
+    assert!(
+        all_256 && seeded.enlarged.len() == 2,
+        "{:?}",
+        seeded.enlarged
+    );
+    for name in ["key.png", "previous.png"] {
+        let staged = image::open(copy.path().join(STAGING).join(name)).unwrap();
+        assert_eq!((staged.width(), staged.height()), (1024, 1024), "{name}");
+    }
+    let drawn = graph(&artist_graph(), &seeded).unwrap();
+    let load = stage(&drawn, "load_walk_2")["system_prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        load.contains(
+            "Say in the brief that .pw-animation/key.png and .pw-animation/previous.png are \
+             the pictures as they are now, enlarged 256 times: each square is one pixel of the \
+             real picture, so keep the squares' grid."
+        ),
+        "{load}"
+    );
+    // A key pose drawn by the run, and no frame before: nothing to say.
+    let mut planned = job(KeyPose::Draw);
+    planned
+        .enlarged
+        .insert(".pw-animation/previous.png".to_owned(), 256);
+    let drawn = graph(&artist_graph(), &planned).unwrap();
+    let load = stage(&drawn, "load_walk_left_1")["system_prompt"].as_str();
+    assert!(!load.unwrap().contains("enlarged"));
+}
+
+#[test]
+fn a_remake_of_frames_3_and_4_says_previous_is_enlarged_plainly_for_3_alone() {
+    let mut planned = job(KeyPose::Draw);
+    planned.states[0].frames = vec![3, 4];
+    planned.states[0].count = 4;
+    let previous = ".pw-animation/previous.png";
+    planned.enlarged.insert(previous.to_owned(), 21);
+    let drawn = graph(&artist_graph(), &planned).unwrap();
+    let prompt = |name: &str| {
+        stage(&drawn, name)["system_prompt"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // Frame 3 attaches the staged frame before it.
+    let third = prompt("load_walk_left_3");
+    assert!(
+        third.contains(
+            " Say in the brief that .pw-animation/previous.png is the picture as it is now, \
+             enlarged 21 times: each square is one pixel of the real picture, so keep the \
+             squares' grid."
+        ),
+        "{third}"
+    );
+    // Frame 4 attaches frame 3 as the run drew it; the staged one is only
+    // its fallback, said only if that is what it attaches.
+    let fourth = prompt("load_walk_left_4");
+    assert!(!fourth.contains(" Say in the brief that"), "{fourth}");
+    assert!(
+        fourth.contains(
+            " If the frame before you attach is .pw-animation/previous.png, say in the brief \
+             that .pw-animation/previous.png is the picture as it is now, enlarged 21 times"
+        ),
+        "{fourth}"
+    );
+}
+
+#[test]
+fn a_remake_whose_seed_could_not_be_written_never_says_it_is_enlarged() {
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let knight = knight(root.path());
+    let mut ask = walk();
+    ask.frame = Some(2);
+    let aimed = (&catalog(), Some(&knight.key()), Some(&knight));
+    // The frame before can't be written: a folder is in its place.
+    std::fs::create_dir_all(copy.path().join(STAGING).join(PREVIOUS)).unwrap();
+    let at = (root.path(), copy.path());
+    let seeded = prepare(&animator("hero"), &asking(Some(ask.clone())), aimed, at);
+    let seeded = seeded.unwrap().unwrap();
+    assert_eq!(
+        seeded.enlarged.keys().collect::<Vec<_>>(),
+        [".pw-animation/key.png"]
+    );
+    let drawn = graph(&artist_graph(), &seeded).unwrap();
+    let load = stage(&drawn, "load_walk_2")["system_prompt"]
+        .as_str()
+        .unwrap();
+    assert!(
+        load.contains("Say in the brief that .pw-animation/key.png is"),
+        "{load}"
+    );
+    assert!(!load.contains("previous.png is"), "{load}");
+    // Nothing can be written: nothing is said to be enlarged anywhere.
+    let copy = tempfile::tempdir().unwrap();
+    std::fs::write(copy.path().join(STAGING), "in the way").unwrap();
+    let at = (root.path(), copy.path());
+    let seeded = prepare(&animator("hero"), &asking(Some(ask)), aimed, at);
+    let seeded = seeded.unwrap().unwrap();
+    assert!(seeded.enlarged.is_empty());
+    assert!(!seeded.brief().contains("enlarged"));
+    let drawn = graph(&artist_graph(), &seeded).unwrap();
+    let load = stage(&drawn, "load_walk_2")["system_prompt"]
+        .as_str()
+        .unwrap();
+    assert!(!load.contains("enlarged"), "{load}");
+}
+
 fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
     graph["layout"]["regions"]
         .as_array()
@@ -715,4 +835,39 @@ fn a_design_that_declares_no_text_models_plans_on_the_open_role() {
     design["stages"][0]["model"] = json!({"models": [], "effort": "low"});
     let planned = graph(&design, &job(KeyPose::Draw)).unwrap();
     assert_eq!(stage(&planned, "plan")["model"]["models"], open);
+}
+
+#[test]
+fn a_remake_s_graph_is_as_it_was_before_changes_were_drawn() {
+    // Written from `main` before a change had a graph of its own: a
+    // remake's steps, gates and words are the same to the byte.
+    let mut partial = job(KeyPose::Keep);
+    partial.states[0].frames = vec![2, 3];
+    let fixtures = [
+        (
+            "draw",
+            job(KeyPose::Draw),
+            include_str!("../tests/fixtures/remake_graphs/draw.json"),
+        ),
+        (
+            "keep",
+            job(KeyPose::Keep),
+            include_str!("../tests/fixtures/remake_graphs/keep.json"),
+        ),
+        (
+            "partial",
+            partial,
+            include_str!("../tests/fixtures/remake_graphs/partial.json"),
+        ),
+    ];
+    for (name, job, written) in fixtures {
+        let built = graph(&artist_graph(), &job).unwrap();
+        let written: Value = serde_json::from_str(written).unwrap();
+        assert_eq!(built, written, "{name}");
+        assert_eq!(
+            serde_json::to_string_pretty(&built).unwrap(),
+            serde_json::to_string_pretty(&written).unwrap(),
+            "{name}"
+        );
+    }
 }

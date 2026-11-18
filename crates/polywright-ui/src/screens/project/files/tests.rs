@@ -218,6 +218,11 @@ fn the_selection_scrolls_into_view_once_it_shows() {
         Some(6.0 * row + row - 100.0)
     );
     assert_eq!(reveal(&mut files, &rows, 100.0), None, "once");
+    // In less room than a row, or none, its top shows.
+    for height in [row / 2.0, 0.0, -row] {
+        files.select("README.md");
+        assert_eq!(reveal(&mut files, &rows, height), Some(6.0 * row));
+    }
 }
 
 #[test]

@@ -10,7 +10,9 @@
 //! A blocking finding that asks for what the catalog can't do is kept as
 //! polish, with why, by its fields ([`undoable`]): what a runtime state
 //! shows ([`RUNTIME`]), a file bound to a component that takes none, or a
-//! pack the component carries already.
+//! pack the component carries already. A chart moved or resized is kept
+//! from blocking by the measure ([`super::measured::hold`]), which alone
+//! knows it is whole.
 
 use panel_spec::PanelSpec;
 use panel_spec::catalog::Catalog;
@@ -303,6 +305,7 @@ impl Critique {
             summary: self.summary,
             round: request.round,
             repairing: request.repairing.clone(),
+            brief: request.brief.clone(),
         }
     }
 }

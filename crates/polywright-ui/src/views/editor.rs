@@ -23,6 +23,7 @@
 
 pub(crate) mod find;
 pub(crate) mod highlight;
+pub(crate) mod media;
 pub(crate) mod menu;
 pub(crate) mod notes;
 pub(crate) mod syntax;
@@ -170,6 +171,10 @@ pub(crate) fn after_frame(egui: &Context, ctx: &mut Ctx<'_>) {
         ctx.ui_state.editor.find = None;
         ctx.ui_state.editor.selection = None;
         ctx.ui_state.editor.shown.clone_from(&showing);
+    }
+    // A picture, sound or video no longer shown lets its textures go.
+    if ctx.panels.file.as_ref().map(|page| &page.path) != showing.as_ref() {
+        ctx.panels.file = None;
     }
     let idle: Vec<String> = ctx
         .model
@@ -326,7 +331,9 @@ fn editor(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
 }
 
 /// A Markdown file as it reads: the app's Markdown, its Mermaid blocks
-/// drawn as graphs, whose nodes open what they link to.
+/// drawn as graphs, whose nodes open what they link to. It reads in a
+/// column no wider than [`READING_WIDTH`](crate::theme::shell::READING_WIDTH)
+/// nor than the page, so a narrow window wraps it rather than cutting it.
 fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
     let text = ctx
         .model
@@ -339,7 +346,8 @@ fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
         .id_salt(("polywright-preview", path))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_max_width(crate::theme::shell::READING_WIDTH);
+            let column = ui.available_width().min(crate::theme::shell::READING_WIDTH);
+            ui.set_max_width(column);
             let mut draw = |ui: &mut Ui, index: usize, source: &str| {
                 let key = Id::unique(("polywright-preview-graph", path, index));
                 asked.extend(graph::show(ui, key, source));
@@ -432,7 +440,25 @@ pub(crate) fn context(ctx: &Ctx<'_>, path: &str) -> FileContext {
     let text = ctx.model.files.get(path).map(|file| file.text.as_str());
     text.zip(ctx.ui_state.editor.selection)
         .and_then(|(text, range)| menu::selection(path, text, range))
-        .unwrap_or_else(|| FileContext::whole(path))
+        .unwrap_or_else(|| whole(ctx, path))
+}
+
+/// The whole of the file at `path`, as a message is about it. A picture,
+/// sound or video comes with its type and the item part it is, so an ask
+/// about it reaches its maker or the media editor, as the ask is.
+pub(crate) fn whole(ctx: &Ctx<'_>, path: &str) -> FileContext {
+    match ctx
+        .model
+        .files
+        .get(path)
+        .filter(|file| file.media().is_some())
+    {
+        Some(file) => {
+            let part = file.owner.as_ref().map(|owner| owner.part.clone());
+            FileContext::media(path, media::mime(path), part)
+        }
+        None => FileContext::whole(path),
+    }
 }
 
 /// Send `text` to the Project Agent about `file`, opening the drawer on
@@ -457,18 +483,21 @@ pub(crate) fn send(ctx: &mut Ctx<'_>, text: String, file: FileContext) {
     }
 }
 
-/// The nav's group of open files: the one shown, and those with unsaved
-/// edits, each with its own menu.
-pub(crate) fn nav_group(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+/// The files the nav's open-files group lists: those with unsaved edits,
+/// and the one shown.
+pub(crate) fn nav_listed(ctx: &Ctx<'_>) -> Vec<String> {
     let mut listed: Vec<String> = ctx.model.files.unsaved();
     if let Page::File(path) = &ctx.ui_state.page
         && !listed.contains(path)
     {
         listed.push(path.clone());
     }
-    if listed.is_empty() {
-        return;
-    }
+    listed
+}
+
+/// The nav's group of open files, the `listed` ones ([`nav_listed`]),
+/// under their label, each with its own menu.
+pub(crate) fn nav_group(ui: &mut Ui, ctx: &mut Ctx<'_>, listed: Vec<String>) {
     ui.add_space(space::S12);
     section_label(ui, FILES);
     ui.add_space(space::S8);
@@ -483,6 +512,9 @@ pub(crate) fn nav_group(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ..NavItem::default()
         };
         let row = nav_row(ui, item).on_hover_text(path.as_str());
+        if item.selected {
+            ctx.ui_state.nav_reveal.reveal(&row);
+        }
         if row.clicked() {
             ctx.ui_state.page = page;
         }

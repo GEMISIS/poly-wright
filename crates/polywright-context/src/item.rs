@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{Blob, BlobRef, MimeRegistry, MimeType, sha256_hex};
 use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Region};
@@ -79,10 +79,10 @@ pub struct ItemRecord {
     pub kind: KindId,
     /// When it was made, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
     /// When it last changed, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated: Option<DateTime<Utc>>,
+    pub updated: Option<Timestamp>,
     /// Its field values, which its kind's fields schema describes.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub fields: Map<String, Value>,
@@ -136,7 +136,7 @@ pub struct Annotation {
     /// Who wrote it.
     pub by: Actor,
     /// When.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// How a derived item is computed: a transform over input items, at the
@@ -278,19 +278,6 @@ impl ItemRecord {
         })
     }
 
-    /// Where among its parts the file `slot` names is: for an address
-    /// `slot#n` ([`panel_spec::slice::split_slot`]), the slot's `n`th
-    /// file; else the slot's first.
-    pub fn part_at(&self, slot: &str) -> Option<usize> {
-        let (slot, place) = panel_spec::slice::split_slot(slot);
-        let mut in_slot = self
-            .parts
-            .iter()
-            .enumerate()
-            .filter(|(_, part)| part.slot == slot);
-        in_slot.nth(place.unwrap_or(1) - 1).map(|(at, _)| at)
-    }
-
     /// Its provenance, made empty first when it has none.
     pub fn provenance_mut(&mut self) -> &mut Provenance {
         self.provenance.get_or_insert_with(Provenance::default)
@@ -312,16 +299,41 @@ impl ItemRecord {
     /// is ([`PartRef::detect`]) and never fails for it. Whether linked
     /// items exist is not checked here.
     pub fn problems(&self, catalog: &KindCatalog) -> Vec<String> {
+        self.problems_said(catalog, false)
+    }
+
+    /// [`Self::problems`] as the person who made the change is told
+    /// them: what is wrong with its fields in a form's own words
+    /// ([`KindCatalog::plain_field_errors`]), never a pointer into them or
+    /// a pattern; the rest as they are.
+    pub fn plain_problems(&self, catalog: &KindCatalog) -> Vec<String> {
+        self.problems_said(catalog, true)
+    }
+
+    /// What it is called to people: its title or name, else its key.
+    pub fn label(&self) -> String {
+        panel_spec::schema::start::NAME_FIELDS
+            .iter()
+            .find_map(|field| self.fields.get(*field)?.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .map_or_else(|| self.key().to_string(), str::to_owned)
+    }
+
+    /// [`Self::problems`], its fields' said for a person when `plain`.
+    fn problems_said(&self, catalog: &KindCatalog, plain: bool) -> Vec<String> {
         let kind = self.kind.as_str();
         if catalog.get(kind).is_none() {
             return vec![format!("there is no kind {kind:?}")];
         }
         let fields = Value::Object(self.fields.clone());
-        let mut out: Vec<String> = catalog
-            .field_errors(kind, &fields)
-            .into_iter()
-            .map(|e| format!("its field at {:?} {}", e.pointer, e.message))
-            .collect();
+        let mut out: Vec<String> = match plain {
+            true => catalog.plain_field_errors(kind, &fields),
+            false => catalog
+                .field_errors(kind, &fields)
+                .into_iter()
+                .map(|e| format!("its field at {:?} {}", e.pointer, e.message))
+                .collect(),
+        };
         for part in &self.parts {
             let name = &part.slot;
             if catalog.slot(kind, name).is_none() {
@@ -364,6 +376,37 @@ impl ItemRecord {
         for (name, held) in crowded(&names, &one_item) {
             out.push(format!("its ref {name:?} links {held} items but takes one"));
         }
+        out
+    }
+}
+
+impl ItemRecord {
+    /// [`Self::problems`], and a sentence for each field the kind does not
+    /// name that the item adds or changes over `before` (the item as it was
+    /// held, if it was): [`KindCatalog::unknown_fields`]. For a write from
+    /// someone's words; an item read from disk is judged by
+    /// [`Self::problems`], so an older record holding such a field still
+    /// loads and still saves with its other fields changed.
+    pub fn problems_written(
+        &self,
+        catalog: &KindCatalog,
+        before: Option<&ItemRecord>,
+    ) -> Vec<String> {
+        let held = before.map(|held| &held.fields);
+        let unknown = catalog.refused_fields(self.kind.as_str(), &self.fields, held);
+        // A schema that closes its fields already says so of such a field:
+        // the sentence naming the kind's fields stands for it.
+        let mut out: Vec<String> = self.problems(catalog);
+        out.retain(|problem| {
+            !unknown
+                .iter()
+                .any(|refused| problem.starts_with(&format!("its field at \"/{}\" ", refused.name)))
+        });
+        out.extend(
+            unknown
+                .iter()
+                .map(|r| format!("its field {:?} {}", r.name, r.said)),
+        );
         out
     }
 }

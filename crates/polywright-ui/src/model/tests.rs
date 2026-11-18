@@ -260,6 +260,10 @@ fn every_event_reaches_its_part_of_the_model() {
                 prompt: "Run it?".to_string(),
                 door: Door::OneWay,
                 options: Vec::new(),
+                call: Some(polywright_core::ToolCall {
+                    name: "shell".to_string(),
+                    arguments: "npm test\nnpm run build".to_string(),
+                }),
             },
             Event::TaskUpdated(Box::new(task("t2", "Other", TaskStatus::Queued))),
             Event::Diff {
@@ -286,6 +290,11 @@ fn every_event_reaches_its_part_of_the_model() {
     );
     assert_eq!(model.tasks.records.len(), 2);
     assert_eq!(model.tasks.needs_input.len(), 1);
+    let kept = model.tasks.needs_input.values().next().expect("a request");
+    assert_eq!(
+        kept.call.as_ref().map(|call| call.arguments.as_str()),
+        Some("npm test\nnpm run build")
+    );
     assert_eq!(
         model.tasks.diffs.get(&running.id),
         Some(&DiffState::Loaded(vec![
@@ -544,7 +553,10 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
                 graph: "null".parse().expect("json"),
                 stages: Vec::new(),
                 roles: Vec::new(),
-                created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+                created_at: polywright_core::clock::Timestamp::parse_rfc3339(
+                    "2026-10-18T09:00:00Z",
+                )
+                .expect("time"),
                 consumes: Vec::new(),
                 produces: Vec::new(),
             },
@@ -669,7 +681,8 @@ fn a_proposal_shown_again_keeps_its_card_and_where_the_decision_stands() {
             graph: serde_json::Value::Null,
             stages: Vec::new(),
             roles: Vec::new(),
-            created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+            created_at: polywright_core::clock::Timestamp::parse_rfc3339("2026-10-18T09:00:00Z")
+                .expect("time"),
             consumes: Vec::new(),
             produces: Vec::new(),
         },

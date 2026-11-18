@@ -1,9 +1,9 @@
 //! The regions' shapes, keys and budgets.
 
-use chrono::Utc;
 use leviath_core::region::Volatility;
 use polywright_backend::region_text;
 use polywright_core::capability::{ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::Role;
 use polywright_core::specialist::SPECIALIST_SCHEMA;
 use polywright_core::task::{TaskResult, TaskStatus};
@@ -41,7 +41,7 @@ fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist
         graph: json!({}),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         consumes: Vec::new(),
         produces: Vec::new(),
     }
@@ -375,6 +375,36 @@ fn the_file_refs_region_holds_what_the_user_selected() {
         fenced,
         "Lines 1-3 of `a.md`, selected in the editor:\n````\n```sh\nls\n```\n````"
     );
+}
+
+#[test]
+fn a_media_file_is_said_to_be_one_and_the_part_it_is_leaving_who_changes_it_to_origin() {
+    let part = polywright_core::conversation::FilePart {
+        item: "sprite/hero".to_owned(),
+        slot: "sheet".to_owned(),
+    };
+    let owned = file_ref(&FileContext::media("art/hero.png", "image/png", Some(part)));
+    // Who changes it is the `origin` line's to say: a change that keeps
+    // the rest is the media editor's, not the part's maker's alone.
+    assert_eq!(
+        owned,
+        "The whole of `art/hero.png`, open in the editor: a picture (image/png), which \
+         read_file can't read as text. It is the `sheet` part of the item `sprite/hero`."
+    );
+    let loose = file_ref(&FileContext::media("sfx/jump.wav", "audio/wav", None));
+    assert_eq!(
+        loose,
+        "The whole of `sfx/jump.wav`, open in the editor: a sound (audio/wav), which read_file \
+         can't read as text. It is no item's part. Look at it with a tool that reads sounds, if \
+         yours do."
+    );
+    for said in [owned, loose] {
+        assert!(!said.contains("agent that makes"), "{said}");
+        assert!(!said.contains("To change it"), "{said}");
+    }
+    // A type its name doesn't say is a media file.
+    let odd = file_ref(&FileContext::media("clips/take", "video/mp4", None));
+    assert!(odd.contains("a media file (video/mp4)"), "{odd}");
 }
 
 #[test]

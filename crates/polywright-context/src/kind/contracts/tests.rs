@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::kind::{AnimationStorage, KindCatalog, KindId, RefDef};
+use crate::kind::{AnimationStorage, ItemFilter, KindCatalog, KindId, RefDef};
 
 fn slot(name: &str, accepts: &str, contract: Contract, spec: Value) -> PartSlot {
     PartSlot {
@@ -40,6 +40,7 @@ fn level(link: &str) -> KindDef {
             kind: Some(KindId::new("tileset").unwrap()),
             many: false,
             description: String::new(),
+            filter: ItemFilter::default(),
         }],
         ..KindDef::new(KindId::new("level").unwrap(), "Level")
     }
@@ -325,7 +326,7 @@ fn a_length_past_what_joined_segments_make_is_refused_at_design() {
         clip.expected.starts_with("a clip of at most 80 s"),
         "{clip}"
     );
-    assert!(exceeds(8.3, 8.0) && !exceeds(8.2, 8.0));
+    assert!(exceeds(9.0, 8.0) && !exceeds(8.5, 8.0));
 }
 
 #[test]
@@ -355,6 +356,55 @@ fn a_length_past_one_request_says_how_to_make_it_in_segments() {
     assert_eq!(segments_for(0.0, 30.0), 1);
     assert_eq!(segments_for(61.0, 30.0), 3);
     assert_eq!(segments_for(10.0, 0.0), u32::MAX);
+}
+
+#[test]
+fn a_length_under_the_least_a_model_makes_is_out_of_its_reach() {
+    // 45 s admits up to 49.5 s: a model that makes at least 54.9 s makes
+    // more, one that makes at least 49 s may well land.
+    assert!(falls_below(45.0, 54.9));
+    assert!(!falls_below(45.0, 49.0));
+    assert!(!falls_below(60.0, 54.9));
+}
+
+/// The fix's first answer when segments help: what [`over_limit`] says
+/// of making 45 s from segments of at most 30.8 s.
+const SEGMENTS: &str = "make it in 2 segments of at most 30.8 s and join them: the agent that \
+    makes it needs a stage that makes the segments one after another, each told how the last one \
+    ended, and a join stage that calls items__media_join with them and names this part";
+
+#[test]
+fn a_length_between_what_the_models_make_offers_segments_and_the_lengths_they_make() {
+    let sound = between_models(Contract::Audio, 45.0, (30.8, 55.0));
+    assert_eq!(
+        sound.to_string(),
+        format!(
+            "at /seconds: expected a sound of at most 30.8 s or of at least 55 s: no model \
+             connected that makes it makes a length between, found 45 s. {SEGMENTS}; or change \
+             seconds to 30.8 or less or to 55 or more, or connect a model that makes a sound \
+             that long"
+        )
+    );
+    assert_eq!(sound.params, vec!["seconds".to_owned()]);
+    // The same segments as the ceiling's own refusal offers.
+    let ceiling = over_limit(Contract::Audio, 45.0, 30.8);
+    assert!(ceiling.fix.starts_with(SEGMENTS), "{ceiling}");
+    let clip = between_models(Contract::Video, 12.0, (8.0, 20.0));
+    assert!(clip.fix.ends_with("a clip that long"), "{clip}");
+}
+
+#[test]
+fn a_length_under_what_every_model_makes_offers_the_least_and_no_segments() {
+    let sound = under_least(Contract::Audio, 20.0, 54.9);
+    assert_eq!(
+        sound.to_string(),
+        "at /seconds: expected a sound of at least 54.9 s: no model connected that makes it \
+         makes a shorter one, found 20 s. raise seconds to 54.9 or more, or connect a model that \
+         makes a shorter sound"
+    );
+    assert_eq!(sound.params, vec!["seconds".to_owned()]);
+    let clip = under_least(Contract::Video, 2.0, 8.0);
+    assert!(clip.fix.ends_with("a shorter clip"), "{clip}");
 }
 
 #[test]
@@ -465,4 +515,26 @@ fn an_item_may_give_its_own_pieces_over_the_kind_s() {
         .unwrap()
         .unwrap();
     assert_eq!(panel_spec::contract::image::pieces_of(&spec.spec).len(), 2);
+}
+
+#[test]
+fn a_list_a_contract_names_once_is_held_to_it_when_an_item_is_saved() {
+    // The tile sheet's own rule (each tile named once) was only checked
+    // when its part was made: an item naming one twice saved.
+    let (catalog, problems) = KindCatalog::with_project(vec![tileset()]);
+    assert_eq!(problems, Vec::new());
+    let twice = json!({"tiles": [
+        {"name": "grass", "shape": "fill"}, {"name": "grass", "shape": "fill"}
+    ]});
+    let found = catalog.field_errors("tileset", &twice);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pointer, "/tiles/1/name");
+    assert_eq!(
+        found[0].message,
+        "\"grass\" is used again: each needs its own name"
+    );
+    let once = json!({"tiles": [
+        {"name": "grass", "shape": "fill"}, {"name": "sand", "shape": "fill"}
+    ]});
+    assert_eq!(catalog.field_errors("tileset", &once), Vec::new());
 }

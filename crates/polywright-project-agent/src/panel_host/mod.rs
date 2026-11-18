@@ -46,7 +46,9 @@ mod actions;
 mod approvals;
 mod availability;
 mod bindings;
+mod chat_runs;
 mod dispatch;
+mod drafts;
 pub(crate) mod frames;
 mod fresh;
 mod heavy;
@@ -137,8 +139,8 @@ pub(crate) struct PanelHost {
     /// The parts being repaired for breaking their contract, and those
     /// that could not be ([`crate::mend`]).
     pub(crate) repairs: crate::mend::Repairs,
-    /// The panel requests waiting on kinds ([`crate::kinds_first`]).
-    pub(crate) routes: crate::kinds_first::Routes,
+    /// The panel proposals being discussed ([`crate::proposals`]).
+    pub(crate) proposals: crate::proposals::Proposals,
     /// The dispatches waiting on a plan of their item's values
     /// ([`crate::spec_first`]).
     pub(crate) spec_plans: crate::spec_first::Plans,
@@ -203,7 +205,7 @@ impl PanelHost {
             duplicates: crate::place::Duplicates::new(root),
             repairs: crate::mend::Repairs::new(root),
             spec_plans: crate::spec_first::Plans::new(root),
-            routes: crate::kinds_first::Routes::new(root),
+            proposals: crate::proposals::Proposals::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
             texts: texts::Texts::new(root),
@@ -477,11 +479,18 @@ impl Service {
             &self.project.root,
             &workspace,
             &crate::known_agents::KnownAgents::new(self.model(), self.button_agents()),
+            self.model(),
             &self.panels.sessions,
         );
         let mut gone = Vec::new();
+        let unlisted: Vec<String>;
         {
             let mut hosted = lock(&self.panels.hosted);
+            unlisted = hosted
+                .keys()
+                .filter(|id| listed.iter().all(|panel| &panel.id != *id))
+                .cloned()
+                .collect();
             let mut tracked = lock(&self.panels.tracked);
             tracked.retain(|id, kept| {
                 let now = listed.iter().find(|panel| &panel.id == id);
@@ -502,6 +511,7 @@ impl Service {
         for (panel, keys) in gone {
             self.untracked(&panel, keys);
         }
+        self.let_go_of_panels(&unlisted);
         let mut sent = lock(&self.panels.sent);
         if sent.as_ref() != Some(&listed) {
             *sent = Some(listed.clone());
@@ -527,6 +537,8 @@ impl Service {
             })
             .collect();
         self.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+        // An item recorded or removed may change whose part an open file is.
+        self.tell_owners();
     }
 
     /// The bus told of a change: a new generation, and the change handled
@@ -570,9 +582,23 @@ impl Service {
         }
     }
 
-    /// Handle a [`PanelCommand`] from a panel on screen.
+    /// Handle a [`PanelCommand`] from a panel on screen, or from
+    /// `polywright chat`. Every command but an answer to a run's approval
+    /// or a stop starts the panel host first. Those two touch that run
+    /// alone and start nothing, so `polywright chat` answers a job's
+    /// approval with no host started.
     pub(crate) fn panel(self: &Arc<Self>, command: PanelCommand) {
-        self.start_panels();
+        let run_only = matches!(
+            command,
+            PanelCommand::Approve { .. } | PanelCommand::Cancel { .. }
+        );
+        if !run_only {
+            self.start_panels();
+        }
+        // A proposal's draft is only looked at ([`drafts`]).
+        if drafts::refused_for_draft(&command) {
+            return tracing::warn!("a request to act for a proposal's draft was dropped");
+        }
         match command {
             PanelCommand::Resolve { panel, requests } => {
                 self.spawn(Box::new(move |service| {
@@ -700,11 +726,14 @@ impl Service {
         };
         let at = Where::new().panel(panel).component(component).pack(pack);
         let mut errors = Vec::new();
+        let mut notes = Vec::new();
         for mutation in mutations {
-            let kind = match &mutation {
-                Mutation::CreateItem { kind, .. } => Some(kind.clone()),
-                _ => None,
-            };
+            // A create and a copy into a new item make one the panel may
+            // select; a variant kept from an edit makes one it does not.
+            let makes = matches!(
+                &mutation,
+                Mutation::CreateItem { .. } | Mutation::CopyItem { onto: None, .. }
+            );
             let saving = match &mutation {
                 Mutation::CommitAsset { item, slot } => Some((item.clone(), slot.clone())),
                 _ => None,
@@ -719,14 +748,24 @@ impl Service {
                 .on_duplicate(OnDuplicate::CreateAnyway);
             match self.model().apply(envelope) {
                 Ok(applied) => {
-                    if let (Some(kind), Some(key)) = (kind, applied.created) {
+                    // What a copy left out is said, never dropped quietly.
+                    notes.extend(applied.copied.iter().flat_map(|copied| {
+                        copied.skipped_lines().into_iter().map(|line| {
+                            let said = format!("{} was copied without {line}", copied.from);
+                            PanelError::new(ErrorCode::SchemaViolation, said)
+                                .note()
+                                .at(at.clone())
+                        })
+                    }));
+                    if let (true, Some(key)) = (makes, applied.created) {
                         if pack == fresh::CREATE {
                             self.start_like_siblings(&key, &origin);
                         }
+                        let kind = key.split_once('/').map_or(key.as_str(), |(kind, _)| kind);
                         self.emit(Event::Panel(PanelEvent::Created {
                             panel: panel.to_owned(),
-                            kind,
-                            key,
+                            kind: kind.to_owned(),
+                            key: key.clone(),
                         }));
                     }
                 }
@@ -751,6 +790,12 @@ impl Service {
             }
         }
         self.refused(panel, errors);
+        if !notes.is_empty() {
+            self.emit(Event::Panel(PanelEvent::Noted {
+                panel: panel.to_owned(),
+                notes,
+            }));
+        }
     }
 
     /// Tell the panel `panel` of `errors`, when there are any.
@@ -781,11 +826,18 @@ impl Service {
         }
     }
 
-    /// The title of the panel `panel`, or its id when it isn't known.
+    /// The title of the panel `panel`: as the host lists it, else as its
+    /// file says (no host is started in `polywright chat`), else its id.
     pub(crate) fn panel_title(&self, panel: &str) -> String {
-        lock(&self.panels.hosted)
+        let hosted = lock(&self.panels.hosted)
             .get(panel)
-            .map_or_else(|| panel.to_owned(), |known| known.title.clone())
+            .map(|known| known.title.clone());
+        hosted.unwrap_or_else(|| {
+            crate::gaps::project_panels(&self.project.root)
+                .into_iter()
+                .find(|(spec, _)| spec.panel_id == panel)
+                .map_or_else(|| panel.to_owned(), |(spec, _)| spec.title)
+        })
     }
 
     /// The user asked the Project Agent to fix the panel `panel`'s
@@ -803,7 +855,7 @@ impl Service {
         );
         let current = self.state().current.clone();
         match current {
-            Some(id) => self.send_message(&id, text, Some(panel.to_owned()), None),
+            Some(id) => self.send_for_user(&id, text, Some(panel.to_owned())),
             None => self.refuse_with(
                 NoticeLevel::Warning,
                 Subject::View(panel.to_owned()),

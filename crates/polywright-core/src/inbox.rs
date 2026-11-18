@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use panel_spec::slice::Mutation;
 pub use polywright_context::Envelope;
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ pub struct InboxEntry {
     #[serde(default)]
     pub diff: String,
     /// When it arrived.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
 }
 
 /// Held across every change to an inbox file, so an entry added while
@@ -202,7 +202,7 @@ mod tests {
             proposal: Envelope::new(mutation, actor, origin),
             target: None,
             diff: "title: A".to_owned(),
-            created: Utc::now(),
+            created: Timestamp::now(),
         }
     }
 

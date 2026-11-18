@@ -49,6 +49,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ),
         ("region", crate::inspect::REGION),
         ("stage times", crate::inspect::STAGE_TIMES),
+        ("answered by", crate::inspect::ANSWERED_BY),
+        ("last try", crate::inspect::LAST_TRY),
         ("send message", crate::messages::SEND),
         ("run status", crate::messages::STATUS),
         ("progress", crate::messages::PROGRESS),
@@ -56,6 +58,7 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("agent detail", crate::agents::DETAIL),
         ("placements", crate::agent_reads::PLACEMENTS),
         ("last tools", crate::agent_reads::LAST_TOOLS),
+        ("admin probe", crate::admin::ADMIN_PROBE),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");
@@ -317,13 +320,20 @@ fn a_spec_says_the_work_item_a_worker_runs_and_a_frame_its_number() {
     );
     assert_eq!(frame_seq(&json!({})), None);
     let cost: Cost = serde_json::from_value(json!({
-        "costUsd": null, "costPricedUsd": "0.5", "unpricedCalls": 2,
+        "costUsd": null, "costPricedUsd": "0.5", "unknownCalls": 2,
     }))
     .expect("cost");
     assert_eq!(
-        (cost.cost_priced_usd.as_deref(), cost.unpriced_calls),
+        (cost.cost_priced_usd.as_deref(), cost.unknown_calls),
         (Some("0.5"), 2)
     );
+    assert!(cost.is_unknown());
+    // Either the missing total or a count of unknown calls says so.
+    let read = |value| serde_json::from_value::<Cost>(value).expect("cost");
+    assert!(read(json!({ "costUsd": "0.5", "unknownCalls": 1 })).is_unknown());
+    assert!(read(json!({ "costUsd": null })).is_unknown());
+    // A call still in flight leaves the cost whole so far, not unknown.
+    assert!(!read(json!({ "costUsd": "0.5", "unknownCalls": 0, "callsInFlight": 2 })).is_unknown());
 }
 
 #[test]

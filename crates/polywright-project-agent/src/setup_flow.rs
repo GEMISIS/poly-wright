@@ -8,12 +8,23 @@
 //! where it was ([`next`] decides from the record alone):
 //!
 //! 1. **Jobs** ([`CreationStep::Jobs`]): the job deriver, on open work,
-//!    lists the jobs that recur, saved as the project's [`Jobs`]. A new
-//!    project is blank: its jobs come from its kinds, workflow and agents,
-//!    so a project with a scaffold has them worked out beside the
-//!    scaffolder, as soon as its model is approved.
+//!    lists the jobs that recur, saved as the project's [`Jobs`], once the
+//!    interview has ended: at once for a project with nothing to scaffold
+//!    (one adopted in place reads its own files), and for one with a
+//!    scaffold once the scaffold is in whole: not after one that failed,
+//!    or whose landing is still being settled ([`crate::scaffold_wait`],
+//!    issue #326). A job's commands come only from
+//!    the project's own files and the starting setup the user accepted
+//!    (its `proposal` input), and an empty tree names none: in live run 9
+//!    (issue #308) the jobs, worked out beside the scaffolder, came back
+//!    with no run or test line 44 seconds before the scaffold whose README
+//!    named both, and setup left no button that builds, runs or tests. A
+//!    job that runs a command and has none says why
+//!    ([`polywright_core::jobs::Job::commandless`]), and needs no panel.
 //! 2. **Panels** ([`CreationStep::Panels`]): the panel designer, planning
-//!    from the jobs and the real items (its `jobs` input). It waits until
+//!    from the jobs and the real items (its `jobs` input), and from the
+//!    command items made of the jobs' commands just before it starts
+//!    ([`crate::seed_commands`]), each a Run button. It waits until
 //!    every agent the proposal names is made or could not be, a design
 //!    waiting for the user's OK included ([`panels_wait`], said on the
 //!    step as [`AWAITING_AGENTS`]): the last agent's end, or the user's OK
@@ -162,9 +173,19 @@ impl Service {
             return;
         };
         match next(&record) {
-            // Read back, the jobs wait for the user to continue.
-            Next::DeriveJobs if self.withhold() => {}
-            Next::DeriveJobs => self.derive_jobs(&home),
+            Next::DeriveJobs => {
+                // How the scaffold stands, read once for this start
+                // ([`crate::scaffold_wait`]): one not yet in the project
+                // whole holds them.
+                let scaffold = self.scaffold_standing(&record);
+                if self.scaffold_holds(&record, scaffold) {
+                    return;
+                }
+                // Read back, the jobs wait for the user to continue.
+                if !self.withhold() {
+                    self.derive_jobs(&home, scaffold.proposal_counts());
+                }
+            }
             Next::Panels => self.panels_from_jobs(&home, &record),
             Next::Review => self.review_gaps(&home, &record),
             Next::Finish => self.finish_creation(home),
@@ -289,21 +310,27 @@ impl Service {
         self.advance_setup();
     }
 
-    /// Start the job deriver, on the project as it is, in `home`: the
-    /// interview's conversation while the scaffolder runs beside it, or
-    /// the Project Agent's once the interview is over. Its jobs come from
-    /// the kinds, the workflow and the agents, never from the scaffold, so
-    /// it starts as soon as the model is approved ([`Service::after_model`]).
-    pub(crate) fn derive_jobs(self: &Arc<Self>, home: &ConversationId) {
+    /// Start the job deriver, on the project as it is (the scaffold in,
+    /// when there is one), in `home`, the Project Agent's conversation,
+    /// with the proposal the user accepted ([`accepted_proposal`]) when
+    /// `with_proposal`: its starting setup says what the scaffolder was
+    /// told to make runnable. Only beside the scaffold made from it,
+    /// whole: with its starting setup not in the project (the user
+    /// continued anyway), a line only it names would be counted as it
+    /// stands ([`crate::scaffold_wait`]).
+    pub(crate) fn derive_jobs(self: &Arc<Self>, home: &ConversationId, with_proposal: bool) {
         let args = setup_args(
             &self.catalog.job_deriver.id,
             "Work out the project's jobs",
             JOBS_TASK_TEXT.to_string(),
         );
-        let context = vec![
+        let mut context = vec![
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
         ];
+        let record = self.creation_record().filter(|_| with_proposal);
+        let proposal = record.as_ref().and_then(accepted_proposal);
+        context.extend(proposal.map(|text| (PROPOSAL_INPUT.to_string(), text)));
         let definition = self.catalog.job_deriver.clone();
         self.progress(CreationStep::Jobs, StepState::Running, None);
         if let Err(problem) = self.launch_in(home, JOBS_TASK, args, definition, context) {
@@ -448,6 +475,8 @@ pub(crate) const MAX_ITEMS: usize = 60;
 /// What a setup task is dispatched with.
 pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> DispatchArgs {
     DispatchArgs {
+        copy: Vec::new(),
+        repairing: None,
         specialist: specialist.to_string(),
         title: title.to_string(),
         task,
@@ -463,6 +492,7 @@ pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> Dispatc
         slot: None,
         count: None,
         missing: false,
+        file: None,
         inputs: Default::default(),
     }
 }
@@ -474,6 +504,20 @@ pub(crate) fn answer<T: serde::de::DeserializeOwned>(task: &TaskRecord) -> Optio
         .as_ref()
         .filter(|_| task.status == TaskStatus::Succeeded)?;
     serde_json::from_str(result.summary.trim()).ok()
+}
+
+/// The job deriver's input that holds the proposal the user accepted.
+pub(crate) const PROPOSAL_INPUT: &str = "proposal";
+
+/// The proposal the user accepted, as `record` keeps it in the panel
+/// designer's request, with its starting setup: from its lead on
+/// ([`crate::generate::ACCEPTED_LEAD`]), without what the designer is
+/// asked. `None` when the record keeps none.
+pub(crate) fn accepted_proposal(record: &CreationRecord) -> Option<String> {
+    let request = record.panels_request.as_deref()?;
+    let lead = crate::generate::ACCEPTED_LEAD;
+    let (_, proposal) = request.split_once(lead)?;
+    Some(format!("{lead}{proposal}"))
 }
 
 /// The panel designer's request once the jobs are in: the design the user

@@ -18,6 +18,7 @@
 use std::fmt::Write as _;
 
 use leviath_core::mime::MimeRegistry;
+use polywright_core::capability::limits::{Limits, makers_for, timed_family};
 use polywright_core::capability::resolve::{
     Catalog, Scope, StageNeed, StagePick, bare_id, in_app_pool,
 };
@@ -29,6 +30,10 @@ use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
 use crate::capabilities::Snapshot;
 use crate::repair::push_new;
 use crate::service::Service;
+
+/// The purpose whose sounds run as long as their words: no length is
+/// said of its makers.
+const SPEECH: &str = "speech";
 
 /// The input and region the section goes to.
 pub(crate) const MEDIA: &str = "media";
@@ -153,11 +158,14 @@ fn pick_words(pick: &StagePick) -> String {
 }
 
 /// The section's text for `uses`, as `snapshot` says, passing over what
-/// `unfit` marks.
+/// `unfit` marks: for each type, every model set up that makes it
+/// ([`makers::made_words`]), with what `limits` record of each for a
+/// sound or clip.
 pub(crate) fn section(
     uses: &[MediaUse],
     (snapshot, asked): (&Snapshot, Option<&str>),
     unfit: &UnfitMarks,
+    limits: &Limits,
 ) -> String {
     let (models, providers, order) = snapshot;
     let catalog = Catalog {
@@ -196,6 +204,11 @@ pub(crate) fn section(
         };
         let made = routing::resolve_routed(&need(Direction::Write), &catalog, Scope::Agent, unfit);
         let read = routing::resolve_routed(&need(Direction::Read), &own, Scope::InApp, unfit);
+        let makers = makers_for(&catalog, unfit, &one.mime, need(Direction::Write).purpose);
+        // A spoken line runs as long as its words: no length is said.
+        let spoken = one.purpose.as_deref() == Some(SPEECH);
+        let timed = timed_family(std::slice::from_ref(&one.mime)).filter(|_| !spoken);
+        let timed = timed.map(|_| limits);
         let reader = match &read.pick {
             StagePick::Model { .. } => format!("PolyWright reads it {}", pick_words(&read.pick)),
             _ => "PolyWright can't read it itself; an agent does".to_string(),
@@ -210,7 +223,7 @@ pub(crate) fn section(
             "- {} ({}{for_what}): agents make it {}; {reader}.",
             one.mime,
             one.slots.join(", "),
-            pick_words(&made.pick),
+            makers::made_words(&made.pick, &makers, timed),
         );
         let _ = match one.makers.is_empty() {
             true => write!(
@@ -284,7 +297,12 @@ impl Service {
             Ok(snapshot) => {
                 let settings = self.user_settings();
                 let asked = settings.model_override();
-                section(&uses, (&snapshot, asked), &self.unfit_marks())
+                section(
+                    &uses,
+                    (&snapshot, asked),
+                    &self.unfit_marks(),
+                    &settings.limits,
+                )
             }
             Err(problem) => format!("{problem}\n{MEDIA_RULE}"),
         })
@@ -303,6 +321,8 @@ impl Service {
         format!("{section}{}", self.segments_text())
     }
 }
+
+mod makers;
 
 #[cfg(test)]
 pub(crate) mod tests;

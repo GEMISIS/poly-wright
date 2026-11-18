@@ -10,6 +10,7 @@ use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{RunFile, TaskEvent};
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::settings::UserSettings;
@@ -98,7 +99,7 @@ pub(crate) fn composer() -> ProjectSpecialist {
         graph: composer_graph(),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -142,6 +143,17 @@ pub(crate) fn composing_listing(
     settings: UserSettings,
     listed: &[(&str, &[&str])],
 ) -> Harness {
+    composing_agent(sound, settings, listed, (composer(), vec![muse(), lyria()]))
+}
+
+/// [`composing_listing`], the dispatched agent and the models set up as
+/// given.
+pub(crate) fn composing_agent(
+    sound: &str,
+    settings: UserSettings,
+    listed: &[(&str, &[&str])],
+    (agent, models): (ProjectSpecialist, Vec<ModelInfo>),
+) -> Harness {
     let args = json!({
         "specialist": "composer",
         "title": "Slice: sound/whispering-gate-theme",
@@ -159,8 +171,8 @@ pub(crate) fn composing_listing(
     .with_lander();
     let sound: KindDef = toml::from_str(sound).unwrap();
     rig.store.inner.save_kind(&sound).unwrap();
-    rig.store.inner.save_specialist(&composer()).unwrap();
-    rig.backend.inner.on_models(Ok(vec![muse(), lyria()]));
+    rig.store.inner.save_specialist(&agent).unwrap();
+    rig.backend.inner.on_models(Ok(models));
     rig.backend.take_parameters(listed);
     std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
     std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
@@ -177,7 +189,7 @@ pub(crate) fn timed_sound() -> String {
 }
 
 /// [`timed_sound`] asking `seconds`.
-fn timed_sound_of(seconds: u32) -> String {
+pub(crate) fn timed_sound_of(seconds: u32) -> String {
     format!(
         "{}\ncontract = \"audio@1\"\nspec = {{ seconds = {seconds}, loop = true }}\n[layout]{}",
         SOUND.split("[layout]").next().unwrap(),
@@ -495,6 +507,10 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     let (mut h, task) = composing_into(&timed_sound());
     assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    h.rig
+        .backend
+        .inner
+        .on_answered_models(Ok(Some(vec!["lyria-3-clip-preview".to_string()])));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
     let record = ended(&mut h, &task);
     let held = matches!(&record.status,
@@ -504,7 +520,7 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     assert!(
         notes.contains(
             "it breaks its contract audio@1:\nat the whole: expected a sound of about 60 s \
-             (within 3%, 58.2-61.8 s), found one of 30.8 s"
+             (within 10%, 54.0-66.0\u{a0}s), found one of 30.8 s"
         ),
         "{notes}"
     );
@@ -518,7 +534,7 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
 #[test]
 fn music_a_model_makes_a_little_off_its_length_lands_within_the_tolerance() {
     // Live run 17: the probe measured Lyria at 30.4 s, the spec asked 30,
-    // and the take ran 30.8 s: within 3%, so it lands whole.
+    // and the take ran 30.8 s: within 10%, so it lands whole.
     let (mut h, task) = composing_into(&timed_sound_of(30));
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
     finish(&h, &task, &passed("A 30 s loop."), vec![the_wav(30.8)]);
@@ -531,18 +547,21 @@ fn music_a_model_makes_a_little_off_its_length_lands_within_the_tolerance() {
         })
     });
     assert!(h.rig.project.root.join("sounds").exists());
-    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
     h.stop();
 }
 
 #[test]
-fn music_that_lands_as_asked_teaches_nothing() {
+fn music_that_lands_as_asked_is_kept_as_a_take_its_model_landed_and_no_limit() {
     let (mut h, task) = composing_into(&timed_sound());
     h.rig.backend.inner.on_run_file(Ok(wav(60.0)));
     finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(60.0)]);
     let record = ended(&mut h, &task);
     assert_eq!(record.status, TaskStatus::Succeeded);
-    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
+    let limits = h.rig.settings.inner.load().unwrap().limits;
+    for seen in limits.values() {
+        assert_eq!((seen.made(), seen.least()), (None, None), "{limits:?}");
+        assert_eq!(seen.landed.len(), 1, "{limits:?}");
+    }
     h.stop();
 }
 
@@ -552,11 +571,11 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
     // for 60 s of music, the one model that makes music, is refused with
     // the finding, and no run starts, so nothing is spent.
     let mut limits = polywright_core::capability::limits::Limits::new();
-    polywright_core::capability::limits::note_shortfall(
+    polywright_core::capability::limits::note_take(
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),
-        chrono::Utc::now(),
+        Timestamp::now(),
     );
     let settings = UserSettings {
         limits,
@@ -574,7 +593,10 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
     assert_eq!(
         said,
         format!(
-            "Not started, so nothing was spent: sound/whispering-gate-theme's audio {finding}."
+            "Not started, so nothing was spent: sound/whispering-gate-theme's audio {finding}. \
+             lyria-3-clip-preview makes up to 30.8 s. sound/whispering-gate-theme's own field \
+             `seconds` sets its audio's seconds: to change it for sound/whispering-gate-theme, \
+             save that field, then have its audio made again."
         )
     );
     assert!(

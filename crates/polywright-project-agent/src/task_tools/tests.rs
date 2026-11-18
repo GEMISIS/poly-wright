@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use chrono::Duration;
+use polywright_core::clock::Duration;
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 
 use super::*;
@@ -13,9 +13,20 @@ fn a_dispatch_that_began_says_whether_it_started_or_is_held() {
     let task = TaskId("task_7".to_string());
     let started = Began::Started(task.clone());
     assert_eq!(started.words("Fix"), "Started “Fix” (task task_7)");
-    assert_eq!(started.task(), Some(task));
+    assert_eq!(started.task(), Some(task.clone()));
     assert_eq!(Began::Held.words("Fix"), crate::capabilities::held("Fix"));
     assert_eq!(Began::Held.task(), None);
+    // Started on a model PolyWright can't vouch for: said after.
+    let noted = Began::Noted(task.clone(), "It may not edit.".to_string());
+    assert_eq!(
+        noted.words("Fix"),
+        "Started “Fix” (task task_7) It may not edit."
+    );
+    assert_eq!(noted.task(), Some(task));
+    // Nothing started: the words are all.
+    let unmet = Began::Unmet("Nothing ran.".to_string());
+    assert_eq!(unmet.words("Fix"), "Nothing ran.");
+    assert_eq!(unmet.task(), None);
 }
 
 fn record(status: TaskStatus, result: Option<TaskResult>) -> TaskRecord {
@@ -29,7 +40,7 @@ fn record(status: TaskStatus, result: Option<TaskResult>) -> TaskRecord {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result,

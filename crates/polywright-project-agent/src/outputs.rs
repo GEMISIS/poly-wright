@@ -41,6 +41,10 @@
 //! dispatch's title, which names a button rather than a thing
 //! ([`item_name`]).
 //!
+//! A file that is a part the task was fed (its target's or one it works
+//! from), handed back, is never landed over what the run made: what the
+//! run wrote in its place lands, or nothing does ([`handed_back`]).
+//!
 //! A model picks its own format (Meta's image model answers WebP), so a
 //! picture whose slot keeps none of its format is redrawn as PNG or JPEG
 //! when the slot takes one of those ([`STILL_FORMATS`]).
@@ -57,33 +61,41 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
 use panel_spec::path::ProjectPath;
 use polywright_backend::RunFile;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
+use polywright_core::ItemId;
+use polywright_core::clock::Timestamp;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
-use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
-use polywright_core::kind::{
-    DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
-};
-use polywright_core::landing::{FileChange, Workspace};
+use polywright_core::kind::pieces::STAGING as PIECES_STAGING;
+use polywright_core::kind::{DEFAULT_LAYOUT_FILE, KindCatalog, KindId, KindRef, Layout, PartSlot};
+use polywright_core::landing::Workspace;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskStatus};
-use polywright_core::{ItemId, files};
-use serde_json::Value;
 
 use crate::mend::{Checked, Finding};
 use crate::service::Service;
+use naming::{fill_title, without_strays};
 
 mod animation;
 mod contract;
 mod cutout;
+mod file_edit;
+mod handed_back;
 mod joined;
+mod naming;
+mod pictures;
 mod pieces;
+
+pub(crate) use contract::packed;
+use file_edit::Held;
+pub(crate) use file_edit::enlarged;
+pub(crate) use pictures::redraw;
+use pictures::{draw, made_to_fit, piece_fitted, piece_to_fit, still};
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";
@@ -107,12 +119,18 @@ struct Landing<'a> {
     staged: StagedRun,
     /// The project's model, which its records are made over.
     project: &'a dyn ItemStore,
-    /// The files it added.
-    added: Vec<String>,
+    /// What it was fed, and what landing has done with it.
+    fed: handed_back::Fed,
     /// The project's kinds.
     catalog: KindCatalog,
     /// The project's mime registry.
     registry: MimeRegistry,
+    /// The media editor's change of an item's part: its path, and the
+    /// bytes that land there ([`file_edit`]).
+    edited: file_edit::Edited,
+    /// Whether that change was kept: held to its part's contract, landed
+    /// there, and its item recorded.
+    edit_kept: std::cell::Cell<bool>,
 }
 
 impl Landing<'_> {
@@ -169,6 +187,11 @@ impl Service {
         status: &TaskStatus,
         result: &mut TaskResult,
     ) -> Kept {
+        // The media editor's change goes where its file is first.
+        let edited = match self.land_edit(record, status, result) {
+            Ok(edited) => edited,
+            Err(missing) => return Kept::missing(missing),
+        };
         let plan = record
             .landing
             .as_ref()
@@ -202,34 +225,50 @@ impl Service {
                 return Kept::default();
             }
         };
-        let added = match self.lander.changes(workspace) {
-            Ok(changes) => added(&changes),
+        let changes = match self.lander.changes(workspace) {
+            Ok(changes) => changes,
             Err(error) => {
                 let problem = format!("PolyWright couldn't read what the task added: {error}");
                 result.notes.push(problem);
                 return Kept::default();
             }
         };
+        let store = FsStateStore::new(&workspace.dir);
+        let fed = match handed_back::Fed::read(&store, plan, &changes) {
+            Ok(fed) => fed,
+            Err(error) => {
+                let problem = format!("PolyWright couldn't read what the task was given: {error}");
+                result.notes.push(problem);
+                return Kept::default();
+            }
+        };
         let landing = Landing {
+            edited,
+            edit_kept: std::cell::Cell::new(false),
             record,
             run,
             plan,
             workspace,
-            store: FsStateStore::new(&workspace.dir),
+            fed,
+            store,
             project: self.store.as_ref(),
             staged: StagedRun::new(&self.project.root, &record.id.0),
-            added,
             catalog,
             registry,
         };
         let outputs = result.outputs.clone();
         let mut misnamed = Vec::new();
         let mut checked = Checked::default();
+        let mut unchanged = Vec::new();
         let (mut kept, mut landed, aimed) = self.land_outputs(
             &landing,
             &outputs,
             (&mut result.notes, &mut misnamed, &mut checked),
+            &mut unchanged,
         );
+        if let Some((_, _, said)) = &landing.edited {
+            said.say(landing.edit_kept.get(), (&mut kept, &mut result.notes));
+        }
         let (lines, joins) = self.land_joined(&landing, (&mut result.notes, &mut checked));
         kept.extend(lines);
         landed += joins;
@@ -252,8 +291,8 @@ impl Service {
             landed += drawn.placed;
             kept.push(drawn.line);
         }
-        let missing =
-            (landed == 0 && !plan.makes.is_empty()).then(|| nothing_landed(plan, &outputs));
+        let missing = (landed == 0 && !plan.makes.is_empty())
+            .then(|| nothing_landed(plan, &outputs, &unchanged));
         Kept {
             missing,
             lines: kept,
@@ -268,17 +307,23 @@ impl Service {
     /// said it was (not a picture, which is redrawn to it) is listed in
     /// `misnamed`, as the type said and the type it is. Each part a file
     /// was held to is in `checked`: breaking its contract, or holding.
+    /// Each part the run handed back as it was fed, unchanged, is said in
+    /// `unchanged` ([`handed_back`]).
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
         (notes, misnamed, checked): (&mut Vec<String>, &mut Vec<Misnamed>, &mut Checked),
+        unchanged: &mut Vec<String>,
     ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
         let mut aimed = 0;
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
+        // The item the media editor's change landed on, said kept once its
+        // record is.
+        let mut edit_on: Option<ItemKey> = None;
         // An animation's staged frames and key pose are its own to assemble
         // ([`Service::land_animation`]), never parts of their own.
         // So are a part's staged pieces ([`Service::land_pieces`]).
@@ -313,17 +358,7 @@ impl Service {
             };
             let one = !slot.many;
             let slot = slot.name.clone();
-            // A slot that keeps one file keeps the first the run made for
-            // it: a second would leave the item's record malformed, and
-            // unrecorded.
-            if one && filled.contains(&(key.clone(), slot.clone())) {
-                notes.push(format!(
-                    "\"{}\" wasn't kept: {key}'s {slot} keeps one file, and an earlier one \
-                     of this run fills it.",
-                    output.name
-                ));
-                continue;
-            }
+            let full = one && filled.contains(&(key.clone(), slot.clone()));
             if !made.contains_key(&key) {
                 match landing.load(&key) {
                     Ok(found) => {
@@ -345,9 +380,12 @@ impl Service {
                 true => None,
                 false => Some(item.parts.as_slice()),
             };
-            let landed_as = self.land_output(landing, output, (&key, &slot, held), mime, checked);
+            let landed_as =
+                self.land_output(landing, output, (&key, &slot, held, full), mime, checked);
+            landing.fed.record(&key, &landed_as);
             match landed_as {
-                Ok(part) => {
+                Ok(file) => {
+                    let part = file.into_part();
                     let real = part.blob.mime_type.to_string();
                     if real != output.mime && !real.starts_with("image/") {
                         misnamed.push(Misnamed {
@@ -356,8 +394,20 @@ impl Service {
                             real,
                         });
                     }
-                    if one {
-                        item.parts.retain(|kept| kept.slot != slot);
+                    // A part rewritten, in a slot that holds many,
+                    // replaces the part it was ([`handed_back`]).
+                    let replaced = |path: &ProjectPath| landing.fed.replaced(&key, path);
+                    // The media editor's change takes the place of the one
+                    // file it changed ([`file_edit::place_of`]).
+                    let edit = landing.edited.as_ref().map(|(at, ..)| at.as_str());
+                    let edit = edit.filter(|at| *at == output.path);
+                    if edit.is_some() {
+                        edit_on = Some(key.clone());
+                    }
+                    let place = file_edit::place_of(&item.parts, edit, &slot, &part.path);
+                    if edit.is_none() {
+                        item.parts
+                            .retain(|kept| kept.slot != slot || (!one && !replaced(&kept.path)));
                     }
                     filled.insert((key.clone(), slot.clone()));
                     let plan = landing.plan;
@@ -368,10 +418,13 @@ impl Service {
                         .part_spec(key.kind.as_str(), &slot, &item.fields);
                     let spec = spec.and_then(Result::ok);
                     notes.extend(spec.and_then(|spec| contract::unmeasured(&spec, &slot)));
-                    item.parts.push(part);
+                    match place {
+                        Some(at) => item.parts[at] = part,
+                        None => item.parts.push(part),
+                    }
                     landed += 1;
                 }
-                Err(problem) => notes.push(format!("\"{}\" wasn't kept: {problem}", output.name)),
+                Err(unkept) => unkept.say(&output.name, notes, unchanged),
             }
         }
         // An animation says its own ([`Service::land_animation`]).
@@ -380,10 +433,14 @@ impl Service {
             notes.extend(unkept);
         }
         let mut kept = Vec::new();
-        for (key, item) in made {
+        // An item whose every file was handed back unchanged was not made
+        // anew.
+        for (key, item) in made.into_iter().filter(|(key, _)| !landing.fed.idle(key)) {
             let files = kept_files(&item);
             if record(landing, key.clone(), item, notes) {
                 kept.push(format!("Kept as {key}: {files}."));
+                let edited = edit_on.as_ref() == Some(&key);
+                landing.edit_kept.set(landing.edit_kept.get() || edited);
             }
         }
         (kept, landed, aimed)
@@ -394,15 +451,17 @@ impl Service {
     /// `held`, at the first of its paths free ([`Service::free_path`]).
     /// A file the run added elsewhere moves there. The part it makes. A
     /// part with a contract is in `checked` either way: holding, or
-    /// breaking it, with what the check found.
+    /// breaking it, with what the check found. A part the task was fed,
+    /// handed back, is what the run wrote in its place, if anything; a part
+    /// it rewrote is replaced where it was ([`handed_back`]).
     fn land_output(
         &self,
         landing: &Landing<'_>,
         output: &RunOutput,
-        (key, slot, held): (&ItemKey, &str, Option<&[PartRef]>),
+        (key, slot, held, full): (&ItemKey, &str, Option<&[PartRef]>, bool),
         mime: MimeType,
         checked: &mut Checked,
-    ) -> Result<PartRef, String> {
+    ) -> Result<handed_back::Landed, handed_back::Unkept> {
         // A part the run holds is fetched by its hash; a file it handed
         // back, by its name.
         let file = match (&output.sha256, output.part) {
@@ -416,7 +475,25 @@ impl Service {
         };
         // A joined part is in the copy already.
         let joined = joined::staged(&landing.workspace.dir, output);
-        let mut bytes = joined.unwrap_or_else(fetch)?;
+        let fetched = joined.is_none();
+        let edited = landing
+            .edited
+            .as_ref()
+            .filter(|(at, ..)| *at == output.path);
+        let bytes = joined
+            .unwrap_or_else(|| edited.map_or_else(fetch, |(_, bytes, _)| Ok(bytes.clone())))?;
+        // A part the task was fed, handed back, is what the run wrote in
+        // its place, if anything; a joined part is PolyWright's own.
+        let judge = || landing.fed.judge(landing, output, (key, slot), &bytes);
+        let mut judged = fetched.then(judge).transpose()?.unwrap_or_default();
+        // A slot that keeps one file keeps the first the run made for it:
+        // a second would leave the item's record malformed, and unrecorded.
+        if full {
+            let full =
+                format!("{key}'s {slot} keeps one file, and an earlier one of this run fills it.");
+            return Err(full.into());
+        }
+        let mut bytes = judged.bytes(bytes);
         // What the bytes are, whatever the run called them.
         let sniffed = landing.registry.sniff(&bytes);
         let mut mime = match sniffed.as_ref() {
@@ -435,11 +512,15 @@ impl Service {
             .flatten()
             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
         let part = landing.catalog.part_spec(kind, slot, &record.fields);
-        let rules = part
-            .and_then(Result::ok)
-            .as_ref()
-            .and_then(PartSpec::picture_rules);
+        let part = part.and_then(Result::ok);
+        // The media editor's change of an animated part's picture is held
+        // as that picture is: its sheet, or one frame ([`file_edit::held`]).
+        let at = (landing.workspace.dir.as_path(), output.path.as_str());
+        let piece = (&record, slot, part.as_ref());
+        let as_edit = edited.and_then(|_| file_edit::held(at, piece, &bytes));
+        let rules = part.as_ref().and_then(PartSpec::picture_rules);
         let rules = rules.or_else(|| found.and_then(PartSlot::image));
+        let rules = rules.filter(|_| as_edit != Some(Held::Sheet));
         // A picture its slot makes demands of is cut out and scaled to
         // them, whatever format it came in, and kept as PNG unless its
         // slot keeps JPEG; one whose slot keeps none of its format is
@@ -462,29 +543,42 @@ impl Service {
         }
         // Then held to its contract: what a part is, measured, against
         // its spec, the one check every path shares. A sound or clip
-        // refused short teaches what its model makes ([`crate::limits`]).
+        // refused short or long teaches what its model makes, and one its
+        // model made that lands corrects a record it shows wrong
+        // ([`crate::limits`]).
         let load = |key: &ItemKey| landing.load(key).ok().flatten();
-        let holding = contract::holds(
-            &landing.catalog,
-            &record,
-            slot,
-            (&bytes, mime.as_str()),
-            &load,
-        );
+        let holding = match as_edit {
+            Some(Held::Frame(errors)) if errors.is_empty() => Ok(None),
+            Some(Held::Frame(errors)) => Err(errors),
+            _ => contract::holds(
+                &landing.catalog,
+                &record,
+                slot,
+                (&bytes, mime.as_str()),
+                &load,
+            ),
+        };
+        // Only a file its model made teaches what the model makes: not a
+        // joined part, nor an edit's.
+        let part = (&landing.catalog, &record, slot);
+        let own = fetched && edited.is_none();
         match holding {
-            Ok(Some(_)) => checked.sound.push((key.clone(), slot.to_owned())),
+            Ok(Some(_)) => {
+                self.note_landed(landing.record, part, (&bytes, mime.as_str()), own);
+                checked.sound.push((key.clone(), slot.to_owned()));
+            }
             Ok(None) => {}
             Err(errors) => {
-                let part = (&landing.catalog, &record, slot);
-                self.note_shortfall(landing.record, part, (&bytes, mime.as_str()));
+                self.note_take(landing.record, part, (&bytes, mime.as_str()), own);
                 let problem = contract::broken(&landing.catalog, &record, slot, &errors);
                 checked.findings.push(Finding {
                     item: key.clone(),
                     slot: slot.to_owned(),
                     errors,
+                    file: Some(output.name.clone()),
                     sha256: None,
                 });
-                return Err(problem);
+                return Err(problem.into());
             }
         }
         let info = landing.registry.info(&mime);
@@ -494,18 +588,16 @@ impl Service {
             .get(kind)
             .and_then(|kind| kind.layout.clone())
             .unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
-        let path = match held {
-            None => layout.path_for(&key.id.0, slot, 1, ext)?,
-            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
+        // The media editor's change lands where the file it changed is.
+        let edited_at = edited.and_then(|(at, ..)| ProjectPath::new(at).ok());
+        let path = match (edited_at.or_else(|| judged.at(&info.extensions)), held) {
+            (Some(path), _) => path,
+            (None, None) => layout.path_for(&key.id.0, slot, 1, ext)?,
+            (None, Some(held)) => {
+                self.free_path(landing, output, (key, slot, held), (&layout, ext))?
+            }
         };
-        let dir = &landing.workspace.dir;
-        files::write_atomic(&dir.join(path.as_str()), &bytes)
-            .map_err(|error| format!("PolyWright couldn't write {path}: {error}"))?;
-        let moved = output.path != path.as_str() && landing.added.contains(&output.path);
-        if moved && let Err(error) = std::fs::remove_file(dir.join(&output.path)) {
-            return Err(format!("PolyWright couldn't move {}: {error}", output.path));
-        }
-        Ok(PartRef::detect(slot, path, bytes, &landing.registry))
+        judged.land(landing, (output, slot), (path, bytes))
     }
 
     /// The first path `layout` gives a file of `key`'s `slot` (one that
@@ -570,6 +662,14 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
+    /// What a task that made none of what it owes kept: nothing, and why.
+    fn missing(why: String) -> Self {
+        Self {
+            missing: Some(why),
+            ..Self::default()
+        }
+    }
+
     /// Say on `result`'s summary what the task's files were kept as, once
     /// it has succeeded (`status`): a task that failed lands nothing, so
     /// it says nothing was kept. What the run said of its files is what
@@ -665,8 +765,9 @@ fn short(plan: &ItemPlan, aimed: u32) -> Option<String> {
 }
 
 /// Why a task whose `plan` makes media failed when none of it landed, from
-/// the files its run handed back (`outputs`).
-fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
+/// the files its run handed back (`outputs`): when every one was a part it
+/// was fed, handed back unchanged, the words `unchanged` say so.
+fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput], unchanged: &[String]) -> String {
     let made = plan.makes.join(" or ");
     let into = match &plan.target {
         Some(key) => key.to_string(),
@@ -678,6 +779,10 @@ fn nothing_landed(plan: &ItemPlan, outputs: &[RunOutput]) -> String {
             kinds.collect::<Vec<_>>().join(", ")
         }
     };
+    if !unchanged.is_empty() && unchanged.len() == outputs.len() {
+        let said = unchanged.join("; ");
+        return format!("Nothing landed: {said}, so {into} got no new {made}.");
+    }
     match outputs.len() {
         0 => format!(
             "Nothing landed: the run handed back no file, so {into} got no {made}. Its workflow \
@@ -875,77 +980,6 @@ pub(crate) fn aimed<'a>(produces: &'a [KindRef], target: Option<&KindId>) -> Vec
     }
 }
 
-/// `bytes`, a picture, redrawn as `to` (one of [`STILL_FORMATS`]).
-pub(crate) fn redraw(bytes: &[u8], to: &MimeType) -> Result<Vec<u8>, String> {
-    draw(load(bytes, to)?, to)
-}
-
-/// `bytes` as a picture; `to` is what it was to become.
-fn load(bytes: &[u8], to: &MimeType) -> Result<image::DynamicImage, String> {
-    image::load_from_memory(bytes).map_err(failed(to))
-}
-
-/// What a picture that can't be made `to` says.
-fn failed(to: &MimeType) -> impl Fn(image::ImageError) -> String + '_ {
-    move |error| format!("PolyWright couldn't make it {to}: {error}")
-}
-
-/// `picture` encoded as `to` (one of [`STILL_FORMATS`]).
-fn draw(picture: image::DynamicImage, to: &MimeType) -> Result<Vec<u8>, String> {
-    let (picture, format) = match to.as_str() {
-        "image/jpeg" => (
-            image::DynamicImage::ImageRgb8(picture.to_rgb8()),
-            image::ImageFormat::Jpeg,
-        ),
-        _ => (picture, image::ImageFormat::Png),
-    };
-    let mut out = std::io::Cursor::new(Vec::new());
-    picture
-        .write_to(&mut out, format)
-        .map(|()| out.into_inner())
-        .map_err(failed(to))
-}
-
-/// The format a picture made to fit its rules is kept in: `mime` when it
-/// is one of [`STILL_FORMATS`], else PNG, which keeps a cut-out's
-/// transparency.
-fn still(mime: &MimeType) -> MimeType {
-    match STILL_FORMATS.contains(&mime.as_str()) {
-        true => mime.clone(),
-        false => MimeType::parse(STILL_FORMATS[0]).expect("PNG is a mime type"),
-    }
-}
-
-/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG or JPEG).
-fn made_to_fit(bytes: &[u8], spec: &ImageSpec, to: &MimeType) -> Result<Vec<u8>, String> {
-    let fitted = cutout::fit(&load(bytes, to)?, spec)
-        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
-    draw(fitted, to)
-}
-
-/// `bytes`, a piece of a part that keeps several still pictures, made to
-/// fit `spec` as what it is (`shape`, the word its plan wrote for it) and
-/// kept as `to`: see-through only as a PNG ([`cutout::fit_piece`]).
-fn piece_to_fit(
-    bytes: &[u8],
-    spec: &ImageSpec,
-    (shape, to): (Option<PieceShape>, &MimeType),
-) -> Result<Vec<u8>, String> {
-    draw(piece_fitted(bytes, spec, (shape, to))?, to)
-}
-
-/// `bytes`, a piece, made to fit `spec` as what it is (`shape`) for a file
-/// of the type `to`: see-through only as a PNG ([`cutout::fit_piece`]).
-fn piece_fitted(
-    bytes: &[u8],
-    spec: &ImageSpec,
-    (shape, to): (Option<PieceShape>, &MimeType),
-) -> Result<image::DynamicImage, String> {
-    let clear = to.as_str() == STILL_FORMATS[0];
-    cutout::fit_piece(&load(bytes, to)?, spec, (shape, clear))
-        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))
-}
-
 /// The item `landing`'s `output` of `kind` fills: the plan's target when it
 /// is of that kind, otherwise a new one named after what the output is of
 /// ([`item_name`]), numbered when the name is taken or in `taken`.
@@ -1021,33 +1055,6 @@ fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String
         .unwrap_or_else(|| slug(kind.as_str()))
 }
 
-/// `id` as a title to read: "blue-slime" is "Blue slime".
-fn titled(id: &str) -> String {
-    let spaced = id.replace('-', " ");
-    let mut chars = spaced.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-/// Fill `item`'s `title` or `name` field, when its kind has one that is a
-/// string and nothing has filled it, with its id as a title.
-fn fill_title(item: &mut ItemRecord, catalog: &KindCatalog) {
-    let schema = catalog
-        .get(item.kind.as_str())
-        .and_then(|kind| kind.fields.as_ref());
-    let field = ["title", "name"].into_iter().find(|field| {
-        schema.is_some_and(|schema| schema["properties"][*field]["type"] == "string")
-    });
-    if let Some(field) = field
-        && !item.fields.contains_key(field)
-    {
-        item.fields
-            .insert(field.to_owned(), Value::String(titled(&item.id.0)));
-    }
-}
-
 /// `item`'s files, each with its type and size: "art/a.png (image/png,
 /// 32x32)".
 fn kept_files(item: &ItemRecord) -> String {
@@ -1087,9 +1094,12 @@ fn record(
     if item.created.is_none() {
         fill_title(&mut item, &landing.catalog);
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     item.created.get_or_insert(now);
     item.updated = Some(now);
+    let base = landing.base(&key);
+    let fed = base.as_ref().ok().cloned().flatten();
+    let left_off = without_strays(&mut item, &base, &landing.catalog, &key);
     let problems = item.problems(&landing.catalog);
     if !problems.is_empty() {
         let problems = problems.join("; ");
@@ -1098,8 +1108,8 @@ fn record(
         ));
         return false;
     }
+    notes.extend(left_off);
     // Placed through the store once the task's files landed.
-    let fed = landing.base(&key).ok().flatten();
     let actor = Actor::Agent {
         id: plan.agent.clone(),
         run: Some(landing.record.id.0.clone()),
@@ -1114,17 +1124,6 @@ fn record(
             false
         }
     }
-}
-
-/// The paths of the files `changes` added.
-fn added(changes: &[FileChange]) -> Vec<String> {
-    changes
-        .iter()
-        .filter_map(|change| match change {
-            FileChange::Added(path) => Some(path.clone()),
-            _ => None,
-        })
-        .collect()
 }
 
 /// `title` as an item id: lowercase ASCII letters and digits, with `-`

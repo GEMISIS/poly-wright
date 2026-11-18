@@ -124,6 +124,40 @@ pub struct Action {
     /// When it came to stand there, in milliseconds since the Unix epoch.
     #[serde(default)]
     pub since_ms: u64,
+    /// What happened, in a line, once it ended ("Built in 12 s", "Build
+    /// failed: no input files"); empty while it goes, or when the host
+    /// says nothing more than its state.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub said: String,
+    /// What a command's run has printed so far, while it runs: the end of
+    /// it, both streams in the order their lines arrived, as its record
+    /// keeps it once it ends. Empty while it has printed nothing, once it
+    /// ended, and for an agent call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+    /// Which of a command's steps its run is on, while it runs one of a
+    /// command with steps before it; none otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<RunStep>,
+}
+
+/// The step of a command a run is on: one of the steps it runs before the
+/// command, or the command itself, which is the last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStep {
+    /// Which it is, from 1.
+    pub at: usize,
+    /// How many there are, the command among them.
+    pub of: usize,
+    /// What it runs, its words joined by spaces (`cmake -S . -B build`).
+    pub argv: String,
+}
+
+impl RunStep {
+    /// The step in words: `Step 1 of 3: cmake -S . -B build`.
+    pub fn words(&self) -> String {
+        format!("Step {} of {}: {}", self.at, self.of, self.argv)
+    }
 }
 
 /// The action keyed `key` among `actions`, if there is one.
@@ -148,6 +182,9 @@ mod tests {
             state,
             title: String::new(),
             since_ms: 0,
+            said: String::new(),
+            output: String::new(),
+            step: None,
         }
     }
 
@@ -209,5 +246,25 @@ mod tests {
         .unwrap();
         assert_eq!(bare.key, ActionKey::command("command/t"));
         assert_eq!(bare.state, ActionState::Stopped);
+        assert!(bare.output.is_empty() && bare.step.is_none());
+        assert!(!text.contains("output") && !text.contains("step"), "{text}");
+    }
+
+    #[test]
+    fn a_live_run_carries_what_it_printed_and_its_step() {
+        let mut live = action(ActionKey::command("command/build"), ActionState::Running);
+        live.output = "configuring\nbuilding".into();
+        live.step = Some(RunStep {
+            at: 1,
+            of: 3,
+            argv: "cmake -S . -B build".into(),
+        });
+        let text = serde_json::to_string(&live).unwrap();
+        let back: Action = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, live);
+        assert_eq!(
+            live.step.unwrap().words(),
+            "Step 1 of 3: cmake -S . -B build"
+        );
     }
 }

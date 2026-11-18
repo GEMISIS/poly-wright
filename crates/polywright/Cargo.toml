@@ -63,7 +63,6 @@ tracing-subscriber = { workspace = true }
 dirs = { workspace = true }
 # Bug-report bundles and crash reports.
 zip = { workspace = true }
-chrono = { workspace = true }
 # Desktop notifications, shown by main.rs behind `notify::OsNotifier`.
 notify-rust = { workspace = true }
 

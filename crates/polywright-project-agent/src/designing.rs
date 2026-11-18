@@ -30,7 +30,6 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
 use polywright_core::ConversationId;
@@ -40,6 +39,7 @@ use polywright_core::capability::resolve::{
 use polywright_core::capability::roles::{self, StageRole};
 use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, needs_a_model, stage_models,
@@ -265,6 +265,8 @@ impl Service {
         );
         let creator = self.catalog.agent_creator.clone();
         let dispatch = DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist: creator.id.clone(),
             title: format!("Fix the {} design", id.unwrap_or("agent")),
             task,
@@ -280,6 +282,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         };
         let started = match self.run_problem() {
@@ -393,6 +396,10 @@ impl Service {
         repair::follow_wiring(&before, &graph, &mut stages);
         for note in repair::check_made(&mut graph, &stages) {
             tracing::info!(%note, "gave the agent creator's check stage its measure");
+        }
+        let data = repair::data_kinds(&produces, &kinds);
+        for note in repair::check_part(&mut graph, &stages, &data) {
+            tracing::info!(%note, "gave the agent creator's data stage its check");
         }
         keep_asking(&mut graph);
         open_ends(&mut graph);
@@ -536,7 +543,7 @@ impl Service {
             graph,
             stages,
             roles: stage_roles,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             consumes,
             produces,
         };
@@ -615,6 +622,10 @@ impl Service {
         // A check stage measures what the run made, whenever the agent was
         // saved.
         repair::check_made(&mut definition.graph, &specialist.stages);
+        // And a stage that writes or checks a data part holds the file to
+        // its contract, as landing will.
+        let data = repair::data_kinds(&specialist.produces, &kinds);
+        repair::check_part(&mut definition.graph, &specialist.stages, &data);
         if crate::leviath_agents::save::expects_output(&definition.graph) {
             let problems = repair::workflow_problems(&definition.graph);
             if !problems.is_empty() {
@@ -673,7 +684,8 @@ impl Service {
 
 impl Service {
     /// Whether a run of the agent `id` spends money on what it makes: a
-    /// project agent with a stage that makes media.
+    /// project agent with a stage that makes media. The media editor always
+    /// does, and its dispatch asks so itself ([`Service::dispatch_edit`]).
     pub(crate) fn spends(&self, id: &str) -> bool {
         let Some(specialist) = self.project_specialist(id) else {
             return false;

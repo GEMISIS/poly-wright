@@ -15,7 +15,9 @@
 //! Each scene drives the public `PolyWrightApp` API through egui_kittest with
 //! its wgpu renderer, against scripted fake worker links: the gallery holds
 //! each [`polywright_core::WorkerEndpoint`] and emits the events a real
-//! service would. Files are named `<scene>-<w>x<h>-<theme>.png`.
+//! service would. Files are named `<scene>-<w>x<h>-<theme>.png`. A scene
+//! whose panel shows less than it holds (measured, by
+//! [`panel_egui::cutoff::cut_off`]) fails, naming what is cut.
 
 mod art;
 mod fixtures;
@@ -103,12 +105,15 @@ fn theme_name(theme: Theme) -> &'static str {
     }
 }
 
-fn render(scene: &Scene, args: &Args) -> Result<usize> {
+/// Render `scene` at each size and theme `args` asks for: how many pictures
+/// were written, and what each measured as cut off, by picture.
+fn render(scene: &Scene, args: &Args) -> Result<(usize, Vec<String>)> {
     let mut written = 0;
+    let mut cuts = Vec::new();
     for &(w, h) in &args.sizes {
         for &theme in &args.themes {
             let size = (w as f32, h as f32);
-            let image = match &scene.kind {
+            let (image, cut) = match &scene.kind {
                 Kind::App { launch, prefs, run } => {
                     let mut storage = MemoryStorage::default();
                     if let Some(prefs) = prefs {
@@ -120,7 +125,7 @@ fn render(scene: &Scene, args: &Args) -> Result<usize> {
                     }
                     let mut stage = Stage::new(*launch, storage, size, theme, args.scale);
                     run(&mut stage);
-                    stage.render()?
+                    (stage.render()?, stage::cut_off(&stage.harness.ctx))
                 }
                 Kind::Ui(ui) => stage::render_ui(*ui, size, theme, args.scale)?,
                 Kind::Script(run) => {
@@ -128,7 +133,7 @@ fn render(scene: &Scene, args: &Args) -> Result<usize> {
                     let mut stage =
                         Stage::new(scenes::Launch::Project, storage, size, theme, args.scale);
                     run(&mut stage);
-                    stage.render()?
+                    (stage.render()?, stage::cut_off(&stage.harness.ctx))
                 }
             };
             let path = args
@@ -138,10 +143,31 @@ fn render(scene: &Scene, args: &Args) -> Result<usize> {
                 .save(&path)
                 .with_context(|| format!("writing {}", path.display()))?;
             println!("  {}", path.display());
+            // A panel that shows less than it holds fails the scene, by
+            // what is cut; its picture is kept to look at. A scene showing
+            // a cut on purpose lists its chart's own cut, and fails on any
+            // other.
+            let (meant, failed): (Vec<_>, Vec<_>) = cut.iter().partition(|cut| {
+                scene.shows_cut && cut.part.as_deref() == Some(panel_egui::views::flow::CHART)
+            });
+            for cut in meant {
+                println!("    cuts off, as meant: {}: {}", cut.panel, cut.words());
+            }
+            if !failed.is_empty() {
+                let said: Vec<String> = failed
+                    .iter()
+                    .map(|cut| format!("{}: {}", cut.panel, cut.words()))
+                    .collect();
+                cuts.push(format!(
+                    "{} cuts off:\n  {}",
+                    path.display(),
+                    said.join("\n  ")
+                ));
+            }
             written += 1;
         }
     }
-    Ok(written)
+    Ok((written, cuts))
 }
 
 fn main() -> Result<()> {
@@ -161,10 +187,20 @@ fn main() -> Result<()> {
         bail!("no scene matches; run with --list to see them");
     }
     let mut written = 0;
+    let mut cuts = Vec::new();
     for scene in &chosen {
         println!("{}", scene.name);
-        written += render(scene, &args)?;
+        let (made, cut) = render(scene, &args)?;
+        written += made;
+        cuts.extend(cut);
     }
     println!("wrote {written} images to {}", args.out.display());
+    if !cuts.is_empty() {
+        bail!(
+            "{} pictures cut something off:\n{}",
+            cuts.len(),
+            cuts.join("\n")
+        );
+    }
     Ok(())
 }

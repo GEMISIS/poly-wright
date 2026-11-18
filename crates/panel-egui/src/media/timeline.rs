@@ -32,21 +32,8 @@ pub const LABELS: f32 = 96.0;
 pub const RULER: f32 = 18.0;
 /// A waveform's height.
 pub const WAVE: f32 = 96.0;
-/// The shortest a waveform is drawn: a strip filling a short room keeps
-/// its waveform down to this.
+/// The shortest strip a waveform's peaks are drawn in.
 pub const MIN_WAVE: f32 = 48.0;
-/// What a waveform filling a room leaves under it: its caption.
-pub const WAVE_UNDER: f32 = 24.0;
-
-/// The height of a sound's waveform in a room `room` tall: filling it
-/// (`fill`; its controls pinned under it), it shrinks to leave its caption
-/// in view, down to [`MIN_WAVE`]; else [`WAVE`].
-pub fn wave_height(room: f32, fill: bool) -> f32 {
-    match fill && room.is_finite() {
-        true => (room - WAVE_UNDER).clamp(MIN_WAVE, WAVE),
-        false => WAVE,
-    }
-}
 /// The shortest timeline drawn.
 pub const MIN_DURATION: u64 = 1_000;
 /// Where clips snap when dragged.
@@ -391,6 +378,7 @@ impl ViewComponent for Lanes {
         out.timeline = Some(Timeline {
             duration_ms,
             step_ms: 100,
+            loops: false,
         });
         out
     }
@@ -448,7 +436,9 @@ pub(crate) fn strip(
     out.timeline = Some(Timeline {
         duration_ms,
         step_ms: 100,
+        loops: false,
     });
+    out.sound = Some((item.to_owned(), slot.to_owned()));
 }
 
 /// How long the file in `slot` of `item` runs: what the host measured of
@@ -486,18 +476,27 @@ impl ViewComponent for Audio {
             note(ui, cx.theme, rect, NOT_MADE);
             return out;
         }
-        let duration = duration_of(cx, item, &part.slot);
-        let height = wave_height(ui.available_height(), cx.fill);
-        strip(ui, cx, (&item.key, &part.slot), duration, height, &mut out);
-        ui.label(
-            egui::RichText::new(format!(
+        // The exact file the view resolved, not what the bare slot means.
+        let address = item.address_of_part(part);
+        let duration = duration_of(cx, item, &address);
+        // A player has a natural height: its pane gives it all of it.
+        let height = WAVE;
+        strip(ui, cx, (&item.key, &address), duration, height, &mut out);
+        // The transport, when there is one, says the time beside its
+        // buttons; said here too it would be said twice.
+        let line = match cx.needs.transport {
+            true => file_name(part).to_owned(),
+            false => format!(
                 "{} · {} / {}",
                 file_name(part),
                 clock(cx.playback.position_ms.min(duration)),
                 clock(duration)
-            ))
-            .size(cx.theme.caption_size)
-            .color(cx.theme.text_secondary),
+            ),
+        };
+        ui.label(
+            egui::RichText::new(line)
+                .size(cx.theme.caption_size)
+                .color(cx.theme.text_secondary),
         );
         out
     }

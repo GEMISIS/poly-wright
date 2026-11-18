@@ -18,7 +18,7 @@ use std::fs::Metadata;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::MimeRegistry;
 use panel_spec::path::ProjectPath;
 use polywright_context::walk::{project_walk, relative};
@@ -89,7 +89,7 @@ impl Files {
             FileContent::Text(text) if text.len() <= MAX_TEXT_BYTES => Some((text, false)),
             FileContent::Text(text) => Some((cut(&text), true)),
             FileContent::TooLarge { head, .. } => Some((cut(&head), true)),
-            FileContent::Binary { .. } | FileContent::Missing => None,
+            FileContent::Binary { .. } | FileContent::Media { .. } | FileContent::Missing => None,
         };
         if let Some((text, truncated)) = text {
             record.fields.insert("text".to_owned(), json!(text));
@@ -132,7 +132,7 @@ impl Files {
             "size": size,
         });
         record.fields = fields.as_object().cloned().unwrap_or_default();
-        record.updated = metadata.modified().ok().map(DateTime::<Utc>::from);
+        record.updated = metadata.modified().ok().map(Timestamp::from);
         record.parts.extend(part);
         record
     }

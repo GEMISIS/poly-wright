@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
 use polywright_backend::tools::{ConflictsResolved, FileResolved, Resolution};
+use polywright_core::clock::Timestamp;
 use polywright_core::landing::{Conflict, FileChange as Landed, Lander, Landing};
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::BackendStatus;
@@ -48,7 +48,7 @@ fn record(name: &str, status: TaskStatus) -> TaskRecord {
         workdir: PathBuf::from(format!("/w/{name}")),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result: Some(TaskResult {
@@ -1051,6 +1051,7 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );
@@ -1122,7 +1123,8 @@ fn a_restart_leaves_stranded_conflicts_to_the_user_and_closes_old_workspaces() {
             message: "x".to_string(),
         },
     );
-    old.created_at = Utc::now() - chrono::Duration::days(KEEP_FAILED_DAYS + 1);
+    old.created_at =
+        Timestamp::now() - polywright_core::clock::Duration::days(KEEP_FAILED_DAYS + 1);
     unit.rig.store.inner.save_task(&old).unwrap();
     unit.rig.lander.open(&id("old")).unwrap();
     let recent = record(

@@ -11,7 +11,7 @@
 //! ([`ProjectSpecialist::content_needs`]), beside any `needs` it names
 //! itself.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{MimeRegistry, MimeType};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -128,7 +128,7 @@ pub struct ProjectSpecialist {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<crate::capability::roles::StageRole>,
     /// When it was accepted.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl ProjectSpecialist {
@@ -213,6 +213,15 @@ pub struct StageModels {
     pub models: Vec<String>,
 }
 
+/// Whether `stage`, a run graph's stage, has its models picked for each
+/// task: it lists none (`models = []`) and may not fall back to the user's
+/// own model, so it runs only once whoever starts it names them (the media
+/// editor's, for the file it changes).
+pub fn picked_per_task(stage: &serde_json::Value) -> bool {
+    let model = &stage["model"];
+    model["models"].as_array().is_some_and(Vec::is_empty) && model["allow_user_default"] == false
+}
+
 /// Every stage of `graph` with the models it names, in order.
 pub fn stage_models(graph: &serde_json::Value) -> Vec<StageModels> {
     let stages = graph["stages"].as_array().into_iter().flatten();
@@ -260,6 +269,9 @@ pub struct AgentSummary {
     /// For an agent installed in Leviath rather than built in or made for
     /// this project, the copy installed there; its id is its name.
     pub installed: Option<LeviathCopy>,
+    /// For an agent whose models are picked for each task rather than named
+    /// once, how they are picked, in words, said where its model would be.
+    pub models_note: Option<String>,
 }
 
 impl AgentSummary {
@@ -354,7 +366,7 @@ mod tests {
             }),
             stages: Vec::new(),
             roles: Vec::new(),
-            created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            created_at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
         }
     }
 
@@ -369,6 +381,18 @@ mod tests {
         let json: ProjectSpecialist =
             serde_json::from_str(&serde_json::to_string(&specialist).unwrap()).unwrap();
         assert_eq!(json, specialist);
+    }
+
+    #[test]
+    fn a_stage_has_its_models_picked_for_each_task_when_it_names_none_and_has_no_fallback() {
+        let stage = |model: serde_json::Value| serde_json::json!({"name": "edit", "model": model});
+        let picked = serde_json::json!({"models": [], "allow_user_default": false});
+        assert!(picked_per_task(&stage(picked)));
+        // The user's own model to fall back on, or a model named: not so.
+        assert!(!picked_per_task(&stage(serde_json::json!({"models": []}))));
+        let named = serde_json::json!({"models": [{"model": "m"}], "allow_user_default": false});
+        assert!(!picked_per_task(&stage(named)));
+        assert!(!picked_per_task(&serde_json::json!({"name": "bare"})));
     }
 
     #[test]
@@ -587,6 +611,7 @@ purpose = "music"
     fn a_summary_carries_what_the_agents_page_shows() {
         let specialist = specialist();
         let summary = AgentSummary {
+            models_note: None,
             id: specialist.id.clone(),
             name: specialist.name.clone(),
             description: specialist.description.clone(),
@@ -602,11 +627,13 @@ purpose = "music"
         assert!(format!("{summary:?}").contains("mesh-checker"));
         assert_eq!(summary.origin(), Origin::Project);
         let built_in = AgentSummary {
+            models_note: None,
             built_in: true,
             ..summary.clone()
         };
         assert_eq!(built_in.origin(), Origin::BuiltIn);
         let installed = AgentSummary {
+            models_note: None,
             installed: Some(LeviathCopy {
                 name: "mesh-checker".to_string(),
                 digest: "d".to_string(),
@@ -643,6 +670,7 @@ purpose = "music"
             stand_in_reads: Vec::new(),
         };
         let mut summary = AgentSummary {
+            models_note: None,
             id: "a".to_string(),
             name: "A".to_string(),
             description: String::new(),

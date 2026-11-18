@@ -6,6 +6,7 @@ use eframe::egui::accesskit::Role as A11y;
 use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{Answer, Message, MessageContent, Role};
 use polywright_core::decision::Door;
+use polywright_core::worker::{PanelEvent, RunAsk};
 use polywright_core::{DecisionId, Event, TaskId, TaskStatus, TurnId};
 
 use super::common::{self, Startup};
@@ -38,6 +39,8 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("drawer-task-running", Launch::Project, task_running),
         Scene::app("drawer-task-approval", Launch::Project, task_approval),
         Scene::app("drawer-task-done", Launch::Project, task_done),
+        Scene::app("drawer-change-approval", Launch::Project, change_approval),
+        Scene::app("drawer-change-done", Launch::Project, change_done),
         Scene::app("drawer-tasks", Launch::Project, tasks),
         Scene::app("drawer-task-detail", Launch::Project, task_detail),
         Scene::app("drawer-tasks-empty", Launch::Project, tasks_empty),
@@ -46,6 +49,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("chat-task-started", Launch::Project, chat_task_started),
         Scene::app("taskcard-stop-confirm", Launch::Project, stop_confirm),
         Scene::app("taskcard-tell", Launch::Project, tell),
+        Scene::app("drawer-job-approval", Launch::Project, job_approval),
     ]
 }
 
@@ -382,6 +386,7 @@ fn task_approval(stage: &mut Stage) {
         prompt: "Add the `hotkeys-js` package so N focuses the quick-add bar?".to_string(),
         door: Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     stage.settle();
     // The request opens the permission dialog; set aside, it waits here.
@@ -407,6 +412,90 @@ fn task_done(stage: &mut Stage) {
         },
         2,
     ));
+    common::answer(
+        stage,
+        Startup {
+            messages,
+            tasks: vec![record],
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+}
+
+/// The ask for a change to an animated part's sheet.
+const OUTLINE: &str = "Add a dark outline to the otter mascot's wave.";
+
+/// The question asked before the otter's wave is changed: what it
+/// redraws, each picture paid for.
+fn change_approval(stage: &mut Stage) {
+    use polywright_core::QuestionId;
+    use polywright_core::conversation::{Question, QuestionOption};
+    use polywright_core::decision::{DecisionCategory, Impact};
+    let option = |label: &str, description: &str| QuestionOption {
+        label: label.to_string(),
+        description: description.to_string(),
+    };
+    let question = Question {
+        id: QuestionId("q_change".to_string()),
+        prompt: format!(
+            "Run the mascot-animator specialist on \"Outline the otter's wave\"?\n\n{OUTLINE}\n\n\
+             This change redraws 9 pictures, each paid for: its key pose, then each of the 8 \
+             frames it changes."
+        ),
+        options: vec![
+            option(
+                "Run it",
+                "Start it now in its own copy of the project; its changes land when it \
+                 finishes, and you can undo them in History.",
+            ),
+            option(
+                "Not now",
+                "Don't run it; tell the Project Agent what to do instead.",
+            ),
+        ],
+        recommended: Some(0),
+        allow_free_text: false,
+        long_answer: false,
+        door: Door::TwoWay,
+        category: DecisionCategory::Code,
+        impact: Impact::High,
+    };
+    let messages = vec![
+        text(Role::User, OUTLINE, 6),
+        fixtures::message(Role::Agent, MessageContent::Question(question), 5),
+    ];
+    common::answer(
+        stage,
+        Startup {
+            messages,
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+}
+
+/// The card of a change to the otter's wave that left one frame as it was.
+fn change_done(stage: &mut Stage) {
+    let mut record = fixtures::finished_task("t1", "Outline the otter's wave", 5);
+    record.specialist = "mascot-animator".to_string();
+    let summary = "Redrew the key pose and the wave frames with a dark outline.\n\nChanged \
+                   mascot/otter's wave: 7 of the 8 frames redrawn with the change, with the \
+                   index. Not redrawn, so as they were: wave frame 6."
+        .to_string();
+    if let Some(result) = record.result.as_mut() {
+        result.summary.clone_from(&summary);
+    }
+    let finished = MessageContent::TaskFinished {
+        task: TaskId("t1".to_string()),
+        status: TaskStatus::Succeeded,
+        summary,
+        details: None,
+    };
+    let messages = vec![
+        text(Role::User, OUTLINE, 6),
+        fixtures::message(Role::System, finished, 1),
+    ];
     common::answer(
         stage,
         Startup {
@@ -607,6 +696,51 @@ fn tell(stage: &mut Stage) {
         "Tell this task",
         "Put the bar above the quarters",
     );
+}
+
+/// A job the user asked for in the conversation, waiting for their
+/// approval there: the release checklist's build, which runs as that
+/// panel's run.
+fn job_approval(stage: &mut Stage) {
+    let mut messages = opening();
+    messages.extend([
+        text(Role::User, "Build the release.", 2),
+        text(
+            Role::Agent,
+            "Starting the release build. It waits for your approval below, and its output \
+             shows on the Release checklist panel.",
+            2,
+        ),
+    ]);
+    common::answer(
+        stage,
+        Startup {
+            messages,
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+    stage.emit(Event::Panel(PanelEvent::Approval {
+        panel: "release".to_string(),
+        ask: RunAsk {
+            run: 3,
+            command: "command/release-build".to_string(),
+            title: "Build the release".to_string(),
+            argv: ["npm", "run", "build", "--", "--mode", "production"]
+                .map(str::to_string)
+                .to_vec(),
+            before: vec![vec!["npm".to_string(), "ci".to_string()]],
+            cwd: Some("app".to_string()),
+            env: Default::default(),
+            timeout_s: Some(900),
+            scripts: Vec::new(),
+            category: "make".to_string(),
+            can_remember: true,
+            asked_in: Some(fixtures::conv()),
+            panel_title: "Release checklist".to_string(),
+        },
+    }));
+    stage.settle();
 }
 
 fn tasks_empty(stage: &mut Stage) {

@@ -6,8 +6,21 @@ use super::*;
 use crate::tests::{ViewBench, item, view_harness};
 use crate::view::ViewNeeds;
 
+/// A chart too wide both ways: a root over fifteen leaves `L0`…, beside a
+/// column `N1`… starting at the left.
+fn too_wide() -> String {
+    let chain: Vec<String> = (0..=13).map(|at| format!("N{at}")).collect();
+    let fan: String = (0..15).map(|at| format!("\n  N0 --> L{at}")).collect();
+    format!("flowchart TD\n  {}{fan}", chain.join(" --> "))
+}
+
 fn size() -> egui::Vec2 {
     egui::vec2(560.0, 520.0)
+}
+
+/// Room for [`EVERYTHING`] whole, at the least scale it is drawn at.
+fn wide() -> egui::Vec2 {
+    egui::vec2(3200.0, 520.0)
 }
 
 /// Every shape, edge style, arrow, label, a subgraph and some tones.
@@ -52,8 +65,34 @@ fn the_mermaid_source_is_a_fenced_block_or_the_whole_text() {
 }
 
 #[test]
+fn the_source_drawn_is_the_one_a_document_s_markdown_holds() {
+    // The rule is pipeui-graph's, which a document is checked by before it
+    // is written: it reads the same block Markdown shows as a diagram.
+    let markdown = |text: &str| {
+        crate::mdparse::parse(text)
+            .into_iter()
+            .find_map(|block| match block {
+                crate::mdparse::Block::Diagram(source) => Some(source),
+                _ => None,
+            })
+            .unwrap_or_else(|| text.to_owned())
+    };
+    for text in [
+        "flowchart TD\nA-->B",
+        "Intro\n\n```mermaid\nflowchart TD\nA-->B\n```\n\nOutro",
+        "```mermaid\nflowchart LR\nA-->B\n```\n```MERMAID\nflowchart TD\nC-->D\n```",
+        "```rust\nfn main() {}\n```\nplain text",
+        "> ```mermaid\n> flowchart TD\n\n```mermaid\nflowchart TD\nE-->F\n```",
+        "```mermaid\nflowchart TD\nG-->H",
+        "````markdown\n# Map\n```mermaid\nflowchart TD\nA-->B\n```\n````",
+    ] {
+        assert_eq!(mermaid_of(text), markdown(text), "{text:?}");
+    }
+}
+
+#[test]
 fn a_diagram_draws_every_shape_and_reports_a_click_on_a_node() {
-    let mut harness = view_harness(Diagram, ViewBench::new(text(EVERYTHING)), size());
+    let mut harness = view_harness(Diagram, ViewBench::new(text(EVERYTHING)), wide());
     assert!(
         harness
             .query_by_role_and_label(Role::Button, "Box")
@@ -114,31 +153,33 @@ fn a_diagram_in_a_document_item_is_found_in_its_text_field() {
 
 #[test]
 fn a_navigable_diagram_reports_pan_and_zoom() {
-    let mut bench = ViewBench::new(text(EVERYTHING));
+    let mut bench = ViewBench::new(text(&too_wide()));
     bench.needs = ViewNeeds {
         navigate: true,
         ..ViewNeeds::default()
     };
+    // A chart too wide both ways: a drag moves it toward its end.
+    bench.fill = true;
     let mut harness = view_harness(Diagram, bench, size());
     let from = harness
-        .get_by_role_and_label(Role::Button, "Box")
+        .get_by_role_and_label(Role::Button, "N1")
         .rect()
         .center();
     harness.hover_at(from);
     harness.drag_at(from);
     harness.run_ok();
-    harness.hover_at(from + egui::vec2(40.0, -20.0));
+    harness.hover_at(from + egui::vec2(-40.0, -20.0));
     harness.run_ok();
-    harness.hover_at(from + egui::vec2(60.0, -30.0));
+    harness.hover_at(from + egui::vec2(-60.0, -30.0));
     harness.run_ok();
-    harness.drop_at(from + egui::vec2(60.0, -30.0));
+    harness.drop_at(from + egui::vec2(-60.0, -30.0));
     harness.run_ok();
     assert!(harness.state().responses.iter().any(|r| r.pan.is_some()));
     harness.hover_at(from);
     harness.run_ok();
     harness.event(egui::Event::Zoom(1.25));
     harness.run_ok();
-    assert!(harness.state().responses.iter().any(|r| r.zoom.is_some()));
+    assert!(harness.state().responses.iter().any(|r| r.view.is_some()));
 }
 
 #[test]
@@ -188,13 +229,21 @@ fn a_garbled_pan_is_no_pan_and_an_empty_group_is_not_framed() {
 
 #[test]
 fn nodes_panned_out_of_view_are_not_clickable() {
-    let mut bench = ViewBench::new(text("flowchart TD\nA[First] --> B[Second]"));
-    bench.state = json!({"pan": [-5000.0, -5000.0]});
+    // A chart too wide both ways, moved as far across as it goes: its
+    // start is out of view, its end is not.
+    let mut bench = ViewBench::new(text(&too_wide()));
+    bench.fill = true;
+    bench.state = json!({"pan": [-5000.0, 0.0]});
     let harness = view_harness(Diagram, bench, size());
     assert!(
         harness
-            .query_by_role_and_label(Role::Button, "First")
+            .query_by_role_and_label(Role::Button, "N1")
             .is_none()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "L14")
+            .is_some()
     );
 }
 

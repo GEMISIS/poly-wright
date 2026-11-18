@@ -44,18 +44,20 @@ pub(crate) enum Checked {
 
 /// The JSON object `summary` holds first, after anything before it (a
 /// fence, a word); what is wrong when it holds none.
-pub(crate) fn parse(summary: &str) -> Result<Map<String, Value>, ContractError> {
+pub(crate) fn parse(summary: &str) -> Result<Map<String, Value>, Box<ContractError>> {
     let at = summary.find('{').unwrap_or(summary.len());
     let body = summary.get(at..).unwrap_or_default();
     let mut values = serde_json::Deserializer::from_str(body).into_iter::<Value>();
     match values.next() {
         Some(Ok(Value::Object(values))) => Ok(values),
-        _ => Err(ContractError::new(
-            "",
-            "one JSON object of the values asked for",
-            panel_spec::pointer::describe(&Value::String(summary.to_owned())),
-        )
-        .fix("answer with submit_output: one JSON object holding exactly the values asked for")),
+        _ => Err(Box::new(
+            ContractError::new(
+                "",
+                "one JSON object of the values asked for",
+                panel_spec::pointer::describe(&Value::String(summary.to_owned())),
+            )
+            .fix("answer with submit_output: one JSON object holding exactly the values asked for"),
+        )),
     }
 }
 
@@ -117,6 +119,7 @@ impl Service {
             Ok(Checked::Breaks(errors)) => {
                 let diffs = crate::mend::diffs(None, None, None, &errors);
                 pending.failures.push(Failure {
+                    late: false,
                     task: record.id.clone(),
                     diffs,
                 });
@@ -151,7 +154,7 @@ impl Service {
         };
         let values = match parse(summary) {
             Ok(values) => values,
-            Err(error) => return Ok(Checked::Breaks(vec![error])),
+            Err(error) => return Ok(Checked::Breaks(vec![*error])),
         };
         let answer = Value::Object(values.clone());
         let schema = schema_of(contract.contract, &pending.params);

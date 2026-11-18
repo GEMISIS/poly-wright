@@ -108,12 +108,15 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
     );
     model
         .pickable
-        .insert("art".to_owned(), vec![("art/a".to_owned(), "A".to_owned())]);
+        .push("art", "art/a", "A", serde_json::Map::new());
     let going = [panel_spec::Action {
         key: panel_spec::ActionKey::command("command/tests"),
         state: panel_spec::ActionState::Running,
         title: "Tests".to_owned(),
         since_ms: 1,
+        said: String::new(),
+        output: String::new(),
+        step: None,
     }];
     {
         let host = UiHost {
@@ -127,14 +130,20 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             model: &model,
             actions: &going,
             tasks: &[],
+            sound: Default::default(),
         };
-        assert_eq!(host.actions(), going.to_vec());
+        // Lent as it is kept, never copied.
+        assert!(std::ptr::eq(host.actions(), &going[..]));
         assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
         assert_eq!(host.kind_schema("none"), None);
         assert_eq!(host.kind_extends("art").as_deref(), Some("file"));
         assert_eq!(host.kind_extends("none"), None);
-        assert_eq!(host.pickable("art").len(), 1);
-        assert!(host.pickable("none").is_empty());
+        assert_eq!(host.pickable("art", &serde_json::Map::new()).len(), 1);
+        assert!(host.pickable("none", &serde_json::Map::new()).is_empty());
+        assert!(
+            host.pick_misfit("art", &serde_json::Map::new(), "art/a")
+                .is_none()
+        );
         assert_eq!(host.kind_policy("art"), EditPolicy::Locked);
         assert_eq!(host.kind_policy("none"), EditPolicy::Authored);
         assert_eq!(host.image("art/a", "content", 64), None);
@@ -168,8 +177,10 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         assert!(host.image("art/a", "content", 64).is_some());
+        assert!(host.image_failure("art/a", "content").is_none());
         assert_eq!(host.image_size("art/a", "content"), Some([1, 1]));
     }
     // The same fingerprint keeps it; another drops it.
@@ -199,6 +210,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         assert_eq!(host.image("art/a", "content", 64), None);
     }
@@ -219,8 +231,12 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert_eq!(host.raster("art/a", "content"), None);
+    // Said as failed, not as still coming; a preview's frame is neither.
+    assert!(host.image_failure("art/a", "content").is_some());
+    assert!(host.image_failure("art/a", "").is_none());
     let _ = BTreeMap::<u8, u8>::new();
 }
 
@@ -270,6 +286,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.layer_raster("art/a", "content", "nope"), None);
@@ -288,6 +305,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
     let track = TrackInfo {
         duration_ms: Some(2_000),
         peaks: vec![0.5, 1.0],
+        sound: None,
     };
     media.track_arrived(("art/a", "take", Some("s1")), Ok(track));
     // Answers for what was never asked are passed over.
@@ -334,6 +352,7 @@ fn layers_and_tracks_are_asked_by_fingerprint_and_answered() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     assert_eq!(host.layer_raster("art/a", "content", "l1"), None);
     assert_eq!(host.duration_ms("art/a", "take"), None);
@@ -379,6 +398,7 @@ fn a_videos_frame_is_asked_at_its_fingerprint_and_shown() {
         model: &model,
         actions: &[],
         tasks: &[],
+        sound: Default::default(),
     };
     let request = |slot| FrameRequest {
         kind: SurfaceKind::Video,
@@ -520,6 +540,7 @@ fn two_slices_of_one_item_agree_on_its_newest_fingerprint() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         assert_eq!(host.image("art/a", "content", 64), None);
         pictures.follow(&cache);
@@ -566,6 +587,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
             model: &model,
             actions: &[],
             tasks: &[],
+            sound: Default::default(),
         };
         (
             host.image("art/a", "content", 64),
@@ -595,6 +617,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
     let track = TrackInfo {
         duration_ms: Some(9),
         peaks: Vec::new(),
+        sound: None,
     };
     pictures.arrived(&egui, ("art/a", "content", Some("1")), Ok(image.clone()));
     media.track_arrived(("art/a", "take", Some("s1")), Ok(track.clone()));
@@ -603,7 +626,7 @@ fn an_answer_to_an_older_ask_is_dropped() {
     pictures.arrived(&egui, ("art/a", "content", Some("2")), Err("no".to_owned()));
     assert!(matches!(
         pictures.pictures.borrow().values().next(),
-        Some((_, Picture::Failed))
+        Some((_, Picture::Failed(_)))
     ));
     media.track_arrived(("art/a", "take", Some("s2")), Ok(track));
     assert_eq!(ask(&cache, &pictures), (None, Some(9)));
@@ -645,6 +668,7 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
         model: &model,
         actions: &[],
         tasks: &tasks,
+        sound: Default::default(),
     };
     assert_eq!(host.agent_state("painter"), Some(ActionState::Waiting));
     assert_eq!(host.agent_state("nobody"), None);
@@ -741,6 +765,7 @@ fn a_failure_about_items_the_panel_never_shows_is_not_its_agents_state_there() {
         model: &model,
         actions: &[],
         tasks,
+        sound: Default::default(),
     };
     let host = host_of(&cache, &tasks);
     assert_eq!(host.agent_state("pixel-artist"), Some(ActionState::Done));
@@ -770,4 +795,136 @@ fn a_failure_about_items_the_panel_never_shows_is_not_its_agents_state_there() {
         host.agent_state("pixel-artist"),
         Some(ActionState::Failed { .. })
     ));
+}
+
+/// A host over `cache` and `pictures`, for one question.
+fn ask_host<T>(
+    cache: &SliceCache,
+    pictures: &Pictures,
+    question: impl FnOnce(&UiHost<'_>) -> T,
+) -> T {
+    let (media, frames, live, model) = (
+        Media::default(),
+        VideoFrames::default(),
+        LiveFrames::default(),
+        ModelSnapshot::default(),
+    );
+    let host = UiHost {
+        panel: "p",
+        cache,
+        pictures,
+        media: &media,
+        frames: &frames,
+        web_live: false,
+        live: &live,
+        model: &model,
+        actions: &[],
+        tasks: &[],
+        sound: Default::default(),
+    };
+    question(&host)
+}
+
+#[test]
+fn asking_whether_a_picture_failed_never_starts_a_load() {
+    let cache = SliceCache::default();
+    let pictures = Pictures::default();
+    let failure = ask_host(&cache, &pictures, |host| {
+        host.image_failure("art/a", "content")
+    });
+    assert_eq!(failure, None);
+    assert!(pictures.take_wanted("p").is_empty(), "nothing was asked");
+    assert!(pictures.pictures.borrow().is_empty(), "no entry was made");
+}
+
+#[test]
+fn a_failed_picture_keeps_the_workers_reason_and_is_asked_again_on_a_newer_slice() {
+    let egui = Context::default();
+    let mut cache = SliceCache::default();
+    let binding = items("art");
+    let state = ViewState::default();
+    let key = slice_key(&binding, &state);
+    let show = |cache: &mut SliceCache, generation| {
+        let slice = ModelSlice::Collection {
+            items: vec![pictured("a", "s1")],
+        };
+        cache.arrived(generation, vec![(key.clone(), slice)]);
+    };
+    show(&mut cache, 1);
+    let mut pictures = Pictures::default();
+    let image = |cache: &SliceCache, pictures: &Pictures| {
+        ask_host(cache, pictures, |host| host.image("art/a", "content", 64))
+    };
+    assert_eq!(image(&cache, &pictures), None);
+    assert_eq!(pictures.take_wanted("p").len(), 1);
+    let at = ("art/a", "content", Some("s1"));
+    pictures.arrived(&egui, at, Err("a.png is cut short.".to_owned()));
+    let failure = |cache: &SliceCache, pictures: &Pictures| {
+        ask_host(cache, pictures, |host| {
+            host.image_failure("art/a", "content")
+        })
+    };
+    assert_eq!(
+        failure(&cache, &pictures).as_deref(),
+        Some("a.png is cut short.")
+    );
+    // Seen again for the frames that follow: nothing is asked.
+    assert_eq!(image(&cache, &pictures), None);
+    assert!(pictures.take_wanted("p").is_empty());
+    // A newer slice of the item at the same fingerprint: tried again, once.
+    show(&mut cache, 2);
+    pictures.follow(&cache);
+    assert_eq!(failure(&cache, &pictures), None);
+    assert_eq!(image(&cache, &pictures), None);
+    let again = pictures.take_wanted("p");
+    assert_eq!(again.len(), 1);
+    assert!(matches!(
+        &again[0],
+        PanelCommand::LoadPicture { sha256: Some(sha), .. } if sha == "s1"
+    ));
+    // A decode that does not fit its size is a failure with a reason too.
+    let wrong = DecodedImage {
+        width: 2,
+        height: 2,
+        rgba: Arc::from(vec![0u8; 3]),
+    };
+    pictures.arrived(&egui, at, Ok(wrong));
+    assert!(failure(&cache, &pictures).is_some());
+    // A failure no slice shows is kept as it is.
+    let empty = SliceCache::default();
+    pictures.follow(&empty);
+    assert!(failure(&empty, &pictures).is_some());
+}
+
+#[test]
+fn a_video_that_can_not_be_decoded_is_failed_unless_a_web_view_plays_it() {
+    let egui = eframe::egui::Context::default();
+    let frames = VideoFrames::default();
+    let at = ("clip/a", "content");
+    frames.frame("p", at, None, (0, Pace::Still));
+    frames.arrived(
+        &egui,
+        ("clip/a", "content", None),
+        0,
+        Err("no decoder".to_owned()),
+    );
+    let cache = SliceCache::default();
+    let (pictures, media, live) = (Pictures::default(), Media::default(), LiveFrames::default());
+    let model = ModelSnapshot::default();
+    let host = |web_live| UiHost {
+        cache: &cache,
+        panel: "p",
+        pictures: &pictures,
+        media: &media,
+        frames: &frames,
+        web_live,
+        live: &live,
+        model: &model,
+        actions: &[],
+        tasks: &[],
+        sound: Default::default(),
+    };
+    assert!(host(false).frames_failed("clip/a", "content"));
+    // A live web view plays it whatever the decoder says.
+    assert!(!host(true).frames_failed("clip/a", "content"));
 }

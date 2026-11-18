@@ -1,0 +1,41 @@
+# The names one file format goes by. Providers, tools and file names spell
+# some formats more than one way (`audio/mp3` and `audio/mpeg` are one MP3),
+# and Leviath's mime table knows one spelling of each. Two types are one
+# format when they are the same type, or both are in one `spellings` list.
+# The first of a list is the name the format is known by.
+#
+# This table says only which names are the same; whether PolyWright can
+# work with a format at all is decided by the models' own type data.
+
+[[format]]
+spellings = ["audio/mpeg", "audio/mp3", "audio/mpeg3", "audio/x-mpeg", "audio/x-mp3"]
+
+[[format]]
+spellings = ["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"]
+
+[[format]]
+spellings = ["audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac-mp4"]
+
+[[format]]
+spellings = ["audio/aac", "audio/x-aac"]
+
+[[format]]
+spellings = ["audio/flac", "audio/x-flac"]
+
+[[format]]
+spellings = ["audio/ogg", "audio/x-ogg"]
+
+[[format]]
+spellings = ["video/mp4", "video/x-m4v", "video/m4v"]
+
+[[format]]
+spellings = ["video/quicktime", "video/x-quicktime"]
+
+[[format]]
+spellings = ["video/x-msvideo", "video/avi", "video/msvideo"]
+
+[[format]]
+spellings = ["image/jpeg", "image/jpg", "image/pjpeg"]
+
+[[format]]
+spellings = ["image/png", "image/x-png"]

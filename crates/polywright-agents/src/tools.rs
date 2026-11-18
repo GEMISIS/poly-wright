@@ -6,23 +6,30 @@
 //! sides together.
 
 use polywright_backend::ToolSpec;
+use polywright_backend::tools::COPY_ITEM;
 use polywright_backend::tools::{
-    ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
-    FOLLOW_UP_TASK, KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
+    ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, FOLLOW_UP_TASK,
+    KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
     PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
+mod dispatch;
 mod first_step;
 mod installed;
+mod jobs;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
+mod proposal;
+pub(crate) use proposal::panel_proposer;
 mod stages;
 
+use dispatch::dispatch_specialist;
 use first_step::propose_structure;
+use jobs::run_job;
 use model::{edit_panel, find_items, merge_items, place_output};
 use stages::stage_decls;
 
@@ -81,10 +88,10 @@ const FOCUS_HELP: &str = "What its work centres on, in plain words about the wor
     agent whose work goes wherever each task leads.";
 
 /// What `new_panels` on a dispatch means.
-const NEW_PANELS_HELP: &str = "For the panel_designer: the id of each new panel the task asks for, \
-    one per distinct tool or editor (a level editor and a sprite editor are two panels, never one \
-    tabbed panel), at most 6. It may create that many new panels, and one when this is left out; \
-    an existing panel it may change is named by its id in the task.";
+const NEW_PANELS_HELP: &str = "Leave it out: PolyWright sets it for the panels a setup or an \
+    accepted structure starts. A new panel goes through propose_panel, and a panel_designer \
+    task that names one here is refused; an existing panel it may change is named by its id in \
+    the task.";
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -113,10 +120,12 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         task_status(),
         message_task(),
         stop_task(),
+        run_job(),
         create_specialist(),
         check_capability(),
         keep_attachment(),
         save_item(),
+        copy_item(),
         find_items(),
         merge_items(),
         place_output(),
@@ -126,6 +135,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         restore_panel(),
         report_bug(),
         propose_structure(),
+        proposal::propose_panel(),
     ]
 }
 
@@ -356,99 +366,6 @@ fn record_assumption() -> ToolSpec {
     )
 }
 
-fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
-    spec(
-        DISPATCH_SPECIALIST,
-        "Hand one bounded, testable task to a specialist. It works in its own copy of the \
-         project, and runs on its own: this returns at once, saying it started and giving the \
-         task's id, and the conversation goes on. When it finishes, its card appears in the \
-         conversation and its result is in the `tasks` context; task_status gives the whole \
-         report.",
-        json!({
-            "type": "object",
-            "properties": {
-                "specialist": {
-                    "type": "string",
-                    "enum": specialists,
-                    "description": "The specialist's id, from the list in your instructions."
-                },
-                "title": {
-                    "type": "string",
-                    "description": "A short title for the task list, such as \"Add a due date to todos\"."
-                },
-                "task": {
-                    "type": "string",
-                    "description": "What to do and why: the files, the behaviour, and the decisions already made. The specialist knows nothing else about the conversation."
-                },
-                "constraints": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "What it must not do, one item each, such as \"No new dependencies\"."
-                },
-                "acceptance": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "How to tell it is done, one concrete, checkable criterion each, including the tests that must pass."
-                },
-                "live_view": {
-                    "type": "boolean",
-                    "description": LIVE_VIEW_HELP
-                },
-                "items": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "The project's items it works from, each as kind/id, such as \"shot/opening\": their files are attached for it to see, and their fields and links, with the items they link to, are put in its context."
-                },
-                "target": {
-                    "type": "string",
-                    "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. Save a new item first with save_item, then name it here. Left out, each new item is named after the file the run hands back, else after its kind."
-                },
-                "slot": {
-                    "type": "string",
-                    "description": "With target: the one part of it the task fills, by its slot name, such as \"icon\". Its output lands there alone, and only that part is drawn or animated. Leave it out to fill whichever of the target's parts its output's type fits."
-                },
-                "count": {
-                    "type": "integer",
-                    "minimum": 2,
-                    "description": "With slot, for a part that keeps many files: how many files to make, one per piece (six tiles are six files). Say the pieces in task too. A run that makes fewer is reported short."
-                },
-                "missing": {
-                    "type": "boolean",
-                    "description": "With slot, for a part that keeps many files: make only the files it lacks (of count, or of the pieces its item names), keeping those it has. For a task reported short."
-                },
-                "inputs": installed::inputs(false),
-                "new_panels": {
-                    "type": "array",
-                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
-                    "maxItems": 6,
-                    "description": NEW_PANELS_HELP
-                },
-                "focus": {
-                    "type": "string",
-                    "description": "Optional: what this task centres on, in plain words about the work, such as \"the save dialog's layout\". Never folders or paths, and never a limit: the specialist still changes what the task needs elsewhere, and says why."
-                },
-                "ambiguous": {
-                    "type": "boolean",
-                    "description": "true when the task itself is ambiguous: what is wanted, or how, still has to be investigated or clarified, such as a bug with no known cause, a feature whose requirements aren't settled, or an open design question. The specialist's planning and investigating then get more careful thought. Leave it out for a well-defined task, however long."
-                },
-                "animation": {
-                    "type": "object",
-                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; `states`, only the states this item has when its kind declares more (a frog's idle and hop of a kind whose beetles walk); and `missing`, only the frames each state lacks, keeping those it has. Each state is drawn with the frames its part's spec declares. Leave it out to draw the whole animation in full: the states the part has, or every state its kind declares when it has none yet; name `states` to add one it lacks.",
-                    "properties": {
-                        "state": { "type": "string" },
-                        "states": { "type": "array", "items": { "type": "string" } },
-                        "missing": { "type": "boolean" },
-                        "frame": { "type": "integer", "minimum": 1 }
-                    },
-                    "additionalProperties": false
-                }
-            },
-            "required": ["specialist", "title", "task"],
-            "additionalProperties": false
-        }),
-    )
-}
-
 fn follow_up_task(specialists: &[&str]) -> ToolSpec {
     spec(
         FOLLOW_UP_TASK,
@@ -590,8 +507,7 @@ fn read_panel() -> ToolSpec {
     spec(
         READ_PANEL,
         "Read a panel as it is now: its version, its file and its assets (web/, transforms/, \
-         schemas/). To change it, dispatch the panel_designer and name the panel's id in the \
-         task.",
+         schemas/). To change it: a small change with edit_panel, a rework with propose_panel.",
         panel_id(),
     )
 }
@@ -926,7 +842,10 @@ pub(crate) fn save_item() -> ToolSpec {
          file goes where the kind keeps its items' files. An existing item is changed and a new \
          id makes one; nothing is saved when the item wouldn't fit its kind. Pictures, clips \
          and other files come from agents and attachments, never from here. A two-way door: \
-         follow the user's autonomy setting. The result says what was saved, or why not.",
+         follow the user's autonomy setting. When the user's words already answer a field that \
+         takes a fixed set of values, set it when you make the item. The result says what was \
+         saved, or why not; for a new item it also names each such field left empty, with its \
+         values.",
         json!({
             "type": "object",
             "properties": {
@@ -934,7 +853,7 @@ pub(crate) fn save_item() -> ToolSpec {
                 "item": text("The item's id, such as \"biscuit-and-the-box\": an existing item of the kind is changed, and a new id makes one."),
                 "fields": {
                     "type": "object",
-                    "description": "Fields to set, by name, as the kind's fields say; null removes one. Fields left out keep their values."
+                    "description": "Fields to set, by the names the kind gives them (the kinds context lists them; a name the kind lacks is refused); null removes one. Fields left out keep their values."
                 },
                 "links": {
                     "type": "array",
@@ -965,6 +884,60 @@ pub(crate) fn save_item() -> ToolSpec {
                 }
             },
             "required": ["kind", "item"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn copy_item() -> ToolSpec {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    let renames = |description: &str| {
+        json!({
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": description
+        })
+    };
+    spec(
+        COPY_ITEM,
+        "Copy an item yourself, at no agent run: into a new item (a duplicate, with a name, an \
+         id and files of its own) or onto an item that is there, of the same kind or another. \
+         It carries the fields, the parts (each file written again as the copy's own, so the \
+         two never share one) and the links, as far as the target's kind takes them; what it \
+         does not take is left out and named in the result with why, never guessed. Use it \
+         whenever the user asks to duplicate or copy an item, or to give one item another's \
+         values, files or links: never retype an item with save_item, and never dispatch an \
+         agent to copy. To turn an item into one of another kind, name the kind, map what \
+         is called differently there, and set what you change on the way. A two-way door: \
+         follow the user's autonomy setting. The result says what was copied to where and \
+         what was left out.",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": text("The item copied, as kind/id, such as \"enemy/red-slime\". It is only read."),
+                "onto": text("The existing item to copy onto, as kind/id: what is carried replaces its own, and it keeps what it is called unless `fields` names that. Leave it out to make a new item."),
+                "kind": text("The new item's kind when it is not the copied item's, such as \"boss\". Not with `onto`."),
+                "id": text("The new item's id; leave it out to get the copied item's with -copy. Not with `onto`."),
+                "fields": names("The fields to carry, by the copied item's names. With none of fields, parts and links given, everything is carried; with any given, only what they name (\"*\" names all of its sort, and an empty list none)."),
+                "parts": names("The parts to carry, by the copied item's slots, such as [\"sprite\"]. A part's own spec values go with it."),
+                "links": names("The links to carry, by the copied item's names."),
+                "map": {
+                    "type": "object",
+                    "description": "What a carried thing is called on the target, where that differs: the copied item's name to the target's.",
+                    "properties": {
+                        "fields": renames("Fields, such as {\"hp\": \"health\"}."),
+                        "parts": renames("Parts, such as {\"sprite\": \"body\"}."),
+                        "links": renames("Links.")
+                    },
+                    "additionalProperties": false
+                },
+                "set": {
+                    "type": "object",
+                    "description": "Field values to write on top of what is carried, by the target kind's names: the copy's own name, or a value changed on the way. One the kind does not take refuses the copy."
+                }
+            },
+            "required": ["from"],
             "additionalProperties": false
         }),
     )

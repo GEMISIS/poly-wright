@@ -25,10 +25,11 @@ use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::contracts::feeds;
 use polywright_core::kind::pieces::PiecesJob;
 use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
-use polywright_core::task::{ItemPlan, TaskLanding};
+use polywright_core::task::{FileEdit, ItemPlan, TaskLanding};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -74,10 +75,34 @@ pub(crate) const MAX_LISTED: usize = 50;
 /// in its copy (kept on this machine alone, or left out by the project's
 /// ignore files), which it can't read.
 #[derive(Debug, Default)]
-struct Attached {
-    files: Vec<TaskAttachment>,
-    browse: Vec<String>,
-    unreadable: Vec<String>,
+pub(crate) struct Attached {
+    pub(crate) files: Vec<TaskAttachment>,
+    pub(crate) browse: Vec<String>,
+    pub(crate) unreadable: Vec<String>,
+}
+
+impl Attached {
+    /// A line for the files left to browse and one for those out of reach,
+    /// each when there are any, added to `text`.
+    pub(crate) fn say_rest(&self, text: &mut String) {
+        if !self.browse.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not attached, to read with your tools when the task needs them (at most \
+                 {MAX_ATTACHED} files and {} MB go with one task): {}",
+                MAX_ATTACHED_BYTES / (1024 * 1024),
+                listed(&self.browse)
+            );
+        }
+        if !self.unreadable.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not attached, and not in this task's copy of the project (kept on this machine \
+                 alone, or left out by the project's ignore files), so they can't be read: {}",
+                listed(&self.unreadable)
+            );
+        }
+    }
 }
 
 /// `paths`, comma-separated, at most [`MAX_LISTED`] of them, then how many
@@ -107,13 +132,22 @@ pub(crate) struct Handed {
     /// What an agent that fills a part of several still pictures draws
     /// ([`crate::pieces::inputs`]).
     pub(crate) pieces: Vec<(String, String)>,
+    /// For the media editor, the file it changes in place
+    /// ([`crate::media_edit`]).
+    pub(crate) edit: Option<FileEdit>,
+    /// What this run's request adds to its constraints, never kept on the
+    /// task's record: for the media editor, what the picture it is handed
+    /// is, when that is an enlarged copy ([`crate::media_edit`]).
+    pub(crate) constraints: Vec<String>,
 }
 
 impl Handed {
-    /// The task's landing, holding its plan; `None` without one.
+    /// The task's landing, holding its plan and the file it changes in
+    /// place; `None` with neither.
     pub(crate) fn landing(&self) -> Option<TaskLanding> {
-        self.plan.clone().map(|plan| TaskLanding {
-            items: Some(plan),
+        (self.plan.is_some() || self.edit.is_some()).then(|| TaskLanding {
+            items: self.plan.clone(),
+            edit: self.edit.clone(),
             ..TaskLanding::default()
         })
     }
@@ -197,6 +231,12 @@ impl Service {
             self.item(&key)?
                 .ok_or_else(|| format!("There is no item {key} in this project."))?;
         }
+        self.check_copied(args)?;
+        // A change of an animated part that can't run is refused here,
+        // before it is asked about or paid for.
+        if let Some(why) = self.change_refusal(args) {
+            return Err(why);
+        }
         let Some(target) = &args.target else {
             return Ok(());
         };
@@ -213,9 +253,10 @@ impl Service {
             ));
         }
         // A sound or clip no model connected makes as long as its spec
-        // asks is refused here, before the run is paid for.
+        // asks is refused here, before the run is paid for, saying who sets
+        // its length for the item and how it is changed.
         match self.length_refusal(target, (args.slot.as_deref(), &args.specialist)) {
-            Some(problem) => Err(problem),
+            Some(refusal) => Err(refusal.whole()),
             None => Ok(()),
         }
     }
@@ -237,6 +278,10 @@ impl Service {
         graph: &Value,
         copy: &Path,
     ) -> Result<Handed, Unmade> {
+        // The media editor is handed its one file ([`crate::media_edit`]).
+        if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
+            return self.hand_edit(args, graph, copy).map_err(Unmade::from);
+        }
         let plan = self
             .project_specialist(&args.specialist)
             .filter(|specialist| !specialist.produces.is_empty())
@@ -291,6 +336,9 @@ impl Service {
         // The items it names go first, then the ones they link to: what was
         // asked for is attached before its references.
         let (mut files, mut linked) = (Vec::new(), Vec::new());
+        // A link its kind has and it leaves empty is said too: an empty
+        // link is known, not an input that went missing.
+        let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
         for key in &keys {
             let Some(item) = self.gather(key, "- ", &mut text, &mut files) else {
                 continue;
@@ -302,33 +350,17 @@ impl Service {
                     self.gather(&to, &lead, &mut text, &mut linked);
                 }
             }
+            for name in empty_links(catalog.as_ref(), &item) {
+                let _ = writeln!(text, "  - through {name}: {NONE_LINKED}");
+            }
         }
         files.extend(linked);
         if let Some((target, slot)) = redrawn {
             files.retain(|(key, part)| Some(key) != target.as_ref() || part.slot != slot);
         }
-        let Attached {
-            files: attachments,
-            browse,
-            unreadable,
-        } = self.attach(&files, graph, copy);
-        if !browse.is_empty() {
-            let _ = writeln!(
-                text,
-                "Not attached, to read with your tools when the task needs them (at most \
-                 {MAX_ATTACHED} files and {} MB go with one task): {}",
-                MAX_ATTACHED_BYTES / (1024 * 1024),
-                listed(&browse)
-            );
-        }
-        if !unreadable.is_empty() {
-            let _ = writeln!(
-                text,
-                "Not attached, and not in this task's copy of the project (kept on this machine \
-                 alone, or left out by the project's ignore files), so they can't be read: {}",
-                listed(&unreadable)
-            );
-        }
+        let attached = self.attach(&files, graph, copy);
+        attached.say_rest(&mut text);
+        let attachments = attached.files;
         Ok(Handed {
             attachments,
             context: Some((ITEMS.to_string(), text.trim_end().to_string())),
@@ -336,6 +368,8 @@ impl Service {
             guide,
             animation,
             pieces,
+            edit: None,
+            constraints: Vec::new(),
         })
     }
 
@@ -479,7 +513,7 @@ impl Service {
     /// Describe the item `key` into `text` after `lead`, and add its files
     /// to `files`; the item, or `None` when it has no record or it can't be
     /// read, which `text` says.
-    fn gather(
+    pub(crate) fn gather(
         &self,
         key: &ItemKey,
         lead: &str,
@@ -509,7 +543,12 @@ impl Service {
     /// it that don't, which can't be read. A file missing from the project
     /// is left out; one kept in `.polywright/local/`, which no workspace
     /// copies, goes as its bytes.
-    fn attach(&self, files: &[(ItemKey, PartRef)], graph: &Value, copy: &Path) -> Attached {
+    pub(crate) fn attach(
+        &self,
+        files: &[(ItemKey, PartRef)],
+        graph: &Value,
+        copy: &Path,
+    ) -> Attached {
         let local = format!("{MARKER_DIR}/local/");
         let root = &self.project.root;
         let mut out = Attached::default();
@@ -565,7 +604,7 @@ impl Service {
             text.push_str("This project has no kinds of its own yet.\n");
         }
         for kind in own.into_iter().chain(core) {
-            kind_line(&mut text, kind);
+            kind_line(&mut text, kind, &catalog);
         }
         text.trim_end().to_string()
     }
@@ -597,6 +636,7 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
     // A count is of the files of that slot: with none, it counts nothing.
     let count = args.count.filter(|_| slot.is_some());
     Ok(ItemPlan {
+        repairing: args.repairing.clone(),
         agent: specialist.id.clone(),
         produces: specialist.produces.clone(),
         from,
@@ -607,7 +647,23 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
         animation: None,
         pieces: None,
         makes: Vec::new(),
+        passed_over: None,
     })
+}
+
+/// What a dispatch says of a link an item's kind has and the item leaves
+/// empty.
+pub(crate) const NONE_LINKED: &str = "none linked";
+
+/// The links `item`'s kind declares in `catalog` that `item` leaves empty,
+/// by name, in the kind's order; none when there is no catalog or no such
+/// kind.
+pub(crate) fn empty_links<'a>(catalog: Option<&'a KindCatalog>, item: &ItemRecord) -> Vec<&'a str> {
+    let declared = catalog.and_then(|catalog| catalog.get(item.kind.as_str()));
+    let refs = declared.into_iter().flat_map(|kind| &kind.refs);
+    refs.map(|declared| declared.name.as_str())
+        .filter(|name| !item.refs.iter().any(|link| link.name == *name))
+        .collect()
 }
 
 /// One line about `item` into `text`, after `lead`: its key, its fields,
@@ -631,8 +687,12 @@ pub(crate) fn describe(text: &mut String, item: &ItemRecord, lead: &str) {
     text.push('\n');
 }
 
-/// One line about `kind` into `text`.
-fn kind_line(text: &mut String, kind: &KindDef) {
+/// One line about `kind` into `text`, its links' `where`s worded as
+/// `catalog`'s kinds call their fields: each part's contract and spec,
+/// with the field of an item that sets each of its values
+/// ([`feeds::feeds_words`]), and any field it keeps that looks like it
+/// sets one and sets nothing ([`feeds::unfed_words`]).
+fn kind_line(text: &mut String, kind: &KindDef, catalog: &KindCatalog) {
     let _ = write!(text, "- {} ({})", kind.id, kind.name);
     if !kind.description.is_empty() {
         let _ = write!(text, ": {}", kind.description);
@@ -651,13 +711,27 @@ fn kind_line(text: &mut String, kind: &KindDef) {
                 let spec = serde_json::Value::Object(slot.spec.clone());
                 let _ = write!(text, ": {}", panel_spec::contract::describe(&spec));
             }
+            // Which field of an item sets each value, so one item's value
+            // is changed on that item, never in the kind.
+            if let Some(feeds) = feeds::feeds_words(kind, slot) {
+                let _ = write!(text, "; {feeds}");
+            }
             text.push(')');
         }
+    }
+    // A field kept that looks like it sets a value and sets nothing.
+    for unfed in feeds::unfed(kind) {
+        let _ = write!(text, "; {}", feeds::unfed_words(&unfed));
     }
     for link in &kind.refs {
         let target = link.kind.as_ref().map_or("any kind", |kind| kind.as_str());
         let many = if link.many { ", many" } else { "" };
         let _ = write!(text, "; links {} to {target}{many}", link.name);
+        // Which of them it takes, so an agent links only those.
+        if !link.filter.is_empty() {
+            let picked = catalog.describe_filter(target, &link.filter);
+            let _ = write!(text, " whose {picked}");
+        }
     }
     if let Some(layout) = &kind.layout {
         let _ = write!(text, "; files go in {}/{}", layout.folder, layout.file);

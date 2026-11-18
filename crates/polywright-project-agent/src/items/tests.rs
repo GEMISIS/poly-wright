@@ -71,6 +71,7 @@ fn items_are_attached_and_described_with_what_they_link_to() {
         "- shot/opening; fields {\"title\":\"The opening\"}; characters -> character/mira; \
          location -> location/dock\n  - through location: location/dock, which has no record\n\
          - attachment/drop; its content is .polywright/local/blobs/dropped (image/webp)\n\
+         \x20 - through conversation: none linked\n\
          - character/mira; its sheet is art/mira.png (image/png)\n\
          - shot/gone, which has no record"
     );
@@ -93,6 +94,49 @@ fn items_are_attached_and_described_with_what_they_link_to() {
     assert_eq!(plan.from.len(), 4);
     assert_eq!(plan.prompt, "Draw the opening shot's frame");
     assert_eq!(handed.landing().unwrap().items, Some(plan));
+}
+
+#[test]
+fn an_item_s_empty_links_are_said_in_its_items_context() {
+    let unit = rig().unit();
+    let mut closing = item("shot/closing");
+    closing.refs = vec![link("characters", "character/mira")];
+    unit.rig.store.inner.save_item(&closing).unwrap();
+    let args = handing("coder", &["shot/closing"], None);
+    let handed = unit
+        .service
+        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
+        .unwrap();
+    assert_eq!(
+        handed.context.unwrap().1,
+        "- shot/closing; characters -> character/mira\n  - through characters: \
+         character/mira; its sheet is art/mira.png (image/png)\n  - through location: none \
+         linked"
+    );
+}
+
+#[test]
+fn a_link_a_kind_inherits_and_leaves_empty_is_said_too() {
+    // A kind that extends one with a link, and does not declare it again,
+    // still has it: left empty, it is said.
+    let unit = rig().unit();
+    let clip: KindDef = serde_json::from_value(json!({
+        "id": "clip", "name": "Clip", "extends": "attachment"
+    }))
+    .unwrap();
+    unit.rig.store.inner.save_kind(&clip).unwrap();
+    unit.rig.store.inner.save_item(&item("clip/a")).unwrap();
+    let args = handing("coder", &["clip/a"], None);
+    let handed = unit
+        .service
+        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
+        .unwrap();
+    assert_eq!(
+        handed.context.unwrap().1,
+        "- clip/a\n  - through conversation: none linked"
+    );
+    let brief = unit.service.brief_lines(&args);
+    assert_eq!(brief, ["- clip a", "  - its conversation: none linked"]);
 }
 
 #[test]
@@ -537,8 +581,11 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     assert!(
         kinds.contains(
             "slot frame takes image/* (image@1: alpha true, height 64, pixel_art true, width \
-             64); slot sheet takes image/* (sprite_animation@1: frame_size 8x8, states \
-             [{\"frames\":2,\"name\":\"idle\"}])\n"
+             64; each item sets alpha by its field `alpha`, height by its field `height`, \
+             pixel_art by its field `pixel_art` and width by its field `width`); slot sheet \
+             takes image/* (sprite_animation@1: frame_size 8x8, states \
+             [{\"frames\":2,\"name\":\"idle\"}]; each item sets frame_size by its field \
+             `frame_size` and states by its field `states`)\n"
         ),
         "{kinds}"
     );
@@ -695,5 +742,88 @@ fn an_untargeted_dispatch_fills_the_single_handed_item_it_produces() {
     assert_eq!(
         target(&["shot/a", "shot/b"], Some("shot/b")).as_deref(),
         Some("shot/b")
+    );
+}
+
+#[test]
+fn a_kind_line_says_which_items_a_link_takes() {
+    let meeting: KindDef = serde_json::from_value(json!({
+        "id": "meeting",
+        "name": "Meeting",
+        "refs": [{"name": "reviewers", "kind": "person", "many": true,
+                  "where": {"role": ["reviewer", "lead"]}}]
+    }))
+    .unwrap();
+    let person: KindDef = serde_json::from_value(json!({
+        "id": "person",
+        "name": "Person",
+        "fields": {"type": "object", "properties": {
+            "role": {"type": "string", "enum": ["author", "reviewer", "lead"]}
+        }}
+    }))
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![person, meeting.clone()]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut text = String::new();
+    kind_line(&mut text, &meeting, &catalog);
+    assert_eq!(
+        text,
+        "- meeting (Meeting); links reviewers to person, many whose role is reviewer or lead\n"
+    );
+}
+
+#[test]
+fn a_kind_line_says_which_field_sets_a_spec_value_and_which_kept_field_sets_nothing() {
+    // Live run 9: a music kind kept a `length` field beside an audio part
+    // of a fixed 60 s, and the Project Agent, asked for a 30 s theme, sent
+    // the user to edit the kind by hand. Its line says the item's own
+    // `seconds` sets the length, and that `length` sets nothing; the kind
+    // kept is not rewritten.
+    let song: KindDef = serde_json::from_value(json!({
+        "id": "song",
+        "name": "Song",
+        "fields": {"type": "object", "properties": {
+            "length": {"type": "number", "default": 60},
+            "title": {"type": "string"}
+        }},
+        "parts": [{"name": "music", "accepts": ["audio/*"], "contract": "audio@1",
+                   "spec": {"seconds": 60}}]
+    }))
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![song]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let kept = catalog.get("song").unwrap();
+    assert!(kept.fields.as_ref().unwrap()["properties"]["length"].is_object());
+    let mut text = String::new();
+    kind_line(&mut text, kept, &catalog);
+    assert_eq!(
+        text,
+        "- song (Song); slot music takes audio/* (audio@1: seconds 60; each item sets seconds by \
+         its field `seconds`); its field `length` sets nothing: the music part's spec reads its \
+         seconds from `seconds`\n"
+    );
+}
+
+#[test]
+fn a_kind_line_says_a_kept_field_sets_nothing_when_the_spec_gives_no_such_value() {
+    // A music part whose spec gives no length: a `length` field sets
+    // nothing, and the line says the spec gives no seconds. The kind kept
+    // is not rewritten or refused.
+    let song: KindDef = serde_json::from_value(json!({
+        "id": "song",
+        "name": "Song",
+        "fields": {"type": "object", "properties": {"length": {"type": "number"}}},
+        "parts": [{"name": "music", "accepts": ["audio/*"], "contract": "audio@1",
+                   "spec": {"loop": true}}]
+    }))
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![song]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut text = String::new();
+    kind_line(&mut text, catalog.get("song").unwrap(), &catalog);
+    assert_eq!(
+        text,
+        "- song (Song); slot music takes audio/* (audio@1: loop true; each item sets loop by its \
+         field `loop`); its field `length` sets nothing: the music part's spec gives no seconds\n"
     );
 }

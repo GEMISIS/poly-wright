@@ -114,12 +114,35 @@ every part:
   picture's width and height, a map's width, height, its `tileset` (one of
   the kind's one-item refs, to the tile set's kind) and the entities the
   request places on it (start, goal, enemies, pickups).
+- PolyWright gives a kind a field for every value its parts' specs give,
+  under the name the spec reads it from: the parameter's own name
+  (`seconds`, `width`), or `<part>_<parameter>` when two of the kind's
+  parts take a parameter of that name. Each item starts from the spec's
+  value and may set its own. So when the items of a kind differ in a
+  value, such as how long a podcast intro or a game's theme runs, or how
+  big a product photo is, put the value in the part's spec; you need not
+  declare the field. When you do declare one (for its description), use
+  that name, the contract's type for it and no default of its own. Never
+  another word for it (`length`, `duration`), and never a field for a
+  value the spec doesn't give: such a field sets nothing, and check_model
+  refuses it.
+A ref is {"name", "kind", "many", "description"}. Whenever its name is
+narrower than its kind, give it a `where`: which of that kind's items it
+takes, by a field of that kind with options: a value, or a list meaning
+any one of them (on a list field, holding any one). A meeting's `reviewers` among `person` items take
+{"role": ["reviewer", "lead"]}; a podcast episode's `background_tracks`
+among `track` items take {"use": "background"}. Without it the ref's
+picker offers every item of the kind, the wrong ones too; add the field
+and its options to the linked kind when it has none to pick by.
 Keep sizes consistent across linked kinds: a map's tiles are its tile
 set's tile_size, a sprite that walks a map is sized to its tiles. Every
 asset the request names is a part with a complete spec. A sound's or
 clip's `seconds` above a limit in `contracts.limits` (the most that model
 was seen to make) is refused: ask for less, or the user connects a model
-that makes it.
+that makes it. A `least` there is what that model made when it last ran
+over a shorter ask: a length well under it needs another model. A `made`
+there lists lengths that model made as asked: it reaches those whatever
+`seconds` or `least` say.
 
 Call check_model with {"model": ...} and fix what it says until it answers
 ok. Then write exactly that JSON into `model` (context_write) and take the

@@ -21,13 +21,12 @@
 //! ([`tools_refused`]), which a dispatch orders the stage's models by
 //! ([`Service::dispatch_unfit`]).
 
-use chrono::Utc;
 use polywright_core::capability::resolve::{Scope, StageNeed, bare_id};
 use polywright_core::capability::{routing, tools_refused};
-use polywright_core::specialist::stage_models;
+use polywright_core::clock::Timestamp;
 use polywright_core::task::{TaskRecord, TaskStatus};
 
-use crate::designing::{Ready, waits};
+use crate::designing::waits;
 use crate::repair;
 use crate::service::Service;
 use crate::tasks::failed;
@@ -115,30 +114,32 @@ impl Service {
     /// `status` of the finished task `record`, after learning from it: a
     /// failure that says the provider refused a request for media of some
     /// purpose marks the model its stage ran on unfit for that purpose and
-    /// says what happens next. Any other status is returned as it is.
+    /// says what happens next. Any other status is returned as it is. With
+    /// it, whether it opened a request to the user for a model, whose card
+    /// then speaks for the failure.
     pub(crate) fn media_refusal(
         &self,
         (record, stage): (&TaskRecord, Option<&str>),
         status: TaskStatus,
-    ) -> TaskStatus {
+    ) -> (TaskStatus, bool) {
         let TaskStatus::Failed { message } = &status else {
-            return status;
+            return (status, false);
         };
         let Some(kind) = refusal(message) else {
-            return status;
+            return (status, false);
         };
         match (self.refused_stage(record, stage), kind) {
-            (Some((_, model)), Refusal::Tools) => self.tools_refused(&model, message),
+            (Some((_, model)), Refusal::Tools) => (self.tools_refused(&model, message), false),
             (Some((stage, model)), Refusal::Unsupported) => {
                 self.learn_from_refusal(record, &stage, &model, message)
             }
-            (None, _) => status,
+            (None, _) => (status, false),
         }
     }
 
     /// The stage `record`'s project agent was last in, when it makes media
-    /// for a purpose, and the model that stage ran on: the one its graph
-    /// names as it runs now.
+    /// for a purpose, and the model whose refusal ended it
+    /// ([`Self::refused_by`]).
     fn refused_stage(
         &self,
         record: &TaskRecord,
@@ -151,31 +152,43 @@ impl Service {
             .into_iter()
             .find(|stage| stage.stage == last)
             .filter(|stage| !stage.writes.is_empty() && stage.purpose.is_some())?;
-        // The graph a dispatch runs, which may re-route what the saved one
-        // names. One that would wait ran on nothing, so nothing is to blame.
-        let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
-            return None;
-        };
-        // A dispatch that runs has a model on every stage that makes media:
-        // the one the graph named and set up covers, or the one routed.
-        let model = stage_models(&definition.graph)
-            .into_iter()
-            .filter(|named| named.stage == stage.stage)
-            .flat_map(|named| named.models)
-            .next()
-            .expect("a stage that runs on a model names it");
+        let model = self.refused_by(record, &stage.stage)?;
         Some((stage, model))
     }
 
+    /// The bare name of the model whose refusal ended `record`'s stage
+    /// `stage`: the stage's newest try in the run's record, when it failed
+    /// (Leviath may have moved the stage off the model it started on before
+    /// it). When the record can't say (no run, a read that fails, no try,
+    /// or the newest answered), the one model the stage could have run on
+    /// ([`Service::only_listed`]). `None` otherwise: nothing is blamed.
+    fn refused_by(&self, record: &TaskRecord, stage: &str) -> Option<String> {
+        let task = &record.id.0;
+        if let Some(run) = record.run_id.clone() {
+            let read = self.backend.failed_on(run.clone(), stage.to_owned());
+            match self.runtime.block_on(read) {
+                Ok(Some(model)) => return Some(bare_id(&model).to_owned()),
+                Ok(None) => {
+                    tracing::debug!(%task, %run, stage, "the run's record names no failed try ending the stage");
+                }
+                Err(error) => {
+                    tracing::warn!(%task, %run, stage, %error, "which model refused the stage could not be read");
+                }
+            }
+        }
+        self.only_listed(record, stage)
+    }
+
     /// Mark `model` unfit for `stage`'s purpose, route the stage again, and
-    /// word what comes next; a provider to connect is offered to the user.
+    /// word what comes next; a provider to connect is offered to the user,
+    /// and whether that request opened is returned with the words.
     fn learn_from_refusal(
         &self,
         record: &TaskRecord,
         stage: &StageNeed,
         model: &str,
         message: &str,
-    ) -> TaskStatus {
+    ) -> (TaskStatus, bool) {
         let purpose = stage.purpose.clone().unwrap_or_default();
         let said: String = message.chars().take(REASON_CHARS).collect();
         let reason = format!("the provider refused its request for {purpose}: {said}");
@@ -193,21 +206,24 @@ impl Service {
             routing::UNFIT_FILE
         );
         let Ok(snapshot) = self.snapshot() else {
-            return failed(format!("{lead} Run the task again."));
+            return (failed(format!("{lead} Run the task again.")), false);
         };
         let routed = self.route_stages(std::slice::from_ref(stage), Scope::Agent, &snapshot);
         let next = routed.first().expect("one stage routes to one pick");
         match (waits(&next.pick), &record.conversation) {
             (Some(waiting), Some(conversation)) => {
                 let for_what = format!("{} ({} stage)", record.title, stage.stage);
-                self.raise(conversation, for_what, stage.content(), waiting, None);
-                failed(format!("{lead} {}", next.reason))
+                let asked = self.raise(conversation, for_what, stage.content(), waiting, None);
+                (failed(format!("{lead} {}", next.reason)), asked)
             }
-            (Some(_), None) => failed(format!("{lead} {}", next.reason)),
-            (None, _) => failed(format!(
-                "{lead} Run the task again: it will use {}.",
-                next.pick.name().as_deref().map(bare_id).unwrap_or_default()
-            )),
+            (Some(_), None) => (failed(format!("{lead} {}", next.reason)), false),
+            (None, _) => (
+                failed(format!(
+                    "{lead} Run the task again: it will use {}.",
+                    next.pick.name().as_deref().map(bare_id).unwrap_or_default()
+                )),
+                false,
+            ),
         }
     }
 
@@ -218,7 +234,8 @@ impl Service {
     fn tools_refused(&self, model: &str, message: &str) -> TaskStatus {
         let said: String = message.chars().take(REASON_CHARS).collect();
         let mut settings = self.user_settings();
-        let until = tools_refused::note(&mut settings.tools_refused, model, &said, Utc::now());
+        let until =
+            tools_refused::note(&mut settings.tools_refused, model, &said, Timestamp::now());
         if let Err(error) = self.settings.save(&settings) {
             self.warn(format!("Could not save your settings: {error}"));
         }
@@ -226,7 +243,7 @@ impl Service {
             "{} refused the tools PolyWright's media stage sends; retried after {}. Until \
              then PolyWright tries the stage's other models first. Run the task again.",
             bare_id(model),
-            until.format("%Y-%m-%d")
+            polywright_core::clock::date(until.utc().date())
         ))
     }
 }

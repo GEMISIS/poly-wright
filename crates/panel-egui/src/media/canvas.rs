@@ -31,8 +31,8 @@ use crate::controls::{self, ButtonStyle};
 use crate::media::frames::{SheetState, sprite_states};
 use crate::media::tileset::{Picture, Sheet};
 use crate::media::{
-    NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made, note,
-    picture_size, well,
+    COULDNT_LOAD, NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made,
+    is_picture, note, picture_size, well,
 };
 use crate::states;
 use crate::view::{ComponentState, FramePick, Props, ViewComponent, ViewCx, ViewResponse};
@@ -42,13 +42,13 @@ use crate::views::flow;
 pub const MAX_HEIGHT: f32 = 480.0;
 /// The shortest.
 pub const MIN_HEIGHT: f32 = 180.0;
-/// What the well leaves under it, of a room with an end, for the row
-/// under the picture and a pack's buttons: they show without scrolling.
-pub const UNDER: f32 = 120.0;
 /// What a well filling a room with an end leaves under it: its own row
 /// (the readout and zoom buttons). Its packs' controls are pinned under
 /// the room it was given, so they need none of it.
 pub const FILLED_UNDER: f32 = 44.0;
+/// What a well filling a room leaves under it when its row isn't drawn (a
+/// picture that couldn't be loaded): the caption saying why.
+pub const CAPTION_UNDER: f32 = 24.0;
 /// The shortest a well filling a room gets, so a short pane keeps the
 /// controls pinned under it in view (live run 10's Pixel Art at 1200 x
 /// 800 pushed Save out of its pane).
@@ -60,10 +60,13 @@ pub const SHARED: f32 = 0.42;
 
 /// How tall a well of `shape` (width over height) is, `width` wide, in a
 /// room `room` tall (infinite when the room has no end); `alone` when the
-/// picture has the room to itself.
+/// picture has the room to itself. Alone in a room with an end, the well
+/// is as tall as the room leaves over its row, whatever the picture's
+/// shape (fitted and centred in it): a wide sheet in a tall pane left it
+/// blank under a short well. Elsewhere the shape decides, within bounds.
 pub fn well_height(width: f32, shape: f32, room: f32, alone: bool) -> f32 {
     let most = match (room.is_finite(), alone) {
-        (true, true) => (room - FILLED_UNDER).clamp(MIN_FILLED, MAX_HEIGHT),
+        (true, true) => return (room - FILLED_UNDER).max(MIN_FILLED),
         (true, false) => (room * SHARED).clamp(MIN_HEIGHT, MAX_HEIGHT),
         (false, _) => MAX_HEIGHT,
     };
@@ -203,12 +206,20 @@ pub(crate) fn show_picture(
     picture: (Option<TextureId>, Option<[u32; 2]>),
     view: ([f32; 2], f32),
     label: &str,
-    missing: &str,
+    (missing, row): (&str, bool),
 ) -> (Response, Option<Viewport>) {
     let (texture, size) = picture;
     let width = ui.available_width();
     let shape = size.map_or(4.0 / 3.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
-    let height = well_height(width, shape, ui.available_height(), cx.fill);
+    // A row under it that wrapped (a narrow pane) takes more than its own;
+    // with no row, a caption's room is left instead.
+    let under = if row {
+        under_row(ui, cx)
+    } else {
+        CAPTION_UNDER
+    };
+    let room = ui.available_height() - (under - FILLED_UNDER);
+    let height = well_height(width, shape, room, cx.fill);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     well(ui, cx.theme, rect);
     let viewport = match (texture, size) {
@@ -221,7 +232,9 @@ pub(crate) fn show_picture(
             Some(viewport)
         }
         _ => {
-            note(ui, cx.theme, rect, missing);
+            // Centred in what of the well is in view: a pane shorter than
+            // the well clips it, and the words must not sit at its far end.
+            note(ui, cx.theme, rect.intersect(ui.clip_rect()), missing);
             None
         }
     };
@@ -247,14 +260,16 @@ pub(crate) fn navigate(ui: &Ui, cx: &ViewCx<'_>, response: &Response, out: &mut 
 }
 
 /// The row under a picture: a readout (its size) and, with navigation,
-/// the zoom buttons.
+/// the zoom buttons. What it and whatever stands between it and the
+/// picture's well (`well`, the well's bottom: why the picture couldn't be
+/// loaded) take is kept for the next frame ([`under_row`]).
 pub(crate) fn controls_row(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
-    readout: Option<String>,
+    (readout, well): (Option<String>, f32),
     out: &mut ViewResponse,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let row = ui.horizontal_wrapped(|ui| {
         if let Some(readout) = readout {
             ui.label(
                 egui::RichText::new(readout)
@@ -275,6 +290,20 @@ pub(crate) fn controls_row(
             out.fit = true;
         }
     });
+    let under = row.response.rect.bottom() - well;
+    crate::view::keep(ui, cx.id.with(UNDER_ROW), under);
+}
+
+/// Where the height the row under a picture took last frame is kept.
+const UNDER_ROW: &str = "under row";
+
+/// What the row under the picture of the view drawing with `cx` takes:
+/// [`FILLED_UNDER`], or more when it wrapped last frame.
+pub(crate) fn under_row(ui: &Ui, cx: &ViewCx<'_>) -> f32 {
+    let took: f32 = ui
+        .data(|data| data.get_temp(cx.id.with(UNDER_ROW)))
+        .unwrap_or(0.0);
+    took.max(FILLED_UNDER)
 }
 
 /// Draw `region` over the picture.
@@ -419,7 +448,7 @@ impl ViewComponent for ImageCanvas {
         };
         let part = part.as_ref();
         let top = ui.cursor().top();
-        let badges = badges(cx, part);
+        let badges = badges(cx, item, part);
         // The badges sit beside the row of the slot's pictures, when it
         // has one: a row of their own pushed live run 11's Save out of
         // its pane at 1200 x 800.
@@ -431,7 +460,9 @@ impl ViewComponent for ImageCanvas {
                 }
             });
         }
-        let made = is_made(part);
+        // A part that is not a picture (the index, with the sheet not landed
+        // yet) is not asked for as one, and reads as not made.
+        let made = is_made(part) && is_picture(part);
         let texture = made
             .then(|| composite::picture(ui, cx, item, part))
             .flatten();
@@ -463,15 +494,30 @@ impl ViewComponent for ImageCanvas {
         // under it, so its pane grows to the whole card, the pane under it
         // yielding.
         let above = ui.cursor().top() - top;
+        // Only a part that is made is asked for, so only it can fail. A
+        // picture that couldn't be loaded draws no row under it (nothing
+        // to zoom), only a caption saying why.
+        let failed = made
+            .then(|| cx.host.image_failure(&item.key, &part.slot))
+            .flatten();
+        out.inert = failed.is_some();
+        let under = match failed {
+            Some(_) => CAPTION_UNDER,
+            None => under_row(ui, cx),
+        };
         let picture = if ui.cursor().top() > noticed {
             0.0
         } else {
-            MIN_FILLED + FILLED_UNDER
+            MIN_FILLED + under
         };
         crate::view::keep_least_height(ui, cx, above + picture);
         let whole = if picture == 0.0 { above } else { 0.0 };
         crate::view::keep_whole_height(ui, cx, whole);
-        let missing = if made { LOADING } else { NO_PICTURE };
+        let missing = match (made, &failed) {
+            (false, _) => NO_PICTURE,
+            (true, Some(_)) => COULDNT_LOAD,
+            (true, None) => LOADING,
+        };
         let label = format!("{} ({})", crate::views::item_title(item), file_name(part));
         let (response, viewport) = show_picture(
             ui,
@@ -479,8 +525,12 @@ impl ViewComponent for ImageCanvas {
             (texture, size),
             flow::view_of(state),
             &label,
-            missing,
+            (missing, failed.is_none()),
         );
+        // Under the title, the worker's own words for why.
+        if let Some(why) = &failed {
+            crate::media::frames::caption(ui, cx.theme, why);
+        }
         let sized = |item: &str, slot: &str| cx.host.image_size(item, slot).or(size);
         let sheet = Sheet::of(item, &sized)
             .and_then(Result::ok)
@@ -534,20 +584,23 @@ impl ViewComponent for ImageCanvas {
             }
             readout
         });
-        controls_row(ui, cx, readout, &mut out);
+        if failed.is_none() {
+            controls_row(ui, cx, (readout, response.rect.bottom()), &mut out);
+        }
         out
     }
 }
 
-/// The badges over a picture: its working copy out of date, its unsaved
-/// edits; each with its color.
-fn badges(cx: &ViewCx<'_>, part: &SlicePart) -> Vec<(String, Color32)> {
+/// The badges over `item`'s picture `part`: its file changed outside
+/// ([`SliceItem::changed_outside`]), its unsaved edits; each with its
+/// color.
+fn badges(cx: &ViewCx<'_>, item: &SliceItem, part: &SlicePart) -> Vec<(String, Color32)> {
     let layers = part
         .working
         .as_ref()
         .map_or(0, |working| working.layers.len());
     let mut badges = Vec::new();
-    if part.is_stale() {
+    if item.changed_outside(part) {
         badges.push((STALE.to_owned(), cx.theme.warn));
     }
     let text = match layers {
@@ -587,13 +640,26 @@ fn files(
             let (rect, press) =
                 ui.allocate_exact_size(vec2(FILE_THUMB, FILE_THUMB), Sense::click());
             ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
-            if let Some(texture) = cx.host.image(&item.key, address, FILE_THUMB as u32 * 2) {
+            // Only a file that is made is asked for.
+            let made = is_made(part);
+            let texture = made
+                .then(|| cx.host.image(&item.key, address, FILE_THUMB as u32 * 2))
+                .flatten();
+            if let Some(texture) = texture {
                 let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 // At its own shape in the square, never stretched to it.
                 let shape = picture_size(ui, cx, &item.key, address, Some(texture))
                     .map_or(1.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
                 ui.painter()
                     .image(texture, contained(shape, rect), full, Color32::WHITE);
+            } else if made && cx.host.image_failure(&item.key, address).is_some() {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "!",
+                    cx.theme.font(cx.theme.body_size),
+                    cx.theme.warn,
+                );
             }
             let on = *address == shown.slot;
             let stroke = match on {

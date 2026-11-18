@@ -17,7 +17,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::files::write_atomic;
@@ -59,7 +59,7 @@ pub struct AgentVersion {
     /// Its number: each agent's versions count up from 1.
     pub seq: u64,
     /// When it was kept.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who made the change.
     pub by: AgentChange,
     /// What changed, in a few words.
@@ -147,7 +147,7 @@ pub fn record(
     }
     let version = AgentVersion {
         seq: all.first().map_or(1, |newest| newest.version.seq + 1),
-        at: Utc::now(),
+        at: Timestamp::now(),
         by,
         summary: summary.to_string(),
     };

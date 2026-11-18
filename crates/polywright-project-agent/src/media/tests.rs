@@ -1,7 +1,8 @@
 //! The models and media section, on the game project's kinds.
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 const META: &str = "meta";
+use polywright_core::capability::limits::Limits;
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::kind::{KindCatalog, KindId};
@@ -109,7 +110,7 @@ pub(crate) fn agent(
         }),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 
@@ -177,7 +178,7 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
         },
     ];
     let none = UnfitMarks::default();
-    let text = section(&uses, (&snapshot(), None), &none);
+    let text = section(&uses, (&snapshot(), None), &none, &Limits::new());
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[1],
@@ -211,7 +212,7 @@ fn a_provider_that_makes_the_purpose_is_named_without_a_model_and_with_its_key_p
         users: Vec::new(),
     }];
     let none = UnfitMarks::default();
-    let text = section(&uses, (&snapshot(), None), &none);
+    let text = section(&uses, (&snapshot(), None), &none, &Limits::new());
     assert!(
         text.contains(
             "agents make it once Google is connected, key from https://aistudio.google.com/apikey"
@@ -296,6 +297,7 @@ fn polywright_reads_only_on_the_project_agents_own_lists() {
         &uses,
         (&(vec![off.clone()], Vec::new(), order.clone()), None),
         &none,
+        &Limits::new(),
     );
     assert!(
         text.contains("PolyWright can't read it itself; an agent does"),
@@ -309,6 +311,7 @@ fn polywright_reads_only_on_the_project_agents_own_lists() {
             Some("gemini-3-pro"),
         ),
         &none,
+        &Limits::new(),
     );
     assert!(
         picked.contains("PolyWright reads it on gemini-3-pro"),
@@ -322,7 +325,12 @@ fn polywright_reads_only_on_the_project_agents_own_lists() {
         &["text/*"],
         true,
     );
-    let text = section(&uses, (&(vec![on], Vec::new(), order), None), &none);
+    let text = section(
+        &uses,
+        (&(vec![on], Vec::new(), order), None),
+        &none,
+        &Limits::new(),
+    );
     assert!(
         text.contains("PolyWright reads it on gemini-4-argon"),
         "{text}"

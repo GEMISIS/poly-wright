@@ -7,8 +7,9 @@
 //! Agent dispatches runs on its own: the dispatch is told at once that it
 //! started, and the conversation goes on. When it finishes, its changes
 //! land in the project ([`crate::land`]) and its card is posted in the
-//! conversation, with no turn of its own; the next turn reads its result in
-//! the `tasks` context ([`crate::task_tools`]). The scaffolder and the agent
+//! conversation, with no turn of its own unless it failed ([`crate::task_news`]);
+//! the next turn reads its result in the `tasks` context
+//! ([`crate::task_tools`]). The scaffolder and the agent
 //! creator are the exception: their call waits for the result, which does
 //! what [`After`] says. A task picked up again after a restart
 //! ([`crate::restart`]) has no call either.
@@ -16,14 +17,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::Receiver};
 
-use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink};
+use polywright_core::clock::Timestamp;
 use polywright_core::contain;
-use polywright_core::conversation::{
-    MessageContent, Question, QuestionOption, Role, shown_summary,
-};
-use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::conversation::{MessageContent, Role, shown_summary};
 use polywright_core::landing::{FileChange as LandedChange, Workspace};
 use polywright_core::progress::Doing;
 use polywright_core::store::StoreError;
@@ -32,8 +30,7 @@ use polywright_core::task::{
 };
 use polywright_core::worker::{Event, NoticeLevel, Subject, with_details};
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, QuestionId,
-    TaskId,
+    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, TaskId,
 };
 
 use crate::agent_blueprints::why;
@@ -44,7 +41,6 @@ use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::mend::Checked;
-use crate::model_hint::with_model_hint;
 use crate::resolve::Resolving;
 use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
@@ -54,6 +50,7 @@ use crate::task_tools::Began;
 use crate::turn::{STOPPED, conversation};
 use crate::{context, policy};
 use begin::Begun;
+pub(crate) use question::dispatch_question;
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -105,6 +102,9 @@ pub(crate) struct LiveTask {
     pub(crate) resolving: bool,
     /// The user's answers to its yes-or-no questions, as PolyWright passed them on.
     pub(crate) confirmed: Vec<crate::model_registry::Confirmed>,
+    /// Whether its failure opened a request to the user for a model, whose
+    /// card then speaks for it ([`crate::task_news`]).
+    pub(crate) asked: bool,
 }
 
 impl LiveTask {
@@ -137,7 +137,7 @@ impl Caller {
     pub(crate) fn waits(&self) -> bool {
         !matches!(
             self.after,
-            After::Report | After::Starting(_) | After::Setup(_) | After::Kinds(_)
+            After::Report | After::Starting(_) | After::Setup(_)
         )
     }
 }
@@ -162,9 +162,6 @@ pub(crate) enum After {
     /// A part of setting a project up ([`crate::setup_flow`]): its end
     /// carries setting up on, with no call waiting.
     Setup(String),
-    /// A step of the panel request this panel task started, carried on
-    /// through the model designer ([`crate::kinds_first`]): as a report.
-    Kinds(TaskId),
 }
 
 impl After {
@@ -174,7 +171,7 @@ impl After {
         match self {
             Self::Design(args) => Some(((**args).clone(), None)),
             Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
-            Self::Report | Self::Scaffold(_) | Self::Setup(_) | Self::Kinds(_) => None,
+            Self::Report | Self::Scaffold(_) | Self::Setup(_) => None,
         }
     }
 }
@@ -225,6 +222,7 @@ impl Service {
         call: &str,
         args: DispatchArgs,
     ) -> Result<Option<String>, String> {
+        let args = self.routed(args)?;
         let problem = self.dispatch_problem(&args.specialist);
         let problem = problem.or_else(|| self.inputs_problem(&args));
         if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
@@ -235,8 +233,13 @@ impl Service {
         if self.stopped(id) {
             return Err(STOPPED.to_string());
         }
+        // The media editor resolves its file and models once, then asks.
+        if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
+            return self.dispatch_edit((id, call), args);
+        }
         if policy::ask_before_dispatch(&self.preferences(), self.spends(&args.specialist)) {
-            self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
+            let question = self.question_for(&args);
+            self.pose(id, call, question, Purpose::Dispatch(Box::new(args)));
             return Ok(None);
         }
         let title = args.title.clone();
@@ -288,6 +291,9 @@ impl Service {
         creator: Option<String>,
     ) -> Result<Began, String> {
         let after = creator.map_or(After::Report, After::Scaffold);
+        if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
+            return self.begin_edit((id, call), args, after);
+        }
         if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
             return self
                 .begin_call(id, call, args, after, definition)
@@ -393,7 +399,7 @@ impl Service {
         // Its items are handed from its copy: what the copy lacks goes as
         // bytes, or is said to be out of reach.
         let found = self.hand_or_plan(&args, &definition.graph, &workspace.dir);
-        let (handed, ask) = match found {
+        let (mut handed, ask) = match found {
             Ok(found) => found,
             Err(problem) => {
                 let _ = self.lander.close(&workspace);
@@ -413,10 +419,23 @@ impl Service {
             ),
             None => (args, None),
         };
+        // A sound or clip asked longer than a model was recorded to make
+        // runs on the next model of the agent's list, and says so.
+        if !planning {
+            self.pass_over_short(&args, &mut graph, &mut handed.plan);
+            context.extend(self.told_models(&args, &graph, handed.plan.as_ref()));
+        }
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
         context.extend(handed.animation.clone());
         context.extend(handed.pieces.clone());
+        // What it was handed to place elsewhere, not to change. A plan of
+        // an item's values places nothing: the part's own run gets it.
+        if !planning {
+            let copied = self.hand_copied(&args, &graph, &workspace.dir);
+            handed.attachments.extend(copied.attachments);
+            context.extend(copied.context);
+        }
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }
@@ -431,7 +450,7 @@ impl Service {
             workdir: workdir.clone(),
             branch: None,
             base: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             status: TaskStatus::Queued,
             run_id: None,
             result: None,
@@ -502,6 +521,7 @@ impl Service {
                 resolving: false,
                 confirmed: Vec::new(),
                 retry,
+                asked: false,
             },
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
@@ -512,6 +532,13 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
+        // One building a proposal starts from its approved draft.
+        self.seed_build(&task, &args.constraints, &workdir, &mut graph);
+        // The item writer proposes through them, within what its task
+        // names.
+        if args.specialist == polywright_agents::ITEM_WRITER_ID {
+            self.writer_desk(&task, &args, &workdir, &mut graph);
+        }
         // The model designer checks its model through the context tools.
         if args.specialist == self.catalog.model_designer.id {
             self.model_desk(&task, &workdir, &mut graph);
@@ -567,12 +594,15 @@ impl Service {
         self.note_output(&task, &graph);
         let program = crate::context_mcp::own_program();
         let allow = crate::launch_allow::launch_allows(&graph, allow, &program);
+        // What it is handed may add to its constraints for this run alone.
+        let mut constraints = args.constraints;
+        constraints.extend(handed.constraints);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
             title: args.title,
             instructions: args.task,
-            constraints: args.constraints,
+            constraints,
             acceptance: args.acceptance,
             workdir,
             graph,
@@ -829,16 +859,15 @@ impl Service {
                 // A task whose models are gone starts again, or says why not.
                 let plain = crate::refusals::plain(status, &live.record.refused);
                 match self.gone_models(&mut live, plain.clone()) {
-                    same if same == plain => self.media_refusal(
-                        (&live.record, live.doing.stage.as_deref()),
-                        with_model_hint(same),
-                    ),
+                    same if same == plain => self.failed_as(&mut live, same),
                     recovered => recovered,
                 }
             }
         };
         let result = crate::retired::note_retry(result, &live.retry);
-        let (mut record, result, checked) = self.collect(live.record, status, result);
+        let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
+        let (mut record, result, checked) =
+            self.collect((live.record, live.activity), status, result);
         if record.resolves.is_some() {
             self.emit(Event::ActivityFinished {
                 id: live.activity,
@@ -847,6 +876,9 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
+        // Once what it made is in the project, a proposal's build goes on.
+        self.build_ended(&record, &record.status, &result);
+        let news = self.failed_task_news((live.caller.as_ref(), live.asked), &record, &checked);
         // A part that breaks its contract is sent for repair once what it
         // made is in the project.
         self.mend(&mut record, checked);
@@ -895,7 +927,6 @@ impl Service {
                 ..record.clone()
             });
             self.setup_task_ended(&record);
-            self.route_ended(&record, None);
             self.offer_panel_update();
             return;
         };
@@ -953,23 +984,27 @@ impl Service {
             After::Scaffold(_) => self.advance_setup(),
             _ => self.refresh_finished(&record),
         }
-        self.route_ended(&record, Some(&caller.after));
         self.offer_panel_update();
+        self.tell_failure(news);
     }
 
     /// Gather the task's result, with the files its workspace changed as
     /// the lander sees them, not as the specialist says. Saves and shows the
     /// record. And the parts its landing checked, to repair those that
-    /// break their contract.
+    /// break their contract. Its `activity` says what is done meanwhile.
     fn collect(
-        &self,
-        mut record: TaskRecord,
+        self: &Arc<Self>,
+        (mut record, activity): (TaskRecord, polywright_core::ActivityId),
         status: TaskStatus,
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult, Checked) {
         // The panel designer's panels are in its workspace already, and it
-        // is fenced.
-        let panels = self.gather_panels(&record, result.as_ref());
+        // is fenced; one stopped lands nothing, so its panels get no look.
+        let ending = crate::panels::Ending {
+            stopped: status == TaskStatus::Cancelled,
+            activity: Some(activity),
+        };
+        let panels = self.gather_panels(&record, result.as_ref(), &ending);
         let mut result = result.unwrap_or_default();
         // The floor comes first: PolyWright's own item records, written
         // next, are not the agent's. What the agent reported in its
@@ -1132,36 +1167,6 @@ pub(crate) fn changed_file(change: &LandedChange) -> ChangedFile {
     }
 }
 
-/// Guide me's question before a dispatch. It takes only its options: an
-/// answer in other words is a message to the Project Agent, not a "no".
-pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
-    Question {
-        id: QuestionId::generate(),
-        prompt: format!(
-            "Run the {} specialist on \"{}\"?\n\n{}",
-            args.specialist, args.title, args.task
-        ),
-        options: vec![
-            QuestionOption {
-                label: "Run it".to_string(),
-                description: "Start it now in its own copy of the project; its changes land \
-                              when it finishes, and you can undo them in History."
-                    .to_string(),
-            },
-            QuestionOption {
-                label: "Not now".to_string(),
-                description: "Don't run it; tell the Project Agent what to do instead.".to_string(),
-            },
-        ],
-        recommended: Some(0),
-        allow_free_text: false,
-        long_answer: false,
-        door: Door::TwoWay,
-        category: DecisionCategory::Code,
-        impact: Impact::High,
-    }
-}
-
 /// How a task's activity ended.
 pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
     match status {
@@ -1175,6 +1180,7 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
 
 mod begin;
 mod call;
+mod question;
 
 #[cfg(test)]
 mod tests;

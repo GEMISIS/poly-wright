@@ -9,6 +9,8 @@ use polywright_core::specialist::{AgentSummary, ProjectSpecialist, SPECIALIST_SC
 use polywright_core::task::TaskResult;
 use polywright_core::{Event, TaskStatus};
 
+use egui_kittest::kittest::Queryable as _;
+
 use super::common::{self, Startup};
 use super::{Launch, Scene};
 use crate::fixtures;
@@ -20,6 +22,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("agent-page", Launch::Project, page),
         Scene::app("agent-page-stage", Launch::Project, page_stage),
         Scene::app("agent-page-built-in", Launch::Project, built_in),
+        Scene::app("agent-page-media-editor", Launch::Project, media_editor),
         Scene::app("agent-page-loading", Launch::Project, loading),
         Scene::app("agent-page-missing", Launch::Project, missing),
     ]
@@ -106,6 +109,7 @@ pub(super) fn video_maker() -> ProjectSpecialist {
 pub(super) fn listed() -> AgentSummary {
     let agent = video_maker();
     AgentSummary {
+        models_note: None,
         id: agent.id,
         name: agent.name,
         description: agent.description,
@@ -183,9 +187,10 @@ fn page_stage(stage: &mut Stage) {
     stage.settle();
 }
 
+/// The built-in Coder, listed with the project's agent and opened from the
+/// Agents page.
 fn built_in(stage: &mut Stage) {
     agents_page(stage);
-    stage.click("Open Campaign video maker");
     let graph = serde_json::json!({
         "entry": "work",
         "tool_permissions": {"read_file": "allow", "write_file": "allow", "edit_file": "allow",
@@ -218,6 +223,7 @@ fn built_in(stage: &mut Stage) {
         ..video_maker()
     };
     let summary = AgentSummary {
+        models_note: None,
         id: "coder".to_string(),
         name: "Coder".to_string(),
         description: coder.description.clone(),
@@ -229,6 +235,14 @@ fn built_in(stage: &mut Stage) {
         stages: Vec::new(),
         installed: None,
     };
+    stage.emit(Event::Agents(vec![listed(), summary.clone()]));
+    stage.settle();
+    // Its card is under the project's: brought into view before it opens.
+    if let Some(node) = stage.harness.query_all_by_label("Open Coder").next() {
+        node.scroll_to_me();
+    }
+    stage.settle();
+    stage.click("Open Coder");
     let page = AgentPage {
         specialist: coder,
         built_in: true,
@@ -260,4 +274,63 @@ fn missing(stage: &mut Stage) {
         ],
     }));
     stage.settle();
+}
+
+/// The Media editor's page: one stage whose models are picked for each
+/// file, as its graph ships.
+fn media_editor(stage: &mut Stage) {
+    agents_page(stage);
+    stage.emit(Event::Agents(vec![listed(), super::agents::media_editor()]));
+    stage.settle();
+    // Its card is the last: brought into view before it opens.
+    if let Some(node) = stage
+        .harness
+        .query_all_by_label(super::agents::PICKED)
+        .next()
+    {
+        node.scroll_to_me();
+    }
+    stage.settle();
+    stage.click("Open Media editor");
+    let graph = serde_json::json!({
+        "entry": "edit",
+        "tool_permissions": {"read_file": "deny", "write_file": "deny", "edit_file": "deny",
+                             "shell": "deny"},
+        "edges": [],
+        "stages": [
+            {"name": "edit",
+             "description": "Change the attached file as the task asks, and hand the changed file back",
+             "model": {"effort": "low", "models": [], "allow_user_default": false},
+             "mode": "output", "max_iterations": 2,
+             "system_prompt": "You are PolyWright's media editor. Change what the task asks and only that.",
+             "tools": ["submit_output"]}
+        ]
+    });
+    let summary = super::agents::media_editor();
+    let editor = ProjectSpecialist {
+        id: summary.id.clone(),
+        name: summary.name.clone(),
+        description: summary.description.clone(),
+        read_only: false,
+        focus: None,
+        needs: Vec::new(),
+        consumes: Vec::new(),
+        produces: Vec::new(),
+        model_reason: super::agents::PICKED.to_string(),
+        graph,
+        ..video_maker()
+    };
+    let page = AgentPage {
+        specialist: editor,
+        built_in: true,
+        summary,
+        stages: Vec::new(),
+        versions: Vec::new(),
+        installed: None,
+        can_save: false,
+        saved_as: None,
+    };
+    stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
+    stage.settle();
+    stage.harness.run_steps(16);
 }

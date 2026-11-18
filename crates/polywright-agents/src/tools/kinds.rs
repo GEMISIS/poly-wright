@@ -79,7 +79,8 @@ pub(crate) fn proposed_kind() -> Value {
                         "name": text("Lowercase, such as \"ingredients\"."),
                         "kind": text("The kind it links to, by id, from kinds or the core kinds."),
                         "many": many,
-                        "description": text("What it links to.")
+                        "description": text("What it links to."),
+                        "where": {"type": "object", "description": "When its name is narrower than its kind, which of that kind's items it takes: field name to a value, or to a list meaning any one of them (a list field holding any one), by a field of that kind with options, such as {\"role\": [\"reviewer\", \"lead\"]} for a meeting's reviewers among people. Its picker offers only those, and a link to another is refused. Leave it out when it takes any item of the kind."}
                     },
                     "required": ["name", "kind"],
                     "additionalProperties": false

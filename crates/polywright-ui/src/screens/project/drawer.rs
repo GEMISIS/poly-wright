@@ -98,7 +98,8 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>, within: Rect) {
         .prefs
         .project(&key)
         .drawer_width
-        .min(within.width() - space::S48);
+        .min(within.width() - space::S48)
+        .max(0.0);
     let left = within.right() - width * t;
     let shadow = Shadow {
         offset: [-8, 0],
@@ -116,7 +117,10 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>, within: Rect) {
                 .shadow(shadow)
                 .inner_margin(Margin::same(space::S16 as i8))
                 .show(ui, |ui| {
-                    let inner = vec2(width - 2.0 * space::S16, height - 2.0 * space::S16);
+                    let inner = vec2(
+                        (width - 2.0 * space::S16).max(0.0),
+                        (height - 2.0 * space::S16).max(0.0),
+                    );
                     ui.set_min_size(inner);
                     ui.set_max_size(inner);
                     contents(ui, ctx);

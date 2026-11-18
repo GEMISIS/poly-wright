@@ -9,6 +9,7 @@ use polywright_core::capability::routing;
 use polywright_core::capability::{
     CapabilityStatus, ContentNeed, Direction, ModelInfo, ProviderAuth, ProviderInfo,
 };
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
@@ -215,13 +216,16 @@ fn a_run_whose_every_model_is_gone_marks_them_unfit_and_starts_again_once_on_gro
     );
     let lasts = mark.until.unwrap() - mark.decided_at;
     assert!(
-        (lasts - chrono::Duration::hours(24)).num_seconds().abs() < 60,
+        (lasts - polywright_core::clock::Duration::hours(24))
+            .whole_seconds()
+            .abs()
+            < 60,
         "{lasts}"
     );
     // A day later the mark has lapsed: Sora is tried again.
     let mut later = marks.clone();
     for mark in &mut later.unfit {
-        mark.until = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+        mark.until = Some(Timestamp::now() - polywright_core::clock::Duration::seconds(1));
     }
     assert!(!later.is_unfit("sora-2", "video"));
     // The first task says plainly what happened.
@@ -483,6 +487,7 @@ fn gone_models_of_a_task_in_no_conversation_cant_start_again_and_say_why() {
         waiting: None,
         resolving: false,
         confirmed: Vec::new(),
+        asked: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args,
             context: Vec::new(),
@@ -537,6 +542,7 @@ fn gone_models_whose_agent_cant_be_made_ready_wait_for_a_model() {
         waiting: None,
         resolving: false,
         confirmed: Vec::new(),
+        asked: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args,
             context: Vec::new(),
@@ -557,4 +563,59 @@ fn gone_models_whose_agent_cant_be_made_ready_wait_for_a_model() {
         unit.rig.backend.started().is_empty(),
         "nothing started again"
     );
+}
+
+/// A failure whose models are gone and that asks the user for one speaks
+/// through the request's card, which opens unless the user declined that
+/// need before: then no card shows, and the Project Agent is owed the news.
+#[test]
+fn gone_models_that_open_a_request_note_it_and_a_declined_need_does_not() {
+    let unit = dispatching(false).unit();
+    let home = unit.service.open_conversation();
+    let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
+    record.specialist = "campaign-video-maker".to_string();
+    record.conversation = Some(home);
+    let mut live = crate::tasks::LiveTask {
+        record,
+        activity: polywright_core::ActivityId(1),
+        caller: None,
+        scout: None,
+        filing: false,
+        interactions: std::collections::BTreeMap::new(),
+        doing: Default::default(),
+        stopping: false,
+        accepts: None,
+        blueprint: None,
+        waiting: None,
+        resolving: false,
+        confirmed: Vec::new(),
+        asked: false,
+        retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
+            args: crate::setup_flow::setup_args(
+                "campaign-video-maker",
+                "Video",
+                "Make the post's video".to_string(),
+            ),
+            context: Vec::new(),
+            allow: Vec::new(),
+        })),
+    };
+    let status = unit
+        .service
+        .gone_models(&mut live, failed(SORA_GONE.to_string()));
+    assert!(matches!(status, TaskStatus::Failed { .. }), "{status:?}");
+    assert!(live.asked);
+    let needs = unit
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::CapabilityNeeded { needs, .. } => Some(needs),
+            _ => None,
+        })
+        .unwrap();
+    unit.service.remember_declined(needs);
+    live.asked = false;
+    unit.service
+        .gone_models(&mut live, failed(SORA_GONE.to_string()));
+    assert!(!live.asked);
 }

@@ -75,6 +75,43 @@ fn the_gallery_s_preview_draws_a_graph() {
 }
 
 #[test]
+fn a_chart_too_big_for_its_canvas_keeps_where_it_was_moved_to() {
+    // Too wide either way: a long chain across, and a fan of twenty that
+    // is as wide turned.
+    let nodes: Vec<String> = (0..14).map(|at| format!("N{at}")).collect();
+    let fan: String = (0..20).map(|at| format!("\n  N0 --> L{at}")).collect();
+    let source = format!("flowchart LR\n  {}{fan}", nodes.join(" --> "));
+    let chart = pipeui_graph::parse(&source).unwrap();
+    let mut harness = crate::tests::themed(
+        move |ui, _: &mut ()| {
+            show_chart(ui, Id::unique("polywright-moved-test"), &chart);
+        },
+        (),
+    );
+    harness.run();
+    assert!(harness.query_by_label(flow::BACK).is_none());
+    let from = harness
+        .get_by_role_and_label(Role::Button, "N0")
+        .rect()
+        .center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    // Diagonally: it is moved on whichever axis it overflows, laid out
+    // either way.
+    for step in [-80.0, -160.0] {
+        harness.hover_at(from + eframe::egui::vec2(step, step));
+        harness.run();
+    }
+    harness.drop_at(from + eframe::egui::vec2(-160.0, -160.0));
+    harness.run();
+    // Moved, and still moved on the frames after.
+    assert!(harness.query_by_label(flow::BACK).is_some());
+    harness.run();
+    assert!(harness.query_by_label(flow::BACK).is_some());
+}
+
+#[test]
 fn a_chart_reports_the_node_clicked() {
     let chart = pipeui_graph::parse("flowchart LR\n  a[Alpha] --> b[Beta]").unwrap();
     let mut harness = crate::tests::themed(

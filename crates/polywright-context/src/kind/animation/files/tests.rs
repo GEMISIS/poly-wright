@@ -239,6 +239,34 @@ fn missing_pictures_read_blank_and_odd_sizes_are_framed() {
     assert_eq!(load_index(dir.path(), &item, "sprite"), None);
 }
 
+#[test]
+fn the_frames_a_part_s_files_do_not_hold_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(AnimationStorage::Frames);
+    // A sheet of two 2x2 cells, a frame file there and one gone: the
+    // index names four walk frames, the files hold two.
+    let sheet = RgbaImage::from_pixel(4, 2, Rgba([5, 5, 5, 255]));
+    std::fs::write(dir.path().join("walk.png"), encode(&sheet)).unwrap();
+    std::fs::write(dir.path().join("w3.png"), encode(&sheet)).unwrap();
+    let text = json!({"frame_size": "2x2", "fps": 8, "sheet": "walk.png",
+        "states": [{"name": "walk", "frames": [{"x": 0, "y": 0}, {"x": 2, "y": 0},
+                                                {"file": "w3.png"}, {"x": 4, "y": 0},
+                                                {"x": 0, "y": 2}, {"file": "gone.png"}]}]});
+    let item = indexed(dir.path(), "hero.json", &text.to_string());
+    assert_eq!(
+        unheld(dir.path(), &item, "sprite", &spec),
+        [
+            ("walk".to_owned(), 4),
+            ("walk".to_owned(), 5),
+            ("walk".to_owned(), 6)
+        ]
+    );
+    // A sheet that can't be read holds no cell; no index, no frames.
+    std::fs::remove_file(dir.path().join("walk.png")).unwrap();
+    assert_eq!(unheld(dir.path(), &item, "sprite", &spec).len(), 5);
+    assert!(unheld(dir.path(), &record(), "sprite", &spec).is_empty());
+}
+
 /// A bundle of `rows` (each a state's frames) as an editor saves it.
 fn bundle(rows: &[&[u8]]) -> Value {
     let columns = rows.iter().map(|row| row.len()).max().unwrap() as u32;
@@ -397,4 +425,170 @@ fn a_slots_picture_is_the_sheet_its_index_names_not_the_key_pose() {
     let mut plain = item.clone();
     plain.parts.remove(0);
     assert_eq!(picture_part(root, &plain, "sprite", "image/"), Some(0));
+}
+
+#[test]
+fn a_bare_slot_is_the_sheet_and_a_place_the_file_there_as_the_panel_numbers_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(AnimationStorage::Sheet);
+    let mut item = record();
+    let registry = MimeRegistry::builtin();
+    write(
+        dir.path(),
+        &mut item,
+        ("sprite", &spec),
+        &layout(),
+        &animation(),
+        &registry,
+    )
+    .unwrap();
+    let root = Some(dir.path());
+    let path = |address: &str| media_part(root, &item, address).map(|at| paths(&item)[at]);
+    // The index, the key pose and the sheet, as recorded.
+    assert_eq!(
+        paths(&item),
+        [
+            "art/knight/sprite.json",
+            "art/knight/sprite-key.png",
+            "art/knight/sprite.png"
+        ]
+    );
+    assert_eq!(path("sprite"), Some("art/knight/sprite.png"));
+    assert_eq!(path("sprite#1"), Some("art/knight/sprite.json"));
+    assert_eq!(path("sprite#2"), Some("art/knight/sprite-key.png"));
+    assert_eq!(path("sprite#3"), Some("art/knight/sprite.png"));
+    assert_eq!(path("sprite#4"), None);
+    assert_eq!(path("nope"), None);
+}
+
+#[test]
+fn an_index_is_read_only_when_the_answer_depends_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(AnimationStorage::Sheet);
+    let mut item = record();
+    let registry = MimeRegistry::builtin();
+    write(
+        dir.path(),
+        &mut item,
+        ("sprite", &spec),
+        &layout(),
+        &animation(),
+        &registry,
+    )
+    .unwrap();
+    let reads = std::cell::Cell::new(0);
+    let read = |path: &ProjectPath| {
+        reads.set(reads.get() + 1);
+        std::fs::read(dir.path().join(path.as_str())).ok()
+    };
+    // With no project the first picture shows.
+    assert_eq!(media_part(None, &item, "sprite"), Some(1));
+    // A place, whatever the type asked for: no index is read.
+    for address in ["sprite#1", "sprite#2", "sprite#3", "sprite#9"] {
+        media_part_with(&read, &item, address);
+        picture_part_with(&read, &item, address, "image/");
+    }
+    // A bare slot asked for as something that is no picture: none either.
+    picture_part_with(&read, &item, "sprite", "audio/");
+    picture_part_with(&read, &item, "sprite", "application/json");
+    assert_eq!(reads.get(), 0);
+    // A bare slot as a picture reads the index, once.
+    assert_eq!(media_part_with(&read, &item, "sprite"), Some(2));
+    assert_eq!(reads.get(), 1);
+}
+
+#[test]
+fn an_index_is_a_json_the_slice_can_carry_for_every_reader_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = spec(AnimationStorage::Sheet);
+    let mut item = record();
+    let registry = MimeRegistry::builtin();
+    write(
+        dir.path(),
+        &mut item,
+        ("sprite", &spec),
+        &layout(),
+        &animation(),
+        &registry,
+    )
+    .unwrap();
+    let root = Some(dir.path());
+    let seen = |item: &ItemRecord| {
+        (
+            index_part(item, "sprite").map(|part| part.path.to_string()),
+            load_index(dir.path(), item, "sprite").is_some(),
+            picture_part(root, item, "sprite", "image/"),
+        )
+    };
+    assert_eq!(
+        seen(&item),
+        (Some("art/knight/sprite.json".to_owned()), true, Some(2))
+    );
+    // Recorded as `.json` but over what the slice carries: no index on any
+    // side, so the slot's picture is its first.
+    let mut large = item.clone();
+    large.parts[0].blob.size = panel_spec::address::MAX_INLINE_JSON + 1;
+    assert_eq!(seen(&large), (None, false, Some(1)));
+    // A `+json` type is an index, whatever its name.
+    let mut other = item.clone();
+    other.parts[0].blob.mime_type =
+        leviath_core::mime::MimeType::parse("application/vnd.sprite+json").unwrap();
+    assert_eq!(seen(&other), seen(&item));
+    // A part that is not JSON is none, `.json` name or not.
+    let mut text = item.clone();
+    text.parts[0].blob.mime_type = leviath_core::mime::MimeType::parse("text/plain").unwrap();
+    assert_eq!(seen(&text), (None, false, Some(1)));
+}
+
+#[test]
+fn an_index_moved_names_its_files_after_where_it_is_now() {
+    let path = |text: &str| ProjectPath::new(text).unwrap();
+    let (old, new) = (path("art/frog-sprite.json"), path("art/boss/body.json"));
+    let index = br#"{"frame_size": "2x2", "fps": 8, "sheet": "frog-sprite.png",
+        "key": "frog-sprite-key.png",
+        "states": [{"name": "idle", "frames": [{"x": 0, "y": 0}, {"file": "pose.png"}]}]}"#;
+    let moved: serde_json::Value =
+        serde_json::from_slice(&renamed(index, &old, &new).unwrap()).unwrap();
+    assert_eq!(moved["sheet"], "body.png");
+    assert_eq!(moved["key"], "body-key.png");
+    // A file not named after the old index keeps its name behind the new.
+    assert_eq!(moved["states"][0]["frames"][1]["file"], "body-pose.png");
+    assert_eq!(moved["states"][0]["frames"][0], json!({"x": 0, "y": 0}));
+    // Each file goes where the index names it.
+    let beside = |file: &str| moved_beside(&old, &new, &path(file));
+    assert_eq!(beside("art/frog-sprite.png"), "art/boss/body.png");
+    assert_eq!(beside("art/pose.png"), "art/boss/body-pose.png");
+    assert_eq!(beside("elsewhere/pose.png"), "art/boss/body-pose.png");
+    // At the project's root there is no folder to be beside.
+    let (old, new) = (path("frog.json"), path("toad.json"));
+    assert_eq!(
+        moved_beside(&old, &new, &path("frog-key.png")),
+        "toad-key.png"
+    );
+    // What is no index is not renamed.
+    assert_eq!(renamed(b"{\"tiles\": []}", &old, &new), None);
+}
+
+#[test]
+fn a_slot_with_no_picture_reads_no_index_for_its_bare_address() {
+    let registry = MimeRegistry::builtin();
+    let mut item = record();
+    for (name, bytes) in [
+        ("art/take.json", br#"{"sheet": "take.wav"}"#.to_vec()),
+        ("art/take.wav", b"RIFF".to_vec()),
+    ] {
+        let path = ProjectPath::new(name).unwrap();
+        let mut part = PartRef::detect("take", path, bytes, &registry);
+        if name.ends_with(".wav") {
+            part.blob.mime_type = leviath_core::mime::MimeType::parse("audio/wav").unwrap();
+        }
+        item.parts.push(part);
+    }
+    let reads = std::cell::Cell::new(0);
+    let read = |_: &ProjectPath| {
+        reads.set(reads.get() + 1);
+        None
+    };
+    assert_eq!(media_part_with(&read, &item, "take"), Some(1));
+    assert_eq!(reads.get(), 0);
 }

@@ -15,7 +15,7 @@ use panel_spec::slice::{Actor, EditLayer, LayerKind, ModelSlice, Mutation, Origi
 use panel_spec::{Catalog, PanelError};
 use polywright_context::ids::ItemId;
 use polywright_context::item::{ItemKey, ItemRecord, PartRef};
-use polywright_context::kind::animation::files::picture_part;
+use polywright_context::kind::animation::files::media_part;
 use polywright_context::kind::{KindDef, KindId, leviath_registry};
 use polywright_context::store::OnDuplicate;
 use polywright_context::testing::Seed;
@@ -26,7 +26,7 @@ use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::{FsStateStore, StateStore};
 use polywright_core::worker::{
     ConflictCard, DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent,
-    TrackInfo,
+    Picks, TrackInfo,
 };
 use serde_json::{Map, Value};
 
@@ -127,7 +127,7 @@ impl Model {
             graph: serde_json::json!({}),
             stages: Vec::new(),
             roles: Vec::new(),
-            created_at: chrono::Utc::now(),
+            created_at: polywright_core::clock::Timestamp::now(),
         };
         self.state
             .save_specialist(&specialist)
@@ -151,14 +151,14 @@ impl Model {
         });
     }
 
-    /// Make the sprite `id` with `fields`, its `sprite` part the `index`
-    /// file and the `sheet` file it names (each `(path, bytes)`), as an
-    /// agent lands one: both files recorded in the one slot.
-    pub fn sprite(&self, id: &str, fields: Value, index: (&str, Vec<u8>), sheet: (&str, Vec<u8>)) {
+    /// Make the sprite `id` with `fields`, its `sprite` part `files` (each
+    /// `(path, bytes)`: the index, its key pose and the sheet it names), as
+    /// an agent lands one: all recorded in the one slot, in that order.
+    pub fn sprite(&self, id: &str, fields: Value, files: Vec<(&str, Vec<u8>)>) {
         let kind = KindId::new("sprite").expect("a kind id");
         let mut record = ItemRecord::new(kind, ItemId(id.to_owned()));
         record.fields = fields.as_object().cloned().unwrap_or_default();
-        for (path, bytes) in [index, sheet] {
+        for (path, bytes) in files {
             self.file(path, &bytes);
             let path = ProjectPath::new(path).expect("a project path");
             record
@@ -220,24 +220,17 @@ impl Model {
     /// it.
     pub fn snapshot(&self) -> ModelSnapshot {
         let mut snapshot = ModelSnapshot::default();
-        for def in self.store.catalog().unwrap_or_default().kinds() {
+        let catalog = self.store.catalog().unwrap_or_default();
+        for def in catalog.kinds() {
             let view = KindView {
-                schema: def.fields.clone(),
+                schema: catalog.view_schema(def.id.as_str()),
                 policy: def.policy,
                 extends: def.extends.as_ref().map(ToString::to_string),
             };
             snapshot.kinds.insert(def.id.to_string(), view);
         }
-        let mut pickable: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        for record in self.store.backend().load_all_items().unwrap_or_default() {
-            let label = ["title", "name", "label"]
-                .iter()
-                .find_map(|field| record.fields.get(*field).and_then(|v| v.as_str()))
-                .map_or_else(|| record.id.0.clone(), str::to_owned);
-            let items = pickable.entry(record.kind.to_string()).or_default();
-            items.push((record.key().to_string(), label));
-        }
-        snapshot.pickable = pickable;
+        let records = self.store.backend().load_all_items().unwrap_or_default();
+        snapshot.pickable = Picks::new(catalog, &records);
         snapshot.conflicts = self.conflicts.clone();
         snapshot
     }
@@ -383,14 +376,16 @@ impl Model {
                 track: Ok(TrackInfo {
                     duration_ms: Some(art::SOUND_MS),
                     peaks: art::peaks(item),
+                    sound: None,
                 }),
             }],
             _ => Vec::new(),
         }
     }
 
-    /// `item`'s `slot` decoded from its file: the sheet its index names,
-    /// else its first picture, as the worker's media reads it.
+    /// `item`'s `slot` decoded from its file, the address read as the
+    /// worker reads it ([`media_part`]): a bare slot is the sheet its index
+    /// names, `slot#n` the `n`th file.
     fn picture(&self, item: &str, slot: &str) -> Result<DecodedImage, String> {
         let missing = || format!("{item}'s {slot} isn't made yet.");
         let key = ItemKey::parse(item).map_err(|_| missing())?;
@@ -401,8 +396,7 @@ impl Model {
             .ok()
             .flatten()
             .ok_or_else(missing)?;
-        let at =
-            picture_part(Some(self.temp.path()), &record, slot, "image/").ok_or_else(missing)?;
+        let at = media_part(Some(self.temp.path()), &record, slot).ok_or_else(missing)?;
         let path = record.parts[at].path.to_string();
         let bytes = std::fs::read(self.temp.path().join(&path)).map_err(|e| e.to_string())?;
         let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;

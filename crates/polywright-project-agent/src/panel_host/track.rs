@@ -9,6 +9,10 @@
 //!   the loudness from the soundtrack, when there is one to decode.
 //! - Anything else has neither: the view says its waveform isn't there
 //!   and falls back to the item's own `duration_ms`.
+//!
+//! What has a waveform has sound that plays: the answer names the file
+//! read ([`TrackInfo::sound`]), and that is the only file the window's
+//! Play plays.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -22,6 +26,7 @@ use symphonia::core::io::MediaSource;
 
 use polywright_context::Store;
 use polywright_context::item::ItemKey;
+use polywright_context::kind::animation::files::media_part;
 use polywright_context::measure::sound;
 use polywright_core::project_file;
 use polywright_core::worker::{DecodedImage, TrackInfo};
@@ -38,27 +43,33 @@ const SPAN: usize = 256;
 /// The most boxes looked at while finding a movie's header.
 const MAX_BOXES: usize = 4096;
 
-/// The file in `slot` of the item `item` in `store`: its path. An
-/// address `slot#n` names the slot's `n`th file.
-pub(crate) fn part_path(store: &Store, item: &str, slot: &str) -> Result<String, String> {
+/// The file in `slot` of the item `item` in `store`, in the project at
+/// `root`: its path. The address is read the way the panel's slice reads
+/// it ([`media_part`]): `slot#n` names the slot's `n`th file, a bare slot
+/// the file its views show (a sprite's sheet, not its index).
+pub(crate) fn part_path(
+    root: &Path,
+    store: &Store,
+    item: &str,
+    slot: &str,
+) -> Result<String, String> {
     let key = ItemKey::parse(item).map_err(|error| error.to_string())?;
     let record = store
         .backend()
         .load_item(&key)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("There is no item {item}."))?;
-    record
-        .part_at(slot)
+    media_part(Some(root), &record, slot)
         .map(|at| record.parts[at].path.as_str().to_owned())
         .ok_or_else(|| format!("{item} has no {slot} yet."))
 }
 
 /// The sounds' extensions: decoded for their length and loudness.
-const SOUNDS: &[&str] = &["wav", "wave", "mp3", "flac", "ogg", "oga", "aac"];
+pub(crate) const SOUNDS: &[&str] = &["wav", "wave", "mp3", "flac", "ogg", "oga", "aac"];
 
 /// The movies' extensions: the length from the header, the loudness from
 /// the soundtrack.
-const MOVIES: &[&str] = &["mp4", "m4a", "m4v", "mov"];
+pub(crate) const MOVIES: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 
 /// The most files' timelines kept, by fingerprint.
 const MAX_KEPT: usize = 32;
@@ -92,7 +103,15 @@ pub(crate) fn load(
     item: &str,
     slot: &str,
 ) -> Result<TrackInfo, String> {
-    let path = part_path(store, item, slot)?;
+    let path = part_path(root, store, item, slot)?;
+    load_path(root, &path, &format!("{item}'s {slot}"))
+}
+
+/// The sound or video at `path` in the project at `root`, called `named`
+/// when it isn't a place in the project; or why it can't be read. Only a
+/// plain file of a kind PolyWright reads is opened, and each version of
+/// it once.
+pub(crate) fn load_path(root: &Path, path: &str, named: &str) -> Result<TrackInfo, String> {
     let kind = path
         .rsplit_once('.')
         .map(|(_, kind)| kind.to_ascii_lowercase())
@@ -101,8 +120,7 @@ pub(crate) fn load(
     if !movie && !SOUNDS.contains(&kind.as_str()) {
         return Ok(TrackInfo::default());
     }
-    let full =
-        project_file::contained(root, &path).map_err(|why| format!("{item}'s {slot}: {why}."))?;
+    let full = project_file::contained(root, path).map_err(|why| format!("{named}: {why}."))?;
     // A FIFO or a device would block the open or the read for good.
     let meta = std::fs::metadata(&full)
         .ok()
@@ -121,6 +139,11 @@ pub(crate) fn load(
         true => Ok(movie_info(Box::new(file), &kind)),
         false => decode(Box::new(file), &kind, LIMITS).map_err(|why| format!("{path}: {why}.")),
     };
+    // What has a waveform has sound that plays: this file, as read.
+    let read = read.map(|info| TrackInfo {
+        sound: (!info.peaks.is_empty()).then(|| print.path.clone()),
+        ..info
+    });
     let mut kept = lock(&KEPT);
     kept.push_back((print, read.clone()));
     if kept.len() > MAX_KEPT {
@@ -142,6 +165,7 @@ pub(crate) fn movie_info(mut file: Box<dyn MediaSource>, kind: &str) -> TrackInf
     TrackInfo {
         duration_ms: duration_ms.or(sound.as_ref().and_then(|sound| sound.duration_ms)),
         peaks: sound.map(|sound| sound.peaks).unwrap_or_default(),
+        sound: None,
     }
 }
 
@@ -213,6 +237,7 @@ pub(crate) fn decode(
     Ok(TrackInfo {
         duration_ms: Some(read.ms),
         peaks: fold(&spans),
+        sound: None,
     })
 }
 

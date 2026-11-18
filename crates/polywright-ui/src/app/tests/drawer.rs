@@ -2,14 +2,12 @@
 //! and Project start.
 
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, EntryKind, Event};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, Setup, entry, summary};
 use crate::screens::project::drawer::CLOSE;
-use crate::screens::project::nav::NEW_PANEL_PROMPT;
 use crate::screens::project::toolbar::AGENT_BUTTON;
 use crate::tests::fixtures::{TODO_VIEW, view};
 use crate::views::Page;
@@ -106,16 +104,17 @@ fn a_narrow_window_floats_the_drawer_and_escape_closes_it() {
 }
 
 #[test]
-fn new_panel_opens_the_drawer_with_the_composer_prefilled() {
+fn new_panel_asks_what_the_panel_is_for_and_leaves_the_chat_alone() {
     let _trace = tracing_guard();
     let mut rig = rig_at(1280.0);
     rig.click(CLOSE);
     rig.click("New panel");
     rig.harness.run();
     let ui_state = &rig.project_screen().ui_state;
-    assert!(ui_state.drawer_open);
-    assert_eq!(ui_state.composer, NEW_PANEL_PROMPT);
-    assert!(rig.harness.get_by_label("Message").is_focused());
+    // A proposal's own step asks, never the Project Agent's composer.
+    assert_eq!(ui_state.proposal.asking.as_deref(), Some(""));
+    assert!(!ui_state.drawer_open);
+    assert_eq!(ui_state.composer, "");
 }
 
 #[test]
@@ -310,4 +309,21 @@ fn the_floating_drawer_leaves_the_toolbar_in_reach_under_a_menu_strip() {
     rig.harness.run();
     assert!(!rig.project_screen().ui_state.drawer_open);
     assert!(!rig.has_label(CLOSE));
+}
+
+#[test]
+fn the_floating_drawer_draws_in_a_window_too_small_for_it() {
+    let _trace = tracing_guard();
+    // Far under the minimum window (reachable by zooming): neither side of
+    // the sheet may go below nothing, which egui refuses.
+    for size in [egui::vec2(960.0, 120.0), egui::vec2(60.0, 700.0)] {
+        let mut rig = Setup {
+            size,
+            ..Setup::default()
+        }
+        .build()
+        .loaded();
+        rig.harness.run();
+        rig.harness.run();
+    }
 }

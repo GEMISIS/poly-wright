@@ -17,6 +17,8 @@
 //! debounces it into the session file). Nothing here reads the disk.
 
 pub(crate) mod bridge;
+pub(crate) mod draft;
+pub(crate) mod file_page;
 pub(crate) mod frames;
 pub(crate) mod host;
 pub(crate) mod media;
@@ -27,9 +29,7 @@ use std::sync::Arc;
 
 use eframe::egui::{Context, Ui};
 use panel_egui::view::SurfaceKind;
-use panel_egui::{
-    FrameOutput, InvokeRequest, PanelHost, PanelView, RefreshRequest, Registry, Theme,
-};
+use panel_egui::{FrameOutput, InvokeRequest, PanelHost, PanelView, RefreshRequest, Registry};
 use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
 use panel_spec::{Catalog, PanelError, template};
@@ -181,6 +181,11 @@ pub(crate) struct PanelViews {
     catalog: Arc<Catalog>,
     /// The window's live previews.
     pub(crate) live: LiveFrames,
+    /// The picture, sound or video the file page shows, when it shows one.
+    pub(crate) file: Option<file_page::FilePage>,
+    /// The open proposal's draft the pages were last put in step with: the
+    /// id its page is under, and which draft that was ([`draft`]).
+    draft: Option<(String, u64)>,
 }
 
 impl Default for PanelViews {
@@ -189,6 +194,8 @@ impl Default for PanelViews {
             pages: BTreeMap::new(),
             catalog: Arc::new(Catalog::builtin()),
             live: LiveFrames::default(),
+            file: None,
+            draft: None,
         }
     }
 }
@@ -280,9 +287,11 @@ impl PanelViews {
     /// state), and drop the rest.
     fn listed(&mut self, panels: &[HostedPanel]) {
         self.pages.retain(|id, _| {
-            panels
-                .iter()
-                .any(|panel| &panel.id == id && panel.spec.is_some())
+            // A proposal's draft is no listed panel, and stays.
+            polywright_core::panel_proposal::proposal_of_draft(id).is_some()
+                || panels
+                    .iter()
+                    .any(|panel| &panel.id == id && panel.spec.is_some())
         });
         for panel in panels {
             let Some(spec) = &panel.spec else {
@@ -293,75 +302,44 @@ impl PanelViews {
                 Some(page) => Some(page.view.view_state().clone()),
                 None => panel.saved.clone(),
             };
-            // Each panel's registry has its own web bridge, which knows the
-            // panel's web views.
-            let bridge = Arc::new(BridgeState::new(&panel.id));
-            let mut registry = Registry::builtin();
-            registry.add_pack(Box::new(WebBridge {
-                state: Arc::clone(&bridge),
-            }));
-            let view = PanelView::new(
-                (**spec).clone(),
-                Arc::clone(&self.catalog),
-                PresetLayers::builtin_ref(),
-                Arc::new(registry),
-                state,
-            );
-            let page = PanelPage {
-                view,
-                spec: Arc::clone(spec),
-                cache: SliceCache::default(),
-                pictures: Pictures::default(),
-                media: Media::default(),
-                frames: VideoFrames::default(),
-                bridge,
-                dark: None,
-                prompts: Vec::new(),
-            };
+            let page = self.page(&panel.id, spec, state);
             self.pages.insert(panel.id.clone(), page);
         }
     }
-}
 
-/// The shell's palette and type scale as the panels' theme, so a panel
-/// looks like the window around it (its accent, its surfaces, its series
-/// hues) in either appearance.
-pub(crate) fn panel_theme(visuals: &eframe::egui::Visuals) -> Theme {
-    use crate::theme::series::{DARK_SERIES, LIGHT_SERIES};
-    let p = crate::theme::palette::palette(visuals);
-    let series = match visuals.dark_mode {
-        true => DARK_SERIES.to_vec(),
-        false => LIGHT_SERIES.to_vec(),
-    };
-    Theme {
-        text: p.text,
-        text_secondary: p.text_secondary,
-        text_tertiary: p.text_tertiary,
-        raised: p.raised,
-        raised_hover: p.raised_hover,
-        inset: p.inset,
-        hairline: p.hairline,
-        border: p.border,
-        accent: p.accent,
-        ok: p.success,
-        info: p.info,
-        warn: p.warning,
-        error: p.danger,
-        pending: p.secondary,
-        series,
-        radius: crate::theme::radius::CARD,
-        gap: space::S8,
-        label_gap: space::S4,
-        field_gap: space::S12,
-        group_gap: space::S16,
-        section_gap: space::S20,
-        card_padding: space::S16,
-        grid_min_cell: 160.0,
-        body_size: Text::Body.size(),
-        mono_size: Text::Mono.size(),
-        caption_size: Text::Caption.size(),
-        heading_size: Text::Headline.size(),
-        title_size: Text::Title.size(),
+    /// A page for the panel `id` from `spec`, its view starting from
+    /// `state`.
+    fn page(
+        &self,
+        id: &str,
+        spec: &Arc<PanelSpec>,
+        state: Option<panel_spec::ViewState>,
+    ) -> PanelPage {
+        // Each panel's registry has its own web bridge, which knows the
+        // panel's web views.
+        let bridge = Arc::new(BridgeState::new(id));
+        let mut registry = Registry::builtin();
+        registry.add_pack(Box::new(WebBridge {
+            state: Arc::clone(&bridge),
+        }));
+        let view = PanelView::new(
+            (**spec).clone(),
+            Arc::clone(&self.catalog),
+            PresetLayers::builtin_ref(),
+            Arc::new(registry),
+            state,
+        );
+        PanelPage {
+            view,
+            spec: Arc::clone(spec),
+            cache: SliceCache::default(),
+            pictures: Pictures::default(),
+            media: Media::default(),
+            frames: VideoFrames::default(),
+            bridge,
+            dark: None,
+            prompts: Vec::new(),
+        }
     }
 }
 
@@ -446,22 +424,28 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
     if let Some(page) = ctx.panels.pages.get_mut(id) {
         let dark = ui.visuals().dark_mode;
         if page.dark != Some(dark) {
-            page.view.set_theme(panel_theme(ui.visuals()));
+            page.view
+                .set_theme(crate::theme::panel::panel_theme_for(ui.visuals()));
             page.dark = Some(dark);
         }
+        let web_live = crate::web::state(ui.ctx(), |web| web.live);
+        let place = crate::sound::Place::Panel(id.to_owned());
         let host = UiHost {
             panel: id,
             cache: &page.cache,
             pictures: &page.pictures,
             media: &page.media,
             frames: &page.frames,
-            web_live: crate::web::state(ui.ctx(), |web| web.live),
+            web_live,
             live: &ctx.panels.live,
             model: &model,
             actions: &actions,
             tasks: &ctx.model.tasks.records,
+            sound: crate::sound::here(ui.ctx(), &place),
         };
         let mut out = page.view.show(ui, &host);
+        let state = page.view.view_state();
+        media::listen(ui.ctx(), &place, &out, state, (&page.media, web_live));
         page.prompts = prompt_previews(&page.spec, &page.view, &host);
         ctx.panels.live.presented();
         out.errors.extend(page.bridge.take_problems());
@@ -620,6 +604,8 @@ pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
             .as_deref()
             .and_then(PiecesAsk::parse)
             .unwrap_or_default(),
+        copy: request.copy,
+        typed: request.typed,
     }
 }
 
@@ -755,6 +741,11 @@ fn details(error: &PanelError) -> Option<String> {
     if !at.is_empty() {
         lines.push(format!("At {at}"));
     }
+    // What was found, in the kind's own terms: the message is for the
+    // person, this for whoever fixes the kind or the panel.
+    if let Some(found) = &error.actual {
+        lines.push(format!("Found: {found}"));
+    }
     lines.push(format!("Code: {}", error.code));
     Some(lines.join("\n"))
 }
@@ -854,43 +845,38 @@ fn proposals(ui: &mut Ui, instance: &str, changes: &[panel_spec::slice::Mutation
     answer
 }
 
-/// Where and how a run runs, in one line for its approval strip: what
-/// runs before it (approved with it), its folder, the names of the variables it adds (never their values), its
-/// time limit, and the scripts "Always allow" is pinned to. `None` when it
-/// runs at the root with nothing else to say.
-pub(crate) fn run_context(ask: &RunAsk) -> Option<String> {
-    let mut parts = Vec::new();
-    if !ask.before.is_empty() {
-        let steps: Vec<String> = ask.before.iter().map(|argv| argv.join(" ")).collect();
-        parts.push(format!("first runs {}", steps.join(", then ")));
-    }
-    if let Some(cwd) = &ask.cwd {
-        parts.push(format!("in {cwd}"));
-    }
-    if !ask.env.is_empty() {
-        let names: Vec<&str> = ask.env.keys().map(String::as_str).collect();
-        parts.push(format!("sets {}", names.join(", ")));
-    }
-    if let Some(seconds) = ask.timeout_s {
-        parts.push(format!("stops after {seconds}s"));
-    }
-    if !ask.scripts.is_empty() {
-        parts.push(format!("runs {}", ask.scripts.join(", ")));
-    }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+/// A run waiting for approval: what it runs and where
+/// ([`RunAsk::context`]), and Run once, Always allow (two-way commands
+/// only) and Deny, in one row on a panel's strip. The answer, when one was
+/// pressed.
+pub(crate) fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
+    approval_laid(ui, ask, answering, None)
 }
 
-/// A run waiting for approval: what it runs and where, and Run once,
-/// Always allow (two-way commands only) and Deny. The answer, when one was
-/// pressed.
-fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
+/// [`approval`] for the conversation's narrow column
+/// ([`crate::views::job_approval`]): the same words and answers, the
+/// answers in a row of their own against the right edge, Run once
+/// rightmost, after `note` when there is one.
+pub(crate) fn approval_stacked(
+    ui: &mut Ui,
+    ask: &RunAsk,
+    answering: bool,
+    note: Option<&str>,
+) -> Option<RunVerdict> {
+    approval_laid(ui, ask, answering, Some(note))
+}
+
+/// [`approval`], its answers after what it runs, or under it when
+/// `stacked`, after the note it holds.
+fn approval_laid(
+    ui: &mut Ui,
+    ask: &RunAsk,
+    answering: bool,
+    stacked: Option<Option<&str>>,
+) -> Option<RunVerdict> {
     let p = colors(ui);
-    let text = format!("Run “{}”?", ask.title);
     let mut verdict = None;
-    ui.horizontal_wrapped(|ui| {
-        ui.label(Text::BodyStrong.color(text, p.text));
-        ui.label(Text::Mono.color(ask.argv.join(" "), p.text_secondary));
-        ui.label(Text::Caption.color(&ask.category, p.text_tertiary));
+    let mut answers = |ui: &mut Ui| {
         let button = |ui: &mut Ui, label: &str, primary: bool| {
             let button = match primary {
                 true => Button::primary(label),
@@ -913,9 +899,24 @@ fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
         if button(ui, DENY, false) {
             verdict = Some(RunVerdict::Deny);
         }
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(Text::BodyStrong.color(ask.question(), p.text));
+        ui.label(Text::Mono.color(ask.argv.join(" "), p.text_secondary));
+        ui.label(Text::Caption.color(&ask.category, p.text_tertiary));
+        if stacked.is_none() {
+            answers(ui);
+        }
     });
-    if let Some(context) = run_context(ask) {
+    if let Some(context) = ask.context() {
         ui.label(Text::Caption.color(context, p.text_tertiary));
+    }
+    if let Some(note) = stacked {
+        if let Some(note) = note {
+            ui.label(Text::Caption.color(note, p.text_tertiary));
+        }
+        ui.add_space(space::S8);
+        crate::views::messages::trailing(ui, &mut answers);
     }
     verdict
 }

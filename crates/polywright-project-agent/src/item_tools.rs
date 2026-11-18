@@ -20,14 +20,14 @@
 use polywright_context::{Actor, Origin};
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use leviath_core::mime::{Blob, MimeType};
 use panel_spec::slice::Mutation;
 use polywright_backend::tools::{
-    FindItemsArgs, ItemText, MergeItemsArgs, PlaceOutputArgs, SaveItemArgs,
+    CopyItemArgs, FindItemsArgs, ItemText, MergeItemsArgs, PlaceOutputArgs, SaveItemArgs,
 };
 use polywright_context::registry::FindQuery;
 use polywright_context::{Envelope, Refusal};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Question, QuestionOption};
 use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::files;
@@ -215,7 +215,7 @@ impl Service {
         let before = existing.clone();
         let mut record = existing.unwrap_or_else(|| {
             let mut fresh = ItemRecord::new(key.kind.clone(), key.id.clone());
-            fresh.created = Some(Utc::now());
+            fresh.created = Some(Timestamp::now());
             fresh
         });
         for (name, value) in &args.fields {
@@ -253,8 +253,8 @@ impl Service {
             record.parts.retain(|kept| kept.slot != part.slot);
             record.parts.push(part.clone());
         }
-        record.updated = Some(Utc::now());
-        let problems = record.problems(&catalog);
+        record.updated = Some(Timestamp::now());
+        let problems = record.problems_written(&catalog, before.as_ref());
         if !problems.is_empty() {
             return Err(format!(
                 "{key} wouldn't fit its kind: {}.",
@@ -300,7 +300,59 @@ impl Service {
         let file = written.map_or(String::new(), |(part, _)| {
             format!(" Its {} is {}.", part.slot, part.path)
         });
-        Ok(format!("{verb} {key}.{file}"))
+        let empty = left_empty::left_empty(
+            &catalog,
+            key.kind.as_str(),
+            before.as_ref().map(|before| &before.fields),
+            &record.fields,
+        );
+        let said = left_empty::line(&empty).map_or_else(String::new, |line| format!("\n{line}"));
+        Ok(format!("{verb} {key}.{file}{said}"))
+    }
+
+    /// copy_item: copy the item `args` names into a new item or onto one
+    /// that is there, and say what was copied and what was left out, or
+    /// why nothing was.
+    pub(crate) fn copy_item(&self, args: &CopyItemArgs) -> Result<String, String> {
+        let from = ItemKey::parse(&args.from)?;
+        // What the copy is of: the item copied onto, else the kind named,
+        // else the copied item's. Of the core kinds only commands are the
+        // Project Agent's to make or change.
+        let onto = args.onto.as_deref().map(ItemKey::parse).transpose()?;
+        let kind = match (&onto, &args.kind) {
+            (Some(onto), _) => onto.kind.to_string(),
+            (None, Some(kind)) => kind.clone(),
+            (None, None) => from.kind.to_string(),
+        };
+        if KindCatalog::is_core(&kind) && kind != COMMAND {
+            return Err(format!(
+                "A {kind} is PolyWright's own, not an item to copy into; the kinds context \
+                 lists the project's kinds."
+            ));
+        }
+        let mutation = Mutation::CopyItem {
+            from: from.to_string(),
+            onto: onto.map(|onto| onto.to_string()),
+            kind: args.kind.clone(),
+            id: args.id.clone(),
+            fields: args.fields.clone(),
+            parts: args.parts.clone(),
+            links: args.links.clone(),
+            map: panel_spec::slice::CopyMap {
+                fields: args.map.fields.clone(),
+                parts: args.map.parts.clone(),
+                links: args.map.links.clone(),
+            },
+            set: args.set.clone(),
+        };
+        let envelope = Envelope::new(mutation, project_agent(), Origin::System);
+        match self.model().apply(envelope) {
+            Ok(applied) => Ok(applied.copied.unwrap_or_default().said()),
+            Err(refusal) => Err(format!(
+                "PolyWright couldn't copy {from}: {}",
+                refusal.panel_error().message
+            )),
+        }
     }
 
     /// find_items: the items `args` finds, best first, one a line.
@@ -468,6 +520,8 @@ impl Service {
         Ok((PartRef::describe(&slot.name, path, &blob, registry), bytes))
     }
 }
+
+pub(crate) mod left_empty;
 
 #[cfg(test)]
 mod tests;

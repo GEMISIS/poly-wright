@@ -37,7 +37,7 @@ pub use composite::{fitted_size, shrink};
 pub use frames::{
     Animation, Frame, INVALID_SPRITE, SheetState, SpriteSheet, frame_at, frames_of, sprite_states,
 };
-pub use surface::{Model3d, PreviewFrame, Video, Web};
+pub use surface::{CANT_SHOW, Model3d, PreviewFrame, Video, Web};
 pub use tiles::{
     CELL as TILE_CELL, CELLS, GRID, Grid, INVALID_MAP, INVALID_ROWS, Look, Read, START_EMPTY,
     Swatch, Target, TileGrid, Unreadable, grid_of, link_of,
@@ -64,6 +64,9 @@ pub fn views() -> Vec<Box<dyn ViewComponent>> {
 
 /// What a media view says when its slot has no file yet.
 pub const NOT_MADE: &str = "Not made yet";
+
+/// What a picture says when the worker could not load it.
+pub const COULDNT_LOAD: &str = "This picture couldn't be loaded";
 
 /// What a picture says when it has no file yet.
 pub const NO_PICTURE: &str = NOT_MADE;
@@ -134,11 +137,11 @@ pub fn chosen_file<'a>(
 ) -> Option<(&'a SliceItem, Cow<'a, SlicePart>)> {
     let (item, part) = slot_file(slice, mime)?;
     let ModelSlice::Asset { slot, .. } = slice else {
-        return Some((item, part));
+        return Some((item, named(item, part)));
     };
     let pictures = item.pictures(slot);
     if pictures.len() < 2 {
-        return Some((item, part));
+        return Some((item, named(item, part)));
     }
     let at = crate::view::picked_at(view, &item.key).unwrap_or_else(|| {
         let shown = pictures
@@ -150,6 +153,29 @@ pub fn chosen_file<'a>(
     let mut picked = (*picked).clone();
     picked.slot = address.clone();
     Some((item, Cow::Owned(picked)))
+}
+
+/// `part`, a part of `item` a view chose, as its own address
+/// ([`SliceItem::address_of_part`]) names it, so what the view asks the
+/// host for, paints onto and commits is that file and not what the bare
+/// slot would mean.
+pub fn named<'a>(item: &SliceItem, part: Cow<'a, SlicePart>) -> Cow<'a, SlicePart> {
+    let address = item.address_of_part(&part);
+    if address == part.slot {
+        return part;
+    }
+    let mut owned = part.into_owned();
+    owned.slot = address;
+    Cow::Owned(owned)
+}
+
+/// Whether a part is a picture (or its type is not known), so that a view
+/// of a picture may ask the host for it as one. An index kept where the
+/// sheet has not landed yet is not.
+pub fn is_picture(part: &SlicePart) -> bool {
+    part.mime
+        .as_deref()
+        .is_none_or(|mime| mime.starts_with("image/"))
 }
 
 /// Whether a part's file is there to show.

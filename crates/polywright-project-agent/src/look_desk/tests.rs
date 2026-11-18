@@ -19,6 +19,12 @@ pub(crate) fn found(problem: &str) -> LookFinding {
     }
 }
 
+/// What the last look at panel `id` in `work` leaves blocking
+/// ([`LookVerdict::left`]).
+fn unrepaired(work: &Path, id: &str) -> Option<Vec<LookFinding>> {
+    read_verdict(work, id).and_then(|verdict| verdict.left())
+}
+
 fn request(hash: &str) -> LookRequest {
     LookRequest {
         hash: hash.to_string(),
@@ -38,6 +44,36 @@ fn first(hash: &str) -> LookRequest {
     }
 }
 
+#[test]
+fn a_request_is_left_only_for_a_look_still_to_be_had() {
+    let work = tempfile::tempdir().unwrap();
+    // A first look, left as such.
+    let placed = place(work.path(), "board", &request("a")).asked().unwrap();
+    assert_eq!(placed, first("a"));
+    // The file judged already: its verdict, and nothing left.
+    write_verdict(work.path(), "board", &verdict("a", Judged::Repair));
+    let answered = place(work.path(), "board", &request("a"));
+    assert_eq!(answered, Placed::Answered(verdict("a", Judged::Repair)));
+    assert_eq!(answered.asked(), None);
+    // Its looks spent: none.
+    let spent = LookVerdict {
+        round: MOST_LOOKS,
+        ..verdict("a", Judged::Repair)
+    };
+    write_verdict(work.path(), "board", &spent);
+    assert_eq!(place(work.path(), "board", &request("b")).asked(), None);
+}
+
+#[test]
+fn a_verdict_for_a_workspace_that_is_gone_makes_nothing() {
+    // A look that ended after its task's copy was closed.
+    let parent = tempfile::tempdir().unwrap();
+    let work = parent.path().join("task_d");
+    write_verdict(&work, "board", &verdict("a", Judged::Good));
+    assert!(!work.exists());
+    assert_eq!(read_verdict(&work, "board"), None);
+}
+
 fn verdict(hash: &str, judged: Judged) -> LookVerdict {
     LookVerdict {
         hash: hash.to_string(),
@@ -47,6 +83,7 @@ fn verdict(hash: &str, judged: Judged) -> LookVerdict {
         summary: "The toolbar is stretched.".to_string(),
         round: 1,
         repairing: Vec::new(),
+        brief: String::new(),
     }
 }
 
@@ -69,15 +106,32 @@ fn no_wait_asks_for_no_look() {
 }
 
 #[test]
-fn a_judged_file_gets_its_verdict_again_and_a_changed_one_no_second_look_unless_repaired() {
+fn a_judged_file_gets_its_verdict_again_and_a_changed_one_a_look_only_while_looks_remain() {
     let work = tempfile::tempdir().unwrap();
     write_verdict(work.path(), "board", &verdict("a", Judged::Good));
     let again = ask(work.path(), "board", &request("a"), WAIT, POLL);
     assert_eq!(again, Looked::Verdict(verdict("a", Judged::Good)));
-    // Nothing blocked it: a changed file is not looked at again.
-    let changed = ask(work.path(), "board", &request("b"), WAIT, POLL);
-    assert_eq!(changed, Looked::Skipped);
-    assert_eq!(requests(work.path()), Vec::new());
+    // Changed after its look passed: not known to be the panel that
+    // passed, so it is looked at once more, with nothing to check again.
+    let good = LookVerdict {
+        problems: Vec::new(),
+        ..verdict("a", Judged::Good)
+    };
+    write_verdict(work.path(), "board", &good);
+    let asked = place(work.path(), "board", &request("b")).asked().unwrap();
+    assert_eq!((asked.round, asked.repairing.len()), (2, 0));
+    // Its looks spent, or its last look unable to judge it: none more.
+    let spent = LookVerdict {
+        round: MOST_LOOKS,
+        ..good
+    };
+    for last in [spent, LookVerdict::unjudged("a", "late")] {
+        let fresh = tempfile::tempdir().unwrap();
+        write_verdict(fresh.path(), "board", &last);
+        let changed = ask(fresh.path(), "board", &request("b"), WAIT, POLL);
+        assert_eq!(changed, Looked::Skipped);
+        assert_eq!(requests(fresh.path()), Vec::new());
+    }
 }
 
 #[test]
@@ -311,4 +365,116 @@ fn a_repair_is_unrepaired_until_a_look_finds_it_gone() {
     // An unjudged first look leaves nothing to repair.
     write_verdict(work.path(), "board", &LookVerdict::unjudged(&hash, "late"));
     assert_eq!(unrepaired(work.path(), "board"), None);
+}
+
+#[test]
+fn a_panel_no_look_judged_as_written_is_owed_one_while_one_can_be_had_and_says_why_not() {
+    let work = tempfile::tempdir().unwrap();
+    let (looked, now) = (panel_hash("a"), panel_hash("b"));
+    // Never looked at: owed its first look, and not known to be ready.
+    assert_eq!(owed(work.path(), "board", &now), Some(String::new()));
+    assert_eq!(
+        standing(work.path(), "board", &now),
+        Standing::Unlooked {
+            found: Vec::new(),
+            why: NEVER_LOOKED.to_string()
+        }
+    );
+    // Its first look found it blocked, and it was written again: owed one,
+    // told what the panel is for as that look was.
+    let sent = LookVerdict {
+        brief: "Every card.".to_string(),
+        ..verdict(&looked, Judged::Repair)
+    };
+    write_verdict(work.path(), "board", &sent);
+    assert_eq!(
+        owed(work.path(), "board", &now),
+        Some("Every card.".to_string())
+    );
+    assert_eq!(
+        owed(work.path(), "board", &looked),
+        None,
+        "the file it judged"
+    );
+    assert_eq!(
+        standing(work.path(), "board", &looked),
+        Standing::Unrepaired(sent.problems.clone())
+    );
+    // Not taken, it is not looked at again, and says no look was asked for.
+    let stands = |verdict: &LookVerdict| {
+        write_verdict(work.path(), "board", verdict);
+        match standing(work.path(), "board", &now) {
+            Standing::Unlooked { why, found } => (why, found),
+            other => panic!("{other:?}"),
+        }
+    };
+    let why = |verdict: &LookVerdict| stands(verdict).0;
+    assert_eq!(why(&sent), LOOK_UNASKED);
+    // Its looks spent: none owed.
+    let last = LookVerdict {
+        round: MOST_LOOKS,
+        ..sent.clone()
+    };
+    assert_eq!(why(&last), LOOKS_SPENT);
+    assert_eq!(owed(work.path(), "board", &now), None);
+    // The look after its repair could not judge it: none owed, and why.
+    let late =
+        LookVerdict::unjudged(&looked, "its look wasn't judged in time.").answering(&LookRequest {
+            round: 2,
+            repairing: sent.problems.clone(),
+            ..first(&looked)
+        });
+    assert_eq!(
+        why(&late),
+        "Its last look couldn't judge it: its look wasn't judged in time."
+    );
+    assert_eq!(owed(work.path(), "board", &now), None);
+    // A first look that couldn't judge it leaves nothing found, and the
+    // panel still not known to be ready, on the very file it was asked of.
+    let first_late = LookVerdict::unjudged(&now, "no camera");
+    assert_eq!(
+        stands(&first_late),
+        (
+            "Its last look couldn't judge it: no camera.".to_string(),
+            Vec::new()
+        )
+    );
+    assert_eq!(owed(work.path(), "board", &now), None);
+}
+
+#[test]
+fn only_a_look_that_passed_the_panel_as_finally_written_leaves_it_ready() {
+    // The magic-demo Gameplay panel: its summary called it ready to use
+    // though no look had passed it.
+    let work = tempfile::tempdir().unwrap();
+    let (looked, now) = (panel_hash("a"), panel_hash("b"));
+    let good = LookVerdict {
+        problems: Vec::new(),
+        ..verdict(&looked, Judged::Good)
+    };
+    write_verdict(work.path(), "board", &good);
+    assert_eq!(standing(work.path(), "board", &looked), Standing::Passed);
+    // Written again after its look passed: not known either way, and owed
+    // a look while looks remain.
+    assert_eq!(
+        standing(work.path(), "board", &now),
+        Standing::Unlooked {
+            found: Vec::new(),
+            why: LOOK_UNASKED.to_string()
+        }
+    );
+    assert_eq!(owed(work.path(), "board", &now), Some(String::new()));
+    let spent = LookVerdict {
+        round: MOST_LOOKS,
+        ..good
+    };
+    write_verdict(work.path(), "board", &spent);
+    assert_eq!(owed(work.path(), "board", &now), None);
+    assert_eq!(
+        standing(work.path(), "board", &now),
+        Standing::Unlooked {
+            found: Vec::new(),
+            why: LOOKS_SPENT.to_string()
+        }
+    );
 }

@@ -38,7 +38,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use chrono::Utc;
 use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
@@ -48,11 +47,12 @@ use polywright_core::ConversationId;
 use polywright_core::capability::limits::{Ceilings, ceiling_of};
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::creation::AgentOutcome;
 use polywright_core::kind::{
-    ContractRef, DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot,
-    RefDef, adopt, contracts, lint,
+    ContractRef, DEFAULT_LAYOUT_FILE, ItemFilter, KindCatalog, KindDef, KindId, KindRef, Layout,
+    PartSlot, RefDef, adopt, contracts, lint,
 };
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA, needs_a_model};
 use polywright_core::store::StoreError;
@@ -364,6 +364,8 @@ impl Service {
         self.agents_starting(agents);
         for agent in agents {
             let args = DispatchArgs {
+                copy: Vec::new(),
+                repairing: None,
                 specialist: creator.id.clone(),
                 title: format!("Design the {} agent", agent.name),
                 task: self.starting_brief(agent),
@@ -379,6 +381,7 @@ impl Service {
                 slot: None,
                 count: None,
                 missing: false,
+                file: None,
                 inputs: Default::default(),
             };
             self.state()
@@ -619,6 +622,7 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
                 kind: Some(KindId::new(link.kind.trim())?),
                 many: link.many,
                 description: link.description.clone(),
+                filter: ItemFilter(link.filter.clone()),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -974,7 +978,7 @@ fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
         graph: Value::Null,
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         consumes: agent.consumes.clone(),
         produces: agent.produces.clone(),
     }

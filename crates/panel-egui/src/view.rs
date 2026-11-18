@@ -14,7 +14,7 @@ use std::sync::Arc;
 use egui::{Id, Rect, TextureId, Ui};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, Playback, Region};
-use panel_spec::{Action, ActionState, EditPolicy, Origin};
+use panel_spec::{Action, ActionState, EditPolicy, Origin, Pick};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
@@ -74,6 +74,10 @@ pub struct Timeline {
     pub duration_ms: u64,
     /// One step (a frame), for stepping.
     pub step_ms: u64,
+    /// Whether it plays round and round (a sprite's frames). One that
+    /// doesn't (a sound, a video, clips in time) plays to its end and
+    /// rests there; Play then starts it over.
+    pub loops: bool,
 }
 
 /// A component's own, disposable view state (a fold, a sort, a pan, a
@@ -95,9 +99,21 @@ pub trait ViewHost {
         None
     }
 
-    /// The items of `kind` a ref field can point at, as `(key, label)`.
-    fn pickable(&self, _kind: &str) -> Vec<(String, String)> {
-        Vec::new()
+    /// The items of `kind` a ref field can point at, each marked whether a
+    /// link that takes only the items matching `filter` (its
+    /// [`panel_spec::schema::WHERE_MARK`]; empty for every one) takes it.
+    /// The matching is the model's, not the host's to redo: the app's
+    /// hosts hand it to their model snapshot's picks, which work it out
+    /// once and share it.
+    fn pickable(&self, _kind: &str, _filter: &Map<String, Value>) -> Arc<Vec<Pick>> {
+        Arc::default()
+    }
+
+    /// Why a link whose `where` is `filter` doesn't take the item `key` of
+    /// `kind`, for a held item its picker flags; `None` when it does, or
+    /// the host can't say.
+    fn pick_misfit(&self, _kind: &str, _filter: &Map<String, Value>, _key: &str) -> Option<String> {
+        None
     }
 
     /// A texture for the picture in `slot` of item `item`, at most
@@ -105,6 +121,14 @@ pub trait ViewHost {
     /// made, not decoded yet): views draw a placeholder then. The host
     /// owns decoding and uploading, off the frame.
     fn image(&self, _item: &str, _slot: &str, _max_side: u32) -> Option<TextureId> {
+        None
+    }
+
+    /// Why the picture in `slot` of item `item` could not be loaded, in the
+    /// worker's words, when it was asked for and failed (not while it is
+    /// still on its way): views say so rather than wait on it for good.
+    /// Only looks: asking never starts a load ([`ViewHost::image`] does).
+    fn image_failure(&self, _item: &str, _slot: &str) -> Option<String> {
         None
     }
 
@@ -144,18 +168,43 @@ pub trait ViewHost {
         None
     }
 
+    /// What the host hears of the sound the component instance `instance`
+    /// plays ([`ViewResponse::sound`]): where it is while it plays, or
+    /// where it stopped when it stopped of itself (at its end, or for
+    /// another sound). `None` when no sound plays for it: its playhead
+    /// keeps the clock.
+    fn heard(&self, _instance: &str) -> Option<crate::playback::Heard> {
+        None
+    }
+
+    /// Why the sound the component instance `instance` plays can't be
+    /// heard (there is no sound output), said beside its transport.
+    fn playback_note(&self, _instance: &str) -> Option<String> {
+        None
+    }
+
     /// A frame for a surface view: a video's frame, a model's thumbnail, a
     /// preview's latest frame. `None` draws a placeholder.
     fn frame(&self, _request: &FrameRequest<'_>) -> Option<TextureId> {
         None
     }
 
+    /// Whether the video in `slot` of `item` can't be shown at all: none
+    /// of its frames was ever decoded and nothing else plays it (no web
+    /// view over it), so there is nothing to play or scrub. A video that
+    /// showed a frame, or that a live web view plays, is not failed.
+    fn frames_failed(&self, _item: &str, _slot: &str) -> bool {
+        false
+    }
+
     /// Where the panel's buttons' work stands: each command run and agent
     /// call that is starting, waiting, going, or ended a moment ago (an
     /// ended one is shown briefly, then dropped). A button finds its own
-    /// by its key; status views and badges read them too.
-    fn actions(&self) -> Vec<Action> {
-        Vec::new()
+    /// by its key; status views and badges read them too. Lent, not
+    /// copied: a run going carries what it printed, and views read the
+    /// list every frame.
+    fn actions(&self) -> &[Action] {
+        &[]
     }
 
     /// Where the agent `agent` stands, by its newest task wherever it was
@@ -245,6 +294,14 @@ pub struct ViewCx<'a> {
     /// any) under it: a view that sizes itself to the room (a tile map)
     /// fits the pane, leaving them room under it.
     pub alone: bool,
+    /// The height its pane has on the panel's first screen, less what
+    /// stands around the view in it (its card, its controls): the room a
+    /// view that fits its pane (a diagram choosing which way it flows)
+    /// should fit when it can. It comes from the room, the split's ratio
+    /// and the natural heights beside it, never from what this view needed
+    /// last frame, so a choice made from it settles. `None` in the flow of
+    /// a page, or when the room has no end.
+    pub screen: Option<f32>,
     /// The kind its binding lists or holds, as the binding says it (a kind
     /// query, or a selection declared with a kind): the same whatever the
     /// rows are, and when there are none.
@@ -287,7 +344,14 @@ const LEAST_WIDTH: &str = "least width";
 /// next frame; drawn again when it changed.
 pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
     keep(ui, cx.id.with(LEAST_HEIGHT), height);
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|data| data.insert_temp(cx.id.with(SAID_IN), pass));
 }
+
+/// Where egui's memory keeps the pass a view last said its least height
+/// in: one that says none in a pass (an empty list, a canvas with nothing
+/// picked) has a natural height in it.
+const SAID_IN: &str = "least height said in";
 
 /// Say that the top `height` of the view drawing with `cx` must show
 /// whole (a sprite's notice, with its pointer and fix): the room it
@@ -305,12 +369,13 @@ pub fn keep_least_width(ui: &Ui, cx: &ViewCx<'_>, width: f32) {
     keep(ui, cx.id.with(LEAST_WIDTH), width);
 }
 
-/// Keep `least` at `id` for the next frame, drawing again when it moved.
-fn keep(ui: &Ui, id: Id, least: f32) {
+/// Keep `least` at `id` for the next frame, drawing again (the layout
+/// not settled) when it moved.
+pub(crate) fn keep(ui: &Ui, id: Id, least: f32) {
     let known: Option<f32> = ui.data(|data| data.get_temp(id));
     if known.is_none_or(|known| (known - least).abs() > 0.5) {
         ui.data_mut(|data| data.insert_temp(id, least));
-        ui.ctx().request_repaint();
+        crate::cutoff::moved(ui);
     }
 }
 
@@ -321,8 +386,12 @@ pub fn whole_height(ui: &Ui, id: Id) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// The least height the view of the instance `id` last said it needs.
+/// The least height the view of the instance `id` said it needs, when it
+/// said one in this pass: a view that grows says it every time it draws.
 pub fn least_height(ui: &Ui, id: Id) -> Option<f32> {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let said: Option<u64> = ui.data(|data| data.get_temp(id.with(SAID_IN)));
+    said.filter(|said| *said == pass)?;
     ui.data(|data| data.get_temp(id.with(LEAST_HEIGHT)))
 }
 
@@ -537,6 +606,10 @@ pub struct ViewResponse {
     pub pan: Option<[f32; 2]>,
     /// The zoom factor the user asked for this frame (1.0 is none).
     pub zoom: Option<f32>,
+    /// The pan and zoom to keep, exactly, when navigation is wanted: a
+    /// chart zoomed by a pinch, or to show all of it (which may go under
+    /// the least zoom a factor is kept to).
+    pub view: Option<([f32; 2], f32)>,
     /// The user asked to fit the content again (no pan, no zoom).
     pub fit: bool,
     /// A finished paint stroke, the pointer's path in the picture's
@@ -559,11 +632,21 @@ pub struct ViewResponse {
     pub seek: Option<u64>,
     /// How long the content runs, from a timeline view, for the transport.
     pub timeline: Option<Timeline>,
+    /// The file whose sound the timeline plays, as its item and slot: a
+    /// sound, or a video's soundtrack. The host plays it while the
+    /// playhead plays.
+    pub sound: Option<(String, String)>,
     /// An item dragged to a new place in time or space: its position
     /// field's new value, when arranging is wanted.
     pub placed: Option<FieldEdit>,
     /// A rectangle left for the host (a webview, a video player).
     pub surface: Option<SurfacePlacement>,
+    /// What the view shows has nothing for the controls that act on it to
+    /// act on (a picture that couldn't be loaded: no zoom, no brush; a
+    /// video with no frames to play): the panel withholds those packs'
+    /// controls from the next frame, and stops a playhead that was
+    /// playing. Said fresh each time the view draws.
+    pub inert: bool,
 }
 
 impl ViewResponse {

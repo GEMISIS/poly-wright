@@ -21,6 +21,8 @@ toml = { workspace = true }
 [dev-dependencies]
 # An in-memory model, to check the guide's example against.
 panel-spec = { workspace = true, features = ["test-support"] }
+# The diagram view's Mermaid rule, to check the guide's example draws.
+pipeui-graph = { workspace = true }
 
 [lints]
 workspace = true

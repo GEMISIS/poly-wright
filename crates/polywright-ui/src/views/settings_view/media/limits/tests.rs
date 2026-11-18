@@ -1,4 +1,6 @@
-use chrono::{Duration, Utc};
+use polywright_core::clock::{Duration, Timestamp};
+
+use polywright_core::capability::limits::Landed;
 
 use super::*;
 
@@ -7,12 +9,15 @@ fn row(source: LimitSource) -> MediaLimit {
         model: "lyria-3-clip-preview".to_string(),
         seconds: Some(30.0),
         source,
+        least: None,
+        landed: Vec::new(),
+        learned: false,
     }
 }
 
 #[test]
 fn each_row_says_where_its_limit_comes_from() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let url = "https://ai.google.dev/lyria".to_string();
     let documented = row(LimitSource::Documented {
         source_url: url.clone(),
@@ -40,7 +45,7 @@ fn each_row_says_where_its_limit_comes_from() {
 
 #[test]
 fn when_a_model_is_looked_up_again_is_said_from_now() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let not_said = |again| row(LimitSource::NotSaid { again });
     assert_eq!(
         said(&not_said(now + Duration::days(29)), true, now),
@@ -75,4 +80,91 @@ fn a_length_reads_in_seconds_and_a_correction_must_be_one() {
     }
     assert_eq!(field_name("veo"), "Seconds veo makes at most");
     assert_eq!(save_name("veo"), "Correct the limit of veo");
+}
+
+#[test]
+fn the_least_a_model_makes_reads_in_seconds_and_its_forget_button_is_named() {
+    assert_eq!(least(55.0), "At least 55 s");
+    assert_eq!(least(62.74), "At least 62.7 s");
+    assert_eq!(forget_name("veo"), "Forget what veo was seen to make");
+}
+
+#[test]
+fn beside_the_least_a_model_makes_the_unknown_is_the_most() {
+    let now = Timestamp::now();
+    let seen_long = |source| MediaLimit {
+        seconds: None,
+        least: Some(55.0),
+        learned: true,
+        ..row(source)
+    };
+    assert_eq!(
+        said(&seen_long(LimitSource::Unknown), true, now),
+        "The most it makes is unknown: not looked up yet. PolyWright looks it up when a project \
+         needs this model."
+    );
+    assert_eq!(
+        said(&seen_long(LimitSource::Unknown), false, now),
+        format!(
+            "{MOST_UNKNOWN}{}",
+            NO_RESEARCH.strip_prefix("Unknown").unwrap()
+        )
+    );
+    // A row with no least says it as before; one being looked up too.
+    let mut plain = seen_long(LimitSource::Unknown);
+    plain.least = None;
+    assert_eq!(said(&plain, true, now), NOT_YET);
+    assert_eq!(said(&seen_long(LimitSource::Looking), true, now), LOOKING);
+}
+
+/// A take landed at `asked` seconds, made at `made`.
+fn landed(asked: f64, made: f64) -> Landed {
+    Landed {
+        asked,
+        made,
+        at: Timestamp::now(),
+    }
+}
+
+#[test]
+fn a_row_says_what_a_model_made_what_it_missed_or_both() {
+    // Only made: what it made as asked, and no miss.
+    let only_made = MediaLimit {
+        seconds: None,
+        source: LimitSource::Unknown,
+        landed: vec![landed(45.0, 48.17)],
+        learned: true,
+        ..row(LimitSource::Unknown)
+    };
+    assert_eq!(
+        made(&only_made.landed).as_deref(),
+        Some("Made 48.2 s when asked for 45 s")
+    );
+    assert_eq!(only_made.least, None);
+    // Only missed: the least it made, and nothing made as asked.
+    let only_missed = MediaLimit {
+        seconds: None,
+        least: Some(62.667),
+        ..row(LimitSource::Unknown)
+    };
+    assert_eq!(made(&only_missed.landed), None);
+    assert_eq!(least(only_missed.least.unwrap()), "At least 62.7 s");
+    // Both: each says its own line; more than one landed take lists the
+    // lengths asked.
+    let both = MediaLimit {
+        least: Some(62.667),
+        landed: vec![landed(30.0, 31.0), landed(45.0, 48.17)],
+        ..only_made
+    };
+    assert_eq!(least(both.least.unwrap()), "At least 62.7 s");
+    assert_eq!(
+        made(&both.landed).as_deref(),
+        Some("Made 30 s and 45 s as asked")
+    );
+    let three = [landed(12.5, 12.0), landed(30.0, 31.0), landed(45.0, 46.0)];
+    assert_eq!(
+        made(&three).as_deref(),
+        Some("Made 12.5 s, 30 s and 45 s as asked")
+    );
+    assert_eq!(SEEN_MADE, "seen when it made what was asked");
 }

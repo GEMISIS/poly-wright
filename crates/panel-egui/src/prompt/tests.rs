@@ -168,6 +168,27 @@ fn the_context_has_the_items_every_selection_and_every_slot() {
 }
 
 #[test]
+fn a_prompt_naming_a_field_the_item_has_no_value_for_renders_it_as_nothing() {
+    // Pins what happens today: a field of the kind's schema the item never
+    // set is in the context as null, so the name is defined and the render
+    // goes through with an empty word and no notice. Only a name the kind
+    // lacks refuses the render, naming it.
+    let host = FakeHost::brand();
+    let logo = item("brand_asset", "logo", json!({"title": "Primary logo"}));
+    let context = json!({"item": item_object(&host, &logo)});
+    assert_eq!(
+        panel_spec::template::render(
+            "Draw {{item.title}}, a {{item.rights_notes}} one.",
+            &context
+        )
+        .unwrap(),
+        "Draw Primary logo, a  one."
+    );
+    let refused = panel_spec::template::render("A {{item.nonesuch}} one.", &context).unwrap_err();
+    assert!(refused.to_string().contains("item.nonesuch"));
+}
+
+#[test]
 fn a_buttons_subject_is_its_item_its_bound_item_or_its_slice() {
     let logo = item("brand_asset", "logo", json!({}));
     let slice = ModelSlice::Item { item: logo.clone() };

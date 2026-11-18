@@ -101,6 +101,8 @@ impl Service {
             return;
         };
         let args = DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist: CODER.to_string(),
             title: "Add the live view client".to_string(),
             task: client_task(&wanted),
@@ -116,6 +118,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            file: None,
             inputs: Default::default(),
         };
         // A step of setting up the user approved, with its cost on the card

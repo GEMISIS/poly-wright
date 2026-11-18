@@ -18,7 +18,7 @@ use std::time::SystemTime;
 use media_frames::{Frame, FrameError};
 use polywright_context::Store;
 use polywright_core::project_file;
-use polywright_core::worker::DecodedImage;
+use polywright_core::worker::{DecodedImage, VIDEO_NOT_HERE};
 
 use super::lock;
 use super::track::part_path;
@@ -78,9 +78,24 @@ impl Frames {
         slot: &str,
         at_ms: u64,
     ) -> Result<DecodedImage, String> {
-        let path = part_path(store, item, slot)?;
-        let full = project_file::contained(root, &path)
-            .map_err(|_| format!("{item}'s {slot} isn't made yet."))?;
+        let path = part_path(root, store, item, slot)?;
+        self.load_path(root, &path, at_ms)
+            .map_err(|(why, there)| match there {
+                true => why,
+                false => format!("{item}'s {slot} isn't made yet."),
+            })
+    }
+
+    /// The frame `at_ms` into the video at `path` in the project at
+    /// `root`; or why there is none, and whether the file is there (a path
+    /// that isn't a place in the project is not).
+    pub(crate) fn load_path(
+        &self,
+        root: &Path,
+        path: &str,
+        at_ms: u64,
+    ) -> Result<DecodedImage, (String, bool)> {
+        let full = project_file::contained(root, path).map_err(|why| (why, false))?;
         let meta = std::fs::metadata(&full).ok();
         let key = (
             Print {
@@ -94,7 +109,7 @@ impl Frames {
             return Ok(kept.clone());
         }
         let frame = (self.decode)(&key.0.path, at_ms, Some((MAX_SIDE, MAX_SIDE)))
-            .map_err(|error| format!("{path}: {error}"))?;
+            .map_err(|error| (frame_error(path, &error), true))?;
         let image = DecodedImage {
             width: frame.width,
             height: frame.height,
@@ -106,6 +121,16 @@ impl Frames {
             kept.pop_front();
         }
         Ok(image)
+    }
+}
+
+/// Why a frame of the video at `path` couldn't be decoded, in words for
+/// the user: a build that reads no video frames says so plainly, since the
+/// file itself may be fine.
+pub(crate) fn frame_error(path: &str, error: &FrameError) -> String {
+    match error {
+        FrameError::Unsupported => VIDEO_NOT_HERE.to_owned(),
+        other => format!("{path}: {other}"),
     }
 }
 

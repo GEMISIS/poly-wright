@@ -52,6 +52,15 @@ pub struct InvokeRequest {
     /// from the pack's `pieces` param: `remake` (each again, in place),
     /// `missing` (those whose file is gone) or `add` (one more).
     pub pieces: Option<String>,
+    /// The keys of the items it copies for its agent, from the pack's
+    /// `copy` param (a key, or what a `$selection` holds): source material
+    /// for the run to place, never what it changes.
+    pub copy: Vec<String>,
+    /// What the user typed in the button's request box, trimmed, when the
+    /// pack has an `input` param: their own words, which the prompt holds
+    /// where its template says `{{input}}`. `None` for a button with no
+    /// request box.
+    pub typed: Option<String>,
 }
 
 impl InvokeRequest {
@@ -113,6 +122,8 @@ pub struct PackOutput {
     /// What the pack refused to do itself, for the host's banner: a
     /// prompt template that names something the panel hasn't.
     pub errors: Vec<PanelError>,
+    /// A gesture on the timeline that moves its sound (the transport's).
+    pub press: Option<crate::playback::Press>,
 }
 
 impl PackOutput {
@@ -120,6 +131,26 @@ impl PackOutput {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+
+    /// What of it only looks: the selections it writes and where its
+    /// playback moves. What would change the project or start work (its
+    /// mutations, a creation, an agent or run request, a stop, a check
+    /// again) is left out, with the errors about them: a panel that is
+    /// only looked at does none of it ([`crate::PanelView::set_look_only`]).
+    pub fn looking(self) -> Self {
+        Self {
+            selection_writes: self.selection_writes,
+            press: self.press,
+            ..Self::default()
+        }
+    }
+}
+
+/// Whether the pack `spec` describes changes the project or starts work,
+/// by its catalog entry: it emits mutations, or may ask an agent or run a
+/// command. One that only selects, moves the view or plays does not.
+pub fn acts(spec: &panel_spec::PackSpec) -> bool {
+    !spec.emits.is_empty() || spec.emits_from_params || spec.may_invoke || spec.may_run
 }
 
 /// What a pack is given besides the slice.

@@ -19,6 +19,7 @@ pub(crate) mod editor;
 pub(crate) mod graph;
 pub(crate) mod history;
 pub(crate) mod inbox;
+pub(crate) mod job_approval;
 pub(crate) mod key_form;
 pub(crate) mod landing;
 pub(crate) mod messages;
@@ -228,6 +229,8 @@ pub(crate) struct UiState {
     pub(crate) asks: BTreeMap<String, String>,
     /// The versions dialog of a panel, while it is open.
     pub(crate) versions: Option<versions::VersionsDialog>,
+    /// What a panel proposal's window remembers.
+    pub(crate) proposal: crate::screens::project::proposal::ProposalUi,
     /// Whether the user hid the nav, from View > Hide Panels.
     pub(crate) nav_hidden: bool,
     /// Whether the project navigation is reduced to its icons.
@@ -242,6 +245,8 @@ pub(crate) struct UiState {
     pub(crate) files: crate::screens::project::files::FilesUi,
     /// The panel being renamed in the nav, if one is.
     pub(crate) renaming: Option<crate::screens::project::nav::Renaming>,
+    /// Whether the nav still owes the page shown a scroll to its row.
+    pub(crate) nav_reveal: crate::screens::project::nav::NavReveal,
     /// What the conversation and the drawer's Tasks tab keep between
     /// frames: chosen options, the reasoning toggle, the task shown.
     pub(crate) chat: conversation::ChatUi,

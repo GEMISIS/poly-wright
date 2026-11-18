@@ -1,9 +1,9 @@
 //! A part longer than one request makes is designed as segments and a
 //! join: told to the agent creator, checked in its design.
 
-use chrono::Utc;
 use polywright_context::testing::Seed;
-use polywright_core::capability::limits::{Limits, note_shortfall};
+use polywright_core::capability::limits::{Limits, note_take};
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::KindDef;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
@@ -57,11 +57,11 @@ fn join_stage(slot: &str) -> Value {
 fn project(short: bool, graph: Value) -> Unit {
     let mut limits = Limits::new();
     if short {
-        note_shortfall(
+        note_take(
             &mut limits,
             "lyria-3-clip-preview",
             (60.0, 30.8),
-            Utc::now(),
+            Timestamp::now(),
         );
     }
     let rig = Rig::new(Vec::new()).settings(UserSettings {
@@ -264,5 +264,5 @@ fn an_agent_that_joins_a_part_is_never_refused_its_length() {
     let refused = unit
         .service
         .length_refusal("level/pond-hop", (Some("music"), "nobody"));
-    assert!(refused.is_some_and(|why| why.contains("2 segments")));
+    assert!(refused.is_some_and(|why| why.said.contains("2 segments")));
 }

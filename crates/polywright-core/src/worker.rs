@@ -8,8 +8,6 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agent_page::{AgentPageCommand, AgentPageEvent};
@@ -17,7 +15,7 @@ use crate::agents::{AgentDetail, AgentTree};
 use crate::attachment::{AttachmentSource, StagedAttachment};
 use crate::blueprints::AgentBlueprint;
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
-use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
+use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, FilePart, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
 use crate::landing::LandRecord;
@@ -29,7 +27,9 @@ use crate::project_file::{FileContent, PictureLoad};
 use crate::secret::Secret;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
-use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
+use crate::task::{
+    AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord, ToolCall,
+};
 use crate::workspace::WorkspaceManifest;
 use crate::{
     ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
@@ -39,16 +39,20 @@ use crate::{
 pub mod bindings;
 mod browse;
 mod details;
+mod link;
 mod media;
 mod panels;
+mod proposals;
 mod subject;
 
 pub use browse::{BrowseCommand, BrowseEvent};
-pub use media::{DecodedImage, PreviewSurfaces, TrackInfo};
+pub use link::{CommandReceiver, EventSender, WorkerEndpoint, WorkerLink, channel};
+pub use media::{DecodedImage, FileAsk, FileMedia, PreviewSurfaces, TrackInfo, VIDEO_NOT_HERE};
 pub use panels::{
-    ConflictCard, HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent,
+    ConflictCard, HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, Picks,
     RecordBadge, RunAsk, RunVerdict, SettleOption, SliceRequest, selections_for, slice_key,
 };
+pub use proposals::{ProposalCommand, ProposalEvent};
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -354,12 +358,14 @@ pub enum Command {
     /// (no longer listed to try again), or refuses with
     /// [`Subject::SetupAgent`].
     RetrySetupAgent(String),
-    /// Carry on setting the project up, which paused at a step that had
-    /// not started when the project opened ([`Event::CreationPaused`]):
-    /// the setup card's Continue setting up, only ever from the user's
-    /// own gesture. The step that was withheld starts, and the ones
-    /// after it as they would have; their news follows as
-    /// [`Event::CreationProgress`]. Nothing when no setup was read back.
+    /// Carry on setting the project up, which paused
+    /// ([`Event::CreationPaused`]): at a step that had not started when
+    /// the project opened, or before its commands because its starting
+    /// setup didn't make it into the project. The setup card's Continue
+    /// setting up, only ever from the user's own gesture. The step that
+    /// was withheld starts (the commands then from the project as it is),
+    /// and the ones after it as they would have; their news follows as
+    /// [`Event::CreationProgress`]. Nothing when setting up is not paused.
     ContinueSetup,
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
@@ -378,6 +384,14 @@ pub enum Command {
         model: String,
         /// The most it makes, in seconds.
         seconds: f64,
+    },
+    /// Forget what takes taught of how long a media model's sound or clip
+    /// runs (made less, or more, than asked), from Models & media; what
+    /// its documentation or the user said stays, and the next take
+    /// teaches it again. Answers with [`Event::MediaLimits`].
+    ForgetSeenLimit {
+        /// The model's bare name.
+        model: String,
     },
     /// Connect a provider in Leviath, passing the key straight through:
     /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
@@ -447,6 +461,18 @@ pub enum Command {
         /// The newer version.
         theirs: String,
     },
+    /// Read the picture, sound or video at `path` for the file page, off
+    /// the UI thread, as a panel's media is; answers with
+    /// [`Event::FileMedia`].
+    LoadFileMedia {
+        /// The file, relative to the project root.
+        path: String,
+        /// Which read of it the file page shows, echoed in the answer so
+        /// an answer to an earlier read is told apart.
+        read: u64,
+        /// What is wanted of it.
+        ask: FileAsk,
+    },
     /// The user wrote to the Project Agent about part of a project file,
     /// from the editor; the Project Agent is told which file, lines and
     /// text.
@@ -462,6 +488,8 @@ pub enum Command {
     },
     /// A request to the project's panel host, from a panel on screen.
     Panel(PanelCommand),
+    /// A request about a panel proposal ([`crate::panel_proposal`]).
+    Proposal(ProposalCommand),
     /// Read History's timeline; answers with [`Event::Timeline`].
     LoadTimeline,
     /// Undo the timeline entry `seq`: a change to the model, or a task's
@@ -497,7 +525,7 @@ pub enum Command {
 }
 
 pub use crate::creation::{
-    CreationProgress, CreationStep, SetupSpend, StepRetry, StepSpend, StepState,
+    CreationProgress, CreationStep, SetupPause, SetupSpend, StepRetry, StepSpend, StepState,
 };
 
 /// How prominent a notice is.
@@ -602,14 +630,20 @@ pub enum Event {
         /// What its tasks have cost so far.
         spend: SetupSpend,
     },
-    /// Setting the project up, read back as the project opened
-    /// ([`Event::CreationResumed`]), came to a step that had not
-    /// started. Opening a project is no gesture, so the step is not
-    /// started: setting up is paused there until the user continues it
-    /// ([`Command::ContinueSetup`]), and cannot end before. The runs it
-    /// already had carry on. Said once, when the first step is withheld:
-    /// as the project opens, or when a run that was still going ends.
-    CreationPaused,
+    /// Setting the project up paused, for the reason it carries, until
+    /// the user continues it ([`Command::ContinueSetup`]); it cannot end
+    /// before, and the runs it already had carry on.
+    ///
+    /// - [`SetupPause::ReadBack`]: read back as the project opened
+    ///   ([`Event::CreationResumed`]), it came to a step that had not
+    ///   started. Opening a project is no gesture, so the step is not
+    ///   started. Said once, when the first step is withheld: as the
+    ///   project opens, or when a run that was still going ends.
+    /// - [`SetupPause::StartingSetup`]: in the session it began in, its
+    ///   starting setup didn't make it into the project, so it stopped
+    ///   before working out the project's commands: from the files alone
+    ///   or after landing a kept copy, only the user can say.
+    CreationPaused(SetupPause),
     /// What setting the project up has cost so far changed: one of its
     /// tasks started or ended, or a turn of its conversation was taken.
     SetupSpent(SetupSpend),
@@ -728,6 +762,9 @@ pub enum Event {
         /// request answered in words, or by a backend that does not list
         /// them.
         options: Vec<AnswerChoice>,
+        /// For a tool approval, the whole call it would make, when the
+        /// backend gave it; `prompt` holds only a cut-down line of it.
+        call: Option<ToolCall>,
     },
     /// A request a task sent as [`Event::TaskNeedsInput`] is no longer
     /// open: answered elsewhere, timed out or cancelled, or allowed without
@@ -942,6 +979,27 @@ pub enum Event {
         /// The diff.
         diff: String,
     },
+    /// The item part a picture, sound or video the editor opened is, sent
+    /// after [`Event::FileOpened`]: `None` when no item's part is the
+    /// file.
+    FileOwner {
+        /// The file, relative to the project root.
+        path: String,
+        /// The item and part it is.
+        part: Option<FilePart>,
+    },
+    /// The answer to a [`Command::LoadFileMedia`]: what was asked, and the
+    /// pixels or timeline, or why there are none, in words for the user.
+    FileMedia {
+        /// The file, relative to the project root.
+        path: String,
+        /// Which read of it the ask was made for.
+        read: u64,
+        /// What was asked of it.
+        ask: FileAsk,
+        /// What reading it gave.
+        media: Result<FileMedia, String>,
+    },
     /// The answer to a [`Command::StageAttachment`]: what was kept, or why
     /// nothing could be.
     AttachmentStaged {
@@ -963,152 +1021,13 @@ pub enum Event {
     AgentPage(AgentPageEvent),
     /// News from the project's panel host.
     Panel(PanelEvent),
+    /// News about the project's panel proposals.
+    Proposal(ProposalEvent),
     /// History's timeline, newest first: every change to the model and
     /// every landing.
     Timeline(Vec<crate::timeline::TimelineEntry>),
     /// The outputs inbox, oldest first.
     Inbox(Vec<crate::inbox::InboxEntry>),
-}
-
-/// The UI's end of the worker channel. No method ever waits.
-pub struct WorkerLink {
-    commands: Sender<Command>,
-    events: Receiver<Event>,
-    /// Raised once every event sender is gone: the worker stopped.
-    gone: AtomicBool,
-}
-
-impl WorkerLink {
-    /// Queue `command` for the worker. Returns `false` if the worker has stopped.
-    pub fn send(&self, command: Command) -> bool {
-        self.commands.send(command).is_ok()
-    }
-
-    /// Every event that has arrived since the last call, without waiting.
-    /// Returns an empty `Vec` (which does not allocate) when nothing is pending.
-    pub fn drain(&self) -> Vec<Event> {
-        let mut events = Vec::new();
-        loop {
-            match self.events.try_recv() {
-                Ok(event) => events.push(event),
-                Err(TryRecvError::Empty) => return events,
-                Err(TryRecvError::Disconnected) => {
-                    self.gone.store(true, Ordering::Relaxed);
-                    return events;
-                }
-            }
-        }
-    }
-
-    /// Whether the worker has stopped, as the last [`WorkerLink::drain`]
-    /// found: everything it sent was read, and it can send no more.
-    pub fn stopped(&self) -> bool {
-        self.gone.load(Ordering::Relaxed)
-    }
-}
-
-/// The worker's end of the channel.
-pub struct WorkerEndpoint {
-    commands: Receiver<Command>,
-    events: Sender<Event>,
-    repaint: Repaint,
-}
-
-impl WorkerEndpoint {
-    /// Wait for the next command. Returns `None` once the UI's link is gone.
-    pub fn recv(&self) -> Option<Command> {
-        self.commands.recv().ok()
-    }
-
-    /// The next command if one is already queued, without waiting.
-    pub fn try_recv(&self) -> Option<Command> {
-        self.commands.try_recv().ok()
-    }
-
-    /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
-    pub fn emit(&self, event: Event) -> bool {
-        let sent = self.events.send(event).is_ok();
-        (self.repaint)();
-        sent
-    }
-}
-
-/// The worker end's command half, after [`WorkerEndpoint::split`]: owned by
-/// the one thread that waits for commands.
-pub struct CommandReceiver {
-    commands: Receiver<Command>,
-}
-
-impl CommandReceiver {
-    /// Wait for the next command. Returns `None` once the UI's link is gone.
-    pub fn recv(&self) -> Option<Command> {
-        self.commands.recv().ok()
-    }
-
-    /// The next command if one is already queued, without waiting.
-    pub fn try_recv(&self) -> Option<Command> {
-        self.commands.try_recv().ok()
-    }
-}
-
-/// The worker end's event half, after [`WorkerEndpoint::split`]: cheap to
-/// clone, and usable from any thread.
-#[derive(Clone)]
-pub struct EventSender {
-    events: Sender<Event>,
-    repaint: Repaint,
-}
-
-impl EventSender {
-    /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
-    pub fn emit(&self, event: Event) -> bool {
-        let sent = self.events.send(event).is_ok();
-        (self.repaint)();
-        sent
-    }
-
-    /// Wake the UI with no event: something it shares with the worker
-    /// changed (a live view's frame landed).
-    pub fn wake(&self) {
-        (self.repaint)();
-    }
-}
-
-impl WorkerEndpoint {
-    /// Split into a command receiver for one thread and an event sender any
-    /// number of threads can share, so a worker can wait on commands without
-    /// polling while other threads report events.
-    pub fn split(self) -> (CommandReceiver, EventSender) {
-        (
-            CommandReceiver {
-                commands: self.commands,
-            },
-            EventSender {
-                events: self.events,
-                repaint: self.repaint,
-            },
-        )
-    }
-}
-
-/// Create a connected link and endpoint.
-///
-/// [`spawn_worker`] uses this for the real worker; UI tests use it to stand in
-/// for the worker, reading commands from the endpoint and emitting events.
-pub fn channel(repaint: Repaint) -> (WorkerLink, WorkerEndpoint) {
-    let (command_tx, command_rx) = mpsc::channel();
-    let (event_tx, event_rx) = mpsc::channel();
-    let link = WorkerLink {
-        commands: command_tx,
-        events: event_rx,
-        gone: AtomicBool::new(false),
-    };
-    let endpoint = WorkerEndpoint {
-        commands: command_rx,
-        events: event_tx,
-        repaint,
-    };
-    (link, endpoint)
 }
 
 /// Serve `endpoint` for `project` on the current thread, until the UI's link
@@ -1547,7 +1466,8 @@ mod tests {
                 finished: false,
                 spend: SetupSpend::default(),
             },
-            Event::CreationPaused,
+            Event::CreationPaused(SetupPause::ReadBack),
+            Event::CreationPaused(SetupPause::StartingSetup),
             Event::SetupSpent(SetupSpend::default()),
             Event::CallsSpent(crate::spend::CallLedger::default()),
             Event::CallSpent {

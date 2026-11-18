@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use panel_spec::ActionState;
 use serde::{Deserialize, Serialize};
 
@@ -189,11 +189,30 @@ pub struct TaskLanding {
     /// task whose agent produces no kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<ItemPlan>,
+    /// For the media editor's task, the one file it changes in place, set
+    /// when it starts: what its run makes lands over that file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<FileEdit>,
     /// What its card says about the files that stayed behind because they
     /// hold its workspace's own path, such as "Left out 214 generated files
     /// tied to the task's copy (build/…)."; `None` when none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<String>,
+}
+
+/// The one picture, sound or video a media editor's task changes in place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEdit {
+    /// The file, relative to the project root, with `/` separators.
+    pub path: String,
+    /// Its type as its bytes showed when the task started, such as
+    /// `image/png`: what the changed file is kept as.
+    pub mime: String,
+    /// The SHA-256 of the enlarged copy of a small picture its model was
+    /// handed in its place; `None` when it was handed the file as it is.
+    /// That copy handed back is the file unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<String>,
 }
 
 /// A file a task and the project both changed, in ways that did not merge.
@@ -335,6 +354,30 @@ pub struct RunOutput {
 /// holds here is what it made.
 pub const MADE_REGION: &str = "made";
 
+/// The models a task's run was started without, because each was recorded
+/// as unable to make as long a sound or clip as its part asks, or as
+/// making a longer one ([`crate::capability::limits`]). Kept with the
+/// task, so what it made is laid to the model it ran on, and its notes say
+/// so after a reopen.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassedOver {
+    /// The stage of its agent's graph that makes the part.
+    pub stage: String,
+    /// The length its part asked, in milliseconds.
+    pub asked_ms: u64,
+    /// Each model left out as making too little, by its bare name, with
+    /// the most it was recorded to make, in milliseconds.
+    pub gone: Vec<(String, u64)>,
+    /// Each model left out as making too much, by its bare name, with the
+    /// least it was recorded to make, in milliseconds. An older record has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub long: Vec<(String, u64)>,
+    /// The model the stage started on: the first of its list as the run
+    /// had it that is set up, by its bare name.
+    pub started: String,
+}
+
 /// What a task makes of the files its run hands back, when its agent
 /// produces items of the project's kinds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,6 +416,17 @@ pub struct ItemPlan {
     /// run of it that lands none of them did not do its job.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub makes: Vec<String>,
+    /// For the repair of a part that broke its contract: what the part was
+    /// first asked for. This is what says a task is a repair of its
+    /// `target`'s `slot`, so landing counts it as one however the repairs
+    /// ledger has changed since it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repairing: Option<String>,
+    /// The models its run was started without for the length its part
+    /// asks, when it was started without any. A record from before it was
+    /// kept has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed_over: Option<PassedOver>,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -403,7 +457,7 @@ pub struct TaskRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     /// When it was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Where it stands.
     pub status: TaskStatus,
     /// The backend's own id for the run, such as a Leviath run id.
@@ -642,6 +696,19 @@ pub const COVERS_ONLY: &str = "A later command still asks if it holds a program 
      variable or names somewhere outside the project.";
 /// The word of the answer that refuses a tool call and tells the agent why.
 pub const DENY_WITH_NOTE: &str = "deny-feedback";
+
+/// The whole of a tool call a specialist asks to make, as its own data: the
+/// tool's name and the text of its arguments as they are, so a command
+/// keeps its line breaks and nothing is cut. For a write or an edit the
+/// arguments are the path; for a tool with none of the usual ones, the
+/// arguments as JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// The tool's name, such as `bash`.
+    pub name: String,
+    /// What it would run, whole.
+    pub arguments: String,
+}
 
 /// One way a specialist's request can be answered, as the backend lists it:
 /// for a tool approval, [`ALLOW_ONCE`], [`ALLOW_STEP`], [`ALLOW_TASK`],
@@ -912,7 +979,7 @@ mod tests {
         assert_eq!(states[6], ActionState::Stopped);
         let older = record();
         let mut newer = record();
-        newer.created_at += chrono::Duration::seconds(5);
+        newer.created_at += crate::clock::Duration::seconds(5);
         newer.status = TaskStatus::NeedsAttention {
             reason: "approve".to_string(),
         };
@@ -930,7 +997,7 @@ mod tests {
     fn about(at: i64, status: TaskStatus, target: Option<&str>, from: &[&str]) -> TaskRecord {
         let key = |text: &str| crate::item::ItemKey::parse(text).unwrap();
         let mut task = record();
-        task.created_at += chrono::Duration::seconds(at);
+        task.created_at += crate::clock::Duration::seconds(at);
         task.status = status;
         task.landing = Some(TaskLanding {
             items: Some(ItemPlan {
@@ -989,7 +1056,7 @@ mod tests {
             workdir: PathBuf::from("/p/.polywright/worktrees/task_1"),
             branch: Some("polywright/task_1".to_string()),
             base: Some("0123abcd".to_string()),
-            created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            created_at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             status: TaskStatus::Succeeded,
             run_id: Some("run_9".to_string()),
             result: Some(TaskResult {
@@ -1136,6 +1203,11 @@ mod tests {
             fence: Some(vec!["a.css".to_string()]),
             unfenced: Some("the workspace could not be read".to_string()),
             items: None,
+            edit: Some(FileEdit {
+                path: "art/hero.png".to_string(),
+                mime: "image/png".to_string(),
+                handed: None,
+            }),
             left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
             floor: None,
         });
@@ -1349,6 +1421,7 @@ mod tests {
         let key = |text: &str| ItemKey::parse(text).unwrap();
         record.landing = Some(TaskLanding {
             items: Some(ItemPlan {
+                repairing: None,
                 agent: "storyboard-artist".to_string(),
                 produces: vec![KindRef {
                     kind: crate::kind::KindId::new("shot").unwrap(),
@@ -1362,11 +1435,33 @@ mod tests {
                 animation: None,
                 pieces: None,
                 makes: vec!["image/*".to_string()],
+                passed_over: Some(PassedOver {
+                    stage: "draw".to_string(),
+                    asked_ms: 60_000,
+                    gone: vec![("short-1".to_string(), 30_800)],
+                    long: vec![("long-3".to_string(), 54_900)],
+                    started: "long-2".to_string(),
+                }),
             }),
             ..TaskLanding::default()
         });
         let json = serde_json::to_string(&record).unwrap();
         assert_eq!(serde_json::from_str::<TaskRecord>(&json).unwrap(), record);
+        // What was passed over before a model making too much was kept
+        // still loads, with none such.
+        let passed = r#"{"stage":"s","asked_ms":1,"gone":[["a",2]],"started":"b"}"#;
+        assert!(
+            serde_json::from_str::<PassedOver>(passed)
+                .unwrap()
+                .long
+                .is_empty()
+        );
+        // A plan saved before what was passed over was kept still loads.
+        let old = r#"{"agent":"a","produces":[]}"#;
+        assert_eq!(
+            serde_json::from_str::<ItemPlan>(old).unwrap().passed_over,
+            None
+        );
         let bare: TaskResult = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
         assert_eq!(bare.outputs, vec![]);
         let plan: ItemPlan = serde_json::from_str(r#"{"agent":"a","produces":[]}"#).unwrap();

@@ -1,5 +1,5 @@
 use egui::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::EditPolicy;
 use serde_json::json;
 
@@ -180,6 +180,25 @@ fn picked_fields_without_the_title_are_headed_by_the_items_title() {
 }
 
 #[test]
+fn a_form_of_an_item_with_no_name_among_its_fields_says_whose_it_is() {
+    // The first proposal's panel: a form of a kind with no name, with
+    // every field shown, read the same whichever item was picked.
+    let numbers = |id: &str| {
+        let item = crate::tests::item("tuning", id, json!({"gravity": 0.5}));
+        let mut bench = ViewBench::new(ModelSlice::Item { item });
+        bench.host.schemas.insert(
+            "tuning".into(),
+            json!({"type": "object", "properties": {"gravity": {"type": "number"}}}),
+        );
+        view_harness(FieldGrid, bench, size())
+    };
+    let harness = numbers("physics");
+    let heading = harness.get_by_label("physics").rect();
+    assert!(heading.top() < harness.get_by_label("Gravity").rect().top());
+    assert!(numbers("movement").query_by_label("movement").is_some());
+}
+
+#[test]
 fn a_fields_prop_naming_a_field_that_is_not_there_skips_it() {
     let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["ghost", "title"]}));
     let harness = view_harness(FieldGrid, bench, size());
@@ -237,17 +256,49 @@ fn a_length_its_file_does_not_run_says_so_on_the_field() {
     // Live run 11's music model made 30.7 seconds for a 16-second track:
     // the task said so in its notes, and no panel did.
     let harness = view_harness(FieldGrid, track_bench(30_700), size());
-    let said = "The audio runs 30.7 s, not the 16 s Duration asks for: make it again, \
-                or set Duration to 30.7.";
+    let said = "The audio runs 30.7 s, not the 16 s Duration asks for (14.4 to 17.6 s is \
+                close enough): make it again, or set Duration to 30.7.";
     assert!(harness.query_by_label(said).is_some());
-    // Within a second (or a twentieth) of it, nothing is said.
-    let harness = view_harness(FieldGrid, track_bench(16_400), size());
-    assert!(harness.query_by_label_contains("runs").is_none());
     // Nor when the file can't be measured.
     let mut unmeasured = track_bench(0);
     unmeasured.host.durations.clear();
     let harness = view_harness(FieldGrid, unmeasured, size());
     assert!(harness.query_by_label_contains("runs").is_none());
+}
+
+/// A 45-second track whose audio landed `runs_ms` long: whether the form
+/// says it runs off, and whether it names the band's two ends.
+fn says_off(runs_ms: u64) -> (bool, bool) {
+    let mut bench = track_bench(runs_ms);
+    let ModelSlice::Item { item } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.fields.insert("duration".into(), json!(45));
+    let harness = view_harness(FieldGrid, bench, size());
+    (
+        harness.query_by_label_contains("runs").is_some(),
+        harness
+            .query_by_label_contains("40.5 to 49.5 s is close enough")
+            .is_some(),
+    )
+}
+
+#[test]
+fn a_length_inside_the_contracts_band_and_outside_five_percent_shows_no_note() {
+    // 45 s admits 40.5 to 49.5 s; 48.17 s is past 5% and still holds.
+    assert_eq!(says_off(48_170), (false, false));
+}
+
+#[test]
+fn a_length_outside_the_band_shows_the_note_with_both_ends() {
+    assert_eq!(says_off(49_501), (true, true));
+    assert_eq!(says_off(40_499), (true, true));
+}
+
+#[test]
+fn the_ends_of_the_band_show_no_note() {
+    assert_eq!(says_off(49_500), (false, false));
+    assert_eq!(says_off(40_500), (false, false));
 }
 
 #[test]
@@ -269,8 +320,8 @@ fn a_video_length_in_ms_says_so_and_a_length_with_no_file_or_number_does_not() {
     let poster = SlicePart::made("poster", "art/intro.png", "image/png");
     let video = SlicePart::made("video", "media/intro.mp4", "video/mp4");
     let harness = clip(json!({"length": 2000}), vec![poster, video]);
-    let said = "The video runs 5000 ms, not the 2000 ms Length asks for: make it again, \
-                or set Length to 5000.";
+    let said = "The video runs 5000 ms, not the 2000 ms Length asks for (1800 to 2200 ms is \
+                close enough): make it again, or set Length to 5000.";
     assert!(harness.query_by_label(said).is_some());
     // No sound or video made, or no number asked: nothing to say.
     let harness = clip(json!({"length": 2000}), Vec::new());
@@ -307,6 +358,7 @@ fn a_field_the_form_cannot_edit_is_never_an_input() {
                 playback: Default::default(),
                 fill: false,
                 alone: false,
+                screen: None,
                 kind: None,
             };
             let mut out = ViewResponse::default();
@@ -469,6 +521,27 @@ fn settling_without_a_change_commits_nothing() {
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
     assert!(edits(&harness).is_empty());
+}
+
+#[test]
+fn a_number_field_with_no_value_and_no_default_is_empty() {
+    // The pet has no age, whose least is 0: it shows empty, not 0, and
+    // settling it as it is commits nothing.
+    let mut harness = view_harness(FieldGrid, pet_bench(), size());
+    let age = |harness: &egui_kittest::Harness<'static, ViewBench>| {
+        harness
+            .get_by_role_and_label(Role::SpinButton, "Age")
+            .accesskit_node()
+            .value()
+    };
+    assert_eq!(age(&harness).as_deref(), Some(""));
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Age")
+        .focus();
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
 }
 
 #[test]
@@ -737,4 +810,70 @@ fn fields_sit_side_by_side_when_wide() {
     // Live run 11's Music & SFX fields, 608 points wide: two columns.
     assert_eq!(field_columns(608.0, 16.0, 4), 2);
     assert_eq!(field_columns(3000.0, 16.0, 6), MAX_FIELD_COLUMNS);
+}
+
+#[test]
+fn a_length_is_measured_on_the_sound_not_the_cover_beside_it() {
+    use panel_spec::slice::SlicePart;
+    // [audio, cover] in one slot: the bare slot means the cover.
+    let mut bench = track_bench(30_700);
+    let ModelSlice::Item { item } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.parts.clear();
+    item.parts
+        .push(SlicePart::made("audio", "music/loop.mp3", "audio/mpeg"));
+    item.parts
+        .push(SlicePart::made("audio", "music/loop.png", "image/png"));
+    let harness = view_harness(FieldGrid, bench, size());
+    let timed = harness.state().host.timed.borrow().clone();
+    assert!(!timed.is_empty());
+    assert!(
+        timed.iter().all(|ask| ask == "track/loop@audio#1"),
+        "{timed:?}"
+    );
+}
+
+#[test]
+fn a_value_its_field_refuses_is_said_by_the_field_in_words_and_held() {
+    // A mistyped value was sent, refused, and shown as an error over the
+    // panel quoting the field's pattern.
+    let mut bench = editable(ModelSlice::Item {
+        item: crate::tests::item("pet", "rex", json!({"tag": "rex", "age": 3})),
+    });
+    bench.host.schemas.insert(
+        "pet".into(),
+        json!({"type": "object", "properties": {
+            "tag": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+            "age": {"type": "integer", "minimum": 1},
+            "note": {"type": "string", "minLength": 2}
+        }}),
+    );
+    let mut harness = view_harness(FieldGrid, bench, size());
+    // Nothing typed, nothing said: a field left empty is no value.
+    assert!(harness.query_by_label_contains(HELD).is_none());
+    harness.get_text_input("rex").focus();
+    harness.run_ok();
+    harness.get_text_input("rex").type_text(" Two");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_label_contains("Use lowercase letters, digits, _ or -")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("does not match").is_none());
+    assert!(edits(&harness).is_empty());
+    // One that fits is sent as before.
+    let field = crate::fields::from_schema(&json!({"properties": {
+        "tag": {"type": "string", "pattern": "^[a-z]+$"},
+        "on": {"type": "boolean"}
+    }}));
+    assert_eq!(Grid::problem(&field[1], &json!("ok")), None);
+    assert!(Grid::problem(&field[1], &json!("Not ok")).is_some());
+    assert_eq!(Grid::problem(&field[1], &Value::Null), None);
+    assert_eq!(Grid::problem(&field[0], &json!("yes")), None);
+    let guessed = crate::fields::from_values(json!({"tag": "x"}).as_object().unwrap());
+    assert_eq!(Grid::problem(&guessed[0], &json!(3)), None);
 }

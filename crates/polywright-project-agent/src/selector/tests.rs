@@ -1,10 +1,10 @@
 //! Choosing the items in focus: mentions, attachments, the panel asked
 //! from, links one hop out, kinds named, and the budgets.
 
-use chrono::Utc;
 use leviath_core::mime::BlobRef;
 use polywright_backend::region_text;
 use polywright_context::testing::Seed;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Answer, Attachment};
 use polywright_core::store::StateStore;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
@@ -114,7 +114,7 @@ fn user(text: &str, panel: Option<&str>, attachments: Vec<Attachment>) -> Messag
         panel: panel.map(str::to_string),
         attachments,
         file: None,
-        at: Utc::now(),
+        at: Timestamp::now(),
         content: MessageContent::Text {
             text: text.to_string(),
         },
@@ -156,6 +156,38 @@ fn the_latest_message_the_user_wrote_is_what_is_asked() {
     assert_eq!(asked.text, "this one");
     assert_eq!(asked.panel.as_deref(), Some("board"));
     assert_eq!(asked.attached, vec![key("attachment/drop")]);
+    assert_eq!(asked.part_of, None);
+}
+
+#[test]
+fn the_item_whose_part_a_file_asked_about_is_is_in_focus() {
+    use polywright_core::conversation::{FileContext, FilePart};
+    let sheet = FilePart {
+        item: "character/mira".to_owned(),
+        slot: "sheet".to_owned(),
+    };
+    let about = |part: Option<FilePart>| Message {
+        file: Some(Box::new(FileContext::media(
+            "art/mira.png",
+            "image/png",
+            part,
+        ))),
+        ..user("make her hat red", None, Vec::new())
+    };
+    let asked = Asked::latest(&[record(about(Some(sheet)))]);
+    assert_eq!(asked.part_of, Some(key("character/mira")));
+    let loose = Asked::latest(&[record(about(None))]);
+    assert_eq!(loose.part_of, None);
+    let unit = rig().unit();
+    let focus = unit.service.focus(&asked, &BTreeSet::new());
+    assert_eq!(keys(&focus)[0], "character/mira");
+    let text = entries(&focus);
+    assert!(
+        text[0]
+            .1
+            .contains("the file the user asked about is its part")
+    );
+    assert!(!focus.paths.is_empty(), "its files are sent to be seen");
 }
 
 #[test]
@@ -401,11 +433,52 @@ fn a_query_keeps_the_items_whose_fields_and_id_it_names() {
     let mut mira = item("character/mira");
     mira.fields.insert("name".to_string(), json!("Mira"));
     let query = |value: Value| value.as_object().cloned();
-    assert!(matches(&mira, None));
+    let catalog = KindCatalog::default();
+    assert!(matches(&mira, None, &catalog));
     assert!(matches(
         &mira,
-        query(json!({"id": "mira", "name": "Mira"})).as_ref()
+        query(json!({"id": "mira", "name": "Mira"})).as_ref(),
+        &catalog
     ));
-    assert!(!matches(&mira, query(json!({"name": "Ana"})).as_ref()));
-    assert!(!matches(&mira, query(json!({"id": "ana"})).as_ref()));
+    assert!(!matches(
+        &mira,
+        query(json!({"name": "Ana"})).as_ref(),
+        &catalog
+    ));
+    assert!(!matches(
+        &mira,
+        query(json!({"id": "ana"})).as_ref(),
+        &catalog
+    ));
+}
+
+#[test]
+fn a_query_reads_a_field_the_item_leaves_out_as_its_kinds_default() {
+    // As a panel bound to items: [person, {role: author}] lists her, the
+    // focus has her too.
+    let person: polywright_core::kind::KindDef = serde_json::from_value(json!({
+        "id": "person", "name": "Person",
+        "fields": {"type": "object", "properties": {
+            "role": {"type": "string", "enum": ["author", "lead"], "default": "author"}
+        }}
+    }))
+    .unwrap();
+    let (catalog, _) = KindCatalog::with_project(vec![person]);
+    let ada = item("person/ada");
+    let query = |value: Value| value.as_object().cloned();
+    assert!(matches(
+        &ada,
+        query(json!({"role": "author"})).as_ref(),
+        &catalog
+    ));
+    assert!(matches(
+        &ada,
+        query(json!({"role": ["lead", "author"]})).as_ref(),
+        &catalog
+    ));
+    assert!(!matches(
+        &ada,
+        query(json!({"role": "lead"})).as_ref(),
+        &catalog
+    ));
 }

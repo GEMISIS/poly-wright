@@ -1,7 +1,8 @@
 //! Running a `command` item's process: started through
 //! [`polywright_core::process`] in a process group of its own (never a
 //! shell; stdin closed; the environment inherited plus the command's own
-//! variables), its output kept (the end of each stream), and stopped
+//! variables), its output kept (each stream, and their end together as its
+//! log, handed over as it goes at most once per [`PACE`]), and stopped
 //! group-wide on a cancel or past its time limit. A `#!` script the command
 //! names by its path runs through the interpreter it names
 //! ([`through_interpreter`]), executable or not.
@@ -16,7 +17,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use polywright_core::command::{CommandSpec, RunStatus};
+use panel_spec::RunStep;
+use polywright_core::command::{CommandSpec, Finished, RunOutput, RunStatus, Stream};
 use polywright_core::{ActivityOutcome, process, programs, project_file};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -55,14 +57,9 @@ impl Exit {
     }
 }
 
-/// What a run said, each stream as text.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Output {
-    /// Its standard output.
-    pub(crate) stdout: String,
-    /// Its standard error.
-    pub(crate) stderr: String,
-}
+/// What a run said ([`Finished`]): the end of each stream, its log (the
+/// last of what it handed over while it went) and its error lines.
+pub(crate) type Output = Finished;
 
 /// A run's handle: stopping it stops the whole group of the process going
 /// now, and starts none after it.
@@ -107,19 +104,128 @@ fn steps(spec: &CommandSpec) -> Vec<CommandSpec> {
 /// What to do once a run ends.
 pub(crate) type Done = Box<dyn FnOnce(Exit, Output) + Send>;
 
+/// The most often a run hands over what it printed while it goes: about
+/// four times a second.
+pub(crate) const PACE: Duration = Duration::from_millis(250);
+
+/// What a run says while it goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// It started a step of a command with steps before it: one of them,
+    /// or the command itself.
+    Step(RunStep),
+    /// What it has printed so far ([`polywright_core::command::LogTail::text`]).
+    Output(String),
+}
+
+/// What hears a run while it goes, on the run's own job.
+pub(crate) type Hear = Box<dyn FnMut(Heard) + Send>;
+
+/// When a run hands over what it printed: only when it printed more since
+/// it last did, and at most once per [`PACE`].
+#[derive(Debug, Default)]
+pub(crate) struct Pacer {
+    /// The log's [`polywright_core::command::LogTail::changes`] when it was last handed over.
+    sent: u64,
+    /// When it was last handed over.
+    at: Option<Instant>,
+}
+
+impl Pacer {
+    /// Whether a log that changed `changes` times goes out `now`.
+    pub(crate) fn due(&self, changes: u64, now: Instant) -> bool {
+        self.changed(changes)
+            && self
+                .at
+                .is_none_or(|at| now.saturating_duration_since(at) >= PACE)
+    }
+
+    /// Whether a log that changed `changes` times says more than the one
+    /// last handed over.
+    pub(crate) fn changed(&self, changes: u64) -> bool {
+        changes != self.sent
+    }
+
+    /// The log, changed `changes` times, went out `now`.
+    pub(crate) fn sent(&mut self, changes: u64, now: Instant) {
+        self.sent = changes;
+        self.at = Some(now);
+    }
+}
+
+/// What a run said so far, bounded however much it says ([`RunOutput`]).
+type Said = RunOutput;
+
+/// What `said` keeps, to add to.
+fn lock_said(said: &Mutex<Said>) -> std::sync::MutexGuard<'_, Said> {
+    said.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Who hears a run while it goes, and when it last told them.
+struct Teller {
+    /// What hears it.
+    hear: Hear,
+    /// When its log goes out.
+    pacer: Pacer,
+}
+
+impl Teller {
+    /// Step `at` of `of`, which runs `spec`, starts: said when the command
+    /// has steps before it.
+    fn step(&mut self, at: usize, of: usize, spec: &CommandSpec) {
+        if of > 1 {
+            let argv = spec.argv.join(" ");
+            (self.hear)(Heard::Step(RunStep { at, of, argv }));
+        }
+    }
+
+    /// Hand `said`'s log over `now` when the pacer says so.
+    fn tick(&mut self, said: &Mutex<Said>, now: Instant) {
+        let text = {
+            let said = lock_said(said);
+            let changes = said.log().changes();
+            if !self.pacer.due(changes, now) {
+                return;
+            }
+            self.pacer.sent(changes, now);
+            said.log().text()
+        };
+        (self.hear)(Heard::Output(text));
+    }
+
+    /// The run ended: hand `said`'s log over once more, when it says more
+    /// than the last that went.
+    fn last(&mut self, said: &Mutex<Said>) {
+        let text = {
+            let said = lock_said(said);
+            let changes = said.log().changes();
+            if !self.pacer.changed(changes) {
+                return;
+            }
+            self.pacer.sent(changes, Instant::now());
+            said.log().text()
+        };
+        (self.hear)(Heard::Output(text));
+    }
+}
+
 /// Start `spec`'s process in the project at `root` (its program found as
 /// [`resolved`] finds it, in `apps`' install folders too), awaited on `jobs`;
-/// `done` hears how it ended and what it said. Returns its handle, or why
-/// it could not start.
+/// `hear` hears which step it is on as each starts and what it has printed
+/// so far, at most once per [`PACE`] and once more as it ends, and `done`
+/// hears how it ended and what it said. Returns its handle, or why it could
+/// not start.
 pub(crate) fn start(
     root: &Path,
     apps: &[PathBuf],
     spec: &CommandSpec,
     jobs: &Jobs,
+    hear: Hear,
     done: Done,
 ) -> Result<Arc<Stop>, String> {
     let started = Instant::now();
     let mut steps = steps(spec).into_iter();
+    let count = steps.len();
     let first = steps.next().expect("a run has its command");
     let child = spawn(root, apps, &first, jobs.runtime())?;
     let pid = child.id().expect("a child that just started has an id");
@@ -132,27 +238,31 @@ pub(crate) fn start(
     let stopping = Arc::clone(&stop);
     let (root, apps) = (root.to_path_buf(), apps.to_vec());
     let job_runtime = jobs.runtime().clone();
+    let fails_on = spec.fails_on.clone();
     jobs.run("running a panel's command", move || {
-        let (out, err) = (
-            Arc::new(Mutex::new(Vec::new())),
-            Arc::new(Mutex::new(Vec::new())),
-        );
-        let (out_in, err_in) = (Arc::clone(&out), Arc::clone(&err));
-        let exit = runtime.block_on(async move {
+        let said = Mutex::new(Said::new(&fails_on));
+        let mut teller = Teller {
+            hear,
+            pacer: Pacer::default(),
+        };
+        let exit = runtime.block_on(async {
             let limit = started + timeout.unwrap_or(Duration::from_secs(u64::from(u32::MAX)));
             let mut child = child;
             let mut step = first;
+            let mut at = 1;
+            teller.step(at, count, &step);
             loop {
-                let exit = waited(&mut child, (&out_in, &err_in), limit, &stopping, started).await;
+                let exit = waited(&mut child, &said, &mut teller, limit, &stopping, started).await;
+                lock_said(&said).step_ended();
                 let last = steps.len() == 0;
                 if !exit.success || last {
                     // A step before the command that failed says which.
                     if !exit.success && !last && !exit.cancelled {
-                        let said = format!(
+                        let line = format!(
                             "error: `{}`, run before the command, failed\n",
                             step.argv.join(" ")
                         );
-                        lock_bytes(&err_in).extend_from_slice(said.as_bytes());
+                        lock_said(&said).push(Stream::Err, line.as_bytes());
                     }
                     break exit;
                 }
@@ -162,9 +272,12 @@ pub(crate) fn start(
                         let pid = next.id().expect("a child that just started has an id");
                         stopping.going(pid);
                         child = next;
+                        at += 1;
+                        teller.step(at, count, &step);
                     }
                     Err(why) => {
-                        lock_bytes(&err_in).extend_from_slice(format!("error: {why}\n").as_bytes());
+                        let line = format!("error: {why}\n");
+                        lock_said(&said).push(Stream::Err, line.as_bytes());
                         break Exit {
                             code: None,
                             success: false,
@@ -176,14 +289,9 @@ pub(crate) fn start(
                 }
             }
         });
-        let text = |bytes: &Mutex<Vec<u8>>| {
-            let bytes = bytes.lock().unwrap_or_else(PoisonError::into_inner);
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-        let output = Output {
-            stdout: text(&out),
-            stderr: text(&err),
-        };
+        // What it ended with is what it hands over last.
+        let output = lock_said(&said).finish(!exit.success);
+        teller.last(&said);
         done(exit, output);
     });
     Ok(stop)
@@ -232,8 +340,8 @@ fn on_path(spec: &CommandSpec, program: &str) -> bool {
 /// Why `spec` can't start in the project at `root`, looked at without
 /// running anything: the program it names isn't installed (not on its
 /// `PATH`, nor installed in one of `apps`), or isn't there (named by its
-/// path, from the folder it runs in), or it names none; `None` when it is
-/// there.
+/// path, from the folder it runs in: [`NOT_THERE_YET`], as a build may
+/// make it), or it names none; `None` when it is there.
 pub(crate) fn unavailable(root: &Path, apps: &[PathBuf], spec: &CommandSpec) -> Option<String> {
     let (cwd, argv) = match resolved(root, apps, spec) {
         Ok(found) => found,
@@ -242,9 +350,26 @@ pub(crate) fn unavailable(root: &Path, apps: &[PathBuf], spec: &CommandSpec) -> 
     let program = &argv[0];
     if program.contains('/') {
         let there = programs::runnable(&cwd.join(program));
-        return (!there).then(|| format!("{program} isn't there"));
+        return (!there).then(|| format!("{program} {NOT_THERE_YET}"));
     }
     (!on_path(spec, program)).then(|| format!("{program} isn't installed"))
+}
+
+/// What is said of a program named by its path that isn't in the project:
+/// one a build makes (`./build/game`) is there once the build ran.
+pub(crate) const NOT_THERE_YET: &str = "isn't there yet";
+
+/// `why` a command can't start ([`unavailable`]), with the command that
+/// builds the project (`build`, its title) when its program isn't there
+/// yet: the build may be what makes it. Never said as a fact: only the
+/// project knows what its build makes.
+pub(crate) fn with_build(why: String, build: Option<String>) -> String {
+    match build {
+        Some(title) if why.ends_with(NOT_THERE_YET) => {
+            format!("{why}; if “{title}” makes it, press that first")
+        }
+        _ => why,
+    }
 }
 
 /// Start `spec`'s process in the project at `root`.
@@ -299,17 +424,14 @@ pub(crate) fn through_interpreter(cwd: &Path, argv: &[String]) -> Vec<String> {
     }
 }
 
-/// The bytes kept in `kept`, to add to.
-fn lock_bytes(kept: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
-    kept.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// How `child`, one step of a run that `started` then, ended: its output
-/// kept in `out` and `err`, stopped group-wide past `limit` (timed out) or
-/// when `stop` was cancelled.
+/// How `child`, one step of a run that `started` then, ended: what it
+/// says kept in `said` and handed to `teller` as it goes ([`Teller::tick`],
+/// every [`PACE`] while it runs), stopped group-wide past `limit` (timed
+/// out) or when `stop` was cancelled.
 async fn waited(
     child: &mut tokio::process::Child,
-    (out, err): (&Mutex<Vec<u8>>, &Mutex<Vec<u8>>),
+    said: &Mutex<Said>,
+    teller: &mut Teller,
     limit: Instant,
     stop: &Stop,
     started: Instant,
@@ -317,16 +439,29 @@ async fn waited(
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let waiting = async {
-        let (_, _, status) = tokio::join!(forward(stdout, out), forward(stderr, err), child.wait());
+        let (_, _, status) = tokio::join!(
+            forward(stdout, Stream::Out, said),
+            forward(stderr, Stream::Err, said),
+            child.wait()
+        );
         status.ok()
     };
     let mut waiting = std::pin::pin!(waiting);
-    let left = limit.saturating_duration_since(Instant::now());
-    let (status, timed_out) = match tokio::time::timeout(left, waiting.as_mut()).await {
-        Ok(status) => (status, false),
-        Err(_) => {
-            process::kill_group(stop.pid.load(Ordering::SeqCst));
-            (waiting.await, true)
+    let mut ticks = tokio::time::interval(PACE);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let deadline = tokio::time::sleep(limit.saturating_duration_since(Instant::now()));
+    let mut deadline = std::pin::pin!(deadline);
+    let mut timed_out = false;
+    // Handed over at its pace until its streams close: past its limit too,
+    // while its group (or a process outside it holding them) drains.
+    let status = loop {
+        tokio::select! {
+            status = waiting.as_mut() => break status,
+            at = ticks.tick() => teller.tick(said, at.into_std()),
+            () = deadline.as_mut(), if !timed_out => {
+                timed_out = true;
+                process::kill_group(stop.pid.load(Ordering::SeqCst));
+            }
         }
     };
     let cancelled = stop.cancelled.load(Ordering::SeqCst);
@@ -339,13 +474,12 @@ async fn waited(
     }
 }
 
-/// Keep everything `reader` gives in `into`, until it ends.
-async fn forward(mut reader: impl AsyncRead + Unpin, into: &Mutex<Vec<u8>>) {
+/// Keep everything `reader`, the run's `stream`, gives in `into`, until it
+/// ends.
+async fn forward(mut reader: impl AsyncRead + Unpin, stream: Stream, into: &Mutex<Said>) {
     let mut buffer = vec![0; CHUNK];
     while let Ok(read @ 1..) = reader.read(&mut buffer).await {
-        into.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(&buffer[..read]);
+        lock_said(into).push(stream, &buffer[..read]);
     }
 }
 

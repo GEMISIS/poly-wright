@@ -69,6 +69,7 @@ fn ask_offering(rig: &mut Rig, task: &str, prompt: &str, door: Door, offers: &[&
             .iter()
             .map(|id| polywright_core::AnswerChoice::new(id, id))
             .collect(),
+        call: None,
     });
     rig.harness.run();
 }
@@ -341,6 +342,7 @@ fn a_request_that_can_only_be_allowed_once_says_why_in_the_dialog() {
             choice("allow-run", &nothing("run")),
             choice("deny", "Deny"),
         ],
+        call: None,
     });
     rig.harness.run();
     rig.commands();
@@ -485,6 +487,7 @@ fn several_requests_page_one_of_three_and_answering_moves_on() {
             prompt: approval("shell", &format!("echo {id}")),
             door: Door::OneWay,
             options: Vec::new(),
+            call: None,
         });
     }
     rig.harness.run();
@@ -571,6 +574,7 @@ fn a_request_before_its_task_is_known_still_reads() {
     let _trace = tracing_guard();
     let mut rig = workspace_in(Setup::default(), Vec::new());
     rig.emit(Event::Agents(vec![AgentSummary {
+        models_note: None,
         id: "coder".to_string(),
         name: "Coder".to_string(),
         description: String::new(),
@@ -635,6 +639,7 @@ fn asking_once(setup: Setup, asks: &[(&str, &str)]) -> Rig {
                 choice("allow-run", &nothing("run")),
                 choice("deny", "Deny"),
             ],
+            call: None,
         });
     }
     rig.harness.run();

@@ -18,6 +18,7 @@
 //! | `attachments` | keyed, 20 | `attachment/<id>` | 2,000 | grows | what the user attached |
 //! | `file_refs` | keyed, 8 | path, or `path:a-b` | 8,000 | grows | files asked about from the editor |
 //! | `files` | pinned | | 4,000 | rewritten | the project tree |
+//! | `commands` | pinned | | 2,000 | rewritten | the command items, with the panels whose buttons run them, for an agent that dispatches |
 //! | `panels` | keyed | panel id | 3,000 | rewritten | the workspace's panels |
 //! | `tasks` | keyed | task id | 8,000 | rewritten | tasks still going, the latest finished, and task_status |
 //! | `focus` | keyed, 12 | `kind/id` | 3,000 | rewritten | the items the latest message is about, and save_item |
@@ -41,10 +42,11 @@ use leviath_core::region::EntryContent;
 use leviath_core::region::Volatility::{Grows, Rewritten, Stable};
 use leviath_core::region::{Region, RegionKind};
 use polywright_backend::{SpecialistDefinition, keyed_region, pinned_region, put, route};
-use polywright_core::conversation::FileContext;
+use polywright_core::conversation::{FileContext, FilePart};
 use polywright_core::decision::{DecisionRecord, DecisionStatus};
 use polywright_core::kind;
 use polywright_core::panel;
+use polywright_core::project_file::MediaKind;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::TaskRecord;
@@ -99,6 +101,15 @@ pub(crate) const RECENT_FILE_REFS: usize = 8;
 pub(crate) const FILES: &str = "files";
 /// The most tokens `files` holds.
 pub(crate) const FILES_TOKENS: usize = 4_000;
+/// The project's command items, and the panels whose buttons run them.
+pub(crate) const COMMANDS: &str = "commands";
+/// The most tokens `commands` holds.
+pub(crate) const COMMANDS_TOKENS: usize = 2_000;
+/// How the project's command items last ran, and which wait or run now
+/// ([`crate::command_runs`]).
+pub(crate) const RUNS: &str = "runs";
+/// The most tokens `runs` holds.
+pub(crate) const RUNS_TOKENS: usize = 2_000;
 /// The workspace's panels.
 pub(crate) const PANELS: &str = "panels";
 /// The most tokens `panels` holds.
@@ -365,6 +376,9 @@ pub(crate) fn file_refs_region(records: &[TranscriptRecord]) -> Option<Region> {
 /// line saying the whole file was open.
 fn file_ref(file: &FileContext) -> String {
     let path = &file.path;
+    if let Some(media) = &file.media {
+        return media_ref(path, media, file.part.as_ref());
+    }
     match file.lines {
         None => format!("The whole of `{path}`, open in the editor; read_file reads it."),
         Some((first, last)) => {
@@ -374,6 +388,28 @@ fn file_ref(file: &FileContext) -> String {
                 "Lines {first}-{last} of `{path}`, selected in the editor:\n{fence}\n{selection}\n{fence}"
             )
         }
+    }
+}
+
+/// What `file_refs` holds of the picture, sound or video `path`, of the
+/// media type `media`: what it is, that read_file can't read it, and the
+/// item part it is. Who changes it is left to the `origin` line about it
+/// ([`crate::service::Service::file_line`], which knows the ignore files,
+/// moving pictures and the models set up) and the instructions' rule.
+fn media_ref(path: &str, media: &str, part: Option<&FilePart>) -> String {
+    let noun = MediaKind::of(path).map_or("media file", |(kind, _)| kind.noun());
+    let what = format!(
+        "The whole of `{path}`, open in the editor: a {noun} ({media}), which read_file can't \
+         read as text."
+    );
+    match part {
+        Some(FilePart { item, slot }) => {
+            format!("{what} It is the `{slot}` part of the item `{item}`.")
+        }
+        None => format!(
+            "{what} It is no item's part. Look at it with a tool that reads {noun}s, if yours \
+             do."
+        ),
     }
 }
 

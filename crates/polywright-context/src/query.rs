@@ -26,7 +26,12 @@ use serde_json::Value;
 
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord, PartStatus as FileStatus};
-use crate::kind::KindCatalog;
+use crate::kind::contracts::files::Lookup;
+use crate::kind::contracts::findings::{self, Files};
+use crate::kind::{ItemFilter, KindCatalog};
+use crate::measure::kept::Kept;
+use panel_spec::address::is_inline_json;
+
 use crate::log::LogQuery;
 use crate::store::Store;
 use crate::transforms::Transforms;
@@ -35,9 +40,9 @@ use crate::transforms::Transforms;
 /// for a cycle.
 const MAX_NAMED_DEPTH: usize = 8;
 
-/// The largest JSON part whose content a slice carries, in bytes: a tile
-/// layout or a small table, not a data dump.
-pub const MAX_INLINE_JSON: u64 = 256 * 1024;
+/// The largest JSON part whose content a slice carries, in bytes (defined
+/// beside how an address is read, which depends on it).
+pub use panel_spec::address::MAX_INLINE_JSON;
 
 /// How many tombstones a reference follows to reach its survivor.
 const MAX_TOMBSTONES: usize = 8;
@@ -83,11 +88,13 @@ fn specs(record: &ItemRecord, catalog: &KindCatalog) -> BTreeMap<String, SliceSp
                         contract,
                         spec: spec.spec,
                         problems: Vec::new(),
+                        unmet: Vec::new(),
                     },
                     Err(problems) => SliceSpec {
                         contract,
                         spec: Value::Null,
                         problems,
+                        unmet: Vec::new(),
                     },
                 };
                 (slot.name.clone(), spec)
@@ -100,9 +107,18 @@ fn specs(record: &ItemRecord, catalog: &KindCatalog) -> BTreeMap<String, SliceSp
 /// from the project at `root` when it is on disk: each part's own copy,
 /// kept under its address ([`SliceItem::address`]: the slot for the file
 /// the slot alone names, `slot#n` for each other file of a slot that
-/// holds many). A part whose file changed under its working copy is
-/// stale.
-pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path>) -> SliceItem {
+/// holds many). A part whose file changed, under its record or under its
+/// working copy, is stale; so is one whose file is there as recorded but
+/// no longer meets what the item asks of it now ([`findings::unmet`], its
+/// spec's `unmet` saying why), linked items found with `load`. This is
+/// the one place a part's status is worked out: a panel's rows, the item
+/// view and what an agent reads of an item all read it here.
+pub fn slice_item(
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    root: Option<&Path>,
+    load: Lookup<'_>,
+) -> SliceItem {
     let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for link in &record.refs {
         refs.entry(link.name.clone())
@@ -177,7 +193,50 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         }
         part.working = Some(info);
     }
+    if let Some(root) = root {
+        held_to_spec(&mut item, record, catalog, (root, load));
+    }
     item
+}
+
+/// `item`, the slice of `record`, with each part whose file is there as
+/// recorded but no longer meets what the item asks of it now read as out
+/// of date, that file alone, and its slot's spec saying why ([`findings::unmet`]): its
+/// files read from the project at `root`, their facts kept by content
+/// ([`Kept::for_root`]), so a file read before is not decoded again.
+fn held_to_spec(
+    item: &mut SliceItem,
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    (root, load): (&Path, Lookup<'_>),
+) {
+    let hashed: BTreeMap<String, String> = record
+        .parts
+        .iter()
+        .zip(&item.parts)
+        .filter(|(part, shown)| shown.status == PartStatus::Made && !is_project_file(record, part))
+        .map(|(part, _)| (part.path.to_string(), part.blob.sha256.clone()))
+        .collect();
+    let kept = Kept::for_root(Some(root));
+    let files = Files {
+        root,
+        kept: &kept,
+        hashed: &hashed,
+    };
+    let unmet = findings::unmet(catalog, record, load, &files);
+    let out = |part: &SlicePart| {
+        part.path
+            .as_ref()
+            .is_some_and(|path| unmet.files.contains(path))
+    };
+    let shown = item.parts.iter_mut().filter(|part| out(part));
+    shown.for_each(|part| part.status = PartStatus::Stale);
+    for (slot, errors) in unmet.slots {
+        // Held to its spec only when complete, so the slot has one.
+        item.specs
+            .entry(slot)
+            .and_modify(|spec| spec.unmet = errors);
+    }
 }
 
 /// Whether `part` is the project file `record` is (`file/<path>`), read
@@ -190,9 +249,7 @@ fn is_project_file(record: &ItemRecord, part: &crate::item::PartRef) -> bool {
 /// bytes in the project at `root`, read; `None` for any other part, or one
 /// that is not there or does not parse.
 fn json_value(root: &Path, part: &crate::item::PartRef) -> Option<Value> {
-    let mime = part.blob.mime_type.as_str();
-    let json = mime == "application/json" || mime.ends_with("+json");
-    if !json || part.blob.size > MAX_INLINE_JSON {
+    if !is_inline_json(part.blob.mime_type.as_str(), part.blob.size) {
         return None;
     }
     let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;
@@ -224,6 +281,33 @@ impl Resolver<'_> {
         match item {
             ItemRef::Key(key) => Some(key.clone()),
             ItemRef::Selection(name) => self.view.selected(name).first().cloned(),
+            ItemRef::Linked { selection, link } => {
+                let from = self.item(self.view.selected(selection).first()?).ok()?;
+                let to = from.refs.iter().find(|to| &to.name == link)?;
+                Some(format!("{}/{}", to.kind.as_str(), to.id.0))
+            }
+        }
+    }
+
+    /// The empty slice of `item`, which names no item now: an empty
+    /// selection says to pick, and a picked item that links to nothing
+    /// through the link followed says so, by its name.
+    fn none(&self, item: &ItemRef) -> ModelSlice {
+        let from = item
+            .selection()
+            .and_then(|name| self.view.selected(name).first());
+        let from = from.and_then(|key| self.item(key).ok());
+        match (item.link(), from) {
+            (Some(link), Some(from)) => {
+                let title = ["title", "name"]
+                    .into_iter()
+                    .find_map(|field| from.fields.get(field)?.as_str())
+                    .map_or_else(|| from.id.0.clone(), str::to_owned);
+                ModelSlice::Empty {
+                    hint: format!("No {link} for {title} yet"),
+                }
+            }
+            _ => empty(item),
         }
     }
 
@@ -260,7 +344,7 @@ impl Resolver<'_> {
 
     /// `record` as a view sees it.
     fn slice(&self, record: &ItemRecord) -> SliceItem {
-        slice_item(record, &self.catalog, self.store.root().as_deref())
+        self.store.slice_item(record, &self.catalog)
     }
 
     /// `binding` resolved, `depth` named bindings down.
@@ -292,7 +376,7 @@ impl Resolver<'_> {
             }
             Source::Item(item) => {
                 let Some(key) = self.key(item) else {
-                    return Ok(empty(item));
+                    return Ok(self.none(item));
                 };
                 let record = self.item(&key)?;
                 let item = self.slice(&record);
@@ -323,7 +407,10 @@ impl Resolver<'_> {
                 }
                 // Kind by kind, so a backend that projects a core kind
                 // (tasks, agents) answers for it without listing it with
-                // every item.
+                // every item. The filter matches as a ref's `where` does:
+                // a value, or one of a list; the kind's default for a field
+                // an item leaves out.
+                let filter = ItemFilter::from(filter);
                 let mut items = Vec::new();
                 for def in self.catalog.kinds() {
                     if !self.catalog.is_a(def.id.as_str(), kind) {
@@ -338,7 +425,12 @@ impl Resolver<'_> {
                         records
                             .iter()
                             .filter(|i| i.tombstone.is_none())
-                            .filter(|i| filter.iter().all(|(f, v)| i.fields.get(f) == Some(v)))
+                            .filter(|i| {
+                                let value_of = |field: &str| {
+                                    self.catalog.field_value(def.id.as_str(), &i.fields, field)
+                                };
+                                filter.matches(value_of)
+                            })
                             .map(|i| self.slice(i)),
                     );
                 }
@@ -346,7 +438,7 @@ impl Resolver<'_> {
             }
             Source::Linked { from, link } => {
                 let Some(key) = self.key(from) else {
-                    return Ok(empty(from));
+                    return Ok(self.none(from));
                 };
                 let record = self.item(&key)?;
                 let items = self.linked(&record, link)?;
@@ -356,7 +448,7 @@ impl Resolver<'_> {
             }
             Source::Field { item, path } => {
                 let Some(key) = self.key(item) else {
-                    return Ok(empty(item));
+                    return Ok(self.none(item));
                 };
                 let record = self.item(&key)?;
                 let value = Value::Object(record.fields.clone())
@@ -405,7 +497,7 @@ impl Resolver<'_> {
         let item = match &filter.item {
             Some(item) => match self.key(item) {
                 Some(key) => Some(key),
-                None => return Ok(empty(item)),
+                None => return Ok(self.none(item)),
             },
             None => None,
         };
@@ -437,6 +529,14 @@ fn empty(item: &ItemRef) -> ModelSlice {
 }
 
 impl Store {
+    /// `record` as a view sees it ([`slice_item`]), its files read from
+    /// the project and the items it links read from the store: what every
+    /// reader of an item (a panel, an agent) is given.
+    pub fn slice_item(&self, record: &ItemRecord, catalog: &KindCatalog) -> SliceItem {
+        let load = |key: &ItemKey| self.backend().load_item(key).ok().flatten();
+        slice_item(record, catalog, self.root().as_deref(), &load)
+    }
+
     /// `binding` resolved against the model, reading selections from
     /// `view` and named bindings from `named`.
     pub fn resolve(

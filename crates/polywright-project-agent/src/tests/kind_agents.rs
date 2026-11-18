@@ -273,6 +273,8 @@ fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
     h.say(&conversation, "Draw the opening shot");
     let task = h.task_started();
     h.rig.backend.wait_started(1);
+    // Its failure gives the Project Agent a turn on the news first.
+    h.rig.reasoner.push(reply("The frame failed."));
     super::task_tools::finish(
         &h,
         &task,
@@ -286,6 +288,11 @@ fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
             matches!(e, Event::TaskUpdated(record)
             if record.id == task && record.status.is_terminal())
         })
+    });
+    h.message("the Project Agent's words on it", &|c| {
+        *c == MessageContent::Text {
+            text: "The frame failed.".to_string(),
+        }
     });
     let again = |id: &str, specialist: Option<&str>| {
         let mut args = json!({"from": task.0, "title": id, "task": "Try again"});
@@ -806,7 +813,8 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
             "project_map",
             "live_view_protocol",
             "project",
-            "request"
+            "request",
+            "left_out"
         ]
     );
     h.stop();
@@ -920,12 +928,16 @@ fn a_media_stage_gated_on_its_brief_starts_from_a_seeded_one() {
         "{brief}"
     );
     assert!(brief.contains("shot \"The opening\""), "{brief}");
-    // Mira has a record and is listed; the dock has none and is not.
+    // Mira has a record and is listed; the dock has none, and the brief
+    // says so rather than leaving the link out.
     assert!(
         brief.contains("  - its characters: character mira"),
         "{brief}"
     );
-    assert!(!brief.contains("dock"), "{brief}");
+    assert!(
+        brief.contains("  - its location: location/dock, which has no record"),
+        "{brief}"
+    );
     let declared = request.graph["inputs"].as_array().unwrap();
     let input = declared
         .iter()

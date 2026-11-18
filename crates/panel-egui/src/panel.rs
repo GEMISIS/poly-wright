@@ -19,8 +19,11 @@ pub mod held;
 mod need;
 mod scope;
 
-pub use draw::{LAYOUT_STATE, MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights, set_tab};
-pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, pane_least};
+pub use draw::{
+    COMFORTABLE_PANE, LAYOUT_STATE, LOOK_ONLY, MIN_CELL, MIN_PANE, PANE_INSET, UNKNOWN_PANE,
+    columns_that_fit, pane_heights, pane_widths, row_heights, set_tab, side_height,
+};
+pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, Need, pane_least};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -111,22 +114,44 @@ pub struct PanelView {
     /// work without a list.
     kind_items: BTreeMap<String, Arc<ModelSlice>>,
     pending: Vec<PendingCreate>,
+    /// Where each header entry is drawn: placed once, from the layout.
+    places: draw::HeaderPlaces,
+    /// While a header block is drawn, the tab node it is under (or
+    /// `wide`): salts its components' ids, so a copy under another strip
+    /// has its own. Empty otherwise.
+    id_salt: String,
     /// The instances whose Refresh was pressed and whose heavy transform
     /// has produced nothing yet: these show a spinner, the others a calm
     /// "not computed yet" with the button.
     refreshing: BTreeSet<String>,
-    /// While a pane is drawn, the least height it needs: an editor's
-    /// pinned controls and the least of its view (see `draw::pane_in`).
-    pane_least: f32,
     /// While a pane is drawn, how much more width than it has the view
     /// alone in it needs (a table's columns); negative when it has slack,
     /// `None` when it says nothing (see `draw::pane_in`).
     pane_short: Option<f32>,
-    /// What each view alone in a pane drew, held for the split to size
-    /// its pane by ([`held`]): a new view of the spec starts with none.
+    /// What each component alone in a pane needs, held for the split to
+    /// size its pane by ([`held`]): a new view of the spec starts with none.
     held: BTreeMap<String, held::Held>,
     theme: Arc<Theme>,
+    /// Whether it is only looked at ([`PanelView::set_look_only`]).
+    look_only: bool,
     resolves: usize,
+    /// Whether a panel of one component fills the room it is drawn in, as
+    /// a pane does ([`PanelView::fill_room`]).
+    fills: bool,
+    /// What a filling panel needed as it was last drawn filling: what
+    /// stands over its view (its header), and the pane's need. `None`
+    /// until it was, and whenever it was drawn without filling.
+    filled: Option<(f32, need::Need)>,
+    /// The least a view that grows keeps in the pane being drawn.
+    floor: f32,
+    /// Laid out in a room this tall but drawn whole, unscrolled
+    /// ([`PanelView::draw_whole`]); `None` scrolls it in its room.
+    whole: Option<f32>,
+    /// How tall its content was as last drawn, all of it.
+    drawn: f32,
+    /// The component instances whose view last said it has nothing to
+    /// show ([`ViewResponse::inert`](crate::view::ViewResponse::inert)).
+    inert: BTreeSet<String>,
 }
 
 /// What an item selection's items come from.
@@ -164,6 +189,10 @@ impl PanelView {
             .expand_layout(&spec.layout)
             .map(Arc::new)
             .map_err(|error| error.at(Where::new().panel(&spec.panel_id)));
+        let places = draw::HeaderPlaces::new(&panel_spec::header_scopes(
+            &spec,
+            layout.as_ref().ok().map(|layout| &**layout),
+        ));
         let mut taken = BTreeSet::new();
         let mut instances = Vec::new();
         for (header, list) in [(true, &spec.header), (false, &spec.components)] {
@@ -190,18 +219,71 @@ impl PanelView {
             created: BTreeMap::new(),
             kind_items: BTreeMap::new(),
             pending: Vec::new(),
+            places,
+            id_salt: String::new(),
             refreshing: BTreeSet::new(),
-            pane_least: 0.0,
             pane_short: None,
             held: BTreeMap::new(),
             theme: Arc::new(Theme::default()),
+            look_only: false,
             resolves: 0,
+            fills: false,
+            filled: None,
+            floor: need::LEAST_VIEW,
+            whole: None,
+            drawn: 0.0,
+            inert: BTreeSet::new(),
         }
+    }
+
+    /// Whether a panel of one component (layout `Single`, no header) fills
+    /// the room it is drawn in, as a pane of a split does: a view that
+    /// grows (a picture, a video) takes what its controls leave, however
+    /// the room changes, and the panel scrolls once only when the room is
+    /// less than the view's [`least_height`](Self::least_height).
+    pub fn fill_room(&mut self, fills: bool) {
+        self.fills = fills;
+    }
+
+    /// Lay the panel out as in a room `room` tall (a window's first screen,
+    /// inside its margins), but draw all of it, past that room's bottom,
+    /// unscrolled: for a picture of the whole panel as it lays out in that
+    /// window. `None`, as a panel starts, scrolls it in the room it is drawn
+    /// in.
+    pub fn draw_whole(&mut self, room: Option<f32>) {
+        self.whole = room;
+    }
+
+    /// How tall the panel's content was as last drawn: all of it, whether
+    /// it scrolled or was drawn whole. 0 before it was drawn.
+    pub fn drawn_height(&self) -> f32 {
+        self.drawn
+    }
+
+    /// The least height the panel shows whole in, as it was last drawn
+    /// filling its room ([`fill_room`](Self::fill_room)): what stands over
+    /// its view (a header) and what the view says it needs with what
+    /// stands around it. `None` before it was drawn filling, and for a
+    /// panel that doesn't fill (a split, several components).
+    pub fn least_height(&self) -> Option<f32> {
+        self.filled.map(|(over, need)| over + need.least)
     }
 
     /// The look to draw with (dark by default).
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = Arc::new(theme);
+    }
+
+    /// Make the panel one that is only looked at, or not: a draft of a
+    /// panel that is not built yet, drawn with the project's real items.
+    /// Its tabs, selections, scrolling, zoom and playback work; the
+    /// controls of every pack that would change the project or start work
+    /// ([`crate::pack::acts`]) are drawn off, saying [`draw::LOOK_ONLY`],
+    /// and whatever such a pack returns is dropped before it leaves the
+    /// panel, so nothing a person does in it edits an item, makes one,
+    /// asks an agent or runs a command.
+    pub fn set_look_only(&mut self, look_only: bool) {
+        self.look_only = look_only;
     }
 
     /// The panel's id.

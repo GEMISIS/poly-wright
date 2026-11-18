@@ -108,7 +108,7 @@ fn a_new_item_knows_only_its_kind_and_id() {
 #[test]
 fn an_item_round_trips_through_yaml_with_leviath_s_blob_metadata() {
     let mut item = shot();
-    item.created = Some(DateTime::from_timestamp(1_700_000_000, 0).unwrap());
+    item.created = Some(Timestamp::from_unix(1_700_000_000, 0).unwrap());
     item.updated = item.created;
     item.fields
         .insert("note".to_string(), json!("wide, at dusk"));
@@ -431,4 +431,31 @@ fn an_unknown_type_is_text_but_binary_bytes_and_media_stay_binary() {
     let found = detect_mime(&[0xff, 0xfe, 0x00, 0x80], "data/blob.weird", &registry);
     assert_eq!(found.as_str(), "application/octet-stream");
     assert!(!registry.info(&found).text);
+}
+
+#[test]
+fn a_closed_schema_and_the_unknown_field_check_say_it_once() {
+    let closed: KindDef = yaml::from_yaml(
+        r#"
+id: tag
+name: Tag
+fields: { type: object, properties: { label: { type: string } }, additionalProperties: false }
+"#,
+    )
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![closed]);
+    assert_eq!(problems, vec![]);
+    let mut tag = ItemRecord::new(kind("tag"), ItemId("t".to_string()));
+    tag.fields.insert("title".to_string(), json!("A"));
+    // The schema alone says it once, and so does the written check.
+    assert_eq!(tag.problems(&catalog).len(), 1);
+    assert_eq!(
+        tag.problems_written(&catalog, None),
+        [
+            "its field \"title\" is not a field of a tag, which calls it \"label\" \
+          (its fields are label)"
+        ]
+    );
+    // A held one is the schema's to say, as before.
+    assert_eq!(tag.problems_written(&catalog, Some(&tag)).len(), 1);
 }

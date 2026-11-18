@@ -13,6 +13,7 @@ pub mod agents;
 pub mod attachment;
 pub mod blueprints;
 pub mod capability;
+pub use polywright_context::clock;
 pub mod command;
 pub mod contain;
 pub mod conversation;
@@ -32,6 +33,7 @@ pub mod launcher;
 pub mod manifest;
 pub mod open_targets;
 pub mod panel;
+pub mod panel_proposal;
 pub mod panel_versions;
 pub mod process;
 pub mod profile;
@@ -73,7 +75,7 @@ pub use project::{
     Entry, EntryKind, MARKER_DIR, MAX_ENTRIES, Project, ProjectError, ProjectSummary,
 };
 pub use secret::Secret;
-pub use task::{AnswerChoice, MessageDelivery, TaskAnswer, TaskStatus};
+pub use task::{AnswerChoice, MessageDelivery, TaskAnswer, TaskStatus, ToolCall};
 pub use worker::{
     Command, CommandReceiver, CreationProgress, CreationStep, Event, EventSender, Repaint,
     StepState, Subject, WorkerEndpoint, WorkerLink, channel, run_worker, spawn_worker,

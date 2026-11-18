@@ -263,6 +263,8 @@ impl Service {
             .map(|landing| landing.files.clone())
             .unwrap_or_default();
         self.commit_landed(&files, &format!("PolyWright: {verb}{}", record.title));
+        // A setup's scaffold, landed or undone, carries its setup on.
+        self.scaffold_settled(record);
     }
 
     /// The conflict as the record keeps it: with Compare's diff of the

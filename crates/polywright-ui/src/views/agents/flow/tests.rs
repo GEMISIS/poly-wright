@@ -136,6 +136,17 @@ fn a_way_to_a_stage_the_graph_lacks_is_left_out() {
 }
 
 #[test]
+fn a_stage_whose_models_are_picked_for_each_task_says_so() {
+    let graph = json!({"stages": [
+        {"name": "edit", "model": {"models": [], "allow_user_default": false}}
+    ]});
+    assert_eq!(
+        diagram(&graph).nodes[0].subtitle(),
+        Some("Picked for each task\nUses no tools")
+    );
+}
+
+#[test]
 fn a_stage_without_models_or_effort_says_its_default() {
     let graph = json!({"stages": [{"name": "check"}]});
     assert_eq!(

@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
-use polywright::audio_out::{self, PlayerSlot};
+use polywright::audio_out::{self, PlayerSlot, TrackSlot};
 use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
 use polywright::notify::OsNotifier;
 use polywright::parts::{self, Makers};
@@ -305,19 +305,28 @@ const COMMIT: Option<&str> = option_env!("POLYWRIGHT_COMMIT");
 
 /// Open the default output and render the cues on their own thread, so a
 /// slow or Bluetooth device and the synthesis never delay the window, and keep
-/// the device open; until the player is published, cues are dropped.
-fn open_audio(players: PlayerSlot) {
+/// the device open; until the player is published, cues are dropped. The
+/// sound files the user plays go to the same output's mixer; with no
+/// device, playing one says there is no sound output.
+fn open_audio(players: PlayerSlot, tracks: TrackSlot) {
+    let unstarted = Arc::clone(&tracks);
     let opener = move || match rodio::DeviceSinkBuilder::open_default_sink() {
         Ok(sink) => {
+            audio_out::publish_tracks(&tracks, Some(sink.mixer().clone()));
             audio_out::publish_player(&players, sink.mixer().clone());
             loop {
                 std::thread::park(); // `sink` must outlive every cue.
             }
         }
-        Err(e) => tracing::warn!("no audio output, so cues are silent: {e:?}"),
+        Err(e) => {
+            audio_out::publish_tracks(&tracks, None);
+            tracing::warn!("no audio output, so cues are silent: {e:?}");
+        }
     };
     let thread = std::thread::Builder::new().name("polywright-audio".to_string());
     if let Err(e) = thread.spawn(opener) {
+        // No output will ever open: a Play says so rather than wait.
+        audio_out::publish_tracks(&unstarted, None);
         tracing::warn!("could not start the audio thread, so cues are silent: {e}");
     }
 }
@@ -339,8 +348,10 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
         panic!("{}", crash::TEST_CRASH_MESSAGE);
     }
     let players: PlayerSlot = Arc::new(OnceLock::new());
-    open_audio(Arc::clone(&players));
+    let tracks: TrackSlot = Arc::new(OnceLock::new());
+    open_audio(Arc::clone(&players), Arc::clone(&tracks));
     let cues = audio_out::cue_sink(players);
+    let speaker = audio_out::Speaker(tracks);
     let options = native_options(&cfg);
     let profile = cfg.profile.clone();
     let app: eframe::AppCreator<'_> = Box::new(move |cc| {
@@ -369,6 +380,7 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
             native_menu: native_menu(&cc.egui_ctx),
             web_panels: web_panels(&cc.egui_ctx),
             notifier: Some(notifier(&cc.egui_ctx)),
+            sound: Box::new(speaker),
         };
         let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, services, cues);
         Ok(Box::new(app))

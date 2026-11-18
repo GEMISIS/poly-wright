@@ -16,7 +16,9 @@
 //! The design check ([`design_errors`]) refuses a part with no contract,
 //! one whose types the contract does not take, and a spec missing what the
 //! kind must give or holding what it does not take; a tile map's tile set
-//! must be a one-item ref to a kind whose part is a tile sheet. Each
+//! must be a one-item ref to a kind whose part is a tile sheet; a field
+//! named like a value of a part's spec that sets nothing is refused with
+//! the name that would set it ([`feeds`]). Each
 //! problem is a [`ContractError`] whose pointer is into the kind
 //! (`/parts/0/spec/tile_size`), with how to fix it. A sound's or clip's
 //! `seconds` is also held to what the models that could make it were seen
@@ -232,6 +234,8 @@ pub fn spec_field(def: &KindDef, slot: &str, param: &str) -> String {
 
 /// `def` with a field for each spec parameter an item of it may give, not
 /// declared already: typed by the contract, its default the kind's value.
+/// One declared already with no default of its own takes the kind's value
+/// as its default, so a form shows what an item that leaves it is made at.
 pub fn with_spec_fields(mut def: KindDef) -> KindDef {
     let mut added = Map::new();
     for slot in &def.parts {
@@ -244,6 +248,10 @@ pub fn with_spec_fields(mut def: KindDef) -> KindDef {
                 continue;
             };
             let mut property = property.clone();
+            // Each of its elements named once, held when an item is saved.
+            if contract.named_once() == Some(param.as_str()) {
+                property[panel_spec::schema::UNIQUE_MARK] = json!("name");
+            }
             if let Some(value) = slot.spec.get(&param) {
                 property["default"] = value.clone();
             }
@@ -261,7 +269,11 @@ pub fn with_spec_fields(mut def: KindDef) -> KindDef {
     }
     if let Some(properties) = fields["properties"].as_object_mut() {
         for (name, property) in added {
-            properties.entry(name).or_insert(property);
+            let default = property.get("default").cloned();
+            let declared = properties.entry(name).or_insert(property);
+            if let (Some(own), Some(default)) = (declared.as_object_mut(), default) {
+                own.entry("default").or_insert(default);
+            }
         }
     }
     def
@@ -276,17 +288,37 @@ pub fn part_spec(
     fields: &Map<String, Value>,
 ) -> Option<Result<PartSpec, Vec<ContractError>>> {
     let contract = slot.contract?;
-    let own: Map<String, Value> = item_params(slot)
+    let own = own_values(def, slot, fields);
+    Some(
+        contract::resolve(contract.contract, &[&slot.spec, &own], Need::Make)
+            .map(|spec| PartSpec { contract, spec }),
+    )
+}
+
+/// The values of `slot`'s spec an item whose fields are `fields` gives,
+/// by their parameters' names, each from its field ([`spec_field`]).
+fn own_values(def: &KindDef, slot: &PartSlot, fields: &Map<String, Value>) -> Map<String, Value> {
+    item_params(slot)
         .into_iter()
         .filter_map(|param| {
             let value = fields.get(&spec_field(def, &slot.name, &param))?;
             Some((param, value.clone()))
         })
-        .collect();
-    Some(
-        contract::resolve(contract.contract, &[&slot.spec, &own], Need::Make)
-            .map(|spec| PartSpec { contract, spec }),
-    )
+        .collect()
+}
+
+/// `slot` of `def`'s spec for an item whose fields are `fields`, layered
+/// as [`part_spec`] layers it ([`contract::layered`]) but unchecked: the
+/// values the part is held to, complete or not. `None` when the slot names
+/// no contract.
+pub fn spec_values(
+    def: &KindDef,
+    slot: &PartSlot,
+    fields: &Map<String, Value>,
+) -> Option<Map<String, Value>> {
+    let contract = slot.contract?.contract;
+    let own = own_values(def, slot, fields);
+    Some(contract::layered(contract, &[&slot.spec, &own]))
 }
 
 /// The checks a slot that names a contract passes on its own: the types
@@ -397,6 +429,14 @@ pub fn exceeds(seconds: f64, limit: f64) -> bool {
     seconds > band(limit).1
 }
 
+/// Whether a `seconds` asked of a model that makes at least `least` is
+/// less than it makes: `least` is past the longest length a spec of
+/// `seconds` admits ([`band`]), so what it makes is refused at landing,
+/// as too long.
+pub fn falls_below(seconds: f64, least: f64) -> bool {
+    least > band(seconds).1
+}
+
 /// The most segments one part is made in: past them a length is refused
 /// at design, however it would be joined, so a spec can't ask for a run
 /// of paid requests without end.
@@ -424,7 +464,6 @@ fn what(contract: Contract) -> &'static str {
 /// spec.
 pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError {
     let what = what(contract);
-    let count = segments_for(seconds, limit);
     ContractError::new(
         "/seconds",
         format!(
@@ -434,11 +473,72 @@ pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError
         format!("{seconds} s"),
     )
     .fix(format!(
+        "{}; or lower seconds to {limit} or less, or connect a model that makes a {what} that \
+         long",
+        in_segments(seconds, limit)
+    ))
+    .held_by(&["seconds"])
+}
+
+/// How a sound of `seconds` is made from segments of at most `limit`
+/// seconds, the most a model makes in one request: the first fix the
+/// refusals that segments help with offer.
+fn in_segments(seconds: f64, limit: f64) -> String {
+    let count = segments_for(seconds, limit);
+    format!(
         "make it in {count} segments of at most {limit} s and join them: the agent that makes it \
          needs a stage that makes the segments one after another, each told how the last one \
-         ended, and a join stage that calls items__media_join with them and names this part; \
-         or lower seconds to {limit} or less, or connect a model that makes a {what} that long"
+         ended, and a join stage that calls items__media_join with them and names this part"
+    )
+}
+
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when the models connected that could make it make at most
+/// `limit` seconds (the most any that makes less was seen to make in one
+/// request) or at least `least` (the least any that makes more is taken
+/// to make): a dispatch's refusal, which the caller follows with what each
+/// model makes. Segments of the shorter length join to it. Its pointer is
+/// into the spec.
+pub fn between_models(
+    contract: Contract,
+    seconds: f64,
+    (limit, least): (f64, f64),
+) -> ContractError {
+    let what = what(contract);
+    ContractError::new(
+        "/seconds",
+        format!(
+            "a {what} of at most {limit} s or of at least {least} s: no model connected that \
+             makes it makes a length between"
+        ),
+        format!("{seconds} s"),
+    )
+    .fix(format!(
+        "{}; or change seconds to {limit} or less or to {least} or more, or connect a model \
+         that makes a {what} that long",
+        in_segments(seconds, limit)
     ))
+    .held_by(&["seconds"])
+}
+
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when every model connected that could make it makes more:
+/// at least `least` seconds, the least any is taken to make. A dispatch's
+/// refusal, which the caller follows with what each model makes. Its
+/// pointer is into the spec.
+pub fn under_least(contract: Contract, seconds: f64, least: f64) -> ContractError {
+    let what = what(contract);
+    ContractError::new(
+        "/seconds",
+        format!(
+            "a {what} of at least {least} s: no model connected that makes it makes a shorter one"
+        ),
+        format!("{seconds} s"),
+    )
+    .fix(format!(
+        "raise seconds to {least} or more, or connect a model that makes a shorter {what}"
+    ))
+    .held_by(&["seconds"])
 }
 
 /// The problem with a sound or clip (`contract`) whose spec asks for
@@ -459,6 +559,7 @@ pub fn over_segments(contract: Contract, seconds: f64, limit: f64) -> ContractEr
     .fix(format!(
         "lower seconds to {most} or less, or connect a model that makes a longer {what}"
     ))
+    .held_by(&["seconds"])
 }
 
 /// [`over_segments`] for `slot` of `def`, when it holds a sound or clip
@@ -478,15 +579,19 @@ fn length_error(def: &KindDef, slot: &PartSlot, ceiling: Ceilings<'_>) -> Option
 /// Every problem with `def`'s parts' contracts, its links considered:
 /// each of its slots ([`slot_errors`]), each tile map's tile set a
 /// one-item ref of `def` to a kind `kind_of` finds whose part is a tile
-/// sheet, and each sound's or clip's length within what [`MOST_SEGMENTS`]
+/// sheet, each sound's or clip's length within what [`MOST_SEGMENTS`]
 /// segments of what `ceiling` says one request makes can make
-/// ([`over_segments`]). Pointers are into the kind.
+/// ([`over_segments`]), and no field named like a value of a part's spec
+/// that sets nothing ([`feeds::unfed`]), and each field that does set one
+/// of the contract's type and the kind's value ([`feeds::declared_errors`]).
+/// Pointers are into the kind.
 pub fn design_errors(
     def: &KindDef,
     kind_of: &dyn Fn(&str) -> Option<KindDef>,
     ceiling: Ceilings<'_>,
 ) -> Vec<ContractError> {
-    let mut errors = Vec::new();
+    let mut errors: Vec<ContractError> = feeds::unfed(def).iter().map(feeds::unfed_error).collect();
+    errors.extend(feeds::declared_errors(def));
     for (at, slot) in def.parts.iter().enumerate() {
         let base = format!("/parts/{at}");
         errors.extend(slot_errors(slot).into_iter().map(|e| e.under(&base)));
@@ -555,7 +660,10 @@ fn tileset_problem(
     })
 }
 
+pub mod feeds;
 pub mod files;
+pub mod findings;
+pub mod held;
 
 #[cfg(test)]
 mod tests;

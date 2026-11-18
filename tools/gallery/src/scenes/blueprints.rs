@@ -68,6 +68,7 @@ fn asking(stage: &mut Stage, state: BlueprintState, changes: &[String]) {
         prompt: prompt(state, changes),
         door: Door::OneWay,
         options: blueprints::choices(state, 3),
+        call: None,
     });
     stage.settle();
 }

@@ -7,7 +7,7 @@
 //! looks ([`crate::views::graph`]).
 
 use pipeui_graph::{Arrows, Direction, Edge, Flowchart, Node, Shape, Stroke};
-use polywright_core::specialist::stage_models;
+use polywright_core::specialist::{picked_per_task, stage_models};
 use serde_json::{Value, json};
 
 use super::words;
@@ -116,7 +116,11 @@ pub(crate) fn stages(graph: &Value) -> Vec<Stage> {
                 entry: entry == Some(named.stage.as_str()),
                 name: named.stage,
                 description: text(stage, "description"),
-                models: named.models,
+                // Picked for each task, it says so where its model is.
+                models: match picked_per_task(stage) {
+                    true => vec![words::PICKED.to_owned()],
+                    false => named.models,
+                },
                 effort: stage["model"]
                     .get("effort")
                     .and_then(Value::as_str)

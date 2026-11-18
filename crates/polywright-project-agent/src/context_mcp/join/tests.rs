@@ -38,20 +38,26 @@ fn hop() -> Fixture {
     f
 }
 
-/// Leave the service's answer for `made` in the fixture's run: `bytes`, or
-/// why there are none.
+/// The service's answer for `made` in the fixture's run: a file is left
+/// at once (one asked for by its sha256 is kept), a refusal is given when
+/// it is asked, since asking clears it.
 fn made(f: &Fixture, made: &str, bytes: Result<Vec<u8>, &str>) {
     let staged = StagedRun::new(f.root(), &f.site.run);
-    let answer = MadeAnswer {
-        made: made.to_owned(),
-        error: bytes.as_ref().err().map(|why| (*why).to_owned()),
-    };
-    write_answer(
-        staged.dir(),
-        &request_id(made),
-        &answer,
-        bytes.ok().as_deref(),
-    );
+    match bytes {
+        Ok(bytes) => {
+            let answer = MadeAnswer {
+                made: made.to_owned(),
+                error: None,
+            };
+            write_answer(staged.dir(), &request_id(made), &answer, Some(&bytes));
+        }
+        Err(why) => crate::tests::support::serve_when_asked(
+            staged.dir().to_path_buf(),
+            made,
+            None,
+            Some(why.to_owned()),
+        ),
+    }
 }
 
 /// `seconds` of a quiet tone at 8000 Hz, as a WAV.
@@ -205,12 +211,68 @@ fn a_join_with_nowhere_to_write_is_refused() {
     let scratch = (file.path().join("join"), Media::Audio, "wav");
     let kept = fetch(
         &run,
-        &[sha(1)],
+        (&[sha(1)], &[false]),
         (&scratch.0, scratch.1, scratch.2),
         Duration::ZERO,
     );
     assert_eq!(kept.unwrap_err().code, ErrorCode::MutationNotPermitted);
     assert!(staged.dir().exists());
+}
+
+#[test]
+fn a_refusal_given_after_the_request_was_left_is_what_the_join_reports() {
+    let f = hop();
+    let run = Run::open(&f.site).unwrap();
+    let staged = StagedRun::new(f.root(), &f.site.run);
+    let segment = sha(8);
+    let scratch = (staged.dir().join("join"), Media::Audio, "wav");
+    // The request is left as the join leaves it, and the service refuses
+    // it before the join waits.
+    made_desk::post(staged.dir(), &segment).unwrap();
+    let refusal = MadeAnswer {
+        made: segment.clone(),
+        error: Some("not something this run made".to_owned()),
+    };
+    write_answer(staged.dir(), &request_id(&segment), &refusal, None);
+    let said = fetch(
+        &run,
+        (std::slice::from_ref(&segment), &[true]),
+        (&scratch.0, scratch.1, scratch.2),
+        Duration::ZERO,
+    )
+    .unwrap_err();
+    assert_eq!(said.message, "segment 1: not something this run made");
+    assert!(made_desk::requests(staged.dir()).is_empty(), "asked again");
+    // A request that wasn't left is asked, which clears the refusal.
+    let again = fetch(
+        &run,
+        (std::slice::from_ref(&segment), &[false]),
+        (&scratch.0, scratch.1, scratch.2),
+        Duration::ZERO,
+    )
+    .unwrap_err();
+    assert!(
+        again.message.ends_with("wasn't fetched in time"),
+        "{again:?}"
+    );
+    assert_eq!(made_desk::requests(staged.dir()).len(), 1);
+}
+
+#[test]
+fn a_request_that_could_not_be_left_is_asked_again_and_its_failure_said() {
+    let f = hop();
+    let run = Run::open(&f.site).unwrap();
+    let staged = StagedRun::new(f.root(), &f.site.run);
+    std::fs::create_dir_all(staged.dir()).unwrap();
+    std::fs::write(staged.dir().join(made_desk::MADE_DIR), "a file").unwrap();
+    let refused = media_join(&run, &music(&[sha(9)]), Duration::ZERO).unwrap_err();
+    assert!(
+        refused
+            .message
+            .starts_with("segment 1: the made file couldn't be asked for"),
+        "{}",
+        refused.message
+    );
 }
 
 #[test]

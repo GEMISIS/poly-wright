@@ -16,6 +16,7 @@ fn request() -> NeedsInput {
             "allow-run",
             "Allow for the run",
         )],
+        call: None,
     }
 }
 
@@ -216,6 +217,22 @@ fn the_approve_line_names_its_choice_in_quotes() {
             .as_deref(),
         Some("a")
     );
+}
+
+#[test]
+fn a_quote_inside_the_quoted_text_does_not_end_it() {
+    assert_eq!(
+        quoted("Approve runs \"shell: cd \"$DIR\" && ls\" once").as_deref(),
+        Some("shell: cd \"$DIR\" && ls")
+    );
+    assert_eq!(
+        ask("Pick.\nOptions: a\nApprove chooses \"Keep \"mine\"\"")
+            .approve
+            .as_deref(),
+        Some("Keep \"mine\"")
+    );
+    assert_eq!(quoted("none"), None);
+    assert_eq!(quoted("one \" only"), None);
 }
 
 #[test]

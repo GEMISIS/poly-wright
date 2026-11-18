@@ -185,7 +185,7 @@ fn tabulate_makes_a_derived_table_that_recomputes_when_an_input_changes() {
     let table = one(resolve(&t, &p, &inferred).unwrap());
     assert_eq!(
         table.fields["columns"],
-        json!(["age", "name", "role", "town"])
+        json!(["age", "name", "role", "score", "town"])
     );
     // Bad columns are refused.
     let bad = bind(
@@ -317,7 +317,7 @@ fn thumbnail_shrinks_a_picture_into_an_image_part() {
     assert!(thumb.derived);
     assert_eq!(thumb.fields["width"], 10);
     assert_eq!(thumb.fields["height"], 5);
-    let part = thumb.part("image").unwrap();
+    let part = thumb.first_part("image").unwrap();
     assert_eq!(part.mime.as_deref(), Some("image/png"));
     let stored = record(&p, &thumb.key);
     let bytes = std::fs::read(p.root().join(stored.parts[0].path.as_str())).unwrap();

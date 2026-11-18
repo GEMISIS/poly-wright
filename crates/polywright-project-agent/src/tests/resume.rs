@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use chrono::Utc;
 use polywright_backend::TaskEvent;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::landing::Lander;
@@ -63,7 +63,7 @@ pub(crate) fn task(
         workdir: PathBuf::from(format!("/work/{id}")),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: run.map(str::to_string),
         result: Some(TaskResult {
@@ -120,7 +120,7 @@ pub(crate) fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
 /// does: nothing of it starts before.
 pub(crate) fn continue_paused(h: &mut Harness) {
     h.until("setting up to pause", &|seen| {
-        seen.iter().any(|e| matches!(e, Event::CreationPaused))
+        seen.iter().any(|e| matches!(e, Event::CreationPaused(_)))
     });
     assert!(h.rig.backend.started().is_empty(), "nothing started");
     h.send(Command::ContinueSetup);
@@ -384,7 +384,7 @@ fn panels_that_had_not_started_start_once_continued() {
             opened(&mut h);
         }
         let all = h.all();
-        let paused = |e: &&Event| matches!(e, Event::CreationPaused);
+        let paused = |e: &&Event| matches!(e, Event::CreationPaused(_));
         assert_eq!(all.iter().filter(paused).count(), usize::from(request));
         assert_eq!(
             progress(&all).last(),

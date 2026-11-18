@@ -14,8 +14,9 @@ pub(super) fn propose_structure() -> ToolSpec {
         PROPOSE_STRUCTURE,
         "When the user describes what they are making rather than asking for one thing: propose \
          its structure from their description, as the items to make first, the panels to build \
-         and the first tasks. The user approves first: accepting saves the items empty, has the \
-         panel_designer build any panels proposed, and lists the tasks for the user to start one \
+         and the first tasks. The user approves first: accepting saves the items empty, opens one proposal for the \
+         panels proposed (the Panel Proposer drafts each with the user, who builds them from its \
+         window), and lists the tasks for the user to start one \
          by one; nothing else is created or run. Call it once per proposal, as the last call of your turn; if the user \
          wants changes, call it again with them.",
         json!({

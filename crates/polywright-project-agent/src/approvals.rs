@@ -85,6 +85,7 @@ impl Service {
             prompt: format!("{asked}{}", answer_help(interaction)),
             door,
             options: interaction.answer_options.clone(),
+            call: interaction.call.clone(),
         };
         self.update_task_saying(task, Some(shown), &mut |live| {
             live.interactions

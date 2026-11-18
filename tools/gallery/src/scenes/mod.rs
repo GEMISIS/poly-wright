@@ -17,15 +17,19 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
-//! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems | panels |
+//! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems, a part out of date | panels |
 //! | `catalog.rs` | one scene per catalog view, with the packs it wears | panels |
 //! | `states.rs` | empty, error, disabled, refused, stale and pending states | panels |
-//! | `buttons.rs` | panels' buttons with their live state: Run, Regenerate, a header row | panels |
+//! | `buttons.rs` | panels' buttons with their live state: Run, Regenerate, a header row, a header over tabs, a two-button build panel | panels |
 //! | `kit.rs` | opening a panel scene over the seeded model | panels |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
+//! | `task_agent_page.rs` | one agent open in a finished task: a failed check, files made, other JSON | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
+//! | `fit.rs` | panels fitting their window: media over a long form, a list with a note and busy rows, tabs over a form, a sprite editor over its fields, a panel taller than its window | panels |
+//! | `media_files.rs` | pictures, sounds and videos opened from the file tree | editor |
+//! | `fit_diagram.rs` | a diagram taking its pane's room: a wide chart in groups and a tall one, alone and beside a list | panels |
 
 mod about;
 mod agent_editing;
@@ -40,18 +44,23 @@ mod creator;
 mod drawer;
 mod editor;
 mod files;
+mod fit;
+mod fit_diagram;
 mod kit;
 mod landing;
+mod media_files;
 mod onboarding;
 mod panels;
 mod permissions;
 mod project;
+mod proposal;
 mod report;
 mod saved_agents;
 mod settings;
 mod setup;
 mod start;
 mod states;
+mod task_agent_page;
 mod task_agents;
 
 use eframe::egui;
@@ -100,6 +109,10 @@ pub struct Scene {
     pub name: &'static str,
     /// What it draws.
     pub kind: Kind,
+    /// Whether it shows a diagram's chart cut off on purpose (what a
+    /// panel's look sends back to its writer): the chart's own cut is
+    /// listed, and any other cut still fails it.
+    pub shows_cut: bool,
 }
 
 impl Scene {
@@ -108,6 +121,15 @@ impl Scene {
         Self {
             name,
             kind: Kind::Script(Box::new(run)),
+            shows_cut: false,
+        }
+    }
+
+    /// It, showing a panel that cuts something off on purpose.
+    pub fn showing_cut(self) -> Self {
+        Self {
+            shows_cut: true,
+            ..self
         }
     }
 
@@ -120,6 +142,7 @@ impl Scene {
                 prefs: None,
                 run,
             },
+            shows_cut: false,
         }
     }
 
@@ -138,6 +161,7 @@ impl Scene {
                 prefs: Some(prefs),
                 run,
             },
+            shows_cut: false,
         }
     }
 }
@@ -160,14 +184,19 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(report::scenes());
     scenes.extend(onboarding::scenes());
     scenes.extend(permissions::scenes());
+    scenes.extend(proposal::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
     scenes.extend(task_agents::scenes());
+    scenes.extend(task_agent_page::scenes());
     scenes.extend(files::scenes());
+    scenes.extend(media_files::scenes());
     scenes.extend(catalog::scenes());
     scenes.extend(states::scenes());
     scenes.extend(buttons::scenes());
+    scenes.extend(fit::scenes());
+    scenes.extend(fit_diagram::scenes());
     scenes
 }

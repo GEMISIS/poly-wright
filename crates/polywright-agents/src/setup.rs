@@ -63,9 +63,10 @@ pub(crate) fn jobs_derived() -> Value {
                         "kinds": texts("The kinds of items it works on, by id."),
                         "files": texts("The project files it works on, by path."),
                         "agents": texts("The agents it starts, by id."),
-                        "commands": texts("The commands it runs, as the project gives them.")
+                        "commands": texts("The commands it runs, as the project gives them."),
+                        "no_command": text("Why it has no command yet, when it runs one (a build, a run, the tests) and nothing names its line; empty otherwise.")
                     },
-                    "required": ["id", "title", "frequency", "need"],
+                    "required": ["id", "title", "frequency", "need", "no_command"],
                     "additionalProperties": false
                 }
             },

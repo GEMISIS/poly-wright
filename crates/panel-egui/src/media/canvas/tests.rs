@@ -6,6 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::tests::contracts::{SET, SHEET, spec, tile_set};
 use crate::tests::{FakeHost, ViewBench, item, view_harness};
+use crate::view::ViewHost;
 
 const KEY: &str = "art/hero";
 const LABEL: &str = "Hero (hero.png)";
@@ -36,6 +37,9 @@ fn a_well_leaves_room_under_it_for_its_controls() {
     assert_eq!(well_height(2000.0, 1.0, f32::INFINITY, false), MAX_HEIGHT);
     // A room with an end keeps the controls under the well in view.
     assert_eq!(well_height(800.0, 1.0, 500.0, true), 500.0 - FILLED_UNDER);
+    // Alone in it, a wide picture's well is as tall as the room leaves,
+    // past the most the shape would get, not a strip with blank under it.
+    assert_eq!(well_height(800.0, 4.0, 900.0, true), 900.0 - FILLED_UNDER);
     // Sharing the room, it takes its share and what follows starts in view.
     assert_eq!(well_height(800.0, 1.0, 500.0, false), 500.0 * SHARED);
     // Filling a short room, it shrinks to keep what is pinned under it
@@ -330,6 +334,26 @@ fn badges_count_the_layers_and_say_when_the_file_changed() {
     let shown = harness(stale);
     assert!(shown.query_by_label(STALE).is_some());
     assert!(shown.query_by_label_contains("Unsaved").is_none());
+    // Out of date only for what its item asks now: nothing changed
+    // outside, so no badge says it did.
+    let mut unmet = self::bench();
+    let ModelSlice::Asset { item, .. } = &mut unmet.slice else {
+        unreachable!()
+    };
+    item.parts[0].status = panel_spec::slice::PartStatus::Stale;
+    let slot = item.parts[0].slot.clone();
+    let mut spec = spec(
+        panel_spec::contract::Contract::Image,
+        json!({"width": 64, "height": 64}),
+    );
+    spec.unmet = vec![panel_spec::contract::ContractError::new(
+        "",
+        "64x64 pixels",
+        "32x32",
+    )];
+    item.specs.insert(slot, spec);
+    let shown = harness(unmet);
+    assert!(shown.query_by_label(STALE).is_none());
 }
 
 const FROG: &str = "hero/frog";
@@ -693,5 +717,142 @@ fn the_row_of_a_slots_pictures_draws_each_at_its_own_shape() {
     assert!(
         (thumbs[0].height() - FILE_THUMB / 2.0).abs() < 0.5,
         "{thumbs:?}"
+    );
+}
+
+/// The frog with a host that answers as the worker does: by the address a
+/// view asks for, over the pictures it decodes (the 32 x 32 key pose and,
+/// when `sheet`, the 128 x 64 sheet; never the JSON index).
+fn worker_frog(sheet: bool) -> ViewBench {
+    let mut bench = frog();
+    bench.host.images.clear();
+    bench.host.sizes.clear();
+    let ModelSlice::Asset { item, .. } = &bench.slice else {
+        unreachable!()
+    };
+    bench.host.items.insert(item.key.clone(), item.clone());
+    let mut pictures =
+        std::collections::BTreeMap::from([("art/frog-key.png".to_owned(), [32, 32])]);
+    if sheet {
+        pictures.insert("art/frog.png".to_owned(), [128, 64]);
+    }
+    bench.host.worker = Some(pictures);
+    bench
+}
+
+#[test]
+fn the_canvas_and_its_thumbnails_get_what_the_worker_gives_for_each_address() {
+    let harness = harness(worker_frog(true));
+    // The sheet's cells are cut: the bare slot is the sheet at 128 x 64.
+    assert!(harness.query_by_label_contains("2 of 2").is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    let host = &harness.state().host;
+    // Each file of the row is asked at its own place, and none failed.
+    let asked = host.asked.borrow().clone();
+    for address in ["sprite", "sprite#2"] {
+        assert!(asked.contains(&format!("{FROG}@{address}")), "{asked:?}");
+        assert!(host.image_failure(FROG, address).is_none());
+    }
+}
+
+#[test]
+fn a_sheet_that_could_not_be_loaded_is_said_in_words_on_the_canvas() {
+    let harness = harness(worker_frog(false));
+    assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+    // Its thumbnail is marked, the key pose beside it is drawn.
+    let host = &harness.state().host;
+    assert!(host.image_failure(FROG, "sprite").is_some());
+    assert!(host.image_failure(FROG, "sprite#2").is_none());
+}
+
+#[test]
+fn a_part_not_made_yet_is_not_asked_for_and_never_called_unloadable() {
+    let mut bench = worker_frog(false);
+    let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+        unreachable!()
+    };
+    for part in &mut item.parts {
+        part.status = panel_spec::slice::PartStatus::Missing;
+    }
+    let one = item.clone();
+    bench.host.items.insert(one.key.clone(), one);
+    let harness = harness(bench);
+    assert!(harness.query_all_by_label(NO_PICTURE).next().is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    assert!(harness.state().host.asked.borrow().is_empty());
+}
+
+#[test]
+fn a_canvas_on_an_item_slice_names_the_part_it_chose() {
+    // On an item's slice the canvas shows its first picture, the key pose
+    // of [index, key, sheet]: it asks for that file, not for what the bare
+    // slot means (the sheet).
+    let mut bench = worker_frog(true);
+    let ModelSlice::Asset { item, .. } = bench.slice.clone() else {
+        unreachable!()
+    };
+    bench.slice = ModelSlice::Item { item };
+    let harness = harness(bench);
+    let asked = harness.state().host.asked.borrow().clone();
+    assert!(asked.contains(&format!("{FROG}@sprite#2")), "{asked:?}");
+    assert!(!asked.contains(&format!("{FROG}@sprite")), "{asked:?}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Frog (frog-key.png)")
+            .is_some()
+    );
+}
+
+#[test]
+fn an_index_where_the_sheet_has_not_landed_is_not_asked_for_as_a_picture() {
+    let mut bench = worker_frog(false);
+    let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.parts.truncate(1);
+    let one = item.clone();
+    bench.host.items.insert(one.key.clone(), one);
+    let harness = harness(bench);
+    assert!(harness.query_all_by_label(NO_PICTURE).next().is_some());
+    assert!(harness.query_by_label(COULDNT_LOAD).is_none());
+    assert!(harness.state().host.asked.borrow().is_empty());
+}
+
+#[test]
+fn a_picture_that_failed_says_why_in_the_workers_words() {
+    let harness = harness(worker_frog(false));
+    let why = "art/frog.png isn't a picture PolyWright shows.";
+    assert!(harness.query_by_label(COULDNT_LOAD).is_some());
+    assert!(harness.query_by_label(why).is_some());
+}
+
+#[test]
+fn a_picture_that_failed_offers_no_zoom_row() {
+    let mut failed = worker_frog(false);
+    failed.needs.navigate = true;
+    let shown = harness(failed);
+    assert!(shown.query_by_label(COULDNT_LOAD).is_some());
+    for label in [ZOOM_OUT, ZOOM_IN, FIT] {
+        assert!(shown.query_by_label(label).is_none(), "{label}");
+    }
+    // One that loaded keeps it.
+    let mut loaded = worker_frog(true);
+    loaded.needs.navigate = true;
+    let shown = harness(loaded);
+    assert!(shown.query_by_label(ZOOM_IN).is_some());
+}
+
+#[test]
+fn a_failed_picture_fills_its_room_down_to_its_reason_and_no_row() {
+    // The window is 500 tall; the well leaves room for the reason under
+    // it and nothing else (no row is drawn for it).
+    let mut failed = worker_frog(false);
+    failed.fill = true;
+    let shown = harness(failed);
+    let why = shown.get_by_label("art/frog.png isn't a picture PolyWright shows.");
+    let bottom = why.rect().bottom();
+    assert!(
+        (500.0 - 2.0 * CAPTION_UNDER..=500.0).contains(&bottom),
+        "{bottom}"
     );
 }

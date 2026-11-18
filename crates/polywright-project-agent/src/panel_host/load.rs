@@ -8,20 +8,16 @@
 //! validation problems is listed with its spec and its problems, so the UI
 //! shows what it can and says what is wrong.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use panel_spec::{Catalog, ErrorCode, ModelInfo, PanelError, ValidateOptions, Where, parse_panel};
 use polywright_context::Store;
 use polywright_core::panel::panel_path;
-use polywright_core::worker::{HostedPanel, KindView, ModelSnapshot};
+use polywright_core::worker::{HostedPanel, KindView, ModelSnapshot, Picks};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 
 use super::session::Sessions;
-
-/// The most items of one kind a ref field offers.
-pub(crate) const MAX_PICKABLE: usize = 500;
 
 /// The catalog panels are checked against.
 pub(crate) fn catalog() -> &'static Catalog {
@@ -30,18 +26,20 @@ pub(crate) fn catalog() -> &'static Catalog {
 }
 
 /// Every panel of `workspace`, in the project at `root`, checked against
-/// `store`'s model, with its view state from `sessions`.
+/// `store`'s model and the kinds `items` holds, with its view state from
+/// `sessions`.
 pub(crate) fn list(
     root: &Path,
     workspace: &WorkspaceManifest,
     store: &dyn ModelInfo,
+    items: &Store,
     sessions: &Sessions,
 ) -> Vec<HostedPanel> {
     workspace
         .views
         .iter()
         .map(|view| {
-            let (spec, errors) = check(root, view, store);
+            let (spec, errors) = check(root, view, store, items);
             HostedPanel {
                 id: view.id.clone(),
                 title: view.title.clone(),
@@ -58,6 +56,7 @@ fn check(
     root: &Path,
     view: &ViewSpec,
     store: &dyn ModelInfo,
+    items: &Store,
 ) -> (Option<Arc<panel_spec::PanelSpec>>, Vec<PanelError>) {
     let at = || Where::new().panel(&view.id);
     if let Some(error) = &view.error {
@@ -79,38 +78,33 @@ fn check(
         }
     };
     let options = ValidateOptions::default();
-    let errors = panel_spec::validate_with(&spec, catalog(), store, &options);
+    let mut errors = panel_spec::validate_with(&spec, catalog(), store, &options);
+    // A button that can add nothing its kind takes (a kind changed since,
+    // or a panel from before the check) is said with the panel's
+    // problems, where it can be asked to be fixed, before it is pressed.
+    errors.extend(crate::start_buttons::errors(&spec, items));
     (Some(Arc::new(spec)), errors)
 }
 
 /// What views need of `store`'s model besides slices: each kind's schema
-/// and edit policy, and each kind's items as `(key, label)`. Public as
-/// [`crate::model_snapshot`], so a panel drawn outside the service (an
-/// audit's render) is given what the service gives one.
+/// and edit policy, and each kind's items a link's picker may offer
+/// ([`Picks`]). Public as [`crate::model_snapshot`], so a panel drawn
+/// outside the service (an audit's render) is given what the service
+/// gives one.
 pub fn snapshot(store: &Store) -> ModelSnapshot {
     let mut snapshot = ModelSnapshot::default();
     // A catalog that can't be read describes the core kinds only.
-    for def in store.catalog().unwrap_or_default().kinds() {
+    let catalog = store.catalog().unwrap_or_default();
+    for def in catalog.kinds() {
         let view = KindView {
-            schema: def.view_schema(),
+            schema: catalog.view_schema(def.id.as_str()),
             policy: def.policy,
             extends: def.extends.as_ref().map(ToString::to_string),
         };
         snapshot.kinds.insert(def.id.to_string(), view);
     }
-    let mut pickable: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for record in store.backend().load_all_items().unwrap_or_default() {
-        let label = ["title", "name", "label"]
-            .iter()
-            .find_map(|field| record.fields.get(*field).and_then(|v| v.as_str()))
-            .map_or_else(|| record.id.0.clone(), str::to_owned);
-        let items = pickable.entry(record.kind.to_string()).or_default();
-        items.push((record.key().to_string(), label));
-    }
-    for items in pickable.values_mut() {
-        items.truncate(MAX_PICKABLE);
-    }
-    snapshot.pickable = pickable;
+    let records = store.backend().load_all_items().unwrap_or_default();
+    snapshot.pickable = Picks::new(catalog, &records);
     snapshot
 }
 

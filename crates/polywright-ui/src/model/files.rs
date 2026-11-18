@@ -8,9 +8,14 @@
 
 use std::collections::BTreeMap;
 
-use polywright_core::project_file::FileContent;
+use polywright_core::conversation::FilePart;
+use polywright_core::project_file::{FileContent, MediaKind};
+use polywright_core::worker::{FileAsk, FileMedia};
 
 use crate::diff::{self, DiffLine};
+use crate::model::panels::Panels;
+
+pub(crate) mod owner;
 
 /// Where an open file's first read stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +35,26 @@ pub(crate) enum ReadOnly {
     TooLarge(u64),
     /// It is not text: its size in bytes.
     Binary(u64),
+    /// It is a picture, sound or video, shown as one: what it is.
+    Media(MediaKind),
 }
+
+/// What the file page says of the item part a file is, worked out when the
+/// worker names the part or the model or the panels change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Owner {
+    /// The part.
+    pub(crate) part: FilePart,
+    /// The line naming it, such as `Hero’s sprite sheet`.
+    pub(crate) line: String,
+    /// The panel that shows the item, as its id, title and the selection
+    /// that takes the item; `None` when no panel does.
+    pub(crate) panel: Option<(String, String, String)>,
+}
+
+/// A picture, sound or video read for the file page: the file, the read
+/// of it the ask was made for, what was asked of it, and what came of it.
+pub(crate) type MediaArrival = (String, u64, FileAsk, Result<FileMedia, String>);
 
 /// A version of the file on disk the editor has not taken, because the user
 /// has unsaved edits.
@@ -75,6 +99,12 @@ pub(crate) struct OpenFile {
     pub(crate) refusal: Option<String>,
     /// The comparison the user asked for.
     pub(crate) compare: Option<Compare>,
+    /// For a picture, sound or video, the item part it is, as the page
+    /// names it, once the worker said and when one is.
+    pub(crate) owner: Option<Owner>,
+    /// How many times it was read: a picture, sound or video read again is
+    /// shown afresh.
+    pub(crate) reads: u64,
 }
 
 impl OpenFile {
@@ -91,6 +121,16 @@ impl OpenFile {
             updated_by: None,
             refusal: None,
             compare: None,
+            owner: None,
+            reads: 0,
+        }
+    }
+
+    /// What it is, when it is a picture, sound or video.
+    pub(crate) fn media(&self) -> Option<MediaKind> {
+        match self.read_only {
+            Some(ReadOnly::Media(media)) => Some(media),
+            _ => None,
         }
     }
 
@@ -105,8 +145,10 @@ impl OpenFile {
             FileContent::Text(text) => (text, None),
             FileContent::TooLarge { size, head } => (head, Some(ReadOnly::TooLarge(size))),
             FileContent::Binary { size } => (String::new(), Some(ReadOnly::Binary(size))),
+            FileContent::Media { media, .. } => (String::new(), Some(ReadOnly::Media(media))),
             FileContent::Missing => (String::new(), None),
         };
+        self.reads += 1;
         self.text.clone_from(&text);
         self.saved = text;
         self.read_only = read_only;
@@ -120,6 +162,9 @@ impl OpenFile {
 pub(crate) struct Files {
     /// The files.
     pub(crate) open: BTreeMap<String, OpenFile>,
+    /// Pictures, sounds and videos read for the file page, not yet given
+    /// to it.
+    media: Vec<MediaArrival>,
 }
 
 impl Files {
@@ -210,6 +255,36 @@ impl Files {
             file.saved_at = Some(now);
             file.refusal = None;
         }
+    }
+
+    /// The worker said which item part the picture, sound or video at
+    /// `path` is, if one.
+    pub(crate) fn owner(&mut self, path: &str, part: Option<FilePart>, panels: &Panels) {
+        if let Some(file) = self.open.get_mut(path) {
+            file.owner = part.map(|part| owner::named(part, panels));
+        }
+    }
+
+    /// The model or the panels changed: name each file's owner again, as
+    /// they say it now.
+    pub(crate) fn owners_again(&mut self, panels: &Panels) {
+        for file in self.open.values_mut() {
+            file.owner = file
+                .owner
+                .take()
+                .map(|owner| owner::named(owner.part, panels));
+        }
+    }
+
+    /// What was asked of a picture, sound or video arrived.
+    pub(crate) fn media_read(&mut self, arrival: MediaArrival) {
+        self.media.push(arrival);
+    }
+
+    /// The pictures, sounds and videos read since the file page last took
+    /// them.
+    pub(crate) fn take_media(&mut self) -> Vec<MediaArrival> {
+        std::mem::take(&mut self.media)
     }
 
     /// The comparison of the file at `path` arrived.

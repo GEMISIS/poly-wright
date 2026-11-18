@@ -19,14 +19,27 @@ pub(crate) fn load(
     item: &str,
     slot: &str,
 ) -> Result<DecodedImage, String> {
-    let path = part_path(store, item, slot)?;
-    match decode::load(root, &path, MAX_PICTURE_BYTES) {
+    let path = part_path(root, store, item, slot)?;
+    let missing = || format!("{item}'s {slot} isn't made yet.");
+    decoded(decode::load(root, &path, MAX_PICTURE_BYTES), missing)
+}
+
+/// The pixels `load` came to, or why there are none: `missing` for a file
+/// that isn't there.
+pub(crate) fn decoded(
+    load: PictureLoad,
+    missing: impl FnOnce() -> String,
+) -> Result<DecodedImage, String> {
+    match load {
         PictureLoad::Ready(picture) => Ok(DecodedImage {
             width: picture.width,
             height: picture.height,
             rgba: picture.rgba,
         }),
-        PictureLoad::Missing => Err(format!("{item}'s {slot} isn't made yet.")),
+        PictureLoad::Missing => Err(missing()),
         PictureLoad::Failed(why) => Err(why),
     }
 }
+
+#[cfg(test)]
+mod tests;

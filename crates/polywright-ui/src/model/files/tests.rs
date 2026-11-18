@@ -17,6 +17,60 @@ fn files_with(content: FileContent) -> Files {
     files
 }
 
+#[test]
+fn a_picture_opens_read_only_as_media_with_the_part_it_is() {
+    let picture = FileContent::Media {
+        size: 10,
+        media: MediaKind::Picture,
+    };
+    let mut files = files_with(picture.clone());
+    let open = file(&files);
+    assert_eq!(open.read_only, Some(ReadOnly::Media(MediaKind::Picture)));
+    assert_eq!(open.media(), Some(MediaKind::Picture));
+    assert_eq!((open.reads, open.owner.as_ref()), (1, None));
+    assert!(!open.dirty());
+    let part = FilePart {
+        item: "sprite/hero".to_owned(),
+        slot: "sheet".to_owned(),
+    };
+    let mut panels = Panels::default();
+    files.owner(PATH, Some(part.clone()), &panels);
+    files.owner("not-open.png", Some(part.clone()), &panels);
+    let named = file(&files).owner.clone().unwrap();
+    assert_eq!(
+        (named.part, named.line.as_str(), named.panel),
+        (part.clone(), "hero\u{2019}s sheet", None),
+        "named by its id while the model names it nothing"
+    );
+    assert!(files.get("not-open.png").is_none());
+    // Named again, by its title, once the model says it.
+    let mut model = polywright_core::worker::ModelSnapshot::default();
+    model
+        .pickable
+        .push("sprite", "sprite/hero", "Hero", Default::default());
+    panels.model = std::sync::Arc::new(model);
+    files.owners_again(&panels);
+    assert_eq!(
+        file(&files).owner.as_ref().unwrap().line,
+        "Hero\u{2019}s sheet"
+    );
+    files.owner(PATH, None, &panels);
+    files.owners_again(&panels);
+    assert_eq!(file(&files).owner, None);
+    files.changed(PATH, picture, None, 1.0);
+    assert_eq!(file(&files).reads, 2, "read again");
+    assert_eq!(files_with(text("a")).get(PATH).unwrap().media(), None);
+}
+
+#[test]
+fn what_is_read_of_a_media_file_waits_for_the_page_to_take_it() {
+    let mut files = Files::default();
+    let arrival = (PATH.to_owned(), 3, FileAsk::Track, Err("gone".to_owned()));
+    files.media_read(arrival.clone());
+    assert_eq!(files.take_media(), [arrival]);
+    assert_eq!(files.take_media(), []);
+}
+
 fn file(files: &Files) -> &OpenFile {
     files.get(PATH).expect("open")
 }

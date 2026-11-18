@@ -27,6 +27,13 @@
 //! and reads as being made, never made, until it holds. The staging folder
 //! is removed, so only the part's files land; a task that didn't succeed
 //! has it removed too ([`clear`]).
+//!
+//! A change of what the part has lands the same way, so its sheet meets
+//! its contract by construction. The pictures PolyWright staged for it to
+//! redraw from are in a folder of the staging folder, never read as
+//! frames. A frame it didn't redraw keeps the frame it had, and its line
+//! names each one ([`changed_line`]): the part never reads as changed whole
+//! when it was changed in part.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -35,7 +42,7 @@ use std::path::Path;
 use image::RgbaImage;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::animation::files::{self, Animation};
-use polywright_core::kind::animation::job::{AnimationJob, KeyPose, PREVIOUS, STAGING};
+use polywright_core::kind::animation::job::{AnimationJob, KeyPose, OLD, PREVIOUS, STAGING};
 use polywright_core::kind::contracts::files::unlinked;
 use polywright_core::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, ImageSpec, Layout};
 use polywright_core::task::RunOutput;
@@ -63,12 +70,14 @@ pub(super) fn clear(dir: &Path) {
 }
 
 /// Each file in the staging folder of the copy at `dir`, by name in
-/// order, with its bytes.
+/// order, with its bytes. Its [`OLD`] folder holds what PolyWright put
+/// there for a change to redraw from, never a picture the run drew.
 fn staged(dir: &Path) -> Vec<(String, std::io::Result<Vec<u8>>)> {
     let folder = dir.join(STAGING);
     let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
     let mut names: Vec<String> = entries
         .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name != OLD)
         .collect();
     names.sort();
     names
@@ -173,7 +182,10 @@ fn place(
     if drawn.key.is_some() {
         animation.key = drawn.key.take();
     } else if job.key == KeyPose::Draw {
-        notes.push("The key pose wasn't drawn, so the part keeps the one it had.".to_owned());
+        notes.push(match job.key_missing {
+            true => "The key pose wasn't drawn, so the part still has none.".to_owned(),
+            false => "The key pose wasn't drawn, so the part keeps the one it had.".to_owned(),
+        });
     }
     let mut placed = 0;
     for plan in &job.states {
@@ -228,6 +240,55 @@ fn place(
         }
     }
     placed
+}
+
+/// What `job` planned that the run didn't draw (`drawn`), in words: its
+/// key pose, when it was to redraw one the part has, then each frame, as
+/// `walk frame 3`.
+fn not_redrawn(job: &AnimationJob, drawn: &Drawn) -> Vec<String> {
+    let mut missing = Vec::new();
+    if job.key == KeyPose::Draw && drawn.key.is_none() && !job.key_missing {
+        missing.push("its key pose".to_owned());
+    }
+    for plan in &job.states {
+        let lacks = plan
+            .frames
+            .iter()
+            .filter(|n| !drawn.frames.contains_key(&(plan.name.clone(), **n)));
+        missing.extend(lacks.map(|n| format!("{} frame {n}", plan.name)));
+    }
+    missing
+}
+
+/// What a change of `key`'s `slot` kept, in a line: how many of the frames
+/// `job` planned were redrawn (`placed`), and those that weren't
+/// (`unchanged`), kept as they were, so the part never reads as changed
+/// whole when it is changed in part; of a part that had no key pose,
+/// whether the run drew one (`key_drawn`). `repairing` says when it breaks
+/// its contract.
+fn changed_line(
+    (key, slot): (&ItemKey, &str),
+    (job, (placed, key_drawn), unchanged): (&AnimationJob, (usize, bool), &[String]),
+    repairing: &str,
+) -> String {
+    let planned: usize = job.states.iter().map(|plan| plan.frames.len()).sum();
+    let new_key = match (job.key, job.key_missing, key_drawn) {
+        (KeyPose::Draw, true, true) => {
+            " It had no key pose, so its new one was drawn from its first frame."
+        }
+        (KeyPose::Draw, true, false) => {
+            " It had no key pose, and none was drawn: it still has none."
+        }
+        _ => "",
+    };
+    let kept = match unchanged.is_empty() {
+        true => String::new(),
+        false => format!(" Not redrawn, so as they were: {}.", unchanged.join(", ")),
+    };
+    format!(
+        "Changed {key}'s {slot}: {placed} of the {planned} frames redrawn with the change, with \
+         the index.{new_key}{kept}{repairing}"
+    )
 }
 
 impl crate::service::Service {
@@ -292,6 +353,8 @@ impl crate::service::Service {
             return None;
         }
         let mut animation = files::read(dir, &item, &slot.name, spec);
+        // A change keeps what the run didn't redraw as it was, and says so.
+        let (unchanged, key_drawn) = (not_redrawn(job, &drawn), drawn.key.is_some());
         let placed = place(&mut animation, (job, spec), drawn, notes);
         // The sheet has a row per state in the spec's order, whatever
         // order the states were drawn in (a repair draws the ones a run
@@ -335,22 +398,35 @@ impl crate::service::Service {
                     item: key.clone(),
                     slot: slot.name.clone(),
                     errors,
+                    file: None,
                     sha256: index.map(|part| part.blob.sha256.clone()),
                 });
-                " It doesn't hold to its contract yet, so its agent is repairing it."
+                // After a change, a repair that would make the whole part
+                // again never starts ([`crate::animate`]).
+                let index = files::load_index(dir, &item, &slot.name).map(|(_, index)| index);
+                let part = (&key, slot.name.as_str());
+                self.repairing_words(landing.record, part, (spec, index.as_ref()))
             }
         };
         let planned: usize = job.states.iter().map(|plan| plan.frames.len()).sum();
-        let new_key = match job.key_missing {
-            true => " It had no key pose, so a new one was drawn first.",
-            false => "",
-        };
-        record(landing, key.clone(), item, notes).then(|| Landed {
-            line: format!(
-                "Kept as {key}: {placed} of the {planned} frames planned, with the \
-                 index.{new_key}{repairing}"
+        let line = match job.change {
+            true => changed_line(
+                (&key, &slot.name),
+                (job, (placed, key_drawn), &unchanged),
+                repairing,
             ),
-        })
+            false => {
+                let new_key = match job.key_missing {
+                    true => " It had no key pose, so a new one was drawn first.",
+                    false => "",
+                };
+                format!(
+                    "Kept as {key}: {placed} of the {planned} frames planned, with the \
+                     index.{new_key}{repairing}"
+                )
+            }
+        };
+        record(landing, key.clone(), item, notes).then_some(Landed { line })
     }
 }
 

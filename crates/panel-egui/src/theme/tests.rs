@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn status_words_have_their_colors() {
     let theme = Theme::dark();
-    for word in ["ready", "OK", "done", "passed", "made", "idle"] {
+    for word in ["ready", "OK", "done", "passed", "succeeded", "made", "idle"] {
         assert_eq!(theme.status(word), theme.ok, "{word}");
     }
     for word in ["working", "running", "pending", "queued", "busy"] {
@@ -22,7 +22,7 @@ fn status_words_have_their_colors() {
     ] {
         assert_eq!(theme.status(word), theme.warn, "{word}");
     }
-    for word in ["failed", "error", "broken", "blocked"] {
+    for word in ["failed", "timed_out", "error", "broken", "blocked"] {
         assert_eq!(theme.status(word), theme.error, "{word}");
     }
     assert_eq!(theme.status("info"), theme.info);

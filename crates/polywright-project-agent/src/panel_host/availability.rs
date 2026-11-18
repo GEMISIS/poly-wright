@@ -12,8 +12,9 @@
 //! Each `command` item is kept the same way, by its key (`command/<id>`,
 //! which no agent id is): whether the program it names is there
 //! ([`super::runner::unavailable`]), for its run buttons. It is looked at
-//! when the project opens, when the command items change, and on Check
-//! again or a press.
+//! when the project opens, when the command items change, on Check again
+//! or a press, and when a run ends: a build's run makes the program
+//! another command runs, so its button comes on without asking again.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -21,6 +22,7 @@ use std::sync::Mutex;
 use polywright_backend::BackendStatus;
 use polywright_core::capability::CapabilityStatus;
 use polywright_core::capability::resolve::StageNeed;
+use polywright_core::command::CommandCategory;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::worker::Event;
 
@@ -75,6 +77,15 @@ pub(crate) fn changes_availability(event: &Event) -> bool {
 }
 
 impl Service {
+    /// Why a run of `spec` could not start, by the run's own check
+    /// ([`super::runner::unavailable`]): `None` when it could.
+    pub(crate) fn cannot_start(
+        &self,
+        spec: &polywright_core::command::CommandSpec,
+    ) -> Option<String> {
+        super::runner::unavailable(&self.project.root, &self.surroundings.apps, spec)
+    }
+
     /// Why no agent can run, as the task runner was last found (a check
     /// never probes it: what probes it says so with [`Event::Setup`]);
     /// `None` while it was never looked at.
@@ -121,9 +132,19 @@ impl Service {
         }
         let commands = self.command_items();
         let root = &self.project.root;
+        // Another command that builds the project, by its title: what may
+        // make a program that isn't there yet.
+        let build = |key: &str| {
+            commands
+                .iter()
+                .find(|(other, spec)| {
+                    other != key && matches!(spec.category, CommandCategory::Make)
+                })
+                .map(|(_, spec)| spec.label())
+        };
         for (key, spec) in commands.iter().filter(|(key, _)| wanted(key)) {
             if let Some(why) = super::runner::unavailable(root, &self.surroundings.apps, spec) {
-                found.insert(key.clone(), why);
+                found.insert(key.clone(), super::runner::with_build(why, build(key)));
             }
         }
         let known = |id: &str| {

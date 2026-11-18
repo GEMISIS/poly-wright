@@ -54,6 +54,7 @@ fn pictures(host: FakeHost, part: SlicePart) -> Vec<Option<TextureId>> {
             playback: Default::default(),
             fill: false,
             alone: false,
+            screen: None,
             kind: None,
         };
         out.lock()

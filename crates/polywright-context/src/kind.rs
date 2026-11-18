@@ -34,7 +34,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use animation::{AnimationSpec, AnimationState, AnimationStorage};
+pub use choices::ChoiceField;
 pub use contracts::{PartSpec, spec_field};
+pub use filter::{ItemFilter, Misfit};
+pub use names::{FieldRefusal, NAMING_FIELDS};
 pub use panel_spec::contract::image::ImageSpec;
 pub use panel_spec::contract::tile_sheet;
 pub use panel_spec::contract::{Contract, ContractError, ContractRef};
@@ -231,6 +234,16 @@ pub struct RefDef {
     /// What it links to.
     #[serde(default)]
     pub description: String,
+    /// Which of the kind's items it takes, written `where` (`{role:
+    /// monster}`, `{role: [monster, boss]}`): a picker offers only those,
+    /// and a link to another is refused ([`filter`]). Empty takes every
+    /// one.
+    #[serde(
+        default,
+        rename = "where",
+        skip_serializing_if = "ItemFilter::is_empty"
+    )]
+    pub filter: ItemFilter,
 }
 
 /// Where a kind's files go in the project: a folder, and a file name
@@ -352,14 +365,18 @@ impl fmt::Display for KindRef {
     }
 }
 
-/// Why a project kind was left out of the catalog.
+/// Why a project kind was left out of the catalog, or, when `kept`, what
+/// is wrong with a kind the catalog still has: a ref whose `where` no
+/// longer fits the kind it links to.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the kind {kind:?} can't be used: {message}")]
+#[error("the kind {kind:?}{}: {message}", if *.kept { "" } else { " can't be used" })]
 pub struct KindProblem {
     /// The kind's id.
     pub kind: String,
     /// What is wrong with it.
     pub message: String,
+    /// Whether the kind is kept all the same.
+    pub kept: bool,
 }
 
 /// The core kinds PolyWright keeps itself, which panels read as items
@@ -639,6 +656,7 @@ fn link(name: &str, kind: Option<&str>, many: bool, description: &str) -> RefDef
         kind: kind.map(|id| KindId(id.to_owned())),
         many,
         description: description.to_owned(),
+        filter: ItemFilter::default(),
     }
 }
 
@@ -814,6 +832,10 @@ fn schema_problem(error: &FieldError) -> String {
 pub struct KindCatalog {
     /// Every kind, resolved, by id.
     kinds: BTreeMap<KindId, KindDef>,
+    /// Each ref whose `where` no longer fits the kind it links to, by its
+    /// kind and name, with what is wrong ([`filter`]): the kind is kept, and
+    /// the `where` takes what it still can.
+    stale: BTreeMap<(KindId, String), String>,
 }
 
 impl Default for KindCatalog {
@@ -830,6 +852,7 @@ impl KindCatalog {
                 .into_iter()
                 .map(|kind| (kind.id.clone(), kind))
                 .collect(),
+            stale: BTreeMap::new(),
         }
     }
 
@@ -840,7 +863,12 @@ impl KindCatalog {
     /// fails is left out, with why, and so is one whose refs name a kind
     /// that was left out. Extending only core kinds, which extend nothing,
     /// is what keeps inheritance free of cycles; refs may form cycles (a
-    /// shot names its characters, a character its shots).
+    /// shot names its characters, a character its shots). A ref whose
+    /// `where` doesn't fit the kind it links to keeps its kind: the problem
+    /// is listed, `kept`, and the ref takes what it still can, so changing
+    /// one kind never takes another away. So does a kind a form's
+    /// buttons can add nothing valid to: a list
+    /// no row starts for, or a default that breaks its field's rules.
     pub fn with_project(project: Vec<KindDef>) -> (Self, Vec<KindProblem>) {
         let mut catalog = Self::core();
         let mut problems = Vec::new();
@@ -879,6 +907,8 @@ impl KindCatalog {
             let resolved = catalog.resolve(kind);
             catalog.kinds.insert(resolved.id.clone(), resolved);
         }
+        problems.extend(catalog.check_wheres());
+        problems.extend(catalog.check_starts());
         (catalog, problems)
     }
 
@@ -1102,6 +1132,7 @@ fn problem(kind: &KindDef, message: String) -> KindProblem {
     KindProblem {
         kind: kind.id.to_string(),
         message,
+        kept: false,
     }
 }
 
@@ -1129,10 +1160,15 @@ pub fn leviath_registry(rows: &BTreeMap<String, MimeRow>) -> Result<MimeRegistry
 
 pub mod adopt;
 pub mod animation;
+mod choices;
 pub mod contracts;
+pub mod enlarge;
+pub mod filter;
 pub mod lint;
+mod names;
 mod paths;
 pub mod pieces;
+mod starts;
 mod view;
 
 #[cfg(test)]

@@ -12,7 +12,8 @@
 //!   `read_item`, `read_asset` (the composite picture, or its layer stack),
 //!   `describe_part` (a part's contract and spec), `check_made` (a file the
 //!   run's own media stage made, measured and held to a part's contract,
-//!   through the made desk) and `check_model` (the
+//!   through the made desk), `check_part` (a file the run wrote, held so) and
+//!   `check_model` (the
 //!   kind design check, for the model designer).
 //!   Reading an item pins the version the run saw: what it proposes about
 //!   the item is held if the item changes after.
@@ -34,8 +35,12 @@
 //!   project, only for the panels the run was given and as many new ones
 //!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
 //!   a written panel and judge its screenshot, and waits for the verdict
-//!   (the look desk). A panel designer's run ([`Access::Design`])
-//!   gets these and the reading tools, and proposes nothing.
+//!   (the look desk). `read_panel_spec` reads a panel's spec as it is, and
+//!   `write_doc` writes a text document under `docs/` (a diagram's
+//!   Mermaid source, each diagram parsed first) in the run's copy
+//!   (the `docs` module); the plan stage records with `plan_main` what a panel is
+//!   for. A panel designer's run ([`Access::Design`]) gets these and the
+//!   reading tools, and proposes nothing.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -54,7 +59,7 @@ use polywright_core::item::projected::WithCore;
 use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
 
-use crate::look_desk::{self, LOOK_POLL, LOOK_WAIT, LookRequest, Looked, panel_hash};
+use crate::look_desk::LOOK_WAIT;
 use crate::spec_fixes::{Rounds, coach};
 
 /// The MCP version answered when a client offers none.
@@ -78,7 +83,7 @@ pub const COMMAND: &str = "context-mcp";
 pub const SERVER: &str = "items";
 
 /// The tools that read.
-pub const READ_TOOLS: [&str; 8] = [
+pub const READ_TOOLS: [&str; 9] = [
     "describe_registry",
     "describe_catalog",
     "find_items",
@@ -86,12 +91,14 @@ pub const READ_TOOLS: [&str; 8] = [
     "read_asset",
     "describe_part",
     "check_made",
+    "check_part",
     "check_model",
 ];
 
 /// The tools that stage a proposal.
-pub const PROPOSE_TOOLS: [&str; 8] = [
+pub const PROPOSE_TOOLS: [&str; 9] = [
     "propose_create",
+    "propose_copy",
     "propose_set_field",
     "propose_set_asset",
     "propose_link",
@@ -112,6 +119,9 @@ pub const WRITTEN_TOOL: &str = "check_written";
 
 /// The panel designer's plan stage's way to plan nothing, saying why.
 pub const NO_PLAN_TOOL: &str = "no_plan";
+
+/// The panel designer's plan stage's record of what a panel is for.
+pub const MAIN_TOOL: &str = "plan_main";
 
 /// The slice run's one write.
 pub const REPLACE_TOOL: &str = "propose_replacement";
@@ -167,7 +177,14 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
             names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS).chain(&[JOIN_TOOL]))
         }
         Access::Design => {
-            let own = [&NO_PLAN_TOOL, &WRITTEN_TOOL, &LOOK_TOOL];
+            let own = [
+                &NO_PLAN_TOOL,
+                &WRITTEN_TOOL,
+                &LOOK_TOOL,
+                &MAIN_TOOL,
+                &READ_SPEC_TOOL,
+                &DOC_TOOL,
+            ];
             names.extend(PANEL_TOOLS.iter().chain(own));
         }
     }
@@ -374,7 +391,7 @@ impl Run {
 /// only, and listed with the rest, so a writer finds `agent/<id>` and a
 /// spec bound to it checks. A proposal about one is refused: its kind is
 /// locked.
-fn core_view(project: &Path) -> Store {
+pub(crate) fn core_view(project: &Path) -> Store {
     let state: Arc<dyn polywright_core::store::StateStore> =
         Arc::new(polywright_core::store::FsStateStore::new(project));
     let view = WithCore::new(state, leviath_core::mime::MimeRegistry::builtin()).listing_core();
@@ -421,6 +438,7 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "read_asset" => read_asset(&run, args),
         "describe_part" => parts::describe_part(&run, args),
         "check_made" => parts::check_made(&run, args, crate::made_desk::MADE_WAIT),
+        "check_part" => parts::check_part(&run, args),
         JOIN_TOOL => join::media_join(&run, args, crate::made_desk::MADE_WAIT),
         "check_panel_spec" => check_panel(&run, args).map(|checked| {
             let clean = checked.errors.is_empty();
@@ -432,6 +450,9 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "write_panel_spec" => write_panel(&run, args),
         WRITTEN_TOOL => Ok(answered(written::check_written(run.staged.dir(), args))),
         NO_PLAN_TOOL => written::no_plan(run.staged.dir(), args).map(answered),
+        MAIN_TOOL => written::plan_main(&run, args).map(answered),
+        DOC_TOOL => docs::write_doc(&run, args),
+        READ_SPEC_TOOL => docs::read_panel_spec(&run, args),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
@@ -476,8 +497,7 @@ fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
             format!("there is no item {key}"),
         )
     })?;
-    let root = run.store.root();
-    let item = polywright_context::query::slice_item(&record, &catalog, root.as_deref());
+    let item = run.store.slice_item(&record, &catalog);
     // What it proposes from now on is guarded by what it saw.
     run.desk.fed.insert(key, record.version);
     run.staged.write_desk(&run.desk).map_err(failed)?;
@@ -649,140 +669,14 @@ fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
     ], "isError": false}))
 }
 
-/// What a propose tool asks: the mutation, what to do about duplicates,
-/// where it goes and its note.
-type Asked = (Mutation, OnDuplicate, Placement, String);
-
-/// The mutation the propose tool `name` asks for with `args`, each read
-/// whole into its typed arguments ([`args`]): where it goes is the run's
-/// default only when it says none.
-/// A slice run is never answered one but `propose_annotate`: its access
-/// gives it no other ([`tool_names`]).
-fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
-    let placed = |placement: Option<Placement>| placement.unwrap_or(run.desk.placement);
-    let asked =
-        |mutation, placement, note| Ok((mutation, OnDuplicate::Ask, placed(placement), note));
-    match name {
-        "propose_create" => {
-            let args::Create {
-                kind,
-                id,
-                fields,
-                on_duplicate,
-                placement,
-                note,
-            } = args::parse(args)?;
-            let mutation = Mutation::CreateItem { kind, id, fields };
-            Ok((mutation, on_duplicate.into(), placed(placement), note))
-        }
-        "propose_set_field" => {
-            let args::SetField {
-                item,
-                path,
-                value,
-                placement,
-                note,
-            } = args::parse(args)?;
-            asked(Mutation::SetField { item, path, value }, placement, note)
-        }
-        "propose_set_asset" => {
-            let args::SetAsset {
-                item,
-                slot,
-                path,
-                placement,
-                note,
-            } = args::parse(args)?;
-            let bytes = wrote(run, &path)?;
-            parts::holds_contract(run, (&item, &slot), (&path, &bytes))?;
-            asked(Mutation::SetAsset { item, slot, path }, placement, note)
-        }
-        "propose_link" | "propose_unlink" => {
-            let args::Link {
-                from,
-                link,
-                to,
-                placement,
-                note,
-            } = args::parse(args)?;
-            let mutation = match name == "propose_link" {
-                true => Mutation::AddLink { from, link, to },
-                false => Mutation::RemoveLink { from, link, to },
-            };
-            asked(mutation, placement, note)
-        }
-        "propose_annotate" => {
-            let args::Annotate {
-                item,
-                note,
-                region,
-                placement,
-            } = args::parse(args)?;
-            let mutation = Mutation::Annotate {
-                item,
-                note: note.clone(),
-                region,
-            };
-            asked(mutation, placement, note)
-        }
-        "propose_layer" => {
-            let args::Layer {
-                item,
-                slot,
-                layer,
-                placement,
-                note,
-            } = args::parse(args)?;
-            asked(
-                Mutation::AddEditLayer { item, slot, layer },
-                placement,
-                note,
-            )
-        }
-        _ => {
-            let args::RegisterType {
-                kind,
-                definition,
-                placement,
-                note,
-            } = args::parse(args)?;
-            asked(Mutation::RegisterType { kind, definition }, placement, note)
-        }
-    }
-}
-
-/// The file the run wrote at the project path `path`, when it wrote one:
-/// it is in its copy of the project, and not as the project has it. A slot
-/// is pointed only at a file the run made, never at another of the
-/// project's.
-fn wrote(run: &Run, path: &str) -> Result<Vec<u8>, PanelError> {
-    let at = panel_spec::path::ProjectPath::new(path)
-        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))?;
-    let copy = run
-        .desk
-        .workspace
-        .as_deref()
-        .map(|copy| copy.join(at.as_str()))
-        .filter(|file| file.symlink_metadata().is_ok_and(|meta| meta.is_file()))
-        .and_then(|file| std::fs::read(file).ok());
-    let project = run
-        .store
-        .root()
-        .and_then(|root| std::fs::read(root.join(at.as_str())).ok());
-    match copy {
-        Some(bytes) if project.as_ref() != Some(&bytes) => Ok(bytes),
-        _ => Err(PanelError::new(
-            ErrorCode::OutOfScope,
-            format!("{path} isn't a file this run wrote: point a slot only at a file you made"),
-        )),
-    }
-}
-
 /// `mutation` as the run proposes it: by its agent, from it, guarded by
 /// the version it saw of what it changes, within its scope.
 pub(crate) fn envelope(run: &Run, mutation: Mutation, on_duplicate: OnDuplicate) -> Envelope {
     let base = match &mutation {
         Mutation::CreateItem { .. } | Mutation::RegisterType { .. } => None,
+        // A copy into a new item changes none there is: the item copied
+        // is only read.
+        Mutation::CopyItem { onto: None, .. } => None,
         other => run.base(other.subject()),
     };
     let mut envelope = Envelope::new(mutation, run.desk.actor(), run.desk.origin())
@@ -803,7 +697,7 @@ fn stage(
     selection: Option<Region>,
 ) -> Result<Value, PanelError> {
     let envelope = envelope(run, mutation, on_duplicate);
-    let warning = judge(run, std::slice::from_ref(&envelope))?;
+    let Judged { warning, copied } = judge(run, std::slice::from_ref(&envelope))?;
     let staged = Staged::Proposal {
         envelope: Box::new(envelope),
         placement,
@@ -811,9 +705,20 @@ fn stage(
         selection,
     };
     run.staged.stage(&staged).map_err(failed)?;
-    Ok(answered(
-        json!({"staged": true, "placement": placement, "warning": warning}),
-    ))
+    let mut answer = json!({"staged": true, "placement": placement, "warning": warning});
+    // What a copy carried, and what its target left out and why.
+    if let Some(copied) = copied {
+        answer["copied"] = json!(copied);
+    }
+    Ok(answered(answer))
+}
+
+/// What judging a run's new changes came to.
+struct Judged {
+    /// What to know of one that is staged all the same.
+    warning: Option<String>,
+    /// For a copy, what it carried and what it left out, in words.
+    copied: Option<String>,
 }
 
 /// Stage each of `mutations` (one slice replacement), directly.
@@ -844,27 +749,38 @@ fn stage_all(
 
 /// Rehearse `new` after the run's staged proposals: an error when one of
 /// them would be refused for a reason the agent can fix; for a possible
-/// duplicate or a held change, which placement settles, what to know.
-fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
-    let mut envelopes: Vec<Envelope> = run
-        .staged
-        .entries()
-        .map_err(failed)?
-        .into_iter()
-        .filter_map(|staged| match staged {
-            Staged::Proposal { envelope, .. } => Some(*envelope),
-            Staged::Record { .. } => None,
-        })
-        .collect();
+/// duplicate or a held change, which placement settles, what to know. A
+/// held change is rehearsed again over the item as it is now, so being
+/// held never hides a refusal it would meet once settled (a value its
+/// part is held to, issue #331).
+fn judge(run: &Run, new: &[Envelope]) -> Result<Judged, PanelError> {
+    let mut envelopes = parts::staged(run)?;
     let earlier = envelopes.len();
     envelopes.extend(new.iter().cloned());
-    let results = run
-        .store
-        .rehearse(run.desk.workspace.as_deref(), &envelopes);
+    let files = run.desk.workspace.as_deref();
+    let results = run.store.rehearse(files, &envelopes);
+    let held = |result: &Result<_, Refusal>| matches!(result, Err(Refusal::Held { .. }));
+    if results.iter().skip(earlier).any(held) {
+        for envelope in envelopes.iter_mut().skip(earlier) {
+            envelope.base_version = None;
+        }
+        let unheld = run.store.rehearse(files, &envelopes);
+        let refused = unheld
+            .into_iter()
+            .skip(earlier)
+            .find_map(|result| match result {
+                Err(refusal @ Refusal::Rejected(_)) => Some(refusal),
+                _ => None,
+            });
+        if let Some(refusal) = refused {
+            return Err(refusal.panel_error());
+        }
+    }
     let mut warning = None;
+    let mut copied = None;
     for result in results.into_iter().skip(earlier) {
         match result {
-            Ok(_) => {}
+            Ok(applied) => copied = applied.copied.map(|copied| copied.said()).or(copied),
             Err(Refusal::PossibleDuplicate { candidates }) => {
                 let keys: Vec<String> = candidates.into_iter().map(|c| c.existing).collect();
                 warning = Some(format!(
@@ -882,7 +798,7 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
             Err(refusal) => return Err(refusal.panel_error()),
         }
     }
-    Ok(warning)
+    Ok(Judged { warning, copied })
 }
 
 /// What a panel spec checks to.
@@ -939,10 +855,38 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
     let errors = match panel_spec::yaml::parse_panel(&text) {
         Ok(spec) => {
             let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());
-            let model = crate::known_agents::KnownAgents::new(&run.store, agents);
-            let options = panel_spec::ValidateOptions::default();
-            let mut found = panel_spec::validate_all(&spec, &Catalog::builtin(), &model, &options);
+            // A document the run wrote in its copy is a file a spec binds,
+            // and a diagram bound to one must draw.
+            let docs = run
+                .desk
+                .workspace
+                .as_deref()
+                .map(crate::run_docs::RunDocs::new);
+            let mut model = crate::known_agents::KnownAgents::new(&run.store, agents);
+            if let Some(docs) = &docs {
+                model = docs.model(model);
+            }
+            // A writer can still act on what a saved panel is only told.
+            // One changing a panel in place can't: it may not take a
+            // part out, so what was there before is not its to answer for.
+            let options = panel_spec::ValidateOptions {
+                writing: !run.desk.panels_in_place,
+                ..Default::default()
+            };
+            let catalog = Catalog::builtin();
+            let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
             found.extend(crate::apply_buttons::notes(&spec, &run.store));
+            found.extend(crate::start_buttons::errors(&spec, &run.store));
+            found.extend(docs.iter().flat_map(|docs| docs.diagram_errors(&spec)));
+            let project = run.store.root();
+            let places: Vec<&Path> = run
+                .desk
+                .workspace
+                .as_deref()
+                .into_iter()
+                .chain(project.as_deref())
+                .collect();
+            found.extend(crate::run_docs::page_errors(&spec, &catalog, &places));
             coach(Some(&spec), found)
         }
         Err(error) => coach(None, vec![error]),
@@ -1034,6 +978,43 @@ fn may_write(run: &Run, copy: &Path, id: &str) -> Option<PanelError> {
     )
 }
 
+/// Why the run may not write anything for the panel `id`, or `Ok` when it
+/// may: a panel its desk names, or a new one (no panel of the project's)
+/// when its desk lets it create any.
+fn writable(run: &Run, id: &str) -> Result<(), PanelError> {
+    if run.desk.panels.iter().any(|panel| panel == id) {
+        return Ok(());
+    }
+    let existing = panel_ids(&run.store.root().unwrap_or_default());
+    let new = polywright_core::panel::valid_panel_id(id) && !existing.contains(id);
+    if new && run.desk.new_panels > 0 {
+        return Ok(());
+    }
+    let may = match run.desk.panels.is_empty() {
+        true => "none".to_string(),
+        false => run.desk.panels.join(", "),
+    };
+    Err(PanelError::new(
+        ErrorCode::OutOfScope,
+        format!(
+            "{id:?} is not a panel this run may write: the panels it may change are {may}, and \
+             it may create {}",
+            new_panels(run.desk.new_panels)
+        ),
+    )
+    .actual(id.to_owned()))
+}
+
+/// `count` new panels, in words: "no new panels", "1 new panel", "2 new
+/// panels".
+fn new_panels(count: usize) -> String {
+    match count {
+        0 => "no new panels".to_string(),
+        1 => "1 new panel".to_string(),
+        count => format!("{count} new panels"),
+    }
+}
+
 /// write_panel_spec: a clean spec for one of the run's panels, written in
 /// its copy of the project.
 fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
@@ -1043,7 +1024,8 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         notes,
     } = check_panel(run, args)?;
     let root = copy(run)?;
-    if let Some(refused) = may_write(run, root, &file.id) {
+    if let Some(refused) = may_write(run, root, &file.id).or_else(|| in_place::reworked(run, &file))
+    {
         return Err(refused);
     }
     if !errors.is_empty() {
@@ -1069,121 +1051,22 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
     Ok(answered(notes_next(answer)))
 }
 
-/// look_panel: have the panel the run wrote drawn and judged, and wait up
-/// to `wait` for the verdict ([`look_desk::ask`]). A panel judged once
-/// already is not looked at again.
-fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Value, PanelError> {
-    let args::Look { panel: id, brief } = args::parse(args)?;
-    if !polywright_core::panel::valid_panel_id(&id) {
-        return Err(PanelError::new(
-            ErrorCode::SchemaViolation,
-            format!("{id:?} is not a panel id"),
-        ));
-    }
-    let root = copy(run)?;
-    let path = polywright_core::panel::panel_path(root, storage(&run.desk), &id);
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        PanelError::new(
-            ErrorCode::BindingUnresolvable,
-            format!("there is no panel {id} written yet: write it with write_panel_spec first"),
-        )
-    })?;
-    let file = polywright_core::panel::from_text(&text)
-        .map_err(|error| PanelError::new(ErrorCode::ParseError, error.to_string()))?;
-    let request = LookRequest {
-        hash: panel_hash(&text),
-        title: file.title,
-        description: file.description,
-        brief,
-        round: 0,
-        repairing: Vec::new(),
-    };
-    Ok(match look_desk::ask(root, &id, &request, wait, LOOK_POLL) {
-        Looked::Skipped => {
-            let mut answer = json!({"looked": false, "why": LOOKED_ENOUGH});
-            if let Some(left) = look_desk::unrepaired(root, &id) {
-                answer["flagged"] = json!(left);
-                answer["next"] = json!(FLAGGED);
-            }
-            answered(answer)
-        }
-        Looked::Verdict(verdict) => {
-            let required = verdict.problems.clone();
-            let mut answer = json!(verdict);
-            if !required.is_empty() {
-                answer["required"] = json!(required);
-                answer["next"] = json!(REPAIR_FIRST);
-            }
-            answered(answer)
-        }
-    })
-}
-
-/// What a look that found problems says to do next.
-pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in \
-    `required`, write the panel again with items__write_panel_spec, then call \
-    items__look_panel once more. That look checks each of them again: the panel counts as \
-    repaired only when it finds them gone. A panel submitted with them is added flagged as \
-    unrepaired.";
-
-/// What a write says when the panel it wrote is still the one a look found
-/// problems in.
-pub(crate) const STILL_BLOCKED: &str = "This is still the panel the look found problems in: \
-    make each change in `required` and write it again before you submit.";
-
-/// What a write says once a panel a look found problems in is written
-/// again, and may be looked at once more.
-pub(crate) const LOOK_AGAIN: &str = "Written again after its look: call items__look_panel once \
-    more. It checks each problem in `repaired` again, and the panel counts as repaired only \
-    when none is left.";
-
-/// What a write says once a panel's looks are spent and its last one found
-/// problems.
-pub(crate) const FLAGGED: &str = "Its looks are spent: the problems in `flagged` stay with the \
-    panel, which is added flagged as unrepaired. Submit it.";
-
-/// What a look at a panel whose looks are spent says.
-pub(crate) const LOOKED_ENOUGH: &str = "it was looked at as often as a panel is";
-
-/// `answer`, a clean write of the panel `id` in `root` as `text`, with what
-/// its looks asked: the problems still required when this is the file a
-/// look judged; the ones to check with one more look when its look found
-/// some and may look again; else what stays flagged.
-fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
-    let Some(verdict) = look_desk::read_verdict(root, id) else {
-        return;
-    };
-    let Some(left) = verdict.left() else {
-        return;
-    };
-    if verdict.hash == panel_hash(text) {
-        answer["required"] = json!(left);
-        answer["next"] = json!(STILL_BLOCKED);
-        return;
-    }
-    let again =
-        verdict.judged == look_desk::Judged::Repair && verdict.round.max(1) < look_desk::MOST_LOOKS;
-    match again {
-        true => {
-            answer["repaired"] = json!(left);
-            answer["next"] = json!(LOOK_AGAIN);
-        }
-        false => {
-            answer["flagged"] = json!(left);
-            answer["next"] = json!(FLAGGED);
-        }
-    }
-}
-
 mod args;
+pub(crate) mod docs;
+mod in_place;
 mod join;
+mod look;
 mod model;
 mod parts;
+mod propose;
 mod specs;
 mod written;
+pub(crate) use docs::{DOC_TOOL, READ_SPEC_TOOL};
 pub(crate) use join::{JOIN_TOOL, JOINED};
+use look::{look_panel, with_look};
+use propose::mutation;
 pub use specs::{is_read_tool, is_two_way_tool};
-pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
+pub use written::{NoPlan, PlannedMain, left_out_of, mains_of, no_plan_of, was_written};
 
 #[cfg(test)]
 pub(crate) mod tests;

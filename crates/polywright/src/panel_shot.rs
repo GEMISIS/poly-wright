@@ -1,10 +1,13 @@
 //! Written panels drawn off screen, for their visual check and preview
 //! ([`polywright_project_agent::PanelCamera`]): the panel's spec, its
 //! bindings resolved by the scene, laid out by panel-egui in PolyWright's
-//! own theme and fonts in a window of the size asked for (a panel fits its
-//! window: what doesn't fit scrolls inside its component), with the tabs
-//! the scene opens, then rendered
-//! by egui's wgpu renderer into a texture and read back as PNG.
+//! own theme and fonts in a window of the size asked for (each component
+//! at its natural height, lists taking what is left), with the tabs the
+//! scene opens, and drawn whole from its top: a panel taller than the
+//! window is drawn on, past the window's bottom, as the page scrolls to
+//! it, down to [`SHOT_MOST_HEIGHT`]. Then it is rendered
+//! by egui's wgpu renderer into a texture and read back as PNG, with what
+//! the last frame measured as cut off.
 //!
 //! It runs on the service's blocking pool, never the UI thread, on the
 //! window's own GPU device when it shares one, else on a device of its own
@@ -39,13 +42,11 @@ use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, EditPolicy};
 use pipeui_sys::{Gpu, TARGET_FORMAT, read_rgba, target_texture};
 use polywright_core::worker::TrackInfo;
-use polywright_project_agent::{PanelCamera, Scene};
+use polywright_project_agent::{
+    Measured, PanelCamera, SHOT_MOST_HEIGHT, Scene, Shot, page_height, screens_of,
+};
 use polywright_ui::theme::{self, Appearance};
 use serde_json::Value;
-
-/// How many frames a picture is laid out over: egui sizes some things
-/// from the frame before (a split's panes, a row's height).
-pub const SETTLE_FRAMES: usize = 4;
 
 /// The page's background, under the panel, as the workspace's dark one.
 const PAGE: wgpu::Color = wgpu::Color {
@@ -91,7 +92,7 @@ impl OffscreenCamera {
 impl PanelCamera for OffscreenCamera {
     /// [`PanelCamera::shoot`]; a panic while drawing is a bug in
     /// PolyWright, and fails just this picture.
-    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String> {
         let drawn = polywright_core::contain::catch(|| self.draw(scene, size));
         drawn.unwrap_or_else(|panic| Err(format!("PolyWright couldn't draw the panel: {panic}")))
     }
@@ -99,11 +100,59 @@ impl PanelCamera for OffscreenCamera {
 
 impl OffscreenCamera {
     /// [`PanelCamera::shoot`], uncaught.
-    fn draw(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn draw(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String> {
         let gpu = self.gpu()?;
-        let (shapes, textures) = lay_out(scene, (size, gpu.max_texture_side()));
-        render(&gpu, &shapes, textures.first(textures.len()), size).and_then(|rgba| png(size, rgba))
+        let laid = lay_out(scene, (size, gpu.max_texture_side()));
+        let (cut, settled) = laid.measured;
+        let page = [size[0], page_height(laid.height, size[1])];
+        let rgba = render(
+            &gpu,
+            &laid.shapes,
+            laid.textures.first(laid.textures.len()),
+            page,
+        );
+        // What the vision model is sent: the page cut at the window's height;
+        // a page of one screen is that screen, sent as it is, encoded once.
+        let cuts = screens_of(laid.height, size[1]);
+        let cut_up = |rgba: &[u8]| -> Result<Vec<Vec<u8>>, String> {
+            cuts.iter()
+                .filter(|_| cuts.len() > 1)
+                .copied()
+                .map(|(top, bottom)| {
+                    png([size[0], bottom - top], rows(rgba, size[0], (top, bottom)))
+                })
+                .collect()
+        };
+        rgba.and_then(|rgba| {
+            cut_up(&rgba).and_then(|screens| {
+                png(page, rgba).map(|png| Shot {
+                    png,
+                    screens,
+                    height: laid.height,
+                    cut,
+                    settled,
+                })
+            })
+        })
     }
+}
+
+/// The rows `top` to `bottom` of `rgba`, a picture `width` pixels wide.
+fn rows(rgba: &[u8], width: u32, (top, bottom): (u32, u32)) -> Vec<u8> {
+    let row = width as usize * 4;
+    rgba[top as usize * row..bottom as usize * row].to_vec()
+}
+
+/// What a panel laid out off screen left to draw ([`lay_out`]).
+struct Laid {
+    /// The last frame's shapes.
+    shapes: Vec<egui::epaint::ClippedPrimitive>,
+    /// Every texture change the frames made, in order.
+    textures: Deltas,
+    /// What it cut off once settled, in words, and whether it settled.
+    measured: (Vec<Measured>, bool),
+    /// How tall the whole panel is, from the window's top, in points.
+    height: u32,
 }
 
 /// A picture asked for: uploaded, and its pixels.
@@ -186,13 +235,21 @@ impl ViewHost for SceneHost<'_> {
         self.scene.model.kinds.get(kind)?.extends.clone()
     }
 
-    fn pickable(&self, kind: &str) -> Vec<(String, String)> {
-        self.scene
-            .model
-            .pickable
-            .get(kind)
-            .cloned()
-            .unwrap_or_default()
+    fn pickable(
+        &self,
+        kind: &str,
+        filter: &serde_json::Map<String, Value>,
+    ) -> std::sync::Arc<Vec<panel_spec::Pick>> {
+        self.scene.model.pickable.picks(kind, filter)
+    }
+
+    fn pick_misfit(
+        &self,
+        kind: &str,
+        filter: &serde_json::Map<String, Value>,
+        key: &str,
+    ) -> Option<String> {
+        self.scene.model.pickable.misfit(kind, filter, key)
     }
 
     fn image(&self, item: &str, slot: &str, _max_side: u32) -> Option<egui::TextureId> {
@@ -296,16 +353,19 @@ impl Drop for Deltas {
     }
 }
 
-/// Lay the panel `scene` shows out in a window of `size`, over
-/// [`SETTLE_FRAMES`] frames, in PolyWright's dark theme, its pictures
-/// uploaded as its views ask for them: the last frame's shapes, and every
-/// texture change the frames made, in order. `largest` is the longest side
+/// Lay the panel `scene` shows out in a window of `size` until it settles
+/// ([`settle`]: egui sizes a split's panes and a row's height from the
+/// frame before), in PolyWright's dark theme, its pictures uploaded as its
+/// views ask for them, and draw it whole from its top on a page as tall as
+/// the most a picture is ([`SHOT_MOST_HEIGHT`]): laid out as in the
+/// window, the part the window scrolls to drawn under it
+/// ([`PanelView::draw_whole`]). What it leaves: the last frame's shapes,
+/// every texture change the frames made, in order, what it cut off once
+/// settled ([`panel_egui::cutoff::cut_off`]), in words, with whether it
+/// settled, and how tall the whole panel is. `largest` is the longest side
 /// a picture on the camera's GPU may have: egui otherwise assumes 2048, and
 /// scales any larger picture down.
-fn lay_out(
-    scene: &Scene<'_>,
-    (size, largest): ([u32; 2], usize),
-) -> (Vec<egui::epaint::ClippedPrimitive>, Deltas) {
+fn lay_out(scene: &Scene<'_>, (size, largest): ([u32; 2], usize)) -> Laid {
     let ctx = egui::Context::default();
     theme::install(&ctx, Appearance::Dark);
     let mut view = PanelView::new(
@@ -317,8 +377,8 @@ fn lay_out(
     );
     view.set_theme(Theme::for_visuals(&ctx.global_style().visuals));
     let host = SceneHost::new(scene, &ctx);
-    let rect =
-        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
+    let page = SHOT_MOST_HEIGHT.max(size[1]);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, page as f32));
     let input = egui::RawInput {
         screen_rect: Some(rect),
         max_texture_side: Some(largest),
@@ -326,16 +386,71 @@ fn lay_out(
     };
     let mut textures = Deltas::default();
     let mut shapes = Vec::new();
-    for _ in 0..SETTLE_FRAMES {
+    let mut height = size[1];
+    let laid = settle(MOST_FRAMES, &mut || {
         let output = ctx.run_ui(input.clone(), |ui| {
-            egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+            let frame = egui::Frame::central_panel(ui.style());
+            // The room the window's scroll would give it, inside the frame.
+            let room = size[1] as f32 - frame.total_margin().sum().y;
+            view.draw_whole(Some(room));
+            frame.show(ui, |ui| {
                 view.show(ui, &host);
             });
+            // The panel as it drew itself, and the frame around it, to the
+            // nearest point: a fraction past the window is no more of it.
+            let whole = view.drawn_height() + frame.total_margin().sum().y;
+            height = whole.round().max(0.0) as u32;
         });
         textures.push(output.textures_delta);
         shapes = ctx.tessellate(output.shapes, 1.0);
+        let cut = panel_egui::cutoff::cut_off(&ctx)
+            .iter()
+            .map(measured)
+            .collect();
+        (panel_egui::cutoff::settled(&ctx), cut)
+    });
+    Laid {
+        shapes,
+        textures,
+        measured: laid,
+        height,
     }
-    (shapes, textures)
+}
+
+/// `cut` as the look reads it: its component, its words, what to do and
+/// whether it blocks.
+pub fn measured(cut: &panel_egui::cutoff::Cut) -> Measured {
+    Measured {
+        component: cut.component.clone(),
+        words: cut.words(),
+        fix: cut.fix.clone(),
+        blocks: cut.blocks,
+    }
+}
+
+/// The most frames a picture is laid out over before it is taken as it
+/// is: a layout settles over a frame or two for each level its splits go
+/// down, and real panels nest a few deep.
+pub const MOST_FRAMES: usize = 24;
+
+/// What a layout settled on, drawn by `frame` (which says whether it moved
+/// no measure, and what it cut off, in words) until a frame measures what
+/// the one before it did, at most `most` frames: what was cut off, and
+/// whether it settled. One that never settles says nothing was cut: what
+/// a frame still moving cut off is not the panel's.
+pub fn settle<T: PartialEq>(
+    most: usize,
+    frame: &mut dyn FnMut() -> (bool, Vec<T>),
+) -> (Vec<T>, bool) {
+    let mut before: Option<Vec<T>> = None;
+    for _ in 0..most {
+        let (still, cut) = frame();
+        if still && before.as_ref() == Some(&cut) {
+            return (cut, true);
+        }
+        before = Some(cut);
+    }
+    (Vec::new(), false)
 }
 
 /// The view state that opens each tab row at its path on the tab `tabs`

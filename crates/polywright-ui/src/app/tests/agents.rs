@@ -27,6 +27,7 @@ fn route() -> ModelRoute {
 
 fn built_in(id: &str, name: &str) -> AgentSummary {
     AgentSummary {
+        models_note: None,
         built_in: true,
         read_only: false,
         ..agent(id, name)
@@ -61,12 +62,14 @@ fn every_agent() -> Vec<AgentSummary> {
     vec![
         built_in("coder", "Coder"),
         AgentSummary {
+            models_note: None,
             needs: vec![obj_need()],
             route: Some(route()),
             status: Some(CapabilityStatus::Available { route: route() }),
             ..agent("mesh-checker", "Mesh checker")
         },
         AgentSummary {
+            models_note: None,
             description: String::new(),
             read_only: false,
             needs: vec![png.clone()],
@@ -74,6 +77,7 @@ fn every_agent() -> Vec<AgentSummary> {
             ..agent("thumbs", "Thumbnail maker")
         },
         AgentSummary {
+            models_note: None,
             needs: vec![png],
             route: Some(route()),
             status: Some(CapabilityStatus::Unknown),
@@ -151,6 +155,7 @@ fn a_blocked_stage_is_named_with_only_its_own_needs_and_stand_ins_are_a_soft_not
         &["audio/*", "video/*"],
     );
     let designer = AgentSummary {
+        models_note: None,
         needs: vec![images.clone(), sound.clone()],
         status: Some(CapabilityStatus::Unknown),
         stages: vec![
@@ -165,6 +170,7 @@ fn a_blocked_stage_is_named_with_only_its_own_needs_and_stand_ins_are_a_soft_not
         ..agent("sound-designer", "Sound Designer")
     };
     let waiting = AgentSummary {
+        models_note: None,
         needs: vec![sound.clone()],
         status: Some(CapabilityStatus::NeedsProvider { offer: offer() }),
         stages: vec![stage(
@@ -532,4 +538,17 @@ fn a_card_alone_replaces_the_empty_chat() {
     rig.harness.run();
     assert!(!rig.has_label("WHAT I CAN HELP WITH"));
     assert!(rig.has_label("Accept Mesh checker"));
+}
+
+#[test]
+fn an_agent_whose_models_are_picked_for_each_task_says_so_where_its_model_is() {
+    let mut rig = on_agents_page();
+    let editor = AgentSummary {
+        models_note: Some("Picked for each file".to_string()),
+        ..built_in("media-editor", "Media editor")
+    };
+    rig.emit(Event::Agents(vec![editor]));
+    rig.harness.run();
+    assert!(rig.has_label("Picked for each file"));
+    assert!(!rig.has_label("Your default model"));
 }

@@ -888,6 +888,30 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn answered_models(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<Vec<String>>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::answered_models(&live.client, &run_id, &stage, timeout).await
+        })
+    }
+
+    fn failed_on(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::failed_on(&live.client, &run_id, &stage, timeout).await
+        })
+    }
+
     fn run_file(
         &self,
         run_id: String,
@@ -898,6 +922,17 @@ impl Backend for LeviathBackend {
             // A file can be large: it gets a spawn's patience, not a query's.
             let timeout = self.sidecar.timings().spawn;
             inspect::run_file(&live.client, &run_id, &file, timeout).await
+        })
+    }
+
+    fn run_parts(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::RunPart>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::run_parts(&live.client, &run_id, timeout).await
         })
     }
 
@@ -978,6 +1013,9 @@ impl Backend for LeviathBackend {
 
 #[cfg(test)]
 mod mock_tests;
+
+#[cfg(test)]
+mod schema_pin_tests;
 
 #[cfg(test)]
 #[path = "lib_tests.rs"]

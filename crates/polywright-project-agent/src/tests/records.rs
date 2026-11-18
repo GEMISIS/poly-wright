@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Attachment, FileContext, Message, MessageContent, Role};
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
@@ -25,7 +25,7 @@ pub(crate) fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result: (!files.is_empty()).then(|| TaskResult {
@@ -55,7 +55,7 @@ pub(crate) fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
 pub(crate) fn decision(n: usize, status: DecisionStatus) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId(format!("dec_{n}")),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: None,
         task: None,
         summary: format!("Decision {n}"),
@@ -80,7 +80,7 @@ pub(crate) fn message(role: Role, content: MessageContent) -> TranscriptRecord {
             panel: None,
             attachments: Vec::new(),
             file: None,
-            at: Utc::now(),
+            at: Timestamp::now(),
             content,
         },
     }

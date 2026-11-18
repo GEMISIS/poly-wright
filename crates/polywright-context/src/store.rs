@@ -48,7 +48,7 @@ mod undo;
 
 pub use ops::record::effects as record_effects;
 pub use ops::text::MAX_FILE_TEXT_BYTES;
-pub use rehearse::rehearse;
+pub use rehearse::{rehearse, rehearsed_item};
 
 /// What to do when an item being created may already exist.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +166,16 @@ impl Envelope {
         self.on_duplicate = choice;
         self
     }
+
+    /// A run's proposal the person accepted (from the inbox, or as
+    /// "theirs" on a held change's card): applied as the agent's still,
+    /// but no longer fenced by the run's scope. The scope held what the run
+    /// could propose; the person is the asker, and their yes to this very
+    /// change wins, a value a part is held to included.
+    pub fn accepted(mut self) -> Self {
+        self.scope = None;
+        self
+    }
 }
 
 /// A field two merged items both had, with different values. The
@@ -202,6 +212,100 @@ pub struct Applied {
     /// survivor's, so the conflict resolver offers a rebase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept_working: Vec<String>,
+    /// For a copy, what it carried and what it left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied: Option<Box<Copied>>,
+}
+
+/// What a copy ([`Mutation::CopyItem`]) carried from one item to another,
+/// by the target's names, and what it left out, by the source's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    /// The item copied.
+    pub from: String,
+    /// The item it was copied to: the new one, or the one copied onto.
+    pub to: String,
+    /// The fields it wrote on the target.
+    #[serde(default)]
+    pub fields: Vec<String>,
+    /// The parts whose files it wrote for the target.
+    #[serde(default)]
+    pub parts: Vec<String>,
+    /// The links it set on the target.
+    #[serde(default)]
+    pub links: Vec<String>,
+    /// What it left out, and why.
+    #[serde(default)]
+    pub skipped: Vec<Skipped>,
+}
+
+/// Something a copy left out ([`Copied::skipped`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Skipped {
+    /// What sort of thing it is.
+    pub what: CopyPart,
+    /// Its name on the item copied.
+    pub name: String,
+    /// Why the target did not take it, in words.
+    pub why: String,
+}
+
+/// The sorts of thing a copy carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyPart {
+    /// A field.
+    Field,
+    /// A part: the files in one slot.
+    Part,
+    /// A link.
+    Link,
+}
+
+impl CopyPart {
+    /// Its word, `field`, `part` or `link`.
+    pub fn word(self) -> &'static str {
+        match self {
+            CopyPart::Field => "field",
+            CopyPart::Part => "part",
+            CopyPart::Link => "link",
+        }
+    }
+}
+
+impl Copied {
+    /// What it left out as sentences, one each: "its field hp: a boss has
+    /// no field hp".
+    pub fn skipped_lines(&self) -> Vec<String> {
+        self.skipped
+            .iter()
+            .map(|skip| format!("its {} {}: {}", skip.what.word(), skip.name, skip.why))
+            .collect()
+    }
+
+    /// What it did, in words, for whoever asked: what it carried, by sort,
+    /// then a line for each thing it left out.
+    pub fn said(&self) -> String {
+        let sorts = [
+            ("fields", &self.fields),
+            ("parts", &self.parts),
+            ("links", &self.links),
+        ];
+        let carried: Vec<String> = sorts
+            .iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(sort, names)| format!("its {sort} {}", names.join(", ")))
+            .collect();
+        let (from, to) = (&self.from, &self.to);
+        let mut said = match carried.is_empty() {
+            true => format!("Copied nothing from {from} to {to}."),
+            false => format!("Copied {from} to {to}: {}.", carried.join("; ")),
+        };
+        for line in self.skipped_lines() {
+            said.push_str(&format!("\nLeft out {line}."));
+        }
+        said
+    }
 }
 
 /// Why a change was not made.

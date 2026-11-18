@@ -14,13 +14,16 @@
 //! as it is is still a row). Undo, versions and the scope of
 //! `ctl.field_edit` see one edit of one field, as for any other.
 
+use egui::text::{CCursor, CCursorRange};
 use egui::{Align, Id, Layout, Pos2, Response, RichText, Sense, Stroke, Ui, WidgetInfo, vec2};
-use serde_json::{Map, Value};
+use panel_spec::schema::plain::plain;
+use panel_spec::schema::start::{self, Names};
+use serde_json::Value;
 
 use super::Grid;
 use super::control::{self, Place};
 use crate::controls::{self, ButtonStyle};
-use crate::fields::{Field, FieldKind, count_rows, number_json, plural, row_noun};
+use crate::fields::{Field, FieldKind, count_rows, plural, row_noun};
 use crate::theme::Theme;
 use crate::views::table::GUTTER;
 
@@ -63,31 +66,82 @@ pub fn summary(field: &Field, columns: &[Field], rows: &[Value]) -> String {
     }
 }
 
-/// A row added to the list: each required column, and each with a
-/// default, at its default, else empty ([`empty`]); the rest left out
-/// until they are given.
-pub fn new_row(columns: &[Field]) -> Value {
-    columns
-        .iter()
-        .filter(|column| column.required || column.default.is_some())
-        .map(|column| {
-            let value = column.default.clone().unwrap_or_else(|| empty(column));
-            (column.key.clone(), value)
+/// A row added to the list of `noun`s beside `rows`, by the schema of
+/// one row (`items`): what the shared rule starts it with
+/// ([`panel_spec::schema::start`]), so it fits the list's own rules (a
+/// tile whose name has a pattern is `tile_1`, not blank). Or why no row
+/// can start, as the kind's author is told it: the kind then says how
+/// one does.
+pub fn new_row(items: &Value, noun: &str, rows: &[Value]) -> Result<Value, String> {
+    let taken = |key: &str, name: &str| start::held(rows, key, name);
+    start::start(items, &Names::of_rows(noun, &taken))
+        .map(Value::Object)
+        .map_err(|error| {
+            let column = error.pointer.trim_start_matches('/');
+            format!("A {noun} can't be added: its {column:?} {}", error.message)
         })
-        .collect::<Map<String, Value>>()
-        .into()
 }
 
-/// A column's value before anyone gives one: blank text, the first
-/// option, the least number (or zero), off, or no entries.
-pub fn empty(column: &Field) -> Value {
-    match &column.kind {
-        FieldKind::Choice(options) => options.first().cloned().unwrap_or(Value::Null),
-        FieldKind::Number | FieldKind::Integer => number_json(column.min.unwrap_or(0.0)),
-        FieldKind::Bool => Value::Bool(false),
-        FieldKind::Strings | FieldKind::Chips(_) => Value::Array(Vec::new()),
-        _ => Value::String(String::new()),
+/// What the person is told under an Add button no row can start for:
+/// nothing they did, and who fixes it. The reason, in the kind's own
+/// terms, shows on hover and in the panel's problems.
+pub fn stuck_caption(noun: &str) -> String {
+    format!(
+        "A {noun} can't be added yet: this list's setup needs a fix. Ask the Project Agent to \
+         fix this panel."
+    )
+}
+
+/// What is said after a cell's problem: its list is held until it fits.
+pub const HELD: &str = "This list isn't saved until that's fixed.";
+
+/// What is wrong with the cells of `rows`, a list of `noun`s, by the
+/// schema of their list (`list`): the row, the column's key and what is
+/// wrong, once for each cell whose value the list's own rules refuse (a
+/// name off its pattern, a name another row has). Said by the cell in
+/// words for the person typing ([`plain`]: what to type, never a
+/// pattern), and a list with any is not saved until it has none
+/// ([`HELD`]): what a save would refuse is said where it is typed, not in
+/// an error over the panel.
+pub fn cell_problems(list: &Value, noun: &str, rows: &[Value]) -> Vec<(usize, String, String)> {
+    let mut found: Vec<(usize, String, String)> = Vec::new();
+    for error in panel_spec::schema::validate(list, &Value::Array(rows.to_vec())) {
+        // A cell's pointer is `/<row>/<column>`, perhaps with more after.
+        let mut tokens = error.pointer.splitn(4, '/').skip(1);
+        let at = tokens.next().and_then(|at| at.parse::<usize>().ok());
+        let Some((at, key)) = at.zip(tokens.next()) else {
+            continue;
+        };
+        if found
+            .iter()
+            .any(|(row, column, _)| *row == at && column == key)
+        {
+            continue;
+        }
+        let property = &list["items"]["properties"][key];
+        let value = &rows[at][key];
+        // A value that fits its own column breaks a rule of the list:
+        // the one it has is each row named once.
+        let said = plain(property, value).unwrap_or_else(|| {
+            let name = crate::fields::json_text(value);
+            format!("Another {noun} is already called {name}.")
+        });
+        found.push((at, key.to_owned(), format!("{said} {HELD}")));
     }
+    found
+}
+
+/// Give the text cell `id`, holding `text`, the keyboard with all of it
+/// selected: a row just added is renamed by typing, its starting name
+/// (`tile_1`) replaced, not typed after.
+fn select_all(ui: &Ui, id: Id, text: &Value) {
+    ui.memory_mut(|memory| memory.request_focus(id));
+    let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+    let end = CCursor::new(crate::fields::json_text(text).chars().count());
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
+    state.store(ui.ctx(), id);
 }
 
 /// The narrowest a column gets, by what it edits: a toggle needs a box,
@@ -207,8 +261,8 @@ pub fn apply(rows: &mut Vec<Value>, action: Action) {
 struct Outcome {
     /// What its cells changed: the row, the column's key, the new value.
     cells: Vec<(usize, String, Value)>,
-    /// A row was added.
-    added: bool,
+    /// The row that was added ([`new_row`]).
+    added: Option<Value>,
     /// A row's button was pressed.
     action: Option<Action>,
     /// The list is to be committed: a cell settled, or a row was added,
@@ -219,8 +273,8 @@ struct Outcome {
 impl Outcome {
     /// `rows` with what was done to them, or `None` when nothing was: only
     /// then are they copied.
-    fn applied(self, rows: &[Value], columns: &[Field]) -> Option<Value> {
-        if self.cells.is_empty() && !self.added && self.action.is_none() && !self.commit {
+    fn applied(self, rows: &[Value]) -> Option<Value> {
+        if self.cells.is_empty() && self.added.is_none() && self.action.is_none() && !self.commit {
             return None;
         }
         let mut rows = rows.to_vec();
@@ -228,9 +282,7 @@ impl Outcome {
         for (at, key, value) in self.cells {
             rows[at][key.as_str()] = value;
         }
-        if self.added {
-            rows.push(new_row(columns));
-        }
+        rows.extend(self.added);
         if let Some(action) = self.action {
             apply(&mut rows, action);
         }
@@ -254,6 +306,7 @@ impl Grid<'_> {
             return;
         };
         let theme = self.cx.theme;
+        let list = field.schema.as_ref().unwrap_or(&Value::Null);
         let noun = row_noun(&field.label, field.each.as_deref()).unwrap_or_else(|| "row".into());
         let shown = ui.vertical(|ui| {
             // The name sits on its header as a field's on its input.
@@ -261,7 +314,11 @@ impl Grid<'_> {
             ui.label(RichText::new(&field.label).color(theme.text));
             let want = wants(ui, columns, rows);
             let (widths, scroll) = column_widths(columns, &want, ui.available_width());
+            let start = new_row(&list["items"], &noun, rows);
+            let problems = cell_problems(list, &noun, rows);
             let table = Table {
+                start: &start,
+                problems: &problems,
                 theme,
                 id,
                 columns,
@@ -279,8 +336,12 @@ impl Grid<'_> {
             }
         });
         let commit = shown.inner.commit;
-        if let Some(value) = shown.inner.applied(rows, columns) {
-            self.edited(field, value, commit);
+        if let Some(value) = shown.inner.applied(rows) {
+            // Held as a draft while a cell breaks the list's rules: the
+            // cell says what is wrong, and nothing is sent to be refused.
+            let fits =
+                rows_of(&value).is_some_and(|rows| cell_problems(list, &noun, rows).is_empty());
+            self.edited(field, value, commit && fits);
         }
     }
 }
@@ -293,6 +354,10 @@ struct Table<'a> {
     widths: &'a [f32],
     /// What one row is, as "tile".
     noun: &'a str,
+    /// The row Add adds ([`new_row`]), or why it can't add one.
+    start: &'a Result<Value, String>,
+    /// What is wrong with its cells ([`cell_problems`]).
+    problems: &'a [(usize, String, String)],
 }
 
 impl Table<'_> {
@@ -304,6 +369,18 @@ impl Table<'_> {
             self.header(ui);
         }
         ui.spacing_mut().item_spacing.y = self.theme.gap;
+        // The row Add just added, until it is drawn: its first text cell
+        // is given the keyboard, its starting text selected.
+        let fresh_id = self.id.with("fresh");
+        let fresh: Option<usize> = ui.data(|data| data.get_temp(fresh_id));
+        let renamed = self
+            .columns
+            .iter()
+            .find(|column| column.kind == FieldKind::Text)
+            .map(|column| column.key.as_str());
+        if fresh.is_some_and(|fresh| fresh < count) {
+            ui.data_mut(|data| data.remove::<usize>(fresh_id));
+        }
         for (at, row) in rows.iter().enumerate() {
             ui.horizontal_top(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
@@ -315,13 +392,27 @@ impl Table<'_> {
                         ui.spacing_mut().item_spacing.x = spacing;
                         let id = self.id.with(at).with(&column.key);
                         let name = format!("{} {}", column.label, at + 1);
-                        let value = row.get(&column.key).unwrap_or(&Value::Null);
+                        let value = column.held(row.get(&column.key)).unwrap_or(&Value::Null);
+                        if fresh == Some(at) && renamed == Some(column.key.as_str()) {
+                            select_all(ui, id, value);
+                        }
                         let edit = control::control(ui, column, id, Place::Cell(&name), value);
                         if let Some(edit) = edit {
                             if edit.changed {
                                 outcome.cells.push((at, column.key.clone(), edit.value));
                             }
                             outcome.commit |= edit.commit;
+                        }
+                        let wrong = self
+                            .problems
+                            .iter()
+                            .find(|(row, key, _)| *row == at && *key == column.key);
+                        if let Some((_, _, why)) = wrong {
+                            ui.label(
+                                RichText::new(why)
+                                    .size(self.theme.caption_size)
+                                    .color(self.theme.error),
+                            );
                         }
                     });
                 }
@@ -341,12 +432,27 @@ impl Table<'_> {
             );
         }
         let add = format!("Add {}", self.noun);
-        if controls::button(ui, &add, ButtonStyle::Secondary, true).clicked() {
-            // Committed at once, at its defaults: a row the user adds and
+        // Never a row the list's own rules refuse: a list no row can
+        // start for says why instead of failing when pressed.
+        let pressed = controls::button(ui, &add, ButtonStyle::Secondary, self.start.is_ok());
+        match self.start {
+            // Committed at once, as it starts: a row the user adds and
             // leaves as it is still counts (live run 2026-11-10's tile set
             // was refused for having no tiles).
-            outcome.added = true;
-            outcome.commit = true;
+            Ok(row) if pressed.clicked() => {
+                outcome.added = Some(row.clone());
+                outcome.commit = true;
+                ui.data_mut(|data| data.insert_temp(fresh_id, count));
+            }
+            Ok(_) => {}
+            Err(why) => {
+                ui.label(
+                    RichText::new(stuck_caption(self.noun))
+                        .size(self.theme.caption_size)
+                        .color(self.theme.text_tertiary),
+                )
+                .on_hover_text(why);
+            }
         }
         outcome
     }

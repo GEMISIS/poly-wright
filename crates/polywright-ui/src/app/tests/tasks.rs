@@ -166,6 +166,7 @@ fn asking_with(prompt: &str, door: Door, options: Vec<polywright_core::AnswerCho
         prompt: prompt.to_string(),
         door,
         options,
+        call: None,
     });
     rig.harness.run();
     decide_later(&mut rig);
@@ -731,6 +732,7 @@ fn the_tasks_tab_groups_tasks_by_what_they_need() {
         prompt: "Go?".to_string(),
         door: Door::TwoWay,
         options: Vec::new(),
+        call: None,
     });
     rig.harness.run();
     decide_later(&mut rig);
@@ -921,6 +923,7 @@ fn a_task_s_details_take_its_request_and_say_how_many_help() {
         prompt: "Run tests?".to_string(),
         door: Door::OneWay,
         options: Vec::new(),
+        call: None,
     });
     rig.harness.run();
     decide_later(&mut rig);

@@ -20,13 +20,13 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{CreateSpecialistArgs, SpecialistDraft};
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent, StageChoices};
 use polywright_core::agent_versions::{self, AgentChange};
 use polywright_core::capability::choices::stage_options;
 use polywright_core::capability::lookup::ModelSnapshot;
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
@@ -349,10 +349,10 @@ fn built_in(definition: &SpecialistDefinition) -> ProjectSpecialist {
         produces: Vec::new(),
         regions: Vec::new(),
         route: None,
-        model_reason: String::new(),
+        model_reason: crate::specialists::models_note(definition).unwrap_or_default(),
         graph: definition.graph.clone(),
         stages: Vec::new(),
         roles: definition.roles.clone(),
-        created_at: DateTime::<Utc>::UNIX_EPOCH,
+        created_at: Timestamp::UNIX_EPOCH,
     }
 }

@@ -1,6 +1,6 @@
 //! Conversations with the Project Agent.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{BlobRef, Part};
 use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
@@ -42,15 +42,24 @@ pub enum ConversationKind {
     ProjectAgent,
     /// The Project Creator's interview, in this mode.
     Creator(CreatorMode),
+    /// The Panel Proposer's, about one panel proposal
+    /// ([`crate::panel_proposal`]): a conversation of its own, beside the
+    /// project's, shown in the proposal's window and kept with it.
+    PanelProposal,
 }
 
 impl ConversationKind {
     /// Whether this is the Project Creator's interview, in either mode.
     pub fn is_creator(self) -> bool {
         match self {
-            Self::ProjectAgent => false,
+            Self::ProjectAgent | Self::PanelProposal => false,
             Self::Creator(_) => true,
         }
+    }
+
+    /// Whether this is the Panel Proposer's conversation about a proposal.
+    pub fn is_proposal(self) -> bool {
+        self == Self::PanelProposal
     }
 }
 
@@ -82,7 +91,7 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     /// When it was written.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What it says.
     pub content: MessageContent,
 }
@@ -125,6 +134,24 @@ pub struct FileContext {
     /// the whole file.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub selection: String,
+    /// For a picture, sound or video, its media type, such as
+    /// `image/png`: the Project Agent can't read it as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<String>,
+    /// The item part the file is, when one is: its maker makes it again,
+    /// and the media editor changes it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<FilePart>,
+}
+
+/// The item part a project file is: the item's key and the part's slot,
+/// such as `sprite/hero` and `sheet`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FilePart {
+    /// The item, as `kind/id`.
+    pub item: String,
+    /// The part's slot.
+    pub slot: String,
 }
 
 /// The most of a selection a message carries, in bytes.
@@ -139,6 +166,8 @@ impl FileContext {
             path: path.to_owned(),
             lines: Some((first, last)),
             selection: selection.get(..end).unwrap_or_default().to_owned(),
+            media: None,
+            part: None,
         }
     }
 
@@ -148,6 +177,18 @@ impl FileContext {
             path: path.to_owned(),
             lines: None,
             selection: String::new(),
+            media: None,
+            part: None,
+        }
+    }
+
+    /// A message about the whole of the picture, sound or video `path`, of
+    /// the media type `media`, which is the item part `part` when one.
+    pub fn media(path: &str, media: &str, part: Option<FilePart>) -> Self {
+        Self {
+            media: Some(media.to_owned()),
+            part,
+            ..Self::whole(path)
         }
     }
 
@@ -298,24 +339,24 @@ pub const SUMMARY_CHARS: usize = 200;
 
 /// A task's summary as the chat shows it: a line a person reads, and, when
 /// the summary is an agent's JSON answer, that answer as pretty JSON for a
-/// Details disclosure. What follows the answer's first whole JSON value (a
-/// stray `}`, a closing fence, a note) is passed over, as the agent
-/// creator's own check passes it over. Anything else is shown as it is.
+/// Details disclosure. Where the JSON is, and what may follow it (a stray
+/// `}`, a closing fence, a note), is decided as an agent's page decides it
+/// ([`crate::report::answer::find`]). Broken JSON, such as an answer cut
+/// short, puts its text behind Details. Anything else is shown as it is.
 pub fn shown_summary(summary: &str) -> (String, Option<String>) {
-    let trimmed = summary.trim();
-    let first = || {
-        let mut values = serde_json::Deserializer::from_str(trimmed).into_iter();
-        values.next().and_then(Result::ok)
-    };
-    let json: Option<serde_json::Value> = (trimmed.starts_with('{') || trimmed.starts_with('['))
-        .then(first)
-        .flatten();
-    let Some(value) = json else {
-        return (summary.to_string(), None);
-    };
-    let details = serde_json::to_string_pretty(&value).unwrap_or_default();
-    (one_line(&value), Some(details))
+    use crate::report::answer::{Found, find};
+    match find(summary) {
+        Found::Json { value, .. } => {
+            let details = serde_json::to_string_pretty(&value).unwrap_or_default();
+            (one_line(&value), Some(details))
+        }
+        Found::Broken => (FINISHED.to_string(), Some(summary.trim().to_string())),
+        Found::Text => (summary.to_string(), None),
+    }
 }
+
+/// The line an answer reads as when nothing in it says what it did.
+const FINISHED: &str = "Finished. See Details.";
 
 /// The line a model design (`{verdict, kinds}`, the model designer's
 /// answer) reads as: the kinds it designed, by name, and what its review
@@ -340,9 +381,22 @@ fn kinds_line(value: &serde_json::Value) -> Option<String> {
     Some(format!("Designed {named}; {review}."))
 }
 
-/// The line a JSON answer reads as: a design names its agent, and a model
-/// design its kinds ([`kinds_line`]); otherwise its first summary,
-/// description, title or link.
+/// The line a project agent's checked report reads as: its verdict in
+/// words; and a coder's, its outcome, unless that is blank. `None` for any
+/// other answer.
+fn verdict_line(value: &serde_json::Value) -> Option<String> {
+    match crate::report::answer::report(value)? {
+        crate::report::TaskReport::Checked(report) => Some(format!("{}.", report.verdict.said())),
+        crate::report::TaskReport::Code(report) => {
+            Some(report.outcome).filter(|outcome| !outcome.trim().is_empty())
+        }
+    }
+}
+
+/// The line a JSON answer reads as: a design names its agent, a model
+/// design its kinds ([`kinds_line`]), and a report its verdict or outcome
+/// ([`verdict_line`]); otherwise its first summary, description, title or
+/// link.
 fn one_line(value: &serde_json::Value) -> String {
     let text = |key: &str| {
         value[key]
@@ -353,10 +407,13 @@ fn one_line(value: &serde_json::Value) -> String {
     let line = match (text("name"), value.get("graph"), kinds_line(value)) {
         (Some(name), Some(_), _) => format!("Designed the {name} agent."),
         (_, _, Some(kinds)) => kinds,
-        _ => ["summary", "description", "title", "issue_url", "url"]
-            .into_iter()
-            .find_map(text)
-            .map_or_else(|| "Finished. See Details.".to_string(), str::to_string),
+        _ => match verdict_line(value) {
+            Some(line) => line,
+            None => ["summary", "description", "title", "issue_url", "url"]
+                .into_iter()
+                .find_map(text)
+                .map_or_else(|| FINISHED.to_string(), str::to_string),
+        },
     };
     let first = line.lines().next().unwrap_or_default();
     match first.chars().count() > SUMMARY_CHARS {
@@ -437,7 +494,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_message_round_trips() {
-        let at = DateTime::from_timestamp(1_700_000_000, 5).unwrap();
+        let at = Timestamp::from_unix(1_700_000_000, 5).unwrap();
         for (index, content) in every_content().into_iter().enumerate() {
             let message = Message {
                 id: MessageId(format!("msg_{index}")),
@@ -472,7 +529,7 @@ mod tests {
             panel: None,
             attachments: vec![attachment.clone()],
             file: None,
-            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             content: MessageContent::Text {
                 text: "this".into(),
             },
@@ -577,6 +634,7 @@ mod tests {
                 ConversationKind::Creator(CreatorMode::ExistingProject),
                 r#"{"creator":"existing_project"}"#,
             ),
+            (ConversationKind::PanelProposal, r#""panel_proposal""#),
         ];
         for (kind, json) in kinds {
             assert_eq!(serde_json::to_string(&kind).unwrap(), json);
@@ -594,6 +652,10 @@ mod tests {
         assert!(!ConversationKind::ProjectAgent.is_creator());
         assert!(ConversationKind::Creator(CreatorMode::NewProject).is_creator());
         assert!(ConversationKind::Creator(CreatorMode::ExistingProject).is_creator());
+        // The Panel Proposer's is neither's, and only its own is a proposal's.
+        assert!(!ConversationKind::PanelProposal.is_creator());
+        assert!(ConversationKind::PanelProposal.is_proposal());
+        assert!(!ConversationKind::ProjectAgent.is_proposal());
     }
 
     #[test]
@@ -605,7 +667,7 @@ mod tests {
             panel: None,
             attachments: Vec::new(),
             file: None,
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
             },
@@ -623,7 +685,7 @@ mod tests {
             panel: Some("roadmap".to_string()),
             attachments: Vec::new(),
             file: None,
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
             },
@@ -657,7 +719,7 @@ mod tests {
                 (12, 18),
                 "const a = 1;",
             ))),
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "why?".to_string(),
             },
@@ -669,6 +731,30 @@ mod tests {
         assert_eq!(back, message);
         let whole = serde_json::to_value(FileContext::whole("README.md")).unwrap();
         assert_eq!(whole, serde_json::json!({"path": "README.md"}));
+    }
+
+    #[test]
+    fn a_message_about_a_media_file_keeps_its_type_and_part() {
+        let part = FilePart {
+            item: "sprite/hero".to_owned(),
+            slot: "sheet".to_owned(),
+        };
+        let owned = FileContext::media("art/hero.png", "image/png", Some(part));
+        let json = serde_json::to_value(&owned).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "path": "art/hero.png",
+                "media": "image/png",
+                "part": {"item": "sprite/hero", "slot": "sheet"},
+            })
+        );
+        let back: FileContext = serde_json::from_value(json).unwrap();
+        assert_eq!(back, owned);
+        assert_eq!(owned.label(), "hero.png");
+        let loose = FileContext::media("sfx/jump.wav", "audio/wav", None);
+        assert_eq!(loose.part, None);
+        assert_eq!(loose.lines, None);
     }
 
     #[test]
@@ -739,6 +825,26 @@ mod tests {
         );
         let unlisted = r#"{"verdict": "approve", "summary": "No kinds."}"#;
         assert_eq!(shown_summary(unlisted).0, "No kinds.");
+        // Issue #265: a project agent's checked report says its verdict,
+        // and the coder's its outcome.
+        let checked =
+            r##"{"verdict": "fail", "findings": [], "report": "# Report", "beyond_focus": []}"##;
+        assert_eq!(shown_summary(checked).0, "Its own check failed.");
+        let code = crate::report::CodeReport::example();
+        assert_eq!(
+            shown_summary(&code).0,
+            "<one sentence: what the change does now>"
+        );
+        // A coder's report with a blank outcome says nothing empty.
+        let mut blank: serde_json::Value = serde_json::from_str(&code).unwrap();
+        blank["outcome"] = " ".into();
+        assert_eq!(shown_summary(&blank.to_string()).0, FINISHED);
+        // A report cut short puts its text behind Details.
+        let cut = "{\n  \"verdict\": \"fa";
+        assert_eq!(
+            shown_summary(cut),
+            (FINISHED.to_string(), Some(cut.to_string()))
+        );
     }
 
     #[test]

@@ -80,28 +80,31 @@ pub(crate) fn unsaved(item: &ItemKey, slot: &str) -> String {
 
 /// That the project's kinds have no `kind` any more, so `what` can't be
 /// made, and what brings a kind back: an undo in History of the change
-/// that removed it, or a panel for its items, which has the model designer
-/// design it again for the user to add ([`crate::kinds_first`]).
+/// that removed it, or a panel for its items, whose proposal lists the kind
+/// for the user to approve with it.
 fn kind_gone(kind: &str, what: &str) -> String {
     format!(
         "The project's kinds have no {kind} kind any more, so {what} can't be made. Undo the \
-         change that removed it in History, or ask for a panel for {kind} items, which has the \
-         kind designed again for you to add."
+         change that removed it in History, or ask for a panel for {kind} items: its proposal \
+         lists the kind for you to approve with the panel."
     )
 }
 
-/// That the kind `def`'s own `slot` spec is at fault, where the kind is
-/// kept, and who can correct it. Live run 7 (2026-11-11) was told to "ask
-/// the Project Agent to fix the kind": nothing in PolyWright changes an
-/// existing kind, so the Project Agent sent a coder, which could do
-/// nothing.
+/// That the kind `def`'s own `slot` spec is at fault, and what is true of
+/// it: the value is the kind's, for every item, and nothing in PolyWright
+/// changes a kind after setup yet, though History undoes a change to it.
+/// Live run 7 (2026-11-11) was told to "ask the Project Agent to fix the
+/// kind": nothing in PolyWright changes an existing kind, so the Project
+/// Agent sent a coder, which could do nothing. Live run 9 sent the user to
+/// edit the kind's file under `.polywright/` by hand, which no one is sent
+/// to do.
 fn kind_fault(def: &KindDef, slot: &str) -> String {
     let named = def.name.to_lowercase();
     format!(
         "The {named} kind's own {slot} spec has a problem, so no {named}'s {slot} can be made. \
-         The kind is kept in .polywright/kinds/{}.yaml, and nothing in PolyWright changes an \
-         existing kind yet: correct it there, or undo the change to it in History.",
-        def.id
+         Its values are the kind's, the same for every item, and changing a kind after setup is \
+         not something PolyWright does yet; if a change to the kind caused it, undo that change \
+         in History."
     )
 }
 

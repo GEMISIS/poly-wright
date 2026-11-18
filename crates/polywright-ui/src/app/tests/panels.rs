@@ -5,6 +5,7 @@
 //! the panel is made of; and nothing reaches the worker that the user did
 //! not do.
 
+use polywright_core::clock::Timestamp;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -386,6 +387,8 @@ fn ask(run: u64, can_remember: bool) -> RunAsk {
         scripts: Vec::new(),
         category: "check".to_owned(),
         can_remember,
+        asked_in: None,
+        panel_title: "Brand Assets".to_owned(),
     }
 }
 
@@ -550,6 +553,9 @@ fn approvals_runs_and_refusals_have_their_controls() {
             state: panel_spec::ActionState::Done,
             title: "Tests".to_owned(),
             since_ms: 1,
+            said: String::new(),
+            output: String::new(),
+            step: None,
         }],
     }));
     settle(&mut rig);
@@ -845,7 +851,7 @@ fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
         ),
         target: None,
         diff: String::new(),
-        created: chrono::Utc::now(),
+        created: Timestamp::now(),
     };
     rig.emit(Event::Inbox(vec![waiting]));
     settle(&mut rig);
@@ -1093,6 +1099,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             Ok(polywright_core::worker::TrackInfo {
                 duration_ms: Some(3_000),
                 peaks: vec![0.2, 0.9, 0.4],
+                sound: None,
             }),
         ),
         (
@@ -1100,6 +1107,7 @@ fn every_surface_is_filled_through_the_web_host_and_the_worker() {
             Ok(polywright_core::worker::TrackInfo {
                 duration_ms: Some(4_000),
                 peaks: Vec::new(),
+                sound: None,
             }),
         ),
     ] {

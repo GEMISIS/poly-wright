@@ -155,7 +155,8 @@ fn values_are_checked_keyword_by_keyword() {
         "/fixed: it must be 1",
         "/tags: it needs at least 1 items",
         "/pair/1: no value is allowed here",
-        "/extra: the property \"extra\" is not allowed",
+        // No name near it: what it takes, so the next try needn't guess.
+        "/extra: the property \"extra\" is not allowed; it takes fixed, mode, name, pair, port, tags",
         ": it may have at most 6 properties",
     ];
     for line in want {
@@ -542,4 +543,33 @@ fn humanize_reads_snake_kebab_and_camel_case() {
     assert_eq!(humanize("brand-asset"), "Brand asset");
     assert_eq!(humanize("x"), "X");
     assert_eq!(humanize(""), "");
+}
+
+#[test]
+fn plurals_read_as_english() {
+    assert_eq!(plural("brand asset"), "brand assets");
+    assert_eq!(plural("playtest"), "playtests");
+    assert_eq!(plural("box"), "boxes");
+    assert_eq!(plural("sketch"), "sketches");
+    assert_eq!(plural("story"), "stories");
+    assert_eq!(plural("day"), "days");
+    assert_eq!(plural("y"), "ys");
+}
+
+#[test]
+fn a_list_marked_unique_by_a_name_holds_each_name_once() {
+    let schema = json!({"type": "array", "x-unique": "name",
+        "items": {"type": "object", "properties": {"name": {"type": "string"}}}});
+    assert_eq!(check(&schema), Ok(()));
+    let rows = json!([
+        {"name": "grass"}, {"name": ""}, {"name": "sand"}, {"name": ""}, {}, {"name": "grass"}
+    ]);
+    assert_eq!(
+        messages(schema.clone(), rows),
+        ["/5/name: \"grass\" is used again: each needs its own name"]
+    );
+    assert_eq!(
+        messages(schema, json!([{"name": "a"}, {"name": "b"}])),
+        Vec::<String>::new()
+    );
 }

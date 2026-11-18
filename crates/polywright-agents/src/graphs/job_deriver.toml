@@ -51,10 +51,22 @@ description = "How the project's work flows, one step a line, and who does each 
 binds = [{ region = "workflow" }]
 
 [[graph.inputs]]
+name = "current_jobs"
+type = { kind = "text", multiline = true }
+description = "When the jobs are worked out again: the jobs there are (id, title, what, need, kinds, files, agents, commands) and which panel covers which. Not there the first time."
+binds = [{ region = "current_jobs" }]
+
+[[graph.inputs]]
 name = "project_map"
 type = { kind = "text", multiline = true }
 description = "What the project holds and how its work is done: its domains, areas, commands, docs and conventions."
 binds = [{ region = "project_map" }]
+
+[[graph.inputs]]
+name = "proposal"
+type = { kind = "text", multiline = true }
+description = "While the project is set up: the proposal the user accepted, with its starting setup, what the scaffolder was told to make."
+binds = [{ region = "proposal" }]
 
 [[graph.inputs]]
 name = "autonomy"
@@ -69,7 +81,9 @@ regions = [
     { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "5%", volatility = "stable" },
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "current_jobs", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "project_map", kind = "pinned", budget = "11%", volatility = "stable" },
+    { name = "proposal", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "tree", kind = "pinned", budget = "2%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
     # The jobs found so far, each with its evidence. The answer is written
@@ -99,7 +113,7 @@ read_files, and nothing that writes or runs a command. Never ask the user
 anything.
 
 Work backwards from what is real: the project as it is, through `kinds`,
-`workflow`, `project_map` and the files. Read a few of the real files
+`workflow`, `project_map`, `proposal` and the files. Read a few of the real files
 (read_files takes several at once): an item's record, a scene, a chapter,
 a config the work tunes. A new project is blank: it has its kinds, its
 agents, its workflow and at most a hello-world skeleton, and no items yet.
@@ -116,6 +130,34 @@ For each job the user will do again and again, settle:
   request to an agent is all it takes;
 - the kinds, files, agents and commands it touches, by the ids and paths
   the inputs give.
+One job per action, named by its verb: Build, Run, Test, Export, never
+"Build and run". Its commands are the lines one press runs, in the order
+they run (configure, then build). They run without a shell: where the
+files join steps with `&&` (`cmake -S . -B build && cmake --build
+build`), give each step as a line of its own, in that order, and never
+a line with a pipe, a redirect or a variable. Each is a whole line that does the job
+when run as it is from the project root, taken from the project's own
+files: a build preset, a script (by its path), a target its build file
+defines, a step its README states (`cmake --build --preset debug`,
+`npm run dev`, `./tools/render.sh chapter-3`, `make docs`). A line the
+starting setup in `proposal` names counts when what it runs is in the
+files (its script in the package file, its target in the build file,
+its program there); where they differ the files win, and with no files
+to check it against it counts as it stands. A tool's name
+alone only when running it alone does the job (`make` in a project with
+a Makefile), never one that only prints how to use it (`cmake`, `c++`,
+`npm`); and never a guess: when neither the files nor `proposal` name
+such a line, list no command, and say in `jobs_found` which job has none
+and why (its `no_command`, such as "no project file names a run line").
+Give no
+job to what PolyWright already shows (its tasks, decisions and agents'
+work have views of their own).
+When `current_jobs` is there, the jobs were worked out before and the
+user's panels cover them by id: keep the id and title of every job that
+still stands; change a job only where the project changed; give a new id
+only to a job that is new; leave a job out only when what it worked on is
+gone. Record each job that still stands in `jobs_found` with the id and title
+`current_jobs` gives it, and say which jobs are new.
 Cover every kind and every agent the project has: each is part of some
 job. An agent `workflow` marks "(not available: ...)" or "(not wanted:
 ...)" is not one the project has: give it no job, and no job only it was
@@ -156,12 +198,19 @@ output = { format = "json", instructions = "One JSON object, the jobs, as the sy
 system_prompt = """
 Hand back the jobs from `jobs_found`, as one JSON object (submit_output):
 - jobs: each job, the most frequent first, as {"id", "title", "what",
-  "frequency", "need", "kinds", "files", "agents", "commands"}: id in
+  "frequency", "need", "kinds", "files", "agents", "commands",
+  "no_command"}: id in
   lowercase letters, digits and dashes; title in a few words; what in a
   sentence; frequency one of constant, daily, weekly, per_item or
-  occasional; need "panel" or "agent"; the rest lists of ids, paths and
-  commands exactly as the inputs give them.
-- notes: what the user should know, in a sentence or two; "" otherwise.
+  occasional; need "panel" or "agent"; kinds, files and agents lists of
+  ids and paths exactly as the inputs give them; commands the whole lines
+  `jobs_found` holds, none when it found none; no_command, for a job
+  that runs a command (a build, a run, the tests) and has none, why in a
+  few words ("no project file names a run line"), "" for any other job.
+- notes: what the user should know, in a sentence or two, with each job
+  that has no command and why; "" otherwise.
+When `current_jobs` is there, a job `jobs_found` records under an id from it
+keeps that id and title exactly; only a job that is new gets a new id.
 If `error_report` says the study was cut off, hand back what was found and
 say so in notes.
 

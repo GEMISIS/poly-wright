@@ -15,11 +15,9 @@ use crate::backend::is_record_id;
 use crate::ids::ItemId;
 use crate::item::{Annotation, ItemKey, ItemRecord, ItemRef, PartRef, Provenance, detect_mime};
 use crate::kind::KindId;
+use crate::kind::NAMING_FIELDS;
 use crate::kind::contracts::files;
 use crate::registry;
-
-/// The fields an item's readable id is made from, first found first.
-const NAMING_FIELDS: [&str; 3] = ["name", "title", "label"];
 
 /// The longest id made from a name.
 const MAX_NAMED_ID: usize = 48;
@@ -31,6 +29,17 @@ pub(super) fn create(
     id: Option<&str>,
     fields: &Map<String, Value>,
 ) -> Result<Plan, Refusal> {
+    let kind_id = creatable(ctx, kind)?;
+    let id = match id {
+        Some(id) => named_id(id)?,
+        None => fresh_id(ctx, &kind_id, fields)?,
+    };
+    made(ctx, kind_id, id, fields)
+}
+
+/// The kind `kind` names, which must exist and be one this change may make
+/// items of: a run's scope names the kinds it may.
+pub(super) fn creatable(ctx: &Ctx<'_>, kind: &str) -> Result<KindId, Refusal> {
     let Some(def) = ctx.catalog.get(kind) else {
         let ids: Vec<String> = ctx
             .catalog
@@ -58,17 +67,28 @@ pub(super) fn create(
             .actual(kind.to_owned()),
         ));
     }
-    let kind_id = def.id.clone();
-    let id = match id {
-        Some(id) if is_record_id(id) => ItemId(id.to_owned()),
-        Some(id) => {
-            return Err(Refusal::rejected(
-                ErrorCode::SchemaViolation,
-                format!("{id:?} can't name an item: use ASCII letters, digits, \"-\" and \"_\""),
-            ));
-        }
-        None => fresh_id(ctx, &kind_id, fields)?,
-    };
+    Ok(def.id.clone())
+}
+
+/// `id` as a new item's id, which must be safe as a file's name.
+pub(super) fn named_id(id: &str) -> Result<ItemId, Refusal> {
+    match is_record_id(id) {
+        true => Ok(ItemId(id.to_owned())),
+        false => Err(Refusal::rejected(
+            ErrorCode::SchemaViolation,
+            format!("{id:?} can't name an item: use ASCII letters, digits, \"-\" and \"_\""),
+        )),
+    }
+}
+
+/// Create the item `id` of `kind_id` with `fields`, under the duplicate
+/// protocol.
+fn made(
+    ctx: &Ctx<'_>,
+    kind_id: KindId,
+    id: ItemId,
+    fields: &Map<String, Value>,
+) -> Result<Plan, Refusal> {
     let choice = ctx
         .envelope
         .map_or(OnDuplicate::Ask, |envelope| envelope.on_duplicate);
@@ -88,7 +108,7 @@ pub(super) fn create(
         };
     }
     ctx.permits(&record, MutationKind::CreateItem)?;
-    ctx.fits(&record)?;
+    ctx.fits_written(None, &record)?;
     let existing = ctx.backend.load_all_items()?;
     let found = registry::duplicates_among(&record, &ctx.catalog, &existing);
     if let Some((best, _)) = found.first() {
@@ -115,7 +135,7 @@ pub(super) fn create(
 }
 
 /// What a new item records about who made it.
-fn made_by(actor: &Actor) -> Provenance {
+pub(super) fn made_by(actor: &Actor) -> Provenance {
     let agent = match actor {
         Actor::Agent { id, .. } => Some(id.clone()),
         _ => None,
@@ -200,7 +220,7 @@ pub(super) fn set_field(
             .map_err(|message| Refusal::rejected(ErrorCode::SchemaViolation, message))?;
         record.fields = fields.as_object().cloned().unwrap_or_default();
     }
-    ctx.fits(&record)?;
+    ctx.fits_written(Some(&before), &record)?;
     let mut written = super::values::follow_fields(ctx, &before, &mut record)?;
     written.push(Write::Item(Box::new(record)));
     Ok(Plan::new(written))
@@ -318,15 +338,18 @@ fn has_link(ctx: &Ctx<'_>, kind: &str, link: &str) -> Result<bool, Refusal> {
 }
 
 /// Link `from` to `to` through `link`. Linking what is linked already
-/// changes nothing; a link that takes one item is replaced.
+/// changes nothing; a link that takes one item is replaced; an item the
+/// link's `where` doesn't take is refused, with why.
 pub(super) fn add_link(ctx: &Ctx<'_>, from: &str, link: &str, to: &str) -> Result<Plan, Refusal> {
     let before = ctx.changeable(from, MutationKind::AddLink)?;
     has_link(ctx, before.kind.as_str(), link)?;
-    let target = ctx.live(to)?.key();
+    let record = ctx.live(to)?;
+    let target = record.key();
     let linked = |r: &ItemRef| r.name == link && r.key() == target;
     if before.refs.iter().any(linked) {
         return Ok(Plan::default());
     }
+    ctx.takes(before.kind.as_str(), link, &record)?;
     let single = ctx
         .catalog
         .reference(before.kind.as_str(), link)

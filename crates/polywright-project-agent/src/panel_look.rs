@@ -3,8 +3,15 @@
 //!
 //! When a writer asks for a look (`look_panel`, through the look desk:
 //! [`crate::look_desk`]), its spec is drawn by the window's own renderer,
-//! off screen, in a window of [`SHOT_SIZE`], which a panel fits (what
-//! doesn't fit scrolls inside its component). It is drawn twice
+//! off screen, laid out in a window of [`SHOT_SIZE`] (each component at its
+//! natural height, lists taking what is left) and drawn whole from its top,
+//! past the window's bottom, as the page scrolls to it, down to
+//! [`SHOT_MOST_HEIGHT`]. The vision model is sent that page cut at the
+//! window's height into screens, each named with the points it covers
+//! ([`screens`]), and told what was left out of one cut short: a part below
+//! the first screen is judged, never taken for missing. What it
+//! holds but doesn't show is measured ([`Shot::cut`]) and told the vision
+//! model. It is drawn twice
 //! ([`PanelCamera`]): with its bindings
 //! resolved against the project's items as they are, and with every binding
 //! empty. The picture with items is kept as the panel's preview
@@ -23,7 +30,10 @@
 //! table where an editor belongs) sends the panel back to its writer with
 //! the findings as fields; polish (a duplicate heading, emphasis, spacing,
 //! alignment or naming) is kept with the panel in its task's summary for a
-//! later pass.
+//! later pass. What the camera measured as cut off sends the panel back by
+//! the measure alone, whatever the vision model made of it
+//! ([`measured::hold`]); the one cut accepted as it is, a chart too wide for
+//! the whole panel, is kept with its polish.
 //!
 //! The vision model is told what each component on screen takes, by the catalog
 //! ([`shapes`]), and which states are the runtime's: a blocking finding
@@ -66,6 +76,11 @@ use polywright_core::panel::{PanelStorage, panel_path};
 use polywright_core::worker::ModelSnapshot;
 
 mod critique;
+mod measured;
+mod screens;
+
+pub use measured::Measured;
+pub use screens::{page_height, screens_of};
 
 use crate::scene_media::{NoMedia, SceneMedia, StoreMedia};
 use crate::service::{BusyGuard, Service};
@@ -93,10 +108,11 @@ pub struct Scene<'a> {
 }
 
 /// One way a panel with tabs is drawn for its look: which tab each of its
-/// tab rows shows. A panel's header draws an entry that works on a tab's
-/// selection only while that tab is open, so a look at its first tab alone
-/// never sees the others' buttons (live run 8 sent music-and-sfx back for
-/// a Sound Designer header that its Sound Effects tab shows).
+/// tab rows shows. A panel draws an agent's status and buttons that work
+/// on a tab's selection under the strip of the tabs that show it, on
+/// those tabs alone, so a look at its first tab alone never sees the
+/// others' buttons (live run 8 sent music-and-sfx back for a Sound
+/// Designer header that its Sound Effects tab shows).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TabView {
     /// The open tabs' titles, outermost first.
@@ -185,9 +201,37 @@ fn side_by_side(parts: Vec<Vec<TabView>>) -> Vec<TabView> {
 
 /// Draws a panel headless, for its visual check and its preview.
 pub trait PanelCamera: Send + Sync {
-    /// The panel `scene` shows, laid out and drawn in a window of `size`
-    /// (width and height in points), as PNG bytes, or why it could not be.
-    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String>;
+    /// The panel `scene` shows, laid out in a window of `size` (width and
+    /// height in points) and drawn whole from its top, past the window's
+    /// bottom, as the page scrolls to it: a picture as tall as the page
+    /// ([`page_height`]), and the same cut at the window's height into the
+    /// screens the vision model is sent ([`screens_of`]). Or why it could
+    /// not be.
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String>;
+}
+
+/// A panel drawn by a [`PanelCamera`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shot {
+    /// The picture of the whole page, as PNG bytes: kept as the panel's
+    /// preview.
+    pub png: Vec<u8>,
+    /// The same cut at the window's height from the top ([`screens_of`]), as
+    /// PNG bytes: what the vision model is sent, never larger than the
+    /// window. Empty for a page of one screen, which is the picture itself,
+    /// encoded once: the picture is sent as it is.
+    pub screens: Vec<Vec<u8>>,
+    /// How tall the whole panel is, in points, from its top: the picture is
+    /// [`page_height`] of it. 0 when it was not measured.
+    pub height: u32,
+    /// What was measured as cut off once its layout settled
+    /// (`panel_egui::cutoff::Cut`): what a component holds that it doesn't
+    /// show.
+    pub cut: Vec<Measured>,
+    /// Whether its layout settled before it was drawn: when it didn't,
+    /// nothing was measured (`cut` is empty), since what a layout still
+    /// moving cuts off is not the panel's.
+    pub settled: bool,
 }
 
 /// The most tokens the vision model may spend on a critique, its reasoning included:
@@ -197,6 +241,11 @@ pub(crate) const LOOK_TOKENS: u32 = 8_000;
 
 /// The window a panel is laid out in: a laptop's workspace.
 pub const SHOT_SIZE: [u32; 2] = [1200, 800];
+
+/// The tallest a picture of a panel is drawn: three windows. A panel
+/// longer than that is drawn down to it, and the look is told how much was
+/// left out.
+pub const SHOT_MOST_HEIGHT: u32 = 3 * SHOT_SIZE[1];
 
 /// Where each panel's preview is kept, in the project: `<id>.png` with
 /// items, `<id>-empty.png` without.
@@ -210,9 +259,17 @@ pub(crate) const UNREADABLE: &str = "its spec couldn't be read, so it couldn't b
 pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 
 /// What the vision model is told to look for.
-pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app in a \
-1200x800-point window, which the panel fits: what doesn't fit scrolls inside its component. \
-First with the project's items, then with no items. The panel already passed \
+pub(crate) const RUBRIC: &str = "You review screenshots of one panel of a desktop app laid out \
+in a window 1200 points wide and 800 tall. A panel may be longer than one screen: the page \
+scrolls as a whole, and a longer panel is sent as consecutive screens of its page from the top, \
+each named with the points it covers. The screens are one page cut at the window's height: a \
+part that runs across a join continues on the next screen and is whole on the page, never a \
+finding by itself. A part below the first screen is there, not missing: judge it like any \
+other. A diagram never scrolls inside its part: it takes the height its chart needs, and the \
+page scrolls. A long list (table rows, a log, a file tree, long text, a gallery) scrolls inside \
+its own part, and so does a pane beside another: that is right and never a finding; a part too \
+small to show a useful amount of what it holds is. The screenshots come first with the \
+project's items, then with no items. The panel already passed \
 PolyWright's check of its spec against the catalog and the project's items: judge what it looks \
 like, against its brief, as a demanding product designer, and say how severe each finding is.
 Blocking (the panel is sent back for these alone):
@@ -222,10 +279,13 @@ Blocking (the panel is sent back for these alone):
 no items, nothing says what to do first.
 - broken: something is drawn broken, or shows an error.
 - unreadable: text can't be read: clipped, cut off, too faint or too small.
+- cut: something measured as cut off (listed after the screenshots), or a diagram whose chart \
+opens with part of it hidden past a faded edge, behind \"Show all\": a chart doesn't scroll \
+inside its component. Never one listed as accepted: no layout shows it whole.
 - overlapping: elements overlap, or one is stretched to fill the window (a badge or a row as \
 tall as the panel).
-- controls: a control the brief asks for is not there, or the primary action is not visible \
-without scrolling inside a component.
+- controls: a control the brief asks for is not there, or the primary action is not on the \
+first screen.
 - editor: the brief asks for an editor (pixel art, a tile map, a timeline) and the panel shows \
 a table or a form of numbers instead.
 Polish (kept with the panel for a later pass; it is accepted with them):
@@ -234,7 +294,16 @@ Polish (kept with the panel for a later pass; it is accepted with them):
 - spacing, alignment: uneven gaps, ragged edges, cramped or loose layout.
 - layout: grouping, order, or a list not beside its detail.
 - naming: labels or words that could be clearer or closer to the project's own.
-A finding that fits no blocking category is polish. Answer by calling submit_critique once: \
+A finding that fits no blocking category is polish.
+A diagram's height, and which way its chart flows, are the diagram view's, not the panel \
+file's: it takes the height its chart needs at a readable size, and the parts under it follow \
+below, on the page. Never report a diagram as too tall, as filling the window, as pushing what is \
+under it below the first screen, or as needing another split or ratio to fit the window: no \
+change to the panel's file changes that. Only a chart cut across, behind \"Show all\", is the \
+panel's to fix. What sits under a diagram and must be reached first (the panel's main buttons, \
+its picker) is the writer's: name that control as the finding's component, with a fix that moves \
+it above or beside the diagram; name the diagram only for its own drawing. Answer by calling \
+submit_critique once: \
 `ok` true when no finding is blocking; each finding with its severity, the component it is about \
 by its slot from the list you are given (or panel), what it asks for (`action`, with `pack` when \
 it adds one), the problem in a sentence, and in `fix` which prop, binding or pack to change and \
@@ -255,7 +324,7 @@ value: that is intended, so never report the unit, or that it isn't the one the 
 (bytes), as a finding. A component's caption is a small line of secondary text directly under \
 it: under a table's rows, or under its empty-state line when it has none. Each caption the panel \
 sets is listed with its words: look for it there before calling it missing, and report one that \
-is not drawn whole (clipped, cut off or out of the window). The tool buttons a pack draws are the renderer's. Ask only for what the \
+is not drawn whole (clipped or cut off). The tool buttons a pack draws are the renderer's. Ask only for what the \
 catalog allows: each component takes only the shapes listed for it, with the packs listed; never \
 ask to bind one to anything else (a file, when it takes no file), and never to add a pack it \
 carries already.";
@@ -489,13 +558,15 @@ impl Service {
         id: &str,
         request: &LookRequest,
     ) {
-        let hash = &request.hash;
+        // Said as the answer to its request, so a look after a repair
+        // that couldn't be had still says what it was to check again.
+        let unjudged = |why: &str| LookVerdict::unjudged(&request.hash, why).answering(request);
         let Some(camera) = self.camera.clone() else {
-            return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, NO_CAMERA));
+            return look_desk::write_verdict(work, id, &unjudged(NO_CAMERA));
         };
         let text = std::fs::read_to_string(panel_path(work, storage, id)).unwrap_or_default();
         let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
-            return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
+            return look_desk::write_verdict(work, id, &unjudged(UNREADABLE));
         };
         let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
@@ -520,17 +591,14 @@ impl Service {
         let runtime = self.runtime.clone();
         self.runtime.spawn_blocking(move || {
             let _guard = guard;
-            let (work, id, hash) = (
-                look.work.clone(),
-                look.id.clone(),
-                look.request.hash.clone(),
-            );
+            let (work, id, request) = (look.work.clone(), look.id.clone(), look.request.clone());
             // A bug in the look, the camera's or another, still answers the
             // writer, so it never waits on it.
             if let Err(panic) = contain::catch(|| look.run(&runtime)) {
                 tracing::error!(panel = %id, %panic, "a bug in a panel's look was contained");
                 let why = format!("PolyWright hit a bug looking at it: {panic}");
-                look_desk::write_verdict(&work, &id, &LookVerdict::unjudged(&hash, &why));
+                let verdict = LookVerdict::unjudged(&request.hash, &why).answering(&request);
+                look_desk::write_verdict(&work, &id, &verdict);
             }
         });
     }
@@ -540,27 +608,73 @@ impl Service {
 /// its tabs ([`tab_views`]), and with none.
 struct Shots {
     /// With items: which tabs were open, and the picture.
-    populated: Vec<(TabView, Vec<u8>)>,
+    populated: Vec<(TabView, Shot)>,
     /// The kinds its lists of a kind's items showed no items of, drawn
     /// with the project's items ([`note_itemless`]).
     itemless: Vec<String>,
     /// With no items, as it opens.
-    empty: Vec<u8>,
+    empty: Shot,
 }
 
 impl Shots {
-    /// Each picture with its file name, in order: with items, then empty.
-    fn named(&self) -> Vec<(String, &[u8])> {
+    /// Each shot with its file name, in order: with items, then empty.
+    fn shots(&self) -> Vec<(String, &Shot)> {
         let many = self.populated.len() > 1;
         let populated = self.populated.iter().enumerate().map(|(at, (_, shot))| {
             let name = match many {
                 true => format!("with-items-{}.png", at + 1),
                 false => "with-items.png".to_owned(),
             };
-            (name, shot.as_slice())
+            (name, shot)
         });
-        let empty = ("empty.png".to_owned(), self.empty.as_slice());
-        populated.chain([empty]).collect()
+        populated
+            .chain([("empty.png".to_owned(), &self.empty)])
+            .collect()
+    }
+
+    /// What was measured as cut off in the shots, beside them, for the
+    /// vision model; `None` when nothing was.
+    fn cut_words(&self) -> Option<String> {
+        let shots = self.shots();
+        let listed = |blocks: bool| -> Vec<String> {
+            shots
+                .iter()
+                .flat_map(|(name, shot)| {
+                    let cuts = shot.cut.iter().filter(move |cut| cut.blocks == blocks);
+                    cuts.map(move |cut| format!("- {name}: {}", cut.words))
+                })
+                .collect()
+        };
+        let (lines, accepted) = (listed(true), listed(false));
+        let unsettled: Vec<&str> = shots
+            .iter()
+            .filter(|(_, shot)| !shot.settled)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let mut words = String::new();
+        if !lines.is_empty() {
+            words.push_str(&format!(
+                "\n\nMeasured as it was drawn, not judged by eye, these show less than they \
+                 hold:\n{}\nReport each as a blocking finding on its component: what it holds \
+                 is cut off.",
+                lines.join("\n")
+            ));
+        }
+        if !accepted.is_empty() {
+            words.push_str(&format!(
+                "\n\nMeasured too, and accepted as they are (no layout of the panel shows them \
+                 whole at a readable size): never report these, nor ask for them to fit:\n{}",
+                accepted.join("\n")
+            ));
+        }
+        if !unsettled.is_empty() {
+            words.push_str(&format!(
+                "\n\nIn {} the layout was still moving when it was drawn, so nothing in it was \
+                 measured as cut off: judge it by eye.",
+                unsettled.join(", ")
+            ));
+        }
+        (!words.is_empty()).then_some(words)
     }
 
     /// What the screenshots are, in order, for the vision model.
@@ -570,17 +684,23 @@ impl Shots {
             .iter()
             .filter(|(view, _)| !view.titles.is_empty())
             .enumerate()
-            .map(|(at, (view, _))| format!("{}. the tab {}", at + 1, view.titles.join(" > ")))
+            .map(|(at, (view, _))| {
+                format!("tab view {}: the tab {}", at + 1, view.titles.join(" > "))
+            })
             .collect();
         if tabs.is_empty() {
-            return "The screenshots: with items, then empty.".to_owned();
+            return "The pictures: the panel with items, then empty. A page longer than one \
+                    screen comes as several screens, in order, as listed below."
+                .to_owned();
         }
         format!(
-            "The panel has tabs, and one screenshot with items for each, in this order:\n{}\n\
-             then one empty, on its first tab. Its header shows an entry (an agent's status, its \
-             buttons) that works on a tab's selection only while that tab is open: judge each \
-             header entry on its tab's screenshot, and the panel across all of them; what any \
-             tab shows is not missing.",
+            "The panel has tabs, and one view of it with items for each, in this order:\n{}\n\
+             then one empty, on its first tab. A view longer than one screen comes as several \
+             screens, in order, as listed below. What is above the tab strip is there on every \
+             tab. A tab's own agent status and buttons (those that work on a selection only \
+             that tab shows) sit under the strip of the tabs that show it, on those tabs alone, \
+             and such a button is off until something is picked: judge each tab on its own \
+             pictures, and the panel across all of them; what any tab shows is not missing.",
             tabs.join("\n")
         )
     }
@@ -622,12 +742,22 @@ pub(crate) fn named_agents(spec: &PanelSpec) -> Vec<String> {
 
 impl Look {
     /// Draw, keep, ask and leave the verdict: one that can't be had is left
-    /// as unjudged, so the writer never waits on it.
+    /// as unjudged, so the writer never waits on it. The measure needs no
+    /// model: a look drawn but not judged is held to what it measured, a
+    /// repair when a cut blocks.
     fn run(self, runtime: &tokio::runtime::Handle) {
         let hash = &self.request.hash;
-        let judged = self.draw().and_then(|shots| self.judge(runtime, &shots));
-        let verdict =
-            judged.unwrap_or_else(|why| LookVerdict::unjudged(hash, &why).answering(&self.request));
+        let unjudged = |why: String| LookVerdict::unjudged(hash, &why).answering(&self.request);
+        let verdict = match self.draw() {
+            Err(why) => unjudged(why),
+            Ok(shots) => self.judge(runtime, &shots).unwrap_or_else(|why| {
+                measured::hold(
+                    unjudged(why),
+                    (&shots.measured(), shots.settled()),
+                    &self.spec,
+                )
+            }),
+        };
         look_desk::write_verdict(&self.work, &self.id, &verdict);
     }
 
@@ -645,8 +775,14 @@ impl Look {
         model.unavailable = service.panels.availability.blocked();
         let named = self.spec.bindings.clone();
         let itemless = Mutex::new(Vec::new());
+        // A document the run wrote under docs/ is read from its copy, where
+        // it is until it lands.
+        let docs = crate::run_docs::RunDocs::new(&self.work);
         let slices = |binding: &Binding, state: &ViewState| {
-            let at = (service.model(), service.transforms());
+            let at = (
+                docs.store_for(binding, &named, service.model()),
+                service.transforms(),
+            );
             let slice = crate::panel_host::resolve(at, binding, state, &named);
             note_itemless(&itemless, binding, &named, &slice);
             slice
@@ -686,8 +822,8 @@ impl Look {
         let empty = self.camera.shoot(&bare, SHOT_SIZE).map_err(failed)?;
         let previews = self.root.join(PREVIEWS_DIR);
         let kept = std::fs::create_dir_all(&previews)
-            .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated[0].1))
-            .and_then(|()| std::fs::write(previews.join(format!("{id}-empty.png")), &empty));
+            .and_then(|()| std::fs::write(previews.join(format!("{id}.png")), &populated[0].1.png))
+            .and_then(|()| std::fs::write(previews.join(format!("{id}-empty.png")), &empty.png));
         if let Err(error) = kept {
             tracing::warn!(panel = %id, %error, "a panel's preview could not be kept");
         }
@@ -746,6 +882,8 @@ impl Look {
             }
         };
         let verdict = critique.verdict(&self.request, &self.spec);
+        // What was measured blocks whatever the vision model made of it.
+        let verdict = measured::hold(verdict, (&shots.measured(), shots.settled()), &self.spec);
         let (blocking, polish) = (verdict.problems.len(), verdict.polish.len());
         match blocking {
             0 => tracing::info!(panel = %id, polish, "a written panel looks right"),
@@ -764,7 +902,8 @@ impl Look {
     async fn ask(&self, shots: &Shots, cancel: &CancelToken) -> Result<Critique, String> {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
-        let said = shots.said();
+        let said = format!("{}{}", shots.said(), shots.page_words());
+        let cut = shots.cut_words();
         let itemless = shots.itemless.clone();
         let shots = shots.named();
         let blobs: Vec<(String, Arc<[u8]>)> = shots
@@ -796,6 +935,7 @@ impl Look {
         text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
         text.push_str(&itemless_words(&itemless).unwrap_or_default());
         text.push_str(&caption_words(&self.spec).unwrap_or_default());
+        text.push_str(&cut.unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request
@@ -907,4 +1047,4 @@ fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

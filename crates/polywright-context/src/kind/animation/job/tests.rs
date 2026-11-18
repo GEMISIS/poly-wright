@@ -253,6 +253,8 @@ fn staging_files_are_named_and_read_back() {
         ".pw-animation/walk-x.png",
         ".pw-animation/walk.png",
         ".pw-animation/walk-1.gif",
+        ".pw-animation/old/key.png",
+        ".pw-animation/old/walk-1.png",
     ] {
         assert_eq!(AnimationJob::unstage(other), None, "{other}");
     }
@@ -260,6 +262,13 @@ fn staging_files_are_named_and_read_back() {
 
 fn frame(value: u8) -> RgbaImage {
     RgbaImage::from_pixel(1, 1, Rgba([value, 0, 0, 255]))
+}
+
+/// The seed of [`frame`] `value`: the copy a model sees, a one pixel
+/// picture enlarged to a model's size.
+fn seen(value: u8) -> Vec<u8> {
+    let by = crate::kind::enlarge::MODEL_SIZE;
+    super::super::files::encode(&crate::kind::enlarge::enlarged(&frame(value), by))
 }
 
 #[test]
@@ -283,15 +292,14 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
         let job = plan(&ask(frame), Some(&index(3, true))).unwrap();
         job.seeds(&animation)
     };
-    let names = |seeds: Vec<(String, Vec<u8>)>| -> Vec<String> {
-        seeds.into_iter().map(|(name, _)| name).collect()
-    };
+    let names =
+        |seeds: Vec<Seed>| -> Vec<String> { seeds.into_iter().map(|seed| seed.path).collect() };
     assert_eq!(names(seeded(None)), [".pw-animation/key.png"]);
     let second = seeded(Some(2));
-    assert_eq!(second[1].0, ".pw-animation/previous.png");
-    assert_eq!(second[1].1, super::super::files::encode(&frame(1)));
+    assert_eq!(second[1].path, ".pw-animation/previous.png");
+    assert_eq!(second[1].bytes, seen(1));
     // Before the first frame, the state's last.
-    assert_eq!(seeded(Some(1))[1].1, super::super::files::encode(&frame(3)));
+    assert_eq!(seeded(Some(1))[1].bytes, seen(3));
     // A new key pose, and a state of one frame, seed nothing.
     let whole = plan(&AnimationAsk::default(), None).unwrap();
     assert!(whole.seeds(&animation).is_empty());
@@ -309,8 +317,8 @@ fn seeds_are_the_kept_key_pose_and_the_frame_before() {
     };
     let job = plan(&rest, Some(&index(1, true))).unwrap();
     let seeds = job.seeds(&lone);
-    assert_eq!(seeds[1].0, ".pw-animation/previous.png");
-    assert_eq!(seeds[1].1, super::super::files::encode(&frame(1)));
+    assert_eq!(seeds[1].path, ".pw-animation/previous.png");
+    assert_eq!(seeds[1].bytes, seen(1));
     // A state the part has no frame of is no frame to draw from.
     let mut bare = lone.clone();
     bare.states[0].frames.clear();

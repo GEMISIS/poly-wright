@@ -200,10 +200,14 @@ fn a_sound_shows_its_waveform_and_length() {
     bench.host = host;
     bench.needs.transport = true;
     let mut harness = audio(bench);
+    // With a transport, the line under the waveform keeps the name: the
+    // time is the transport's to say.
+    assert!(harness.query_by_label("jump.wav").is_some());
     assert!(
         harness
-            .query_by_label("jump.wav · 0:00.0 / 0:02.0")
-            .is_some()
+            .query_all_by_label_contains("0:00.0 / 0:02.0")
+            .next()
+            .is_none()
     );
     assert!(harness.query_by_label(NO_WAVE).is_none());
     let strip = harness
@@ -283,11 +287,52 @@ fn clips_on_the_same_lane_share_it() {
     assert_eq!(a.top(), b.top());
 }
 
+/// An item `voice/a` whose `take` slot holds `files` (path, type), in order.
+fn mixed(files: &[(&str, &str)]) -> ViewBench {
+    let mut one = item("voice", "a", json!({}));
+    for (path, mime) in files {
+        one.parts.push(SlicePart::made("take", path, mime));
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one,
+        slot: "take".into(),
+    });
+    bench.host.durations.insert("voice/a".into(), 1000);
+    bench
+}
+
 #[test]
-fn a_waveform_filling_a_short_room_shrinks_to_leave_its_caption() {
-    assert_eq!(wave_height(f32::INFINITY, true), WAVE);
-    assert_eq!(wave_height(80.0, false), WAVE);
-    assert_eq!(wave_height(500.0, true), WAVE);
-    assert_eq!(wave_height(100.0, true), 100.0 - WAVE_UNDER);
-    assert_eq!(wave_height(20.0, true), MIN_WAVE);
+fn a_sound_beside_a_cover_is_asked_for_by_its_own_place() {
+    // The bare slot means the picture, so a sound kept with one is named by
+    // its place, in either order; alone it is the slot.
+    let cases = [
+        (
+            vec![("a.wav", "audio/wav"), ("a.png", "image/png")],
+            "take#1",
+        ),
+        (
+            vec![("a.png", "image/png"), ("a.wav", "audio/wav")],
+            "take#2",
+        ),
+        (vec![("a.wav", "audio/wav")], "take"),
+    ];
+    for (files, address) in cases {
+        let harness = audio(mixed(&files));
+        let timed = harness.state().host.timed.borrow().clone();
+        assert!(!timed.is_empty());
+        let want = format!("voice/a@{address}");
+        assert!(timed.iter().all(|ask| *ask == want), "{timed:?}");
+    }
+}
+
+#[test]
+fn a_sound_with_no_transport_says_its_time_under_the_waveform() {
+    let mut bench = ViewBench::new(sound(PartStatus::Made));
+    bench.host.durations.insert("sfx/jump".into(), 2000);
+    let harness = audio(bench);
+    assert!(
+        harness
+            .query_by_label("jump.wav · 0:00.0 / 0:02.0")
+            .is_some()
+    );
 }

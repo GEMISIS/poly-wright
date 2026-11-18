@@ -20,6 +20,7 @@ pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod panel_versions;
 pub(crate) mod panels;
+pub(crate) mod proposals;
 pub(crate) mod setup;
 pub(crate) mod task_agents;
 pub(crate) mod tasks;
@@ -27,6 +28,7 @@ pub(crate) mod workspace;
 
 use polywright_audio::Cue;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::worker::PanelEvent;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
@@ -91,6 +93,8 @@ pub(crate) struct Model {
     pub(crate) panels: panels::Panels,
     /// The panels' kept versions.
     pub(crate) panel_versions: panel_versions::PanelVersions,
+    /// The project's panel proposals.
+    pub(crate) proposals: proposals::Proposals,
     /// What the worker said about attachments.
     pub(crate) attachments: attachments::Attachments,
     /// The agents' pages the user opened.
@@ -129,6 +133,7 @@ impl Default for Model {
             files: Files::default(),
             browse: browse::Browse::default(),
             panels: panels::Panels::default(),
+            proposals: proposals::Proposals::default(),
             panel_versions: panel_versions::PanelVersions::default(),
             attachments: attachments::Attachments::default(),
             agent_pages: agent_pages::AgentPages::default(),
@@ -141,6 +146,20 @@ impl Default for Model {
 }
 
 impl Model {
+    /// The conversation an event or command about `conversation` is for:
+    /// the open proposal's own when it is that one
+    /// ([`proposals::Proposals::talk`]), else the open conversation, which
+    /// takes only what is about itself.
+    fn talk(
+        &mut self,
+        conversation: &polywright_core::ConversationId,
+    ) -> &mut conversation::Conversation {
+        match self.proposals.talk(conversation) {
+            Some(talk) => talk,
+            None => &mut self.conversation,
+        }
+    }
+
     /// Apply one event from the worker, received at `now`, queueing any cue
     /// it deserves.
     pub(crate) fn apply(&mut self, event: Event, now: f64) {
@@ -204,11 +223,12 @@ impl Model {
                 self.creation.resumed(mode, steps, finished);
                 self.creation.spend = spend;
             }
-            Event::CreationPaused => {
+            Event::CreationPaused(why) => {
                 self.creation.paused = true;
+                self.creation.pause = why;
                 // Out of sight, it would wait unseen: nothing carries
                 // it on but the user.
-                self.alerts.push(Alert::SetupPaused);
+                self.alerts.push(Alert::SetupPaused(why));
             }
             Event::SetupSpent(spend) => self.creation.spend = spend,
             Event::CallsSpent(ledger) => self.tasks.calls = ledger,
@@ -221,22 +241,26 @@ impl Model {
             Event::MessageAdded {
                 conversation,
                 message,
-            } => self.conversation.added(&conversation, message),
+            } => self.talk(&conversation).added(&conversation, message),
             Event::TurnStarted { conversation, turn } => {
-                self.conversation.turn_started(&conversation, turn);
+                self.talk(&conversation).turn_started(&conversation, turn);
             }
             Event::ReplyDelta {
                 conversation,
                 turn,
                 text,
-            } => self.conversation.reply_delta(&conversation, turn, &text),
+            } => self
+                .talk(&conversation)
+                .reply_delta(&conversation, turn, &text),
             Event::ThinkingDelta {
                 conversation,
                 turn,
                 text,
-            } => self.conversation.thinking_delta(&conversation, turn, &text),
+            } => self
+                .talk(&conversation)
+                .thinking_delta(&conversation, turn, &text),
             Event::TurnFinished { conversation, turn } => {
-                self.conversation.turn_finished(&conversation, &turn);
+                self.talk(&conversation).turn_finished(&conversation, &turn);
             }
             Event::TaskUpdated(record) => {
                 // Setting up reports its own end; its tasks are part of it.
@@ -267,6 +291,7 @@ impl Model {
                 prompt,
                 door,
                 options,
+                call,
             } => {
                 let known = self.tasks.needs_input.get(&task);
                 if known.is_none_or(|old| old.interaction != interaction) {
@@ -283,6 +308,7 @@ impl Model {
                         prompt,
                         door,
                         options,
+                        call,
                     },
                 );
             }
@@ -302,7 +328,15 @@ impl Model {
             Event::PanelVersionPreview { panel, seq, diff } => {
                 self.panel_versions.previewed(panel, seq, diff.as_deref());
             }
-            Event::Panel(event) => self.panels.apply(event),
+            Event::Proposal(event) => self.proposals.apply(event),
+            Event::Panel(event) => {
+                // What names a file's owner may have changed.
+                let owners = matches!(event, PanelEvent::Model(_) | PanelEvent::Listed(_));
+                self.panels.apply(event);
+                if owners {
+                    self.files.owners_again(&self.panels);
+                }
+            }
             Event::Timeline(entries) => self.panels.timeline = Some(entries),
             Event::Inbox(entries) => self.panels.inbox = Some(entries),
             Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
@@ -366,6 +400,13 @@ impl Model {
             }
             Event::FileSaved { path, text } => self.files.saved(&path, text, now),
             Event::FileCompared { path, diff } => self.files.compared(&path, &diff),
+            Event::FileOwner { path, part } => self.files.owner(&path, part, &self.panels),
+            Event::FileMedia {
+                path,
+                read,
+                ask,
+                media,
+            } => self.files.media_read((path, read, ask, media)),
         }
     }
 
@@ -461,6 +502,7 @@ impl Model {
             | Command::InitGit
             | Command::FindModel(_)
             | Command::CorrectMediaLimit { .. }
+            | Command::ForgetSeenLimit { .. }
             => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
@@ -540,7 +582,9 @@ impl Model {
             | Command::CompareFile { .. }
             | Command::StageAttachment { .. }
             | Command::LoadAttachmentPicture { .. }
+            | Command::LoadFileMedia { .. }
             | Command::Panel(_)
+            | Command::Proposal(_)
             | Command::Browse(_)
             | Command::AgentPage(_) => {}
         }
@@ -585,7 +629,10 @@ impl Model {
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
-            Command::SendMessage { text, .. } | Command::AskAboutFile { text, .. } => {
+            Command::SendMessage {
+                conversation, text, ..
+            } => self.talk(conversation).outgoing.push(text.clone()),
+            Command::AskAboutFile { text, .. } => {
                 self.conversation.outgoing.push(text.clone());
             }
             Command::AnswerQuestion {
@@ -598,7 +645,7 @@ impl Model {
             Command::ChangeAssumption { decision, .. } => {
                 self.conversation.changing.insert(decision.clone());
             }
-            Command::StopTurn(_) => self.conversation.stopping = true,
+            Command::StopTurn(conversation) => self.talk(conversation).stopping = true,
             Command::AnswerTask { task, .. } => {
                 self.tasks.answering.insert(task.clone());
             }
@@ -645,6 +692,7 @@ impl Model {
             | Command::FindModel(_)
             | Command::LoadMediaLimits
             | Command::CorrectMediaLimit { .. }
+            | Command::ForgetSeenLimit { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. }
             | Command::ReadWorkspace => {}
@@ -662,7 +710,9 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Panel(command) => self.panels.sent(command),
-            Command::StageAttachment { .. } => {}
+            Command::StageAttachment { .. }
+            | Command::LoadFileMedia { .. }
+            | Command::Proposal(_) => {}
             Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
             Command::AgentPage(command) => self.agent_pages.sent(command),

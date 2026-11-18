@@ -481,6 +481,7 @@ fn a_kind_linking_to_a_kind_that_was_left_out_is_left_out_too() {
         kind: Some(id("second")),
         many: false,
         description: String::new(),
+        filter: ItemFilter::default(),
     });
     let mut second = bare("second");
     second.refs.push(RefDef {
@@ -488,6 +489,7 @@ fn a_kind_linking_to_a_kind_that_was_left_out_is_left_out_too() {
         kind: Some(id("third")),
         many: false,
         description: String::new(),
+        filter: ItemFilter::default(),
     });
     let (catalog, problems) = build(vec![first, second]);
     assert_eq!(problems.len(), 2, "{problems:?}");
@@ -514,6 +516,23 @@ fields = { type = "object", properties = { difficulty = { type = "integer" } } }
     let pointers: Vec<&str> = errors.iter().map(|e| e.pointer.as_str()).collect();
     assert_eq!(pointers, ["/title", "/difficulty"]);
     assert_eq!(catalog.field_errors("nope", &json!(1)), vec![]);
+    // The same, as a person is told them: by the field's name on its
+    // form, in words, each place once.
+    assert_eq!(
+        catalog.plain_field_errors("level", &json!({"title": 1, "difficulty": "hard"})),
+        [
+            "Title: This needs to be text.",
+            "Difficulty: This needs to be a whole number."
+        ]
+    );
+    assert_eq!(
+        catalog.plain_field_errors("level", &json!("not fields")),
+        ["This value doesn't fit here."]
+    );
+    assert_eq!(
+        catalog.plain_field_errors("nope", &json!(1)),
+        Vec::<String>::new()
+    );
     level.extends = None;
     level.fields = None;
     let (catalog, _) = build(vec![level]);
@@ -697,6 +716,7 @@ fn a_kinds_view_schema_shows_its_links_as_item_pickers() {
         kind,
         many: false,
         description: description.into(),
+        filter: ItemFilter::default(),
     };
     level.refs = vec![
         link("tileset", Some(id("tileset")), "The tile set"),
@@ -781,4 +801,294 @@ fn the_command_kind_says_a_declared_fails_on_is_the_only_criterion() {
         said.contains("Declared, these are the only lines that count"),
         "{said}"
     );
+}
+
+#[test]
+fn a_kind_names_its_fields_unless_it_takes_more() {
+    let open = kind(
+        r#"
+id = "bag"
+name = "Bag"
+fields = { type = "object", properties = { name = { type = "string" } }, additionalProperties = true }
+"#,
+    );
+    let shut = kind(
+        r#"
+id = "tag"
+name = "Tag"
+fields = { type = "object", properties = { label = { type = "string" }, mood = { type = "string" } }, additionalProperties = false }
+"#,
+    );
+    let (catalog, problems) = build(vec![character(), scene(), open, shut, bare("blank")]);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(catalog.field_names("character"), Some(vec!["name".into()]));
+    assert_eq!(
+        catalog.field_names("tag"),
+        Some(vec!["label".into(), "mood".into()])
+    );
+    // More allowed, nothing said, or no such kind: nothing is closed.
+    assert_eq!(catalog.field_names("bag"), None);
+    assert_eq!(catalog.field_names("blank"), None);
+    assert_eq!(catalog.field_names("ghost"), None);
+    let given = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let now = given(json!({"title": "A", "mood": "calm", "zzz": 1}));
+    // A title-like word is pointed at the kind's own, a close spelling at
+    // its field, and a stranger only gets the list.
+    assert_eq!(
+        catalog.unknown_fields("tag", &now, None),
+        [
+            "its field \"title\" is not a field of a tag, which calls it \"label\" \
+             (its fields are label, mood)",
+            "its field \"zzz\" is not a field of a tag (its fields are label, mood)",
+        ]
+    );
+    let near = given(json!({"moood": "calm"}));
+    assert_eq!(
+        catalog.unknown_fields("tag", &near, None),
+        ["its field \"moood\" is not a field of a tag \
+          (its fields are label, mood; did you mean \"mood\"?)"]
+    );
+    // What the item held already, as it was, is not judged again.
+    let held = given(json!({"title": "A", "zzz": 1}));
+    assert_eq!(catalog.unknown_fields("tag", &held, Some(&held)).len(), 0);
+    let changed = given(json!({"title": "B", "zzz": 1}));
+    assert_eq!(
+        catalog.unknown_fields("tag", &changed, Some(&held)).len(),
+        1
+    );
+    assert!(catalog.unknown_fields("bag", &now, None).is_empty());
+}
+
+#[test]
+fn a_kind_extending_a_core_kind_names_the_fields_of_both() {
+    let doc = kind(
+        r#"
+id = "doc"
+name = "Doc"
+extends = "file"
+fields = { type = "object", properties = { name = { type = "string" }, summary = { type = "string" } } }
+"#,
+    );
+    let (catalog, problems) = build(vec![doc]);
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(
+        catalog.field_names("doc"),
+        Some(
+            ["name", "summary", "path", "size", "text", "truncated"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+}
+
+#[test]
+fn a_kind_lists_the_fields_that_take_one_of_a_fixed_set_of_values() {
+    let tune = kind(
+        r#"
+id = "tune"
+name = "Tune"
+extends = "file"
+fields = { type = "object", properties = { name = { type = "string" }, mood = { type = "string", enum = ["calm", "tense"] }, rank = { type = "integer", enum = [1, 2] }, tempo = { type = "string", enum = ["slow", "fast"], default = "slow" } } }
+"#,
+    );
+    let (catalog, problems) = build(vec![tune, bare("blank")]);
+    assert_eq!(problems, Vec::<String>::new());
+    let choice = |name: &str, values: &[&str]| ChoiceField {
+        name: name.to_owned(),
+        values: values.iter().map(|value| (*value).to_owned()).collect(),
+        several: false,
+    };
+    // By name, not as declared; a number is listed as text; a field
+    // listing no values is no choice.
+    assert_eq!(
+        catalog.choice_fields("tune"),
+        [
+            choice("mood", &["calm", "tense"]),
+            choice("rank", &["1", "2"]),
+            choice("tempo", &["slow", "fast"]),
+        ]
+    );
+    assert!(catalog.choice_fields("blank").is_empty());
+    assert!(catalog.choice_fields("ghost").is_empty());
+    // A field the item holds, or the kind defaults, is not left empty.
+    let given = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let left = |fields| catalog.choices_left_empty("tune", &fields);
+    assert_eq!(
+        left(given(json!({"name": "A"}))),
+        [
+            choice("mood", &["calm", "tense"]),
+            choice("rank", &["1", "2"])
+        ]
+    );
+    assert_eq!(
+        left(given(json!({"mood": "calm", "rank": null, "tempo": null}))),
+        [choice("rank", &["1", "2"])]
+    );
+    assert!(left(given(json!({"mood": "calm", "rank": 2}))).is_empty());
+}
+
+#[test]
+fn choice_fields_come_by_name_with_the_kinds_own_first_and_its_own_winning() {
+    // Declared out of alphabetical order: a schema's properties are read
+    // by name.
+    let zine = kind(
+        r#"
+id = "zine"
+name = "Zine"
+extends = "file"
+fields = { type = "object", properties = { zeta = { type = "string", enum = ["z"] }, alpha = { type = "string", enum = ["a"] }, text = { type = "string", enum = ["own", "mine"] } } }
+"#,
+    );
+    let (catalog, problems) = build(vec![zine]);
+    assert_eq!(problems, Vec::<String>::new());
+    let names: Vec<String> = catalog
+        .choice_fields("zine")
+        .into_iter()
+        .map(|choice| choice.name)
+        .collect();
+    assert_eq!(names, ["alpha", "text", "zeta"]);
+    // A field the kind and the kind it extends both declare is named once,
+    // with the kind's own values, and a field only the parent has follows.
+    // The command kind lists its `category` as an enum.
+    let runner = kind(
+        r#"
+id = "runner"
+name = "Runner"
+extends = "command"
+fields = { type = "object", properties = { category = { type = "string", enum = ["own", "mine"] } } }
+"#,
+    );
+    let (both, problems) = build(vec![runner]);
+    assert_eq!(problems, Vec::<String>::new());
+    let found = both.choice_fields("runner");
+    let own: Vec<&ChoiceField> = found.iter().filter(|c| c.name == "category").collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].values, ["own", "mine"]);
+    assert_eq!(found[0].name, "category");
+}
+
+#[test]
+fn a_list_of_fixed_values_is_a_choice_and_an_empty_list_or_a_null_is_no_value() {
+    // Built from JSON: TOML has no null.
+    let gear: KindDef = serde_json::from_value(json!({
+        "id": "gear",
+        "name": "Gear",
+        "fields": {"type": "object", "properties": {
+            "tags": {"type": "array", "items": {"type": "string", "enum": ["fast", "small"]}},
+            "grade": {"type": ["string", "null"], "enum": ["a", null, "b"]},
+            "mood": {"type": "string", "enum": ["calm"], "default": "calm"},
+            "size": {"type": ["string", "null"], "enum": ["s", "m"], "default": null},
+            "plain": {"type": "array", "items": {"type": "string"}},
+            "via": {"oneOf": [{"type": "string", "enum": ["x"]}]}
+        }}
+    }))
+    .unwrap();
+    let (catalog, problems) = build(vec![gear]);
+    assert_eq!(problems, Vec::<String>::new());
+    let found = catalog.choice_fields("gear");
+    let seen: Vec<(&str, &[String], bool)> = found
+        .iter()
+        .map(|choice| {
+            (
+                choice.name.as_str(),
+                choice.values.as_slice(),
+                choice.several,
+            )
+        })
+        .collect();
+    // A null listed in an enum is not a value; a list with no values
+    // listed, and an enum reached through oneOf, are not choices.
+    assert_eq!(
+        seen,
+        [
+            ("grade", &["a".to_owned(), "b".to_owned()][..], false),
+            ("mood", &["calm".to_owned()][..], false),
+            ("size", &["s".to_owned(), "m".to_owned()][..], false),
+            ("tags", &["fast".to_owned(), "small".to_owned()][..], true),
+        ]
+    );
+    let given = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let left = |fields| -> Vec<String> {
+        catalog
+            .choices_left_empty("gear", &fields)
+            .into_iter()
+            .map(|choice| choice.name)
+            .collect()
+    };
+    // A null default is no value; the default of mood is one.
+    assert_eq!(left(given(json!({}))), ["grade", "size", "tags"]);
+    assert_eq!(left(given(json!({"tags": []}))), ["grade", "size", "tags"]);
+    let full = given(json!({"tags": ["fast"], "grade": "a", "size": "m"}));
+    assert!(left(full).is_empty());
+}
+
+#[test]
+fn a_spelling_guess_is_asked_not_stated_and_a_containing_word_is_one() {
+    let (catalog, _) = build(vec![kind(
+        r#"
+id = "clip"
+name = "Clip"
+fields = { type = "object", properties = { subtitle = { type = "string" } } }
+"#,
+    )]);
+    let given = json!({"title": "A"}).as_object().unwrap().clone();
+    // `title` is a naming word, but the kind has no such field: it is only
+    // near `subtitle`.
+    let said = catalog.unknown_fields("clip", &given, None);
+    assert_eq!(
+        said,
+        [
+            "its field \"title\" is not a field of a clip (its fields are subtitle; \
+          did you mean \"subtitle\"?)"
+        ]
+    );
+}
+
+#[test]
+fn a_kind_with_no_fields_of_its_own_is_open_whatever_its_parts_specs_add() {
+    let (catalog, problems) = build(vec![kind(
+        r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 16, height = 16 }
+"#,
+    )]);
+    assert_eq!(problems, Vec::<String>::new());
+    // The kind got a fields schema of its spec fields alone.
+    assert!(catalog.get("level").unwrap().fields.is_some());
+    assert_eq!(catalog.field_names("level"), None);
+    // With a field of its own, it closes, and the spec fields count as named.
+    let (catalog, _) = build(vec![kind(
+        r#"
+id = "level"
+name = "Level"
+fields = { type = "object", properties = { title = { type = "string" } } }
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 16, height = 16 }
+"#,
+    )]);
+    let names = catalog.field_names("level").unwrap();
+    assert!(
+        names.contains(&"title".to_owned()) && names.len() > 1,
+        "{names:?}"
+    );
+}
+
+#[test]
+fn a_schema_that_composes_others_does_not_close_its_kind() {
+    for word in ["allOf", "anyOf", "oneOf"] {
+        let text = format!(
+            "id = \"mix\"\nname = \"Mix\"\nfields = {{ type = \"object\", properties = {{ name = {{ type = \"string\" }} }}, {word} = [{{ properties = {{ extra = {{ type = \"string\" }} }} }}] }}\n"
+        );
+        let (catalog, problems) = build(vec![kind(&text)]);
+        assert_eq!(problems, Vec::<String>::new(), "{word}");
+        assert_eq!(catalog.field_names("mix"), None, "{word}");
+    }
 }

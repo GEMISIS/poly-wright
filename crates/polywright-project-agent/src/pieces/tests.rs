@@ -1,4 +1,4 @@
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::specialist::SPECIALIST_SCHEMA;
 
@@ -88,7 +88,7 @@ pub(crate) fn sprite_artist() -> ProjectSpecialist {
         ]))
         .unwrap(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 

@@ -6,12 +6,12 @@ use std::ffi::OsString;
 
 use super::*;
 
-fn stamp() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_800_000_000, 123_000_000).unwrap()
+fn stamp() -> Timestamp {
+    Timestamp::from_unix(1_800_000_000, 123_000_000).unwrap()
 }
 
-fn later() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_800_000_100, 0).unwrap()
+fn later() -> Timestamp {
+    Timestamp::from_unix(1_800_000_100, 0).unwrap()
 }
 
 fn no_flush() {}

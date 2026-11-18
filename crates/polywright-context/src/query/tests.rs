@@ -9,6 +9,8 @@ use crate::bus::Changed;
 use crate::fixture_tests::{character, create, env, fields, memory, project};
 use crate::store::OnDuplicate;
 
+mod status;
+
 fn bind(source: Source) -> Binding {
     Binding::new(source)
 }
@@ -60,7 +62,7 @@ fn an_item_binding_resolves_to_the_item_or_one_of_its_files() {
         panic!("{slice:?}");
     };
     assert_eq!(mira.version, 2);
-    assert_eq!(mira.part("sheet").unwrap().status, PartStatus::Made);
+    assert_eq!(mira.first_part("sheet").unwrap().status, PartStatus::Made);
     let mut asset = bind(item("character/mira"));
     asset.asset = Some("sheet".into());
     let slice = p.store.resolve(&asset, &view, &none()).unwrap();
@@ -492,7 +494,13 @@ fn a_small_json_part_carries_its_content() {
             .load_item(&crate::item::ItemKey::parse("character/mira").unwrap())
             .unwrap()
             .unwrap();
-        slice_item(&record, &catalog, Some(p.root())).parts[0]
+        slice_item(
+            &record,
+            &catalog,
+            Some(p.root()),
+            &crate::kind::contracts::files::unlinked,
+        )
+        .parts[0]
             .value
             .clone()
     };
@@ -516,16 +524,40 @@ fn a_small_json_part_carries_its_content() {
     gone.parts[0].blob.mime_type = leviath_core::mime::MimeType::parse("application/json").unwrap();
     gone.parts[0].blob.size = 4;
     assert_eq!(
-        slice_item(&gone, &catalog, Some(p.root())).parts[0].value,
+        slice_item(
+            &gone,
+            &catalog,
+            Some(p.root()),
+            &crate::kind::contracts::files::unlinked
+        )
+        .parts[0]
+            .value,
         None
     );
     p.file("levels/a.json", b"{broken");
     assert_eq!(
-        slice_item(&gone, &catalog, Some(p.root())).parts[0].value,
+        slice_item(
+            &gone,
+            &catalog,
+            Some(p.root()),
+            &crate::kind::contracts::files::unlinked
+        )
+        .parts[0]
+            .value,
         None
     );
     // A store not on disk reads no file.
-    assert_eq!(slice_item(&gone, &catalog, None).parts[0].value, None);
+    assert_eq!(
+        slice_item(
+            &gone,
+            &catalog,
+            None,
+            &crate::kind::contracts::files::unlinked
+        )
+        .parts[0]
+            .value,
+        None
+    );
 }
 
 #[test]
@@ -540,12 +572,22 @@ fn a_project_file_read_as_an_item_is_made_without_hashing_it_again() {
     let mut record = ItemRecord::new(file, crate::ids::ItemId("scripts/a.gd".into()));
     record.parts.push(part.clone());
     // Its part describes the file as it is: made, whatever it hashes to.
-    let shown = slice_item(&record, &catalog, Some(p.root()));
+    let shown = slice_item(
+        &record,
+        &catalog,
+        Some(p.root()),
+        &crate::kind::contracts::files::unlinked,
+    );
     assert_eq!(shown.parts[0].status, PartStatus::Made);
     // A file record elsewhere is checked as any part is.
     let mut other = ItemRecord::new(record.kind.clone(), crate::ids::ItemId("other".into()));
     other.parts.push(part);
-    let shown = slice_item(&other, &catalog, Some(p.root()));
+    let shown = slice_item(
+        &other,
+        &catalog,
+        Some(p.root()),
+        &crate::kind::contracts::files::unlinked,
+    );
     assert_eq!(shown.parts[0].status, PartStatus::Stale);
 }
 
@@ -564,7 +606,12 @@ fn an_items_slice_carries_each_contracted_part_s_spec() {
         crate::ids::ItemId("meadow".into()),
     );
     // With no tiles named, its spec isn't complete: the slice says why.
-    let bare = slice_item(&meadow, &catalog, None);
+    let bare = slice_item(
+        &meadow,
+        &catalog,
+        None,
+        &crate::kind::contracts::files::unlinked,
+    );
     let spec = &bare.specs["tiles"];
     assert_eq!(spec.contract.to_string(), "tile_sheet@1");
     assert!(spec.spec.is_null());
@@ -574,7 +621,12 @@ fn an_items_slice_carries_each_contracted_part_s_spec() {
         "tiles".to_owned(),
         json!([{"name": "grass", "shape": "fill"}]),
     );
-    let named = slice_item(&meadow, &catalog, None);
+    let named = slice_item(
+        &meadow,
+        &catalog,
+        None,
+        &crate::kind::contracts::files::unlinked,
+    );
     assert_eq!(named.specs["tiles"].spec["tile_size"], 16);
     assert!(named.specs["tiles"].problems.is_empty());
     // A kind the catalog hasn't has none.
@@ -582,5 +634,41 @@ fn an_items_slice_carries_each_contracted_part_s_spec() {
         crate::kind::KindId::new("ghost").unwrap(),
         crate::ids::ItemId("x".into()),
     );
-    assert!(slice_item(&ghost, &catalog, None).specs.is_empty());
+    assert!(
+        slice_item(
+            &ghost,
+            &catalog,
+            None,
+            &crate::kind::contracts::files::unlinked
+        )
+        .specs
+        .is_empty()
+    );
+}
+
+#[test]
+fn an_item_reached_through_the_picked_item_s_link_follows_the_pick() {
+    let store = memory();
+    character(&store, "mira", "Mira");
+    character(&store, "tomas", "Tomas");
+    create(&store, "character", "nameless", json!({})).unwrap();
+    link(&store, "character/mira", "friends", "character/tomas");
+    let friend = bind(Source::Item(ItemRef::parse("$hero.friends")));
+    let mut view = ViewState::default();
+    let shown = |view: &ViewState| store.resolve(&friend, view, &none()).unwrap();
+    // Nothing picked: pick one.
+    let hint = |text: &str| ModelSlice::Empty { hint: text.into() };
+    assert_eq!(shown(&view), hint("Select hero"));
+    // Mira links to Tomas: he is shown, and changes with the pick.
+    view.select("hero", vec!["character/mira".into()]);
+    assert_eq!(keys(&shown(&view)), ["character/tomas"]);
+    // Tomas links to no one, and says so by his name; an item with no
+    // name says so by its id.
+    view.select("hero", vec!["character/tomas".into()]);
+    assert_eq!(shown(&view), hint("No friends for Tomas yet"));
+    view.select("hero", vec!["character/nameless".into()]);
+    assert_eq!(shown(&view), hint("No friends for nameless yet"));
+    // A pick that is gone is an empty pick.
+    view.select("hero", vec!["character/gone".into()]);
+    assert_eq!(shown(&view), hint("Select hero"));
 }

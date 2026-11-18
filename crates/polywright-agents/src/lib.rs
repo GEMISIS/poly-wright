@@ -10,6 +10,11 @@
 //!
 //! # The conversational agents
 //!
+//! Three run on PolyWright's own reasoner: the Project Agent, the Project
+//! Creator, and the Panel Proposer ([`PANEL_PROPOSER_ID`]), which says what a panel
+//! would be and drafts it, in a conversation of its own, before anything
+//! is built.
+//!
 //! Each [`AgentDefinition`] carries its instructions and its tools. A tool's
 //! `parameters` is a JSON Schema written to match its argument type in
 //! [`polywright_backend::tools`] exactly: the same field names, the same
@@ -47,6 +52,13 @@
 //! through PolyWright's context tools and answering with `{id, title}`; and
 //! it ends with a [`polywright_backend::tools::PanelsDesigned`].
 //!
+//! The media editor ([`media_editor`]) is the one dispatchable specialist
+//! whose model is not a role's: it changes one picture, sound or video in
+//! place, its one stage running on the models PolyWright finds take the
+//! file's type in and give it out, and what its model makes is the change.
+//! It takes no media, maintained files or panel, and its `items` input
+//! describes its one file, attached in its own region.
+//!
 //! Five more graphs are not dispatchable, and answer in JSON rather than
 //! Markdown, each against a schema written to match its type in
 //! [`polywright_backend::tools`]: the agent creator, which designs a project
@@ -78,10 +90,13 @@ pub mod diagram;
 mod explorer;
 pub mod guide;
 mod instructions;
+pub mod media_editor;
 pub mod media_reader;
 mod model;
 pub mod model_tools;
 mod panels;
+mod proposer;
+pub use proposer::PANEL_PROPOSER_ID;
 mod setup;
 mod specialists;
 #[cfg(test)]
@@ -96,6 +111,9 @@ pub const PROJECT_CREATOR_ID: &str = "project-creator";
 pub const CODER_ID: &str = "coder";
 /// The investigator specialist's id: read-only answers about the project.
 pub const INVESTIGATOR_ID: &str = "investigator";
+/// The item writer's id: makes and changes the project's items from other
+/// items or from words, through the store alone.
+pub const ITEM_WRITER_ID: &str = "item-writer";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
@@ -105,6 +123,11 @@ pub const PANEL_DESIGNER_ID: &str = "panel_designer";
 /// The panel designer's stage that writes one panel, run once per panel by
 /// its fan-out.
 pub const PANEL_WRITER_STAGE: &str = "write_panel";
+/// What a panel writer submits when no write of its panel went through:
+/// the panel's id and title, `written` false, and `why`, the errors left.
+/// Every text that tells a writer to say so quotes this, and its output
+/// schema takes it.
+pub const NOT_WRITTEN_ANSWER: &str = r#"{"id", "title", "written": false, "why"}"#;
 /// The agent creator's id: designs a specialist for one project.
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
 /// The provider scout's id: finds a model that handles some content.
@@ -128,6 +151,9 @@ pub const MODEL_DESIGNER_ID: &str = "model-designer";
 /// The media reader's id: reads a picture or recording for a heavy
 /// transform.
 pub const MEDIA_READER_ID: &str = "media-reader";
+/// The media editor's id: changes one picture, sound or video in place
+/// ([`media_editor`]).
+pub const MEDIA_EDITOR_ID: &str = "media-editor";
 /// One more input of the panel designer: the jobs that recur in the project
 /// and its real items ([`polywright_core::jobs`]), in words.
 pub const JOBS_INPUT: &str = "jobs";
@@ -227,6 +253,7 @@ pub fn catalog() -> AgentCatalog {
         project_agent,
         project_creator,
         existing_project_creator,
+        panel_proposer: proposer::panel_proposer(),
         specialists,
         agent_creator: specialists::agent_creator(),
         provider_scout: specialists::provider_scout(),

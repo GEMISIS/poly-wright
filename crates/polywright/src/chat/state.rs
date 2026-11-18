@@ -19,10 +19,12 @@
 //!   itself ([`Creation::in_hand`]), and while a model request's answer,
 //!   web search or sign-in, an answer to an inbox entry, a bug report being
 //!   filed or a setup retry is under way, until it is done.
-//! - A setup read back holds a wait until it is over or paused
-//!   ([`Event::CreationPaused`]: it came to a step that had not started,
-//!   and only `/continue` starts it). Paused, it holds one only while a
-//!   run it already had still goes; continued, as any setup does.
+//! - A setup holds a wait until it is over or paused
+//!   ([`Event::CreationPaused`]: read back, it came to a step that had
+//!   not started; or its starting setup didn't make it into the project,
+//!   so it stopped before the project's commands; either way only
+//!   `/continue` carries it on). Paused, it holds one only while a run it
+//!   already had still goes; continued, as any setup does.
 //! - A wait ends on the user only when what it waits for cannot go on
 //!   without them ([`ChatState::done`] has the rule).
 //!
@@ -44,6 +46,7 @@
 //! leaves.
 
 mod inputs;
+mod jobs;
 mod settle;
 mod waits;
 
@@ -56,7 +59,7 @@ use polywright_core::decision::DecisionRecord;
 use polywright_core::setup::SetupReport;
 use polywright_core::task::{ALLOW_STEP, ALLOW_TASK};
 use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::worker::NoticeLevel;
+use polywright_core::worker::{NoticeLevel, PanelEvent};
 use polywright_core::{
     Command, ConversationId, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId, TaskStatus,
 };
@@ -146,6 +149,9 @@ pub enum Reply {
     StateReady,
     /// [`Event::TaskUpdated`] for this task.
     Task(TaskId),
+    /// [`PanelEvent::ApprovalClosed`](polywright_core::worker::PanelEvent) for
+    /// this run: a job's approval, answered.
+    Job(u64),
 }
 
 /// What to wait for after sending a command.
@@ -212,6 +218,12 @@ pub struct ChatState {
     asked: BTreeMap<QuestionId, Question>,
     /// Tasks asking for input, oldest first.
     inputs: Vec<PendingInput>,
+    /// Jobs asked for in the conversation, waiting for `/run`, oldest
+    /// first.
+    jobs: Vec<jobs::WaitingJob>,
+    /// How many jobs were numbered in this session: numbers are never used
+    /// again.
+    jobs_numbered: usize,
     tasks: BTreeMap<TaskId, TaskRecord>,
     /// How each task's finished line said it ended, so its status line
     /// does not say it again.
@@ -237,6 +249,8 @@ pub struct ChatState {
     creation: Creation,
     /// The open model requests.
     requests: Requests,
+    /// The panel proposals.
+    proposals: super::panel_proposals::Proposals,
     /// A model request asked for a key: the next line is it.
     pending_key: Option<KeyFor>,
     /// Whether the input is a terminal, which keys are never read from.
@@ -304,6 +318,10 @@ impl ChatState {
                 // (a stopped turn, say) is printed as it stands.
                 self.stream.close()
             }
+            Event::Proposal(event) => {
+                let said = self.proposals.apply(event);
+                self.block(said)
+            }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
             Event::TaskMessaged {
@@ -322,6 +340,7 @@ impl ChatState {
                 prompt,
                 door,
                 options,
+                call,
             } => self.needs_input(
                 PendingInput {
                     task,
@@ -330,6 +349,7 @@ impl ChatState {
                 },
                 &prompt,
                 door,
+                call.as_ref(),
             ),
             Event::TaskInputSettled { interaction, .. } => {
                 self.inputs
@@ -361,8 +381,8 @@ impl ChatState {
                 let text = said + retries.as_str();
                 self.standing(text)
             }
-            Event::CreationPaused => {
-                let text = self.creation.pause();
+            Event::CreationPaused(why) => {
+                let text = self.creation.pause(why);
                 self.block(text)
             }
             Event::SetupSpent(spend) => {
@@ -438,6 +458,8 @@ impl ChatState {
                 self.requests.github = github_mcp;
                 String::new()
             }
+            Event::Panel(PanelEvent::Approval { panel, ask }) => self.job_asked(panel, ask),
+            Event::Panel(PanelEvent::ApprovalClosed { run, .. }) => self.job_closed(run),
             Event::Agents(_)
             | Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
@@ -469,6 +491,8 @@ impl ChatState {
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }
             | Event::FileCompared { .. }
+            | Event::FileOwner { .. }
+            | Event::FileMedia { .. }
             | Event::ProviderDone { .. } => String::new(),
         }
     }
@@ -883,11 +907,28 @@ impl ChatState {
                 let act = self.creation.continued();
                 self.act(act)
             }
+            Input::Panel(words) => {
+                let act = self.proposals.start(&words);
+                self.act(act)
+            }
+            Input::Proposal(text) => {
+                let act = self.proposals.reply(&text);
+                self.act(act)
+            }
+            Input::Build => {
+                let act = self.proposals.build();
+                self.act(act)
+            }
+            Input::Later => {
+                let act = self.proposals.later();
+                self.act(act)
+            }
             Input::Resolve { conflict, mine } => {
                 let act = self.requests.resolve(conflict, mine);
                 self.act(act)
             }
             Input::Compare(conflict) => Plan::Say(self.requests.compare(conflict)),
+            Input::RunJob { job, verdict } => self.job_plan(job, verdict),
             Input::Quit => Plan::Quit,
             Input::Help => Plan::Say(format!("{HELP}{}", self.requests.help_now())),
             Input::Unknown(name) => {

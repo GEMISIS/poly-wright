@@ -157,7 +157,15 @@ fn every_shipped_graph_resolves_with_what_its_launch_sends() {
     let workdir = tempfile::tempdir().unwrap();
     let catalog = polywright_agents::catalog();
     let mut refused = Vec::new();
-    for (definition, dispatched) in shipped(&catalog) {
+    // The media editor never runs as it ships: what runs is it narrowed to
+    // one file, its models named.
+    let editor =
+        polywright_agents::media_editor::media_editor(&["gpt-image-1".to_string()], "image/png");
+    for (shipped, dispatched) in shipped(&catalog) {
+        let definition = match shipped.models_per_task() {
+            true => &editor,
+            false => shipped,
+        };
         let request = launch(definition, dispatched, workdir.path());
         let (graph, env) = with_servers(&definition.graph, workdir.path());
         if let Err(problem) = check_launch_now(&request, &graph, &env) {

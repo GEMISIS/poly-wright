@@ -1,5 +1,7 @@
 //! What a line typed into `polywright chat` means.
 
+use polywright_core::worker::RunVerdict;
+
 /// One line of input, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
@@ -90,6 +92,24 @@ pub enum Input {
     },
     /// `/compare [N]`: show conflict N's two versions.
     Compare(Option<usize>),
+    /// `/run once [N]`, `/run always [N]` or `/run deny [N]`: answer the
+    /// approval of job N asked for in the conversation (the latest when
+    /// N is left out), as its panel's Run once, Always allow and Deny do.
+    RunJob {
+        /// The job's number.
+        job: Option<usize>,
+        /// The answer.
+        verdict: RunVerdict,
+    },
+    /// `/panel TEXT`: propose a panel for what TEXT asks.
+    Panel(String),
+    /// `/proposal TEXT`: tell the proposer what to change in the latest
+    /// proposal.
+    Proposal(String),
+    /// `/build`: build the latest proposal's panel from its draft.
+    Build,
+    /// `/later`: set the latest proposal aside.
+    Later,
     /// A command used wrongly: how to use it.
     Usage(&'static str),
     /// A slash command that does not exist, by name.
@@ -121,6 +141,10 @@ pub const NUMBER_USAGE: &str = "Name the request by its number, such as 2; /requ
 /// How `/retarget` is used.
 pub const RETARGET_USAGE: &str = "Use /retarget [N] KIND/ID: N is the inbox entry's number, and \
      KIND/ID the item it goes to now.\n";
+
+/// How `/run` is used.
+pub const RUN_USAGE: &str = "Use /run once [N], /run always [N] or /run deny [N]: N is the \
+     waiting job's number.\n";
 
 /// How `/report` is used.
 pub const REPORT_USAGE: &str = "Use /report send [N] or /report drop [N].\n";
@@ -183,7 +207,27 @@ pub fn parse(line: &str) -> Input {
         "resolve" => resolve(rest),
         "compare" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Compare),
         "report" => report(rest),
+        "run" => run_job(rest),
+        "panel" => Input::Panel(rest.to_string()),
+        "proposal" => Input::Proposal(rest.to_string()),
+        "build" => Input::Build,
+        "later" => Input::Later,
         other => Input::Unknown(other.to_string()),
+    }
+}
+
+/// `/run once [N]`, `/run always [N]` or `/run deny [N]`.
+fn run_job(rest: &str) -> Input {
+    let (verb, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let verdict = match verb {
+        "once" => RunVerdict::Once,
+        "always" => RunVerdict::Always,
+        "deny" => RunVerdict::Deny,
+        _ => return Input::Usage(RUN_USAGE),
+    };
+    match numbered(rest) {
+        Some(job) => Input::RunJob { job, verdict },
+        None => Input::Usage(RUN_USAGE),
     }
 }
 
@@ -384,6 +428,30 @@ mod tests {
             ),
             ("/script", Input::Usage(SCRIPT_USAGE)),
             ("/script approve x", Input::Usage(SCRIPT_USAGE)),
+            (
+                "/run once",
+                Input::RunJob {
+                    job: None,
+                    verdict: RunVerdict::Once,
+                },
+            ),
+            (
+                "/run always #2",
+                Input::RunJob {
+                    job: Some(2),
+                    verdict: RunVerdict::Always,
+                },
+            ),
+            (
+                "/run deny 3",
+                Input::RunJob {
+                    job: Some(3),
+                    verdict: RunVerdict::Deny,
+                },
+            ),
+            ("/run", Input::Usage(RUN_USAGE)),
+            ("/run the game", Input::Usage(RUN_USAGE)),
+            ("/run once x", Input::Usage(RUN_USAGE)),
             ("/accept", Input::Accept(None)),
             ("/accept #3", Input::Accept(Some(3))),
             ("/accept x", Input::Usage(NUMBER_USAGE)),
@@ -399,6 +467,14 @@ mod tests {
             ("/retry 3", Input::Retry(Some(3))),
             ("/retry x", Input::Usage(NUMBER_USAGE)),
             ("/continue", Input::Continue),
+            (
+                "/panel a place to tune",
+                Input::Panel("a place to tune".into()),
+            ),
+            ("/panel", Input::Panel(String::new())),
+            ("/proposal bigger map", Input::Proposal("bigger map".into())),
+            ("/build", Input::Build),
+            ("/later", Input::Later),
             (
                 "/retarget notes/a",
                 Input::Retarget {

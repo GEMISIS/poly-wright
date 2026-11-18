@@ -14,6 +14,10 @@
 //! does not include, with why, is kept on the run's desk too
 //! ([`left_out_of`]), so the task's result says it whatever the summary
 //! stage repeats.
+//!
+//! The plan stage records, with `plan_main`, the one thing a panel is for
+//! when the request names one (a diagram, say), as the catalog component
+//! that shows it ([`mains_of`]): PolyWright holds the panel added to it.
 
 use std::path::Path;
 
@@ -233,9 +237,184 @@ pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
         (false, false) => refused(format!(
             "the panel {id} was not written in this run: items__write_panel_spec never answered \
              \"written\": true for it. Make the edits its errors suggest and write it again; if \
-             it still can't be written, submit {{\"id\", \"title\", \"written\": false, \"why\"}}"
+             it still can't be written, submit {}",
+            polywright_agents::NOT_WRITTEN_ANSWER
         )),
     }
+}
+
+/// The folder of the staged run that keeps, by panel, what its plan stage
+/// recorded the request is for ([`plan_main`]).
+const MAIN_DIR: &str = "main";
+
+/// What a panel designer's plan stage recorded that a panel is for: the
+/// one thing the request named (a diagram, a map, a chart), as the
+/// catalog component that shows it. A panel added without it is not
+/// delivered, whatever else it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlannedMain {
+    /// The catalog component that shows it, such as `view.diagram`.
+    pub component: String,
+    /// What it is, as the request names it.
+    pub what: String,
+    /// The page of the project it shows, when the component shows one of
+    /// the project's files (`view.web`); a record made before there was
+    /// one has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+}
+
+/// The page of the project a main shows: none for a component that shows
+/// none, otherwise `entry` (trimmed: it is the planner's argument, and the
+/// record is what the writer is then told to write), which must be a file in
+/// the run's copy or the project ([`crate::run_docs::page_problem`]). A panel
+/// writer writes a panel and its documents, never a page, so a page neither
+/// has is refused, with the catalog's built-in views that show
+/// graphs, diagrams, charts and tables to plan instead.
+fn main_page(
+    run: &super::Run,
+    catalog: &panel_spec::catalog::Catalog,
+    component: &str,
+    entry: Option<String>,
+) -> Result<Option<String>, PanelError> {
+    if catalog.components[component].project_files().is_empty() {
+        return Ok(None);
+    }
+    let instead = || {
+        crate::run_docs::page_advice(
+            catalog,
+            "Plan the built-in component that shows this",
+            "when only a page of the project's own will do, record no main, plan what the \
+             built-in parts can show, and say in the answer that a coding task must build the \
+             page first",
+        )
+    };
+    let entry = entry
+        .map(|entry| entry.trim().to_owned())
+        .unwrap_or_default();
+    let refuse = |message: String| {
+        Err(PanelError::new(ErrorCode::SchemaViolation, message).actual(entry.clone()))
+    };
+    if entry.is_empty() {
+        return refuse(format!(
+            "{component} shows a page of the project: name it as \"entry\", a file the project \
+             has. {}",
+            instead()
+        ));
+    }
+    let project = run.store.root();
+    let places: Vec<&Path> = run
+        .desk
+        .workspace
+        .as_deref()
+        .into_iter()
+        .chain(project.as_deref())
+        .collect();
+    match crate::run_docs::page_problem(&entry, &places) {
+        Some(problem @ crate::run_docs::PageProblem::Missing(_)) => {
+            refuse(format!("{}. {}", problem.words(), instead()))
+        }
+        Some(problem) => refuse(problem.words()),
+        None => Ok(Some(entry)),
+    }
+}
+
+/// `plan_main`: replace, on the run's desk, what the plan stage recorded
+/// each panel is for with the set `args` gives (empty clears it), where
+/// PolyWright reads it when the task ends ([`mains_of`]). Each component
+/// must be one of the catalog's, and each panel one the run may write: a
+/// panel its desk names, or a new one, as many as its desk allows; a
+/// component that shows a page of the project needs one the run's copy has
+/// ([`main_page`]). Nothing
+/// is kept unless all of them are.
+pub(super) fn plan_main(run: &super::Run, args: &Value) -> Result<Value, PanelError> {
+    let super::args::Mains { mains } = super::args::parse(args)?;
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    let existing = super::panel_ids(&run.store.root().unwrap_or_default());
+    let mut new = std::collections::BTreeSet::new();
+    let mut kept = Vec::new();
+    for super::args::Main {
+        panel,
+        component,
+        what,
+        entry,
+    } in mains
+    {
+        let component = component.trim().to_string();
+        if !catalog.components.contains_key(&component) {
+            let known: Vec<&str> = catalog.components.keys().map(String::as_str).collect();
+            return Err(PanelError::new(
+                ErrorCode::UnknownComponent,
+                format!("{component:?} is not a component of the catalog"),
+            )
+            .suggest(panel_spec::suggest::near(&component, &known))
+            .actual(component));
+        }
+        let what = what.trim().to_string();
+        if what.is_empty() {
+            return Err(PanelError::new(
+                ErrorCode::SchemaViolation,
+                "what names the thing the request is for, in a few words",
+            ));
+        }
+        super::writable(run, &panel)?;
+        if !run.desk.panels.contains(&panel) && !existing.contains(&panel) {
+            new.insert(panel.clone());
+        }
+        if new.len() > run.desk.new_panels {
+            return Err(PanelError::new(
+                ErrorCode::OutOfScope,
+                format!(
+                    "this run may create {}, and the plan names {}",
+                    super::new_panels(run.desk.new_panels),
+                    super::new_panels(new.len())
+                ),
+            )
+            .actual(panel));
+        }
+        let entry = main_page(run, &catalog, &component, entry)?;
+        kept.push((
+            panel,
+            PlannedMain {
+                component,
+                what,
+                entry,
+            },
+        ));
+    }
+    let dir = run.staged.dir().join(MAIN_DIR);
+    let gone = std::fs::remove_dir_all(&dir).or_else(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(error),
+    });
+    let written = gone
+        .and_then(|()| std::fs::create_dir_all(&dir))
+        .and_then(|()| {
+            kept.iter().try_for_each(|(panel, main)| {
+                let text = serde_json::to_string(main).expect("a main component serializes");
+                std::fs::write(dir.join(panel), text)
+            })
+        });
+    written.map_err(|error| PanelError::new(ErrorCode::MutationNotPermitted, error.to_string()))?;
+    let panels: Vec<&str> = kept.iter().map(|(panel, _)| panel.as_str()).collect();
+    Ok(json!({"noted": panels}))
+}
+
+/// What the plan stage of the panel designer run `run` of the project at
+/// `root` recorded each panel is for, by panel id (with `plan_main`).
+pub fn mains_of(root: &Path, run: &str) -> std::collections::BTreeMap<String, PlannedMain> {
+    let dir = StagedRun::new(root, run).dir().join(MAIN_DIR);
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            let main: PlannedMain = serde_json::from_str(&text).ok()?;
+            is_panel_id(&id).then_some((id, main))
+        })
+        .collect()
 }
 
 /// Whether `id` can name a panel's file: never a path.

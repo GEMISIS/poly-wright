@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use panel_spec::slice::{Actor, LogEntry, Mutation, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -114,7 +114,7 @@ pub struct MutationEntry {
     /// Its place in the log.
     pub seq: u64,
     /// When it was applied.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who made it.
     pub actor: Actor,
     /// From where.
@@ -145,7 +145,7 @@ pub struct LandedEntry {
     /// Its place in the log.
     pub seq: u64,
     /// When it landed.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who landed it.
     pub actor: Actor,
     /// The task.
@@ -160,7 +160,7 @@ pub struct LandingUndoneEntry {
     /// Its place in the log.
     pub seq: u64,
     /// When it was undone.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who undid it.
     pub actor: Actor,
     /// The [`LandedEntry`] undone.
@@ -190,7 +190,7 @@ impl Entry {
     }
 
     /// When it happened.
-    pub fn at(&self) -> DateTime<Utc> {
+    pub fn at(&self) -> Timestamp {
         match self {
             Entry::Mutation(entry) => entry.at,
             Entry::Landed(entry) => entry.at,
@@ -403,17 +403,17 @@ impl Log {
 
     /// Append the entry `make` builds for the next `seq` and the time now;
     /// that `seq`.
-    pub fn append(
-        &self,
-        make: impl FnOnce(u64, DateTime<Utc>) -> Entry,
-    ) -> Result<u64, StoreError> {
+    pub fn append(&self, make: impl FnOnce(u64, Timestamp) -> Entry) -> Result<u64, StoreError> {
         let seq = self.last_seq()? + 1;
-        let at = Utc::now();
+        let at = Timestamp::now();
         let entry = make(seq, at);
         match &self.kept {
             Kept::Memory(entries) => lock(entries).push(entry),
             Kept::Disk(dir) => {
-                let path = dir.join(format!("{}.{LOG_EXTENSION}", at.format("%Y-%m")));
+                let path = dir.join(format!(
+                    "{}.{LOG_EXTENSION}",
+                    crate::clock::year_month(at.utc())
+                ));
                 let line = serde_json::to_string(&entry).expect("a log entry always serializes");
                 let appended = files::append_line(&path, &line).map_err(io(&path));
                 remember(dir, &path, &line, seq);

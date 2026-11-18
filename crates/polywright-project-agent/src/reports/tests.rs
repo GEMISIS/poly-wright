@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use chrono::Utc;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::report::{CheckedReport, Outcome};
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskStatus};
@@ -25,7 +25,7 @@ fn record(specialist: &str) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,

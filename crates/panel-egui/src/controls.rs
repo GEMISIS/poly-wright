@@ -108,6 +108,18 @@ pub struct NumberSpec<'a> {
 /// A number field or slider; `changed` while the user edits it. With no
 /// label, the field alone (a table's cell, whose header names it).
 pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
+    number_or_unset(ui, spec, value, false)
+}
+
+/// [`number`], showing an empty field rather than `value` when `unset`
+/// (nothing holds a number yet). Typing a number sets it; a field left
+/// empty changes nothing. A slider has no empty look: it rests at `value`.
+pub fn number_or_unset(
+    ui: &mut Ui,
+    spec: &NumberSpec<'_>,
+    value: &mut f64,
+    unset: bool,
+) -> Response {
     let unit = spec.unit.map(|unit| format!(" {unit}")).unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
         let name = (!spec.label.is_empty()).then(|| ui.label(spec.label));
@@ -132,6 +144,10 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                     .range(low..=high)
                     .speed(spec.step.unwrap_or(1.0))
                     .suffix(unit);
+                let field = match unset {
+                    true => field.custom_formatter(|_, _| String::new()),
+                    false => field,
+                };
                 let field = match spec.integer {
                     true => field.fixed_decimals(0),
                     false => field,
@@ -166,7 +182,9 @@ fn rail_width(ui: &Ui, spec: &NumberSpec<'_>, values: [f64; 3], unit: &str) -> f
         .map(|value| crate::fit::natural(ui, &format!("{value:.decimals$}{unit}"), font.clone()))
         .fold(0.0_f32, f32::max);
     let spacing = ui.spacing();
-    let number = widest + spacing.button_padding.x * 2.0 + spacing.item_spacing.x + 4.0;
+    // The number's box is never narrower than a control's least width.
+    let boxed = (widest + spacing.button_padding.x * 2.0 + 4.0).max(spacing.interact_size.x);
+    let number = boxed + spacing.item_spacing.x;
     // What is left of the row, not the row (a wrapping row says its whole
     // width is available).
     let left = ui.available_rect_before_wrap().width();
@@ -225,10 +243,13 @@ fn field(
             false => (edit, cap),
         };
         let response = match multiline {
+            // It grows with its text up to its cap, whatever room it was
+            // given (a row of fields gives none), then scrolls.
             true => {
                 egui::ScrollArea::vertical()
                     .id_salt(id.with("scroll"))
                     .max_height(cap)
+                    .min_scrolled_height(cap)
                     .auto_shrink([false, true])
                     .show(ui, |ui| ui.add(edit))
                     .inner

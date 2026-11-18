@@ -278,10 +278,11 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     } else {
         (tag, tone)
     };
+    let note = paused_note(creation.pause, running);
     let subtitle = match (finished, failed, kind) {
         (true, true, _) => SOME_FAILED,
         (true, false, _) => READY,
-        (false, _, _) if paused => paused_note(running),
+        (false, _, _) if paused => note.as_str(),
         (false, _, FlowKind::NewProject) => NEW_BUILDING,
         (false, _, FlowKind::ExistingFolder) => SETUP_BUILDING,
     };
@@ -360,10 +361,16 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         ui.add_space(space::S12);
         progress_bar(ui, creation.fraction(), "Setting up");
         let p = colors(ui);
+        // Paused, a step that says why it waits shows at once, by the
+        // action that carries it on.
+        let says_why = |progress: &CreationProgress| {
+            creation.paused && progress.state == StepState::Pending && progress.detail.is_some()
+        };
         let (inline, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|progress| {
             matches!(progress.state, StepState::Failed(_))
                 || !progress.retries.is_empty()
                 || waiting_on(progress, tasks, &creation.spend).is_some()
+                || says_why(progress)
         });
         let running = |progress: &CreationProgress| {
             if says_waiting(progress) {
@@ -484,6 +491,9 @@ pub(crate) const ANSWERED: &str = "Carrying on with your answer";
 /// The link that opens the request a step waits on.
 pub(crate) const REVIEW: &str = "Review";
 
+/// The tag of a step that waits and says why beneath its row.
+pub(crate) const WAITING: &str = "waiting";
+
 /// Whether `task` is one `step` runs: the Project Creator's scaffolder
 /// runs the scaffold, and the live view's coder is the task setting up
 /// recorded for it (`spend`), so its row waits on its command requests.
@@ -528,8 +538,15 @@ fn row(
         }
         return None;
     }
+    // A step that waits says why in a sentence: whole, beneath its row,
+    // never cut to fit beside it.
+    let waits = match (&progress.state, progress.detail.as_deref()) {
+        (StepState::Pending, Some(why)) => Some(why),
+        _ => None,
+    };
     let detail = match (&progress.state, progress.detail.as_deref()) {
         (StepState::Failed(_), _) => Some("failed"),
+        (StepState::Pending, Some(_)) => Some(WAITING),
         (StepState::Running, _) => Some(running),
         // A done row says "done", then what its tasks cost once they have.
         (StepState::Done, _) => cost.is_some().then_some("done"),
@@ -540,6 +557,17 @@ fn row(
         (detail, cost) => cost.or(detail.map(str::to_string)),
     };
     progress_row(ui, label, state, detail.as_deref());
+    if let Some(why) = waits {
+        let indent = egui::Margin {
+            left: 34,
+            right: 0,
+            top: 0,
+            bottom: space::S12 as i8,
+        };
+        egui::Frame::NONE.inner_margin(indent).show(ui, |ui| {
+            ui.add(egui::Label::new(Text::Callout.color(why, p.text_secondary)).wrap());
+        });
+    }
     if failure.is_none() && progress.retries.is_empty() {
         return None;
     }

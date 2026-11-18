@@ -23,8 +23,20 @@ fn agents() -> MemoryModel {
         .with_agent("builtin")
 }
 
+/// What the note on a pick nothing shows says, in every one of them.
+const UNSHOWN: &str = "nothing on this panel shows or works on what they picked";
+
 /// The notes on the spec in `yaml`, as code and message; never an error.
+/// The fixture's lists pick into selections only its buttons read, so a
+/// pick nothing shows is left to its own test ([`every_note`]).
 fn notes(yaml: &str) -> Vec<(ErrorCode, String)> {
+    let all = every_note(yaml).into_iter();
+    all.filter(|(_, message)| !message.contains(UNSHOWN))
+        .collect()
+}
+
+/// Every note on the spec in `yaml`, as code and message; never an error.
+fn every_note(yaml: &str) -> Vec<(ErrorCode, String)> {
     let spec = parse_panel(yaml).unwrap();
     let model = agents();
     assert_eq!(validate(&spec, &Catalog::builtin(), &model), vec![]);
@@ -135,6 +147,18 @@ fn buttons_on_different_tabs_selections_never_show_together() {
 }
 
 #[test]
+fn buttons_on_different_inner_tabs_never_show_together_but_one_inner_tab_does() {
+    // Each is under the inner strip, on its own inner tab.
+    let nested = "{tabs: [{title: X, content: {tabs: [{title: L, content: a}, {title: T, \
+                  content: b}]}}]}";
+    assert_eq!(notes(&panel(nested, CHANGE_BOTH)), vec![]);
+    // Both views in one inner tab: the buttons are on screen together.
+    let together = "{tabs: [{title: X, content: {tabs: [{title: L, content: {split: {direction: \
+                    horizontal, a: a, b: b}}}]}}]}";
+    assert_eq!(notes(&panel(together, CHANGE_BOTH)).len(), 1);
+}
+
+#[test]
 fn what_a_view_shows_of_a_selection_and_what_a_button_works_on() {
     let bound = |yaml: &str| ComponentInstance {
         bind: Some(serde_norway::from_str::<crate::binding::Binding>(yaml).unwrap()),
@@ -160,7 +184,7 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
     // The tiles tab's view works on $tile through its own button.
     let yaml = panel(TABS, CHANGE_BOTH).replace(
         "controllers: [{pack: ctl.select, into: tile}]",
-        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q, prompt: Go}]",
+        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q, prompt: Go on}]",
     );
     let found = notes(&yaml);
     assert!(
@@ -183,7 +207,8 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
     );
     assert!(
         all.iter()
-            .all(|problem| problem.severity == Severity::Error),
+            .all(|problem| problem.severity == Severity::Error
+                || problem.message.contains(UNSHOWN)),
         "{all:#?}"
     );
 }
@@ -334,4 +359,102 @@ fn a_form_with_no_pack_that_edits_its_fields_is_noted() {
         &ValidateOptions::default(),
     );
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_pick_nothing_shows_is_noted_and_one_anything_reads_is_not() {
+    let unshown = |yaml: &str| -> Vec<String> {
+        let all = every_note(yaml).into_iter();
+        all.filter(|(_, message)| message.contains(UNSHOWN))
+            .map(|(code, message)| {
+                assert_eq!(code, ErrorCode::UnknownSelection);
+                message
+            })
+            .collect()
+    };
+    // Two lists pick, and nothing shows either pick.
+    let bare = panel(
+        SPLIT,
+        "  - controllers: [{pack: ctl.invoke, agent: coder, label: C, prompt: Go}]",
+    );
+    let found = unshown(&bare);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(
+        found[0].starts_with("a person can pick the level selection"),
+        "{found:?}"
+    );
+    assert!(found[0].ends_with("no part is bound to $level and no button names it"));
+    // A button on the pick reads it; so does a part bound to it or to
+    // what it links to.
+    assert_eq!(unshown(&panel(SPLIT, CHANGE_BOTH)), Vec::<String>::new());
+    let reading = |part: &str| {
+        let third = format!("  - slot: c\n    component: view.field_grid\n{part}");
+        let yaml = bare.replace(
+            "{split: {direction: horizontal, a: a, b: b}}",
+            "{grid: {rows: 1, cols: 3, cells: [a, b, c]}}",
+        );
+        unshown(&format!("{yaml}{third}"))
+    };
+    let tile_only = |found: Vec<String>| {
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains("the tile selection"), "{found:?}");
+    };
+    tile_only(reading("    bind: {item: $level}\n"));
+    tile_only(reading("    bind: {item: $level.tiles}\n"));
+    tile_only(reading("    bind: {selection: level}\n"));
+    // Neither bound nor named: both are still unshown.
+    assert_eq!(reading("    bind: {item: level/one}\n").len(), 2);
+    // While the panel is written, its writer can still act on it: an
+    // error there, with the same words.
+    let writing = ValidateOptions {
+        writing: true,
+        ..ValidateOptions::default()
+    };
+    let spec = parse_panel(&bare).unwrap();
+    let held = crate::validate::validate_with(&spec, &Catalog::builtin(), &agents(), &writing);
+    assert_eq!(held.len(), 2, "{held:#?}");
+    assert!(held.iter().all(|problem| problem.message.contains(UNSHOWN)));
+    // A named binding that reads it counts for the panel.
+    let named = bare.replace("header:", "bindings:\n  picked: {item: $level}\nheader:");
+    tile_only(unshown(&named));
+}
+
+#[test]
+fn a_create_button_s_link_is_a_link_of_the_picked_kind_to_the_kind_it_makes() {
+    // A level links to its tiles: a button on the picked level's tiles
+    // makes a tile.
+    let model = agents().with_kind(
+        "level",
+        crate::KindInfo::new(crate::Shape::record([("title", crate::Shape::Text)]))
+            .link("tiles", Some("tile")),
+    );
+    let found = |link: &str| -> Vec<String> {
+        let yaml = panel(SPLIT, CHANGE_BOTH).replace(
+            "controllers: [{pack: ctl.select, into: tile}]",
+            &format!("controllers: [{{pack: ctl.select, into: tile}}, {{pack: ctl.create, kind: tile, link: {link}}}]"),
+        );
+        let spec = parse_panel(&yaml).unwrap();
+        let all = crate::validate::validate(&spec, &Catalog::builtin(), &model);
+        all.into_iter().map(|problem| problem.message).collect()
+    };
+    assert_eq!(found("$level.tiles"), Vec::<String>::new());
+    assert_eq!(
+        found("tiles"),
+        ["link: \"tiles\" names no link of a picked item"]
+    );
+    assert_eq!(
+        found("$level.tile"),
+        [
+            "link: level has no link \"tile\" to a tile, so the tile this button makes would be \
+          linked from nothing"
+        ]
+    );
+    // A link to another kind, and a selection that is not there.
+    assert_eq!(found("$tile.tiles").len(), 1);
+    let gone = found("$nowhere.tiles");
+    assert!(
+        gone.iter()
+            .any(|said| said.starts_with("link: $nowhere has no link")),
+        "{gone:?}"
+    );
 }

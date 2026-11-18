@@ -14,7 +14,6 @@ use super::derive::{Freshness, Target, kinds};
 use super::{Context, HeavyRequest, JobId, Run, State, TransformError, Transforms};
 use crate::item::ItemRecord;
 use crate::kind::KindCatalog;
-use crate::query::slice_item;
 use crate::store::Store;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -91,7 +90,9 @@ fn classify(slice: &ModelSlice) -> Input<'_> {
             (vec![item], None, shapes)
         }
         ModelSlice::Asset { item, slot } => {
-            let mime = item.part(slot).and_then(|p| p.mime.as_deref());
+            // What a view of the bare slot shows (a sprite's sheet), not its
+            // first file (the index).
+            let mime = item.media_part(slot).and_then(|p| p.mime.as_deref());
             let shapes = mime.map(Shape::asset).into_iter().collect();
             (vec![item], Some(slot.as_str()), shapes)
         }
@@ -156,10 +157,9 @@ fn slice_of(
     store: &Store,
     catalog: &KindCatalog,
 ) -> ModelSlice {
-    let root = store.root();
     let mut items: Vec<_> = records
         .iter()
-        .map(|r| slice_item(r, catalog, root.as_deref()))
+        .map(|r| store.slice_item(r, catalog))
         .collect();
     for item in &mut items {
         item.pending = pending;
@@ -454,3 +454,6 @@ impl Drop for Landing {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

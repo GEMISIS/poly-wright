@@ -29,6 +29,7 @@ fn copy(name: &str, saved: bool) -> LeviathCopy {
 /// The installed `lint` as the Agents page lists it.
 fn lint(saved: bool) -> AgentSummary {
     AgentSummary {
+        models_note: None,
         installed: Some(copy("lint", saved)),
         ..agent("lint", "Lint")
     }
@@ -84,6 +85,7 @@ fn installed_agents_are_listed_in_their_own_section_without_remove() {
         agent("tidy", "Tidy"),
         lint(true),
         AgentSummary {
+            models_note: None,
             built_in: true,
             ..agent("coder", "Coder")
         },

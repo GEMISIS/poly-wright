@@ -34,7 +34,7 @@ fn forget(dir: &str) -> BrowseCommand {
 }
 
 /// `dir` listed with the folders `dirs` and the files `files`.
-fn listed(dir: &str, dirs: &[&str], files: &[&str]) -> Event {
+pub(super) fn listed(dir: &str, dirs: &[&str], files: &[&str]) -> Event {
     let entry = |name: &&str, kind| Entry {
         name: (*name).to_owned(),
         kind,
@@ -621,32 +621,6 @@ fn in_a_short_window_the_files_leave_every_page_in_view() {
         .expect("the Agents row");
     let files = rig.control(PROJECT_FILES).rect();
     assert!(agents.bottom() <= files.top(), "{agents:?} over {files:?}");
-}
-
-#[test]
-fn files_keep_their_share_their_least_and_leave_the_pages_what_they_need() {
-    use crate::prefs::FilesPrefs;
-    use crate::screens::project::nav::files_height;
-    let start = FilesPrefs::default();
-    // Room for both: the files' share.
-    let share = files_height(1000.0, start, 200.0);
-    assert!((share - 1000.0 * start.share).abs() < 0.01, "{share}");
-    // The pages need more: the files give it up, down to their least.
-    let given = files_height(600.0, start, 400.0);
-    assert!(given < 600.0 * start.share, "{given}");
-    assert!(files_height(300.0, start, 400.0) > 0.0);
-    // A share the user dragged to stands.
-    let dragged = FilesPrefs {
-        share: 0.6,
-        ..start
-    };
-    assert!((files_height(1000.0, dragged, 900.0) - 600.0).abs() < 0.01);
-    // Folded: just the header.
-    let folded = FilesPrefs {
-        folded: true,
-        ..start
-    };
-    assert!(files_height(1000.0, folded, 0.0) < 40.0);
 }
 
 #[test]

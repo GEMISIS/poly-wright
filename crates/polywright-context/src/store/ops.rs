@@ -1,7 +1,7 @@
 //! Judging a change: what it reads, the checks it must pass, and the
 //! [`Plan`] of records it writes, which [`super::commit`] applies.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::MimeRegistry;
 use panel_spec::error::ErrorCode;
 use panel_spec::model::EditPolicy;
@@ -13,9 +13,11 @@ use super::{Applied, Envelope, Refusal};
 use crate::backend::ItemStore;
 use crate::bus::Changed;
 use crate::item::{ItemKey, ItemRecord};
+use crate::kind::contracts::held;
 use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
+mod copy;
 mod external;
 pub(super) mod items;
 mod kinds;
@@ -38,7 +40,7 @@ pub(super) struct Ctx<'a> {
     /// The change and how to judge it, when it came in an envelope.
     pub envelope: Option<&'a Envelope>,
     /// The time now, for what it stamps.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// Check `envelope`'s change against `backend` and apply it, logged in
@@ -50,6 +52,7 @@ pub(super) fn apply(
 ) -> Result<(Applied, Changed), Refusal> {
     let ctx = Ctx::new(backend, &envelope.actor, Some(envelope))?;
     let plan = ctx.plan(&envelope.mutation)?;
+    ctx.keeps_all(&plan)?;
     commit(
         backend,
         log,
@@ -106,7 +109,7 @@ impl<'a> Ctx<'a> {
             catalog,
             actor,
             envelope,
-            now: Utc::now(),
+            now: Timestamp::now(),
         })
     }
 
@@ -175,6 +178,30 @@ impl<'a> Ctx<'a> {
                 name,
                 path,
             } => rebind::rebind(self, item, field, name, path.as_deref()),
+            Mutation::CopyItem {
+                from,
+                onto,
+                kind,
+                id,
+                fields,
+                parts,
+                links,
+                map,
+                set,
+            } => copy::copy(
+                self,
+                &copy::Ask {
+                    from,
+                    onto: onto.as_deref(),
+                    kind: kind.as_deref(),
+                    id: id.as_deref(),
+                    fields: fields.as_deref(),
+                    parts: parts.as_deref(),
+                    links: links.as_deref(),
+                    map,
+                    set,
+                },
+            ),
         }
     }
 
@@ -244,15 +271,9 @@ impl<'a> Ctx<'a> {
             return Ok(());
         };
         let key = record.key().to_string();
-        let own = matches!(self.actor, Actor::Agent { .. })
-            && record
-                .provenance
-                .as_ref()
-                .and_then(|p| p.created_by.as_ref())
-                == Some(self.actor);
         if scope.mutate_items.contains(&key)
             || scope.mutate_kinds.contains(record.kind.as_str())
-            || own
+            || self.made_it(record)
         {
             return Ok(());
         }
@@ -267,6 +288,89 @@ impl<'a> Ctx<'a> {
             ))
             .actual(key),
         ))
+    }
+
+    /// Whether the agent making this change made `record`: its provenance's
+    /// `created_by` is this very actor, run and all. An item a run created
+    /// earlier, placed or still only staged (rehearsed in order, so made
+    /// by it there too), is its own.
+    fn made_it(&self, record: &ItemRecord) -> bool {
+        matches!(self.actor, Actor::Agent { .. })
+            && record
+                .provenance
+                .as_ref()
+                .and_then(|p| p.created_by.as_ref())
+                == Some(self.actor)
+    }
+
+    /// Refused when a run's change leaves an item it did not make held to
+    /// other spec values, or read through another link, than before
+    /// ([`held::moved`]): those are the asker's to change, never a run's,
+    /// so a run can't lower the bar its own file is judged by (issue #331).
+    ///
+    /// It is asked of every item record a change's plan writes, once the
+    /// plan is made ([`apply`]), so no route that writes an item's fields
+    /// or links is left out, whichever operation it is. The routes, and
+    /// whose they are:
+    ///
+    /// - A run's: `SetField` (`propose_set_field`, a selection's
+    ///   replacement, a spec-first plan's save), `AddLink` and `RemoveLink`
+    ///   (`propose_link`, `propose_unlink`), and `CreateItem` (which makes
+    ///   a new item, or with `reuse` writes nothing). Each comes in an
+    ///   envelope with the run's scope.
+    /// - Never a run's: `SetPartValue`, `SetFileText`, `MergeItems`,
+    ///   `DeleteItem` and the working-copy operations. No tool of a run's
+    ///   context server proposes them; the person's panels and PolyWright
+    ///   do, with no scope. A values file's fields taken back from its
+    ///   content (`take_values`) are reached only through those.
+    /// - `ExternalEdit`, the watcher's landing of a file a run wrote in its
+    ///   copy of the project, has no run scope and stays as it is: the
+    ///   project's file is the source of truth there, and a media part
+    ///   beside it is checked at landing against the item as the project
+    ///   has it.
+    ///
+    /// Only a value the part already had counts (the item's field, else
+    /// the kind's value, else the contract's default, layered as the
+    /// part's spec is): giving one nothing gave yet, or only empty
+    /// ([`held::empty`]), as a plan run fills a spec's gap, is not refused,
+    /// nor is the same value again, nor linking where nothing was linked.
+    /// The person, PolyWright and the Project Agent carry no run scope, so
+    /// they are never held to it, and neither is the person accepting a
+    /// run's proposal (see [`Envelope::accepted`]).
+    pub fn keeps_specs(&self, before: &ItemRecord, after: &ItemRecord) -> Result<(), Refusal> {
+        let moved = self.moves(before, after);
+        match moved.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::Rejected(held::refusal(&before.key(), &moved))),
+        }
+    }
+
+    /// What a run's change of `before` to `after` moves that is the
+    /// asker's to change ([`held::moved`]); nothing for an item the run
+    /// made, and for a change that is no run's.
+    pub fn moves(&self, before: &ItemRecord, after: &ItemRecord) -> Vec<held::Moved> {
+        let run = self
+            .envelope
+            .is_some_and(|envelope| envelope.scope.is_some());
+        let def = self.catalog.get(before.kind.as_str());
+        match (run && !self.made_it(before), def) {
+            (true, Some(def)) => held::moved(def, before, after),
+            _ => Vec::new(),
+        }
+    }
+
+    /// [`Self::keeps_specs`] for each item record `plan` writes, against
+    /// the record it replaces; a new item is the run's own.
+    fn keeps_all(&self, plan: &Plan) -> Result<(), Refusal> {
+        for write in &plan.writes {
+            let Write::Item(after) = write else {
+                continue;
+            };
+            if let Some(before) = self.backend.load_item(&after.key())? {
+                self.keeps_specs(&before, after)?;
+            }
+        }
+        Ok(())
     }
 
     /// Refused when `record`'s kind (or its being derived, or merged away)
@@ -326,19 +430,59 @@ impl<'a> Ctx<'a> {
 
     /// Refused as a schema violation unless `record` fits its kind.
     pub fn fits(&self, record: &ItemRecord) -> Result<(), Refusal> {
-        let problems = record.problems(&self.catalog);
-        match problems.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::Rejected(
-                panel_spec::error::PanelError::new(
-                    ErrorCode::SchemaViolation,
-                    format!(
-                        "{} doesn't fit its kind: {}",
-                        record.key(),
-                        problems.join("; ")
-                    ),
-                )
-                .actual(problems.join("; ")),
+        self.refuse(record, record.problems(&self.catalog))
+    }
+
+    /// [`Self::fits`], and for a change by an agent also refused for a field
+    /// the kind does not name that `record` adds or changes over `before`
+    /// ([`KindCatalog::unknown_fields`]): a field already held stays, so an
+    /// older record can still be saved. A change by the person, or by
+    /// PolyWright itself, is not judged so: a built-in control writes
+    /// fields (an order, a start time) a kind need not declare.
+    pub fn fits_written(
+        &self,
+        before: Option<&ItemRecord>,
+        record: &ItemRecord,
+    ) -> Result<(), Refusal> {
+        if !matches!(self.actor, Actor::Agent { .. }) {
+            return self.fits(record);
+        }
+        let problems = record.problems_written(&self.catalog, before);
+        self.refuse(record, problems)
+    }
+
+    /// Refused as a schema violation naming `problems`, unless there are
+    /// none. An agent, another program and PolyWright itself are told
+    /// them by the kind's own terms (a pointer, the rule broken), which
+    /// they fix a value by. The person is told what wasn't saved and
+    /// what to do in a form's words ([`ItemRecord::plain_problems`]), with
+    /// the kind's terms kept behind, as what was found.
+    fn refuse(&self, record: &ItemRecord, problems: Vec<String>) -> Result<(), Refusal> {
+        if problems.is_empty() {
+            return Ok(());
+        }
+        let found = problems.join("; ");
+        let message = match self.actor {
+            Actor::User => format!(
+                "{} wasn't saved. {}",
+                record.label(),
+                record.plain_problems(&self.catalog).join(" ")
+            ),
+            _ => format!("{} doesn't fit its kind: {found}", record.key()),
+        };
+        Err(Refusal::Rejected(
+            panel_spec::error::PanelError::new(ErrorCode::SchemaViolation, message).actual(found),
+        ))
+    }
+
+    /// Refused as a schema violation, with why in words, unless `kind`'s
+    /// link `link` takes `target` by its `where` ([`KindCatalog::misfit`]).
+    pub fn takes(&self, kind: &str, link: &str, target: &ItemRecord) -> Result<(), Refusal> {
+        match self.catalog.misfit(kind, link, target) {
+            None => Ok(()),
+            Some(why) => Err(Refusal::Rejected(
+                panel_spec::error::PanelError::new(ErrorCode::SchemaViolation, why.clone())
+                    .actual(why),
             )),
         }
     }

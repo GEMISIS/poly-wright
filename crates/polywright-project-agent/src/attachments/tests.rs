@@ -436,6 +436,48 @@ fn an_attachment_is_kept_where_its_kind_keeps_files_with_where_it_came_from() {
     assert_eq!(again.provenance.unwrap().from.len(), 1);
 }
 
+#[test]
+fn keeping_an_attachment_as_a_new_item_names_the_choice_fields_it_has_no_value_for() {
+    let unit = story();
+    let kind: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "take"
+name = "Take"
+fields = { type = "object", properties = { mood = { type = "string", enum = ["calm", "tense"] } } }
+[[parts]]
+name = "frame"
+accepts = ["*/*"]
+[layout]
+folder = "takes"
+"#,
+    )
+    .unwrap();
+    unit.rig.store.inner.save_kind(&kind).unwrap();
+    let said = unit
+        .service
+        .keep_attachment(&keeping("drop", "take", "one", None))
+        .unwrap();
+    assert!(
+        said.ends_with(
+            "\nLeft empty: mood (calm or tense). Set any the request already answers with \
+             save_item."
+        ),
+        "{said}"
+    );
+    // Added to an item that exists, it says nothing new.
+    let said = unit
+        .service
+        .keep_attachment(&keeping("drop", "take", "one", None))
+        .unwrap();
+    assert!(!said.contains("Left empty"), "{said}");
+    // A kind with no such field says nothing either.
+    let said = unit
+        .service
+        .keep_attachment(&keeping("drop", "shot", "storm", None))
+        .unwrap();
+    assert!(!said.contains("Left empty"), "{said}");
+}
+
 /// Save an attachment item `id` called `name` whose file holds `bytes` of
 /// type `mime`.
 fn attachment(unit: &Unit, id: &str, name: Option<&str>, mime: &str, bytes: &[u8]) {

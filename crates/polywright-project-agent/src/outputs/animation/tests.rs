@@ -3,8 +3,8 @@
 use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::landing::Lander;
@@ -42,6 +42,7 @@ fn job(kind_id: &str, ask: &AnimationAsk) -> AnimationJob {
 
 fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
     let plan = ItemPlan {
+        repairing: None,
         agent: "animator".to_string(),
         produces: Vec::new(),
         from: Vec::new(),
@@ -52,6 +53,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         animation: Some(job),
         pieces: None,
         makes: Vec::new(),
+        passed_over: None,
     };
     TaskRecord {
         id: task(),
@@ -63,7 +65,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: Some("run_1".to_string()),
         result: None,
@@ -520,12 +522,20 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
     assert!(moved.notes[0].starts_with("hero's part portrait is no longer animated"));
     assert!(!dir.join(STAGING).exists());
     // A record that can't be read.
+    stage(&dir, &[("key.png", drawn(8))]);
+    unit.rig.store.fail.set("load_item");
+    let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
+    unit.rig.store.fail.clear("load_item");
+    assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));
+    // Nor one the task was given.
     let records = dir.join(".polywright/items/hero");
     std::fs::create_dir_all(&records).unwrap();
     std::fs::write(records.join("knight.yaml"), "not: [yaml").unwrap();
     stage(&dir, &[("key.png", drawn(8))]);
     let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
-    assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));
+    let said = "PolyWright couldn't read what the task was given: hero/knight";
+    assert!(unread.notes[0].starts_with(said), "{:?}", unread.notes);
+    std::fs::remove_file(records.join("knight.yaml")).unwrap();
     // Files that can't be written.
     std::fs::write(dir.join("art"), "").unwrap();
     stage(&dir, &[("key.png", drawn(8))]);
@@ -634,4 +644,221 @@ fn a_repair_that_still_leaves_a_state_short_keeps_what_came_back_and_is_found_ag
     let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
     let read = files::read(&dir, &knight, "sprite", &spec("hero"));
     assert_eq!(counts(&read), [("idle", 2), ("walk", 2)]);
+}
+
+/// The knight in the task's copy at `dir`, kept as a sheet with its index,
+/// and a change of its sprite as `ask` (with `change` set) plans it from
+/// that index, the pictures it redraws from staged as PolyWright seeds
+/// them.
+fn knight_change(dir: &Path, ask: AnimationAsk) -> AnimationJob {
+    let (knight, _) = crate::tests::animation::knight_sheet(dir, [0, 0, 255, 255]);
+    FsStateStore::new(dir).save_item(&knight).unwrap();
+    let (_, index) = files::load_index(dir, &knight, "sprite").unwrap();
+    let ask = AnimationAsk {
+        change: true,
+        ..ask
+    };
+    let job = AnimationJob::plan((&kind("hero"), "sprite"), &spec("hero"), &ask, Some(&index));
+    let mut job = job.unwrap();
+    let animation = files::read(dir, &knight, "sprite", &spec("hero"));
+    for seed in job.seeds(&animation) {
+        let at = dir.join(&seed.path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, &seed.bytes).unwrap();
+        job.staged_seed(&seed);
+    }
+    job
+}
+
+/// Land `job` on the knight: what was kept, and the result.
+fn land_knight(unit: &Unit, job: AnimationJob) -> (crate::outputs::Kept, TaskResult) {
+    let record = record(job, Some("hero/knight"));
+    let mut result = TaskResult::default();
+    let status = TaskStatus::Succeeded;
+    let kept = unit.service.keep_outputs(&record, &status, &mut result);
+    (kept, result)
+}
+
+#[test]
+fn a_change_whose_run_redrew_every_frame_lands_a_sheet_that_meets_its_contract() {
+    let (unit, dir) = rig();
+    let job = knight_change(&dir, AnimationAsk::default());
+    // The model draws at its own size: each frame is made to fit.
+    let mut drawn_files = vec![("key.png", drawn(32))];
+    let names = [
+        "idle-1.png",
+        "idle-2.png",
+        "walk-1.png",
+        "walk-2.png",
+        "walk-3.png",
+    ];
+    drawn_files.extend(names.map(|name| (name, drawn(32))));
+    stage(&dir, &drawn_files);
+    let before = files::read(
+        &dir,
+        &made(&dir).load_item(&key("hero/knight")).unwrap().unwrap(),
+        "sprite",
+        &spec("hero"),
+    );
+    let (kept, mut result) = land_knight(&unit, job);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(kept.checked.findings.is_empty(), "{:?}", result.notes);
+    assert_eq!(kept.checked.sound.len(), 1);
+    // What PolyWright staged to redraw from is never taken for a frame.
+    assert!(!says(&result.notes, "left out"), "{:?}", result.notes);
+    assert!(!says(&result.notes, "same picture"), "{:?}", result.notes);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        result.summary,
+        "Changed hero/knight's sprite: 5 of the 5 frames redrawn with the change, with the index."
+    );
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let after = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(counts(&after), [("idle", 2), ("walk", 3)]);
+    assert_ne!(after.states[1].frames[2], before.states[1].frames[2]);
+    assert_ne!(after.key, before.key);
+    assert!(!dir.join(STAGING).exists());
+}
+
+#[test]
+fn a_change_that_left_a_frame_out_keeps_it_as_it_was_and_names_it() {
+    let (unit, dir) = rig();
+    let job = knight_change(&dir, AnimationAsk::default());
+    let before = files::read(
+        &dir,
+        &made(&dir).load_item(&key("hero/knight")).unwrap().unwrap(),
+        "sprite",
+        &spec("hero"),
+    );
+    // The key pose and walk frame 3 never came back.
+    let names = ["idle-1.png", "idle-2.png", "walk-1.png", "walk-2.png"];
+    stage(&dir, &names.map(|name| (name, drawn(32))));
+    let (kept, mut result) = land_knight(&unit, job);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(kept.checked.findings.is_empty(), "{:?}", result.notes);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        result.summary,
+        "Changed hero/knight's sprite: 4 of the 5 frames redrawn with the change, with the \
+         index. Not redrawn, so as they were: its key pose, walk frame 3."
+    );
+    assert!(says(
+        &result.notes,
+        "walk frame 3 wasn't drawn, so it keeps the frame it had."
+    ));
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let after = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(after.states[1].frames[2], before.states[1].frames[2]);
+    assert_eq!(after.key, before.key);
+}
+
+#[test]
+fn a_change_of_a_part_with_no_key_pose_says_its_new_one_came_from_its_first_frame() {
+    let (unit, dir) = rig();
+    let mut job = knight_change(&dir, AnimationAsk::default());
+    job.key_missing = true;
+    let mut drawn_files = vec![("key.png", drawn(8))];
+    let names = [
+        "idle-1.png",
+        "idle-2.png",
+        "walk-1.png",
+        "walk-2.png",
+        "walk-3.png",
+    ];
+    drawn_files.extend(names.map(|name| (name, drawn(8))));
+    stage(&dir, &drawn_files);
+    let (kept, mut result) = land_knight(&unit, job);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(
+        result
+            .summary
+            .ends_with("It had no key pose, so its new one was drawn from its first frame."),
+        "{}",
+        result.summary
+    );
+}
+
+#[test]
+fn a_change_whose_part_had_no_key_pose_and_drew_none_says_it_still_has_none() {
+    let (unit, dir) = rig();
+    let mut job = knight_change(&dir, AnimationAsk::default());
+    job.key_missing = true;
+    // The key pose step drew nothing; every frame came back.
+    let names = [
+        "idle-1.png",
+        "idle-2.png",
+        "walk-1.png",
+        "walk-2.png",
+        "walk-3.png",
+    ];
+    stage(&dir, &names.map(|name| (name, drawn(8))));
+    let (kept, mut result) = land_knight(&unit, job);
+    assert!(says(
+        &result.notes,
+        "The key pose wasn't drawn, so the part still has none."
+    ));
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        result.summary,
+        "Changed hero/knight's sprite: 5 of the 5 frames redrawn with the change, with the \
+         index. It had no key pose, and none was drawn: it still has none."
+    );
+}
+
+/// Every file under `dir`, by path, with its bytes.
+fn files_under(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        match path.is_dir() {
+            true => found.extend(files_under(&path)),
+            false => drop(found.insert(path.clone(), std::fs::read(&path).unwrap())),
+        }
+    }
+    found
+}
+
+#[test]
+fn a_kept_key_pose_is_staged_enlarged_and_lands_byte_for_byte_as_it_was() {
+    let (unit, dir) = rig();
+    let _ = crate::tests::animation::knight_sheet(&dir, [0, 0, 255, 255]);
+    let art = files_under(&dir.join("art"));
+    let key_file = art
+        .keys()
+        .find(|path| path.ends_with("knight/sprite-key.png"));
+    let key_file = key_file.unwrap().clone();
+    // A change of the walk alone keeps the key pose, staged where the run
+    // reads it as a copy enlarged to a model's size: 4 pixels, 256 times.
+    let job = knight_change(
+        &dir,
+        AnimationAsk {
+            state: Some("walk".to_owned()),
+            ..AnimationAsk::default()
+        },
+    );
+    assert_eq!(job.key, KeyPose::Keep);
+    assert_eq!(job.enlarged.get(".pw-animation/key.png"), Some(&256));
+    let staged = image::open(dir.join(STAGING).join("key.png")).unwrap();
+    assert_eq!((staged.width(), staged.height()), (1024, 1024));
+    let old = image::open(dir.join(STAGING).join(OLD).join("walk-2.png")).unwrap();
+    assert_eq!((old.width(), old.height()), (1024, 1024));
+    // Staging changed none of the project's own files.
+    assert_eq!(files_under(&dir.join("art")), art);
+    // The run redraws the walk and saves a key pose of its own as well.
+    let mut drawn_files = vec![("key.png", drawn(32))];
+    drawn_files.extend(["walk-1.png", "walk-2.png", "walk-3.png"].map(|name| (name, drawn(32))));
+    stage(&dir, &drawn_files);
+    let (kept, mut result) = land_knight(&unit, job);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    kept.say(&TaskStatus::Succeeded, &mut result);
+    assert!(
+        result
+            .summary
+            .starts_with("Changed hero/knight's sprite: 3 of the 3 frames redrawn with the change"),
+        "{}",
+        result.summary
+    );
+    // The key pose is the file it was, byte for byte: never the enlarged
+    // copy shrunk back, nor the run's own.
+    assert_eq!(std::fs::read(&key_file).unwrap(), art[&key_file]);
 }

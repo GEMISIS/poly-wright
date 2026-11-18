@@ -34,7 +34,7 @@ pub fn conv() -> ConversationId {
 /// A message from `role`. Built through serde so fields added later with
 /// defaults never break the gallery.
 pub fn message(role: Role, content: MessageContent, minutes_ago: u64) -> Message {
-    let at: chrono::DateTime<chrono::Utc> = ago(minutes_ago).into();
+    let at: polywright_core::clock::Timestamp = ago(minutes_ago).into();
     serde_json::from_value(serde_json::json!({
         "id": MessageId::generate(),
         "role": role,
@@ -535,6 +535,27 @@ pub fn workspace() -> WorkspaceManifest {
     }
 }
 
+/// Northstar's panels after a busy quarter: twelve of them.
+pub fn many_panels() -> WorkspaceManifest {
+    let mut workspace = workspace();
+    let more = [
+        ("onboarding", "Onboarding flow"),
+        ("pricing", "Pricing tiers"),
+        ("research", "User research"),
+        ("support", "Support queue"),
+        ("brand", "Brand assets"),
+        ("metrics", "Weekly metrics"),
+        ("hiring", "Hiring plan"),
+        ("sync", "Sync conflicts"),
+        ("ideas", "Ideas backlog"),
+    ];
+    for (id, title) in more {
+        let about = format!("{title} for the Northstar team.");
+        workspace.views.push(view(id, title, &about, ROADMAP, true));
+    }
+    workspace
+}
+
 /// What a user who finished first-run setup has: a key, the task runner,
 /// Balanced autonomy.
 pub fn ready_user() -> polywright_core::launcher::UserSetup {
@@ -578,6 +599,21 @@ pub const SCAFFOLD_COMMAND: &str = "npm pkg set devDependencies.vite=^5.4.10 \
     devDependencies.@vitejs/plugin-react=^4.3.3 devDependencies.vitest=^2.1.4 && npm install \
     --no-audit --no-fund && npm test -- --run && npm run build && npx playwright install \
     --with-deps chromium";
+
+/// A setup command of many lines, well past 1,000 characters.
+pub const LONG_COMMAND: &str = r#"set -e
+cd "$PROJECT_DIR" && mkdir -p .cache/setup logs
+npm pkg set devDependencies.vite=^5.4.10 devDependencies.vitest=^2.1.4 devDependencies.@vitejs/plugin-react=^4.3.3
+npm install --no-audit --no-fund 2>&1 | tee logs/install.log | tail -n 20
+npm test -- --run 2>&1 | tee logs/test.log | grep -E 'passed|failed'
+npm run build 2>&1 | tee logs/build.log | tail -n 5
+npx playwright install --with-deps chromium && npx playwright --version | tee logs/playwright.log
+for dir in src/roadmap src/store src/sync src/ui; do ls -la "$dir" | wc -l | xargs echo "$dir files:"; done
+node scripts/check-config.mjs --strict --report .cache/setup/config.json || echo 'config check failed'
+git status --short | head -n 40 | tee .cache/setup/status.txt
+find . -name '*.log' -not -path './node_modules/*' -newer package.json -print0 | xargs -0 wc -c | sort -n | tail -n 10
+curl -fsSL https://registry.npmjs.org/-/ping > .cache/setup/ping.txt; cat .cache/setup/ping.txt
+echo "setup finished at $(date -u +%FT%TZ)" >> logs/setup.log"#;
 
 /// What the project service sends for the task runner's request to use
 /// `tool` with `arguments`: the runner's own question (its copy cut

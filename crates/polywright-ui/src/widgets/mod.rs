@@ -82,7 +82,7 @@ pub use field::{
 };
 pub use indicator::{
     AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_ring, progress_row,
-    skeleton, spinner, status_dot, status_pill, step_list, tag,
+    skeleton, spinner, status_dot, status_pill, step_list, tag, tag_width,
 };
 pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,

@@ -285,6 +285,7 @@ impl Service {
             prompt: text.clone(),
             options: choices.iter().map(|choice| choice.label.clone()).collect(),
             tool: None,
+            call: None,
             answer_options: Vec::new(),
         };
         Question {
@@ -359,6 +360,7 @@ impl Service {
             // Replacing what is installed is a one-way door.
             door: Door::OneWay,
             options: question.choices.clone(),
+            call: None,
         });
     }
 

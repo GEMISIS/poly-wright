@@ -68,6 +68,9 @@ struct Clip {
     shots: BTreeMap<u64, Shot>,
     /// Whether the worker couldn't decode it.
     failed: bool,
+    /// Whether a frame of it was ever decoded: it can be shown then, one
+    /// step failing or not.
+    decoded: bool,
 }
 
 impl Clip {
@@ -155,20 +158,21 @@ impl VideoFrames {
 
     /// The worker decoded the frame `at_ms` into the video in `slot` of
     /// `item` asked at `sha`, or couldn't. An answer for another
-    /// fingerprint than the clip's is an older one, and is dropped.
+    /// fingerprint than the clip's is an older one, and is dropped, as is
+    /// one for a frame not waited on. Returns whether it was taken.
     pub(crate) fn arrived(
         &self,
         egui: &Context,
         (item, slot, sha): (&str, &str, Option<&str>),
         at_ms: u64,
         picture: Result<DecodedImage, String>,
-    ) {
+    ) -> bool {
         let mut clips = self.clips.borrow_mut();
         let Some(clip) = clips.get_mut(&(item.to_owned(), slot.to_owned())) else {
-            return;
+            return false;
         };
         if clip.sha.as_deref() != sha || !matches!(clip.shots.get(&at_ms), Some(Shot::Asked)) {
-            return;
+            return false;
         }
         let image = picture.ok().filter(|image| {
             image.width > 0 && image.rgba.len() == image.width as usize * image.height as usize * 4
@@ -180,6 +184,7 @@ impl VideoFrames {
                 let name = format!("panel-frame:{item}#{slot}@{at_ms}");
                 let texture = panel_egui::texture::load(egui, name, pixels, TextureOptions::LINEAR);
                 clip.shots.insert(at_ms, Shot::Ready(texture));
+                clip.decoded = true;
                 clip.trim(at_ms);
             }
             None => {
@@ -187,6 +192,16 @@ impl VideoFrames {
                 clip.failed = true;
             }
         }
+        true
+    }
+
+    /// Whether the worker answered for the video in `slot` of `item` and
+    /// no frame of it was ever decoded: one that showed a frame and then
+    /// failed a step can still be shown.
+    pub(crate) fn failed(&self, (item, slot): (&str, &str)) -> bool {
+        let clips = self.clips.borrow();
+        let clip = clips.get(&(item.to_owned(), slot.to_owned()));
+        clip.is_some_and(|clip| clip.failed && !clip.decoded)
     }
 
     /// What to ask the worker for.

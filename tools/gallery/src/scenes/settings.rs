@@ -5,7 +5,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::Event;
-use polywright_core::capability::limits::{LimitSource, MediaLimit};
+use polywright_core::capability::limits::{LimitSource, Limits, MediaLimit, note_take};
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_ui::SettingsSection;
 
@@ -124,6 +124,12 @@ pub fn scenes() -> Vec<Scene> {
             "settings-media-limit-corrected",
             Launch::Project,
             limit_corrected,
+        ),
+        Scene::app("settings-media-limit-seen", Launch::Project, limit_seen),
+        Scene::app(
+            "settings-media-limit-seen-end",
+            Launch::Project,
+            limit_seen_end,
         ),
         Scene::app(
             "checklist-compact-partial",
@@ -443,11 +449,17 @@ fn limit_found(stage: &mut Stage) {
         source: LimitSource::Documented {
             source_url: "https://ai.google.dev/gemini-api/docs/music-generation".to_string(),
         },
+        least: None,
+        landed: Vec::new(),
+        learned: false,
     };
     let seen = MediaLimit {
         model: "stable-audio-2.5".to_string(),
         seconds: Some(47.0),
         source: LimitSource::Seen,
+        least: None,
+        landed: Vec::new(),
+        learned: true,
     };
     media_limits(stage, vec![found, seen], true);
 }
@@ -459,8 +471,11 @@ fn limit_unknown(stage: &mut Stage) {
         model: model.to_string(),
         seconds: None,
         source,
+        least: None,
+        landed: Vec::new(),
+        learned: false,
     };
-    let again = chrono::Utc::now() + chrono::Duration::days(29);
+    let again = polywright_core::clock::Timestamp::now() + polywright_core::clock::Duration::days(29);
     let rows = vec![
         unknown("lyria-3-clip-preview", LimitSource::Looking),
         unknown("stable-audio-2.5", LimitSource::Unknown),
@@ -478,6 +493,9 @@ fn limit_corrected(stage: &mut Stage) {
         source: LimitSource::Corrected {
             source_url: Some("https://ai.google.dev/gemini-api/docs/music-generation".to_string()),
         },
+        least: None,
+        landed: Vec::new(),
+        learned: false,
     };
     let documented = MediaLimit {
         model: "veo-3.1-lite".to_string(),
@@ -485,6 +503,9 @@ fn limit_corrected(stage: &mut Stage) {
         source: LimitSource::Documented {
             source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
         },
+        least: None,
+        landed: Vec::new(),
+        learned: false,
     };
     media_limits(stage, vec![corrected, documented], true);
     type_into(
@@ -493,6 +514,72 @@ fn limit_corrected(stage: &mut Stage) {
         "Seconds veo-3.1-lite makes at most",
         "6",
     );
+}
+
+/// [`limit_seen_end`], scrolled to its first row.
+fn limit_seen(stage: &mut Stage) {
+    limit_seen_end(stage);
+    let first = "Forget what lyria-3-clip-preview was seen to make";
+    stage.harness.get_by_label(first).scroll_to_me();
+    stage.settle();
+}
+
+/// What takes showed: a model seen to make less than asked, one that made
+/// a length as asked, one that made a length as asked and more than a
+/// shorter ask, one seen both ways, and one held to its documentation with
+/// nothing learned; each with something learned can forget it. Scrolled
+/// to its last row.
+fn limit_seen_end(stage: &mut Stage) {
+    let row =
+        |model: &str, seconds: Option<f64>, source: LimitSource, least: Option<f64>| MediaLimit {
+            model: model.to_string(),
+            seconds,
+            source,
+            least,
+            landed: Vec::new(),
+            learned: true,
+        };
+    // Rows of records the code makes, from takes in order: one that made
+    // 48.2 s of 45 s and nothing else, and one that made 61 s of 60 s, then
+    // 55 s of a 30 s ask, a miss the landed take does not show wrong.
+    let learned = |model: &str, takes: &[(f64, f64)]| {
+        let mut limits = Limits::new();
+        let now = polywright_core::clock::Timestamp::now();
+        for (n, take) in (0..).zip(takes) {
+            note_take(
+                &mut limits,
+                model,
+                *take,
+                now + polywright_core::clock::Duration::minutes(n),
+            );
+        }
+        MediaLimit::of(model, &limits[model])
+    };
+    let made = learned("lyria-3-pro-preview", &[(45.0, 48.17)]);
+    let made_and_missed = learned("lyria-002", &[(60.0, 61.0), (30.0, 55.0)]);
+    let documented = MediaLimit {
+        model: "veo-3.1-lite".to_string(),
+        seconds: Some(8.0),
+        source: LimitSource::Documented {
+            source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
+        },
+        least: None,
+        landed: Vec::new(),
+        learned: false,
+    };
+    let rows = vec![
+        row("lyria-3-clip-preview", Some(30.8), LimitSource::Seen, None),
+        made,
+        made_and_missed,
+        row(
+            "stable-audio-2.5",
+            Some(62.7),
+            LimitSource::Seen,
+            Some(47.5),
+        ),
+        documented,
+    ];
+    media_limits(stage, rows, true);
 }
 
 fn settings_advanced(stage: &mut Stage) {

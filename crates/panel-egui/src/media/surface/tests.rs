@@ -163,3 +163,67 @@ fn a_web_view_leaves_its_room_for_the_host() {
     let harness = view_harness(Web, ViewBench::new(ModelSlice::Pending), vec2(300.0, 120.0));
     assert_eq!(surface_of(&harness).unwrap().rect.height(), SURFACE_HEIGHT);
 }
+
+#[test]
+fn a_video_beside_a_cover_is_asked_for_by_its_own_place() {
+    let mut one = item("clip", "a", json!({}));
+    for (path, mime) in [("a.png", "image/png"), ("a.mp4", "video/mp4")] {
+        one.parts.push(SlicePart::made("content", path, mime));
+    }
+    let slice = ModelSlice::Asset {
+        item: one,
+        slot: "content".into(),
+    };
+    let mut bench = with_frames(slice, &["clip/a"]);
+    bench.host.durations.insert("clip/a".into(), 4000);
+    let harness = draw(Video, bench);
+    let timed = harness.state().host.timed.borrow().clone();
+    assert!(!timed.is_empty());
+    assert!(
+        timed.iter().all(|ask| ask == "clip/a@content#2"),
+        "{timed:?}"
+    );
+    assert_eq!(
+        surface_of(&harness).and_then(|placed| placed.slot),
+        Some("content#2".to_owned())
+    );
+}
+
+#[test]
+fn a_video_that_can_not_be_shown_says_so_and_offers_no_player_or_strip() {
+    let mut bench = with_frames(
+        file("clip", "film/a.mp4", "video/mp4", PartStatus::Made),
+        &[],
+    );
+    bench.host.frames_failed.insert("clip/a".into());
+    bench.host.durations.insert("clip/a".into(), 4000);
+    let harness = draw(Video, bench);
+    assert!(harness.query_by_label(CANT_SHOW).is_some());
+    assert!(surface_of(&harness).is_none());
+    assert!(harness.query_by_label("Timeline, 0:04.0").is_none());
+}
+
+#[test]
+fn a_video_fills_its_room_under_the_strip_or_keeps_its_shape() {
+    // Elsewhere: 16 by 9, at most the surface height.
+    assert_eq!(video_height(320.0, 900.0, false, 32.0), 180.0);
+    assert_eq!(video_height(1200.0, 900.0, false, 32.0), SURFACE_HEIGHT);
+    // Filling a room with an end: what the strip leaves, at least the
+    // least well; a room with no end is the shape's.
+    assert_eq!(video_height(320.0, 400.0, true, 32.0), 368.0);
+    assert_eq!(video_height(320.0, 100.0, true, 32.0), MIN_FILLED);
+    assert_eq!(video_height(320.0, f32::INFINITY, true, 32.0), 180.0);
+}
+
+#[test]
+fn a_video_that_fills_its_room_puts_the_player_on_the_frame_not_the_well() {
+    let mut bench = with_frames(
+        file("clip", "film/a.mp4", "video/mp4", PartStatus::Made),
+        &["clip/a"],
+    );
+    bench.fill = true;
+    let harness = view_harness(Video, bench, vec2(480.0, 400.0));
+    let placed = surface_of(&harness).expect("a surface");
+    let shape = placed.rect.width() / placed.rect.height();
+    assert!((shape - WIDESCREEN).abs() < 0.01, "{shape}");
+}

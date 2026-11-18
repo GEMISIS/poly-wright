@@ -36,8 +36,8 @@ struct Rehearsal<'a> {
     files: Option<PathBuf>,
     /// Working copies the rehearsal changed (`None`: removed).
     working: Mutex<BTreeMap<CopyKey, Option<WorkingCopy>>>,
-    /// Files the rehearsal wrote.
-    written: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Files the rehearsal wrote (`None`: removed).
+    written: Mutex<BTreeMap<String, Option<Vec<u8>>>>,
 }
 
 impl<'a> Rehearsal<'a> {
@@ -122,7 +122,7 @@ impl ItemStore for Rehearsal<'_> {
     fn read_file(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, StoreError> {
         let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(bytes) = written.get(path.as_str()) {
-            return Ok(Some(bytes.clone()));
+            return Ok(bytes.clone());
         }
         drop(written);
         match working::read_file(self.files.as_deref(), path)? {
@@ -137,7 +137,14 @@ impl ItemStore for Rehearsal<'_> {
         _: WriteToken,
     ) -> Result<(), StoreError> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        written.insert(path.as_str().to_owned(), bytes.to_vec());
+        written.insert(path.as_str().to_owned(), Some(bytes.to_vec()));
+        Ok(())
+    }
+    // A file a change removes is gone in the rehearsal only: the run's
+    // copy of the project keeps it.
+    fn remove_file(&self, path: &ProjectPath, _: WriteToken) -> Result<(), StoreError> {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        written.insert(path.as_str().to_owned(), None);
         Ok(())
     }
 }
@@ -154,13 +161,37 @@ pub fn rehearse(
     files: Option<&Path>,
     envelopes: &[Envelope],
 ) -> Vec<Result<Applied, Refusal>> {
-    let rehearsal = match Rehearsal::of(backend, files) {
-        Ok(rehearsal) => rehearsal,
+    match Rehearsal::of(backend, files) {
+        Ok(rehearsal) => applied(&rehearsal, envelopes),
         Err(error) => {
             let refusal = Refusal::from(error);
-            return envelopes.iter().map(|_| Err(refusal.clone())).collect();
+            envelopes.iter().map(|_| Err(refusal.clone())).collect()
         }
-    };
+    }
+}
+
+/// The item `key` as `envelopes`, rehearsed on `backend` ([`rehearse`]),
+/// leave it: what a run's proposals make of it before they are placed (a
+/// proposed item with its fields, a field change applied). A change that
+/// would be refused changes nothing. `None` when it has no record then.
+///
+/// # Errors
+///
+/// The project can't be read.
+pub fn rehearsed_item(
+    backend: &dyn ItemStore,
+    files: Option<&Path>,
+    envelopes: &[Envelope],
+    key: &ItemKey,
+) -> Result<Option<ItemRecord>, StoreError> {
+    let rehearsal = Rehearsal::of(backend, files)?;
+    applied(&rehearsal, envelopes);
+    rehearsal.load_item(key)
+}
+
+/// Apply each of `envelopes` to `rehearsal`, in order, each guarded by the
+/// version the ones before left: what each came to.
+fn applied(rehearsal: &Rehearsal<'_>, envelopes: &[Envelope]) -> Vec<Result<Applied, Refusal>> {
     let log = Log::for_root(None);
     let mut versions = crate::stage::RunVersions::default();
     envelopes
@@ -168,7 +199,7 @@ pub fn rehearse(
         .map(|envelope| {
             let mut envelope = envelope.clone();
             versions.guard(&mut envelope);
-            let result = ops::apply(&rehearsal, &log, &envelope).map(|(applied, _)| applied);
+            let result = ops::apply(rehearsal, &log, &envelope).map(|(applied, _)| applied);
             if let Ok(applied) = &result {
                 versions.applied(applied);
             }
@@ -185,6 +216,20 @@ impl super::Store {
         envelopes: &[Envelope],
     ) -> Vec<Result<Applied, Refusal>> {
         rehearse(self.backend(), files, envelopes)
+    }
+
+    /// [`rehearsed_item`] on this store.
+    ///
+    /// # Errors
+    ///
+    /// The project can't be read.
+    pub fn rehearsed_item(
+        &self,
+        files: Option<&Path>,
+        envelopes: &[Envelope],
+        key: &ItemKey,
+    ) -> Result<Option<ItemRecord>, StoreError> {
+        rehearsed_item(self.backend(), files, envelopes, key)
     }
 }
 
@@ -401,6 +446,42 @@ mod tests {
                 .iter()
                 .all(|r| matches!(r, Err(Refusal::Failed { .. })))
         );
+        let key = ItemKey::parse("shot/a").unwrap();
+        assert!(rehearsed_item(&items, None, &[make("shot", "a")], &key).is_err());
+    }
+
+    #[test]
+    fn an_item_is_read_as_a_run_s_changes_leave_it() {
+        // A run that proposed an item, then a change to its fields, sees it
+        // as its changes leave it; a change that would be refused changes
+        // nothing; the project itself is untouched.
+        let p = project();
+        create(&p.store, "character", "mira", json!({"name": "Mira"})).unwrap();
+        let shot = ItemKey::parse("shot/a").unwrap();
+        let made = env(Mutation::CreateItem {
+            kind: "shot".to_owned(),
+            id: Some("a".to_owned()),
+            fields: fields(json!({"title": "Opening"})),
+        });
+        let retitled = env(Mutation::SetField {
+            item: "shot/a".to_owned(),
+            path: "/title".to_owned(),
+            value: json!("Close"),
+        });
+        let refused = env(Mutation::SetField {
+            item: "shot/gone".to_owned(),
+            path: "/title".to_owned(),
+            value: json!("Nowhere"),
+        });
+        let changes = [made, refused, retitled];
+        let seen = p.store.rehearsed_item(None, &changes, &shot).unwrap();
+        assert_eq!(seen.unwrap().fields["title"], "Close");
+        assert!(p.store.backend().load_item(&shot).unwrap().is_none());
+        let mira = ItemKey::parse("character/mira").unwrap();
+        let kept = p.store.rehearsed_item(None, &[], &mira).unwrap().unwrap();
+        assert_eq!(kept.fields["name"], "Mira");
+        let gone = ItemKey::parse("shot/gone").unwrap();
+        assert_eq!(p.store.rehearsed_item(None, &changes, &gone).unwrap(), None);
     }
 
     #[test]

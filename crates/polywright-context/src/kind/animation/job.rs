@@ -23,15 +23,22 @@
 //! A planned state a run hands back no frame of, or fewer frames than
 //! planned, is redrawn on its own, once, by PolyWright ([`Redraw`]), for
 //! the frames it lacks: a redraw is never redrawn again.
+//!
+//! A change of what the part has ([`AnimationAsk::change`]) is planned
+//! apart ([`change`]): each frame it has is redrawn from itself with the
+//! change, and no pose is planned again.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use image::RgbaImage;
+
 use super::AnimationSpec;
 use super::files::{Animation, Index, encode};
 use crate::ids::TaskId;
-use crate::kind::KindId;
+use crate::kind::{KindId, enlarge};
 
 /// The folder of its copy of the project a run hands its pictures back in.
 pub const STAGING: &str = ".pw-animation";
@@ -42,6 +49,12 @@ pub const KEY: &str = "key.png";
 /// The name in [`STAGING`] of the frame a frame redrawn alone is drawn
 /// from.
 pub const PREVIOUS: &str = "previous.png";
+
+/// The folder in [`STAGING`] a change's pictures as the part has them are
+/// put in before the run starts ([`change`]): a run's own pictures are
+/// files of [`STAGING`] itself, so none of these is ever read back as a
+/// picture the run drew ([`AnimationJob::unstage`]).
+pub const OLD: &str = "old";
 
 /// What a dispatch asks of an animated part.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +76,13 @@ pub struct AnimationAsk {
     /// Only this frame of the state, counting from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<u32>,
+    /// Change what the part has, as the task asks, rather than make it
+    /// again: its key pose is redrawn from the one it has, then each frame
+    /// it has from that frame, with the change and nothing else. No state
+    /// or frame is added or left out; with `state` (and `frame`), only
+    /// those, the rest kept as they are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change: bool,
     /// Set by PolyWright alone, never by a dispatch: this asks for a state
     /// another task's run left out, drawn again once.
     #[serde(skip)]
@@ -136,13 +156,38 @@ pub struct AnimationJob {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
     /// Whether it redraws part of an animation whose key pose is missing,
-    /// so it draws a new one first, which its result says.
+    /// so it draws a new one first, which its result says. For a change,
+    /// that the part has no key pose: its new one is drawn from its first
+    /// frame, or, when the key pose is kept, each frame from its own alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub key_missing: bool,
     /// Whether it redraws a state another task left out, once
     /// ([`Redraw`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redraw: Option<Redraw>,
+    /// Whether it changes what the part has ([`AnimationAsk::change`]):
+    /// each frame is redrawn from the one the part has in its place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub change: bool,
+    /// Each file PolyWright really staged for the run enlarged, by its
+    /// staging path, with how many times ([`AnimationJob::seeds`],
+    /// [`AnimationJob::staged_seed`]), so its steps say so of that file
+    /// alone; a file staged as it is, or not written, is not here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub enlarged: BTreeMap<String, u32>,
+}
+
+/// A picture to put in the run's staging folder before it starts: the
+/// copy a model sees of one of the part's pictures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seed {
+    /// Its staging path.
+    pub path: String,
+    /// Its bytes, as PNG.
+    pub bytes: Vec<u8>,
+    /// How many times it is enlarged ([`enlarge::factor`]); one when it
+    /// is as the part has it.
+    pub enlarged: u32,
 }
 
 /// The poses of the common states, in order through their motion.
@@ -249,13 +294,17 @@ pub fn pose(state: &str, n: u32, count: u32) -> Option<String> {
 
 impl AnimationJob {
     /// The job for `ask` on the part `slot` of a `kind` item, as `spec`
-    /// declares it; `existing` is the part's index, when it has one.
+    /// declares it; `existing` is the part's index, when it has one. A
+    /// change of what it has is planned from that alone ([`change`]).
     pub fn plan(
         (kind, slot): (&KindId, &str),
         spec: &AnimationSpec,
         ask: &AnimationAsk,
         existing: Option<&Index>,
     ) -> Result<Self, String> {
+        if ask.change {
+            return change::plan((kind, slot), spec, ask, existing);
+        }
         let had = |name: &str| {
             existing
                 .and_then(|index| index.states.iter().find(|state| state.name == name))
@@ -359,13 +408,18 @@ impl AnimationJob {
             rules: String::new(),
             key_missing: narrowed && !kept,
             redraw: ask.redraw.clone(),
+            change: false,
+            enlarged: BTreeMap::new(),
         })
     }
 
     /// The part's key pose is gone after all (its file is missing): draw a
-    /// new one first.
+    /// new one first. A change draws none from nothing: it only notes the
+    /// part has none ([`AnimationJob::key_missing`]).
     pub fn lost_key(&mut self) {
-        self.key = KeyPose::Draw;
+        if !self.change {
+            self.key = KeyPose::Draw;
+        }
         self.key_missing = true;
     }
 
@@ -383,10 +437,14 @@ impl AnimationJob {
     }
 
     /// What a staging file's `path` holds: the key pose (`None`), or frame
-    /// `n` of a state; `None` for anything else.
+    /// `n` of a state; `None` for anything else, a file in a folder of it
+    /// among them ([`OLD`]).
     #[must_use]
     pub fn unstage(path: &str) -> Option<Option<(String, u32)>> {
         let name = path.strip_prefix(STAGING)?.strip_prefix('/')?;
+        if name.contains('/') {
+            return None;
+        }
         if name == KEY {
             return Some(None);
         }
@@ -398,14 +456,54 @@ impl AnimationJob {
     /// The files to put in the run's staging folder before it starts,
     /// from the part's `animation`: the key pose it keeps, and, for a frame
     /// redrawn alone, the frame before it (the state's last, before its
-    /// first).
+    /// first). For a change, what it has instead ([`change`]).
+    ///
+    /// Each is the copy a model sees, enlarged by its own factor to about a
+    /// model's size ([`enlarge`]), so pictures handed over together look
+    /// the same size side by side (a part's frames share a size, so they
+    /// share a factor; its key pose has its own). Whoever writes a seed
+    /// records it on the job once it is written
+    /// ([`AnimationJob::staged_seed`]). The part's own pictures are never
+    /// changed, and a seed is never read back as a picture the run drew
+    /// (the landing passes over a key pose kept, the frame before, and the
+    /// [`OLD`] folder).
     #[must_use]
-    pub fn seeds(&self, animation: &Animation) -> Vec<(String, Vec<u8>)> {
+    pub fn seeds(&self, animation: &Animation) -> Vec<Seed> {
+        let pictures = match self.change {
+            true => self.change_seeds(animation),
+            false => self.remake_seeds(animation),
+        };
+        pictures
+            .into_iter()
+            .map(|(path, picture)| {
+                let by = enlarge::factor(Some(picture.dimensions()));
+                let bytes = encode(&enlarge::enlarged(picture, by));
+                Seed {
+                    path,
+                    bytes,
+                    enlarged: by,
+                }
+            })
+            .collect()
+    }
+
+    /// Note that `seed` was written to the staging folder: when it was
+    /// enlarged, its steps and brief say so ([`AnimationJob::enlarged`]).
+    pub fn staged_seed(&mut self, seed: &Seed) {
+        if seed.enlarged > 1 {
+            self.enlarged.insert(seed.path.clone(), seed.enlarged);
+        }
+    }
+
+    /// The pictures a remake stages, as the part has them ([`seeds`]).
+    ///
+    /// [`seeds`]: AnimationJob::seeds
+    fn remake_seeds<'a>(&self, animation: &'a Animation) -> Vec<(String, &'a RgbaImage)> {
         let mut seeds = Vec::new();
         if self.key == KeyPose::Keep
             && let Some(key) = &animation.key
         {
-            seeds.push((format!("{STAGING}/{KEY}"), encode(key)));
+            seeds.push((format!("{STAGING}/{KEY}"), key));
         }
         let single = self.states.iter().find(|state| !state.whole());
         let before = single.and_then(|plan| {
@@ -421,17 +519,15 @@ impl AnimationJob {
             (before + 1 != first).then(|| &frames[before])
         });
         if let Some(frame) = before {
-            seeds.push((format!("{STAGING}/{PREVIOUS}"), encode(frame)));
+            seeds.push((format!("{STAGING}/{PREVIOUS}"), frame));
         }
         seeds
     }
 
-    /// What the run is told about the job: what to draw, each frame's
-    /// pose, and the files to hand back.
-    #[must_use]
-    pub fn brief(&self) -> String {
+    /// The brief's first line: the part, and every frame's size and rules.
+    fn head(&self) -> String {
         let rules = &self.rules;
-        let mut text = format!(
+        format!(
             "Animated part {} of a {} item: every frame is {} pixels{}.\n",
             self.slot,
             self.kind,
@@ -440,7 +536,32 @@ impl AnimationJob {
                 true => String::new(),
                 false => format!(", kept as {rules}"),
             }
-        );
+        )
+    }
+
+    /// What the run is told about the job: what to draw, each frame's
+    /// pose, and the files to hand back. A change says what each picture
+    /// is redrawn from instead ([`change`]).
+    #[must_use]
+    pub fn brief(&self) -> String {
+        let mut text = self.head();
+        let factors: BTreeSet<u32> = self.enlarged.values().copied().collect();
+        let times = match factors.iter().collect::<Vec<_>>().as_slice() {
+            [] => None,
+            [by] => Some(format!("enlarged {by} times")),
+            _ => Some("each enlarged to about a model's size".to_owned()),
+        };
+        if let Some(times) = times {
+            let _ = writeln!(
+                text,
+                "The pictures PolyWright put in {STAGING} are the part's pictures as they are \
+                 now, {times}: each square is one pixel of the real picture. Keep the squares' \
+                 grid."
+            );
+        }
+        if self.change {
+            return self.change_brief(text);
+        }
         let _ = match self.key {
             KeyPose::Draw => writeln!(
                 text,
@@ -493,7 +614,7 @@ impl AnimationJob {
 }
 
 /// `frames` in words: `1-4`, or `2`.
-fn listed(frames: &[u32]) -> String {
+pub(super) fn listed(frames: &[u32]) -> String {
     let first = frames.first().copied().unwrap_or_default();
     let last = frames.last().copied().unwrap_or_default();
     match first == last {
@@ -501,6 +622,8 @@ fn listed(frames: &[u32]) -> String {
         false => format!("{first}-{last}"),
     }
 }
+
+pub mod change;
 
 #[cfg(test)]
 mod tests;

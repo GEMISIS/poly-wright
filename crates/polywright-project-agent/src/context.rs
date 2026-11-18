@@ -146,6 +146,13 @@ pub(crate) fn request(
         FILES_TOKENS,
         tools::tree(&service.project.root, &LIMITS),
     ));
+    // What the project's buttons run, and where they are: asked to build,
+    // run or test it, the agent points at the button.
+    if dispatches {
+        context.extend(service.commands_input().map(|text| {
+            pinned_region(regions::COMMANDS, Rewritten, regions::COMMANDS_TOKENS, text)
+        }));
+    }
     // Its panels, which it reads through its panel tools, never in
     // `.polywright/`.
     if service.store.exists() {
@@ -156,6 +163,15 @@ pub(crate) fn request(
     }
     let (tasks, mut pointers) = service.tasks_region(&routed);
     context.push(tasks);
+    // How the project's commands last ran, and which wait or run now: it
+    // changes at every run's end, so it comes after what changes less.
+    if dispatches {
+        context.extend(
+            service
+                .runs_input()
+                .map(|text| pinned_region(regions::RUNS, Rewritten, regions::RUNS_TOKENS, text)),
+        );
+    }
     let mut asked = Asked::latest(records);
     asked.saved = routed.saved.clone();
     let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();
@@ -223,20 +239,36 @@ impl Service {
             text.push_str(&version_line(self.panel_hash(panel)));
             entries.push(text);
         }
-        entries.extend(file.map(|file| file_line(&file)));
+        entries.extend(file.map(|file| self.file_line(&file)));
         entries.extend(left_out);
         entries
     }
 }
 
-/// The `origin` region's line for a message asked from the editor about
-/// `file`.
-pub(crate) fn file_line(file: &FileContext) -> String {
+/// What the `origin` region's line for a message asked from the editor
+/// about `file` starts with: where the file's reference is.
+pub(crate) fn asked_line(file: &FileContext) -> String {
     let key = regions::file_ref_key(file);
     format!(
         "The user is asking from the editor, about `{}`: it is in [{FILE_REFS}] → ### [{key}].",
         file.path
     )
+}
+
+/// The `origin` region's line for a message asked from the editor about
+/// `file`, when it is text, which the agent that makes its part, if it is
+/// one, changes ([`Service::file_line`] says what of a picture, sound or
+/// video).
+pub(crate) fn file_line(file: &FileContext) -> String {
+    let line = asked_line(file);
+    match &file.part {
+        Some(part) => format!(
+            "{line} It is the `{}` part of `{}`: what they ask of it is that part's agent's \
+             work.",
+            part.slot, part.item
+        ),
+        None => line,
+    }
 }
 
 /// The references of everything attached to the user's messages in

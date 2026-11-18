@@ -157,6 +157,7 @@ mod geometry;
 mod graph;
 mod layout;
 mod parse;
+mod source;
 
 pub use geometry::{Point, Rect, Size};
 pub use graph::{
@@ -165,6 +166,7 @@ pub use graph::{
 };
 pub use layout::layout;
 pub use parse::parse;
+pub use source::{Source, mermaid_blocks, source_of};
 
 /// The most nodes a diagram may have.
 pub const MAX_NODES: usize = 300;

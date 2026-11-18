@@ -6,9 +6,12 @@
 //! |---|---|---|
 //! | `view-field-grid` | `view.field_grid` | `ctl.field_edit`, `ctl.annotate` |
 //! | `view-field-grid-rows` | `view.field_grid` (a tile set's three tiles as rows) | `ctl.field_edit` |
+//! | `view-field-grid-unset-cells` | `view.field_grid` (rows leaving a number, a number with a default and a tick box unset) | `ctl.field_edit` |
+//! | `view-field-grid-where` | `view.field_grid` (links that take only some items: none held, two, one flagged) | `ctl.field_edit` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
+//! | `view-table-unnamed` | `view.table` (themes led by a name none holds; defaults for unset fields) | — |
 //! | `view-table-files` | `view.table` (the project's files: path and size) | — |
 //! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
@@ -30,6 +33,7 @@
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
 
+use panel_spec::slice::Mutation;
 use serde_json::json;
 
 use super::Scene;
@@ -84,6 +88,170 @@ parts:
     })
 }
 
+/// A character's states as rows, two of them leaving out what the kind
+/// has a default for or nothing at all (#337): the unset whole number (at
+/// least 1, no default) shows empty, not as its least, the unset number
+/// shows its default, and the unset tick box shows its default of on. The
+/// last row sets them all. A number field of the form, also unset, shows
+/// empty above.
+fn unset_cells() -> Scene {
+    Scene::script("view-field-grid-unset-cells", |stage| {
+        let kind = r#"
+id: character
+name: Character
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    fps: { type: integer, minimum: 1, description: Frames per second of a state with none of its own }
+    states:
+      type: array
+      items:
+        type: object
+        x-order: [name, frames, fps, speed, loop]
+        properties:
+          name: { type: string }
+          frames: { type: integer, minimum: 1 }
+          fps: { type: integer, minimum: 1 }
+          speed: { type: number, default: 1.5 }
+          loop: { type: boolean, default: true }
+"#;
+        let model = crate::model::Model::new(&[kind]);
+        model.create(
+            "character",
+            "hero",
+            json!({
+                "title": "Hero",
+                "states": [
+                    {"name": "idle", "frames": 4},
+                    {"name": "walk", "frames": 6},
+                    {"name": "jump", "frames": 3, "fps": 12, "speed": 2.5, "loop": false}
+                ]
+            }),
+        );
+        let yaml = kit::single(
+            "character-form",
+            "Character",
+            "view.field_grid",
+            "{ item: character/hero }",
+            "    controllers: [ctl.field_edit]\n",
+        );
+        kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// Three meetings' forms, whose reviewers are people who review or lead
+/// and whose chair leads (#269: a link offered every item of its kind, and
+/// drew them as if held). The first holds nothing, the second two
+/// reviewers and its chair, the third a reviewer who has since become an
+/// author and a chair who doesn't lead: kept, and flagged.
+fn ref_where() -> Scene {
+    Scene::script("view-field-grid-where", |stage| {
+        let person = r#"
+id: person
+name: Person
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    role: { type: string, enum: [author, reviewer, lead], default: author }
+"#;
+        let meeting = r#"
+id: meeting
+name: Meeting
+fields: { type: object, properties: { title: { type: string } }, x-order: [title] }
+refs:
+  - name: reviewers
+    kind: person
+    many: true
+    description: Who reviews what the meeting decides.
+    where: { role: [reviewer, lead] }
+  - name: chair
+    kind: person
+    description: Who runs it.
+    where: { role: lead }
+"#;
+        let model = crate::model::Model::new(&[person, meeting]);
+        for (id, name, role) in [
+            ("ada", "Ada Okafor", "lead"),
+            ("bo", "Bo Lindqvist", "reviewer"),
+            ("cy", "Cy Park", "reviewer"),
+            ("dee", "Dee Moreau", "reviewer"),
+            ("eli", "Eli Santos", "author"),
+        ] {
+            model.create("person", id, json!({"name": name, "role": role}));
+        }
+        for (id, title) in [
+            ("kickoff", "Kickoff"),
+            ("design-review", "Design review"),
+            ("launch-check", "Launch check"),
+        ] {
+            model.create("meeting", id, json!({"title": title}));
+        }
+        model.link("meeting/design-review", "reviewers", "person/bo");
+        model.link("meeting/design-review", "reviewers", "person/cy");
+        model.link("meeting/design-review", "chair", "person/ada");
+        model.link("meeting/launch-check", "reviewers", "person/dee");
+        model.link("meeting/launch-check", "reviewers", "person/cy");
+        model.link("meeting/launch-check", "chair", "person/ada");
+        // Dee moves to writing, and Ada hands the lead to no one: both are
+        // kept where they are linked, and flagged.
+        for (who, role) in [("person/dee", "author"), ("person/ada", "reviewer")] {
+            model.apply(Mutation::SetField {
+                item: who.to_owned(),
+                path: "/role".to_owned(),
+                value: json!(role),
+            });
+        }
+        let form = |slot: &str, item: &str| {
+            format!(
+                "  - slot: {slot}\n    component: view.field_grid\n    bind: {{ item: meeting/{item} }}\n    props: {{ fields: [title, reviewers, chair] }}\n    controllers: [ctl.field_edit]\n"
+            )
+        };
+        let yaml = format!(
+            "panel_id: meetings\ntitle: \"Meetings\"\nlayout: {{ split: {{ direction: horizontal, ratio: 0.33, a: empty, b: {{ split: {{ direction: horizontal, a: held, b: flagged }} }} }} }}\ncomponents:\n{}{}{}",
+            form("empty", "kickoff"),
+            form("held", "design-review"),
+            form("flagged", "launch-check"),
+        );
+        kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// A table led by `name` over themes saved with a `title` (or nothing but
+/// a mood), and a `hp` that one hero never set (#313): each row says which
+/// item it is, and an unset cell shows the kind's default, as the form does.
+fn unnamed() -> Scene {
+    Scene::script("view-table-unnamed", |stage| {
+        let hero = r#"
+id: hero
+name: Hero
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    hp: { type: integer, default: 100 }
+    mana: { type: integer, default: 50 }
+"#;
+        let theme = r#"
+id: theme
+name: Theme
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    mood: { type: string }
+"#;
+        let model = crate::model::Model::new(&[hero, theme]);
+        model.create("theme", "dusk", json!({"title": "Dusk", "mood": "calm"}));
+        model.create("theme", "dawn", json!({"mood": "bright"}));
+        model.create("hero", "ann", json!({"title": "Ann"}));
+        model.create("hero", "bob", json!({"title": "Bob", "hp": 70, "mana": 20}));
+        let yaml = "panel_id: roster\ntitle: \"Roster\"\nlayout: { split: { direction: vertical, ratio: 0.5, a: themes, b: heroes } }\ncomponents:\n  - slot: themes\n    component: view.table\n    bind: { items: [theme] }\n    props: { columns: [name, mood] }\n  - slot: heroes\n    component: view.table\n    bind: { items: [hero] }\n    props: { columns: [title, hp, mana] }\n";
+        kit::open(stage, model, &[yaml]);
+    })
+}
+
 /// The project's files, listed by path and size: the path says which file
 /// a row is, so the table leads with it and adds no Title column.
 fn files() -> Scene {
@@ -134,7 +302,10 @@ pub fn scenes() -> Vec<Scene> {
             "panel_id: downloads\ntitle: \"Downloads\"\nlayout: { single: list }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [download] }\n    props:\n      columns: [name, size]\n      caption: \"Owner unavailable: the download kind has no owner field\"\n".to_owned(),
         ),
         files(),
+        unnamed(),
         tile_rows(),
+        unset_cells(),
+        ref_where(),
         scene(
             "view-gallery",
             single(

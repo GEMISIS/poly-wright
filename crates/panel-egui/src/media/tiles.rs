@@ -24,7 +24,7 @@ use egui::{Color32, Painter, PointerButton, Pos2, Rect, Sense, Stroke, Ui, vec2}
 use panel_spec::slice::{ModelSlice, Region};
 use serde_json::Value;
 
-use crate::media::canvas::{UNDER, controls_row, navigate, tool};
+use crate::media::canvas::{controls_row, navigate, tool, under_row};
 use crate::media::tileset::Sheet;
 use crate::media::{NOT_MADE, well};
 use crate::states;
@@ -56,17 +56,19 @@ pub const MIN_WELL: f32 = 60.0;
 /// A square cell's side at zoom 1 for a map `[rows, cols]` big in a room
 /// `room` big, and the tallest its well gets. Alone in a pane with an end
 /// (`alone`), the map fits the pane, as big as its width and height allow,
-/// leaving [`UNDER`] for the zoom row and the tiles to paint with (live
-/// run 9's level was a strip of 6 px cells); otherwise its cells are the
-/// `natural` size, or less to fit the width.
+/// leaving `under` for the row under it (its zoom row, measured: it wraps
+/// in a narrow pane; the tiles to paint with are pinned under the room it
+/// was given) (live run 9's level was a strip of 6 px cells); otherwise
+/// its cells are the `natural` size, or less to fit the width.
 pub fn fitted_cell(
     [rows, cols]: [f32; 2],
+    under: f32,
     room: egui::Vec2,
     natural: f32,
     alone: bool,
 ) -> (f32, f32) {
     if alone && room.y.is_finite() {
-        let most = (room.y - UNDER).max(MIN_WELL);
+        let most = (room.y - under).max(MIN_WELL);
         return ((room.x / cols).min(most / rows), most);
     }
     (natural.min(room.x / cols), MAX_HEIGHT)
@@ -345,6 +347,7 @@ impl ViewComponent for TileGrid {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
+        let top = ui.cursor().top();
         let grid = match grid_of(slice, props, cx.linked, cx.host) {
             None => {
                 states::unsupported(ui, cx.theme, self.id(), slice);
@@ -373,11 +376,16 @@ impl ViewComponent for TileGrid {
             return out;
         }
         let theme = cx.theme;
+        // Alone in its pane the map grows to it: it needs its note and the
+        // least well.
+        let under = under_row(ui, cx);
+        crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + MIN_WELL + under);
         let width = ui.available_width();
         let (pan, zoom) = flow::view_of(state);
         let natural = props.f64("cell_size").map_or(CELL, |side| side as f32);
         let (cell, most) = fitted_cell(
             [size[0] as f32, size[1] as f32],
+            under,
             vec2(width, ui.available_height()),
             natural,
             cx.alone,
@@ -502,7 +510,7 @@ impl ViewComponent for TileGrid {
         }
         navigate(ui, cx, &response, &mut out);
         let readout = format!("{} x {} cells", size[1], size[0]);
-        controls_row(ui, cx, Some(readout), &mut out);
+        controls_row(ui, cx, (Some(readout), rect.bottom()), &mut out);
         out
     }
 }

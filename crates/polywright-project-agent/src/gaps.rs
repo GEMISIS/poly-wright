@@ -15,7 +15,10 @@
 //! - every command a job runs has a Run button: a `ctl.run` whose `command`
 //!   (or bound item) is the command item that runs it, found by what it
 //!   runs ([`crate::seed_commands::command_for`]); a command no item runs
-//!   can have none, and is said so ([`command_gaps`]);
+//!   can have none, and is said so ([`command_gaps`]); a job that runs a
+//!   command and has none yet says why, "The job run-game has no command
+//!   yet: no project file names a run line." ([`NO_COMMAND`]), and no
+//!   panel is asked for it;
 //! - every job that needs a panel is covered by one that landed, as the
 //!   designer said ([`Jobs::covers`]), for a panel that is there;
 //! - every part of a kind of the project's own is shown somewhere: a
@@ -89,7 +92,7 @@ use polywright_core::conversation::{
 };
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::jobs::{Jobs, JobsDerived, Need, Seen};
+use polywright_core::jobs::{Jobs, JobsDerived, Seen};
 use polywright_core::kind::KindCatalog;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
@@ -184,6 +187,10 @@ pub(crate) struct Subjects {
     /// The commands the jobs run: each job, the command as it gives it,
     /// and the command item that runs it, when one does.
     pub(crate) commands: Vec<(String, String, Option<String>)>,
+    /// The jobs that run a command and have none yet, each with why
+    /// ([`polywright_core::jobs::Job::commandless`]): no panel is asked for
+    /// them, since a Run button would have nothing to run.
+    pub(crate) commandless: Vec<(String, String)>,
     /// The parts of the project's own items that hold no file: each item's
     /// key and the part's name.
     pub(crate) empty: Vec<(String, String)>,
@@ -437,6 +444,10 @@ pub(crate) fn bound_kind(
     let kind_of = |item: &ItemRef| match item {
         ItemRef::Key(key) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
         ItemRef::Selection(name) => spec.selections.get(name)?.kind.clone(),
+        ItemRef::Linked { selection, link } => {
+            let from = spec.selections.get(selection)?.kind.clone()?;
+            links.get(&(from, link.clone())).cloned()
+        }
     };
     match &binding.source {
         Source::Items { kind, .. } => Some(kind.clone()),
@@ -516,6 +527,32 @@ fn reach(catalog: &Catalog, spec: &PanelSpec, links: &BTreeMap<(String, String),
     reach
 }
 
+/// The panels among `specs` whose Run buttons run each command item, by
+/// its key: each panel's title and id, `Build (build)`.
+pub(crate) fn run_buttons(specs: &[(PanelSpec, String)]) -> BTreeMap<String, Vec<String>> {
+    run_panels(specs)
+        .into_iter()
+        .map(|(key, panels)| {
+            let named = panels
+                .iter()
+                .map(|spec| format!("{} ({})", spec.title, spec.panel_id));
+            (key, named.collect())
+        })
+        .collect()
+}
+
+/// [`run_buttons`], with each panel's spec, in the order of `specs`.
+pub(crate) fn run_panels(specs: &[(PanelSpec, String)]) -> BTreeMap<String, Vec<&PanelSpec>> {
+    let catalog = Catalog::builtin();
+    let mut on: BTreeMap<String, Vec<&PanelSpec>> = BTreeMap::new();
+    for (spec, _) in specs {
+        for key in reach(&catalog, spec, &BTreeMap::new()).runs {
+            on.entry(key).or_default().push(spec);
+        }
+    }
+    on
+}
+
 /// What the panels `specs` (each with its file's text) leave uncovered of
 /// `subjects`, a line each, with `covers` the jobs each panel covers, by
 /// panel id.
@@ -555,6 +592,12 @@ pub(crate) fn gaps(
         lines.extend(agent_gap(agent, subjects, &reaches, &dispatched));
     }
     lines.extend(command_gaps(subjects, &reaches));
+    lines.extend(
+        subjects
+            .commandless
+            .iter()
+            .map(|(job, why)| commandless(job, why)),
+    );
     lines.extend(unshown);
     lines.extend(empty_parts(subjects, specs));
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
@@ -633,6 +676,18 @@ fn command_gaps(subjects: &Subjects, reaches: &[Reach]) -> Vec<String> {
         }
     }
     lines
+}
+
+/// What the gap of a job with no command yet says, between the job and
+/// why.
+pub(crate) const NO_COMMAND: &str = " has no command yet: ";
+
+/// The gap of `job`, which runs a command and has none yet, for `why`:
+/// "The job run-game has no command yet: no project file names a run
+/// line."
+fn commandless(job: &str, why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    format!("The job {job}{NO_COMMAND}{why}.")
 }
 
 /// The gap of `job`, which needs a panel and was planned none.
@@ -758,13 +813,17 @@ impl Service {
                 })
                 .collect(),
             commands: commands.collect(),
-            // An agent setting up could not make has no gap: the Agents
-            // step carries it. The live run of 2026-11-10 listed three
-            // agents that did not exist.
-            jobs: jobs
+            commandless: jobs
                 .jobs
                 .iter()
-                .filter(|job| job.need == Need::Panel)
+                .filter_map(|job| Some((job.id.clone(), job.commandless()?.to_owned())))
+                .collect(),
+            // An agent setting up could not make has no gap: the Agents
+            // step carries it. The live run of 2026-11-10 listed three
+            // agents that did not exist. A job with no command yet needs
+            // no panel ([`Jobs::panel_jobs`]).
+            jobs: jobs
+                .panel_jobs()
                 .map(|job| {
                     let agents = job.agents.iter().filter(|agent| !failed.contains(agent));
                     (job.id.clone(), agents.cloned().collect())
@@ -866,8 +925,12 @@ impl Service {
 
     /// Say in `home` what the panels still leave uncovered.
     fn gap_notice(&self, home: &ConversationId, found: &[String]) {
+        // A job's reason for having no command is free text, which may
+        // hold another heading's words: its lines are taken out first.
+        let (unrunnable, found): (Vec<&String>, Vec<&String>) =
+            found.iter().partition(|line| line.contains(NO_COMMAND));
         let (absent, found): (Vec<&String>, Vec<&String>) = found
-            .iter()
+            .into_iter()
             .partition(|line| line.contains(crate::references::NOT_THERE));
         let (unmade, uncovered): (Vec<&String>, Vec<&String>) =
             found.into_iter().partition(|line| line.contains(NOT_MADE));
@@ -887,6 +950,13 @@ impl Service {
             parts.push(format!(
                 "Not made yet, each with the button in its panel that makes it:\n- {}",
                 listed(&unmade)
+            ));
+        }
+        if !unrunnable.is_empty() {
+            parts.push(format!(
+                "No button runs these yet. Once the project names the line, ask the Project \
+                 Agent for its button:\n- {}",
+                listed(&unrunnable)
             ));
         }
         if !absent.is_empty() {
@@ -993,10 +1063,13 @@ impl Service {
             "Work out the project's jobs again",
             JOBS_TASK_TEXT.to_string(),
         );
-        let context = vec![
+        let mut context = vec![
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
         ];
+        if !jobs.jobs.is_empty() {
+            context.push(("current_jobs".to_string(), jobs.again_text()));
+        }
         let definition = self.catalog.job_deriver.clone();
         if let Err(problem) = self.launch_in(id, REFRESH_JOBS, args, definition, context) {
             self.warn(format!("The panels couldn't be updated: {problem}"));
@@ -1016,11 +1089,7 @@ impl Service {
         };
         let old = self.store.load_jobs().ok().flatten().unwrap_or_default();
         let added = old.seen.added_in(&self.seen());
-        let jobs = Jobs {
-            offered: old.offered,
-            covers: old.covers,
-            ..Jobs::derived(derived, self.seen())
-        };
+        let jobs = Jobs::derived_again(derived, self.seen(), old);
         if let Err(error) = self.store.save_jobs(&jobs) {
             self.store_failed(&error);
         }

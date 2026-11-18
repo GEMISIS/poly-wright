@@ -11,9 +11,10 @@ use polywright_core::{Command, Event, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
+use crate::screens::project::drawer::agents::page::{DETAILS, DOING};
 use crate::screens::project::drawer::agents::{
-    AGENTS, CUT, NO_LOG, NO_OUTPUT, READING, SHOW_LESS, SHOW_MORE, STOP_AGENT_BODY, STOPPING_AGENT,
-    UNREAD, stop_agent_name, stop_agent_question,
+    AGENTS, CUT, NO_OUTPUT, READING, SHOW_LESS, SHOW_MORE, STOP_AGENT_BODY, STOPPING_AGENT, UNREAD,
+    stop_agent_name, stop_agent_question,
 };
 use crate::screens::project::drawer::tasks::BACK;
 use crate::tests::fixtures::{message, ready_report, task};
@@ -255,7 +256,8 @@ fn an_open_row_tails_its_agent_s_log_while_it_works() {
     rig.emit(read("b", Ok(first)));
     settle(&mut rig);
     assert!(!rig.has_label(READING));
-    assert!(rig.has_label("one\ntwo"));
+    // While it works, the end of its log shows in the open.
+    assert!(rig.has_label(DOING) && rig.has_label("one\ntwo"));
     assert!(rig.has_label(CUT));
     rig.reveal_and_click(SHOW_MORE);
     assert!(rig.has_label(SHOW_LESS));
@@ -288,6 +290,9 @@ fn an_open_row_tails_its_agent_s_log_while_it_works() {
         tree: done,
     });
     settle(&mut rig);
+    // Once it has finished, its log moves behind Details.
+    assert!(!rig.has_label(DOING) && !rig.has_label("one\ntwo\nthree"));
+    rig.reveal_and_click(DETAILS);
     assert!(rig.has_label("one\ntwo\nthree"));
     assert!(rig.has_label(NO_OUTPUT));
     let mut last = rig.commands();
@@ -295,7 +300,7 @@ fn an_open_row_tails_its_agent_s_log_while_it_works() {
     assert_eq!(last, [load("b")]);
     rig.emit(read("b", Ok(AgentDetail::default())));
     settle(&mut rig);
-    assert!(rig.has_label(NO_LOG));
+    assert!(!rig.has_label(DETAILS), "nothing to show behind it");
     assert_eq!(sent_within(&mut rig, 8), Vec::<Command>::new());
 }
 

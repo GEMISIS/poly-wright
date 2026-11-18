@@ -5,7 +5,9 @@
 //! names, never inside `.git`, and stays inside the project once symbolic
 //! links are followed. A file of at most [`MAX_EDIT_BYTES`] that is UTF-8
 //! text opens to edit. A larger one opens read-only, showing its first
-//! [`HEAD_BYTES`]; one that is not text opens as a note. Text is handed to
+//! [`HEAD_BYTES`]. A file that is not text (or is empty) and whose
+//! extension names a picture, sound or video ([`MediaKind::of`]) opens to
+//! be seen and heard; any other file that is not text opens as a note. Text is handed to
 //! the editor with `\n` line ends; a file that used `\r\n` is written back
 //! with them.
 
@@ -39,13 +41,80 @@ pub enum FileContent {
         /// Its first [`HEAD_BYTES`] at most, cut at a line end.
         head: String,
     },
-    /// Not text, such as an image: its size in bytes.
+    /// Not text, and not a picture, sound or video PolyWright shows: its
+    /// size in bytes.
     Binary {
         /// Its size, in bytes.
         size: u64,
     },
+    /// A picture, sound or video, by its name: its size in bytes and what
+    /// it is. Its pixels and its length are read apart, off the UI thread
+    /// ([`crate::Command::LoadFileMedia`]).
+    Media {
+        /// Its size, in bytes.
+        size: u64,
+        /// What it is.
+        media: MediaKind,
+    },
     /// Not there: removed since it was opened.
     Missing,
+}
+
+/// The pictures, sounds and videos the editor shows, by extension: the
+/// pictures the worker decodes, the sounds it reads the length and
+/// loudness of, and the videos it reads frames of.
+pub const MEDIA: [(&str, MediaKind, &str); 16] = [
+    ("png", MediaKind::Picture, "image/png"),
+    ("jpg", MediaKind::Picture, "image/jpeg"),
+    ("jpeg", MediaKind::Picture, "image/jpeg"),
+    ("gif", MediaKind::Picture, "image/gif"),
+    ("webp", MediaKind::Picture, "image/webp"),
+    ("wav", MediaKind::Sound, "audio/wav"),
+    ("wave", MediaKind::Sound, "audio/wav"),
+    ("mp3", MediaKind::Sound, "audio/mpeg"),
+    ("flac", MediaKind::Sound, "audio/flac"),
+    ("ogg", MediaKind::Sound, "audio/ogg"),
+    ("oga", MediaKind::Sound, "audio/ogg"),
+    ("aac", MediaKind::Sound, "audio/aac"),
+    ("m4a", MediaKind::Sound, "audio/mp4"),
+    ("mp4", MediaKind::Video, "video/mp4"),
+    ("m4v", MediaKind::Video, "video/mp4"),
+    ("mov", MediaKind::Video, "video/quicktime"),
+];
+
+/// What a picture, sound or video file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    /// A picture.
+    Picture,
+    /// A sound.
+    Sound,
+    /// A video.
+    Video,
+}
+
+impl MediaKind {
+    /// What the file at `path` is by its extension, in any letter case,
+    /// with its media type (`image/png`); `None` for a file the editor
+    /// doesn't show as a picture, sound or video.
+    pub fn of(path: &str) -> Option<(Self, &'static str)> {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let (_, extension) = name.rsplit_once('.')?;
+        let extension = extension.to_ascii_lowercase();
+        MEDIA
+            .iter()
+            .find(|(known, _, _)| *known == extension)
+            .map(|(_, kind, mime)| (*kind, *mime))
+    }
+
+    /// What it is called in a sentence: `picture`, `sound` or `video`.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Picture => "picture",
+            Self::Sound => "sound",
+            Self::Video => "video",
+        }
+    }
 }
 
 /// A file as it was read: what it holds, and whether its lines ended in
@@ -125,7 +194,24 @@ pub fn read(root: &Path, path: &str) -> Result<Opened, String> {
     std::fs::File::open(&full)
         .and_then(|file| file.take(limit).read_to_end(&mut bytes))
         .map_err(|error| cannot_read(path, &error))?;
-    Ok(content(bytes, size))
+    Ok(media_or(path, content(bytes, size), size))
+}
+
+/// `opened`, the file `path` of `size` bytes as its bytes read: the
+/// picture, sound or video its name says when it is not text, or when it
+/// is empty (one not made yet). Text opens as text whatever its name, such
+/// as a large-file pointer named `hero.png`.
+fn media_or(path: &str, opened: Opened, size: u64) -> Opened {
+    let Some((media, _)) = MediaKind::of(path) else {
+        return opened;
+    };
+    match (&opened.content, size) {
+        (FileContent::Binary { .. }, _) | (_, 0) => Opened {
+            content: FileContent::Media { size, media },
+            crlf: false,
+        },
+        _ => opened,
+    }
 }
 
 /// What `bytes`, the start of a file `size` bytes long (all of it when it

@@ -55,11 +55,13 @@ pub struct Row {
     pub open: bool,
 }
 
-/// Where `item` sits in the tree.
+/// Where `item` sits in the tree. A field that gives no segment (empty, or
+/// only slashes) counts as no field, so the item sits under its id.
 pub fn path_of(item: &SliceItem, field: Option<&str>) -> String {
     field
         .and_then(|name| item.fields.get(name))
         .and_then(Value::as_str)
+        .filter(|path| path.split('/').any(|segment| !segment.is_empty()))
         .map(str::to_owned)
         .unwrap_or_else(|| {
             item.key
@@ -166,7 +168,10 @@ impl ViewComponent for Tree {
         let mut out = ViewResponse::default();
         let mut toggled = None;
         // Like a table's rows: filling its pane it runs to the bottom,
-        // else it stops at its rows, at most [`MAX_HEIGHT`].
+        // else it stops at its rows, at most [`MAX_HEIGHT`]. It grows: in
+        // its pane it needs a few rows.
+        let few = list.len().min(super::table::LEAST_ROWS) as f32 * ROW;
+        crate::view::keep_least_height(ui, cx, few);
         let (most, least) = match cx.fill && ui.available_height().is_finite() {
             true => (
                 ui.available_height().max(ROW),

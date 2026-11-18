@@ -10,10 +10,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use chrono::Utc;
 use leviath_core::mime::Part;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{CancelToken, TurnItem};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, Message, MessageContent, Question, Role,
 };
@@ -46,7 +46,7 @@ pub(crate) enum Purpose {
     /// The agent's own question, from ask_user.
     Ask,
     /// Guide me's confirmation before a dispatch.
-    Dispatch(DispatchArgs),
+    Dispatch(Box<DispatchArgs>),
     /// The Project Creator's proposal.
     Create(Proposal),
     /// The Project Creator's question whether to make the folder a git
@@ -83,6 +83,17 @@ pub(crate) struct Queued {
     /// repair's report, the explorer's map) is not, and is made with
     /// [`Queued::from`].
     pub(crate) user: bool,
+    /// Whether the user wrote these words themselves (a message they
+    /// typed, or their answer), so the turn they begin may start a job
+    /// ([`Conversation::asked_by_user`]); PolyWright's own words sent for
+    /// them, such as a panel's request to fix it, are not, though they
+    /// answer a waiting question as the user's words do ([`Queued::user`]).
+    pub(crate) typed: bool,
+    /// For news of failed tasks the Project Agent started, each task's part
+    /// of it, in the order they failed; empty for anything else. Failures
+    /// that wait together are one message, and the turn it begins starts
+    /// nothing ([`crate::task_news`], [`Conversation::after_failure`]).
+    pub(crate) failures: Vec<String>,
 }
 
 impl From<String> for Queued {
@@ -102,6 +113,19 @@ impl Queued {
             text,
             parts,
             user: true,
+            typed: true,
+            failures: Vec::new(),
+        }
+    }
+
+    /// PolyWright's words, `text`, sent in the user's place at their
+    /// gesture (a panel's request to fix it): they answer a waiting
+    /// question as the user's words do, but the turn they begin may not
+    /// start a job.
+    pub(crate) fn for_user(text: String) -> Self {
+        Self {
+            typed: false,
+            ..Self::user(text, Vec::new())
         }
     }
 
@@ -146,6 +170,27 @@ pub(crate) struct Conversation {
     pub(crate) rounds: u32,
     /// What the running turn has spent of its inline budget.
     pub(crate) budget: Budget,
+    /// Whether the running turn began with words the user wrote (a
+    /// message they typed, or their answer to a question), not with words
+    /// PolyWright wrote ([`Queued::typed`]): only such a turn may start a
+    /// job ([`polywright_backend::tools::RUN_JOB`]).
+    ///
+    /// Kept on purpose: a turn carried on after something it waited for
+    /// (`resume`, such as the user approving a dispatch inside it) stays
+    /// whoever's it was, so a turn PolyWright began does not become the
+    /// user's when they approve something else in it; the user's answer to
+    /// an `ask_user` question does make it theirs, since that answer is
+    /// their own words.
+    pub(crate) asked_by_user: bool,
+    /// Whether the running turn began with news of failed tasks
+    /// ([`Queued::failures`]): such a turn says what happened and starts no
+    /// task ([`crate::task_news::STARTS_TASKS`]). Kept across `resume` as
+    /// [`Conversation::asked_by_user`] is, and cleared by the user's own
+    /// words.
+    pub(crate) after_failure: bool,
+    /// Notices held while a turn runs, posted once it has ended, so a
+    /// job's end never comes before the reply that started it.
+    pub(crate) held: Vec<MessageContent>,
 }
 
 /// Why StartCreator is refused once the project has state.
@@ -218,7 +263,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         panel: None,
         attachments: Vec::new(),
         file: None,
-        at: Utc::now(),
+        at: Timestamp::now(),
         content,
     }
 }
@@ -241,7 +286,11 @@ impl Service {
         conversation: &mut Conversation,
         record: TranscriptRecord,
     ) {
-        if self.store.exists() {
+        if conversation.kind.is_proposal() {
+            // A proposal's talk is kept with the proposal, never among the
+            // project's conversations ([`crate::proposals`]).
+            self.keep_proposal_record(id, &record);
+        } else if self.store.exists() {
             self.save_record(id, &record);
         }
         conversation.records.push(record);
@@ -340,6 +389,9 @@ impl Service {
         self.show_waiting();
         self.deliver_news();
         self.say_ledger();
+        // The proposals left open are listed, and nothing more: none
+        // starts work until the user writes in it.
+        self.list_proposals();
         id
     }
 

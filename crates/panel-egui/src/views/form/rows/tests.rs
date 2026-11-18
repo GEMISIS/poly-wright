@@ -16,12 +16,14 @@ fn tileset_schema() -> Value {
         "tile_size": {"type": "integer", "minimum": 1},
         "tiles": {
             "type": "array",
+            "x-unique": "name",
             "description": "The tiles, in sheet order",
             "items": {
                 "type": "object",
                 "required": ["name", "shape"],
                 "properties": {
-                    "name": {"type": "string", "description": "What map cells call it"},
+                    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                             "description": "What map cells call it"},
                     "shape": {"enum": ["fill", "subject"]},
                     "look": {"type": "string"}
                 }
@@ -124,12 +126,11 @@ fn a_summary_counts_the_rows_and_names_them() {
 
 #[test]
 fn a_new_row_starts_with_what_is_required_or_given() {
-    let columns = columns_of(json!({"type": "array", "items": {"type": "object",
-    "required": ["a", "b", "c", "d", "e", "f", "g", "h", "i"],
+    let items = json!({"type": "object",
+    "required": ["a", "b", "d", "e", "f", "g", "h", "i"],
     "properties": {
         "a": {"type": "string"},
         "b": {"enum": ["fill", "subject"]},
-        "c": {"enum": []},
         "d": {"type": "number", "minimum": 2},
         "e": {"type": "integer"},
         "f": {"type": "boolean"},
@@ -138,12 +139,61 @@ fn a_new_row_starts_with_what_is_required_or_given() {
         "i": {"type": "integer", "default": 16},
         "j": {"type": "string", "default": "plain"},
         "k": {"type": "string"}
-    }}}));
+    }});
     assert_eq!(
-        new_row(&columns),
-        json!({"a": "", "b": "fill", "c": null, "d": 2, "e": 0, "f": false,
+        new_row(&items, "tile", &[]).unwrap(),
+        json!({"a": "", "b": "fill", "d": 2, "e": 0, "f": false,
                "g": [], "h": [], "i": 16, "j": "plain"})
     );
+}
+
+#[test]
+fn a_new_row_fits_the_list_s_own_rules_or_says_why_none_can() {
+    // 2026-11-14, magic-demo: Add tile added a blank name the tile
+    // sheet's pattern refuses.
+    let items = tileset_schema()["properties"]["tiles"]["items"].clone();
+    let first = new_row(&items, "tile", &[]).unwrap();
+    assert_eq!(first, json!({"name": "tile_1", "shape": "fill"}));
+    assert_eq!(
+        new_row(&items, "tile", &[first]).unwrap(),
+        json!({"name": "tile_2", "shape": "fill"})
+    );
+    let stuck = json!({"type": "object", "required": ["code"],
+        "properties": {"code": {"type": "string", "minLength": 3}}});
+    let why = new_row(&stuck, "tile", &[]).unwrap_err();
+    assert!(
+        why.starts_with("A tile can't be added: its \"code\" has no starting value"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_list_no_row_can_start_for_has_no_add_to_press_and_says_why() {
+    let item = crate::tests::item("level", "one", json!({}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "level".into(),
+        json!({"type": "object", "properties": {"doors": {"type": "array", "items": {
+            "type": "object", "required": ["code"],
+            "properties": {"code": {"type": "string", "minLength": 3}}
+        }}}}),
+    );
+    let mut harness = view_harness(FieldGrid, bench, size());
+    assert!(
+        harness
+            .get_by_label("Add door")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("A door can't be added yet: this list's setup needs a fix")
+            .is_some()
+    );
+    harness.get_by_label("Add door").click();
+    harness.run_ok();
+    assert!(edits(&harness).is_empty());
 }
 
 #[test]
@@ -267,7 +317,7 @@ fn a_row_added_is_committed_at_once_at_its_defaults() {
     harness.run_ok();
     assert_eq!(
         last(&harness, "/tiles"),
-        json!([{"name": "", "shape": "fill"}])
+        json!([{"name": "tile_1", "shape": "fill"}])
     );
     assert_eq!(edits(&harness).len(), 1);
     // A cell given afterwards commits the list again.
@@ -281,6 +331,7 @@ fn a_row_added_is_committed_at_once_at_its_defaults() {
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
+    // The new row's name is selected, so what is typed replaces it.
     assert_eq!(last(&harness, "/tiles")[0]["name"], json!("reed"));
 }
 
@@ -537,4 +588,169 @@ fn a_table_counts_a_list_of_objects() {
     assert_eq!(crate::views::table::cell(&item, "tiles"), "3 tiles");
     assert_eq!(crate::views::table::cell(&item, "empty"), "[]");
     assert_eq!(crate::views::table::cell(&item, "words"), "a");
+}
+
+/// A list of states, as a sprite's: a name, a whole `fps` of at least 1 with
+/// no default, a `rate` defaulting to 8 and a `loop` that defaults to on.
+fn states(list: Value) -> ViewBench {
+    let item = crate::tests::item("sprite", "hero", json!({"states": list}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "sprite".into(),
+        json!({"type": "object", "properties": {"states": {"type": "array", "items": {
+            "type": "object",
+            "x-order": ["name", "fps", "rate", "loop"],
+            "properties": {
+                "name": {"type": "string"},
+                "fps": {"type": "integer", "minimum": 1},
+                "rate": {"type": "number", "default": 8},
+                "loop": {"type": "boolean", "default": true}
+            }
+        }}}}),
+    );
+    bench
+}
+
+fn spin(harness: &egui_kittest::Harness<'static, ViewBench>, name: &str) -> Option<String> {
+    harness
+        .get_by_role_and_label(Role::SpinButton, name)
+        .accesskit_node()
+        .value()
+}
+
+fn two_states() -> Value {
+    json!([{"name": "idle"}, {"name": "walk", "fps": 12, "rate": 2, "loop": false}])
+}
+
+#[test]
+fn a_cell_with_no_value_shows_its_columns_default() {
+    let harness = view_harness(FieldGrid, states(two_states()), size());
+    assert_eq!(spin(&harness, "Rate 1").as_deref(), Some("8"));
+    assert_eq!(spin(&harness, "Rate 2").as_deref(), Some("2"));
+    let on = |name: &str| harness.get_by_label(name).accesskit_node().toggled();
+    assert_eq!(on("Loop 1"), Some(egui::accesskit::Toggled::True));
+    assert_eq!(on("Loop 2"), Some(egui::accesskit::Toggled::False));
+}
+
+#[test]
+fn a_number_cell_with_no_value_and_no_default_is_empty_not_its_minimum() {
+    let harness = view_harness(FieldGrid, states(two_states()), size());
+    assert_eq!(spin(&harness, "Fps 1").as_deref(), Some(""));
+    assert_eq!(spin(&harness, "Fps 2").as_deref(), Some("12"));
+}
+
+#[test]
+fn showing_defaults_and_an_empty_number_commits_nothing() {
+    let mut harness = view_harness(FieldGrid, states(two_states()), size());
+    for name in ["Fps 1", "Rate 1"] {
+        harness
+            .get_by_role_and_label(Role::SpinButton, name)
+            .focus();
+        harness.run_ok();
+        harness.key_press(egui::Key::Enter);
+        harness.run_ok();
+    }
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
+}
+
+#[test]
+fn typing_into_an_empty_number_cell_commits_the_number() {
+    let mut harness = view_harness(FieldGrid, states(two_states()), size());
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 1")
+        .focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 1")
+        .type_text("6");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    let states = last(&harness, "/states");
+    assert_eq!(states[0], json!({"name": "idle", "fps": 6}));
+    assert_eq!(states[1], two_states()[1]);
+}
+
+#[test]
+fn emptying_a_number_cell_that_was_set_brings_its_value_back() {
+    // A number can't be unset by emptying it: the old value stays.
+    let mut harness = view_harness(FieldGrid, states(two_states()), size());
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 2")
+        .focus();
+    harness.run_ok();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.key_press(egui::Key::Backspace);
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert_eq!(spin(&harness, "Fps 2").as_deref(), Some("12"));
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
+}
+
+#[test]
+fn a_cell_the_list_s_rules_refuse_says_so_and_holds_the_list_unsaved() {
+    // A name off its pattern, and one another tile has: said by the
+    // cell, with nothing sent to be refused.
+    let list = tileset_schema()["properties"]["tiles"].clone();
+    let rows = json!([{"name": "grass", "shape": "fill"}, {"name": "Grass", "shape": "fill"},
+        {"name": "grass", "shape": "fill"}]);
+    let found = cell_problems(&list, "tile", rows.as_array().unwrap());
+    let at: Vec<(usize, &str)> = found
+        .iter()
+        .map(|(at, key, _)| (*at, key.as_str()))
+        .collect();
+    assert_eq!(at, [(1, "name"), (2, "name")]);
+    // In words for the person typing: what to type, never the pattern.
+    assert_eq!(
+        found[0].2,
+        format!("{} {HELD}", panel_spec::schema::plain::NAME_SAYS)
+    );
+    assert_eq!(
+        found[1].2,
+        format!("Another tile is already called grass. {HELD}")
+    );
+    assert!(found.iter().all(|(_, _, said)| !said.contains('^')));
+    // What is wrong with the list itself is not a cell's, a cell is said
+    // once, and a rule with no words for it is still a sentence.
+    assert!(cell_problems(&json!({"type": "array", "minItems": 1}), "tile", &[]).is_empty());
+    let twice = json!({"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string", "minLength": 3, "pattern": "^[a-z]+$"}}}});
+    assert_eq!(
+        cell_problems(&twice, "tile", &[json!({"name": "A"})]).len(),
+        1
+    );
+    let nested = json!({"type": "array", "x-unique": "size",
+        "items": {"type": "object", "properties": {"size": {"type": "string"}}}});
+    let same = [json!({"size": "big"}), json!({"size": "big"})];
+    assert_eq!(
+        cell_problems(&nested, "tile", &same)[0].2,
+        format!("Another tile is already called big. {HELD}")
+    );
+    let odd = json!({"type": "array",
+        "items": {"type": "object", "properties": {"size": {"not": {"const": 3}}}}});
+    assert_eq!(
+        cell_problems(&odd, "tile", &[json!({"size": 3})])[0].2,
+        format!("This value doesn't fit here. {HELD}")
+    );
+
+    let mut harness = view_harness(FieldGrid, tileset(three_tiles(), true), size());
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name 2")
+        .focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name 2")
+        .type_text(" pit");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_label_contains("Use lowercase letters, digits, _ or -")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("does not match").is_none());
+    assert!(edits(&harness).is_empty());
 }

@@ -18,7 +18,14 @@ use serde_json::{Value, json};
 
 /// What each input PolyWright sends is, and the share of the window its
 /// region gets; any other gets [`OTHER`].
-const KNOWN: [(&str, &str, &str); 11] = [
+const KNOWN: [(&str, &str, &str); 13] = [
+    (
+        crate::copied::COPIED,
+        "3%",
+        "The items copied for this task, one per line: what to place where the task says, \
+         with propose_copy, never what to change. Their files are attached, or listed to read \
+         when they don't fit.",
+    ),
     (
         "constraints",
         "1%",
@@ -58,6 +65,11 @@ const KNOWN: [(&str, &str, &str); 11] = [
         "media",
         "2%",
         "Which models make and read the project's media, and which agents.",
+    ),
+    (
+        crate::pass_over::LEFT_OUT,
+        "1%",
+        "Which models this run left out of a stage, and which model the stage starts on.",
     ),
     (
         "drawing",
@@ -102,6 +114,30 @@ pub(crate) fn declare_context(graph: &mut Value, context: &[(String, String)]) {
             continue;
         }
         declare(graph, name);
+        if NOT_FOR_MAKERS.contains(&name.as_str()) {
+            hide_from_makers(graph, name);
+        }
+    }
+}
+
+/// Inputs declared at launch that a stage making media never sees: notes
+/// for the stages that brief and report on it, which a media model would
+/// only take into what it makes.
+const NOT_FOR_MAKERS: [&str; 2] = [crate::pass_over::LEFT_OUT, crate::copied::COPIED];
+
+/// Hide `name` from every stage of `graph` that makes media: those that
+/// hide the `items` input PolyWright declares on every agent
+/// ([`crate::repair::media_stages`]).
+fn hide_from_makers(graph: &mut Value, name: &str) {
+    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
+    for stage in stages.into_iter().flatten() {
+        let Some(hide) = stage.get_mut("hide").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let hides = |input: &str| hide.iter().any(|known| known == input);
+        if hides(crate::items::ITEMS) && !hides(name) {
+            hide.push(json!(name));
+        }
     }
 }
 

@@ -17,9 +17,11 @@
 //! crates built on this one.
 
 pub mod action;
+pub mod address;
 pub mod binding;
 pub mod catalog;
 pub mod contract;
+pub mod delta;
 pub mod error;
 pub mod hash;
 pub mod length;
@@ -31,6 +33,7 @@ pub mod pointer;
 pub mod presets;
 pub mod raster;
 pub mod schema;
+pub mod scope;
 pub mod shape;
 pub mod slice;
 pub mod spec;
@@ -42,11 +45,12 @@ pub mod yaml;
 #[cfg(test)]
 mod fixture_tests;
 
-pub use action::{Action, ActionKey, ActionState, ActionTarget};
+pub use action::{Action, ActionKey, ActionState, ActionTarget, RunStep};
 pub use binding::{Binding, ItemRef, Source, TransformStep};
 pub use catalog::{Catalog, ComponentSpec, PackSpec, TransformSpec};
 pub use error::{ErrorCode, PanelError, Severity, Where};
-pub use model::{AgentKinds, EditPolicy, KindInfo, ModelInfo};
+pub use model::{AgentKinds, EditPolicy, KindInfo, ModelInfo, Pick};
+pub use scope::{HeaderScope, STATUS, TabHome, header_scopes};
 pub use shape::Shape;
 pub use slice::{Actor, ModelSlice, Mutation, MutationKind, Origin, ViewState};
 pub use spec::{ComponentInstance, Layout, PackRef, PanelSpec, SelectionDecl};

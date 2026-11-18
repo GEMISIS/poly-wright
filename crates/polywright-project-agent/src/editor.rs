@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use polywright_core::conversation::FileContext;
+use panel_spec::model::ModelInfo;
+use polywright_core::conversation::{FileContext, FilePart};
 use polywright_core::panel_versions::ChangedBy;
 use polywright_core::project_file::{self, FileContent, Stamp};
 use polywright_core::task::{TaskDisposition, TaskRecord};
@@ -179,11 +180,52 @@ impl Service {
             crlf: opened.crlf,
         };
         lock(&self.editor.open).insert(path.clone(), open);
+        let media = matches!(opened.content, FileContent::Media { .. });
         self.emit(Event::FileOpened {
-            path,
+            path: path.clone(),
             content: opened.content,
         });
+        if media {
+            self.spawn(Box::new(move |service| service.tell_owner(path)));
+        }
         self.watch_files();
+    }
+
+    /// Tell the editor which item's part the picture, sound or video
+    /// `path` is, if one is, as the model's records say now.
+    fn tell_owner(&self, path: String) {
+        let part = self.file_owner(&path);
+        self.emit(Event::FileOwner { path, part });
+    }
+
+    /// The item part the file `path` is, as the model's records say now.
+    pub(crate) fn file_owner(&self, path: &str) -> Option<FilePart> {
+        self.model()
+            .file_part(path)
+            .map(|(item, slot)| FilePart { item, slot })
+    }
+
+    /// The model changed: tell the editor again which item's part each
+    /// open picture, sound or video is, so its owner line stays true.
+    pub(crate) fn tell_owners(&self) {
+        let media: Vec<String> = lock(&self.editor.open)
+            .iter()
+            .filter(|(_, open)| matches!(open.content, FileContent::Media { .. }))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in media {
+            self.tell_owner(path);
+        }
+    }
+
+    /// `file`, asked about from the editor, with the item part it is as
+    /// the model says now, for a picture, sound or video: what the window
+    /// last heard may be late or out of date.
+    pub(crate) fn owned_now(&self, mut file: FileContext) -> FileContext {
+        if file.media.is_some() {
+            file.part = self.file_owner(&file.path);
+        }
+        file
     }
 
     /// CloseFile: stop watching `path`.
@@ -203,7 +245,9 @@ impl Service {
         let moved_on = match &now.content {
             FileContent::Text(disk) => disk != base,
             FileContent::Missing => false,
-            FileContent::TooLarge { .. } | FileContent::Binary { .. } => true,
+            FileContent::TooLarge { .. }
+            | FileContent::Binary { .. }
+            | FileContent::Media { .. } => true,
         };
         if moved_on {
             self.changed(&path, now.content.clone(), now.crlf);
@@ -294,7 +338,10 @@ impl Service {
             let Ok(now) = project_file::read(root, &path) else {
                 continue;
             };
-            if now.content != seen.content {
+            // A picture, sound or video is known by its size alone, so one
+            // redrawn at the same size changed all the same.
+            let media = matches!(now.content, FileContent::Media { .. });
+            if media || now.content != seen.content {
                 self.changed(&path, now.content, now.crlf);
             }
         }

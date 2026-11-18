@@ -126,3 +126,27 @@ fn a_program_on_path_is_called_by_name_and_one_nothing_installs_is_said_only_whe
         )
     );
 }
+
+#[test]
+fn a_command_item_s_program_is_named_and_one_given_by_its_path_is_not() {
+    use polywright_context::{Actor, Envelope, Mutation, Origin};
+    let rig = Rig::new(Vec::new()).manifest(ProjectManifest::named("demo"));
+    let unit = rig.unit();
+    let commands = [
+        ("play", serde_json::json!(["godot", "--path", "."])),
+        ("game", serde_json::json!(["./build/game"])),
+    ];
+    for (id, argv) in commands {
+        let fields = serde_json::json!({"title": id, "argv": argv});
+        let create = Mutation::CreateItem {
+            kind: polywright_core::kind::COMMAND.to_owned(),
+            id: Some(id.to_owned()),
+            fields: fields.as_object().cloned().unwrap(),
+        };
+        unit.service
+            .model()
+            .apply(Envelope::new(create, Actor::User, Origin::System))
+            .unwrap();
+    }
+    assert_eq!(unit.service.named_programs(), [("godot".to_owned(), true)]);
+}

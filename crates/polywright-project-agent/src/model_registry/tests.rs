@@ -5,6 +5,7 @@ use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{InteractionAnswer, InteractionKind};
 use polywright_core::capability::lookup::ModelSnapshot;
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::store::StateStore;
@@ -115,6 +116,7 @@ fn confirm(id: &str, prompt: &str) -> polywright_backend::Interaction {
         prompt: prompt.to_string(),
         options: Vec::new(),
         tool: None,
+        call: None,
         answer_options: vec![
             polywright_core::task::AnswerChoice::new("yes", "Yes"),
             polywright_core::task::AnswerChoice::new("no", "No"),
@@ -602,7 +604,7 @@ fn running(
         workdir: std::path::PathBuf::from("/w/creator"),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: None,
         result: None,
@@ -633,6 +635,7 @@ fn running(
             waiting: None,
             resolving: false,
             confirmed: Vec::new(),
+            asked: false,
             retry: crate::retired::Retry::Never,
         },
     );

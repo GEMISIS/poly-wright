@@ -1,4 +1,4 @@
-use chrono::Utc;
+use crate::clock::Timestamp;
 
 use super::*;
 use crate::capability::ProviderAuth;
@@ -359,7 +359,7 @@ fn a_model_a_run_showed_unfit_is_never_to_be_declared() {
         model: "maybe-music".to_string(),
         purpose: "music".to_string(),
         reason: "It refused to sing.".to_string(),
-        decided_at: Utc::now(),
+        decided_at: Timestamp::now(),
         until: None,
     });
     let answer = snap.find(&write("audio/*", Some("music")));
@@ -373,7 +373,7 @@ fn a_model_a_run_showed_unfit_is_never_to_be_declared() {
             .contains("a run showed it can't do music (It refused to sing): never declare it")
     );
     // A mark that lapsed counts as none.
-    snap.unfit[0].until = Some(Utc::now() - chrono::Duration::hours(1));
+    snap.unfit[0].until = Some(Timestamp::now() - crate::clock::Duration::hours(1));
     let answer = snap.find(&write("audio/*", Some("music")));
     assert_eq!(
         candidates(&answer),

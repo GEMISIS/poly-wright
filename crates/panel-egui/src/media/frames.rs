@@ -31,7 +31,8 @@ use serde_json::Value;
 
 use crate::media::contracted::spec_of;
 use crate::media::{
-    NOT_MADE, aspect, contained, file_name, file_of, is_made, note, picture_size, slot_file, well,
+    COULDNT_LOAD, NOT_MADE, aspect, contained, file_name, file_of, is_made, note, picture_size,
+    slot_file, well,
 };
 use crate::playback::{self, clock};
 use crate::states;
@@ -57,15 +58,17 @@ pub const MIN_FITTED_STAGE: f32 = 32.0;
 /// What an animation filling a room leaves under its stage: its caption.
 pub const STAGE_UNDER: f32 = 24.0;
 
-/// The side of an animation's stage `width` wide in a room `room` tall:
-/// filling the room (`fill`; its controls pinned under it), it shrinks to
-/// leave its caption in view, down to [`MIN_FITTED_STAGE`], so it shows
-/// whole over its controls however short its pane (live run 13's was
-/// cropped to its top 47 points: it kept [`MIN_STAGE`] in less).
+/// The height of an animation's stage `width` wide in a room `room` tall:
+/// filling the room (`fill`; its controls pinned under it), it is as tall
+/// as the room leaves over its caption, the frame fitted in it, down to
+/// [`MIN_FITTED_STAGE`] in a short room, so it shows whole over its
+/// controls however short its pane (live run 13's was cropped to its top
+/// 47 points: it kept [`MIN_STAGE`] in less). Elsewhere it is square, at
+/// most [`STAGE`].
 pub fn stage_side(width: f32, room: f32, fill: bool) -> f32 {
     let side = width.min(STAGE);
     match fill && room.is_finite() {
-        true => side.min((room - STAGE_UNDER).max(MIN_FITTED_STAGE)),
+        true => (room - STAGE_UNDER).max(MIN_FITTED_STAGE),
         false => side,
     }
 }
@@ -86,8 +89,13 @@ pub struct Frame {
     pub key: String,
     /// The item whose picture it is in.
     pub item: String,
-    /// That picture's slot.
+    /// The address of that picture's part ([`SliceItem::address_of_part`]):
+    /// the exact file, not what the bare slot means.
     pub slot: String,
+    /// Whether that part is a picture, so that failing to load it is
+    /// real; if it is not (the index, with the sheet not landed yet), the
+    /// sprite is not made yet.
+    pub picture: bool,
     /// Its part of the picture, as texture coordinates.
     pub uv: Rect,
     /// Its shape, width over height.
@@ -115,13 +123,26 @@ pub fn frames_of(
     let Some(((item, part), at)) = made.zip(pick_state(states, state)) else {
         return Vec::new();
     };
-    let texture = cx.host.image(&item.key, &part.slot, 2048);
-    let [width, height] = picture_size(ui, cx, &item.key, &part.slot, texture).unwrap_or([1, 1]);
+    let address = item.address_of_part(part);
+    let picture = part
+        .mime
+        .as_deref()
+        .is_some_and(|mime| mime.starts_with("image/"));
+    // Only a picture is asked for as one: an index in its place (the sheet
+    // not landed yet) is not, and nothing is queued for its JSON.
+    let texture = picture
+        .then(|| cx.host.image(&item.key, &address, 2048))
+        .flatten();
+    let size = picture
+        .then(|| picture_size(ui, cx, &item.key, &address, texture))
+        .flatten();
+    let [width, height] = size.unwrap_or([1, 1]);
     let sheet = [width.max(1) as f32, height.max(1) as f32];
     let one = |key: String, [x, y, w, h]: [u32; 4], duration_ms: u64| Frame {
         key,
         item: item.key.clone(),
-        slot: part.slot.clone(),
+        slot: address.clone(),
+        picture,
         uv: Rect::from_min_size(
             pos2(x as f32 / sheet[0], y as f32 / sheet[1]),
             vec2(w as f32 / sheet[0], h as f32 / sheet[1]),
@@ -147,6 +168,7 @@ pub fn frames_of(
             key: key(n),
             item: item.key.clone(),
             slot: address.clone(),
+            picture: true,
             uv: whole(),
             shape,
             duration_ms: tick,
@@ -393,14 +415,59 @@ fn timeline(frames: &[Frame]) -> Timeline {
     Timeline {
         duration_ms: frames.iter().map(|frame| frame.duration_ms).sum(),
         step_ms: frames.first().map_or(1, |frame| frame.duration_ms),
+        loops: true,
+    }
+}
+
+/// Why `frames` have no picture to show.
+#[derive(Debug, PartialEq, Eq)]
+enum Unshown {
+    /// The sprite's sheet is not a picture part: only the index has landed.
+    NotMade,
+    /// Every frame's part is a picture that failed to load, for this
+    /// reason (the worker's words).
+    Failed(String),
+}
+
+/// What to say instead of `frames` when they have no picture: see
+/// [`Unshown`]; nothing while any can be shown or is still on its way. One
+/// frame of several that failed is marked on its own ([`draw_frame`]).
+fn unshown(cx: &ViewCx<'_>, frames: &[Frame]) -> Option<Unshown> {
+    if frames.iter().all(|frame| !frame.picture) {
+        return Some(Unshown::NotMade);
+    }
+    let reasons: Option<Vec<String>> = frames.iter().map(|frame| failed(cx, frame)).collect();
+    reasons.and_then(|reasons| reasons.into_iter().next().map(Unshown::Failed))
+}
+
+/// Why `frame`, of a picture that was asked for, failed to load; `None`
+/// while it has not. Only looks.
+fn failed(cx: &ViewCx<'_>, frame: &Frame) -> Option<String> {
+    frame
+        .picture
+        .then(|| cx.host.image_failure(&frame.item, &frame.slot))
+        .flatten()
+}
+
+/// What a frame is called to a screen reader: its place, and that it
+/// couldn't be loaded when it couldn't.
+fn frame_label(cx: &ViewCx<'_>, frame: &Frame, line: String) -> String {
+    match failed(cx, frame) {
+        Some(_) => format!("{line}: {COULDNT_LOAD}"),
+        None => line,
     }
 }
 
 /// Draw `frame` in `rect`, or its number while it has no picture.
 fn draw_frame(ui: &Ui, cx: &ViewCx<'_>, frame: &Frame, index: usize, rect: Rect) {
-    let texture: Option<TextureId> =
-        cx.host
-            .image(&frame.item, &frame.slot, (rect.width() * 2.0) as u32);
+    // Only a picture is asked for as one.
+    let texture: Option<TextureId> = frame
+        .picture
+        .then(|| {
+            cx.host
+                .image(&frame.item, &frame.slot, (rect.width() * 2.0) as u32)
+        })
+        .flatten();
     match texture {
         Some(texture) => {
             let at = contained(frame.shape, rect);
@@ -408,19 +475,24 @@ fn draw_frame(ui: &Ui, cx: &ViewCx<'_>, frame: &Frame, index: usize, rect: Rect)
                 .image(texture, at, frame.uv, egui::Color32::WHITE);
         }
         None => {
+            // Its number while it is on its way; a mark when it failed.
+            let (text, color) = match failed(cx, frame) {
+                Some(_) => ("!".to_owned(), cx.theme.warn),
+                None => ((index + 1).to_string(), cx.theme.text_tertiary),
+            };
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                index + 1,
+                text,
                 cx.theme.font(cx.theme.body_size),
-                cx.theme.text_tertiary,
+                color,
             );
         }
     }
 }
 
 /// A caption line.
-fn caption(ui: &mut Ui, theme: &Theme, text: &str) {
+pub(crate) fn caption(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.label(
         egui::RichText::new(text)
             .size(theme.caption_size)
@@ -456,15 +528,26 @@ impl ViewComponent for SpriteSheet {
             states::empty(ui, cx.theme, NOT_MADE);
             return out;
         }
+        let unshown = unshown(cx, &frames);
+        if let Some(Unshown::Failed(why)) = &unshown {
+            states::empty(ui, cx.theme, COULDNT_LOAD);
+            caption(ui, cx.theme, why);
+            return out;
+        }
         let playing = (cx.needs.transport && cx.playback.playing)
             .then(|| frame_at(&frames, cx.playback.position_ms));
         let chosen = shown.as_ref().and_then(|shown| shown.frame);
         let mut clicked = None;
         let theme = cx.theme;
+        // Each frame is a tile of its own size, so a row too narrow for
+        // them all wraps onto the next line instead of running past the
+        // pane's edge.
+        let tile = vec2(TILE, TILE + cx.theme.caption_size * 2.0);
+        let down = egui::Layout::top_down(egui::Align::Min);
         ui.horizontal_wrapped(|ui| {
             for (index, frame) in frames.iter().enumerate() {
                 let response = ui
-                    .vertical(|ui| {
+                    .allocate_ui_with_layout(tile, down, |ui| {
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(TILE, TILE), Sense::click_and_drag());
                         well(ui, theme, rect);
@@ -480,7 +563,7 @@ impl ViewComponent for SpriteSheet {
                                 egui::StrokeKind::Outside,
                             );
                         }
-                        let name = format!("Frame {}", index + 1);
+                        let name = frame_label(cx, frame, format!("Frame {}", index + 1));
                         response.widget_info(move || {
                             egui::WidgetInfo::selected(
                                 egui::Role::Button,
@@ -500,6 +583,10 @@ impl ViewComponent for SpriteSheet {
                 drag_item(ui, cx, state, &frame.key, index, &response, &mut out);
             }
         });
+        // The cells stay to be clicked; the words say why they are empty.
+        if unshown.is_some() {
+            caption(ui, theme, NOT_MADE);
+        }
         // A frame clicked of a sheet's state is picked for every view of
         // the part: its cell is ringed on the raw sheet.
         if let (Some(index), Some(shown)) = (clicked, &shown) {
@@ -552,6 +639,18 @@ impl ViewComponent for Animation {
             note(ui, cx.theme, rect, NOT_MADE);
             return out;
         }
+        match unshown(cx, &frames) {
+            Some(Unshown::NotMade) => {
+                note(ui, cx.theme, rect, NOT_MADE);
+                return out;
+            }
+            Some(Unshown::Failed(why)) => {
+                note(ui, cx.theme, rect, COULDNT_LOAD);
+                caption(ui, cx.theme, &why);
+                return out;
+            }
+            None => {}
+        }
         // On its own it loops by the clock; with a transport it follows
         // the playhead.
         let position = if cx.needs.transport {
@@ -590,7 +689,7 @@ impl ViewComponent for Animation {
         let stage = Rect::from_center_size(rect.center(), vec2(side, side));
         draw_frame(ui, cx, &frames[index], index, stage.shrink(8.0));
         let line = format!("Frame {} of {}", index + 1, frames.len());
-        let name = line.clone();
+        let name = frame_label(cx, &frames[index], line.clone());
         response
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
         let timeline = timeline(&frames);

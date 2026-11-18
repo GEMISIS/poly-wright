@@ -7,6 +7,7 @@
 //! - **The spec:** a valid panel id and a title; inside the session's
 //!   write fence ([`ValidateOptions::allowed_panels`], `OutOfScope`); not a
 //!   second panel with an existing panel's title (`PossibleDuplicate`).
+//! - Two buttons of the panel that do the same thing.
 //! - **Layout:** the template exists and its slots are known and filled;
 //!   splits, tabs and grids are well formed; every component has a slot the
 //!   layout names exactly once, and every layout slot has a component.
@@ -30,6 +31,7 @@ mod names;
 mod notes;
 mod resolve;
 mod template;
+mod twins;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -58,6 +60,9 @@ pub struct ValidateOptions<'a> {
     pub presets: Option<&'a PresetLayers>,
     /// The panel ids this authoring session may write; any when `None`.
     pub allowed_panels: Option<&'a [String]>,
+    /// The spec is being written now: a note its writer can still act on
+    /// (a pick nothing shows) is an error.
+    pub writing: bool,
 }
 
 /// Every error with `spec`, against `catalog`, `model` and the built-in
@@ -106,6 +111,8 @@ pub fn validate_all(
     }
     check.header_notes();
     check.twice_shown();
+    check.picks(options.writing);
+    check.twin_buttons();
     check.out
 }
 
@@ -547,9 +554,16 @@ impl Check<'_> {
     /// The component's props against its schema.
     fn props(&mut self, component: &ComponentSpec, instance: &ComponentInstance, at: &Where) {
         let props = Value::Object(instance.props.clone());
+        let declared = component.props.get("properties").and_then(Value::as_object);
         for problem in schema::validate(&component.props, &props) {
             let prop = problem.pointer.strip_prefix('/').unwrap_or_default();
-            let error = match crate::catalog::prop_note(&component.id, prop) {
+            // A note says why a component takes no such prop: never of one
+            // it declares.
+            let undeclared = !declared.is_some_and(|names| names.contains_key(prop));
+            let note = undeclared
+                .then(|| crate::catalog::prop_note(&component.id, prop))
+                .flatten();
+            let error = match note {
                 Some(note) => PanelError::new(
                     ErrorCode::SchemaViolation,
                     format!("props{}: {}; {note}", problem.pointer, problem.message),
@@ -582,19 +596,18 @@ impl Check<'_> {
             .chain(named.iter().flat_map(|b| &b.props))
         {
             let Some(schema) = declared.and_then(|map| map.get(key)) else {
-                let takes = match (
-                    crate::catalog::prop_note(&component.id, key),
-                    names.is_empty(),
-                ) {
-                    (Some(note), _) => note.to_owned(),
-                    (None, true) => "takes no props".to_owned(),
-                    (None, false) => format!("takes {}", names.join(", ")),
+                let takes = match names.is_empty() {
+                    true => "no props".to_owned(),
+                    false => names.join(", "),
                 };
+                let note = crate::catalog::prop_note(&component.id, key)
+                    .map(|note| format!("; {note}"))
+                    .unwrap_or_default();
                 self.push(
                     PanelError::new(
                         ErrorCode::SchemaViolation,
                         format!(
-                            "{} has no prop {key:?} for a binding to set; it {takes}",
+                            "{} has no prop {key:?} for a binding to set; it takes {takes}{note}",
                             component.id
                         ),
                     )
@@ -731,6 +744,82 @@ impl Check<'_> {
         if pack.may_run {
             self.run_command(attached, &at);
         }
+        if pack.emits == [crate::slice::MutationKind::CopyItem] {
+            self.copy(attached, &at);
+        }
+    }
+
+    /// A copy button's params: its `item` and `onto` are each an item
+    /// there is or a declared item selection, `kind` is a new item's (not
+    /// with `onto`), and the kind copied into exists and takes it.
+    fn copy(&mut self, attached: &PackRef, at: &Where) {
+        let source = attached
+            .param_str("item")
+            .and_then(|item| self.named_item("item", item, at));
+        match (attached.param_str("onto"), attached.param_str("kind")) {
+            (Some(_), Some(_)) => self.push(
+                PanelError::new(
+                    ErrorCode::SchemaViolation,
+                    "kind: is a new item's, and onto names the item copied onto: give one",
+                ),
+                at.clone(),
+            ),
+            (Some(onto), None) => {
+                if let Some(kind) = self.named_item("onto", onto, at) {
+                    let op = crate::slice::MutationKind::CopyItem;
+                    self.takes(&kind, op, ("copy onto", "copied onto"), at);
+                }
+            }
+            (None, kind) => {
+                if let Some(kind) = kind.map(str::to_owned).or(source) {
+                    let op = crate::slice::MutationKind::CreateItem;
+                    self.takes(&kind, op, ("create", "created"), at);
+                }
+            }
+        }
+    }
+
+    /// That `kind` exists and its edit policy takes `op`, which is to
+    /// `verb` an item of it (it is `done` then).
+    fn takes(
+        &mut self,
+        kind: &str,
+        op: crate::slice::MutationKind,
+        (verb, done): (&str, &str),
+        at: &Where,
+    ) {
+        match self.model.kind(kind) {
+            None => self.push(
+                PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!("there is no kind {kind:?} to {verb}"),
+                )
+                .actual(kind.to_owned())
+                .suggest(self.model.near_kinds(kind)),
+                at.clone(),
+            ),
+            Some(info) if !info.policy.permits(op) => self.push(
+                PanelError::new(
+                    ErrorCode::MutationNotPermitted,
+                    format!(
+                        "{kind} is {}; its items can't be {done} here",
+                        info.policy.name()
+                    ),
+                ),
+                at.clone(),
+            ),
+            Some(_) => {}
+        }
+    }
+
+    /// The kind of what a copy button's `onto`, else its `item`, names,
+    /// when that is known: the kind its copy is of with no `kind` given.
+    fn copied_kind(&self, attached: &PackRef) -> Option<String> {
+        let item = attached.param_str("onto").or(attached.param_str("item"))?;
+        match item.strip_prefix('$') {
+            Some(name) => self.spec.selections.get(name)?.kind.clone(),
+            None => self.model.item_kind(item),
+        }
     }
 
     /// An agent button's params: its agent is one the model knows, its
@@ -753,9 +842,12 @@ impl Check<'_> {
             );
         }
         let kind = match attached.param_str("item") {
-            Some(item) => self.invoke_item(item, at),
+            Some(item) => self.named_item("item", item, at),
             None => resolved.and_then(|r| r.kind.clone()),
         };
+        if let Some(copy) = attached.param_str("copy") {
+            self.named_item("copy", copy, at);
+        }
         let subjectless = attached.param_str("item").is_none()
             && attached.param_str("slice").is_none()
             && resolved.is_none();
@@ -802,16 +894,17 @@ impl Check<'_> {
         }
     }
 
-    /// An agent button's `item`: a key of an item there is, or a declared
-    /// item selection. The kind it is of, when known.
-    fn invoke_item(&mut self, item: &str, at: &Where) -> Option<String> {
+    /// A button's param `param` that names an item (an agent button's
+    /// `item`, a copy's `item` and `onto`): a key of an item there is, or
+    /// a declared item selection. The kind it is of, when known.
+    fn named_item(&mut self, param: &str, item: &str, at: &Where) -> Option<String> {
         if let Some(name) = item.strip_prefix('$') {
             let Some(decl) = self.spec.selections.get(name) else {
                 let names: Vec<&str> = self.spec.selections.keys().map(String::as_str).collect();
                 self.push(
                     PanelError::new(
                         ErrorCode::UnknownSelection,
-                        format!("item: names no declared selection {name:?}"),
+                        format!("{param}: names no declared selection {name:?}"),
                     )
                     .expected(format!("one of selections: {}", names.join(", ")))
                     .actual(name.to_owned())
@@ -824,9 +917,9 @@ impl Check<'_> {
                 self.push(
                     PanelError::new(
                         ErrorCode::UnknownSelection,
-                        format!("item: {name} holds a region, not an item"),
+                        format!("{param}: {name} holds a region, not an item"),
                     )
-                    .expected(format!("slice: ${name} for a region, item: for an item")),
+                    .expected(format!("slice: ${name} for a region, {param}: for an item")),
                     at.clone(),
                 );
                 return None;
@@ -841,7 +934,7 @@ impl Check<'_> {
             self.push(
                 PanelError::new(
                     ErrorCode::BindingUnresolvable,
-                    format!("item: there is no item {item:?}"),
+                    format!("{param}: there is no item {item:?}"),
                 )
                 .expected("a key (kind/id) of an item there is, or a $selection")
                 .actual(item.to_owned())
@@ -962,29 +1055,12 @@ impl Check<'_> {
         if let Some(kind) =
             create_kind.filter(|_| emits.contains(&crate::slice::MutationKind::CreateItem))
         {
-            match self.model.kind(kind) {
-                None => self.push(
-                    PanelError::new(
-                        ErrorCode::BindingUnresolvable,
-                        format!("there is no kind {kind:?} to create"),
-                    )
-                    .actual(kind.to_owned())
-                    .suggest(self.model.near_kinds(kind)),
-                    at.clone(),
-                ),
-                Some(info) if !info.policy.permits(crate::slice::MutationKind::CreateItem) => self
-                    .push(
-                        PanelError::new(
-                            ErrorCode::MutationNotPermitted,
-                            format!(
-                                "{kind} is {}; its items can't be created here",
-                                info.policy.name()
-                            ),
-                        ),
-                        at.clone(),
-                    ),
-                Some(_) => {}
-            }
+            self.takes(
+                kind,
+                crate::slice::MutationKind::CreateItem,
+                ("create", "created"),
+                at,
+            );
             return;
         }
         let Some(info) = resolved
@@ -1086,7 +1162,8 @@ impl Check<'_> {
                 );
             } else {
                 let written = if key == "select" {
-                    attached.param_str("kind").map(str::to_owned)
+                    let kind = attached.param_str("kind").map(str::to_owned);
+                    kind.or_else(|| self.copied_kind(attached))
                 } else {
                     resolved.and_then(|r| r.kind.clone())
                 };

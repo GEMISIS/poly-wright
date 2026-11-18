@@ -72,6 +72,9 @@ pub(crate) struct TestStore {
     pub(crate) fail: Failures,
     /// With "gate_decisions" in `fail`, reading the ledger waits here.
     pub(crate) gate: Latch,
+    /// The project's folder, once a test asks for the store to read and
+    /// write the project's files there ([`TestStore::on_disk`]).
+    pub(crate) files: Mutex<Option<std::path::PathBuf>>,
 }
 
 fn store_error(op: &str) -> StoreError {
@@ -90,6 +93,12 @@ impl TestStore {
         } else {
             Ok(())
         }
+    }
+
+    /// Have the store read and write the project's files in `root`, as a
+    /// store on disk does: a part's file is there for a change to copy.
+    pub(crate) fn on_disk(&self, root: &Path) {
+        *self.files.lock().unwrap() = Some(root.to_path_buf());
     }
 
     /// Every transcript record of `conversation`.
@@ -158,6 +167,9 @@ impl ItemStore for TestStore {
     }
     fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
         self.inner.save_mime_rows(rows)
+    }
+    fn project_root(&self) -> Option<std::path::PathBuf> {
+        self.files.lock().unwrap().clone()
     }
 }
 
@@ -903,12 +915,33 @@ impl Backend for TestBackend {
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
         self.inner.stage_times(run_id)
     }
+    fn answered_models(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<Vec<String>>, BackendError>> {
+        self.inner.answered_models(run_id, stage)
+    }
+    fn failed_on(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.inner.failed_on(run_id, stage)
+    }
     fn run_file(
         &self,
         run_id: String,
         file: polywright_backend::RunFile,
     ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>> {
         self.inner.run_file(run_id, file)
+    }
+
+    fn run_parts(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::RunPart>, BackendError>> {
+        self.inner.run_parts(run_id)
     }
 
     fn agent_detail(
@@ -1300,10 +1333,12 @@ pub(crate) fn catalog() -> AgentCatalog {
                 TASK_STATUS,
                 STOP_TASK,
                 MESSAGE_TASK,
+                RUN_JOB,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,
                 SAVE_ITEM,
+                polywright_backend::tools::COPY_ITEM,
                 FIND_ITEMS,
                 MERGE_ITEMS,
                 PLACE_OUTPUT,
@@ -1313,6 +1348,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 RESTORE_PANEL,
                 REPORT_BUG,
                 polywright_backend::tools::PROPOSE_STRUCTURE,
+                polywright_backend::tools::PROPOSE_PANEL,
                 MYSTERY_TOOL,
             ]
             .into_iter()
@@ -1349,6 +1385,26 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CHECK_ENVIRONMENT,
                 CHECK_CAPABILITY,
                 PROPOSE_VERSION_CONTROL,
+            ]
+            .into_iter()
+            .map(tool)
+            .collect(),
+        },
+        panel_proposer: AgentDefinition {
+            id: "panel-proposer".to_string(),
+            name: "Panel Proposer".to_string(),
+            instructions: "You are the Panel Proposer.".to_string(),
+            tools: [
+                READ_FILE,
+                LIST_DIR,
+                SEARCH_FILES,
+                FIND_ITEMS,
+                READ_PANEL,
+                CHECK_ENVIRONMENT,
+                polywright_backend::tools::DESCRIBE_CATALOG,
+                polywright_backend::tools::SET_PROPOSAL,
+                polywright_backend::tools::DRAFT_PANEL,
+                polywright_backend::tools::DROP_PANEL,
             ]
             .into_iter()
             .map(tool)
@@ -1405,16 +1461,6 @@ pub(crate) fn catalog() -> AgentCatalog {
             ..specialist("model-designer", true)
         },
     }
-}
-
-/// A model designer's stub graph whose one stage hands its answer to the
-/// store's `check_model`, as the shipped graph's design stage does.
-pub(crate) fn model_designer_stub() -> Value {
-    json!({"stages": [{
-        "name": "design",
-        "tools": ["submit_output"],
-        "output": {"validator_tool": {"tool": "items__check_model", "content_arg": "submission"}},
-    }]})
 }
 
 /// [`catalog`], setting projects up through their jobs: its job deriver
@@ -1490,6 +1536,7 @@ impl Rig {
             inner: MemoryStateStore::default(),
             fail: Failures::default(),
             gate: Latch::default(),
+            files: Mutex::default(),
         });
         store.inner.init(&ProjectManifest::named("demo")).unwrap();
         // Every task's workspace changes the same two files unless a test
@@ -1545,6 +1592,7 @@ impl Rig {
             inner: MemoryStateStore::default(),
             fail: Failures::default(),
             gate: Latch::default(),
+            files: Mutex::default(),
         });
         self
     }
@@ -2020,4 +2068,32 @@ pub(crate) fn block_staged(unit: &Unit, task: &str) {
 pub(crate) fn passed_report(report: &str) -> String {
     serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
         .to_string()
+}
+
+/// Answer the made request for `made` in the staged folder `dir` as the
+/// service would, once it is asked: `bytes` as the file, or `error` as why
+/// there is none. An answer left before the ask is cleared by it, so a
+/// test plays the service from another thread.
+pub(crate) fn serve_when_asked(
+    dir: PathBuf,
+    made: &str,
+    bytes: Option<Vec<u8>>,
+    error: Option<String>,
+) {
+    use crate::made_desk::{MadeAnswer, request_id, requests, write_answer};
+    let made = made.to_owned();
+    std::thread::spawn(move || {
+        let id = request_id(&made);
+        for _ in 0..10_000 {
+            if requests(&dir).iter().any(|(asked, _)| *asked == id) {
+                let answer = MadeAnswer {
+                    made: made.clone(),
+                    error,
+                };
+                write_answer(&dir, &id, &answer, bytes.as_deref());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
 }

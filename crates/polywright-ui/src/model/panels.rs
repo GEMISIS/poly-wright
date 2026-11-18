@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use panel_spec::slice::ModelSlice;
 use panel_spec::{Action, PanelError};
+use polywright_core::ConversationId;
 use polywright_core::inbox::InboxEntry;
 use polywright_core::timeline::TimelineEntry;
 use polywright_core::worker::{
@@ -138,6 +139,15 @@ impl Panels {
         self.get(id).is_some_and(HostedPanel::failed)
     }
 
+    /// Keep `said` for the panel `panel`'s banner, the newest
+    /// [`MAX_REFUSALS`] of what it was told.
+    fn say(&mut self, panel: String, said: Vec<panel_spec::PanelError>) {
+        let kept = self.refusals.entry(panel).or_default();
+        kept.extend(said);
+        let over = kept.len().saturating_sub(MAX_REFUSALS);
+        kept.drain(..over);
+    }
+
     /// The panel host said something.
     pub(crate) fn apply(&mut self, event: PanelEvent) {
         match event {
@@ -167,11 +177,11 @@ impl Panels {
             }
             PanelEvent::Refused { panel, errors } => {
                 self.refused.insert(panel.clone());
-                let kept = self.refusals.entry(panel).or_default();
-                kept.extend(errors);
-                let over = kept.len().saturating_sub(MAX_REFUSALS);
-                kept.drain(..over);
+                self.say(panel, errors);
             }
+            // Said where a refusal is, but nothing was refused: what the
+            // panel waits on (a copy to select) still comes.
+            PanelEvent::Noted { panel, notes } => self.say(panel, notes),
             PanelEvent::Created { panel, kind, key } => self.created.push((panel, kind, key)),
             PanelEvent::Approval { panel, ask } => {
                 let waiting = self.approvals.entry(panel).or_default();
@@ -306,6 +316,25 @@ impl Panels {
             }
         }
         (shown, next)
+    }
+
+    /// The runs the user asked for in the conversation `conversation` that
+    /// wait for their approval ([`RunAsk::asked_in`]), each with its panel,
+    /// in the order they were asked; none with no conversation. They are
+    /// the panels' own: the conversation shows the same approvals, so an
+    /// answer in either place closes both.
+    pub(crate) fn chat_approvals(
+        &self,
+        conversation: Option<&ConversationId>,
+    ) -> Vec<(&str, &RunAsk)> {
+        let mut asks: Vec<(&str, &RunAsk)> = self
+            .approvals
+            .iter()
+            .flat_map(|(panel, asks)| asks.iter().map(move |ask| (panel.as_str(), ask)))
+            .filter(|(_, ask)| conversation.is_some() && ask.asked_in.as_ref() == conversation)
+            .collect();
+        asks.sort_by_key(|(_, ask)| ask.run);
+        asks
     }
 
     /// Show the pending state of `command`: an answered approval shows as

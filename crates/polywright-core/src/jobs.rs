@@ -13,7 +13,7 @@
 //! so a kind or an agent added later can be noticed and a panel update
 //! offered for it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,110 @@ pub struct Job {
     pub agents: Vec<String>,
     /// The commands it runs, as the project gives them.
     pub commands: Vec<String>,
+    /// Why it has no command yet, when it is one that runs one (a build,
+    /// a run, the tests) and no project file names its line: "no project
+    /// file names a run line". Empty otherwise.
+    pub no_command: String,
 }
+
+impl Job {
+    /// Why the job has no command yet, or `None` when it has one or needs
+    /// none: the reason the deriver gave ([`Job::no_command`]), else, for a
+    /// job that needs a panel and names nothing a panel could hold (no
+    /// command, kind, file or agent), [`NOTHING_NAMED`]. Such a job came
+    /// back from the deriver of live run 9 with no reason, and planning a
+    /// panel for it made a Run button with nothing to run (issue #308).
+    pub fn commandless(&self) -> Option<&str> {
+        if !self.commands.is_empty() {
+            return None;
+        }
+        match self.no_command.trim() {
+            "" => (self.need == Need::Panel && !self.holds_more()).then_some(NOTHING_NAMED),
+            why => Some(why),
+        }
+    }
+
+    /// Whether the job needs a panel of its own: it needs one, and has a
+    /// command or names something besides it a panel holds (a kind, a file
+    /// or an agent). A job with no command yet that names nothing else
+    /// gets none: its panel would hold only a Run button with nothing to
+    /// run. One that names more keeps its panel, with no Run button.
+    pub fn needs_panel(&self) -> bool {
+        self.need == Need::Panel && (self.commandless().is_none() || self.holds_more())
+    }
+
+    /// Whether `rule` says this job restates `old`, the same job under
+    /// another id: the same commands (as sets, white space collapsed, not
+    /// empty); the same title (trimmed, without trailing full stops, case
+    /// ignored, not empty); or the same kinds, files and agents (as sets,
+    /// not all empty) with the same need. Judged from the records alone.
+    fn restates_by(&self, old: &Job, rule: Restates) -> bool {
+        match rule {
+            Restates::Commands => {
+                !self.commands.is_empty() && commands_of(self) == commands_of(old)
+            }
+            Restates::Title => {
+                let title = title_of(self);
+                !title.is_empty() && title == title_of(old)
+            }
+            Restates::Holds => {
+                self.holds_more()
+                    && self.need == old.need
+                    && as_set(&self.kinds) == as_set(&old.kinds)
+                    && as_set(&self.files) == as_set(&old.files)
+                    && as_set(&self.agents) == as_set(&old.agents)
+            }
+        }
+    }
+
+    /// Whether the job names a kind, a file or an agent: something a panel
+    /// holds besides a Run button.
+    fn holds_more(&self) -> bool {
+        !(self.kinds.is_empty() && self.files.is_empty() && self.agents.is_empty())
+    }
+}
+
+/// The ways one job can restate another, strongest first.
+#[derive(Clone, Copy)]
+enum Restates {
+    /// The same commands.
+    Commands,
+    /// The same title.
+    Title,
+    /// The same kinds, files and agents, and the same need.
+    Holds,
+}
+
+impl Restates {
+    /// Every rule, strongest first.
+    const ALL: [Restates; 3] = [Self::Commands, Self::Title, Self::Holds];
+}
+
+/// `list` as a set.
+fn as_set(list: &[String]) -> BTreeSet<&str> {
+    list.iter().map(String::as_str).collect()
+}
+
+/// A job's commands as they are compared: white space collapsed, the ends
+/// trimmed.
+fn commands_of(job: &Job) -> BTreeSet<String> {
+    let one = |line: &String| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    job.commands.iter().map(one).collect()
+}
+
+/// A job's title as it is compared: as [`Jobs::text`] shows it (trimmed,
+/// without trailing full stops), case ignored.
+fn title_of(job: &Job) -> String {
+    job.title
+        .trim()
+        .trim_end_matches('.')
+        .trim_end()
+        .to_lowercase()
+}
+
+/// Why a job that needs a panel and names nothing it could hold has no
+/// command, when the deriver gave no reason.
+pub const NOTHING_NAMED: &str = "nothing names the line it runs";
 
 /// The kinds and agents a project had at some point, by id.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,6 +275,68 @@ impl Jobs {
         }
     }
 
+    /// The jobs `derived` lists when the project's jobs were worked out
+    /// again, with `old` the jobs it had: a derived job that restates an old
+    /// job (by the commands, then the title, then what it works on) takes the old id, so what covers
+    /// the job still does; `offered` is kept; and `covers` is kept without
+    /// the ids no job has any more, and without a panel left covering none
+    /// (nothing reads an empty list).
+    ///
+    /// A derived job whose id an old job has, or `covers` names, is left as
+    /// it is. Within one rule a derived job takes an old id only when the
+    /// two give each other and no other: a tie is left to the next rule, and
+    /// one no rule settles matches nothing, since a cover on the wrong job
+    /// is worse than none. An id is never given to two jobs.
+    pub fn derived_again(derived: JobsDerived, seen: Seen, old: Jobs) -> Self {
+        let mut jobs = derived.jobs;
+        let known: BTreeSet<&str> = old
+            .jobs
+            .iter()
+            .map(|job| job.id.as_str())
+            .chain(old.covers.values().flatten().map(String::as_str))
+            .collect();
+        let mut open: Vec<usize> = (0..jobs.len())
+            .filter(|at| !known.contains(jobs[*at].id.as_str()))
+            .collect();
+        // The ids in use: the derived ones, and each one taken since.
+        let mut used: BTreeSet<String> = jobs.iter().map(|job| job.id.clone()).collect();
+        for rule in Restates::ALL {
+            let free: Vec<&Job> = old.jobs.iter().filter(|o| !used.contains(&o.id)).collect();
+            let mut pairs = Vec::new();
+            for at in &open {
+                for old in &free {
+                    if jobs[*at].restates_by(old, rule) {
+                        pairs.push((*at, old.id.clone()));
+                    }
+                }
+            }
+            let only = |this: &(usize, String)| {
+                pairs
+                    .iter()
+                    .filter(|(at, id)| *at == this.0 || *id == this.1)
+                    .count()
+                    == 1
+            };
+            let taking: Vec<(usize, String)> = pairs.iter().filter(|p| only(p)).cloned().collect();
+            for (at, id) in taking {
+                jobs[at].id.clone_from(&id);
+                used.insert(id);
+                open.retain(|open| *open != at);
+            }
+        }
+        let ids: BTreeSet<&str> = jobs.iter().map(|job| job.id.as_str()).collect();
+        let mut covers = old.covers;
+        for list in covers.values_mut() {
+            list.retain(|id| ids.contains(id.as_str()));
+        }
+        covers.retain(|_, list| !list.is_empty());
+        Self {
+            offered: old.offered,
+            covers,
+            ..Self::derived(JobsDerived { jobs, ..derived }, seen)
+        }
+    }
+
     /// What is wrong with the list, a sentence each: an id that is empty,
     /// badly formed or given twice, a job with no title.
     pub fn problems(&self) -> Vec<String> {
@@ -200,9 +365,27 @@ impl Jobs {
         problems
     }
 
-    /// The jobs that need a panel.
+    /// The jobs that need a panel of their own ([`Job::needs_panel`]).
     pub fn panel_jobs(&self) -> impl Iterator<Item = &Job> {
-        self.jobs.iter().filter(|job| job.need == Need::Panel)
+        self.jobs.iter().filter(|job| job.needs_panel())
+    }
+
+    /// The jobs there are and which panel covers which, for the run that
+    /// works the jobs out again: the list ([`Jobs::text`]), then a line for
+    /// each panel that covers some: "Panel tune-panel covers: tune-enemy."
+    pub fn again_text(&self) -> String {
+        let mut text = self.text();
+        for (panel, covered) in &self.covers {
+            let jobs: Vec<&str> = covered
+                .iter()
+                .map(String::as_str)
+                .filter(|id| self.jobs.iter().any(|job| job.id == *id))
+                .collect();
+            if !jobs.is_empty() {
+                let _ = write!(text, "\nPanel {panel} covers: {}.", jobs.join(", "));
+            }
+        }
+        text
     }
 
     /// The list as an agent reads it, one job a line: "- tune-enemy (per
@@ -217,6 +400,9 @@ impl Jobs {
         text
     }
 }
+
+/// How a job that has no command yet says so, before why.
+pub const NO_COMMAND_YET: &str = "No command yet: ";
 
 /// One job in a line.
 fn job_line(job: &Job) -> String {
@@ -242,6 +428,17 @@ fn job_line(job: &Job) -> String {
         if !list.is_empty() {
             let _ = write!(line, " {label}: {}.", list.join(", "));
         }
+    }
+    if let Some(why) = job.commandless() {
+        let why = why.trim_end_matches('.');
+        let planned = match job.needs_panel() {
+            true => "no Run button",
+            false => "no panel or Run button",
+        };
+        let _ = write!(
+            line,
+            " {NO_COMMAND_YET}{why}, so {planned} is planned for it."
+        );
     }
     line
 }

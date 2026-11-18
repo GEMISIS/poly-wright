@@ -25,6 +25,7 @@ pub(crate) mod save;
 
 use polywright_backend::{BlueprintAgent, SpecialistDefinition};
 use polywright_core::agent_page::AgentPage;
+use polywright_core::clock::Timestamp;
 use polywright_core::graph_inputs::{self, DeclaredInput};
 use polywright_core::saved_agents::{self, LeviathCopy};
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist, SPECIALIST_SCHEMA};
@@ -113,6 +114,7 @@ impl Service {
 /// `agent` as the Agents page lists it.
 fn summary(agent: &BlueprintAgent, copy: LeviathCopy) -> AgentSummary {
     AgentSummary {
+        models_note: None,
         id: agent.name.clone(),
         name: saved_agents::display_name(&agent.name),
         description: agent.description.clone(),
@@ -145,7 +147,7 @@ fn as_specialist(agent: &BlueprintAgent) -> ProjectSpecialist {
         graph: agent.graph.clone(),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+        created_at: Timestamp::UNIX_EPOCH,
     }
 }
 

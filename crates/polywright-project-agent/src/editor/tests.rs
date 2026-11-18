@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::task::{ChangedFile, FileChange, TaskResult};
 use polywright_core::{TaskId, TaskStatus};
 use polywright_testkit::wait_until;
@@ -65,7 +65,7 @@ fn task(title: &str, paths: &[&str], disposition: TaskDisposition) -> TaskRecord
         workdir: "/tmp/task".into(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: Some(TaskResult {
@@ -223,6 +223,60 @@ fn a_save_the_disk_refuses_says_why() {
         panic!("{events:?}");
     };
     assert!(message.starts_with("Couldn't save ro/a.txt: "), "{message}");
+}
+
+#[test]
+fn a_picture_redrawn_at_the_same_size_is_news() {
+    let unit = unit();
+    let root = unit.rig.project.root.clone();
+    let file = root.join("art/hero.png");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, [0x89, b'P', 0, 1]).unwrap();
+    unit.service.open_file("art/hero.png".to_owned());
+    unit.events();
+    std::fs::write(&file, [0x89, b'P', 0, 2]).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let picture = FileContent::Media {
+        size: 4,
+        media: polywright_core::project_file::MediaKind::Picture,
+    };
+    let told: Vec<Event> = look(&unit)
+        .into_iter()
+        .filter(|event| matches!(event, Event::FileChanged { .. }))
+        .collect();
+    assert_eq!(told, [changed("art/hero.png", picture, None)]);
+}
+
+#[test]
+fn a_model_change_says_again_whose_part_each_open_media_file_is() {
+    let unit = unit();
+    let root = unit.rig.project.root.clone();
+    let file = root.join("art/hero.png");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, [0x89, b'P', 0, 1]).unwrap();
+    unit.service.open_file("art/hero.png".to_owned());
+    unit.service.open_file("src/app.js".to_owned());
+    wait_until("the first owner", &mut || {
+        unit.events()
+            .iter()
+            .any(|event| matches!(event, Event::FileOwner { .. }))
+    });
+    unit.service.emit_model();
+    let owners: Vec<Event> = unit
+        .events()
+        .into_iter()
+        .filter(|event| matches!(event, Event::FileOwner { .. }))
+        .collect();
+    let none = Event::FileOwner {
+        path: "art/hero.png".to_owned(),
+        part: None,
+    };
+    assert_eq!(owners, [none], "the text file has no owner line");
 }
 
 #[test]

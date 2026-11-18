@@ -19,7 +19,12 @@
 //! - **Annotations,** accepted and ignored: [`ANNOTATIONS`]. `x-order` (a
 //!   list of property names) is how a form knows the order to list its
 //!   fields in, as a parsed object does not keep it; `x-widget: "slider"`
-//!   asks a bounded number to be edited with a slider.
+//!   asks a bounded number to be edited with a slider; `x-project-file: true`
+//!   marks a string as the path of a file of the project that must exist;
+//!   `x-pattern-hint` says beside a `pattern` what to type, for the person
+//!   typing ([`plain`]);
+//!   `x-unique: "name"` on a list of objects is the one of these a value
+//!   is held to ([`UNIQUE_MARK`]): each element named once.
 //!
 //! Any other keyword is refused by [`check`], so a schema never silently
 //! means less than it says. `pattern` uses the `regex` crate's syntax,
@@ -62,7 +67,17 @@ pub const ANNOTATIONS: &[&str] = &[
     "x-order",
     "x-multiline",
     "x-widget",
+    UNIQUE_MARK,
+    plain::PATTERN_HINT,
+    crate::catalog::PROJECT_FILE_KEY,
 ];
+
+/// What marks a list of objects whose elements are each named once: the
+/// property that names them (`"x-unique": "name"`). Listed with the
+/// annotations, as [`check`] takes it for one, but [`validate`] holds a
+/// list to it: an element whose name an earlier one has is a problem at
+/// its name. A blank name is no name and repeats nothing.
+pub const UNIQUE_MARK: &str = "x-unique";
 
 /// What marks a property of a kind's view schema (the schema hosts hand
 /// views, never one [`check`] is given) as one of the kind's links rather
@@ -70,6 +85,17 @@ pub const ANNOTATIONS: &[&str] = &[
 /// true}` (an array of those for a link to many). A form shows it as an
 /// item picker, and a change to it is a link added or removed.
 pub const LINK_MARK: &str = "x-link";
+
+/// What says, beside [`LINK_MARK`], which items a link takes: its ref's
+/// `where`, a map of field name to a value or a list of values
+/// (`{"role": ["monster", "boss"]}`). A form offers only the items that
+/// match, and flags a held one that doesn't.
+pub const WHERE_MARK: &str = "x-where";
+
+/// What marks, beside [`WHERE_MARK`], a link whose `where` no longer
+/// fits the kind it links to (that kind changed since): what is wrong, in
+/// a line its picker shows.
+pub const WHERE_PROBLEM_MARK: &str = "x-where-problem";
 
 /// Keywords that constrain a value.
 pub const ASSERTIONS: &[&str] = &[
@@ -415,9 +441,13 @@ fn object(
                         let known: Vec<&str> = properties
                             .map(|p| p.keys().map(String::as_str).collect())
                             .unwrap_or_default();
-                        let hint = crate::suggest::did_you_mean(name, &known)
-                            .map(|h| format!("; {h}"))
-                            .unwrap_or_default();
+                        // A near name is the likely fix; else what it takes,
+                        // so the next try needn't guess.
+                        let hint = match crate::suggest::did_you_mean(name, &known) {
+                            Some(near) => format!("; {near}"),
+                            None if known.is_empty() => String::new(),
+                            None => format!("; it takes {}", known.join(", ")),
+                        };
                         out.push(problem(
                             &here,
                             format!("the property {name:?} is not allowed{hint}"),
@@ -481,6 +511,24 @@ fn array(
         let mut seen = BTreeSet::new();
         if !items.iter().all(|item| seen.insert(item.to_string())) {
             out.push(problem(at, "its items must all differ"));
+        }
+    }
+    if let Some(key) = map.get(UNIQUE_MARK).and_then(Value::as_str) {
+        let named = |item: &Value| {
+            let name = item.get(key).and_then(Value::as_str);
+            name.filter(|name| !name.is_empty()).map(str::to_owned)
+        };
+        let mut seen = BTreeSet::new();
+        for (index, item) in items.iter().enumerate() {
+            if let Some(name) = named(item)
+                && !seen.insert(name.clone())
+            {
+                let here = pointer::push(&pointer::push(at, &index.to_string()), key);
+                out.push(problem(
+                    &here,
+                    format!("{name:?} is used again: each needs its own {key}"),
+                ));
+            }
         }
     }
 }
@@ -934,6 +982,28 @@ pub fn humanize(key: &str) -> String {
         None => key.to_owned(),
     }
 }
+
+/// The plural of a noun phrase, for "No brand assets yet": its last word
+/// takes "es" after s, x, z, ch or sh, "ies" for a consonant then y, and
+/// "s" otherwise.
+pub fn plural(words: &str) -> String {
+    let lower = words.to_lowercase();
+    let ends = |tail: &str| lower.ends_with(tail);
+    if ["s", "x", "z", "ch", "sh"].iter().any(|tail| ends(tail)) {
+        return format!("{words}es");
+    }
+    let mut back = lower.chars().rev();
+    if let (Some('y'), Some(before)) = (back.next(), back.next())
+        && !"aeiou".contains(before)
+    {
+        let stem = words.strip_suffix(['y', 'Y']).unwrap_or(words);
+        return format!("{stem}ies");
+    }
+    format!("{words}s")
+}
+
+pub mod plain;
+pub mod start;
 
 #[cfg(test)]
 mod tests;

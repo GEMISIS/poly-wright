@@ -2,11 +2,11 @@
 //! 3D-mesh need, a model and a provider that handle it, designs, and ways to
 //! finish a specialist's task with an answer.
 
-use chrono::Utc;
 use polywright_backend::TaskEvent;
 use polywright_core::capability::{
     CapabilityStatus, ContentNeed, Direction, ModelInfo, ModelRoute, ProviderAuth, ProviderInfo,
 };
+use polywright_core::clock::Timestamp;
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{CapabilityRequestId, Event, TaskId};
@@ -208,7 +208,7 @@ pub(crate) fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> Projec
         graph: saved_graph(&["read_file"]),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         consumes: Vec::new(),
         produces: Vec::new(),
     }

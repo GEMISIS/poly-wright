@@ -11,7 +11,7 @@
 use egui::{Rect, Sense, Ui, vec2};
 use panel_spec::slice::ModelSlice;
 
-use crate::media::canvas::{controls_row, navigate, show_picture};
+use crate::media::canvas::{MIN_FILLED, controls_row, navigate, show_picture, under_row};
 use crate::media::timeline::{duration_of, strip};
 use crate::media::{NOT_MADE, file_name, is_made, note, picture_size, slot_file, well};
 use crate::pack::single_item;
@@ -26,8 +26,25 @@ use crate::views::flow;
 pub const WIDESCREEN: f32 = 16.0 / 9.0;
 /// The tallest a surface gets when the room has no end.
 pub const SURFACE_HEIGHT: f32 = 360.0;
+/// The least room a web view grows to fill; in less it is
+/// [`SURFACE_HEIGHT`] tall.
+pub const MIN_WEB: f32 = 200.0;
 /// A video's scrub strip's height.
 pub const STRIP: f32 = 24.0;
+/// What a video that can't be shown says in its well.
+pub const CANT_SHOW: &str = "This video can't be shown";
+
+/// How tall a video's well `width` wide is in a room `room` tall, with
+/// `under` left under it (the strip and its gap): alone in a room with an
+/// end (`fill`) it is as tall as the room leaves, down to [`MIN_FILLED`],
+/// the frame fitted in it; else the frame's own shape, at most
+/// [`SURFACE_HEIGHT`].
+pub fn video_height(width: f32, room: f32, fill: bool, under: f32) -> f32 {
+    match fill && room.is_finite() {
+        true => (room - under).max(MIN_FILLED),
+        false => (width / WIDESCREEN).min(SURFACE_HEIGHT),
+    }
+}
 
 /// `view.video`.
 pub struct Video;
@@ -64,10 +81,10 @@ fn framed(
     texture: Option<egui::TextureId>,
     shape: f32,
     label: &str,
-    missing: &str,
+    (missing, height): (&str, Option<f32>),
 ) -> Rect {
     let width = ui.available_width();
-    let height = (width / shape).min(SURFACE_HEIGHT);
+    let height = height.unwrap_or_else(|| (width / shape).min(SURFACE_HEIGHT));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     well(ui, cx.theme, rect);
     match texture {
@@ -105,6 +122,8 @@ impl ViewComponent for Video {
             return out;
         };
         let part = part.as_ref();
+        // The exact file the view resolved, not what the bare slot means.
+        let address = item.address_of_part(part);
         let made = is_made(part);
         let width = ui.available_width();
         let texture = made
@@ -112,20 +131,45 @@ impl ViewComponent for Video {
                 cx.host.frame(&FrameRequest {
                     kind: SurfaceKind::Video,
                     source: &item.key,
-                    slot: Some(&part.slot),
+                    slot: Some(&address),
                     position_ms: cx.playback.position_ms,
                     playing: cx.playback.playing,
                     max_side: (width * 2.0) as u32,
                 })
             })
             .flatten();
-        let missing = if made { file_name(part) } else { NOT_MADE };
+        // Frames that can't be read leave nothing to play or scrub.
+        let failed = made && cx.host.frames_failed(&item.key, &address);
+        out.inert = failed;
+        let missing = match (made, failed) {
+            (false, _) => NOT_MADE,
+            (true, true) => CANT_SHOW,
+            (true, false) => file_name(part),
+        };
         let label = format!("Video {}", file_name(part));
-        let rect = framed(ui, cx, texture, WIDESCREEN, &label, missing);
-        if made {
-            out.surface = placed(SurfaceKind::Video, &item.key, Some(&part.slot), rect);
-            let duration = duration_of(cx, item, &part.slot);
-            strip(ui, cx, (&item.key, &part.slot), duration, STRIP, &mut out);
+        // Under the frame: its strip, when there is one.
+        let under = match made && !failed {
+            true => STRIP + ui.spacing().item_spacing.y,
+            false => 0.0,
+        };
+        // Filling a room with an end it grows to it, as a picture does,
+        // and says the least it keeps; else its natural height speaks.
+        let room = ui.available_height();
+        if cx.fill && room.is_finite() {
+            crate::view::keep_least_height(ui, cx, MIN_FILLED + under);
+        }
+        let height = video_height(width, room, cx.fill, under);
+        let well = framed(ui, cx, texture, WIDESCREEN, &label, (missing, Some(height)));
+        if made && !failed {
+            // A filled well is wider than the frame: the player sits on
+            // the frame, not on the well around it.
+            let rect = match cx.fill {
+                true => crate::media::contained(WIDESCREEN, well),
+                false => well,
+            };
+            out.surface = placed(SurfaceKind::Video, &item.key, Some(&address), rect);
+            let duration = duration_of(cx, item, &address);
+            strip(ui, cx, (&item.key, &address), duration, STRIP, &mut out);
         }
         out
     }
@@ -153,24 +197,25 @@ impl ViewComponent for Model3d {
             return out;
         };
         if !is_made(&part) {
-            framed(ui, cx, None, WIDESCREEN, "3D model", NOT_MADE);
+            framed(ui, cx, None, WIDESCREEN, "3D model", (NOT_MADE, None));
             return out;
         }
+        let address = item.address_of_part(&part);
         let side = (ui.available_width() * 2.0) as u32;
         let texture = cx
             .host
             .frame(&FrameRequest {
                 kind: SurfaceKind::Model,
                 source: &item.key,
-                slot: Some(&part.slot),
+                slot: Some(&address),
                 position_ms: 0,
                 playing: false,
                 max_side: side,
             })
-            .or_else(|| cx.host.image(&item.key, &part.slot, side));
+            .or_else(|| cx.host.image(&item.key, &address, side));
         let missing = format!("3D model {}", file_name(&part));
-        let rect = framed(ui, cx, texture, WIDESCREEN, &missing, &missing);
-        out.surface = placed(SurfaceKind::Model, &item.key, Some(&part.slot), rect);
+        let rect = framed(ui, cx, texture, WIDESCREEN, &missing, (&missing, None));
+        out.surface = placed(SurfaceKind::Model, &item.key, Some(&address), rect);
         out
     }
 }
@@ -195,6 +240,9 @@ impl ViewComponent for PreviewFrame {
             .map(str::to_owned)
             .or(bound)
             .unwrap_or_default();
+        // It grows to its room, as a canvas does: it needs the least well
+        // and the row under it.
+        crate::view::keep_least_height(ui, cx, MIN_FILLED + under_row(ui, cx));
         let texture = cx.host.frame(&FrameRequest {
             kind: SurfaceKind::Preview,
             source: &source,
@@ -210,7 +258,7 @@ impl ViewComponent for PreviewFrame {
             (texture, size),
             flow::view_of(state),
             "Live preview",
-            "Not running: start it to see it here",
+            ("Not running: start it to see it here", true),
         );
         out.surface = placed(
             SurfaceKind::Preview,
@@ -223,7 +271,7 @@ impl ViewComponent for PreviewFrame {
             let delta = response.drag_delta();
             out.pan = Some([delta.x, delta.y]);
         }
-        controls_row(ui, cx, None, &mut out);
+        controls_row(ui, cx, (None, response.rect.bottom()), &mut out);
         out
     }
 }
@@ -242,8 +290,10 @@ impl ViewComponent for Web {
         _state: &mut ComponentState,
     ) -> ViewResponse {
         let entry = props.str("entry").unwrap_or_default();
+        // It grows to its room, needing at least [`MIN_WEB`] of it.
+        crate::view::keep_least_height(ui, cx, MIN_WEB);
         let room = ui.available_height();
-        let height = if room.is_finite() && room >= 200.0 {
+        let height = if room.is_finite() && room >= MIN_WEB {
             room
         } else {
             SURFACE_HEIGHT

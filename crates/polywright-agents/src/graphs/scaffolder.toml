@@ -149,7 +149,7 @@ regions = [
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
     # The machine's tools, so the plan builds on what is installed.
     { name = "machine", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "system_info", args = {} }] } } },
-    { name = "plan", kind = "pinned", budget = "4%" },
+    { name = "plan", kind = "pinned", budget = "4%", volatility = "stable" },
     # A one-way door the build stopped before, written before it takes the
     # `blocked` edge. The summary leads with it.
     { name = "blockers", kind = "pinned", budget = "1%" },

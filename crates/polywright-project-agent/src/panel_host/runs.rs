@@ -17,22 +17,24 @@
 //!   the last line it said on its error stream, its exit code) or stopped
 //!   (the user stopped it, or denied it).
 //! - **Gestures only.** Nothing here runs on its own: a run starts from a
-//!   press, or from the user's answer to its approval.
+//!   press, from the user's answer to its approval, or from the user's
+//!   own ask in the conversation ([`super::chat_runs`]), which runs it as
+//!   its panel's run behind the same approvals.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
 use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
-use polywright_core::command::{CommandSpec, RunStatus, error_lines, log_tail, tail};
+use polywright_core::clock::Timestamp;
+use polywright_core::command::{CommandSpec, RunStatus, outcome_words};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
-use polywright_core::{ActivityKind, ActivityOutcome};
+use polywright_core::{ActivityKind, ActivityOutcome, ConversationId};
 use serde_json::{Map, json};
 
 use super::approvals::Approvals;
@@ -54,6 +56,29 @@ pub(crate) struct Waiting {
     preview: Option<String>,
 }
 
+/// How asking for a run went, each with the command's title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Started {
+    /// It runs.
+    Began(String),
+    /// It waits for the user's approval.
+    Asked(String),
+    /// It was waiting or going already: nothing more started.
+    Busy {
+        /// The command's title.
+        title: String,
+        /// The panel whose run it is.
+        panel: String,
+        /// Whether it waits for the user's approval, rather than runs.
+        waiting: bool,
+    },
+    /// It can't run, and why: nothing ran and nothing was recorded.
+    Refused(String),
+    /// Its process could not be started, and why: that is recorded as its
+    /// run, failed, and as its command's last run.
+    Failed(String),
+}
+
 /// The project's command runs.
 #[derive(Debug)]
 pub(crate) struct Runs {
@@ -72,10 +97,17 @@ pub(crate) struct Runs {
     /// The commands waiting or going, by panel and command item: a press
     /// while one is starts nothing.
     busy: Mutex<BTreeSet<(String, String)>>,
+    /// The runs the user asked for in a conversation, by number, with
+    /// that conversation: told how each ends, once.
+    pub(super) chats: Mutex<BTreeMap<u64, ConversationId>>,
     /// How long a run's start waits once its process started, before it
     /// is noted going (tests: a process that ends first).
     #[cfg(test)]
     pub(crate) pause: Mutex<std::time::Duration>,
+    /// How long a run's start waits once it is among the runs going,
+    /// before its button hears it running (tests: its end heard first).
+    #[cfg(test)]
+    pub(crate) noting: Mutex<std::time::Duration>,
 }
 
 impl Runs {
@@ -89,8 +121,11 @@ impl Runs {
             going: Mutex::default(),
             stopped: Mutex::default(),
             busy: Mutex::default(),
+            chats: Mutex::default(),
             #[cfg(test)]
             pause: Mutex::default(),
+            #[cfg(test)]
+            noting: Mutex::default(),
         }
     }
 
@@ -107,6 +142,48 @@ impl Runs {
         lock(&self.busy).insert((panel.to_owned(), command.to_owned()))
     }
 
+    /// [`Runs::claim`] for a run asked for in a conversation: refused
+    /// when the `command` item is waiting or going on any panel, so asking
+    /// never runs a job twice at once, with where it is
+    /// ([`Runs::standing`]).
+    fn claim_alone(&self, panel: &str, command: &str) -> Result<(), (String, bool)> {
+        let mut busy = lock(&self.busy);
+        if let Some(standing) = self.standing_in(&busy, command) {
+            return Err(standing);
+        }
+        busy.insert((panel.to_owned(), command.to_owned()));
+        Ok(())
+    }
+
+    /// Where the `command` item `command` is waiting or going: its panel,
+    /// and whether it waits for the user's approval rather than runs.
+    pub(crate) fn standing(&self, command: &str) -> Option<(String, bool)> {
+        self.standing_in(&lock(&self.busy), command)
+    }
+
+    /// [`Runs::standing`], with the busy commands `busy` held.
+    fn standing_in(
+        &self,
+        busy: &BTreeSet<(String, String)>,
+        command: &str,
+    ) -> Option<(String, bool)> {
+        let (panel, _) = busy.iter().find(|(_, going)| going == command)?;
+        let waiting = lock(&self.waiting)
+            .values()
+            .any(|waits| waits.panel == *panel && waits.command == command);
+        Some((panel.clone(), waiting))
+    }
+
+    /// The runs waiting for approval on panels among `gone`, by number,
+    /// each with its panel.
+    pub(super) fn waiting_on(&self, gone: &[String]) -> Vec<(u64, String)> {
+        lock(&self.waiting)
+            .iter()
+            .filter(|(_, waits)| gone.contains(&waits.panel))
+            .map(|(run, waits)| (*run, waits.panel.clone()))
+            .collect()
+    }
+
     /// The `command` item `command` of the panel `panel` is no longer
     /// waiting or going.
     fn free(&self, panel: &str, command: &str) {
@@ -114,7 +191,7 @@ impl Runs {
     }
 }
 
-/// How a run that ended as `exit` saying `errors` ([`error_lines`]) went:
+/// How a run that ended as `exit` saying `errors` ([`polywright_core::command::error_lines`]) went:
 /// as it exited, but failed when it exited 0 having said errors (live run
 /// 13's Godot check said a dozen and exited 0).
 pub(crate) fn judged(exit: &Exit, errors: &[String]) -> RunStatus {
@@ -158,6 +235,23 @@ pub(crate) fn ended_state(exit: &Exit, stderr: &str, errors: &[String]) -> Actio
     ActionState::Failed { reason }
 }
 
+/// What a run of `ended` that ended `status`, leaving its button in
+/// `state`, having said `errors`, comes to in a line ([`outcome_words`]):
+/// why it failed is its first error line, else why its button says: a
+/// line the program printed as it printed it, and PolyWright's own
+/// sentence ("It exited with code 2.") in lower case after the title.
+fn said_of(ended: &Ended, status: RunStatus, state: &ActionState, errors: &[String]) -> String {
+    let why = match (errors.first(), state) {
+        (Some(first), _) => first.clone(),
+        (None, ActionState::Failed { reason }) => match reason.strip_prefix("It ") {
+            Some(rest) => format!("it {rest}"),
+            None => reason.clone(),
+        },
+        (None, _) => String::new(),
+    };
+    outcome_words(&ended.spec, status, ended.started.elapsed(), &why)
+}
+
 /// A failure of the panel `panel`'s run, as it shows there.
 fn run_error(panel: &str, message: impl Into<String>) -> PanelError {
     PanelError::new(ErrorCode::MutationNotPermitted, message)
@@ -182,30 +276,75 @@ impl Service {
     /// preview of `preview` when there is one, or ask first; nothing when
     /// it is waiting or going already (a double press).
     fn run_command_into(self: &Arc<Self>, panel: &str, command: &str, preview: Option<String>) {
+        let _started = self.start_run(panel, command, preview, None);
+    }
+
+    /// Run the `command` item `command` as a run of the panel `panel`, or
+    /// ask first: for a press (`chat` is `None`), whose refusals show on
+    /// the panel, or for the user's ask in the conversation `chat`, whose
+    /// refusals are its answer, which never reuses what "Always allow"
+    /// remembered for the panel's button (that was said of a press) and
+    /// starts nothing while the command is busy on any panel.
+    pub(super) fn start_run(
+        self: &Arc<Self>,
+        panel: &str,
+        command: &str,
+        preview: Option<String>,
+        chat: Option<&ConversationId>,
+    ) -> Started {
+        let refuse = |why: String| {
+            if chat.is_none() {
+                self.refused(panel, vec![run_error(panel, why.clone())]);
+            }
+            Started::Refused(why)
+        };
         let spec = match self.command_spec(command) {
             Ok(spec) => spec,
-            Err(why) => return self.refused(panel, vec![run_error(panel, why)]),
+            Err(why) => return refuse(why),
         };
         // A press is a moment to look again whether its program is there;
         // one that isn't is never asked about or started.
         self.check_agents(Some(&[command.to_owned()]));
         if let Some(why) = self.panels.availability.blocked().get(command) {
-            let why = format!("“{}” can't run: {why}", spec.label());
-            return self.refused(panel, vec![run_error(panel, why)]);
+            return refuse(format!("“{}” can't run: {why}", spec.label()));
         }
         let runs = &self.panels.runs;
-        if !runs.claim(panel, command) {
-            return self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text: format!("“{}” is already running.", spec.label()),
-            });
+        let claimed = match chat {
+            None => match runs.claim(panel, command) {
+                true => Ok(()),
+                false => Err((panel.to_owned(), false)),
+            },
+            Some(_) => runs.claim_alone(panel, command),
+        };
+        if let Err((panel, waiting)) = claimed {
+            if chat.is_none() {
+                self.emit(Event::Notice {
+                    level: NoticeLevel::Info,
+                    text: format!("“{}” is already running.", spec.label()),
+                });
+            }
+            let title = spec.label();
+            return Started::Busy {
+                title,
+                panel,
+                waiting,
+            };
         }
         let run = runs.next.fetch_add(1, Ordering::SeqCst);
+        if let Some(id) = chat {
+            lock(&runs.chats).insert(run, id.clone());
+        }
         let can_remember = !spec.category.is_one_way();
         let hash = spec.template_hash(&runs.root);
-        let remembered = can_remember && runs.approvals.remembered(panel, hash);
+        let remembered = can_remember && chat.is_none() && runs.approvals.remembered(panel, hash);
         match policy::panel_command(&self.preferences(), spec.category, remembered) {
-            Verdict::Proceed => self.begin_run(panel, run, command, &spec, preview.as_deref()),
+            Verdict::Proceed => {
+                let answering = chat.is_some();
+                match self.begin_run(panel, run, command, &spec, (preview.as_deref(), answering)) {
+                    Ok(()) => Started::Began(spec.label()),
+                    Err(not) => not,
+                }
+            }
             Verdict::Ask(_) => {
                 let ask = RunAsk {
                     run,
@@ -219,6 +358,8 @@ impl Service {
                     scripts: spec.scripts(&runs.root),
                     category: spec.category.as_str().to_owned(),
                     can_remember,
+                    asked_in: chat.cloned(),
+                    panel_title: self.panel_title(panel),
                 };
                 let waiting = Waiting {
                     panel: panel.to_owned(),
@@ -233,6 +374,7 @@ impl Service {
                     ask,
                 }));
                 self.run_changed(panel, command, run, &title, ActionState::Waiting);
+                Started::Asked(title)
             }
         }
     }
@@ -274,10 +416,11 @@ impl Service {
                 runs.free(panel, &waiting.command);
                 let title = waiting.spec.label();
                 self.run_changed(panel, &waiting.command, run, &title, ActionState::Stopped);
+                self.never_ran(run, &waiting.spec);
             }
             _ => {
-                let preview = waiting.preview.as_deref();
-                self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
+                let preview = (waiting.preview.as_deref(), false);
+                let _started = self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
             }
         }
     }
@@ -292,6 +435,7 @@ impl Service {
             let title = waiting.spec.label();
             let stopped = ActionState::Stopped;
             self.run_changed(&waiting.panel, &waiting.command, run, &title, stopped);
+            self.never_ran(run, &waiting.spec);
             self.emit(Event::Panel(PanelEvent::ApprovalClosed {
                 panel: panel.to_owned(),
                 run,
@@ -309,7 +453,7 @@ impl Service {
     }
 
     /// The `command` item `key`'s declaration.
-    fn command_spec(&self, key: &str) -> Result<CommandSpec, String> {
+    pub(super) fn command_spec(&self, key: &str) -> Result<CommandSpec, String> {
         let parsed = ItemKey::parse(key).map_err(|error| error.to_string())?;
         let record = self
             .model()
@@ -325,15 +469,18 @@ impl Service {
 
     /// Run `spec` (the command `command`) as `run` of the panel `panel`:
     /// a `run` item, an activity, and the process, launched into a live
-    /// preview of `preview` when there is one.
+    /// preview of `preview` when there is one. Why it could not start, when
+    /// it could not ([`Started::Refused`] or [`Started::Failed`]), said
+    /// where [`Service::not_begun`] says: by the caller alone when
+    /// `answering`.
     fn begin_run(
         self: &Arc<Self>,
         panel: &str,
         run: u64,
         command: &str,
         spec: &CommandSpec,
-        preview: Option<&str>,
-    ) {
+        (preview, answering): (Option<&str>, bool),
+    ) -> Result<(), Started> {
         let origin = Origin::Panel {
             id: panel.to_owned(),
         };
@@ -341,12 +488,12 @@ impl Service {
         let mut fields = Map::new();
         fields.insert("title".to_owned(), json!(title));
         fields.insert("status".to_owned(), json!(RunStatus::Running.as_str()));
-        fields.insert("started".to_owned(), json!(Utc::now().to_rfc3339()));
+        fields.insert("started".to_owned(), json!(Timestamp::now().to_rfc3339()));
         fields.insert("command".to_owned(), json!(command));
         let name = command.rsplit('/').next().unwrap_or("run");
         let create = Mutation::CreateItem {
             kind: RUN.to_owned(),
-            id: Some(format!("{name}-{}-{run}", Utc::now().timestamp_millis())),
+            id: Some(format!("{name}-{}-{run}", Timestamp::now().unix_millis())),
             fields,
         };
         // Every run is a run of its own, however alike.
@@ -357,11 +504,15 @@ impl Service {
             Err(refusal) => {
                 self.panels.runs.free(panel, command);
                 let error = refusal.panel_error();
+                let why = error.message.clone();
                 let failed = ActionState::Failed {
-                    reason: error.message.clone(),
+                    reason: why.clone(),
                 };
                 self.run_changed(panel, command, run, &title, failed);
-                return self.refused(panel, vec![error]);
+                let zero = std::time::Duration::ZERO;
+                let said = outcome_words(spec, RunStatus::Failed, zero, &why);
+                self.not_begun(panel, run, answering, error, (&title, &said));
+                return Err(Started::Refused(why));
             }
         };
         let activity = self.announce(title.clone(), ActivityKind::Background, true);
@@ -382,8 +533,15 @@ impl Service {
             item: item.clone(),
             title,
             activity,
-            fails_on: spec.fails_on.clone(),
+            spec: spec.clone(),
+            started: std::time::Instant::now(),
         };
+        let (heard_by, owner, item_of) = (weak.clone(), panel.to_owned(), command.to_owned());
+        let hear: runner::Hear = Box::new(move |heard| {
+            let _service = heard_by
+                .upgrade()
+                .inspect(|service| service.run_heard(&owner, &item_of, run, heard));
+        });
         let done: runner::Done = Box::new(move |exit, output| {
             // A service gone has no one to tell.
             let _service = weak
@@ -401,11 +559,15 @@ impl Service {
             None => Ok(spec.clone()),
         };
         let runs = &self.panels.runs;
-        // Held from before the process starts until it is noted going, so
-        // a process that ends at once is never noted after its end.
+        // Held from before the process starts until it is among the runs
+        // going, so a process that ends at once is never put there after
+        // its end. Its button may still hear it ended before it hears it
+        // running; a run that ended never goes back to running
+        // ([`super::actions`]).
         let mut going = lock(&runs.going);
+        let jobs = &self.panels.jobs;
         let started =
-            launched.and_then(|spec| runner::start(&root, &apps, &spec, &self.panels.jobs, done));
+            launched.and_then(|spec| runner::start(&root, &apps, &spec, jobs, hear, done));
         #[cfg(test)]
         std::thread::sleep(*lock(&runs.pause));
         match started {
@@ -418,20 +580,30 @@ impl Service {
                 }
                 going.insert(run, (panel.to_owned(), stop));
                 drop(going);
+                #[cfg(test)]
+                std::thread::sleep(*lock(&runs.noting));
                 self.run_changed(panel, command, run, &spec.label(), ActionState::Running);
+                Ok(())
             }
             Err(why) => {
                 drop(going);
                 runs.free(panel, command);
                 self.close_preview(run);
+                let zero = std::time::Duration::ZERO;
                 let ran = Ran {
                     command,
                     item: &item,
                     status: RunStatus::Failed,
                     exit: None,
                     errors: vec![why.clone()],
+                    said: outcome_words(spec, RunStatus::Failed, zero, &why),
                 };
-                self.record_run(&origin, &ran, "", &why);
+                let said = Output {
+                    stderr: why.clone(),
+                    log: why.clone(),
+                    ..Output::default()
+                };
+                self.record_run(&origin, &ran, &said);
                 self.finish_activity(
                     activity,
                     ActivityOutcome::Failed {
@@ -447,8 +619,10 @@ impl Service {
                 let failed = ActionState::Failed {
                     reason: why.clone(),
                 };
-                self.run_changed(panel, command, run, &spec.label(), failed);
-                self.refused(panel, vec![run_error(panel, why)]);
+                self.run_ended(panel, command, run, &spec.label(), failed, &ran.said);
+                let error = run_error(panel, why.clone());
+                self.not_begun(panel, run, answering, error, (&spec.label(), &ran.said));
+                Err(Started::Failed(why))
             }
         }
     }
@@ -462,16 +636,27 @@ impl Service {
         let origin = Origin::Panel {
             id: ended.panel.clone(),
         };
-        let (stdout, stderr) = (&output.stdout, &output.stderr);
-        let errors = error_lines(stdout, stderr, &ended.fails_on, !exit.success);
+        let stderr = &output.stderr;
+        let errors = output.errors.clone();
+        let state = ended_state(exit, stderr, &errors);
+        let status = judged(exit, &errors);
         let run = Ran {
             command: &ended.command,
             item: &ended.item,
-            status: judged(exit, &errors),
+            status,
             exit: exit.code,
             errors: errors.clone(),
+            said: said_of(ended, status, &state, &errors),
         };
-        self.record_run(&origin, &run, stdout, stderr);
+        self.record_run(&origin, &run, output);
+        // What it made may be the program another command runs (a build's
+        // `./build/game`): each is looked at again, nothing runs.
+        let commands: Vec<String> = self
+            .command_items()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        self.check_agents(Some(&commands));
         let outcome = match (exit.success, errors.len()) {
             (true, 1..) => ActivityOutcome::Failed {
                 message: said_errors(errors.len()),
@@ -485,21 +670,24 @@ impl Service {
             title: ended.title.clone(),
             going: false,
         }));
-        let state = ended_state(exit, stderr, &errors);
-        self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
+        let (panel, title) = (&ended.panel, &ended.title);
+        self.run_ended(panel, &ended.command, ended.run, title, state, &run.said);
+        self.tell_chat(ended.run, title, status, &run.said);
     }
 
-    /// Record how `run` ended, saying `stdout` and `stderr`: in its item,
-    /// and as its command's `last_run` (how it ended, its exit code, when,
-    /// and its error lines), which the command's card shows, after a
-    /// restart too (live run 13's card said "Never run" over a run whose
-    /// errors were kept only in its item).
-    fn record_run(&self, origin: &Origin, run: &Ran<'_>, stdout: &str, stderr: &str) {
-        let ended = Utc::now().to_rfc3339();
+    /// Record how `run` ended, having said `said`: in its item (the end of
+    /// each stream), and as its command's `last_run` (how it ended, its
+    /// exit code, when, its error lines and its log, the same the card
+    /// showed as it went), which the command's card shows, after a restart
+    /// too (live run 13's card said "Never run" over a run whose errors
+    /// were kept only in its item).
+    fn record_run(&self, origin: &Origin, run: &Ran<'_>, said: &Output) {
+        let (stdout, stderr) = (&said.stdout, &said.stderr);
+        let ended = Timestamp::now().to_rfc3339();
         let mut set = vec![
             ("/status", json!(run.status.as_str())),
-            ("/stdout", json!(tail(stdout))),
-            ("/stderr", json!(tail(stderr))),
+            ("/stdout", json!(stdout)),
+            ("/stderr", json!(stderr)),
         ];
         if let Some(code) = run.exit {
             set.push(("/exit", json!(code)));
@@ -515,7 +703,8 @@ impl Service {
             "status": run.status.as_str(),
             "ended": ended,
             "errors": run.errors,
-            "log": log_tail(stdout, stderr),
+            "log": said.log,
+            "said": run.said,
         });
         if let Some(code) = run.exit {
             last["exit"] = json!(code);
@@ -538,6 +727,29 @@ impl Service {
         tracing::debug!(?refused, item = %run.item, "a run's record");
     }
 
+    /// Say why `run` of the panel `panel` didn't begin, `said` (its
+    /// title and what its button says): a press's on the panel, as
+    /// `error`; a run asked for in a conversation never there, but in
+    /// that conversation, unless the tool that asked for it is
+    /// `answering` with why, which tells it once.
+    fn not_begun(
+        &self,
+        panel: &str,
+        run: u64,
+        answering: bool,
+        error: PanelError,
+        (title, said): (&str, &str),
+    ) {
+        let asked = lock(&self.panels.runs.chats).contains_key(&run);
+        match (asked, answering) {
+            (false, _) => self.refused(panel, vec![error]),
+            (true, true) => {
+                lock(&self.panels.runs.chats).remove(&run);
+            }
+            (true, false) => self.tell_chat(run, title, RunStatus::Failed, said),
+        }
+    }
+
     /// End the activity `activity` as `outcome`.
     fn finish_activity(&self, activity: polywright_core::ActivityId, outcome: ActivityOutcome) {
         self.state().targets.remove(&activity);
@@ -558,8 +770,10 @@ struct Ran<'a> {
     status: RunStatus,
     /// Its exit code, when it exited.
     exit: Option<i32>,
-    /// The error lines it said ([`error_lines`]).
+    /// The error lines it said ([`polywright_core::command::error_lines`]).
     errors: Vec<String>,
+    /// What happened, in a line ([`outcome_words`]).
+    said: String,
 }
 
 /// A run that started, as its end needs it.
@@ -576,8 +790,11 @@ struct Ended {
     title: String,
     /// Its activity.
     activity: polywright_core::ActivityId,
-    /// What in its output means it failed ([`CommandSpec::fails_on`]).
-    fails_on: Vec<String>,
+    /// What it runs, and what in its output means it failed
+    /// ([`CommandSpec::fails_on`]).
+    spec: CommandSpec,
+    /// When it started, to say how long it took.
+    started: std::time::Instant,
 }
 
 #[cfg(test)]

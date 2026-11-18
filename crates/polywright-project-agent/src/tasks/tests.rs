@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use polywright_backend::{BackendStatus, InteractionKind};
+use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;
@@ -115,6 +116,7 @@ fn interaction(kind: InteractionKind, options: &[&str]) -> Interaction {
         options: options.iter().map(|o| o.to_string()).collect(),
         tool: None,
         answer_options: Vec::new(),
+        call: None,
     }
 }
 
@@ -156,7 +158,7 @@ fn reports_say_what_happened() {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Failed {
             message: "tests fail".to_string(),
         },
@@ -225,7 +227,7 @@ fn a_report_says_what_became_of_the_changes() {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,
@@ -329,6 +331,8 @@ fn a_specialists_question_says_what_approve_does() {
 #[test]
 fn guide_me_asks_before_running_a_specialist() {
     let args = DispatchArgs {
+        copy: Vec::new(),
+        repairing: None,
         specialist: "coder".to_string(),
         title: "Fix it".to_string(),
         task: "Fix the bug".to_string(),
@@ -344,6 +348,7 @@ fn guide_me_asks_before_running_a_specialist() {
         slot: None,
         count: None,
         missing: false,
+        file: None,
         inputs: Default::default(),
     };
     let question = dispatch_question(&args);

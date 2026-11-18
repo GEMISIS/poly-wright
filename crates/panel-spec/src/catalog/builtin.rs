@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{ComponentSpec, LayoutHints, TransformSpec, empty_object_schema};
+use super::{ComponentSpec, LayoutHints, PROJECT_FILE_KEY, TransformSpec, empty_object_schema};
 use crate::shape::Shape;
 use crate::spec::RegionShape::{self, *};
 
@@ -96,11 +96,21 @@ pub(super) fn one_of(shapes: Vec<Shape>) -> Shape {
 /// and painting would then write values the project's code doesn't read:
 /// live run 7's repair set `legend: {labels: hidden}`, and every painted
 /// cell became `"labels"`.
+///
+/// No component takes a title or heading of its own: the panel's `title`
+/// names what it shows, and a tab's names each part of a panel with
+/// several. Live run 10's writer spent two writes finding a table's
+/// `title` refused, first in its props, then beside them.
 pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
     match (component, prop) {
         ("view.tile_grid", "legend" | "tile_size" | "tile_asset") => Some(
             "a tile map's tiles are its contracts' (its cells name the linked tile set's \
              tiles, cut by that set's tile_sheet@1 spec), never the panel's: remove it",
+        ),
+        (_, "title" | "heading") => Some(
+            "a component has no title of its own: the panel's `title` names what it shows, \
+             and where it shares the panel, put it in a tab, whose `title` heads it \
+             (`{tabs: [{title: Files, content: files}, ...]}`)",
         ),
         _ => None,
     }
@@ -339,9 +349,12 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.web",
-            "The escape hatch: a web page from the project, with the bridge",
+            "The escape hatch: a web page the project already has, with the bridge; a panel run never makes the page",
             Shape::Any,
-            object(json!({"entry": {"type": "string"}}), &["entry"]),
+            object(
+                json!({"entry": {"type": "string", PROJECT_FILE_KEY: true}}),
+                &["entry"],
+            ),
             &[],
             true,
         ),

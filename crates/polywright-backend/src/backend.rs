@@ -11,7 +11,7 @@ use polywright_core::capability::{
 };
 use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
+use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId, ToolCall};
 
 use crate::BoxFuture;
 
@@ -141,6 +141,17 @@ pub enum RunFile {
     Blob(String),
 }
 
+/// One stored part a run holds, as its listing shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunPart {
+    /// The part's SHA-256, the key it is fetched by ([`RunFile::Blob`]).
+    pub sha256: String,
+    /// The name its context gave it, when it did.
+    pub name: Option<String>,
+    /// The type it was stored as.
+    pub mime_type: String,
+}
+
 /// Something that happened to a running task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskEvent {
@@ -260,6 +271,9 @@ pub struct Interaction {
     /// For a tool approval: the tool and what it would do, such as
     /// `shell: npm install left-pad`.
     pub tool: Option<String>,
+    /// For a tool approval: the whole call, its name and its arguments as
+    /// they are, when the backend has it. `tool` is its one-line summary.
+    pub call: Option<ToolCall>,
     /// Every answer it offers, by word, in the backend's order, such as
     /// `allow`, `allow-stage`, `allow-run`, `deny` and `deny-feedback` for a
     /// tool approval; empty when the backend does not list them.
@@ -626,6 +640,28 @@ pub trait Backend: Send + Sync {
     /// How long each stage of the run `run_id` took, and how much of that
     /// was its model calls, in the order the run entered them.
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>>;
+    /// Every model that answered a call of the stage `stage` of the run
+    /// `run_id`, each once, as the run's own record names them (a name may
+    /// carry its provider, as `provider/model`): one when the stage ran on
+    /// one model throughout, more when a call was moved to the next model
+    /// between its answers. Empty when the record holds no answered call of
+    /// that stage, as for a run that made none, one whose every try failed,
+    /// or a backend that keeps no such record; `None` when the record is
+    /// longer than the backend reads, so it can't say.
+    fn answered_models(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<Vec<String>>, BackendError>>;
+    /// The model of the newest try at a call of the stage `stage` of the
+    /// run `run_id`, when that try failed: the one whose failure ended the
+    /// stage, as the run's own record names it. `None` when the stage made
+    /// no try, or its newest one was answered.
+    fn failed_on(
+        &self,
+        run_id: String,
+        stage: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>>;
     /// The bytes of `file`, one of the run `run_id`'s: a file it handed
     /// back, or a part its context holds.
     fn run_file(
@@ -633,6 +669,9 @@ pub trait Backend: Send + Sync {
         run_id: String,
         file: RunFile,
     ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>>;
+    /// The parts the run `run_id` holds in store, mid-run too, in the order
+    /// they first appeared. A part whose bytes were not kept is left out.
+    fn run_parts(&self, run_id: String) -> BoxFuture<'_, Result<Vec<RunPart>, BackendError>>;
     /// Whether the backend keeps installed blueprints, which a task can be
     /// started by name ([`TaskRequest::blueprint`]). One that does not runs
     /// every graph inline, and the blueprint methods are never called.
@@ -740,6 +779,7 @@ mod tests {
     #[test]
     fn a_request_says_which_answers_it_offers() {
         let request = Interaction {
+            call: None,
             id: "i1".to_string(),
             kind: InteractionKind::ToolApproval,
             prompt: "Allow tool call: `shell`?".to_string(),

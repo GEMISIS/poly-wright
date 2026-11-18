@@ -11,7 +11,7 @@
 //! states and how many frames each has ([`diffs`]). The repair's output
 //! lands through the same path and is checked the same way; one that still
 //! breaks the contract is sent again with the new diff, up to
-//! [`MAX_REPAIRS`] times.
+//! [`MAX_REPAIRS`] times, unless it changed nothing ([`stalled`]).
 //!
 //! ```mermaid
 //! flowchart LR
@@ -28,23 +28,27 @@
 //! ([`Service::with_holds`]). A repeated failure says the request is
 //! wrong, not the run: so the loop ends with a report to whoever asked
 //! ([`Service::report`]), never a fourth try. In a conversation, the report
-//! is posted and the Project Agent is given a turn on it, so it can change
-//! the spec, the agent or the ask, or put it to the user. A fresh task on
-//! the same part (one that is no repair) starts a fresh loop.
+//! is posted and the Project Agent is given a turn on it. The report says
+//! who sets each spec value the part is held to (the item, by a field of
+//! its own, or the kind, for every item) and offers only what PolyWright
+//! carries out from a reply ([`answers`]): the value changed on the item,
+//! the part asked for differently, or left as it is. A fresh task on the
+//! same part (one that is no repair) starts a fresh loop.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, MutexGuard};
 
-use panel_spec::contract::{Contract, ContractError, ContractRef};
+use panel_spec::contract::{Contract, ContractError, ContractRef, Off};
 use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 use polywright_context::bus::Changed;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::AnimationSpec;
 use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::animation::job::AnimationAsk;
-use polywright_core::task::{ItemPlan, TaskRecord, TaskStatus};
+use polywright_core::kind::contracts::feeds::{self, Reader};
+use polywright_core::kind::{AnimationSpec, KindDef};
+use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::{ConversationId, TaskId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,6 +56,7 @@ use serde_json::Value;
 use crate::conversation::Queued;
 use crate::designing::Ready;
 use crate::ledger::Ledger;
+use crate::mend::stalled::{same_diff, same_shortfall};
 use crate::service::Service;
 use crate::setup_flow::setup_args;
 use crate::tasks::Launch;
@@ -74,6 +79,29 @@ pub(crate) const REPORT_LEAD: &str =
 /// Why repairing stopped when the user stopped the repair.
 pub(crate) const STOPPED: &str = "its repair was stopped";
 
+/// Why a repair couldn't start, and the spec values that reason is held
+/// to (a length no model connected makes is `seconds`): the report says
+/// who sets each, once, beside the rest it is held to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stop {
+    /// Why, in words: a clause, which the report ends with its own full
+    /// stop.
+    pub(crate) why: String,
+    /// The spec values it is held to.
+    pub(crate) held: Vec<String>,
+}
+
+impl From<String> for Stop {
+    /// `why`, a reason said as a sentence or not: its own full stop goes,
+    /// so the report's is the only one.
+    fn from(why: String) -> Self {
+        Self {
+            why: why.trim_end().trim_end_matches('.').to_owned(),
+            held: Vec::new(),
+        }
+    }
+}
+
 /// What a repair is told when a problem says nothing of its own fix.
 const MAKE_AS_EXPECTED: &str = "make it exactly as expected";
 
@@ -89,6 +117,17 @@ pub(crate) struct RepairDiff {
     pub(crate) found: String,
     /// How to fix it, in a sentence.
     pub(crate) repair_hint: String,
+    /// The file it was found in, when the part holds several and the
+    /// problem is one file's; `None` for the part as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) file: Option<String>,
+    /// The spec's values it is held to, when one is the reason
+    /// ([`ContractError::params`]): the report says who sets each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) params: Vec<String>,
+    /// Which way what was measured was off, when it was ([`Off`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) off: Option<Off>,
 }
 
 /// A part landing found breaking its contract.
@@ -100,6 +139,9 @@ pub(crate) struct Finding {
     pub(crate) slot: String,
     /// Every problem the check found.
     pub(crate) errors: Vec<ContractError>,
+    /// The name of the file the run handed back that was refused, `None`
+    /// for a part kept as an index.
+    pub(crate) file: Option<String>,
     /// The fingerprint of the file kept despite them (a sprite's index),
     /// `None` when the file was not kept.
     pub(crate) sha256: Option<String>,
@@ -113,6 +155,10 @@ pub(crate) struct Failure {
     pub(crate) task: TaskId,
     /// The problems, as the repair after it was told them.
     pub(crate) diffs: Vec<RepairDiff>,
+    /// Whether it landed while another repair was out: no repair followed
+    /// it, so none is compared with it ([`stalled`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) late: bool,
 }
 
 /// One part being repaired, or that could not be.
@@ -286,6 +332,9 @@ pub(crate) fn diffs(
                 expected: error.expected.clone(),
                 found: error.actual.clone(),
                 repair_hint: hint,
+                file: None,
+                params: error.params.clone(),
+                off: error.off,
             }
         })
         .collect()
@@ -389,7 +438,7 @@ fn pattern(repair: &Repair) -> Option<String> {
     let [first, .., last] = repair.failures.as_slice() else {
         return None;
     };
-    if repair.failures.iter().all(|f| f.diffs == first.diffs) {
+    if repair.failures.iter().all(|f| same_shortfall(f, first)) {
         return Some("Every attempt came back with the same shortfall.".to_owned());
     }
     fn checks(failure: &Failure) -> BTreeSet<&str> {
@@ -401,7 +450,10 @@ fn pattern(repair: &Repair) -> Option<String> {
     }
     let (before, after) = (checks(first), checks(last));
     let fewer = last.diffs.len() < first.diffs.len()
-        && last.diffs.iter().all(|diff| first.diffs.contains(diff));
+        && last
+            .diffs
+            .iter()
+            .all(|diff| first.diffs.iter().any(|before| same_diff(before, diff)));
     if fewer {
         let left: Vec<&str> = after.into_iter().collect();
         return Some(format!(
@@ -423,8 +475,23 @@ fn pattern(repair: &Repair) -> Option<String> {
 /// it stops: what was asked, what it is held to (`context`, the part's
 /// contract and spec), what each attempt came back lacking, the pattern
 /// they make, and that nothing more is sent unless the ask changes. `why`
-/// says why it stopped short of the cap, when it did.
-pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<&str>) -> String {
+/// says why it stopped short of the cap, when it did. Who sets each spec
+/// value the last attempt was held to is said from `def`, the item's kind
+/// ([`feeds::set_by`]), with `also`, the values `why` names (said here and
+/// not in `why`, so once), and then what can be done, each answer one
+/// PolyWright carries out from a reply ([`answers`]).
+/// The media editor's report says nothing of the spec's values and offers
+/// its own answers instead, first `maker`, what the part's agent can do
+/// with the change, when one makes it ([`crate::media_edit::editor_answers`]).
+pub(crate) fn report_text(
+    repair: &Repair,
+    context: Option<&Value>,
+    why: Option<&str>,
+    (def, also): (Option<&KindDef>, &[String]),
+    maker: Option<&str>,
+) -> String {
+    let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
+    let def = def.filter(|_| !editor);
     let (item, slot, agent) = (&repair.item, &repair.slot, &repair.agent);
     let tried = match repair.repairs.len() {
         0 => "no repair could be sent".to_owned(),
@@ -452,8 +519,12 @@ pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<
             .diffs
             .iter()
             .map(|diff| {
+                let file = diff
+                    .file
+                    .as_ref()
+                    .map_or_else(String::new, |file| format!(" ({file})"));
                 format!(
-                    "- {}: expected {}, found {}. {}",
+                    "- {}{file}: expected {}, found {}. {}",
                     diff.check, diff.expected, diff.found, diff.repair_hint
                 )
             })
@@ -465,10 +536,67 @@ pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<
     }
     parts.push(format!(
         "The part now shows as breaking its contract, and nothing more is sent to {agent} for \
-         it. Sending the same request again would come back the same: the spec, the agent's \
-         design or what is asked for has to change, or the user decides."
+         it. Sending the same request again would come back the same."
     ));
+    // The values the last attempt was held to, and any the stop itself
+    // names (a length no model makes), each said once.
+    let last = repair.failures.last();
+    let lists = last
+        .into_iter()
+        .flat_map(|failure| failure.diffs.iter().map(|diff| diff.params.as_slice()))
+        .chain(std::iter::once(also));
+    let params = feeds::held_params(lists);
+    let item = item.to_string();
+    let fields: Vec<String> = def
+        .into_iter()
+        .flat_map(|def| params.iter().filter_map(|p| feeds::setter(def, slot, p)))
+        .collect();
+    let set_by = def.map_or_else(Vec::new, |def| {
+        feeds::set_by(def, (&item, slot), &params, Reader::Asker)
+    });
+    if !set_by.is_empty() {
+        parts.push(format!(
+            "What sets the values it is held to:\n- {}",
+            set_by.join("\n- ")
+        ));
+    }
+    parts.push(match editor {
+        true => crate::media_edit::editor_answers(&item, slot, maker),
+        false => answers(&item, slot, agent, &fields),
+    });
     parts.join("\n\n")
+}
+
+/// What can be done about `item`'s `slot` once repairing it by `agent`
+/// stopped, each something PolyWright carries out from a reply: the
+/// value changed on the item, when `fields` of it set what the part is
+/// held to (saved, then the part made again); the part asked for again,
+/// differently; or left as it is. Nothing that only a person editing a
+/// file could do.
+pub(crate) fn answers(item: &str, slot: &str, agent: &str, fields: &[String]) -> String {
+    let mut offered = Vec::new();
+    if !fields.is_empty() {
+        let named: Vec<String> = fields.iter().map(|field| format!("`{field}`")).collect();
+        let (noun, value) = match named.len() {
+            1 => ("field", "the value"),
+            _ => ("fields", "the values"),
+        };
+        offered.push(format!(
+            "Change the value on {item}: save its {noun} {} with {value} wanted, then have \
+             {agent} make its {slot} again.",
+            feeds::in_words(&named)
+        ));
+    }
+    offered.push(format!(
+        "Ask for it differently: have {agent} make {item}'s {slot} again with a changed request."
+    ));
+    offered.push(format!(
+        "Leave it: nothing more is done, and {item}'s {slot} stays as it is."
+    ));
+    format!(
+        "What can be done, each carried out from a reply, and nothing else:\n- {}",
+        offered.join("\n- ")
+    )
 }
 
 /// The parts a task's landing checked: those it found breaking their
@@ -502,16 +630,43 @@ impl Service {
     /// without landing its part, send it again with the last shortfall
     /// (or report it, when the user stopped it).
     pub(crate) fn mend(self: &Arc<Self>, record: &mut TaskRecord, checked: Checked) {
+        let refused: BTreeSet<String> = checked
+            .findings
+            .iter()
+            .map(|finding| ledger_key(&finding.item, &finding.slot))
+            .collect();
+        // A part that keeps one file and holds a file that passes holds:
+        // the extra file refused is no shortfall. A part that keeps many
+        // is still short of the file refused, so its entry stays.
+        let mut holds = BTreeSet::new();
         for (item, slot) in &checked.sound {
+            let key = ledger_key(item, slot);
+            if refused.contains(&key) {
+                if self.keeps_many(item, slot) {
+                    continue;
+                }
+                holds.insert(key);
+            }
             if self.repairs().release(item, slot).is_some() {
                 self.holds_changed(item);
             }
         }
         let repairing = self.repairs().repairing(&record.id);
-        let mut seen = BTreeSet::new();
+        // Every file refused for one part is one finding of it: a landing
+        // starts one repair per part, however many files broke it.
+        let mut parts: BTreeMap<String, (ItemKey, String, Vec<Finding>)> = BTreeMap::new();
         for finding in checked.findings {
-            seen.insert(ledger_key(&finding.item, &finding.slot));
-            self.found(record, finding);
+            let key = ledger_key(&finding.item, &finding.slot);
+            if holds.contains(&key) {
+                continue;
+            }
+            let part = (finding.item.clone(), finding.slot.clone(), Vec::new());
+            parts.entry(key).or_insert(part).2.push(finding);
+        }
+        let mut seen = BTreeSet::new();
+        for (key, (item, slot, findings)) in parts {
+            seen.insert(key);
+            self.found(record, (&item, &slot), findings);
         }
         // A repair whose part holds now was released above; one whose part
         // was found again was handled with the finding.
@@ -526,34 +681,51 @@ impl Service {
         repair.running = false;
         let diffs = repair.last_diffs();
         repair.failures.push(Failure {
+            late: false,
             task: record.id.clone(),
             diffs,
         });
         match record.status {
-            TaskStatus::Cancelled => self.report(record, repair, Some(STOPPED.to_owned())),
+            TaskStatus::Cancelled => self.report(record, repair, (Some(STOPPED.to_owned()), &[])),
             _ => self.next(record, repair),
         }
     }
 
-    /// `finding`, found landing `record`: kept on its part's ledger entry
-    /// (a fresh one for a task that is no repair of it), and sent for
-    /// repair or reported.
-    fn found(self: &Arc<Self>, record: &mut TaskRecord, finding: Finding) {
+    /// `findings`, every one found landing `record` for one part: kept on
+    /// that part's ledger entry as one failure, and sent for repair or
+    /// reported. A task that is a repair of the part (its plan says so, or
+    /// the entry lists it) is counted on the entry whatever the entry says
+    /// of which task was sent last; any other task starts a fresh loop.
+    fn found(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        (item, slot): (&ItemKey, &str),
+        findings: Vec<Finding>,
+    ) {
         let plan = record
             .landing
             .as_ref()
             .and_then(|landing| landing.items.clone());
-        let fresh = |plan: Option<&ItemPlan>| -> Result<Repair, String> {
-            let item = &finding.item;
+        // What the part was first asked for, when this task repairs it.
+        let first_ask = plan
+            .as_ref()
+            .filter(|plan| plan.target.as_ref() == Some(item))
+            .filter(|plan| plan.slot.as_deref() == Some(slot))
+            .and_then(|plan| plan.repairing.clone());
+        let fresh = |asked: Option<String>| -> Result<Repair, String> {
             let agent = plan
+                .as_ref()
                 .map(|plan| plan.agent.clone())
                 .or_else(|| self.maker_of(item))
-                .ok_or_else(|| format!("no agent is known to make {item}'s {}", finding.slot))?;
+                .ok_or_else(|| format!("no agent is known to make {item}'s {slot}"))?;
+            let asked = asked
+                .or_else(|| plan.as_ref().map(|plan| plan.prompt.clone()))
+                .unwrap_or_default();
             Ok(Repair {
                 item: item.clone(),
-                slot: finding.slot.clone(),
+                slot: slot.to_owned(),
                 agent,
-                asked: plan.map(|plan| plan.prompt.clone()).unwrap_or_default(),
+                asked,
                 failures: Vec::new(),
                 repairs: Vec::new(),
                 running: false,
@@ -562,40 +734,90 @@ impl Service {
                 conversation: record.conversation.clone(),
             })
         };
-        let held = self.repairs().get(&finding.item, &finding.slot);
+        let held = self.repairs().get(item, slot);
+        let listed = held.as_ref().is_some_and(|held| held.sent(&record.id));
+        // A repair of an ask since replaced is no repair of the part as it
+        // is asked now: it changes nothing and starts nothing.
+        let replaced = held.as_ref().is_some_and(|held| {
+            first_ask
+                .as_deref()
+                .is_some_and(|ask| !listed && ask != held.asked)
+        });
+        if replaced {
+            let result = record.result.get_or_insert_with(Default::default);
+            result.notes.push(format!(
+                "{item}'s {slot} was asked for again since this repair began, so nothing more \
+                 is sent for this one."
+            ));
+            self.save_and_show(record);
+            return;
+        }
         let repair = match held {
-            Some(repair) if repair.sent(&record.id) => Ok(repair),
+            Some(mut held) if listed || first_ask.is_some() => {
+                // Repairing stopped and whoever asked was told: a repair
+                // that lands late adds nothing to say.
+                if held.exhausted {
+                    return;
+                }
+                if !listed {
+                    held.repairs.insert(0, record.id.clone());
+                }
+                Ok(held)
+            }
+            // A repair whose entry is gone starts from what was asked
+            // first, itself the first of the repairs sent.
+            None if first_ask.is_some() => fresh(first_ask).map(|mut repair| {
+                repair.repairs.push(record.id.clone());
+                repair
+            }),
             // A task that is no repair of it asks afresh: a fresh loop.
-            _ => fresh(plan.as_ref()),
+            _ => fresh(None),
         };
         let mut repair = match repair {
             Ok(repair) => repair,
             Err(why) => {
                 let result = record.result.get_or_insert_with(Default::default);
                 result.notes.push(format!(
-                    "{}'s {} breaks its contract and can't be repaired: {why}.",
-                    finding.item, finding.slot
+                    "{item}'s {slot} breaks its contract and can't be repaired: {why}."
                 ));
                 self.save_and_show(record);
                 return;
             }
         };
-        let (contract, spec, index) = self.part_shape(&finding.item, &finding.slot);
-        let diffs = diffs(contract, spec.as_ref(), index.as_ref(), &finding.errors);
-        repair.running = false;
-        repair.sha256 = finding.sha256;
+        let (contract, spec, index) = self.part_shape(item, slot);
+        let mut told = Vec::new();
+        // The fingerprint of the file kept, whichever finding gives it.
+        repair.sha256 = findings.iter().find_map(|finding| finding.sha256.clone());
+        for finding in findings {
+            let mut diffs = diffs(contract, spec.as_ref(), index.as_ref(), &finding.errors);
+            for diff in &mut diffs {
+                diff.file = finding.file.clone();
+            }
+            told.extend(diffs);
+        }
+        // A repair that is not the one still out is recorded and listed;
+        // the one out moves the loop on when it lands.
+        let out = repair.running && repair.repairs.last() != Some(&record.id);
         repair.failures.push(Failure {
+            late: out,
             task: record.id.clone(),
-            diffs,
+            diffs: told,
         });
-        self.next(record, repair);
+        if out {
+            return self.repairs().put(repair);
+        }
+        repair.running = false;
+        match self.stalled(record, &repair) {
+            Some(why) => self.report(record, repair, (Some(why), &[])),
+            None => self.next(record, repair),
+        }
     }
 
     /// Send `repair`'s part for repair once more, or report it when the
     /// cap is reached or the repair can't start.
     fn next(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair) {
         if repair.repairs.len() as u32 >= MAX_REPAIRS {
-            return self.report(record, repair, None);
+            return self.report(record, repair, (None, &[]));
         }
         match self.start_repair(record, &repair) {
             Ok(task) => {
@@ -605,8 +827,17 @@ impl Service {
                 self.repairs().put(repair);
                 self.holds_changed(&item);
             }
-            Err(why) => self.report(record, repair, Some(why)),
+            Err(stop) => self.report(record, repair, (Some(stop.why), &stop.held)),
         }
+    }
+
+    /// Whether `item`'s part `slot` keeps many files.
+    fn keeps_many(&self, item: &ItemKey, slot: &str) -> bool {
+        let kinds = self.kinds().ok();
+        let found = kinds
+            .as_ref()
+            .and_then(|(catalog, _)| catalog.slot(item.kind.as_str(), slot));
+        found.is_some_and(|part| part.many)
     }
 
     /// The agent that made `item`, as its record says.
@@ -651,7 +882,10 @@ impl Service {
     /// What a sprite's repair asks of its frames: the states missing from
     /// its index or short of frames, for the frames they lack; with none,
     /// the whole part again.
-    fn sprite_ask(spec: &AnimationSpec, index: Option<&animation::Index>) -> AnimationAsk {
+    pub(crate) fn sprite_ask(
+        spec: &AnimationSpec,
+        index: Option<&animation::Index>,
+    ) -> AnimationAsk {
         let owed: Vec<String> = spec
             .states
             .iter()
@@ -680,26 +914,58 @@ impl Service {
         self: &Arc<Self>,
         record: &TaskRecord,
         repair: &Repair,
-    ) -> Result<TaskId, String> {
-        let agent = self
-            .project_specialist(&repair.agent)
-            .ok_or_else(|| format!("there is no agent {:?} any more", repair.agent))?;
-        let definition = match self.ready(&agent)? {
-            Ready::Run(definition) => *definition,
-            Ready::Hold(_) => return Err("it waits for a model that can make it".to_string()),
+    ) -> Result<TaskId, Stop> {
+        // The media editor, a built-in, comes before any project agent of
+        // its id, as a dispatch takes it: it changes the part's file
+        // again, on the models that edit its type now
+        // ([`crate::media_edit`]).
+        let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
+        let edit = record
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.edit.as_ref());
+        let agent = (!editor)
+            .then(|| self.project_specialist(&repair.agent))
+            .flatten();
+        let (id, definition, file) = match (editor, edit, agent) {
+            (true, Some(edit), _) => {
+                let definition = self.edit_definition(&edit.path)?;
+                (repair.agent.clone(), definition, Some(edit.path.clone()))
+            }
+            (true, None, _) => {
+                return Err("its task named no file to change again".to_string().into());
+            }
+            (false, _, Some(agent)) => match self.ready(&agent)? {
+                Ready::Run(definition) => (agent.id, *definition, None),
+                Ready::Hold(_) => {
+                    return Err("it waits for a model that can make it".to_string().into());
+                }
+            },
+            (false, _, None) => {
+                return Err(format!("there is no agent {:?} any more", repair.agent).into());
+            }
         };
         let (item, slot) = (&repair.item, repair.slot.as_str());
         // A sound or clip no connected model was seen to make at the
         // spec's length would be refused at landing again: nothing is
         // spent on it.
-        if let Some(why) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
-            return Err(why);
+        if let Some(refusal) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
+            let why = Stop::from(refusal.said);
+            return Err(Stop {
+                held: refusal.held,
+                ..why
+            });
         }
         let (contract, spec, index) = self.part_shape(item, slot);
         let n = repair.repairs.len() + 1;
         let title = format!("Repair {item}'s {slot} ({n} of {MAX_REPAIRS})");
-        let task = repair_prompt(item, slot, contract, &repair.last_diffs(), &repair.asked);
-        let mut args = setup_args(&agent.id, &title, task);
+        let diffs = repair.last_diffs();
+        // The editor's model reads its brief as its one prompt: no JSON.
+        let task = match editor {
+            true => crate::media_edit::repair_brief(&repair.asked, &diffs),
+            false => repair_prompt(item, slot, contract, &diffs, &repair.asked),
+        };
+        let mut args = setup_args(&id, &title, task);
         args.constraints = record.constraints.clone();
         let plan = record
             .landing
@@ -710,14 +976,18 @@ impl Service {
             .unwrap_or_default();
         args.target = Some(item.to_string());
         args.slot = Some(slot.to_owned());
-        args.animation = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
+        args.repairing = Some(repair.asked.clone());
+        args.file = file;
+        // After a change, never the whole part again ([`crate::animate`]).
+        let ask = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
+        args.animation = self.repair_ask(record, repair, ask)?;
         let conversation: ConversationId = record
             .conversation
             .clone()
             .or_else(|| repair.conversation.clone())
             .ok_or_else(|| "its task belongs to no conversation".to_string())?;
         let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
-        self.launch_task(Launch {
+        let task = self.launch_task(Launch {
             args,
             definition,
             conversation,
@@ -727,7 +997,11 @@ impl Service {
             allow: Vec::new(),
             filing: false,
             resolving: None,
-        })
+        })?;
+        if editor {
+            self.runs_per_file(&task);
+        }
+        Ok(task)
     }
 
     /// Repairing `repair`'s part has stopped (`why`, or the cap): tell
@@ -735,7 +1009,12 @@ impl Service {
     /// in, the report is posted and the Project Agent takes a turn on it.
     /// The task's card says so too, and the part now reads as breaking its
     /// contract.
-    fn report(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair, why: Option<String>) {
+    fn report(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        mut repair: Repair,
+        (why, held): (Option<String>, &[String]),
+    ) {
         repair.exhausted = true;
         repair.running = false;
         let context = self
@@ -744,7 +1023,18 @@ impl Service {
             .ok()
             .flatten()
             .and_then(|item| self.part_context(&item, &repair.slot));
-        let text = report_text(&repair, context.as_ref(), why.as_deref());
+        let kinds = self.kinds().ok();
+        let def = kinds
+            .as_ref()
+            .and_then(|(catalog, _)| catalog.get(repair.item.kind.as_str()));
+        let maker = self.editor_maker(record, &repair);
+        let text = report_text(
+            &repair,
+            context.as_ref(),
+            why.as_deref(),
+            (def, held),
+            maker.as_deref(),
+        );
         let first = text.lines().next().unwrap_or_default().to_owned();
         let result = record.result.get_or_insert_with(Default::default);
         result.notes.push(first.clone());
@@ -843,6 +1133,8 @@ impl Service {
         }
     }
 }
+
+mod stalled;
 
 #[cfg(test)]
 mod tests;

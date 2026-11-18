@@ -32,11 +32,12 @@ use panel_spec::{PanelSpec, Source};
 use polywright_backend::{BlobSource, keyed_region};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::{KindCatalog, KindId};
+use polywright_core::kind::{ItemFilter, KindCatalog, KindId};
 use polywright_core::store::TranscriptRecord;
 use serde_json::Value;
 
 use crate::context::{clipped, messages};
+use crate::data_parts::out_of_date;
 use crate::items::describe;
 use crate::service::Service;
 
@@ -52,6 +53,9 @@ pub(crate) const MAX_ITEMS: usize = 12;
 pub(crate) const FOCUS_TOKENS: usize = 3_000;
 /// The most bytes of text one item in focus carries.
 pub(crate) const ITEM_BYTES: usize = 1024;
+/// The most bytes of what an item in focus has out of date, and why, said
+/// after it.
+pub(crate) const OUT_OF_DATE_BYTES: usize = 512;
 /// The most files the items in focus carry together, so one turn can't
 /// flood the model with pictures.
 pub(crate) const MAX_FILES: usize = 8;
@@ -68,6 +72,8 @@ pub(crate) enum Why {
     Mentioned,
     /// The user attached it.
     Attached,
+    /// The file the user asked about from the editor is its part.
+    FilePart,
     /// The agent saved it since the user last wrote.
     Saved,
     /// The panel the user asked from shows it.
@@ -84,6 +90,7 @@ impl Why {
         match self {
             Self::Mentioned => "the user mentioned it",
             Self::Attached => "the user attached it",
+            Self::FilePart => "the file the user asked about is its part",
             Self::Saved => "you saved it",
             Self::Panel => "the panel the user asked from shows it",
             Self::Linked => "an item in focus links to it",
@@ -104,6 +111,9 @@ pub(crate) struct Asked {
     pub(crate) panel: Option<String>,
     /// The items the agent saved since the message, as keys.
     pub(crate) saved: Vec<ItemKey>,
+    /// The item whose part is the file the message was asked about from
+    /// the editor, when one's is.
+    pub(crate) part_of: Option<ItemKey>,
 }
 
 impl Asked {
@@ -126,11 +136,17 @@ impl Asked {
                 id: attachment.item.clone(),
             })
             .collect();
+        let part_of = message
+            .file
+            .as_ref()
+            .and_then(|file| file.part.as_ref())
+            .and_then(|part| ItemKey::parse(&part.item).ok());
         Self {
             text: text_of(&message).unwrap_or_default(),
             attached,
             panel: message.panel,
             saved: Vec::new(),
+            part_of,
         }
     }
 }
@@ -224,13 +240,23 @@ pub(crate) fn panel_kinds(
     items.chain(selected).collect()
 }
 
-/// Whether `record` passes `query`: every field it names equals the value
-/// it gives (`id` is the item's id). No query keeps every item.
-pub(crate) fn matches(record: &ItemRecord, query: Option<&serde_json::Map<String, Value>>) -> bool {
+/// Whether `record` passes `query`: every field it names matches as a
+/// panel's item filter matches it ([`ItemFilter::takes`]), a field the
+/// record leaves out having its kind's default in `catalog`; `id` is the
+/// item's id. No query keeps every item.
+pub(crate) fn matches(
+    record: &ItemRecord,
+    query: Option<&serde_json::Map<String, Value>>,
+    catalog: &KindCatalog,
+) -> bool {
     query.is_none_or(|query| {
-        query.iter().all(|(field, want)| match field.as_str() {
-            "id" => want.as_str() == Some(record.id.0.as_str()),
-            _ => record.fields.get(field) == Some(want),
+        query.iter().all(|(field, want)| {
+            let id = Value::String(record.id.0.clone());
+            let got = match field.as_str() {
+                "id" => Some(&id),
+                _ => catalog.field_value(record.kind.as_str(), &record.fields, field),
+            };
+            ItemFilter::takes(want, got)
         })
     })
 }
@@ -264,15 +290,25 @@ impl Service {
             return Focus::default();
         }
         let mut files = 0;
+        let catalog = self.model().catalog().unwrap_or_default();
         let entries: Vec<FocusEntry> = chosen
             .iter()
             .map(|(item, why)| {
                 let mut text = String::new();
                 describe(&mut text, item, "");
-                let text = clipped(
+                let mut text = clipped(
                     &format!("{} ({})", text.trim_end(), why.words()),
                     ITEM_BYTES,
                 );
+                // A part out of date as a panel shows it, and why: clipped on
+                // its own, so however long it is, why the item is in focus
+                // stays.
+                let shown = self.model().slice_item(item, &catalog);
+                let words = out_of_date(&shown);
+                if !words.is_empty() {
+                    let words = clipped(&words.join("; "), OUT_OF_DATE_BYTES);
+                    text = format!("{text}\n{words}");
+                }
                 let mut parts = vec![Part::text(text)];
                 let mut shown = Vec::new();
                 for part in &item.parts {
@@ -335,6 +371,10 @@ impl Service {
                 .into_iter()
                 .for_each(|item| add(item, Why::Attached, &mut chosen));
         }
+        let part_of = asked.part_of.as_ref().and_then(|key| self.load(key));
+        part_of
+            .into_iter()
+            .for_each(|item| add(item, Why::FilePart, &mut chosen));
         for key in &asked.saved {
             self.load(key)
                 .into_iter()
@@ -374,7 +414,8 @@ impl Service {
         query: Option<&serde_json::Map<String, Value>>,
     ) -> Vec<ItemRecord> {
         let mut items = self.store.load_items(kind).unwrap_or_default();
-        items.retain(|item| matches(item, query));
+        let catalog = self.kinds().map(|(catalog, _)| catalog).unwrap_or_default();
+        items.retain(|item| matches(item, query, &catalog));
         items.truncate(PER_SOURCE);
         items
     }

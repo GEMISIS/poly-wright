@@ -1,8 +1,11 @@
 //! What the worker hands the window for drawing: pictures decoded off the
 //! UI thread ([`DecodedImage`]), a sound's or video's length and loudness
-//! ([`TrackInfo`]), and the project's live previews ([`PreviewSurfaces`]).
+//! ([`TrackInfo`]), what the file page asks of a picture, sound or video
+//! ([`FileAsk`], [`FileMedia`]), and the project's live previews
+//! ([`PreviewSurfaces`]).
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use pipeui_surface::SurfaceRegistry;
@@ -26,6 +29,10 @@ pub struct TrackInfo {
     /// Its loudness in equal spans, each 0 to 1; empty when it couldn't be
     /// read (a video, or a sound this build can't decode).
     pub peaks: Vec<f32>,
+    /// The file whose sound was read, where it is on disk, when it has
+    /// sound PolyWright can play: what Play plays. The window never plays
+    /// a path it made up, only the one the worker read.
+    pub sound: Option<PathBuf>,
 }
 
 impl TrackInfo {
@@ -45,6 +52,33 @@ impl TrackInfo {
             .collect();
         Some(out)
     }
+}
+
+/// What the file page asks of a picture, sound or video file it shows
+/// ([`crate::Command::LoadFileMedia`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileAsk {
+    /// The picture, decoded.
+    Picture,
+    /// The sound's or video's length and loudness.
+    Track,
+    /// The video's still frame this far in, in milliseconds.
+    Frame(u64),
+}
+
+/// Why a video's frames can't be shown on a computer whose build reads
+/// none: the file itself may be fine.
+pub const VIDEO_NOT_HERE: &str =
+    "PolyWright can't show video on this computer yet. The file itself may be fine.";
+
+/// What reading a media file for the file page gave: pixels for a picture
+/// or a frame, or a sound's or video's timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileMedia {
+    /// A picture, or a video's frame.
+    Image(DecodedImage),
+    /// A sound's or video's length and loudness.
+    Track(TrackInfo),
 }
 
 /// The project's live previews: each running app's frames, by surface id.
@@ -76,6 +110,7 @@ mod tests {
         let track = TrackInfo {
             duration_ms: Some(1_000),
             peaks: vec![0.1, 0.5, 0.2, 0.9],
+            sound: None,
         };
         assert_eq!(track.peaks_in(2), Some(vec![0.5, 0.9]));
         let more = track.peaks_in(8).unwrap();

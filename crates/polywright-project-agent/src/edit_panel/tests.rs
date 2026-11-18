@@ -83,10 +83,11 @@ fn a_patch_that_doesnt_check_or_a_panel_that_isnt_there_changes_nothing() {
     let bad = unit
         .service
         .edit_panel(&edit(
-            json!({"components": [{"slot": "main", "component": "view.nope"}]}),
+            json!({"components": [{"slot": "main", "component": "view.field_grid",
+                                    "bind": {"item": "shot/opening"}, "props": {"nope": 1}}]}),
         ))
         .unwrap_err();
-    assert!(bad.contains("UnknownComponent"), "{bad}");
+    assert!(bad.contains("SchemaViolation"), "{bad}");
     assert_eq!(saved(&unit).title, "Shots");
     let garbled = unit
         .service
@@ -118,6 +119,32 @@ fn a_patch_that_doesnt_check_or_a_panel_that_isnt_there_changes_nothing() {
         stateless.service.edit_panel(&edit(json!({}))),
         Err(NO_STATE.to_string())
     );
+}
+
+#[test]
+fn a_patch_that_reworks_the_panel_is_refused_for_a_proposal() {
+    let unit = unit();
+    let refused = unit
+        .service
+        .edit_panel(&edit(json!({"components": [{
+            "slot": "main", "component": "view.table", "bind": {"items": ["shot"]}
+        }]})))
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        crate::proposals::rework_refused(
+            "shots",
+            "its main part shows view.table in place of view.field_grid"
+        )
+    );
+    assert!(refused.contains("Call propose_panel with `panel` \"shots\""));
+    // Nothing was saved, and no version made.
+    assert_eq!(
+        saved(&unit).doc["components"][0]["component"],
+        "view.field_grid"
+    );
+    let versions = polywright_core::panel_versions::list(&unit.service.project.root, "shots");
+    assert!(versions.len() <= 1, "{versions:?}");
 }
 
 #[cfg(unix)]

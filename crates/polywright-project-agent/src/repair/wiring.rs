@@ -21,13 +21,24 @@
 //!   reached from one declared to make media, is given the context tool
 //!   that measures what the run made and holds it to its part's contract;
 //!   without it the stage sees stand-ins alone and can check nothing.
+//! - **Checking data parts** ([`check_part`]): a stage declared to work or
+//!   check, of a specialist that makes a kind with a data part (a JSON
+//!   contract), is given the context tool that holds a file the run wrote
+//!   to its part's contract, the check landing makes.
+//!
+//! Both are read tools of the store, which a stage that calls tools gets
+//! at launch unless it lists some of the store's tools itself, and then
+//! only those it lists. So the tool is added only to a stage that lists
+//! some and not it ([`give_tool`]): adding it to one that lists none would
+//! narrow that stage to it alone.
 
 use std::collections::{HashSet, VecDeque};
 
+use polywright_core::kind::{KindCatalog, KindRef, PartSlot};
 use polywright_core::specialist::stages::{StageDecl, StageRole};
 use serde_json::{Map, Value, json};
 
-use crate::context_mcp::tool_name;
+use crate::context_mcp::{OWN_TOOLS, tool_name};
 
 /// The conditions that follow a stage's failure or limit, not its work.
 const FAILURES: [&str; 4] = ["error", "dead_end", "max_iterations", "stuck"];
@@ -364,26 +375,13 @@ pub(crate) fn checks_after_makers(graph: &Value, declared: &[StageDecl]) -> Vec<
 
 /// Give each stage `declared` to check that follows one declared to make
 /// media ([`checks_after_makers`]) the tool that measures what was made
-/// ([`check_made_tool`]), when it lacks it; a note for each given.
+/// ([`check_made_tool`]) when it lists some of the store's tools but not
+/// that one ([`give_tool`]); a note for each given.
 pub(crate) fn check_made(graph: &mut Value, declared: &[StageDecl]) -> Vec<String> {
     let tool = check_made_tool();
     let mut notes = Vec::new();
     for (check, maker) in checks_after_makers(graph, declared) {
-        for stage in objects(graph, &["stages"]) {
-            if stage.get("name").and_then(Value::as_str) != Some(check.as_str()) {
-                continue;
-            }
-            let given = stage
-                .get("tools")
-                .and_then(Value::as_array)
-                .is_some_and(|tools| tools.iter().any(|named| named == tool.as_str()));
-            if given {
-                continue;
-            }
-            match stage.get_mut("tools").and_then(Value::as_array_mut) {
-                Some(tools) => tools.push(json!(tool)),
-                None => drop(stage.insert("tools".to_owned(), json!([tool]))),
-            }
+        if give_tool(graph, &check, &tool) {
             notes.push(format!(
                 "Gave the stage {check}, which checks what {maker} makes, {tool}: it measures \
                  a made file and holds it to its part's contract."
@@ -391,6 +389,112 @@ pub(crate) fn check_made(graph: &mut Value, declared: &[StageDecl]) -> Vec<Strin
         }
     }
     notes
+}
+
+/// The tool a stage holds a file the run wrote to its part's contract
+/// with, as a stage lists it.
+pub(crate) fn check_part_tool() -> String {
+    tool_name("check_part")
+}
+
+/// The kinds of `produces` that keep a data part: a part of theirs whose
+/// contract is written as JSON (a map, a table, a values file), by
+/// `catalog`.
+pub(crate) fn data_kinds<'a>(produces: &'a [KindRef], catalog: &KindCatalog) -> Vec<&'a KindRef> {
+    let data = |slot: &&PartSlot| slot.contract.is_some_and(|held| held.contract.is_json());
+    produces
+        .iter()
+        .filter(|kind| kind.slots(catalog).iter().any(data))
+        .collect()
+}
+
+/// The stages `declared` to work or to check, of a specialist that makes
+/// the data parts of `data` ([`data_kinds`]): each that is not an output
+/// stage and makes no other kind, by name. None when `data` is empty.
+pub(crate) fn data_stages(graph: &Value, declared: &[StageDecl], data: &[&KindRef]) -> Vec<String> {
+    let output = |name: &str| {
+        let stages = graph["stages"].as_array().into_iter().flatten();
+        stages
+            .filter(|stage| stage["name"] == name)
+            .any(|stage| stage["mode"] == "output")
+    };
+    let of_data = |decl: &&StageDecl| {
+        let kind = decl.kind.as_ref();
+        !data.is_empty() && kind.is_none_or(|kind| data.iter().any(|made| made.kind == kind.kind))
+    };
+    declared
+        .iter()
+        .filter(|decl| matches!(decl.role, StageRole::Work | StageRole::Check))
+        .filter(of_data)
+        .filter(|decl| !output(&decl.name))
+        .map(|decl| decl.name.clone())
+        .collect()
+}
+
+/// Give each stage of [`data_stages`] the tool that holds a file the run
+/// wrote to its part's contract ([`check_part_tool`]) when it lists some of
+/// the store's tools but not that one ([`give_tool`]); a note for each
+/// given. Landing still makes its own check.
+pub(crate) fn check_part(
+    graph: &mut Value,
+    declared: &[StageDecl],
+    data: &[&KindRef],
+) -> Vec<String> {
+    let tool = check_part_tool();
+    let mut notes = Vec::new();
+    for stage in data_stages(graph, declared, data) {
+        if give_tool(graph, &stage, &tool) {
+            notes.push(format!(
+                "Gave the stage {stage}, which writes or checks a data part, {tool}: it holds a \
+                 file the run wrote to its part's contract, as landing will."
+            ));
+        }
+    }
+    notes
+}
+
+/// Whether `tools`, a stage's, lists some of the store's tools itself: it
+/// is then given only those at launch
+/// ([`crate::context_mcp::with_context_tools`]).
+fn narrows(tools: &[Value]) -> bool {
+    let prefix = tool_name("");
+    let store = |named: &Value| named.as_str().is_some_and(|name| name.starts_with(&prefix));
+    tools.iter().any(store)
+}
+
+/// Whether `stage` has the store's tool `tool` when it launches, as
+/// [`crate::context_mcp::with_context_tools`] gives the store's tools: it
+/// calls tools, is no output stage and keeps no tools of its own
+/// ([`OWN_TOOLS`]), and lists `tool` or none of the store's (then it gets
+/// them all).
+pub(crate) fn has_at_launch(stage: &Value, tool: &str) -> bool {
+    let open = stage["mode"] != "output" && stage[OWN_TOOLS] != true;
+    let tools = stage["tools"].as_array().filter(|tools| !tools.is_empty());
+    let listed = |tools: &Vec<Value>| tools.iter().any(|named| named == tool) || !narrows(tools);
+    open && tools.is_some_and(listed)
+}
+
+/// Give `graph`'s stage `name` the store's tool `tool` when it lists some
+/// of the store's tools but not that one: whether it was given. A stage
+/// that lists none gets every one at launch, `tool` among them; one with
+/// no tools, or marked to keep its own ([`OWN_TOOLS`]), stays as it is.
+fn give_tool(graph: &mut Value, name: &str, tool: &str) -> bool {
+    let mut given = false;
+    let named = |stage: &&mut Map<String, Value>| {
+        stage.get("name").and_then(Value::as_str) == Some(name)
+            && stage.get(OWN_TOOLS) != Some(&Value::Bool(true))
+    };
+    for stage in objects(graph, &["stages"]).filter(named) {
+        let tools = stage.get_mut("tools").and_then(Value::as_array_mut);
+        let Some(tools) = tools.filter(|tools| narrows(tools)) else {
+            continue;
+        };
+        if !tools.iter().any(|listed| listed == tool) {
+            tools.push(json!(tool));
+            given = true;
+        }
+    }
+    given
 }
 
 /// Take `stage` and every edge to or from it out of the graph.

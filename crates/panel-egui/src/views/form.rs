@@ -12,6 +12,7 @@
 
 use egui::{Id, Margin, Ui, vec2};
 use panel_spec::length;
+use panel_spec::schema::plain::plain;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
 
@@ -69,13 +70,14 @@ impl ViewComponent for FieldGrid {
         let mut fields = fields_of(cx, item);
         let asked = props.strings("fields");
         pick(&mut fields, &asked);
-        // Picked fields that leave the item's name out say whose they are
-        // (live run 9's Tuning tab: the hero's and the enemy's speeds in
-        // two cards that looked the same).
+        // Fields that leave the item's name out say whose they are (live
+        // run 9's Tuning tab: the hero's and the enemy's speeds in two
+        // cards that looked the same; and a form of a kind with no name,
+        // which showed the same blank fields whichever item was picked).
         let named = fields
             .iter()
             .any(|field| TITLE_FIELDS.contains(&field.key.as_str()));
-        if !asked.is_empty() && !named {
+        if !named {
             ui.label(
                 egui::RichText::new(item_title(item))
                     .size(cx.theme.heading_size)
@@ -290,11 +292,25 @@ fn stored(item: &SliceItem, field: &Field) -> Value {
                 false => keys.first().map_or(Value::Null, |key| json!(key)),
             }
         }
-        _ => lookup(&item.fields, &field.pointer)
-            .or(field.default.as_ref())
+        _ => field
+            .held(lookup(&item.fields, &field.pointer))
             .cloned()
             .unwrap_or(Value::Null),
     }
+}
+
+/// What a [`FieldKind::Item`] says of the items it points at.
+struct Link<'a> {
+    /// The kind.
+    kind: &'a str,
+    /// Whether it holds many.
+    many: &'a bool,
+    /// Whether it is one of the item's links.
+    link: &'a bool,
+    /// Which of the kind's items it takes.
+    filter: &'a serde_json::Map<String, Value>,
+    /// What is wrong with its `where`, when it no longer fits.
+    problem: Option<&'a str>,
 }
 
 /// One form's drawing context.
@@ -306,6 +322,9 @@ struct Grid<'a> {
     state: &'a mut ComponentState,
     out: &'a mut ViewResponse,
 }
+
+/// What is said after a field's problem: its value is held until it fits.
+pub const HELD: &str = "It isn't saved until that's fixed.";
 
 impl Grid<'_> {
     /// The value to show for `field`: the draft if the user is editing it.
@@ -332,8 +351,28 @@ impl Grid<'_> {
             && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
     }
 
-    /// Remember the draft; when `commit`, report it as an edit.
+    /// What is wrong with `value`, typed into `field`, in words for the
+    /// person typing ([`plain`]): text or a number its own rules refuse.
+    /// `None` when it fits, when the field has no schema, and for nothing
+    /// (a field left empty is not a value) or any other kind of field,
+    /// whose control only offers what fits.
+    fn problem(field: &Field, value: &Value) -> Option<String> {
+        let typed = matches!(
+            field.kind,
+            FieldKind::Text | FieldKind::Number | FieldKind::Integer
+        );
+        let schema = field
+            .schema
+            .as_ref()
+            .filter(|_| typed && !value.is_null())?;
+        plain(schema, value)
+    }
+
+    /// Remember the draft; when `commit`, report it as an edit. A value
+    /// its field's own rules refuse stays a draft: the field says what is
+    /// wrong ([`Self::problem`]), and nothing is sent to be refused.
     fn edited(&mut self, field: &Field, value: Value, commit: bool) {
+        let commit = commit && Self::problem(field, &value).is_none();
         let original = stored(self.item, field);
         self.state["draft"][&field.pointer] = value.clone();
         // What was sent for this version of the item is not sent again, so
@@ -373,6 +412,15 @@ impl Grid<'_> {
         let current = self.current(field);
         if self.may_edit(field) {
             self.input(ui, field, &current);
+            // What is typed and doesn't fit is said here, in words, and
+            // held: never an error over the panel for a mistyped value.
+            if let Some(why) = Self::problem(field, &current) {
+                ui.label(
+                    egui::RichText::new(format!("{why} {HELD}"))
+                        .size(theme.caption_size)
+                        .color(theme.error),
+                );
+            }
         } else {
             self.read_only(ui, field, &current);
         }
@@ -404,9 +452,9 @@ impl Grid<'_> {
     }
 
     /// What to say of `field`, a length (in seconds or milliseconds), when
-    /// the item's sound or video runs off it ([`length::matches`]); `None`
-    /// when it matches, when the item has none made or the host can't
-    /// measure it yet.
+    /// the item's sound or video runs off it (outside the band the part's
+    /// contract admits); `None` when it matches, when the item has none
+    /// made or the host can't measure it yet.
     fn length_note(&self, field: &Field) -> Option<String> {
         let unit = field.unit.as_deref().and_then(length::unit_ms)?;
         let wanted = stored(self.item, field).as_f64()?;
@@ -417,8 +465,10 @@ impl Grid<'_> {
                     .as_deref()
                     .is_some_and(|mime| mime.starts_with("audio/") || mime.starts_with("video/"))
         })?;
-        let runs = self.cx.host.duration_ms(&self.item.key, &part.slot)? as f64;
-        if length::matches(wanted * unit, runs) {
+        // The exact file chosen, not what the bare slot means.
+        let address = self.item.address_of_part(part);
+        let runs = self.cx.host.duration_ms(&self.item.key, &address)? as f64;
+        if length::matches(wanted, unit, runs) {
             return None;
         }
         let what = match part
@@ -432,9 +482,10 @@ impl Grid<'_> {
         let word = if unit == 1.0 { "ms" } else { "s" };
         let runs = length::in_unit(runs, unit);
         let name = &field.label;
+        let (least, most) = length::band_in_unit(wanted, unit);
         Some(format!(
-            "The {what} runs {runs} {word}, not the {wanted} {word} {name} asks for: make it \
-             again, or set {name} to {runs}."
+            "The {what} runs {runs} {word}, not the {wanted} {word} {name} asks for \
+             ({least} to {most} {word} is close enough): make it again, or set {name} to {runs}."
         ))
     }
 
@@ -462,13 +513,13 @@ impl Grid<'_> {
     fn shown(&self, field: &Field, value: &Value) -> String {
         match (&field.kind, value) {
             (_, Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
-            (FieldKind::Item { kind, .. }, value) => {
-                let names = self.cx.host.pickable(kind);
+            (FieldKind::Item { kind, filter, .. }, value) => {
+                let names = self.cx.host.pickable(kind, filter);
                 let label = |key: &Value| {
                     names
                         .iter()
-                        .find(|(have, _)| Some(have.as_str()) == key.as_str())
-                        .map_or_else(|| json_text(key), |(_, label)| label.clone())
+                        .find(|pick| Some(pick.key.as_str()) == key.as_str())
+                        .map_or_else(|| json_text(key), |pick| pick.label.clone())
                 };
                 match value {
                     Value::Array(keys) => keys.iter().map(label).collect::<Vec<_>>().join(", "),
@@ -494,9 +545,21 @@ impl Grid<'_> {
     fn input(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
         let id = self.cx.id.with(&field.pointer);
         match &field.kind {
-            FieldKind::Item { kind, many, .. } => {
-                let items = self.cx.host.pickable(kind);
-                self.item(ui, field, id, items, *many, current);
+            FieldKind::Item {
+                kind,
+                many,
+                link,
+                filter,
+                problem,
+            } => {
+                let link = Link {
+                    kind,
+                    many,
+                    link,
+                    filter,
+                    problem: problem.as_deref(),
+                };
+                self.item(ui, field, id, link, current);
             }
             FieldKind::Rows(columns) => self.rows(ui, field, id, columns, current),
             FieldKind::Object(_) | FieldKind::Unsupported => self.read_only(ui, field, current),
@@ -515,19 +578,45 @@ impl Grid<'_> {
         }
     }
 
-    /// An item picker: a dropdown for one (with None), chips for many. A
-    /// key the field holds that no item has shows as missing, never as
-    /// None. With nothing to pick from, one is typed and many are a list.
-    fn item(
-        &mut self,
-        ui: &mut Ui,
-        field: &Field,
-        id: Id,
-        items: Vec<(String, String)>,
-        many: bool,
-        current: &Value,
-    ) {
-        if items.is_empty() {
+    /// An item picker. A link draws what it holds apart from what it can
+    /// add, offering only the items it takes ([`picker`]). Any other ref
+    /// is a dropdown for one (with None) and chips for many; a key it
+    /// holds that no item has shows as missing, never as None, and with
+    /// nothing to pick from, one is typed and many are a list.
+    fn item(&mut self, ui: &mut Ui, field: &Field, id: Id, link: Link<'_>, current: &Value) {
+        let Link {
+            kind,
+            many,
+            link,
+            filter,
+            problem,
+        } = link;
+        let picks = self.cx.host.pickable(kind, filter);
+        let theme = self.cx.theme;
+        if *link {
+            // A link's value is what it points at: its keys, for a link to
+            // many ([`stored`]).
+            let keys = current.as_array().map(Vec::as_slice).unwrap_or_default();
+            let host = self.cx.host;
+            let note = |key: &str| host.pick_misfit(kind, filter, key);
+            let choices = picker::Choices {
+                picks: &picks,
+                note: &note,
+                problem,
+            };
+            // Its own search for each item it is shown for.
+            let id = id.with(&self.item.key);
+            let picked = match (many, current) {
+                (true, _) => picker::many(ui, theme, field, id, &choices, keys),
+                (false, Value::Null) => picker::one(ui, theme, field, id, &choices, None),
+                (false, one) => picker::one(ui, theme, field, id, &choices, Some(one)),
+            };
+            if let Some(value) = picked {
+                self.edited(field, value, true);
+            }
+            return;
+        }
+        if picks.is_empty() {
             let edit = match many {
                 true => control::strings(ui, field, id, Place::Form, current),
                 false => control::text(ui, field, id, Place::Form, current),
@@ -540,8 +629,8 @@ impl Grid<'_> {
             (false, Value::Null) | (true, _) => Vec::new(),
             (false, one) => vec![one.clone()],
         };
-        let mut options: Vec<Value> = items.iter().map(|(key, _)| json!(key)).collect();
-        let mut labels: Vec<String> = items.into_iter().map(|(_, label)| label).collect();
+        let mut options: Vec<Value> = picks.iter().map(|pick| json!(pick.key)).collect();
+        let mut labels: Vec<String> = picks.iter().map(|pick| pick.label.clone()).collect();
         let gone: Vec<Value> = held
             .iter()
             .filter(|value| !options.contains(value))
@@ -551,7 +640,7 @@ impl Grid<'_> {
             labels.push(format!("{} {MISSING}", json_text(&value)));
             options.push(value);
         }
-        if many {
+        if *many {
             let edit = control::chips(ui, field, id, Place::Form, (&labels, &options), &held);
             self.apply(field, edit);
             return;
@@ -575,6 +664,7 @@ impl Grid<'_> {
 }
 
 mod control;
+mod picker;
 mod rows;
 
 #[cfg(test)]

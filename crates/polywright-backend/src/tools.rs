@@ -12,6 +12,9 @@ use polywright_core::kind::KindRef;
 use polywright_core::specialist::RegionChoice;
 use serde::{Deserialize, Serialize};
 
+mod proposal;
+pub use proposal::*;
+
 /// Read a file inside the project.
 pub const READ_FILE: &str = "read_file";
 /// List a directory inside the project.
@@ -127,6 +130,16 @@ pub const STOP_TASK: &str = "stop_task";
 pub const FOLLOW_UP_TASK: &str = "follow_up_task";
 /// Tell a running specialist task something, to adjust what it is doing.
 pub const MESSAGE_TASK: &str = "message_task";
+/// Start one of the project's jobs, a `command` item, as its panel's Run
+/// button does, behind the same approvals, when the user asks for it.
+pub const RUN_JOB: &str = "run_job";
+
+/// Arguments of [`RUN_JOB`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunJobArgs {
+    /// The `command` item's key, such as `command/test`.
+    pub command: String,
+}
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,11 +304,27 @@ pub struct DispatchArgs {
     /// keeping those it has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// For the media editor: the one picture, sound or video it changes in
+    /// place, by its path from the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// For an agent installed in Leviath: values for the inputs it
     /// declares, by name, beside the task, which goes in its `task` input
     /// when it declares one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<String, String>,
+    /// Items copied for this task, each as `kind/id`: source material to
+    /// place where the task says (into a new item, onto another, of the
+    /// same kind or another), never what the task changes. Their fields,
+    /// links and files go in its `copied` context, and its run places what
+    /// it carries with `propose_copy`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copy: Vec<String>,
+    /// Set by PolyWright alone, for the repair of a part that broke its
+    /// contract: what the part was first asked for. The task's plan keeps
+    /// it, which is how landing knows the task is a repair.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repairing: Option<String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -548,6 +577,12 @@ pub struct ProposedRef {
     /// What it links to.
     #[serde(default)]
     pub description: String,
+    /// Which of the kind's items it takes, written `where`, when its
+    /// name is narrower than its kind: field name to a value, or to a list
+    /// meaning any one of them (a list field holding any one), such as `{"role": ["reviewer", "lead"]}`. Left out,
+    /// it takes every item of the kind.
+    #[serde(default, rename = "where", skip_serializing_if = "BTreeMap::is_empty")]
+    pub filter: BTreeMap<String, serde_json::Value>,
 }
 
 /// One step of a proposed workflow: the kinds it works from, the kinds it
@@ -695,6 +730,60 @@ pub struct SaveItemArgs {
     /// files.
     #[serde(default)]
     pub text: Option<ItemText>,
+}
+
+/// Copy an item into a new item, or onto one that is there, of its own
+/// kind or another: its fields, its parts' files written again as the
+/// copy's own, and its links, as far as the target's kind takes them.
+pub const COPY_ITEM: &str = "copy_item";
+
+/// Arguments of [`COPY_ITEM`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CopyItemArgs {
+    /// The item copied, as `kind/id`.
+    pub from: String,
+    /// The existing item copied onto, as `kind/id`; a new item is made
+    /// without one.
+    #[serde(default)]
+    pub onto: Option<String>,
+    /// The new item's kind, when it is not the copied item's.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The new item's id; one is picked when absent.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The fields carried. With none of `fields`, `parts` and `links`
+    /// given, everything is carried.
+    #[serde(default)]
+    pub fields: Option<Vec<String>>,
+    /// The parts carried, by slot.
+    #[serde(default)]
+    pub parts: Option<Vec<String>>,
+    /// The links carried.
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+    /// What each is called on the target, where that differs.
+    #[serde(default)]
+    pub map: CopyNames,
+    /// Field values written on top of what is carried.
+    #[serde(default)]
+    pub set: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What a copy's fields, parts and links are called on its target, each
+/// by its name on the item copied, in [`CopyItemArgs`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyNames {
+    /// Fields: the copied item's name to the target's.
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+    /// Parts: the copied item's slot to the target's.
+    #[serde(default)]
+    pub parts: BTreeMap<String, String>,
+    /// Links: the copied item's name to the target's.
+    #[serde(default)]
+    pub links: BTreeMap<String, String>,
 }
 
 /// Change a panel's spec in place, by a diff: attach a pack, rebind a
@@ -1139,6 +1228,7 @@ mod tests {
                 STOP_TASK,
                 FOLLOW_UP_TASK,
                 MESSAGE_TASK,
+                RUN_JOB,
             ],
             [
                 "read_file",
@@ -1160,6 +1250,7 @@ mod tests {
                 "stop_task",
                 "follow_up_task",
                 "message_task",
+                "run_job",
             ]
         );
     }
@@ -1241,6 +1332,9 @@ mod tests {
             }
         );
         assert!(serde_json::from_value::<StopTaskArgs>(json!({})).is_err());
+        let job: RunJobArgs = serde_json::from_value(json!({"command": "command/test"})).unwrap();
+        assert_eq!(job.command, "command/test");
+        assert!(serde_json::from_value::<RunJobArgs>(json!({})).is_err());
         let told: MessageTaskArgs =
             serde_json::from_value(json!({"task": "task_1", "message": "use port 3000"})).unwrap();
         assert_eq!(told.message, "use port 3000");
@@ -1474,6 +1568,8 @@ mod tests {
         assert_eq!(
             args,
             DispatchArgs {
+                copy: Vec::new(),
+                repairing: None,
                 specialist: "coder".to_string(),
                 title: "Add a button".to_string(),
                 task: "Add a clear-done button".to_string(),
@@ -1489,6 +1585,7 @@ mod tests {
                 slot: None,
                 count: None,
                 missing: false,
+                file: None,
                 inputs: Default::default(),
             }
         );
@@ -1748,6 +1845,8 @@ mod tests {
     #[test]
     fn arguments_serialize_back_to_what_the_model_sent() {
         let args = DispatchArgs {
+            copy: Vec::new(),
+            repairing: None,
             specialist: "coder".to_string(),
             title: "t".to_string(),
             task: "do it".to_string(),
@@ -1768,6 +1867,7 @@ mod tests {
             slot: Some("frame".to_string()),
             count: None,
             missing: true,
+            file: None,
             inputs: Default::default(),
         };
         let back: DispatchArgs =

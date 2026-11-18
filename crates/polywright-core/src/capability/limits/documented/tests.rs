@@ -1,15 +1,13 @@
-use chrono::{DateTime, Duration, Utc};
+use crate::clock::{Duration, Timestamp};
 
 use super::*;
-use crate::capability::limits::{ceiling, note_shortfall};
+use crate::capability::limits::{ceiling, forget_seen, note_take};
 use crate::capability::{ModelInfo, ProviderInfo};
 
 const CARD: &str = "https://ai.google.dev/models/lyria";
 
-fn at(day: u32) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(&format!("2026-10-{day:02}T10:00:00Z"))
-        .unwrap()
-        .to_utc()
+fn at(day: u32) -> Timestamp {
+    crate::clock::Timestamp::parse_rfc3339(&format!("2026-10-{day:02}T10:00:00Z")).unwrap()
 }
 
 fn model(id: &str, outputs: &[&str]) -> ModelInfo {
@@ -96,7 +94,7 @@ fn a_documented_limit_is_the_most_the_model_makes_and_keeps_its_source() {
 fn a_model_seen_to_make_more_than_its_docs_shows_as_seen() {
     let mut limits = Limits::new();
     // Seen to make 20 s before its docs were found saying 30: the docs.
-    assert!(note_shortfall(&mut limits, "lyria", (60.0, 20.0), at(1)));
+    assert!(note_take(&mut limits, "lyria", (60.0, 20.0), at(1)));
     note_documented(&mut limits, "lyria", (30.0, CARD), at(2));
     assert_eq!(limit(&limits, "lyria"), Some(30.0));
     assert!(matches!(
@@ -105,7 +103,7 @@ fn a_model_seen_to_make_more_than_its_docs_shows_as_seen() {
     ));
     // Seen later to make more than the docs say: what it made, and the row
     // says so rather than pointing at a page that says less.
-    assert!(note_shortfall(&mut limits, "lyria", (60.0, 40.0), at(3)));
+    assert!(note_take(&mut limits, "lyria", (60.0, 40.0), at(3)));
     assert_eq!(limit(&limits, "lyria"), Some(40.0));
     assert_eq!(source(&limits, "lyria"), LimitSource::Seen);
 }
@@ -113,15 +111,15 @@ fn a_model_seen_to_make_more_than_its_docs_shows_as_seen() {
 #[test]
 fn a_later_shortfall_under_the_docs_replaces_them() {
     let mut limits = Limits::new();
-    assert!(note_shortfall(&mut limits, "lyria", (60.0, 25.0), at(1)));
+    assert!(note_take(&mut limits, "lyria", (60.0, 25.0), at(1)));
     note_documented(&mut limits, "lyria", (30.0, CARD), at(2));
     // Shorter than the shortfall kept, but later than the docs and under
     // them: it is written, and counts.
-    assert!(note_shortfall(&mut limits, "lyria", (60.0, 22.0), at(3)));
+    assert!(note_take(&mut limits, "lyria", (60.0, 22.0), at(3)));
     assert_eq!(limit(&limits, "lyria"), Some(22.0));
     assert_eq!(source(&limits, "lyria"), LimitSource::Seen);
     // A shorter one after that is not: the longest after the docs is kept.
-    assert!(!note_shortfall(&mut limits, "lyria", (60.0, 21.0), at(4)));
+    assert!(!note_take(&mut limits, "lyria", (60.0, 21.0), at(4)));
     assert_eq!(limit(&limits, "lyria"), Some(22.0));
 }
 
@@ -129,12 +127,12 @@ fn a_later_shortfall_under_the_docs_replaces_them() {
 fn a_correction_wins_over_everything_and_keeps_the_source() {
     let mut limits = Limits::new();
     note_documented(&mut limits, "lyria", (30.0, CARD), at(1));
-    assert!(note_shortfall(&mut limits, "lyria", (60.0, 50.0), at(2)));
+    assert!(note_take(&mut limits, "lyria", (60.0, 50.0), at(2)));
     assert!(correct(&mut limits, "lyria", 45.0, at(3)));
     assert_eq!(limit(&limits, "lyria"), Some(45.0));
     // A later shortfall under it changes nothing, and the scout's finding
     // does not replace it.
-    note_shortfall(&mut limits, "lyria", (60.0, 10.0), at(4));
+    note_take(&mut limits, "lyria", (60.0, 10.0), at(4));
     assert!(!note_documented(&mut limits, "lyria", (8.0, "x"), at(5)));
     assert_eq!(limit(&limits, "lyria"), Some(45.0));
     assert_eq!(
@@ -181,7 +179,7 @@ fn a_look_up_waits_a_month_after_nothing_and_a_day_after_a_failure() {
     note_documented(&mut limits, "lyria", (30.0, CARD), at(1));
     assert!(!to_look_up(&limits, "lyria", at(1) + Duration::days(300)));
     // A model seen short but never looked up is looked up.
-    note_shortfall(&mut limits, "veo", (8.0, 4.0), at(1));
+    note_take(&mut limits, "veo", (8.0, 4.0), at(1));
     assert!(to_look_up(&limits, "veo", at(1)));
 }
 
@@ -248,7 +246,7 @@ fn every_timed_maker_and_every_record_has_a_row() {
         order: &order,
     };
     let mut limits = Limits::new();
-    note_shortfall(&mut limits, "stable-audio", (60.0, 47.0), at(1));
+    note_take(&mut limits, "stable-audio", (60.0, 47.0), at(1));
     let rows = rows(&catalog, &UnfitMarks::default(), &limits);
     let names: Vec<&str> = rows.iter().map(|row| row.model.as_str()).collect();
     assert_eq!(
@@ -274,4 +272,71 @@ fn an_older_record_loads_unchanged() {
     assert_eq!(seen.lookup, None);
     assert_eq!(seen.limit(), Some(30.8));
     assert_eq!(serde_json::to_string(&seen).unwrap(), old);
+}
+
+#[test]
+fn forgetting_what_takes_taught_keeps_a_documented_and_a_corrected_limit() {
+    let mut limits = Limits::new();
+    // A documented model seen short of it, and over a short ask.
+    note_documented(&mut limits, "lyria-002", (40.0, CARD), at(1));
+    note_take(&mut limits, "lyria-002", (60.0, 30.0), at(2));
+    note_take(&mut limits, "lyria-002", (20.0, 35.0), at(3));
+    let row = MediaLimit::of("lyria-002", &limits["lyria-002"]);
+    assert_eq!(
+        (row.seconds, row.least, row.learned),
+        (Some(30.0), Some(35.0), true)
+    );
+    // A corrected one, looked up before, seen over an ask.
+    correct(&mut limits, "omni-1", 25.0, at(1));
+    note_lookup(&mut limits, "omni-1", LookupState::Unknown, at(2));
+    note_take(&mut limits, "omni-1", (10.0, 14.0), at(3));
+    assert!(forget_seen(&mut limits, "lyria-002"));
+    assert!(forget_seen(&mut limits, "google/omni-1"));
+    let docs = &limits["lyria-002"];
+    assert_eq!((docs.seconds.as_ref(), docs.overrun.as_ref()), (None, None));
+    assert_eq!(docs.limit(), Some(40.0));
+    let row = MediaLimit::of("lyria-002", docs);
+    let url = CARD.to_string();
+    assert_eq!(row.source, LimitSource::Documented { source_url: url });
+    assert_eq!((row.least, row.learned), (None, false));
+    let fixed = &limits["omni-1"];
+    assert_eq!(fixed.limit(), Some(25.0));
+    assert_eq!(fixed.overrun, None);
+    let state = fixed.lookup.map(|lookup| lookup.state);
+    assert_eq!(state, Some(LookupState::Unknown));
+}
+
+#[test]
+fn forgetting_a_model_with_nothing_learned_leaves_it_alone() {
+    let mut limits = Limits::new();
+    note_documented(&mut limits, "lyria-002", (40.0, CARD), at(1));
+    let kept = limits.clone();
+    assert!(!forget_seen(&mut limits, "lyria-002"));
+    assert!(!forget_seen(&mut limits, "omni-1"));
+    assert_eq!(limits, kept);
+    // A record of takes alone goes whole.
+    note_take(&mut limits, "omni-1", (60.0, 30.0), at(2));
+    assert!(forget_seen(&mut limits, "omni-1"));
+    assert!(!limits.contains_key("omni-1"));
+}
+
+#[test]
+fn a_row_offers_to_forget_only_what_it_shows() {
+    // A correction over a shortfall shows the correction: nothing seen.
+    let mut limits = Limits::new();
+    note_take(&mut limits, "lyria-002", (60.0, 30.0), at(1));
+    correct(&mut limits, "lyria-002", 45.0, at(2));
+    let row = MediaLimit::of("lyria-002", &limits["lyria-002"]);
+    assert_eq!((row.seconds, row.learned), (Some(45.0), false));
+    // A documented limit with an overrun shows the overrun.
+    note_documented(&mut limits, "omni-1", (40.0, CARD), at(1));
+    note_take(&mut limits, "omni-1", (20.0, 30.0), at(2));
+    let row = MediaLimit::of("omni-1", &limits["omni-1"]);
+    let url = CARD.to_string();
+    assert_eq!(row.source, LimitSource::Documented { source_url: url });
+    assert_eq!((row.least, row.learned), (Some(30.0), true));
+    // A shortfall it shows.
+    note_take(&mut limits, "veo-3.1-lite", (8.0, 6.0), at(1));
+    let row = MediaLimit::of("veo-3.1-lite", &limits["veo-3.1-lite"]);
+    assert_eq!((row.source, row.learned), (LimitSource::Seen, true));
 }

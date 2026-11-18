@@ -428,15 +428,27 @@ pub struct StoredParts {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cost {
-    /// In dollars, as a decimal string; `None` when some call went unpriced.
+    /// In dollars, as a decimal string; `None` when the cost of some call is
+    /// unknown.
     pub cost_usd: Option<String>,
     /// What the priced calls cost, in dollars, kept while `cost_usd` is
     /// `None`; `None` from an answer without it.
     #[serde(default)]
     pub cost_priced_usd: Option<String>,
-    /// How many calls no provider priced.
+    /// How many calls have a cost nobody could learn. A call still in
+    /// flight is not one of them: it has no cost yet, not an unknown one.
     #[serde(default)]
-    pub unpriced_calls: u32,
+    pub unknown_calls: u32,
+}
+
+impl Cost {
+    /// Whether some call's cost is unknown, so what the run cost is at
+    /// least the priced part. Leviath leaves the whole cost out exactly
+    /// when that is so; `unknown_calls` says it too, for an answer that
+    /// carries the count and not the total.
+    pub fn is_unknown(&self) -> bool {
+        self.cost_usd.is_none() || self.unknown_calls > 0
+    }
 }
 
 /// Where a run sits, as far as PolyWright reads it.

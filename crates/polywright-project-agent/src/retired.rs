@@ -27,13 +27,13 @@
 
 use std::sync::Arc;
 
-use chrono::{Duration, Utc};
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::TaskId;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::routing::UNFIT_FILE;
 use polywright_core::capability::{CapabilityStatus, ModelRoute};
+use polywright_core::clock::{Duration, Timestamp};
 use polywright_core::specialist::stage_models;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 
@@ -285,9 +285,11 @@ impl Service {
                 }
             }
             (Err(waiting), _) => {
+                // The request's card speaks for the failure when it opens.
                 if let Some(conversation) = &record.conversation {
                     let for_what = format!("{} ({} stage)", record.title, stage.stage);
-                    self.raise(conversation, for_what, stage.content(), *waiting, None);
+                    live.asked =
+                        self.raise(conversation, for_what, stage.content(), *waiting, None);
                 }
                 failed(format!(
                     "{gone}, and no other connected model makes {purpose}. PolyWright asked \
@@ -336,7 +338,7 @@ impl Service {
                 true => (format!("{by} retired it"), None),
                 false => (
                     format!("{by} couldn't serve it: every route failed as unavailable"),
-                    Some(Utc::now() + Duration::hours(UNAVAILABLE_HOURS)),
+                    Some(Timestamp::now() + Duration::hours(UNAVAILABLE_HOURS)),
                 ),
             };
             let marked = self.change_unfit(&mut |marks| {

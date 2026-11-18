@@ -40,6 +40,7 @@ use panel_spec::{Action, ActionKey, Binding, EditPolicy, PanelError};
 use serde_json::Value;
 
 use super::{DecodedImage, PreviewSurfaces, TrackInfo};
+pub use picks::Picks;
 
 /// A request to the project's panel host, from a panel on screen.
 #[derive(Debug, Clone, PartialEq)]
@@ -303,6 +304,14 @@ pub struct InvokeAsk {
     /// (its `pieces` param): each again (the default), the missing, or one
     /// more.
     pub pieces: crate::kind::pieces::PiecesAsk,
+    /// The keys of the items the button copies for its agent (its `copy`
+    /// param): source material to place where the prompt says, never what
+    /// the run changes.
+    pub copy: Vec<String>,
+    /// What the user typed in the button's request box, when it has one
+    /// (its `input` param): their own words, which the prompt holds where
+    /// its template says `{{input}}`, and which name the task.
+    pub typed: Option<String>,
 }
 
 impl InvokeAsk {
@@ -362,7 +371,16 @@ pub enum PanelEvent {
         /// Why, each agent-legible.
         errors: Vec<PanelError>,
     },
-    /// A panel's create made an item.
+    /// The host did what a panel asked, and has something to say of it:
+    /// what a copy left out. Unlike [`PanelEvent::Refused`], nothing the
+    /// panel waits on is given up.
+    Noted {
+        /// The panel.
+        panel: String,
+        /// What it has to say, each a note.
+        notes: Vec<PanelError>,
+    },
+    /// A panel's create, or its copy into a new item, made an item.
     Created {
         /// The panel.
         panel: String,
@@ -514,8 +532,9 @@ impl HostedPanel {
 pub struct ModelSnapshot {
     /// Each kind, by id.
     pub kinds: BTreeMap<String, KindView>,
-    /// Each kind's items, as `(key, label)`.
-    pub pickable: BTreeMap<String, Vec<(String, String)>>,
+    /// Each kind's items a link's picker may offer, and which of them a
+    /// link takes ([`Picks::picks`]).
+    pub pickable: Picks,
     /// The model conflicts still open, each badged on its item until it
     /// is settled.
     pub conflicts: Vec<ConflictCard>,
@@ -567,6 +586,60 @@ pub struct RunAsk {
     pub category: String,
     /// Whether it can be always allowed (two-way commands only).
     pub can_remember: bool,
+    /// The conversation whose user asked for it (the Project Agent's
+    /// `run_job`), `None` for a press: its approval shows in that
+    /// conversation, and only there, as well as on its panel, and an answer
+    /// in either place closes both.
+    pub asked_in: Option<crate::ConversationId>,
+    /// The title of the panel whose run it is, as the panel list names it.
+    pub panel_title: String,
+}
+
+impl RunAsk {
+    /// What it asks, as every approval of it says: `Run “Tests”?`.
+    pub fn question(&self) -> String {
+        format!("Run “{}”?", self.title)
+    }
+
+    /// Where and how it runs, in one line under its approval: what runs
+    /// before it (approved with it), its folder, the names of the
+    /// variables it adds (never their values), its time limit, and the
+    /// scripts "Always allow" is pinned to. `None` when it runs at the
+    /// root with nothing else to say.
+    pub fn context(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if !self.before.is_empty() {
+            let steps: Vec<String> = self.before.iter().map(|argv| argv.join(" ")).collect();
+            parts.push(format!("first runs {}", steps.join(", then ")));
+        }
+        if let Some(cwd) = &self.cwd {
+            parts.push(format!("in {cwd}"));
+        }
+        if !self.env.is_empty() {
+            let names: Vec<&str> = self.env.keys().map(String::as_str).collect();
+            parts.push(format!("sets {}", names.join(", ")));
+        }
+        if let Some(seconds) = self.timeout_s {
+            parts.push(format!("stops after {seconds}s"));
+        }
+        if !self.scripts.is_empty() {
+            parts.push(format!("runs {}", self.scripts.join(", ")));
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    /// What "Always allow" keeps, for an approval asked in the
+    /// conversation of a run of the panel named `panel` ("the Play
+    /// panel"): it covers that panel's Run button, never a run asked for in
+    /// the conversation. `None` when it can't be always allowed.
+    pub fn remembers(&self, panel: &str) -> Option<String> {
+        self.can_remember.then(|| {
+            format!(
+                "Always allow lets its button on {panel} run it without asking. Asked for \
+                 here, it asks each time."
+            )
+        })
+    }
 }
 
 /// The key a slice is known by: the binding and the selections it reads,
@@ -595,6 +668,8 @@ pub fn selections_for(binding: &Binding, state: &ViewState) -> ViewState {
     out
 }
 
+mod picks;
+
 #[cfg(test)]
 mod tests {
     use panel_spec::{ItemRef, Source};
@@ -607,6 +682,45 @@ mod tests {
         state.select("other", vec!["x/y".to_owned()]);
         state.scroll.insert("main".to_owned(), [0.0, 4.0]);
         state
+    }
+
+    #[test]
+    fn a_runs_approval_says_what_it_runs_where_and_what_always_keeps() {
+        let mut ask = RunAsk {
+            run: 1,
+            command: "command/build".to_owned(),
+            title: "Build".to_owned(),
+            argv: vec!["make".to_owned()],
+            before: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            timeout_s: None,
+            scripts: Vec::new(),
+            category: "make".to_owned(),
+            can_remember: true,
+            asked_in: None,
+            panel_title: "Play".to_owned(),
+        };
+        assert_eq!(ask.question(), "Run “Build”?");
+        assert_eq!(ask.context(), None);
+        assert_eq!(
+            ask.remembers("the Play panel").as_deref(),
+            Some(
+                "Always allow lets its button on the Play panel run it without asking. Asked \
+                 for here, it asks each time."
+            )
+        );
+        ask.before = vec![vec!["make".to_owned(), "deps".to_owned()]];
+        ask.cwd = Some("app".to_owned());
+        ask.env = BTreeMap::from([("TOKEN".to_owned(), "secret".to_owned())]);
+        ask.timeout_s = Some(30);
+        ask.scripts = vec!["build.sh".to_owned()];
+        assert_eq!(
+            ask.context().as_deref(),
+            Some("first runs make deps · in app · sets TOKEN · stops after 30s · runs build.sh")
+        );
+        ask.can_remember = false;
+        assert_eq!(ask.remembers("the Play panel"), None);
     }
 
     #[test]

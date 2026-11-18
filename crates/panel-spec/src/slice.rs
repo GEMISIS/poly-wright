@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::address::{self, Facts};
 use crate::model::EditPolicy;
 use crate::spec::RegionShape;
 
@@ -30,7 +31,9 @@ pub enum PartStatus {
     Missing,
     /// Being made (a transform or task is running).
     Pending,
-    /// Its file changed under a working copy.
+    /// Out of date: its file changed since it was recorded or under a
+    /// working copy, or is there as recorded but no longer meets what its
+    /// item asks of it now (its spec's `unmet` says why).
     Stale,
     /// Its file is there but breaks its contract, and its agent could not
     /// repair it: what was asked needs a look.
@@ -190,9 +193,28 @@ pub struct SliceSpec {
     /// What the spec lacks or gets wrong; empty when it is complete.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<crate::contract::ContractError>,
+    /// Why the slot's files, there as recorded, no longer meet what the
+    /// item asks of them now (made against values it has since changed),
+    /// the contract's own lines: what makes its parts read out of date.
+    /// Empty when they meet it, or weren't held to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmet: Vec<crate::contract::ContractError>,
 }
 
 impl SliceItem {
+    /// Whether `part`'s file changed outside, under its record or under
+    /// its working copy ([`SlicePart::is_stale`]), rather than reading out
+    /// of date because it no longer meets what the item asks of it
+    /// ([`SliceSpec::unmet`]): what a view settles before it saves over it.
+    pub fn changed_outside(&self, part: &SlicePart) -> bool {
+        let unmet = self
+            .specs
+            .get(&part.slot)
+            .is_some_and(|spec| !spec.unmet.is_empty());
+        let working = part.working.as_ref().is_some_and(|w| w.stale);
+        working || (part.is_stale() && !unmet)
+    }
+
     /// A version-1 authored item `kind/id` with no fields.
     pub fn new(kind: &str, id: &str) -> Self {
         Self {
@@ -211,21 +233,13 @@ impl SliceItem {
         }
     }
 
-    /// The part in `slot` (the first, for a slot that holds many); for an
-    /// address `slot#n`, the slot's `n`th part (see [`split_slot`]).
-    pub fn part(&self, slot: &str) -> Option<&SlicePart> {
-        match split_slot(slot) {
-            (slot, Some(n)) => self.placed(slot, n),
-            (slot, None) => self.parts.iter().find(|part| part.slot == slot),
-        }
-    }
-
-    /// The `n`th part (from 1) of `slot`.
-    fn placed(&self, slot: &str, n: usize) -> Option<&SlicePart> {
-        self.parts
-            .iter()
-            .filter(|part| part.slot == slot)
-            .nth(n.saturating_sub(1))
+    /// The part in `slot` by place only: the slot's first part whatever its
+    /// type (for a slot that holds many), or for an address `slot#n` its
+    /// `n`th ([`address::first`]). For the part a view of the slot shows,
+    /// see [`SliceItem::media_part`].
+    pub fn first_part(&self, slot: &str) -> Option<&SlicePart> {
+        let at = address::first(&self.parts(), slot)?;
+        self.parts.get(at)
     }
 
     /// The address of the part at `at` among its parts: its slot when it
@@ -233,36 +247,60 @@ impl SliceItem {
     /// `slot#n`, its place in the slot. Every file of a slot that holds
     /// many has its own, so a view shows (and edits) each one.
     pub fn address(&self, at: usize) -> Option<String> {
-        self.parts.get(at).map(|part| self.address_of(at, part))
+        let named = address::media_place(&self.parts(), &self.parts.get(at)?.slot);
+        Some(self.address_at(at, named))
     }
 
-    /// The address of `part`, the part at `at`.
-    fn address_of(&self, at: usize, part: &SlicePart) -> String {
-        let named = self
-            .media_part(&part.slot)
-            .is_some_and(|named| std::ptr::eq(named, part));
-        if named {
-            return part.slot.clone();
+    /// The address of the part at `at`, given where its slot alone names.
+    fn address_at(&self, at: usize, named: Option<usize>) -> String {
+        let slot = &self.parts[at].slot;
+        if named == Some(at) {
+            return slot.clone();
         }
         let n = self.parts[..at]
             .iter()
-            .filter(|before| before.slot == part.slot)
+            .filter(|before| before.slot == *slot)
             .count();
-        slot_at(&part.slot, n + 1)
+        slot_at(slot, n + 1)
+    }
+
+    /// The address a view of a part sends the host to name exactly that
+    /// file ([`SliceItem::address`]): the slot alone for the part it
+    /// means, else its `slot#n`, so what the worker opens never depends on
+    /// the order of types in the slot. A part that is none of the item's
+    /// (one made up for a slot not made yet) is its own slot.
+    pub fn address_of_part(&self, part: &SlicePart) -> String {
+        self.parts
+            .iter()
+            .position(|known| std::ptr::eq(known, part))
+            .and_then(|at| self.address(at))
+            .unwrap_or_else(|| part.slot.clone())
     }
 
     /// Each part's address ([`SliceItem::address`]), in part order.
     pub fn addresses(&self) -> Vec<String> {
-        self.parts
-            .iter()
-            .enumerate()
-            .map(|(at, part)| self.address_of(at, part))
-            .collect()
+        let mut named: Vec<(&str, Option<usize>)> = Vec::new();
+        let mut out = Vec::with_capacity(self.parts.len());
+        for (at, part) in self.parts.iter().enumerate() {
+            let slot = part.slot.as_str();
+            let place = match named.iter().find(|(known, _)| *known == slot) {
+                Some((_, place)) => *place,
+                None => {
+                    let place = address::media_place(&self.parts(), slot);
+                    named.push((slot, place));
+                    place
+                }
+            };
+            out.push(self.address_at(at, place));
+        }
+        out
     }
 
     /// The pictures in `slot`, each with its address
     /// ([`SliceItem::address`]), in the slot's order.
     pub fn pictures(&self, slot: &str) -> Vec<(String, &SlicePart)> {
+        // The part the slot alone names, worked out once for the slot.
+        let named = address::media_place(&self.parts(), slot);
         self.parts
             .iter()
             .enumerate()
@@ -273,7 +311,7 @@ impl SliceItem {
                         .as_deref()
                         .is_some_and(|mime| mime.starts_with("image/"))
             })
-            .map(|(at, part)| (self.address_of(at, part), part))
+            .map(|(at, part)| (self.address_at(at, named), part))
             .collect()
     }
 
@@ -282,48 +320,44 @@ impl SliceItem {
     /// it in the same slot. A picture is the sheet the slot's index names
     /// ([`SliceItem::sheet`]), never the key pose beside it.
     pub fn part_of_type(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
-        self.typed(slot, mime).or_else(|| self.part(slot))
+        let at = address::place(&self.parts(), slot, mime)?;
+        self.parts.get(at)
     }
 
     /// The part in `slot` that media views show: its picture (as
     /// [`SliceItem::part_of_type`] finds it), sound, video or model, else
     /// its first.
     pub fn media_part(&self, slot: &str) -> Option<&SlicePart> {
-        MEDIA
-            .iter()
-            .find_map(|mime| self.typed(slot, mime))
-            .or_else(|| self.part(slot))
+        let at = address::media_place(&self.parts(), slot)?;
+        self.parts.get(at)
     }
 
-    /// The part in `slot` of a type starting with `mime`: for a picture,
-    /// the sheet the slot's index names when it is there, else the first;
-    /// for an address `slot#n`, the slot's `n`th part whatever its type.
-    fn typed(&self, slot: &str, mime: &str) -> Option<&SlicePart> {
-        if let (slot, Some(n)) = split_slot(slot) {
-            return self.placed(slot, n);
-        }
-        let sheet = self.sheet(slot).filter(|_| mime.starts_with("image/"));
-        sheet.or_else(|| {
-            self.parts.iter().find(|part| {
-                part.slot == slot
-                    && part
-                        .mime
-                        .as_deref()
-                        .is_some_and(|have| have.starts_with(mime))
-            })
+    /// What is known of each part, in order, for [`crate::address`]: the
+    /// one place an address is read, here and in the worker. Nothing is
+    /// built: each part is read as it is asked about.
+    fn parts<'a>(&'a self) -> address::Parts<impl Fn(usize) -> Facts<'a> + 'a> {
+        address::Parts::new(self.parts.len(), |at| {
+            let part = &self.parts[at];
+            Facts {
+                slot: &part.slot,
+                mime: part.mime.as_deref(),
+                file: part
+                    .path
+                    .as_deref()
+                    .and_then(|path| path.rsplit('/').next()),
+                sheet: part
+                    .value
+                    .as_ref()
+                    .and_then(|value| value.get("sheet")?.as_str()),
+            }
         })
     }
 
     /// The sprite sheet of `slot`: the part its JSON index (a part of the
     /// slot whose read value has a `sheet`) names by file name.
     pub fn sheet(&self, slot: &str) -> Option<&SlicePart> {
-        let in_slot = || self.parts.iter().filter(move |part| part.slot == slot);
-        let name = in_slot().find_map(|part| part.value.as_ref()?.get("sheet")?.as_str())?;
-        in_slot().find(|part| {
-            part.path
-                .as_deref()
-                .is_some_and(|path| path.rsplit('/').next() == Some(name))
-        })
+        let at = address::sheet_place(&self.parts(), slot)?;
+        self.parts.get(at)
     }
 
     /// The JSON index of `slot`: the read value of its part that names a
@@ -842,6 +876,67 @@ pub enum Mutation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// Copy `from` into a new item, or onto the item `onto`: its fields,
+    /// its parts (each file written again as the target's own, where the
+    /// target's kind lays it out) and its links, as far as the target's
+    /// kind takes them. What it does not take is left out and said in the
+    /// answer, never an error. With none of `fields`, `parts` and `links`
+    /// given everything is carried; with any given, only what they name
+    /// (`"*"` names all of its sort). The copy records `from` as what it
+    /// was made from, and is linked to nothing for it.
+    CopyItem {
+        /// The item copied, which is only read.
+        from: String,
+        /// The existing item copied onto; a new item is made without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        onto: Option<String>,
+        /// The new item's kind, `from`'s when absent. Not with `onto`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        /// The new item's id; the store picks one when absent. Not with
+        /// `onto`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// The fields carried, by their names on `from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fields: Option<Vec<String>>,
+        /// The parts carried, by their slots on `from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<String>>,
+        /// The links carried, by their names on `from`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        links: Option<Vec<String>>,
+        /// What a carried field, part or link is called on the target,
+        /// where that differs.
+        #[serde(default, skip_serializing_if = "CopyMap::is_empty")]
+        map: CopyMap,
+        /// Field values written on top of what is carried.
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        set: Map<String, Value>,
+    },
+}
+
+/// What a copy's fields, parts and links are called on its target, each by
+/// its name on the item copied ([`Mutation::CopyItem`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyMap {
+    /// Fields: the source's name to the target's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
+    /// Parts: the source's slot to the target's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, String>,
+    /// Links: the source's name to the target's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<String, String>,
+}
+
+impl CopyMap {
+    /// Whether it renames nothing.
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.parts.is_empty() && self.links.is_empty()
+    }
 }
 
 /// A mutation's kind, for `emits` whitelists.
@@ -893,11 +988,13 @@ pub enum MutationKind {
     ForkWorkingCopy,
     /// [`Mutation::Rebind`].
     Rebind,
+    /// [`Mutation::CopyItem`].
+    CopyItem,
 }
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 23] = [
+    pub const ALL: [MutationKind; 24] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
@@ -921,6 +1018,7 @@ impl MutationKind {
         MutationKind::RebaseWorkingCopy,
         MutationKind::ForkWorkingCopy,
         MutationKind::Rebind,
+        MutationKind::CopyItem,
     ];
 
     /// Whether it edits an item's authored content (fields or assets),
@@ -942,6 +1040,7 @@ impl MutationKind {
                 | MutationKind::RebaseWorkingCopy
                 | MutationKind::ForkWorkingCopy
                 | MutationKind::Rebind
+                | MutationKind::CopyItem
         )
     }
 }
@@ -973,16 +1072,19 @@ impl Mutation {
             Mutation::RebaseWorkingCopy { .. } => MutationKind::RebaseWorkingCopy,
             Mutation::ForkWorkingCopy { .. } => MutationKind::ForkWorkingCopy,
             Mutation::Rebind { .. } => MutationKind::Rebind,
+            Mutation::CopyItem { .. } => MutationKind::CopyItem,
         }
     }
 
     /// The item it touches first (the new item's kind for a create, the
-    /// kind id for a registration).
+    /// kind id for a registration, the item copied onto or else the one
+    /// copied for a copy).
     pub fn subject(&self) -> &str {
         match self {
             Mutation::CreateItem { kind, .. } | Mutation::RegisterType { kind, .. } => kind,
             Mutation::AddLink { from, .. } | Mutation::RemoveLink { from, .. } => from,
             Mutation::MergeItems { survivor, .. } => survivor,
+            Mutation::CopyItem { from, onto, .. } => onto.as_ref().unwrap_or(from),
             Mutation::SetField { item, .. }
             | Mutation::SetAsset { item, .. }
             | Mutation::SetPartValue { item, .. }

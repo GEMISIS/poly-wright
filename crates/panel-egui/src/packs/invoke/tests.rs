@@ -47,6 +47,9 @@ fn action(key: ActionKey, state: ActionState) -> Action {
         state,
         title: String::new(),
         since_ms: now_ms() + 60_000,
+        said: String::new(),
+        output: String::new(),
+        step: None,
     }
 }
 
@@ -152,6 +155,215 @@ fn a_press_the_host_never_heard_of_is_let_go() {
     assert!(h.query_by_label(STARTING).is_some());
 }
 
+/// A request box on the logo's card, with `input` as its `input` param and
+/// `prompt` as its template.
+fn request_panel(input: &str, prompt: &str) -> String {
+    format!(
+        r#"
+panel_id: ask
+title: Ask
+layout: main
+components:
+  - slot: main
+    component: view.item_card
+    bind: {{ item: "brand_asset/logo" }}
+    controllers: [{{ pack: ctl.invoke, agent: maker, label: "Send", input: {input}, prompt: "{prompt}" }}]
+"#
+    )
+}
+
+/// Type `text` into the request box labelled `label`.
+fn type_request(h: &mut egui_kittest::Harness<'static, Bench>, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run_ok();
+    h.get_by_label(label).type_text(text);
+    h.run_ok();
+}
+
+#[test]
+fn a_request_box_sends_what_the_user_typed_where_the_prompt_says() {
+    // The magic-demo Gameplay panel had four buttons with fixed prompts
+    // and nowhere to say what to build.
+    let yaml = request_panel(
+        "{ placeholder: What to change }",
+        "For {{item.title}}: {{input}}",
+    );
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    // Nothing typed: off, saying why.
+    assert!(disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_some());
+    type_request(&mut h, "What to change", "  a bluer sky ");
+    assert!(!disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_none());
+    h.get_by_label("Send").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1, "{:?}", out.errors);
+    let asked = &out.invokes[0];
+    assert_eq!(asked.prompt, "For Primary logo: a bluer sky");
+    assert_eq!(asked.typed.as_deref(), Some("a bluer sky"));
+    assert_eq!(asked.items, [LOGO]);
+    // Sent, the box is empty for the next request: once the work ended,
+    // the button is off again until something is typed.
+    let done = ActionKey::agent("maker", vec![LOGO.to_owned()], None);
+    h.state_mut().host.actions = vec![action(done, ActionState::Done)];
+    h.state_mut().view.refresh();
+    h.run_ok();
+    assert!(disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_some());
+}
+
+#[test]
+fn what_is_typed_in_a_request_box_is_kept_with_the_panel() {
+    let yaml = request_panel("{}", "{{input}}");
+    let mut saved = ViewState::default();
+    saved
+        .components
+        .insert("main/ctl.invoke".into(), json!({"input": "double jump"}));
+    let mut h = harness(&yaml, FakeHost::brand(), Some(saved));
+    // What was typed before the panel was closed is still there to send.
+    assert!(!disabled(&h, "Send"));
+    h.get_by_label("Send").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes[0].prompt, "double jump");
+}
+
+#[test]
+fn enter_in_a_one_line_request_box_sends_only_when_the_button_is_on() {
+    let yaml = request_panel("{ multiline: false }", "{{input}}");
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    // Enter with nothing typed sends nothing.
+    h.get_by_label(REQUEST_HINT).focus();
+    h.run_ok();
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    assert!(h.state_mut().taken().invokes.is_empty());
+    type_request(&mut h, REQUEST_HINT, "faster run");
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1, "{:?}", out.errors);
+    assert_eq!(out.invokes[0].prompt, "faster run");
+    // While that work starts, Enter on more text asks nothing more.
+    type_request(&mut h, REQUEST_HINT, "and a dash");
+    h.key_press(egui::Key::Enter);
+    h.run_ok();
+    assert!(h.state_mut().taken().invokes.is_empty());
+}
+
+#[test]
+fn an_optional_request_box_sends_with_nothing_typed() {
+    let yaml = request_panel("{ optional: true }", "Redo{{#input}}: {{input}}{{/input}}");
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    assert!(!disabled(&h, "Send"));
+    assert!(h.query_by_label(TYPE_FIRST).is_none());
+    h.get_by_label("Send").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1, "{:?}", out.errors);
+    assert_eq!(out.invokes[0].prompt, "Redo");
+    assert_eq!(out.invokes[0].typed.as_deref(), Some(""));
+}
+
+#[test]
+fn a_panel_only_looked_at_selects_and_draws_what_would_act_off() {
+    // A proposal's draft: drawn with the real items, to look around in.
+    let mut h = harness(SELECTED, FakeHost::brand(), None);
+    h.state_mut().view.set_look_only(true);
+    h.run_ok();
+    // Picking a row still selects it, and the card beside it follows.
+    h.get_by_role_and_label(Role::Button, "Primary logo")
+        .click();
+    h.run_ok();
+    assert_eq!(h.state().view.view_state().selected("asset"), [LOGO]);
+    // Every agent button is off, whatever is selected, and says why once
+    // for its row.
+    for label in ["Redo", "Scoped", "Listed"] {
+        assert!(disabled(&h, label), "{label}");
+    }
+    assert!(h.query_all_by_label(crate::panel::LOOK_ONLY).count() >= 1);
+    // Nothing a press would have asked leaves the panel.
+    let out = h.state_mut().taken();
+    assert!(out.invokes.is_empty() && out.submissions.is_empty());
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    // Looked at no longer, its buttons work again.
+    h.state_mut().view.set_look_only(false);
+    h.run_ok();
+    assert!(!disabled(&h, "Redo"));
+    assert!(h.query_by_label(crate::panel::LOOK_ONLY).is_none());
+    h.get_by_label("Redo").click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().invokes.len(), 1);
+}
+
+#[test]
+fn what_only_looks_keeps_selections_and_drops_what_would_act() {
+    use crate::pack::{PackOutput, SelectionWrite, acts};
+    use panel_spec::slice::{Mutation, SelectionValue};
+    let write = SelectionWrite {
+        name: "asset".to_owned(),
+        value: SelectionValue::Items {
+            items: vec![LOGO.to_owned()],
+        },
+    };
+    let acting = PackOutput {
+        mutations: vec![Mutation::Annotate {
+            item: LOGO.to_owned(),
+            note: "bluer".to_owned(),
+            region: None,
+        }],
+        selection_writes: vec![write.clone()],
+        invoke: Some(InvokeRequest::default()),
+        run: Some(RunRequest {
+            command: "command/build".to_owned(),
+            component: String::new(),
+        }),
+        stop: Some(key(LOGO)),
+        recheck: Some("maker".to_owned()),
+        ..PackOutput::default()
+    };
+    let looked = acting.looking();
+    assert_eq!(
+        looked,
+        PackOutput {
+            selection_writes: vec![write],
+            ..PackOutput::default()
+        }
+    );
+    // By its catalog entry: what selects, moves the view or plays only
+    // looks; what edits, makes, asks an agent or runs acts.
+    let catalog = panel_spec::Catalog::builtin();
+    for (pack, acting) in [
+        ("ctl.select", false),
+        ("ctl.navigate", false),
+        ("ctl.transport", false),
+        ("ctl.select_region", false),
+        ("ctl.field_edit", true),
+        ("ctl.create", true),
+        ("ctl.copy", true),
+        ("ctl.invoke", true),
+        ("ctl.run", true),
+        ("ctl.web_bridge", true),
+    ] {
+        assert_eq!(acts(&catalog.packs[pack]), acting, "{pack}");
+    }
+}
+
+#[test]
+fn a_button_with_no_request_box_types_nothing() {
+    let mut h = harness(REGENERATE, FakeHost::brand(), None);
+    h.get_by_label("Regenerate logo").click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().invokes[0].typed, None);
+    // An `input` that is no object (a spec the check never saw) is none.
+    let yaml = request_panel("yes", "Go").replace("label: \"Send\"", "label: \"Go\"");
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    h.get_by_label("Go").click();
+    h.run_ok();
+    assert_eq!(h.state_mut().taken().invokes[0].typed, None);
+}
+
 const SELECTED: &str = r#"
 panel_id: pick
 title: Pick
@@ -243,6 +455,57 @@ fn a_template_naming_what_the_panel_hasnt_errors_at_the_press_and_starts_nothing
     assert!(h.query_by_label(STARTING).is_none());
 }
 
+/// A list that picks into `asset`, and two buttons that copy for their
+/// agent: what is picked, and a fixed item.
+const COPYING: &str = r#"
+panel_id: copying
+title: Copying
+layout: { single: list }
+selections:
+  asset: { kind: brand_asset }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: maker, copy: $asset, label: "Make a variant", prompt: "Make a variant of what is copied" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, copy: "brand_asset/icon", label: "From the icon", prompt: "Make one from the icon" }]
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+"#;
+
+#[test]
+fn a_button_hands_its_agent_what_it_copies_and_is_off_with_nothing_to_copy() {
+    let mut h = harness(COPYING, FakeHost::brand(), None);
+    // Nothing picked: the button that copies the selection is off.
+    assert!(h.query_by_label(NOTHING_COPIED).is_some());
+    assert!(disabled(&h, "Make a variant"));
+    // A fixed item is copied whatever is picked, beside what the button
+    // works on (here the list's items, as any button with no item).
+    h.get_by_label("From the icon").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert_eq!(out.invokes[0].copy, [ICON]);
+    assert!(!out.invokes[0].items.contains(&String::new()));
+    // Picked, the selection is what it copies.
+    h.get_by_role_and_label(Role::Button, "Primary logo")
+        .click();
+    h.run_ok();
+    assert!(h.query_by_label(NOTHING_COPIED).is_none());
+    h.get_by_label("Make a variant").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.invokes.len(), 1);
+    assert_eq!(out.invokes[0].copy, [LOGO]);
+    assert_eq!(out.invokes[0].prompt, "Make a variant of what is copied");
+    // A button that copies none hands none.
+    let mut plain = harness(SELECTED, FakeHost::brand(), None);
+    plain.get_by_label("Listed").click();
+    plain.run_ok();
+    assert!(plain.state_mut().taken().invokes[0].copy.is_empty());
+}
+
 #[test]
 fn a_button_with_no_template_is_off_and_says_so() {
     let yaml = SELECTED.replace(r#", prompt: "Other""#, "");
@@ -298,6 +561,45 @@ fn a_run_button_waits_runs_and_stops_and_its_command_says_so() {
     h.state_mut().view.refresh();
     h.run_ok();
     assert!(h.query_all_by_label(RUNNING).count() == 2);
+}
+
+#[test]
+fn a_header_run_button_says_what_happened_beside_it() {
+    // Issue #268: a run too short to see left a button that seemed to do
+    // nothing. Its line stays once it ended.
+    let test = ActionKey::command("command/test");
+    let ended = |state: ActionState, said: &str| {
+        let mut host = runner_host();
+        host.actions = vec![Action {
+            said: said.to_owned(),
+            ..action(test.clone(), state)
+        }];
+        harness(RUNNER, host, None)
+    };
+    let mut h = ended(ActionState::Done, "Passed in under a second");
+    // Beside the header button, and on the card under its status.
+    assert_eq!(h.query_all_by_label("Passed in under a second").count(), 2);
+    assert!(h.query_by_label(DONE).is_none());
+    let long = format!("Build failed: {}", "x".repeat(120));
+    h = ended(ActionState::Failed { reason: "x".into() }, &long);
+    let shown = said_short(&long);
+    assert!(shown.ends_with('…') && shown.chars().count() == SAID_CHARS + 1);
+    assert_eq!(
+        h.query_all_by_label(&long).count(),
+        1,
+        "the card says it whole"
+    );
+    h.get_by_label(&shown).hover();
+    h.run_ok();
+    assert_eq!(
+        h.query_all_by_label(&long).count(),
+        2,
+        "and the button on hover"
+    );
+    assert_eq!(said_short("Built in 12 s"), "Built in 12 s");
+    // A host that says nothing more: its state in one word.
+    let h = ended(ActionState::Done, "");
+    assert!(h.query_by_label(DONE).is_some());
 }
 
 #[test]

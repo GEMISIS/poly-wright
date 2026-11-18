@@ -19,21 +19,23 @@ use crate::tests::support::{
 
 /// What one shot saw: how many of its components' bindings resolved to
 /// items, and whether the shot's picture was there.
-type Seen = (usize, bool);
+pub(crate) type Seen = (usize, bool);
 
 /// A camera that draws `bytes` for every panel, or fails, and keeps what
 /// each shot saw.
-struct FakeCamera {
+pub(crate) struct FakeCamera {
     picture: Result<Vec<u8>, String>,
-    seen: Mutex<Vec<Seen>>,
+    pub(crate) seen: Mutex<Vec<Seen>>,
     /// The agents each shot's model said can't run.
     blocked: Mutex<Vec<Vec<String>>>,
     /// The tabs each shot opened.
     tabs: Mutex<Vec<Vec<(String, usize)>>>,
+    /// What every shot measures as cut off.
+    cut: Mutex<Vec<Measured>>,
 }
 
 impl PanelCamera for FakeCamera {
-    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Shot, String> {
         assert_eq!(size, SHOT_SIZE);
         let state = ViewState::default();
         let resolved = scene
@@ -52,8 +54,20 @@ impl PanelCamera for FakeCamera {
         self.tabs.lock().unwrap().push(scene.tabs.to_vec());
         // A failing camera still draws the panel with items.
         match first {
-            true => Ok(b"png".to_vec()),
-            false => self.picture.clone(),
+            true => Ok(Shot {
+                png: b"png".to_vec(),
+                screens: Vec::new(),
+                height: 0,
+                cut: self.cut.lock().unwrap().clone(),
+                settled: true,
+            }),
+            false => self.picture.clone().map(|png| Shot {
+                png,
+                screens: Vec::new(),
+                height: 0,
+                cut: self.cut.lock().unwrap().clone(),
+                settled: true,
+            }),
         }
     }
 }
@@ -62,7 +76,7 @@ impl PanelCamera for FakeCamera {
 struct BrokenCamera;
 
 impl PanelCamera for BrokenCamera {
-    fn shoot(&self, _: &Scene<'_>, _: [u32; 2]) -> Result<Vec<u8>, String> {
+    fn shoot(&self, _: &Scene<'_>, _: [u32; 2]) -> Result<Shot, String> {
         panic!("a bug in the camera")
     }
 }
@@ -90,7 +104,7 @@ fn board() -> PanelSpec {
 
 /// The story's project, Mira's sheet a real picture, with a camera that
 /// draws `picture` and a vision model that plays `steps`.
-fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeCamera>) {
+pub(crate) fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeCamera>) {
     let mut rig = Rig::new(steps);
     with_story(&rig);
     let mut png = Vec::new();
@@ -107,6 +121,7 @@ fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeC
         seen: Mutex::default(),
         blocked: Mutex::default(),
         tabs: Mutex::default(),
+        cut: Mutex::default(),
     });
     rig.camera = Some(camera.clone());
     (rig.unit(), camera)
@@ -155,12 +170,12 @@ fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
 }
 
 /// The vision model's call of submit_critique with `arguments`.
-fn critiqued(arguments: serde_json::Value) -> Step {
+pub(crate) fn critiqued(arguments: serde_json::Value) -> Step {
     calls(vec![call("look", SUBMIT_CRITIQUE, arguments)])
 }
 
 /// The vision model's critique sending the board back for its badge.
-fn repair() -> Step {
+pub(crate) fn repair() -> Step {
     critiqued(serde_json::json!({
         "ok": false,
         "findings": [{
@@ -175,7 +190,7 @@ fn repair() -> Step {
 }
 
 /// The vision model's critique finding nothing.
-fn good() -> serde_json::Value {
+pub(crate) fn good() -> serde_json::Value {
     serde_json::json!({"ok": true, "findings": [], "summary": "Clear."})
 }
 
@@ -412,19 +427,34 @@ fn the_judge_is_told_runtime_and_empty_states_are_not_the_specs_to_fix() {
 }
 
 #[test]
+fn a_look_draws_a_document_the_run_wrote_from_its_copy() {
+    // #263: a diagram's document is in the writer's copy until the task
+    // lands, so its look reads it there, not from the project.
+    let yaml = "panel_id: board\ntitle: Board\nlayout: map\ncomponents:\n  - slot: map\n    component: view.diagram\n    bind: { item: file/docs/map.md, asset: content }\n";
+    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![critiqued(good())]);
+    let (work, request) = asked_of(Some(yaml));
+    std::fs::create_dir_all(work.path().join("docs")).unwrap();
+    let doc = "# Map\n\n```mermaid\nflowchart TD\n  a --> b\n```\n";
+    std::fs::write(work.path().join("docs/map.md"), doc).unwrap();
+    judged(&unit, work.path(), &request);
+    assert_eq!(camera.seen.lock().unwrap()[0].0, 1);
+    assert!(!unit.rig.project.root.join("docs/map.md").exists());
+}
+
+#[test]
 fn a_look_without_a_camera_or_a_spec_is_answered_at_once() {
     let unit = Rig::new(Vec::new()).unit();
     let (work, request) = asked(true);
     assert_eq!(
         judged(&unit, work.path(), &request),
-        LookVerdict::unjudged(&request.hash, NO_CAMERA)
+        LookVerdict::unjudged(&request.hash, NO_CAMERA).answering(&request)
     );
     // A panel file that isn't there, or isn't a spec, can't be drawn.
     let (unit, camera) = unit_with_camera();
     let (work, request) = asked(false);
     assert_eq!(
         judged(&unit, work.path(), &request),
-        LookVerdict::unjudged(&request.hash, UNREADABLE)
+        LookVerdict::unjudged(&request.hash, UNREADABLE).answering(&request)
     );
     assert!(camera.seen.lock().unwrap().is_empty());
 }
@@ -469,6 +499,7 @@ fn a_bug_in_a_look_still_answers_its_writer() {
             &request.hash,
             "PolyWright hit a bug looking at it: a bug while the model was called"
         )
+        .answering(&request)
     );
     let mut rig = Rig::new(Vec::new());
     rig.camera = Some(Arc::new(BrokenCamera));
@@ -984,8 +1015,9 @@ fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
     assert_eq!(parts.len(), 3);
     assert!(
         text.contains(
-            "one screenshot with items for each, in this order:\n1. the tab Music\n2. the tab \
-             Sound Effects\nthen one empty"
+            "one view of it with items for each, in this order:\ntab view 1: the tab Music\n\
+             tab view 2: the tab Sound Effects\nthen one empty, on its first tab. A view \
+             longer than one screen comes as several screens, in order, as listed below."
         ),
         "{text}"
     );
@@ -993,4 +1025,193 @@ fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
     // The preview is the first tab's.
     let previews = unit.rig.project.root.join(PREVIEWS_DIR);
     assert_eq!(std::fs::read(previews.join("board.png")).unwrap(), b"png");
+}
+
+/// A cut of `fields` measured as `words`, blocking or not.
+pub(super) fn measured(words: &str, blocks: bool) -> Measured {
+    Measured {
+        component: "fields".to_owned(),
+        words: words.to_owned(),
+        fix: None,
+        blocks,
+    }
+}
+
+/// A shot of `png` with `cut` measured, each blocking.
+fn shot(cut: &[&str]) -> Shot {
+    Shot {
+        png: b"png".to_vec(),
+        screens: Vec::new(),
+        height: 0,
+        cut: cut.iter().map(|cut| measured(cut, true)).collect(),
+        settled: true,
+    }
+}
+
+#[test]
+fn what_was_measured_as_cut_off_is_told_beside_its_screenshot() {
+    let cut = "Fields (`fields`) is cut off: 120 points of it don't show.";
+    let accepted = "The chart in Map (`fields`) is cut off: it is accepted as it is.";
+    let mut both = shot(&[cut]);
+    both.cut.push(measured(accepted, false));
+    let shots = Shots {
+        populated: vec![(TabView::default(), both), (TabView::default(), shot(&[]))],
+        itemless: Vec::new(),
+        empty: shot(&[]),
+    };
+    let words = shots.cut_words().expect("a cut is told");
+    assert!(
+        words.contains(&format!("- with-items-1.png: {cut}\nReport each")),
+        "{words}"
+    );
+    assert!(words.contains("blocking finding"), "{words}");
+    // What is accepted is told apart, never to be reported.
+    assert!(
+        words.contains(&format!(
+            "accepted as they are (no layout of the panel shows them whole at a readable \
+             size): never report these, nor ask for them to fit:\n- with-items-1.png: {accepted}"
+        )),
+        "{words}"
+    );
+    assert_eq!(shots.measured().len(), 2);
+    assert_eq!(shots.named().len(), 3);
+    let whole = Shots {
+        populated: vec![(TabView::default(), shot(&[]))],
+        itemless: Vec::new(),
+        empty: shot(&[]),
+    };
+    assert_eq!(whole.cut_words(), None);
+    // A shot whose layout never settled measured nothing: it is said so,
+    // and nothing in it is asked to be reported.
+    let moving = Shots {
+        populated: vec![(TabView::default(), shot(&[]))],
+        itemless: Vec::new(),
+        empty: Shot {
+            settled: false,
+            ..shot(&[])
+        },
+    };
+    let words = moving.cut_words().expect("an unsettled shot is told");
+    assert!(
+        words.contains("In empty.png the layout was still moving"),
+        "{words}"
+    );
+    assert!(!words.contains("blocking finding"), "{words}");
+}
+
+#[test]
+fn the_rubric_says_what_scrolls_and_what_a_screen_is() {
+    for words in [
+        "A panel may be longer than one screen: the page scrolls as a whole",
+        "a longer panel is sent as consecutive screens of its page from the top",
+        "The screens are one page cut at the window's height: a part that runs across a join \
+         continues on the next screen and is whole on the page, never a finding by itself.",
+        "A part below the first screen is there, not missing",
+        "A diagram never scrolls inside its part: it takes the height its chart needs, and the \
+         page scrolls.",
+        "A long list (table rows, a log, a file tree, long text, a gallery) scrolls inside its \
+         own part, and so does a pane beside another: that is right and never a finding; a \
+         part too small to show a useful amount of what it holds is.",
+        "The screenshots come first with the project's items, then with no items.",
+    ] {
+        assert!(RUBRIC.contains(words), "{words}");
+    }
+    // What was never so, or stopped being so with #338, is not said.
+    assert!(!RUBRIC.contains("Nothing scrolls inside a part"));
+    assert!(!RUBRIC.contains("scrolls inside its component."));
+    assert!(!RUBRIC.contains("which the panel fits"));
+}
+
+#[test]
+fn the_rubric_keeps_a_diagram_s_height_out_of_what_the_writer_must_fix() {
+    for words in [
+        "A diagram's height, and which way its chart flows, are the diagram view's",
+        "Never report a diagram as too tall",
+        "as pushing what is under it below the first screen",
+        "no change to the panel's file changes that",
+        "Only a chart cut across, behind \"Show all\", is the panel's to fix",
+    ] {
+        assert!(RUBRIC.contains(words), "{words}");
+    }
+}
+
+#[test]
+fn the_rubric_has_a_control_under_a_diagram_named_as_the_control() {
+    assert!(RUBRIC.contains(
+        "What sits under a diagram and must be reached first (the panel's main buttons, its \
+         picker) is the writer's: name that control as the finding's component, with a fix \
+         that moves it above or beside the diagram; name the diagram only for its own drawing."
+    ));
+}
+
+#[test]
+fn a_chart_cut_off_sends_its_panel_back_though_the_vision_model_calls_it_polish() {
+    // #315: the look saw the diagram cut and filed it as polish, and the
+    // panel landed with it. The first write is sent back by the measure;
+    // rewritten so the chart shows whole, the second lands.
+    let as_polish = critiqued(serde_json::json!({
+        "ok": true,
+        "findings": [{
+            "severity": "polish",
+            "component": "main",
+            "action": "rearrange",
+            "problem": "The diagram is wider than its pane.",
+            "fix": "Make the diagram fit the pane on first view."
+        }],
+        "summary": "Usable."
+    }));
+    let (unit, camera) = story(Ok(b"png".to_vec()), vec![as_polish, critiqued(good())]);
+    let chart = Measured {
+        component: "main".to_owned(),
+        words: "The chart in Main (`main`) is cut off: 38% of its width doesn't show across \
+                when it opens."
+            .to_owned(),
+        fix: Some("Give `main` the width its chart needs.".to_owned()),
+        blocks: true,
+    };
+    *camera.cut.lock().unwrap() = vec![chart.clone()];
+    let (work, request) = asked(true);
+    let first = judged(&unit, work.path(), &request);
+    assert_eq!(first.judged, Judged::Repair);
+    assert_eq!(
+        first.problems[0].said(),
+        format!(
+            "`main`: {} Fix: Give `main` the width its chart needs.",
+            chart.words
+        )
+    );
+    assert!(told(&unit, 0).contains(&format!("- with-items.png: {}", chart.words)));
+    // Written again, its chart whole.
+    camera.cut.lock().unwrap().clear();
+    let mut again = request.clone();
+    again.round = 2;
+    again.repairing = first.problems.clone();
+    let second = judged(&unit, work.path(), &again);
+    assert_eq!((second.judged, second.round), (Judged::Good, 2));
+    assert!(second.problems.is_empty());
+    assert!(told(&unit, 1).contains("written again to fix what its last look found blocking"));
+}
+
+#[test]
+fn a_look_the_vision_model_never_answered_still_sends_a_measured_cut_back() {
+    let down = fails(ReasonerError::Transport("down".to_owned()));
+    let (unit, camera) = story(Ok(b"png".to_vec()), vec![down]);
+    let chart = Measured {
+        component: "main".to_owned(),
+        words: "The chart in Main (`main`) is cut off: 38% of its width doesn't show.".to_owned(),
+        fix: None,
+        blocks: true,
+    };
+    *camera.cut.lock().unwrap() = vec![chart.clone()];
+    let (work, request) = asked(true);
+    let verdict = judged(&unit, work.path(), &request);
+    assert_eq!(verdict.judged, Judged::Repair);
+    assert_eq!(verdict.problems.len(), 1);
+    assert_eq!(verdict.problems[0].problem, chart.words);
+    // Its summary still says why the look itself wasn't judged.
+    assert!(
+        verdict.summary.starts_with(crate::look_desk::UNJUDGED),
+        "{}",
+        verdict.summary
+    );
 }

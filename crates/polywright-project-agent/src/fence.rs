@@ -68,6 +68,9 @@ pub(crate) struct Scope {
     /// The panels that exist already, by id: every one outside `panels` is
     /// read-only context.
     pub(crate) existing: BTreeSet<String>,
+    /// Whether it changes `panels` in place, reworking none
+    /// ([`crate::proposals::IN_PLACE`]).
+    pub(crate) in_place: bool,
 }
 
 impl Scope {
@@ -106,6 +109,11 @@ impl Scope {
     /// may own so far.
     pub(crate) fn refuses(&self, id: &str, owned: &mut BTreeSet<String>) -> Option<String> {
         if !panel::valid_panel_id(id) || owned.contains(id) {
+            return None;
+        }
+        // A panel the run may change is its own, however many it may add.
+        if self.panels.contains(id) {
+            owned.insert(id.to_string());
             return None;
         }
         if self.read_only(id) {
@@ -183,10 +191,15 @@ impl Service {
                 panels: BTreeSet::new(),
                 new: STARTING_PANELS,
                 existing,
+                in_place: false,
             };
         }
+        // A task the Project Agent dispatched changes panels in place:
+        // PolyWright's own line saying so names no panel.
+        let in_place = texts.contains(&crate::proposals::IN_PLACE);
         let words: BTreeSet<String> = texts
             .iter()
+            .filter(|text| **text != crate::proposals::IN_PLACE)
             .flat_map(|text| {
                 text.to_lowercase()
                     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
@@ -198,8 +211,12 @@ impl Service {
         let new = asked.difference(&existing).count();
         Scope {
             panels: existing.intersection(&words).cloned().collect(),
-            new: new.clamp(NEW_PANELS, MAX_NEW_PANELS),
+            new: match in_place {
+                true => 0,
+                false => new.clamp(NEW_PANELS, MAX_NEW_PANELS),
+            },
             existing,
+            in_place,
         }
     }
 
@@ -230,14 +247,24 @@ impl Service {
         };
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
         let (mut kept, mut reverted, mut kept_out) = (Vec::new(), Vec::new(), Vec::new());
+        let mut docs_back = Vec::new();
         for path in changes.iter().map(|change| changed_file(change).path) {
             match fenced(&path, &written) {
+                // A document lands only with a panel that shows it.
+                Fenced::Kept if path.starts_with(DOCS) && !gathered.shown_docs.contains(&path) => {
+                    docs_back.push(path)
+                }
                 Fenced::Kept => kept.push(path),
                 Fenced::Panel => reverted.push(path),
                 Fenced::Out => kept_out.push(path),
             }
         }
-        let back: Vec<String> = reverted.iter().chain(&kept_out).cloned().collect();
+        let back: Vec<String> = reverted
+            .iter()
+            .chain(&kept_out)
+            .chain(&docs_back)
+            .cloned()
+            .collect();
         if back.is_empty() {
             return;
         }
@@ -245,6 +272,7 @@ impl Service {
             Ok(()) => {
                 gathered.reverted = reverted;
                 gathered.kept_out = kept_out;
+                gathered.docs_back = docs_back;
             }
             Err(error) => {
                 gathered.unfenced = Some(error.to_string());
@@ -269,18 +297,19 @@ impl Service {
         texts.extend(args.constraints.iter().map(String::as_str));
         let scope = self.designer_scope(&texts);
         // Setting up, the project's commands are made items first, so its
-        // panels' Run buttons can name them.
-        if self
+        // panels' Run buttons can name them; the designer is told those
+        // refused too, so its report says so.
+        let refused = match self
             .creation_record()
             .is_some_and(|record| !record.finished)
         {
-            self.seed_commands();
-        }
-        let commands = crate::seed_commands::commands_text(&self.command_items());
-        let workflow = match commands {
-            Some(commands) => format!("{}\n\n{commands}", self.workflow_input()),
-            None => self.workflow_input(),
+            true => self.seed_commands().1,
+            false => Vec::new(),
         };
+        let mut workflow = vec![self.workflow_input()];
+        workflow.extend(self.commands_input());
+        workflow.extend(crate::seed_commands::refused_text(&refused));
+        let workflow = workflow.join("\n\n");
         launch.context.extend([
             ("scope".to_string(), scope.words()),
             (
