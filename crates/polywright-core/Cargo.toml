@@ -13,14 +13,9 @@ description = "PolyWright's domain core: projects, activities, and the backgroun
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
-toml_edit = { workspace = true }
-uuid = { workspace = true }
 dirs = { workspace = true }
 thiserror = { workspace = true }
 dunce = { workspace = true }
-# The explorer's scan walks a project the way git sees it: .gitignore,
-# .ignore and the global excludes.
-ignore = { workspace = true }
 tracing = { workspace = true }
 # Kinds, items and the model store moved here from this crate; re-exported
 # at their old paths.
@@ -30,10 +25,8 @@ polywright-context = { workspace = true }
 panel-spec = { workspace = true }
 # Mime types, parts and the layered mime registry that kinds and items use.
 leviath-core = { workspace = true }
-image = { workspace = true }
 # Live previews: the running app's frames, shared with the window.
 pipeui-surface = { workspace = true }
-base64 = { workspace = true }
 
 [dev-dependencies]
 polywright-context = { workspace = true, features = ["test-support"] }

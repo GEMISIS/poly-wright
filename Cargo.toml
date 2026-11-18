@@ -83,9 +83,6 @@ polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
 polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
-# A real project's panels drawn headless through the real panel host, for
-# the audits' render (tools/render) and the tests over a landed project.
-polywright-render = { path = "crates/polywright-render" }
 # Panels: generic crates that never depend on a polywright-* crate (`cargo
 # xtask structure` enforces it). panel-spec is the declarative spec,
 # panel-egui its egui renderer, panel-web its webview surfaces.
@@ -137,7 +134,6 @@ toml = "1"
 # (MIT/Apache-2.0), with anchors, aliases and `<<` merge keys through
 # `Value::apply_merge`.
 serde_norway = "0.9.42"
-toml_edit = "0.25"
 # Calendar time (`polywright_context::clock`), as in Leviath's
 # `leviath_core::clock`: `std` has no calendar and no local UTC offset, and
 # the offset is an OS call a crate that forbids `unsafe` cannot make itself.

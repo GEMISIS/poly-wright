@@ -5258,11 +5258,8 @@ dependencies = [
 name = "polywright-core"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "dirs",
  "dunce",
- "ignore",
- "image",
  "leviath-core",
  "panel-spec",
  "pipeui-surface",
@@ -5273,9 +5270,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
- "toml_edit",
  "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -5293,7 +5288,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "toml",
  "tracing",
 ]
 
@@ -7283,7 +7277,6 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
- "toml_writer",
  "winnow",
 ]
 
