@@ -23,8 +23,20 @@ fn agents() -> MemoryModel {
         .with_agent("builtin")
 }
 
+/// What the note on a pick nothing shows says, in every one of them.
+const UNSHOWN: &str = "nothing on this panel shows or works on what they picked";
+
 /// The notes on the spec in `yaml`, as code and message; never an error.
+/// The fixture's lists pick into selections only its buttons read, so a
+/// pick nothing shows is left to its own test ([`every_note`]).
 fn notes(yaml: &str) -> Vec<(ErrorCode, String)> {
+    let all = every_note(yaml).into_iter();
+    all.filter(|(_, message)| !message.contains(UNSHOWN))
+        .collect()
+}
+
+/// Every note on the spec in `yaml`, as code and message; never an error.
+fn every_note(yaml: &str) -> Vec<(ErrorCode, String)> {
     let spec = parse_panel(yaml).unwrap();
     let model = agents();
     assert_eq!(validate(&spec, &Catalog::builtin(), &model), vec![]);
@@ -195,7 +207,8 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
     );
     assert!(
         all.iter()
-            .all(|problem| problem.severity == Severity::Error),
+            .all(|problem| problem.severity == Severity::Error
+                || problem.message.contains(UNSHOWN)),
         "{all:#?}"
     );
 }
@@ -346,4 +359,52 @@ fn a_form_with_no_pack_that_edits_its_fields_is_noted() {
         &ValidateOptions::default(),
     );
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_pick_nothing_shows_is_noted_and_one_anything_reads_is_not() {
+    let unshown = |yaml: &str| -> Vec<String> {
+        let all = every_note(yaml).into_iter();
+        all.filter(|(_, message)| message.contains(UNSHOWN))
+            .map(|(code, message)| {
+                assert_eq!(code, ErrorCode::UnknownSelection);
+                message
+            })
+            .collect()
+    };
+    // Two lists pick, and nothing shows either pick.
+    let bare = panel(
+        SPLIT,
+        "  - controllers: [{pack: ctl.invoke, agent: coder, label: C, prompt: Go}]",
+    );
+    let found = unshown(&bare);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(
+        found[0].starts_with("a person can pick the level selection"),
+        "{found:?}"
+    );
+    assert!(found[0].ends_with("no part is bound to $level and no button names it"));
+    // A button on the pick reads it; so does a part bound to it or to
+    // what it links to.
+    assert_eq!(unshown(&panel(SPLIT, CHANGE_BOTH)), Vec::<String>::new());
+    let reading = |part: &str| {
+        let third = format!("  - slot: c\n    component: view.field_grid\n{part}");
+        let yaml = bare.replace(
+            "{split: {direction: horizontal, a: a, b: b}}",
+            "{grid: {rows: 1, cols: 3, cells: [a, b, c]}}",
+        );
+        unshown(&format!("{yaml}{third}"))
+    };
+    let tile_only = |found: Vec<String>| {
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains("the tile selection"), "{found:?}");
+    };
+    tile_only(reading("    bind: {item: $level}\n"));
+    tile_only(reading("    bind: {item: $level.tiles}\n"));
+    tile_only(reading("    bind: {selection: level}\n"));
+    // Neither bound nor named: both are still unshown.
+    assert_eq!(reading("    bind: {item: level/one}\n").len(), 2);
+    // A named binding that reads it counts for the panel.
+    let named = bare.replace("header:", "bindings:\n  picked: {item: $level}\nheader:");
+    tile_only(unshown(&named));
 }

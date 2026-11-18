@@ -4828,6 +4828,29 @@ fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
 }
 
 #[test]
+fn the_panel_guides_graph_of_items_passes_the_check() {
+    use panel_spec::model::{KindInfo, MemoryModel};
+    use panel_spec::shape::Shape;
+    let (_, part) = guide::DIAGRAMS
+        .split_once("never a written diagram that repeats them: `")
+        .unwrap();
+    let (part, _) = part.split_once('`').unwrap();
+    let text = format!(
+        "panel_id: p\ntitle: P\nlayout: {{split: {{direction: horizontal, a: map, b: one}}}}\n\
+         selections:\n  system: {{kind: system, default: first}}\ncomponents:\n  - {}\n  - \
+         {{slot: one, component: view.field_grid, bind: {{item: $system}}, controllers: [ctl.field_edit]}}\n",
+        part.replacen('{', "{slot: map, ", 1)
+    );
+    let spec = panel_spec::yaml::parse_panel(&text).unwrap();
+    let system =
+        KindInfo::new(Shape::record([("name", Shape::Text)])).link("needs", Some("system"));
+    let model = MemoryModel::new().with_kind("system", system);
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    let found = panel_spec::validate::validate_all(&spec, &catalog, &model, &Default::default());
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
 fn the_panel_guides_example_passes_the_check() {
     use panel_spec::model::{KindInfo, MemoryModel};
     use panel_spec::shape::Shape;
@@ -5235,7 +5258,11 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // And a few sentences for `$name.link`, the item a picked one links
     // to: a panel's tuning tab was bound to one fixed item, beside a list
     // it never followed, because nothing else could be written.
-    assert!(guide.len() < 27_200, "{} bytes", guide.len());
+    // And a sentence for a graph of items in place of a written diagram
+    // of them: a panel's diagram named each system's status, which no
+    // item held, so it was wrong from the day it was drawn.
+    assert!(guide.len() < 27_700, "{} bytes", guide.len());
+    assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
     assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));
     assert!(guide.contains("`input` gives it a request box above it"));
     assert!(guide.contains("never a row of buttons with prompts you guessed"));

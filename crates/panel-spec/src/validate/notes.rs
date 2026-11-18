@@ -19,6 +19,8 @@
 //!   edits them: it shows them read-only ([`Check::read_only_form`]).
 //! - Two views that show the same thing, bound and set the same
 //!   ([`Check::twice_shown`]).
+//! - A selection a list picks into that nothing shows or works on
+//!   ([`Check::unshown_picks`]).
 
 use std::collections::BTreeMap;
 
@@ -262,6 +264,61 @@ impl Check<'_> {
                 .expected("a label each that says what it works on")
                 .note(),
                 self.here().component("header"),
+            );
+        }
+    }
+
+    /// A selection a person can pick (a pack writes `into:` it) that
+    /// nothing on the panel reads: no part is bound to it, no button
+    /// works on it. Picking in its list changes nothing they can see. The
+    /// first proposal built for a real project had a list of levels beside
+    /// its list of systems, picking into a selection no part showed.
+    pub(super) fn unshown_picks(&mut self) {
+        let reads = |text: &str, name: &str| ItemRef::parse(text).selection() == Some(name);
+        let read_by = |instance: &ComponentInstance, name: &str| {
+            let bound = instance
+                .bind
+                .iter()
+                .chain(self.spec.bindings.values())
+                .any(|binding| binding.selections().contains(&name));
+            let params = instance
+                .controllers
+                .iter()
+                .flat_map(|pack| pack.params.values());
+            bound
+                || params
+                    .filter_map(serde_json::Value::as_str)
+                    .any(|text| reads(text, name))
+        };
+        let instances = self.spec.instances();
+        let unshown: Vec<(String, String)> = self
+            .spec
+            .selections
+            .iter()
+            .filter(|(name, decl)| decl.of.is_none() && self.picked(name))
+            .filter(|(name, _)| !instances.iter().any(|(_, part)| read_by(part, name)))
+            .map(|(name, decl)| (name.clone(), decl.kind.clone().unwrap_or_default()))
+            .collect();
+        for (name, kind) in unshown {
+            let at = self.here().binding(format!("selections.{name}"));
+            self.push(
+                PanelError::new(
+                    ErrorCode::UnknownSelection,
+                    format!(
+                        "a person can pick the {name} selection, and nothing on this panel \
+                         shows or works on what they picked: no part is bound to ${name} and \
+                         no button names it"
+                    ),
+                )
+                .note()
+                .expected(format!(
+                    "a part that shows the picked {kind}: bind: {{ item: ${name} }}"
+                ))
+                .suggest([format!(
+                    "bind the part that should follow it to ${name} (or ${name}.<link> for \
+                     what it links to), or take out the list that picks it and the selection"
+                )]),
+                at,
             );
         }
     }

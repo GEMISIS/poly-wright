@@ -4,7 +4,8 @@
 //! a panel whose spec has problems with its Spec drawer open, a diagram
 //! drawn from a Markdown document under `docs/`, Settings > Workspace, and a
 //! Music table whose one sound no longer meets the length its tune asks
-//! (out of date, and why on hover).
+//! (out of date, and why on hover), and a workshop whose tabs follow the
+//! system picked, one through a link.
 
 use chrono::{Duration, Utc};
 use eframe::egui::{self, accesskit::Role};
@@ -208,6 +209,128 @@ parts:
   - { name: sound, accepts: ["audio/*"], contract: "audio@1", spec: { seconds: 2 } }
 "#;
 
+/// A workshop over a game's systems: a graph of them drawn from the items,
+/// the list, and beside it the picked system's own fields and, through
+/// its `tuning` link, its numbers.
+const WORKSHOP: &str = r#"
+panel_id: workshop
+title: "Gameplay Workshop"
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.5
+    a: { split: { direction: vertical, ratio: 0.5, a: map, b: systems } }
+    b: { tabs: [{ title: System, content: details }, { title: Tuning, content: tuning }] }
+selections:
+  system: { kind: system, cardinality: one, default: first }
+components:
+  - slot: map
+    component: view.graph
+    bind: { items: [system] }
+    controllers: [{ pack: ctl.select, into: system }]
+  - slot: systems
+    component: view.table
+    bind: { items: [system] }
+    props: { columns: [name, status, summary] }
+    controllers: [{ pack: ctl.select, into: system }]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $system }
+    controllers: [ctl.field_edit]
+  - slot: tuning
+    component: view.field_grid
+    bind: { item: $system.tuning }
+    controllers: [ctl.field_edit]
+"#;
+
+/// A game system, linked to what it needs and to its own numbers.
+const SYSTEM: &str = r#"
+id: system
+name: System
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    summary: { type: string }
+    status: { type: string, enum: [planned, working, needs_work] }
+refs:
+  - { name: needs, kind: system, many: true }
+  - { name: tuning, kind: tuning }
+"#;
+
+/// The numbers a system's code reads.
+const TUNING: &str = r#"
+id: tuning
+name: Tuning
+fields:
+  type: object
+  properties:
+    gravity: { type: number, description: "Downward acceleration, px per tick squared" }
+    max_fall_speed: { type: number, description: "Terminal fall speed, px per tick" }
+    move_speed: { type: number, description: "Walking speed, px per tick" }
+    jump_speed: { type: number, description: "Upward speed at jump, px per tick" }
+"#;
+
+/// Three systems: physics and movement each with their numbers, spells
+/// with none yet.
+fn systems() -> crate::model::Model {
+    let model = crate::model::Model::new(&[TUNING, SYSTEM]);
+    model.create(
+        "tuning",
+        "physics",
+        json!({"gravity": 0.5, "max_fall_speed": 16}),
+    );
+    model.create(
+        "tuning",
+        "movement",
+        json!({"move_speed": 4, "jump_speed": 10}),
+    );
+    let system = |id: &str, name: &str, status: &str, summary: &str| {
+        let fields = json!({"name": name, "status": status, "summary": summary});
+        model.create("system", id, fields);
+    };
+    system(
+        "physics",
+        "Physics",
+        "working",
+        "Gravity, terminal speed and landing on the floor.",
+    );
+    system(
+        "movement",
+        "Movement",
+        "working",
+        "Walking, a grounded jump and air control.",
+    );
+    system(
+        "spells",
+        "Spells",
+        "planned",
+        "Mages cast elemental spells. No casting code yet.",
+    );
+    model.link("system/physics", "tuning", "tuning/physics");
+    model.link("system/movement", "tuning", "tuning/movement");
+    model.link("system/movement", "needs", "system/physics");
+    model.link("system/spells", "needs", "system/movement");
+    model
+}
+
+/// The workshop with the system called `pick` picked in its list and its
+/// tab `tab` open.
+fn workshop(stage: &mut Stage, pick: &str, tab: &str) {
+    kit::open(stage, systems(), &[WORKSHOP]);
+    let row = stage
+        .harness
+        .query_all_by_label(pick)
+        .find(|node| node.accesskit_node().role() == Role::Button);
+    match row {
+        Some(node) => node.click(),
+        None => eprintln!("    (no {pick} row)"),
+    }
+    stage.serve();
+    stage.click_tab(tab);
+    stage.serve();
+}
+
 /// `seconds` of silence, as a mono WAV file at 8 kHz.
 fn silence(seconds: usize) -> Vec<u8> {
     polywright_context::join::wav(&vec![0.0; 8_000 * seconds], 1, 8_000)
@@ -239,6 +362,18 @@ pub fn scenes() -> Vec<Scene> {
         Scene::script("panel-music-out-of-date-why", |stage| {
             kit::open(stage, tunes(), &[MUSIC]);
             stage.hover("Battle theme");
+        }),
+        Scene::script("panel-follows-pick", |stage| {
+            workshop(stage, "Movement", "System");
+        }),
+        Scene::script("panel-follows-link", |stage| {
+            workshop(stage, "Movement", "Tuning");
+        }),
+        Scene::script("panel-follows-link-other", |stage| {
+            workshop(stage, "Physics", "Tuning");
+        }),
+        Scene::script("panel-follows-link-none", |stage| {
+            workshop(stage, "Spells", "Tuning");
         }),
         Scene::script("panel-brand-assets-first", |stage| brand(stage, false)),
         Scene::script("panel-brand-assets", |stage| brand(stage, true)),

@@ -117,7 +117,8 @@ components:
 /// How a diagram is made: its source written as a document, the view bound
 /// to it, the room it takes, and what its look must find.
 pub(crate) const DIAGRAMS: &str = r#"# Diagrams
-A diagram (a program's modules, a book's plot threads, a team's hand-offs) is view.diagram, which draws Mermaid from a document under `docs/`:
+When what is drawn is items the project keeps and how they link (its systems and what each depends on), use view.graph over them, never a written diagram that repeats them: `{component: view.graph, bind: {items: [system]}, controllers: [{pack: ctl.select, into: system}]}` is drawn from the items, so it changes when they do, and a click on a node picks that item for the parts beside it.
+A diagram of anything else (a program's modules, a book's plot threads, a team's hand-offs) is view.diagram, which draws Mermaid from a document under `docs/`:
 1. Write it with items__write_doc {"path": "docs/<name>.md", "panel": "<this panel's id>", "text": "<Markdown>"}: a line on what it shows, then one fenced `mermaid` block, the file's text as below, nothing around it. It is parsed first: the answer counts the nodes and edges drawn, and a refusal gives the line, column and what would be right. Name it after the panel: another panel's document is not yours to write.
 2. Bind view.diagram to it (the diagram preset): `bind: {item: file/docs/<name>.md, asset: content}`.
 3. Its look must find nodes and edges drawn, never a blank or "This diagram can't be drawn": fix the document, write it and look again.

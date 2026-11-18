@@ -180,6 +180,25 @@ fn picked_fields_without_the_title_are_headed_by_the_items_title() {
 }
 
 #[test]
+fn a_form_of_an_item_with_no_name_among_its_fields_says_whose_it_is() {
+    // The first proposal's panel: a form of a kind with no name, with
+    // every field shown, read the same whichever item was picked.
+    let numbers = |id: &str| {
+        let item = crate::tests::item("tuning", id, json!({"gravity": 0.5}));
+        let mut bench = ViewBench::new(ModelSlice::Item { item });
+        bench.host.schemas.insert(
+            "tuning".into(),
+            json!({"type": "object", "properties": {"gravity": {"type": "number"}}}),
+        );
+        view_harness(FieldGrid, bench, size())
+    };
+    let harness = numbers("physics");
+    let heading = harness.get_by_label("physics").rect();
+    assert!(heading.top() < harness.get_by_label("Gravity").rect().top());
+    assert!(numbers("movement").query_by_label("movement").is_some());
+}
+
+#[test]
 fn a_fields_prop_naming_a_field_that_is_not_there_skips_it() {
     let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["ghost", "title"]}));
     let harness = view_harness(FieldGrid, bench, size());
