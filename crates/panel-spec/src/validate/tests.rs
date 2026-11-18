@@ -442,6 +442,8 @@ fn selection_bindings() {
         ("view.image_canvas", "{ item: $one, asset: frames }"),
         ("view.gallery", "{ selection: many, asset: nope }"),
         ("view.gallery", "{ linked: [$one, frames] }"),
+        // What the picked item links to.
+        ("view.field_grid", "{ item: $one.frames }"),
     ];
     for (component, bind) in good {
         let props = if component == "view.web" {
@@ -490,6 +492,26 @@ fn selection_bindings() {
             "{ selection: nope }",
             ErrorCode::UnknownSelection,
             "$nope is not a declared selection",
+        ),
+        (
+            "{ item: $one.frame }",
+            ErrorCode::BindingUnresolvable,
+            "game.sprite has no link \"frame\", so $one.frame names no item",
+        ),
+        (
+            "{ item: $nope.frames }",
+            ErrorCode::UnknownSelection,
+            "$nope is not a declared selection",
+        ),
+        (
+            "{ item: $any.whatever }",
+            ErrorCode::BindingUnresolvable,
+            "$any declares no kind, so what it holds can't be checked against what uses it",
+        ),
+        (
+            "{ item: $many.frames }",
+            ErrorCode::ShapeMismatch,
+            "$many holds many items; item: needs one",
         ),
     ];
     // A selection of no kind passes nothing: what it holds is unknown.

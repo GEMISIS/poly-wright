@@ -76,11 +76,14 @@ fn needed(binding: &Binding, needs: &[NeedFirst]) -> bool {
 }
 
 /// The key `item` names with the selections in `state`: its own, or the
-/// first the selection holds.
+/// first the selection it reads holds.
 fn named_key(item: &ItemRef, state: &ViewState) -> Option<String> {
     match item {
         ItemRef::Key(key) => Some(key.clone()),
-        ItemRef::Selection(name) => state.selections.get(name)?.keys().first().cloned(),
+        ItemRef::Selection(name)
+        | ItemRef::Linked {
+            selection: name, ..
+        } => state.selections.get(name)?.keys().first().cloned(),
     }
 }
 
@@ -143,9 +146,18 @@ impl Service {
             return None;
         }
         let sketched = self.sketched_items(needs);
+        let found = |key: &str| sketched.iter().find(|item| item.key == key).cloned();
+        // The item named, or, for what the picked item links to, the first
+        // it links to, when that is sketched too.
         let one = |item: &ItemRef| {
-            let key = named_key(item, &request.state)?;
-            sketched.iter().find(|item| item.key == key).cloned()
+            let named = found(&named_key(item, &request.state)?)?;
+            match item.link() {
+                Some(link) => {
+                    let to = named.refs.get(link).and_then(|to| to.first());
+                    to.and_then(|key| found(key))
+                }
+                None => Some(named),
+            }
         };
         match (&binding.source, slice) {
             (Source::Items { kind, filter }, _) if filter.is_empty() => {

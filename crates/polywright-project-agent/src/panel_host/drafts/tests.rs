@@ -399,6 +399,9 @@ fn a_draft_shows_the_items_its_proposal_sketches_with_their_values() {
             picked(linked("$system", "nothing")),
             request(linked("brand_asset/logo", "tuning")),
             request(linked("game_system/gone", "tuning")),
+            picked(item("$system.tuning")),
+            request(item("$system.tuning")),
+            picked(item("$system.nothing")),
             request(filtered),
             request(part),
         ],
@@ -437,7 +440,18 @@ fn a_draft_shows_the_items_its_proposal_sketches_with_their_values() {
     assert!(matches!(&got[6], ModelSlice::Empty { hint } if hint != ADDED_WHEN_BUILT));
     // A filtered list or a part of a sketched item is not worked out: it
     // says it is added when the panel is built.
-    for later in &got[7..] {
+    // The one item the picked system links to, as a part beside the list
+    // binds it; nothing for no pick or no such link.
+    assert_eq!(
+        got[7],
+        ModelSlice::Item {
+            item: numbers[0].clone()
+        }
+    );
+    for none in &got[8..10] {
+        assert!(matches!(none, ModelSlice::Empty { hint } if hint != ADDED_WHEN_BUILT));
+    }
+    for later in &got[10..] {
         assert_eq!(
             later,
             &ModelSlice::Empty {

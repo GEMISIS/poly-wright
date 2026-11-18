@@ -941,9 +941,10 @@ fn the_header_and_the_tab_strip_stay_put_on_every_tab() {
 fn a_component_s_kind_is_what_its_binding_says_never_its_rows() {
     let yaml = "panel_id: p
 title: P
-layout: { grid: { rows: 2, cols: 8, cells: [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] } }
+layout: { grid: { rows: 1, cols: 19, cells: [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s] } }
 selections:
   asset: { kind: brand_asset, cardinality: one, default: first }
+  lvl: { kind: level, cardinality: one, default: first }
   any: { cardinality: one, default: first }
 components:
   - { slot: a, component: view.table, bind: { items: [file] } }
@@ -962,6 +963,9 @@ components:
   - { slot: n, component: view.table, bind: { linked: [ghost/x, tiles] } }
   - { slot: o, component: view.table, bind: { linked: [$any, tiles] } }
   - { slot: p, component: view.table, bind: { linked: [level/one, when] } }
+  - { slot: q, component: view.item_card, bind: { item: $lvl.tiles } }
+  - { slot: r, component: view.item_card, bind: { item: $asset.tiles } }
+  - { slot: s, component: view.item_card, bind: { item: $nowhere.tiles } }
 ";
     let mut host = FakeHost::default();
     host.schemas.insert(
@@ -999,6 +1003,11 @@ components:
             None,
             None,
             None,
+            None,
+            None,
+            // What the picked item links to: the kind its link declares,
+            // unknown for a kind with no schema or no selection.
+            said("tileset"),
             None,
             None
         ]

@@ -18,6 +18,23 @@ fn item_refs() {
     assert_eq!(ItemRef::parse("a/b").selection(), None);
     assert_eq!(ItemRef::parse("$x").selection(), Some("x"));
     assert_eq!(ItemRef::Selection("x".into()).to_string(), "$x");
+    // `$name.link` is what the selection's item links to.
+    let linked = ItemRef::parse("$system.tuning");
+    assert_eq!(
+        linked,
+        ItemRef::Linked {
+            selection: "system".into(),
+            link: "tuning".into()
+        }
+    );
+    assert_eq!(linked.selection(), Some("system"));
+    assert_eq!(linked.link(), Some("tuning"));
+    assert_eq!(linked.to_string(), "$system.tuning");
+    assert_eq!(ItemRef::parse("$x").link(), None);
+    // A key with a dot in it is a key.
+    assert_eq!(ItemRef::parse("game.sprite/hero").selection(), None);
+    let reads = Binding::new(Source::Item(linked));
+    assert_eq!(reads.selections(), ["system"]);
     assert_eq!(json!(ItemRef::Key("a/b".into())), json!("a/b"));
     assert_eq!(
         serde_json::from_value::<ItemRef>(json!("$s")).unwrap(),

@@ -223,6 +223,23 @@ fn a_part_bound_to_nothing_known_edits_no_kind() {
     // A link no kind declares edits no kind.
     let reached = reach(&Catalog::builtin(), &spec, &BTreeMap::new());
     assert!(reached.edited.is_empty());
+    // What a picked item links to is of the kind its link points at too;
+    // of no kind when its selection is undeclared or of any kind.
+    let followed = |selections: &str| {
+        let text = format!(
+            "panel_id: p\ntitle: P\nlayout: a\nselections:\n{selections}components:\n  - slot: \
+             a\n    component: view.field_grid\n    bind: {{ item: $foe.friends }}\n    \
+             controllers: [ctl.field_edit]\n"
+        );
+        let spec = panel_spec::yaml::parse_panel(&text).unwrap();
+        reach(&Catalog::builtin(), &spec, &links).edited
+    };
+    assert_eq!(
+        followed("  foe: { kind: enemy }\n"),
+        BTreeSet::from(["ally".to_string()])
+    );
+    assert!(followed("  foe: {}\n").is_empty());
+    assert!(followed("  other: { kind: enemy }\n").is_empty());
 }
 
 /// The hop game's level editor as its writer wrote it: a tile map bound to

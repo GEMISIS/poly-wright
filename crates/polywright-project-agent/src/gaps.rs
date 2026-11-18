@@ -444,6 +444,10 @@ pub(crate) fn bound_kind(
     let kind_of = |item: &ItemRef| match item {
         ItemRef::Key(key) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
         ItemRef::Selection(name) => spec.selections.get(name)?.kind.clone(),
+        ItemRef::Linked { selection, link } => {
+            let from = spec.selections.get(selection)?.kind.clone()?;
+            links.get(&(from, link.clone())).cloned()
+        }
     };
     match &binding.source {
         Source::Items { kind, .. } => Some(kind.clone()),

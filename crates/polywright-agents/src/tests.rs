@@ -5232,7 +5232,11 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // when to use one. A panel asked for "to work on the game" came out
     // as source files in tabs, then as four fixed-prompt buttons, because
     // the guide said "the fewest that do the job" and showed neither.
-    assert!(guide.len() < 26_800, "{} bytes", guide.len());
+    // And a few sentences for `$name.link`, the item a picked one links
+    // to: a panel's tuning tab was bound to one fixed item, beside a list
+    // it never followed, because nothing else could be written.
+    assert!(guide.len() < 27_200, "{} bytes", guide.len());
+    assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));
     assert!(guide.contains("`input` gives it a request box above it"));
     assert!(guide.contains("never a row of buttons with prompts you guessed"));
     assert!(guide.contains("A preset is where a panel starts, never all it may hold"));
