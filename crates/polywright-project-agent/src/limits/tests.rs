@@ -74,7 +74,7 @@ fn seen_short() -> Limits {
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),
-        Utc::now(),
+        Timestamp::now(),
     );
     limits
 }
@@ -156,7 +156,7 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     // A clip is held to what the video model was seen to make the same.
     let clips = project(60, vec![muse(), veo()], {
         let mut limits = Limits::new();
-        note_take(&mut limits, "veo-3.1-fast", (12.0, 8.0), Utc::now());
+        note_take(&mut limits, "veo-3.1-fast", (12.0, 8.0), Timestamp::now());
         limits
     });
     let cutscene: KindDef = toml::from_str(CUTSCENE).unwrap();
@@ -585,7 +585,7 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
 /// lyria-002 54.9 s of 45 asked.
 fn seen_both_ways() -> Limits {
     let mut limits = seen_short();
-    note_take(&mut limits, "lyria-002", (45.0, 54.9), Utc::now());
+    note_take(&mut limits, "lyria-002", (45.0, 54.9), Timestamp::now());
     limits
 }
 
@@ -666,7 +666,7 @@ fn a_landing_that_can_t_be_measured_still_drops_an_overrun_it_shows_wrong() {
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 70.0),
-        Utc::now(),
+        Timestamp::now(),
     );
     let unit = project(60, vec![muse(), lyria()], limits);
     let (catalog, _) = unit.service.kinds().unwrap();
@@ -741,8 +741,8 @@ fn a_dispatch_at_a_length_a_model_landed_before_is_not_refused_after_one_miss_th
     // Live run 11: lyria-002 made 48.17 s of 45 s, then 54.9 s of the same
     // 45 s; the clip model makes up to 30.8 s.
     let mut limits = seen_short();
-    note_take(&mut limits, "lyria-002", (45.0, 48.17), Utc::now());
-    note_take(&mut limits, "lyria-002", (45.0, 54.9), Utc::now());
+    note_take(&mut limits, "lyria-002", (45.0, 48.17), Timestamp::now());
+    note_take(&mut limits, "lyria-002", (45.0, 54.9), Timestamp::now());
     let unit = project(45, vec![muse(), lyria(), lyria_002()], limits.clone());
     assert_eq!(
         unit.service
@@ -760,7 +760,7 @@ fn a_dispatch_at_a_length_a_model_landed_before_is_not_refused_after_one_miss_th
     );
     // A correction under the landed length: neither the designer nor a
     // run is told it made 45 s.
-    documented::correct(&mut limits, "lyria-002", 30.0, Utc::now());
+    documented::correct(&mut limits, "lyria-002", 30.0, Timestamp::now());
     let corrected = project(45, vec![muse(), lyria(), lyria_002()], limits);
     let told = corrected.service.known_limits();
     assert_eq!(told["lyria-002"].get("made"), None, "{told}");
@@ -781,9 +781,9 @@ fn a_dispatch_under_what_every_model_makes_is_refused_with_the_least_and_no_segm
         &mut limits,
         "lyria-3-clip-preview",
         (10.0, 30.8),
-        Utc::now(),
+        Timestamp::now(),
     );
-    note_take(&mut limits, "lyria-002", (45.0, 54.9), Utc::now());
+    note_take(&mut limits, "lyria-002", (45.0, 54.9), Timestamp::now());
     let unit = project(20, vec![muse(), lyria(), lyria_002()], limits);
     let refused = unit
         .service
@@ -815,7 +815,7 @@ fn a_model_with_no_record_on_the_side_that_matters_is_tried() {
         &mut limits,
         "lyria-3-clip-preview",
         (30.0, 40.0),
-        Utc::now(),
+        Timestamp::now(),
     );
     let unit = project(90, vec![muse(), lyria()], limits);
     assert_eq!(
@@ -920,9 +920,9 @@ fn a_take_that_lands_after_the_stage_moved_clears_the_record_of_the_model_that_m
         &mut limits,
         "lyria-3-clip-preview",
         (50.0, 70.0),
-        Utc::now(),
+        Timestamp::now(),
     );
-    note_take(&mut limits, "lyria-002", (50.0, 70.0), Utc::now());
+    note_take(&mut limits, "lyria-002", (50.0, 70.0), Timestamp::now());
     let (unit, task, catalog, pond) = moved(limits);
     unit.rig
         .backend
@@ -967,7 +967,7 @@ fn a_take_whose_run_can_t_say_which_model_made_it_teaches_nothing_and_clears_not
         &mut limits,
         "lyria-3-clip-preview",
         (50.0, 70.0),
-        Utc::now(),
+        Timestamp::now(),
     );
     let (unit, mut task, catalog, pond) = moved(limits.clone());
     let part = (&catalog, &pond, "music");

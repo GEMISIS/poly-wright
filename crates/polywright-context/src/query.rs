@@ -281,6 +281,33 @@ impl Resolver<'_> {
         match item {
             ItemRef::Key(key) => Some(key.clone()),
             ItemRef::Selection(name) => self.view.selected(name).first().cloned(),
+            ItemRef::Linked { selection, link } => {
+                let from = self.item(self.view.selected(selection).first()?).ok()?;
+                let to = from.refs.iter().find(|to| &to.name == link)?;
+                Some(format!("{}/{}", to.kind.as_str(), to.id.0))
+            }
+        }
+    }
+
+    /// The empty slice of `item`, which names no item now: an empty
+    /// selection says to pick, and a picked item that links to nothing
+    /// through the link followed says so, by its name.
+    fn none(&self, item: &ItemRef) -> ModelSlice {
+        let from = item
+            .selection()
+            .and_then(|name| self.view.selected(name).first());
+        let from = from.and_then(|key| self.item(key).ok());
+        match (item.link(), from) {
+            (Some(link), Some(from)) => {
+                let title = ["title", "name"]
+                    .into_iter()
+                    .find_map(|field| from.fields.get(field)?.as_str())
+                    .map_or_else(|| from.id.0.clone(), str::to_owned);
+                ModelSlice::Empty {
+                    hint: format!("No {link} for {title} yet"),
+                }
+            }
+            _ => empty(item),
         }
     }
 
@@ -349,7 +376,7 @@ impl Resolver<'_> {
             }
             Source::Item(item) => {
                 let Some(key) = self.key(item) else {
-                    return Ok(empty(item));
+                    return Ok(self.none(item));
                 };
                 let record = self.item(&key)?;
                 let item = self.slice(&record);
@@ -411,7 +438,7 @@ impl Resolver<'_> {
             }
             Source::Linked { from, link } => {
                 let Some(key) = self.key(from) else {
-                    return Ok(empty(from));
+                    return Ok(self.none(from));
                 };
                 let record = self.item(&key)?;
                 let items = self.linked(&record, link)?;
@@ -421,7 +448,7 @@ impl Resolver<'_> {
             }
             Source::Field { item, path } => {
                 let Some(key) = self.key(item) else {
-                    return Ok(empty(item));
+                    return Ok(self.none(item));
                 };
                 let record = self.item(&key)?;
                 let value = Value::Object(record.fields.clone())
@@ -470,7 +497,7 @@ impl Resolver<'_> {
         let item = match &filter.item {
             Some(item) => match self.key(item) {
                 Some(key) => Some(key),
-                None => return Ok(empty(item)),
+                None => return Ok(self.none(item)),
             },
             None => None,
         };

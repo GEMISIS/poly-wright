@@ -71,11 +71,13 @@ use serde_json::{Value, json};
 
 use crate::{
     AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
-    LIMIT_SCOUT_ID, PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    ITEM_WRITER_ID, LIMIT_SCOUT_ID, PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID,
+    SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
 const INVESTIGATOR: &str = include_str!("graphs/investigator.toml");
+const ITEM_WRITER: &str = include_str!("graphs/item_writer.toml");
 const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
@@ -386,6 +388,20 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
              user whenever the answer is in the files but takes more than a few reads to find.",
             true,
             INVESTIGATOR,
+        ),
+        specialist(
+            ITEM_WRITER_ID,
+            "Item writer",
+            "Makes and changes the project's items from other items or from words, through \
+             the store alone: it copies an item into a new one or onto another, of the same \
+             kind or another, mapping the fields, files and links the other kind keeps and \
+             setting what the task changes on the way, and fills an item's fields and links. \
+             Give it what to take from in `copy`, what to change in `items` or `target`, and \
+             the kind to make in the task. For a plain copy that changes nothing, use \
+             copy_item yourself. It writes no files and makes no media: a part it can't carry \
+             it reports, for the agent that makes that kind's media.",
+            false,
+            ITEM_WRITER,
         ),
         with_rules(specialist(
             SCAFFOLDER_ID,

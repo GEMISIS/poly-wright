@@ -555,3 +555,21 @@ fn plurals_read_as_english() {
     assert_eq!(plural("day"), "days");
     assert_eq!(plural("y"), "ys");
 }
+
+#[test]
+fn a_list_marked_unique_by_a_name_holds_each_name_once() {
+    let schema = json!({"type": "array", "x-unique": "name",
+        "items": {"type": "object", "properties": {"name": {"type": "string"}}}});
+    assert_eq!(check(&schema), Ok(()));
+    let rows = json!([
+        {"name": "grass"}, {"name": ""}, {"name": "sand"}, {"name": ""}, {}, {"name": "grass"}
+    ]);
+    assert_eq!(
+        messages(schema.clone(), rows),
+        ["/5/name: \"grass\" is used again: each needs its own name"]
+    );
+    assert_eq!(
+        messages(schema, json!([{"name": "a"}, {"name": "b"}])),
+        Vec::<String>::new()
+    );
+}

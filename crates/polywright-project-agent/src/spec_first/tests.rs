@@ -9,6 +9,7 @@ use polywright_backend::TurnItem;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
@@ -863,7 +864,7 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
             said,
             "The project's kinds have no mosaic kind any more, so mosaic/forest-temple's sheet \
              can't be made. Undo the change that removed it in History, or ask for a panel for \
-             mosaic items, which has the kind designed again for you to add."
+             mosaic items: its proposal lists the kind for you to approve with the panel."
         );
     }
     let gone_part = SpecGap {
@@ -1127,7 +1128,7 @@ fn plan_record(status: TaskStatus) -> TaskRecord {
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result: None,

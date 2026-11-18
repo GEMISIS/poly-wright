@@ -180,6 +180,25 @@ fn picked_fields_without_the_title_are_headed_by_the_items_title() {
 }
 
 #[test]
+fn a_form_of_an_item_with_no_name_among_its_fields_says_whose_it_is() {
+    // The first proposal's panel: a form of a kind with no name, with
+    // every field shown, read the same whichever item was picked.
+    let numbers = |id: &str| {
+        let item = crate::tests::item("tuning", id, json!({"gravity": 0.5}));
+        let mut bench = ViewBench::new(ModelSlice::Item { item });
+        bench.host.schemas.insert(
+            "tuning".into(),
+            json!({"type": "object", "properties": {"gravity": {"type": "number"}}}),
+        );
+        view_harness(FieldGrid, bench, size())
+    };
+    let harness = numbers("physics");
+    let heading = harness.get_by_label("physics").rect();
+    assert!(heading.top() < harness.get_by_label("Gravity").rect().top());
+    assert!(numbers("movement").query_by_label("movement").is_some());
+}
+
+#[test]
 fn a_fields_prop_naming_a_field_that_is_not_there_skips_it() {
     let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["ghost", "title"]}));
     let harness = view_harness(FieldGrid, bench, size());
@@ -813,4 +832,48 @@ fn a_length_is_measured_on_the_sound_not_the_cover_beside_it() {
         timed.iter().all(|ask| ask == "track/loop@audio#1"),
         "{timed:?}"
     );
+}
+
+#[test]
+fn a_value_its_field_refuses_is_said_by_the_field_in_words_and_held() {
+    // A mistyped value was sent, refused, and shown as an error over the
+    // panel quoting the field's pattern.
+    let mut bench = editable(ModelSlice::Item {
+        item: crate::tests::item("pet", "rex", json!({"tag": "rex", "age": 3})),
+    });
+    bench.host.schemas.insert(
+        "pet".into(),
+        json!({"type": "object", "properties": {
+            "tag": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+            "age": {"type": "integer", "minimum": 1},
+            "note": {"type": "string", "minLength": 2}
+        }}),
+    );
+    let mut harness = view_harness(FieldGrid, bench, size());
+    // Nothing typed, nothing said: a field left empty is no value.
+    assert!(harness.query_by_label_contains(HELD).is_none());
+    harness.get_text_input("rex").focus();
+    harness.run_ok();
+    harness.get_text_input("rex").type_text(" Two");
+    harness.run_ok();
+    harness.key_press(egui::Key::Enter);
+    harness.run_ok();
+    assert!(
+        harness
+            .query_by_label_contains("Use lowercase letters, digits, _ or -")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("does not match").is_none());
+    assert!(edits(&harness).is_empty());
+    // One that fits is sent as before.
+    let field = crate::fields::from_schema(&json!({"properties": {
+        "tag": {"type": "string", "pattern": "^[a-z]+$"},
+        "on": {"type": "boolean"}
+    }}));
+    assert_eq!(Grid::problem(&field[1], &json!("ok")), None);
+    assert!(Grid::problem(&field[1], &json!("Not ok")).is_some());
+    assert_eq!(Grid::problem(&field[1], &Value::Null), None);
+    assert_eq!(Grid::problem(&field[0], &json!("yes")), None);
+    let guessed = crate::fields::from_values(json!({"tag": "x"}).as_object().unwrap());
+    assert_eq!(Grid::problem(&guessed[0], &json!(3)), None);
 }

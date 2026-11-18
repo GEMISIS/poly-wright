@@ -36,7 +36,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use polywright_backend::tools::{
-    CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, PROPOSE_PROJECT, PROPOSE_STRUCTURE,
+    CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, PROPOSE_PANEL, PROPOSE_PROJECT,
+    PROPOSE_STRUCTURE,
 };
 use polywright_core::ConversationId;
 use polywright_core::task::{TaskRecord, TaskStatus};
@@ -79,12 +80,13 @@ const SETUP_CALLS: &str = "setup-";
 /// propose what starts one when accepted (the project's scaffolder, the
 /// first step's panels). `run_job` is not here: it refuses every turn the
 /// user's own words did not begin.
-pub(crate) const STARTS_TASKS: [&str; 5] = [
+pub(crate) const STARTS_TASKS: [&str; 6] = [
     DISPATCH_SPECIALIST,
     FOLLOW_UP_TASK,
     CREATE_SPECIALIST,
     PROPOSE_PROJECT,
     PROPOSE_STRUCTURE,
+    PROPOSE_PANEL,
 ];
 
 /// What a tool of [`STARTS_TASKS`] answers in a turn begun by news of a
@@ -121,8 +123,7 @@ pub(crate) struct Failure {
 ///   creator): the result is that call's answer already.
 /// - A caller that is not the Project Agent's dispatch ([`After::Report`]):
 ///   a part of setting up ([`After::Setup`]), a proposed agent's design
-///   ([`After::Starting`]), a panel request's step through the model
-///   designer, which reports itself ([`After::Kinds`]).
+///   ([`After::Starting`]).
 /// - A dispatch made for setting up: the live view's client (its own step
 ///   says how it ended, [`part_of`]) and the panels refreshed for what
 ///   setting up added ([`SETUP_CALLS`]).
@@ -130,9 +131,6 @@ pub(crate) struct Failure {
 /// - A landing that found parts breaking their contract: they are sent for
 ///   repair, which reports for itself, or reported at once
 ///   ([`Checked::findings`]).
-/// - A panel request whose panel designer found kinds missing (`routed`):
-///   it goes on through the model designer, and that route speaks, starting
-///   or with its report ([`Service::routes_on`]).
 /// - A failure that opened a request to the user for a model (`asked`: its
 ///   models were gone and none is left, or its provider refused what the
 ///   model makes): the request's card speaks. One the user declined before
@@ -141,7 +139,7 @@ pub(crate) fn failure_news(
     caller: Option<&Caller>,
     record: &TaskRecord,
     checked: &Checked,
-    (routed, asked): (bool, bool),
+    asked: bool,
 ) -> Option<Failure> {
     let TaskStatus::Failed { message } = &record.status else {
         return None;
@@ -154,7 +152,7 @@ pub(crate) fn failure_news(
         .as_ref()
         .and_then(|landing| landing.items.as_ref());
     let repair = plan.is_some_and(|plan| plan.repairing.is_some());
-    if setup || repair || routed || asked || !checked.findings.is_empty() {
+    if setup || repair || asked || !checked.findings.is_empty() {
         return None;
     }
     Some(Failure {
@@ -196,16 +194,14 @@ pub(crate) fn drop_left_news(queue: &mut VecDeque<Queued>, open: bool) {
 impl Service {
     /// [`failure_news`] of `record`, which ended for `caller` with its
     /// landing having `checked` its parts and its failure having `asked`
-    /// the user for a model or not, read before its end carries a panel
-    /// request on ([`Service::routes_on`]).
+    /// the user for a model or not.
     pub(crate) fn failed_task_news(
         &self,
         (caller, asked): (Option<&Caller>, bool),
         record: &TaskRecord,
         checked: &Checked,
     ) -> Option<Failure> {
-        let routed = self.routes_on(record);
-        failure_news(caller, record, checked, (routed, asked))
+        failure_news(caller, record, checked, asked)
     }
 
     /// Tell the Project Agent of `failure` ([`failure_news`]) in the

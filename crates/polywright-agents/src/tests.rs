@@ -8,8 +8,8 @@ use polywright_backend::tools::{
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
     DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK, FieldType,
     FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MERGE_ITEMS,
-    MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
-    PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposeProjectArgs,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PANEL, PROPOSE_PROJECT,
+    PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposePanelArgs, ProposeProjectArgs,
     ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     RUN_JOB, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, RunJobArgs,
@@ -30,6 +30,7 @@ use super::*;
 mod blueprints;
 mod caps;
 mod explorer;
+mod proposer;
 mod resolver;
 mod setup;
 mod stable;
@@ -276,6 +277,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "acceptance": ["npm test passes", "A todo without a date still renders"],
             "live_view": false,
             "items": ["shot/opening", "character/mira"],
+            "copy": ["enemy/red-slime"],
             "target": "shot/opening",
             "new_panels": [],
             "focus": "the todo list's UI",
@@ -326,7 +328,10 @@ fn every_project_agent_tool_matches_its_argument_type() {
     let new_panels = &dispatch.parameters["properties"]["new_panels"];
     assert_eq!(new_panels["maxItems"], 6);
     let says = new_panels["description"].as_str().unwrap();
-    assert!(says.contains("one per distinct tool or editor"), "{says}");
+    assert!(
+        says.contains("A new panel goes through propose_panel"),
+        "{says}"
+    );
     let seven = json!({"specialist": "panel_designer", "title": "t", "task": "t",
         "new_panels": ["a", "b", "c", "d", "e", "f", "g"]});
     assert!(check(&dispatch.parameters, &seven, "seven").is_err());
@@ -359,6 +364,25 @@ fn every_project_agent_tool_matches_its_argument_type() {
         &tools,
         KEEP_ATTACHMENT,
         json!({"attachment": "attachment/drop", "kind": "character", "item": "mira", "slot": "sheet"}),
+    );
+    holds::<polywright_backend::tools::CopyItemArgs>(
+        &tools,
+        polywright_backend::tools::COPY_ITEM,
+        json!({
+            "from": "enemy/red-slime",
+            "kind": "boss",
+            "id": "red-king",
+            "fields": ["hp"],
+            "parts": ["*"],
+            "links": [],
+            "map": {"fields": {"hp": "health"}, "parts": {"sprite": "body"}, "links": {}},
+            "set": {"name": "Red King"}
+        }),
+    );
+    holds::<polywright_backend::tools::CopyItemArgs>(
+        &tools,
+        polywright_backend::tools::COPY_ITEM,
+        json!({"from": "enemy/red-slime", "onto": "enemy/blue-slime"}),
     );
     holds::<SaveItemArgs>(
         &tools,
@@ -456,12 +480,32 @@ fn every_tool_schema_is_one_a_model_api_takes() {
 #[test]
 fn the_project_agent_has_no_way_to_write_a_panel() {
     let catalog = catalog();
-    let tools = &catalog.project_agent.tools;
-    assert!(tools.iter().all(|tool| tool.name != "propose_panel"));
-    // The panel format is the designer's, not the Project Agent's.
+    // The panel format is the designer's and the proposer's, not the
+    // Project Agent's.
     let instructions = &catalog.project_agent.instructions;
     assert!(!instructions.contains(&crate::guide::panel_guide()));
-    assert!(!instructions.contains("propose_panel"));
+    // Its one way to a new panel opens a proposal, which takes what the
+    // user wants and what was found: no spec, no layout, no limits.
+    let tools = &catalog.project_agent.tools;
+    let propose = tools
+        .iter()
+        .find(|tool| tool.name == PROPOSE_PANEL)
+        .unwrap();
+    let properties = propose.parameters["properties"].as_object().unwrap();
+    let taken: Vec<&str> = properties.keys().map(String::as_str).collect();
+    assert_eq!(taken, ["findings", "goal", "panel"]);
+    assert_eq!(propose.parameters["required"], json!(["goal"]));
+    holds::<ProposePanelArgs>(
+        tools,
+        PROPOSE_PANEL,
+        json!({"goal": "play the game", "panel": "gameplay", "findings": "run.sh starts it"}),
+    );
+    // The instructions route a new panel and a rework to it, and never
+    // to the designer.
+    assert!(instructions.contains("call propose_panel with what they asked for"));
+    assert!(
+        instructions.contains("never dispatch the `panel_designer` for a new panel or a rework")
+    );
 }
 
 #[test]
@@ -761,6 +805,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
             SAVE_ITEM,
+            polywright_backend::tools::COPY_ITEM,
             FIND_ITEMS,
             MERGE_ITEMS,
             PLACE_OUTPUT,
@@ -769,7 +814,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             PANEL_VERSIONS,
             RESTORE_PANEL,
             REPORT_BUG,
-            PROPOSE_STRUCTURE
+            PROPOSE_STRUCTURE,
+            PROPOSE_PANEL
         ]
     );
     assert_eq!(
@@ -878,15 +924,16 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "their conversation would be included",
         "exclude it in the Report dialog",
         "never say a report was filed",
-        "dispatch the `panel_designer`",
+        "call propose_panel with what they asked for and what you found",
         "Make a panel that",
         "name the panel's id in the task",
         "never a message through chat",
         "`agent` sink",
-        "read it with read_panel; to change it, dispatch the `panel_designer`",
-        "You never write a panel yourself, however small",
+        "A small change to a panel that exists you make yourself with edit_panel",
+        "Read the panel first with read_panel, and never rebuild it from memory",
+        "PolyWright refuses an edit that reworks the panel",
         "tell the user plainly what went wrong",
-        "Never ask it to rebuild a panel from memory",
+        "It changes that panel in place, adds none, and reads the panel as it is",
         "restore the matching one with restore_panel",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
@@ -979,26 +1026,31 @@ fn the_project_agent_asks_before_dispatching_an_unclear_request() {
         "The specialists ask the user too, under the same rules",
         "Call check_environment when the answer depends on the user's own setup",
         "the panels in the `panels` context",
-        "or each new panel you name in `new_panels` (one per distinct tool or editor",
     ] {
         at(phrase);
     }
     assert!(at("# Information before questions") < at("Before you dispatch any task"));
-    // A panel: what it shows, its data and its controls, asked about first.
+    // A panel is agreed as a proposal, whatever the user's autonomy: the
+    // Project Agent opens it and asks nothing the proposer will.
     for phrase in [
-        "first make sure you know what it should show, where its data comes from, and what its controls do",
-        "Look first: the project's files, check_environment, and the panels that exist",
-        "make a panel to deploy to AWS",
-        "one-way doors always",
-        "Autonomous decides, records the assumption with record_assumption, and keeps it revertible",
-        "and the answers and assumptions it rests on",
+        "A panel is agreed with the user before it is built",
+        "builds nothing until they press Build it",
+        "never ask the questions the proposer will ask",
+        "Look first only as far as it helps the proposer",
+        "One panel per proposal",
+        "the proposer asks which account, which service and what the button may do",
     ] {
         at(phrase);
     }
-    assert!(
-        at("ask before dispatching: one-way doors always")
-            < at("Then dispatch the `panel_designer`")
-    );
+    // What a panel that touches an account may do is asked by the proposer.
+    let proposer = &catalog.panel_proposer.instructions;
+    for phrase in [
+        "a panel to deploy to AWS",
+        "ask which account, which service and what each button may do",
+        "never from a guess",
+    ] {
+        assert!(proposer.contains(phrase), "says {phrase:?}");
+    }
 }
 
 #[test]
@@ -1133,7 +1185,7 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
     assert!(!text.contains("recurring in this project"));
     assert!(!text.contains("For a small panel you can write yourself"));
     let read = &tool(&catalog.project_agent.tools, READ_PANEL).description;
-    assert!(read.contains("dispatch the panel_designer"), "{read}");
+    assert!(read.contains("a rework with propose_panel"), "{read}");
 }
 
 #[test]
@@ -1225,7 +1277,7 @@ fn the_project_agent_makes_a_mock_s_change_in_the_real_source() {
         "`[change request from panel \"<title>\" (<id>) ...] ...`",
         "Dispatch a task that makes the change in the project's real source",
         "not only for code",
-        "follow it up with the `panel_designer` (follow_up_task) to redraw the mock",
+        "follow it up with the `panel_designer` (follow_up_task), naming the mock's panel id in the task, to redraw the mock",
         "Never only edit the mock.",
         // What landed is what the task says landed.
         "What landed is what the task's card and its report (task_status) say landed",
@@ -1247,12 +1299,17 @@ fn the_project_agent_never_assumes_a_project_is_software() {
         "the user's partner for this project",
         "You don't do the work yourself",
         "\"keep the intro under a minute\"",
-        // A visual editor is drawn natively where it can be, never as
-        // number inputs.
-        "a raster for pixel art, a tile grid for maps",
-        "never tell it to make do with a table or number inputs",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    // A visual editor is drawn natively where it can be, never as number
+    // inputs: the proposer's to say, who drafts the panel.
+    let proposer = &catalog.panel_proposer.instructions;
+    for phrase in [
+        "a raster for pixel art, a tile grid for maps",
+        "never make do with a table or number inputs",
+    ] {
+        assert!(proposer.contains(phrase), "says {phrase:?}");
     }
     for skew in ["building this product", "write code yourself", "App.tsx"] {
         assert!(!text.contains(skew), "{skew}");
@@ -1573,6 +1630,10 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         (CONFLICT_RESOLVER_ID, "report") => setup(Fast, None, "low"),
         (INVESTIGATOR_ID, "investigate") => setup(Open, None, "medium"),
         (INVESTIGATOR_ID, "report") => setup(Fast, None, "low"),
+        // Mapping one kind's fields onto another's is well defined once
+        // the two are read.
+        (crate::ITEM_WRITER_ID, "write") => setup(Defined, None, "medium"),
+        (crate::ITEM_WRITER_ID, "report") => setup(Fast, None, "low"),
         (JOB_DERIVER_ID, "study") => setup(Open, None, "medium"),
         (JOB_DERIVER_ID, "jobs") => setup(Fast, None, "low"),
         (MODEL_DESIGNER_ID, "design") => setup(Open, None, "medium"),
@@ -1735,7 +1796,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn the_specialists_are_the_contracted_five() {
+fn the_specialists_are_the_contracted_six() {
     let catalog = catalog();
     let found: Vec<(&str, &str, bool)> = catalog
         .specialists
@@ -1747,6 +1808,7 @@ fn the_specialists_are_the_contracted_five() {
         [
             (CODER_ID, "Coder", false),
             (INVESTIGATOR_ID, "Investigator", true),
+            (crate::ITEM_WRITER_ID, "Item writer", false),
             (SCAFFOLDER_ID, "Project setup", false),
             (PANEL_DESIGNER_ID, "Panel designer", false),
             (MEDIA_EDITOR_ID, "Media editor", false),
@@ -1841,16 +1903,34 @@ fn every_graph_is_a_well_formed_inline_graph() {
         }
         // Every specialist that may touch the project's media hears which
         // models and agents make it.
-        if [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID].contains(&id.as_str()) {
+        let hears = [
+            CODER_ID,
+            INVESTIGATOR_ID,
+            crate::ITEM_WRITER_ID,
+            SCAFFOLDER_ID,
+            PANEL_DESIGNER_ID,
+        ];
+        if hears.contains(&id.as_str()) {
             expected.push(MEDIA_INPUT);
         }
         expected.push(AUTONOMY_INPUT);
         // Items are dispatched to these four: what a dispatch sends is named.
         // A panel's button sends the three the Project Agent dispatches a
         // selection and a scope too.
-        let takes_items = [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID];
+        let takes_items = [
+            CODER_ID,
+            INVESTIGATOR_ID,
+            crate::ITEM_WRITER_ID,
+            SCAFFOLDER_ID,
+            PANEL_DESIGNER_ID,
+        ];
         if takes_items.contains(&id.as_str()) {
-            expected.extend([ITEMS_INPUT, PANEL_INPUT]);
+            expected.push(ITEMS_INPUT);
+            // The item writer is handed what a task copies from, too.
+            if id == crate::ITEM_WRITER_ID {
+                expected.push("copied");
+            }
+            expected.push(PANEL_INPUT);
             if id != PANEL_DESIGNER_ID {
                 expected.extend(["selection", "scope"]);
             }
@@ -1863,7 +1943,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
         }
         // The working agents take a focus in words, and the project map as
         // orientation.
-        if [CODER_ID, INVESTIGATOR_ID].contains(&id.as_str()) {
+        if [CODER_ID, INVESTIGATOR_ID, crate::ITEM_WRITER_ID].contains(&id.as_str()) {
             expected.extend(["focus", PROJECT_MAP_INPUT]);
         }
         assert_eq!(input_names, expected, "{id}: inputs");
@@ -2211,12 +2291,17 @@ fn live_views_are_proposed_with_evidence_and_their_client_is_asked_for() {
     for words in [
         "# Live views of the user's app",
         "search_files for `PIPEUI_VIEW`",
-        "whatever their autonomy",
-        "dispatch the `coder` with live_view true",
-        "`polywright surface-test -- <the run command>` passes",
-        "follow it up with the `panel_designer`",
+        "call propose_panel for the panel and say in `findings`",
+        "something the project needs first",
+        "the user sees that before anything is added",
+        "building the panel has the `coder` add the client first",
+        "dispatch the `coder` with live_view true and the panel's error",
     ] {
         assert!(agent.contains(words), "instructions: {words}");
+    }
+    // The client is no longer asked for and built from chat, panel after.
+    for gone in ["4. When they agree", "5. When the coder's task finishes"] {
+        assert!(!agent.contains(gone), "instructions: {gone}");
     }
 }
 
@@ -3819,6 +3904,7 @@ fn askers(id: &str) -> &'static [&'static str] {
         SCAFFOLDER_ID => &["plan"],
         PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
+        crate::ITEM_WRITER_ID => &["write"],
         AGENT_CREATOR_ID => &["study"],
         _ => &[],
     }
@@ -4558,6 +4644,32 @@ fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
 }
 
 #[test]
+fn a_panel_that_cannot_be_built_is_said_never_forced_through() {
+    // The plan stage ends with what is missing, and nothing takes the
+    // panel's place; its report promises nothing about the kinds.
+    let catalog = catalog();
+    let graph = specialist(&catalog, PANEL_DESIGNER_ID).graph.to_string();
+    let graph = graph.replace("\\n", " ");
+    for told in [
+        "The task then ends saying which kinds are missing and why, and nothing is added",
+        "Never plan a lesser panel in its place to have something to show.",
+        "never say anything will be done about the kinds",
+    ] {
+        assert!(graph.contains(told), "{told}");
+    }
+    assert!(
+        !graph.contains("carries the request on"),
+        "the hand-off is gone"
+    );
+    // And the Project Agent, told of it, makes up for nothing.
+    let said = &catalog.project_agent.instructions;
+    assert!(said.contains(
+        "could not build it: say exactly that and why, and never make up for it with \
+         edit_panel, another dispatch or a lesser panel"
+    ));
+}
+
+#[test]
 fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     let catalog = catalog();
     let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
@@ -4742,6 +4854,29 @@ fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
 }
 
 #[test]
+fn the_panel_guides_graph_of_items_passes_the_check() {
+    use panel_spec::model::{KindInfo, MemoryModel};
+    use panel_spec::shape::Shape;
+    let (_, part) = guide::DIAGRAMS
+        .split_once("never a written diagram that repeats them: `")
+        .unwrap();
+    let (part, _) = part.split_once('`').unwrap();
+    let text = format!(
+        "panel_id: p\ntitle: P\nlayout: {{split: {{direction: horizontal, a: map, b: one}}}}\n\
+         selections:\n  system: {{kind: system, default: first}}\ncomponents:\n  - {}\n  - \
+         {{slot: one, component: view.field_grid, bind: {{item: $system}}, controllers: [ctl.field_edit]}}\n",
+        part.replacen('{', "{slot: map, ", 1)
+    );
+    let spec = panel_spec::yaml::parse_panel(&text).unwrap();
+    let system =
+        KindInfo::new(Shape::record([("name", Shape::Text)])).link("needs", Some("system"));
+    let model = MemoryModel::new().with_kind("system", system);
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    let found = panel_spec::validate::validate_all(&spec, &catalog, &model, &Default::default());
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
 fn the_panel_guides_example_passes_the_check() {
     use panel_spec::model::{KindInfo, MemoryModel};
     use panel_spec::shape::Shape;
@@ -4784,7 +4919,8 @@ fn the_panel_guides_buttons_pass_the_check() {
         "add no status line",
         "never ctl.create",
         "A job that runs a command gets its Run button, one per command",
-        "the fewest that do the job",
+        "one for each thing the panel's user starts, and no more",
+        "a button with `input` has a fifth, `input`, the text the user typed",
         "no `view.log` of a command unless asked",
     ] {
         assert!(guide.contains(said), "{said}");
@@ -5099,6 +5235,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         "item-clip-timeline",
         "task-board",
         "check-runner",
+        "workspace",
         "diagram",
     ] {
         assert!(guide.contains(&format!("\n## {preset}\n")), "{preset}");
@@ -5132,7 +5269,42 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // is the canvas's too (#359: a tall one was sent back three times), and
     // that what a person reaches first goes above or beside it.
     // A clause for view.web: its page is one the project has (#360).
-    assert!(guide.len() < 22_550, "{} bytes", guide.len());
+    // A pack and a paragraph for the copy button: a panel run refused a
+    // Duplicate button because nothing in the catalog copied an item.
+    // A sentence that a panel has one button for each thing it does: the
+    // check refuses a second with the same pack and settings.
+    // And a sentence for an agent button's `copy`: what its agent places.
+    // And one for the built-in agent a copy button names when the
+    // project has none.
+    // Two kilobytes for a place to work in: the workspace preset (a live
+    // view, values to edit, a request box), the request box's syntax and
+    // when to use one. A panel asked for "to work on the game" came out
+    // as source files in tabs, then as four fixed-prompt buttons, because
+    // the guide said "the fewest that do the job" and showed neither.
+    // And a few sentences for `$name.link`, the item a picked one links
+    // to: a panel's tuning tab was bound to one fixed item, beside a list
+    // it never followed, because nothing else could be written.
+    // And a sentence for a graph of items in place of a written diagram
+    // of them: a panel's diagram named each system's status, which no
+    // item held, so it was wrong from the day it was drawn.
+    // And one for the button that makes what a picked item links to
+    // when it has none: the part said "No tuning yet" with no way on.
+    assert!(guide.len() < 27_900, "{} bytes", guide.len());
+    assert!(guide.contains("`{pack: ctl.create, kind: tileset, link: $asset.tileset}`"));
+    assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
+    assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));
+    assert!(guide.contains("`input` gives it a request box above it"));
+    assert!(guide.contains("never a row of buttons with prompts you guessed"));
+    assert!(guide.contains("A preset is where a panel starts, never all it may hold"));
+    assert!(!guide.contains("the fewest that do the job"));
+    assert!(guide.contains("name the built-in `item-writer`"));
+    assert!(guide.contains("Never two buttons on one panel with the same pack and settings"));
+    assert!(guide.contains("`copy` (a key or a `$selection`) hands the agent an item to place"));
+    assert!(guide.contains("- ctl.copy: A Duplicate button, with no agent run"));
+    assert!(guide.contains(
+        "`{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}` makes a new item like the selected one"
+    ));
+    assert!(guide.contains("never by an agent button or a New button"));
     assert!(guide.contains(
         "a web page the project already has, with the bridge; a panel run never makes the page"
     ));

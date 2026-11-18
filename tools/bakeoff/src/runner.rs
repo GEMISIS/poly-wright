@@ -625,7 +625,12 @@ pub async fn run_with(
         failures: fixture_failures(root, &plan, check_limit).await,
         check_limit,
     });
-    let started = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let now = polywright_core::clock::Timestamp::now().local();
+    let started = format!(
+        "{} {}",
+        polywright_core::clock::date(now.date()),
+        polywright_core::clock::hour_minute(now)
+    );
     let semaphore = Arc::new(Semaphore::new(options.jobs));
     let mut handles = Vec::new();
     for unit in plan.units.clone() {

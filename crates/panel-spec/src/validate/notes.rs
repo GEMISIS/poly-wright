@@ -19,6 +19,8 @@
 //!   edits them: it shows them read-only ([`Check::read_only_form`]).
 //! - Two views that show the same thing, bound and set the same
 //!   ([`Check::twice_shown`]).
+//! - A selection a list picks into that nothing shows or works on
+//!   ([`Check::unshown_picks`]).
 
 use std::collections::BTreeMap;
 
@@ -263,6 +265,124 @@ impl Check<'_> {
                 .note(),
                 self.here().component("header"),
             );
+        }
+    }
+
+    /// What is checked of the panel's picks: one nothing shows
+    /// ([`Check::unshown_picks`]), and a create button's `link`
+    /// ([`Check::create_links`]).
+    pub(super) fn picks(&mut self, written: bool) {
+        self.unshown_picks(written);
+        self.create_links();
+    }
+
+    /// A create button's `link`: `$selection.link` of a declared selection
+    /// whose kind has that link, pointing at the kind the button makes.
+    /// Anything else makes an item the picked one never shows.
+    fn create_links(&mut self) {
+        let spec = self.spec;
+        for (label, instance) in spec.instances() {
+            let creates = instance
+                .controllers
+                .iter()
+                .filter(|pack| pack.id == "ctl.create");
+            for pack in creates {
+                let (Some(text), Some(makes)) = (pack.param_str("link"), pack.param_str("kind"))
+                else {
+                    continue;
+                };
+                let at = self.here().component(&label).pack(&pack.id);
+                let ItemRef::Linked { selection, link } = ItemRef::parse(text) else {
+                    let problem = PanelError::new(
+                        ErrorCode::UnknownSelection,
+                        format!("link: {text:?} names no link of a picked item"),
+                    )
+                    .expected("$selection.link, as the part it sits on is bound");
+                    self.push(problem, at);
+                    continue;
+                };
+                let from = spec
+                    .selections
+                    .get(&selection)
+                    .and_then(|decl| decl.kind.clone());
+                let links = from.as_deref().and_then(|kind| self.model.kind(kind));
+                let links = links.map(|info| info.links).unwrap_or_default();
+                let target = links.get(&link).map(|to| to.target.as_deref());
+                if target == Some(Some(makes)) {
+                    continue;
+                }
+                let from = from.unwrap_or_else(|| format!("${selection}"));
+                let names: Vec<String> = links.keys().cloned().collect();
+                let problem = PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!(
+                        "link: {from} has no link {link:?} to a {makes}, so the {makes} this \
+                         button makes would be linked from nothing"
+                    ),
+                )
+                .expected(format!("one of its links: {}", names.join(", ")))
+                .suggest(crate::suggest::near_owned(&link, &names));
+                self.push(problem, at);
+            }
+        }
+    }
+
+    /// A selection a person can pick (a pack writes `into:` it) that
+    /// nothing on the panel reads: no part is bound to it, no button
+    /// works on it. Picking in its list changes nothing they can see. The
+    /// first proposal built for a real project had a list of levels beside
+    /// its list of systems, picking into a selection no part showed. An
+    /// error while the panel is `written`, when its writer can still bind
+    /// the pick or take the list out; a note on a panel that is saved,
+    /// which is never refused for it.
+    pub(super) fn unshown_picks(&mut self, written: bool) {
+        let reads = |text: &str, name: &str| ItemRef::parse(text).selection() == Some(name);
+        let read_by = |instance: &ComponentInstance, name: &str| {
+            let bound = instance
+                .bind
+                .iter()
+                .chain(self.spec.bindings.values())
+                .any(|binding| binding.selections().contains(&name));
+            let params = instance
+                .controllers
+                .iter()
+                .flat_map(|pack| pack.params.values());
+            bound
+                || params
+                    .filter_map(serde_json::Value::as_str)
+                    .any(|text| reads(text, name))
+        };
+        let instances = self.spec.instances();
+        let unshown: Vec<(String, String)> = self
+            .spec
+            .selections
+            .iter()
+            .filter(|(name, decl)| decl.of.is_none() && self.picked(name))
+            .filter(|(name, _)| !instances.iter().any(|(_, part)| read_by(part, name)))
+            .map(|(name, decl)| (name.clone(), decl.kind.clone().unwrap_or_default()))
+            .collect();
+        for (name, kind) in unshown {
+            let at = self.here().binding(format!("selections.{name}"));
+            let problem = PanelError::new(
+                ErrorCode::UnknownSelection,
+                format!(
+                    "a person can pick the {name} selection, and nothing on this panel \
+                         shows or works on what they picked: no part is bound to ${name} and \
+                         no button names it"
+                ),
+            )
+            .expected(format!(
+                "a part that shows the picked {kind}: bind: {{ item: ${name} }}"
+            ))
+            .suggest([format!(
+                "bind the part that should follow it to ${name} (or ${name}.<link> for \
+                     what it links to), or take out the list that picks it and the selection"
+            )]);
+            let problem = match written {
+                true => problem,
+                false => problem.note(),
+            };
+            self.push(problem, at);
         }
     }
 

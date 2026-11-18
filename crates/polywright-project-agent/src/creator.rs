@@ -131,12 +131,12 @@ impl Service {
                     mode: CreatorMode::ExistingProject,
                 }
             }
-            ConversationKind::Creator(CreatorMode::NewProject) | ConversationKind::ProjectAgent => {
-                Proposal {
-                    args,
-                    mode: CreatorMode::NewProject,
-                }
-            }
+            ConversationKind::Creator(CreatorMode::NewProject)
+            | ConversationKind::ProjectAgent
+            | ConversationKind::PanelProposal => Proposal {
+                args,
+                mode: CreatorMode::NewProject,
+            },
         };
         let lines = self.proposal_lines(&proposal.args);
         self.pose(
@@ -289,6 +289,7 @@ impl Service {
             Some(problem) => problem,
             None => {
                 let scaffold = DispatchArgs {
+                    copy: Vec::new(),
                     repairing: None,
                     specialist: SCAFFOLDER.to_string(),
                     title: format!("Set up {}", args.name),

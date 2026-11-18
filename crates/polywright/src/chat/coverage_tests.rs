@@ -29,6 +29,8 @@
 //! | `Panel` (a job asked for in the conversation, waiting for an OK) | `/run once`, `/run always`, `/run deny` |
 //! | `Panel` (a pressed run waiting for an OK) | not acted on: it waits on its panel in the window |
 //! | `Workspace` (a proposed panel) | `/accept`, `/decline` |
+//! | `Proposal` (the proposals, listed) | `/proposal`, `/build`, `/later` |
+//! | `Proposal` (a window opened, a draft's spec) | not acted on: the list prints it |
 //! | every other event | not acted on |
 //!
 //! | Command | Typed |
@@ -47,6 +49,7 @@
 //! | `ResolveConflict` | `/resolve` |
 //! | `Panel` (`Approve`, a job's approval) | `/run once`, `/run always`, `/run deny` |
 //! | `AcceptView`, `RemoveView` | `/accept`, `/decline` |
+//! | `Proposal` (`Start`, `Build`, `Park`) | `/panel`, `/build`, `/later` |
 //! | loads, `ReadWorkspace`, `SendMessage`, `StopTurn`, `Cancel` | sent by the chat |
 //! | every other command | not acted on |
 
@@ -57,7 +60,9 @@ use polywright_core::capability::{
 use polywright_core::conversation::{ConversationKind, MessageContent, Role as Speaker};
 use polywright_core::decision::Door;
 use polywright_core::task::TaskDisposition;
-use polywright_core::worker::{PanelCommand, PanelEvent, RunAsk, RunVerdict, SetupPause};
+use polywright_core::worker::{
+    PanelCommand, PanelEvent, ProposalCommand, ProposalEvent, RunAsk, RunVerdict, SetupPause,
+};
 use polywright_core::{
     CapabilityRequestId, ConversationId, SpecialistProposalId, StepState, TaskId,
 };
@@ -91,6 +96,11 @@ const WINDOW_PAGES: &str = "news for the window's own pages (activity, agents, f
 /// (`RunAsk::asked_in`) is the chat's to answer, with `/run`.
 const PRESSED: &str = "a run button pressed in the window raised it, and it waits on that panel; \
     the chat answers only the jobs asked for in the conversation";
+/// Why a proposal's window opening, and its draft's spec, are not the
+/// chat's: it draws no draft, and prints the proposal when it is listed.
+/// Opening a proposal's window and throwing one away are the window's own.
+const PROPOSAL_WINDOW: &str = "a proposal's window and its draft's spec; the chat prints the \
+    proposal when it is listed, and draws no draft";
 const PRINTED: &str = "printed for the user to read; nothing in it is answered by typing";
 
 /// The role of `event`.
@@ -119,6 +129,8 @@ fn event_role(event: &Event) -> Role {
         }
         Event::Panel(PanelEvent::Approval { .. }) => Role::Not(PRESSED),
         Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
+        Event::Proposal(ProposalEvent::Listed(_)) => Role::Asks(&["/proposal", "/build", "/later"]),
+        Event::Proposal(_) => Role::Not(PROPOSAL_WINDOW),
         Event::Panel(_) => Role::Not(WINDOW_PAGES),
         Event::Integrations { .. } => Role::Not(
             "says whether a report can be filed from PolyWright; the chat keeps it for /report \
@@ -207,6 +219,9 @@ fn command_role(command: &Command) -> Role {
             RunVerdict::Always => "/run always",
             RunVerdict::Deny => "/run deny",
         }),
+        Command::Proposal(ProposalCommand::Start { .. }) => Role::Answers("/panel"),
+        Command::Proposal(ProposalCommand::Build(_)) => Role::Answers("/build"),
+        Command::Proposal(ProposalCommand::Park(_)) => Role::Answers("/later"),
         Command::AcceptView(_) => Role::Answers("/accept"),
         Command::RemoveView(_) => Role::Answers("/decline"),
         Command::LoadSetup
@@ -258,6 +273,7 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadHistory
         | Command::LoadWorkspace
         | Command::Panel(_)
+        | Command::Proposal(ProposalCommand::Open(_) | ProposalCommand::Discard(_))
         | Command::RenameView { .. }
         | Command::MoveView { .. }
         | Command::MovePanel { .. }
@@ -391,7 +407,14 @@ fn asking() -> Vec<Event> {
         Event::TaskUpdated(Box::new(conflicted("task_1", &[("a.txt", "x")], false))),
         Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
         job(9, true),
+        proposal_listed(),
     ]
+}
+
+/// A panel proposal the proposer wrote, listed.
+fn proposal_listed() -> Event {
+    let proposal = super::panel_proposals::tests::written("pp_1");
+    Event::Proposal(ProposalEvent::Listed(vec![proposal]))
 }
 
 #[test]
@@ -559,6 +582,12 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ("/run once", typed(vec![job(2, true)], &["/run once"])),
         ("/run always", typed(vec![job(2, true)], &["/run always 1"])),
         ("/run deny", typed(vec![job(2, true)], &["/run deny"])),
+        (
+            "/panel",
+            typed(Vec::new(), &["/panel a place to tune the game"]),
+        ),
+        ("/build", typed(vec![proposal_listed()], &["/build"])),
+        ("/later", typed(vec![proposal_listed()], &["/later"])),
     ];
     for (typed, sent) in scenarios {
         assert_eq!(sent.len(), 1, "{typed} sends one command: {sent:?}");
@@ -570,6 +599,10 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
     for command in typed(Vec::new(), &["hello", "/stop", "/tasks", "/decisions"]) {
         assert_eq!(command_role(&command), Role::Sent, "{command:?}");
     }
+    // What the user says to the proposer is a message, in its conversation.
+    let said = typed(vec![proposal_listed()], &["/proposal a bigger map"]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(command_role(&said[0]), Role::Sent);
 }
 
 /// The run `run` of "Check", waiting on the panel `board`: asked for in the

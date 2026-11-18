@@ -1,5 +1,10 @@
 //! `ctl.create`: a "New" button (`New brand asset`) for a kind.
 //!
+//! With `link: $selection.link`, on the part bound to the same, it is the
+//! way out of that part's empty state: it shows only while the picked item
+//! links to nothing there, and makes the item under an id of its own, then
+//! links it ([`Linking`]).
+//!
 //! It emits one `CreateItem` (the store runs its duplicate check), with
 //! the kind's defaults and a name of its own ([`starting_fields`]), and
 //! remembers that the result should be selected into the pack's `select`
@@ -7,6 +12,8 @@
 //! confirms what was made.
 
 use egui::Ui;
+use panel_spec::ItemRef;
+use panel_spec::schema::start::{Names, start};
 use panel_spec::slice::{ModelSlice, Mutation, MutationKind, ViewState};
 use serde_json::{Map, Value};
 
@@ -17,9 +24,6 @@ use crate::packs::reason;
 
 /// `ctl.create`.
 pub struct Create;
-
-/// The fields that name an item, in the order a new one is named by.
-pub const NAME_FIELDS: [&str; 2] = ["title", "name"];
 
 /// Whether an item called `label` takes the name `name`: it is called it,
 /// or it and more after a mark that is no letter or digit (`Level 1:
@@ -35,38 +39,82 @@ fn calls(label: &str, name: &str) -> bool {
         })
 }
 
-/// What a new item of `kind` starts with, by its fields `schema`: each
-/// field's `default`, so a sound starts at its default length, not at its
-/// slider's least; and, when the kind is named by a `title` or `name`
-/// with no default, a name of its own: `Sound effect 2`, the first number
-/// no item in `taken` (the kind's items' labels) is called ([`calls`]).
-/// The worker makes its ordinals its own too, from the items there are.
-/// Nothing for a kind whose schema isn't known.
-pub fn starting_fields(kind: &str, schema: Option<&Value>, taken: &[String]) -> Map<String, Value> {
-    let mut fields = Map::new();
-    let properties = schema
-        .and_then(|schema| schema.get("properties"))
-        .and_then(Value::as_object);
-    let Some(properties) = properties else {
-        return fields;
+/// What a new item of `kind` starts with, by its fields `schema`: what
+/// the shared rule gives it ([`panel_spec::schema::start`]): each field's
+/// `default`, so a sound starts at its default length, not at its
+/// slider's least; each field it must hold, at a value that fits; and,
+/// when the kind is named by a `title` or `name` with no default, a name
+/// of its own: `Sound effect 2`, the first number no item in `taken` (the
+/// kind's items' labels) is called ([`calls`]), or `sound_effect_2` where
+/// the name's own rules refuse the first. The worker makes its ordinals
+/// its own too, from the items there are. Nothing for a kind whose schema
+/// isn't known. Or why no item can start, in a line for the button: the
+/// kind then says how one does.
+pub fn starting_fields(
+    kind: &str,
+    schema: Option<&Value>,
+    taken: &[String],
+) -> Result<Map<String, Value>, String> {
+    let Some(schema) = schema else {
+        return Ok(Map::new());
     };
-    for (name, property) in properties {
-        if let Some(default) = property.get("default") {
-            fields.insert(name.clone(), default.clone());
+    let named = |_: &str, name: &str| taken.iter().any(|label| calls(label, name));
+    let names = Names {
+        noun: kind,
+        always: true,
+        taken: &named,
+    };
+    start(schema, &names).map_err(|error| {
+        let field = error.pointer.trim_start_matches('/');
+        let what = humanize(kind).to_lowercase();
+        format!(
+            "A {what} can't be made here: its {field:?} {}",
+            error.message
+        )
+    })
+}
+
+/// What a button with a `link` works on now.
+enum Linking {
+    /// It has no `link`: a plain New button.
+    None,
+    /// Nothing to add: nothing is picked, or the picked item has its link.
+    Hidden,
+    /// The picked item, by key, and the link it lacks.
+    Missing(String, String),
+    /// Its `link` is not `$selection.link`.
+    Unreadable,
+}
+
+/// What the button `cx` attaches works on, with the picks in `state`.
+fn linking(cx: &PackCx<'_>, state: &ViewState) -> Linking {
+    let Some(text) = cx.attached.param_str("link") else {
+        return Linking::None;
+    };
+    let ItemRef::Linked { selection, link } = ItemRef::parse(text) else {
+        return Linking::Unreadable;
+    };
+    let picked = state.selected(&selection).first();
+    let from = picked.and_then(|key| cx.scope.item(key));
+    match from {
+        Some(from) if from.refs.get(&link).is_none_or(Vec::is_empty) => {
+            Linking::Missing(from.key, link)
         }
+        _ => Linking::Hidden,
     }
-    let named = NAME_FIELDS
-        .iter()
-        .find(|field| properties.contains_key(**field));
-    if let Some(field) = named.filter(|field| !fields.contains_key(**field)) {
-        let base = humanize(kind);
-        let name = (1..)
-            .map(|n| format!("{base} {n}"))
-            .find(|name| !taken.iter().any(|label| calls(label, name)))
-            .unwrap_or(base);
-        fields.insert((*field).to_owned(), Value::from(name));
-    }
-    fields
+}
+
+/// An id for the item made for `from`'s `link` that none of `taken`
+/// (keys of its kind) has: `physics-tuning`, then `physics-tuning-2`.
+fn linked_id(kind: &str, from: &str, link: &str, taken: &[String]) -> String {
+    let owner = from.split_once('/').map_or(from, |(_, id)| id);
+    let base = format!("{owner}-{link}");
+    let free = |id: &String| !taken.contains(&format!("{kind}/{id}"));
+    let numbered = (2..).map(|n| format!("{base}-{n}"));
+    std::iter::once(base.clone())
+        .chain(numbered)
+        .find(free)
+        .unwrap_or(base)
 }
 
 impl ControllerPack for Create {
@@ -82,7 +130,7 @@ impl ControllerPack for Create {
         &self,
         ui: &mut Ui,
         cx: &PackCx<'_>,
-        _state: &mut ViewState,
+        state: &mut ViewState,
         _slice: &ModelSlice,
     ) -> PackOutput {
         let mut out = PackOutput::default();
@@ -90,8 +138,20 @@ impl ControllerPack for Create {
             reason(ui, cx, "This button names no kind");
             return out;
         };
+        let missing = match linking(cx, state) {
+            Linking::None => None,
+            Linking::Hidden => return out,
+            Linking::Missing(from, link) => Some((from, link)),
+            Linking::Unreadable => {
+                reason(ui, cx, "This button's link names no link of a picked item");
+                return out;
+            }
+        };
         let label = cx.attached.param_str("label").map_or_else(
-            || format!("New {}", humanize(kind).to_lowercase()),
+            || match &missing {
+                Some((_, link)) => format!("Add {}", humanize(link).to_lowercase()),
+                None => format!("New {}", humanize(kind).to_lowercase()),
+            },
             str::to_owned,
         );
         let refused = refusal(
@@ -99,24 +159,59 @@ impl ControllerPack for Create {
             MutationKind::CreateItem,
             &humanize(kind),
         );
-        ui.horizontal_wrapped(|ui| {
-            let press = controls::button(ui, &label, ButtonStyle::Primary, refused.is_none());
-            if let Some(why) = &refused {
-                reason(ui, cx, why);
-            }
-            if press.clicked() && refused.is_none() {
+        // What it would make, before it is pressed: never an item the
+        // kind's own rules refuse. A kind no item can start for says why
+        // on the button instead of failing when pressed.
+        let picks = cx.host.pickable(kind, &serde_json::Map::new());
+        let started = match refused {
+            Some(why) => Err((why, None)),
+            None => {
                 let schema = cx.host.kind_schema(kind);
-                let taken: Vec<String> = cx
-                    .host
-                    .pickable(kind, &serde_json::Map::new())
-                    .iter()
-                    .map(|pick| pick.label.clone())
-                    .collect();
+                let taken: Vec<String> = picks.iter().map(|pick| pick.label.clone()).collect();
+                // Said to the person in plain words, with the reason in
+                // the kind's own terms on hover.
+                starting_fields(kind, schema.as_ref(), &taken).map_err(|why| {
+                    let what = humanize(kind).to_lowercase();
+                    let plain = format!(
+                        "A {what} can't be made yet: its setup needs a fix. Ask the Project \
+                         Agent to fix this panel."
+                    );
+                    (plain, Some(why))
+                })
+            }
+        };
+        ui.horizontal_wrapped(|ui| {
+            let press = controls::button(ui, &label, ButtonStyle::Primary, started.is_ok());
+            let fields = match started {
+                Ok(fields) => fields,
+                Err((why, detail)) => {
+                    let said = ui.label(
+                        egui::RichText::new(why)
+                            .size(cx.theme.caption_size)
+                            .color(cx.theme.text_tertiary),
+                    );
+                    if let Some(detail) = detail {
+                        said.on_hover_text(detail);
+                    }
+                    return;
+                }
+            };
+            if press.clicked() {
+                // What a picked item lacks is made under an id of its own,
+                // so the link that follows can name it.
+                let keys: Vec<String> = picks.iter().map(|pick| pick.key.clone()).collect();
+                let linked = missing.map(|(from, link)| {
+                    let id = linked_id(kind, &from, &link, &keys);
+                    let to = format!("{kind}/{id}");
+                    (id, Mutation::AddLink { from, link, to })
+                });
+                let (id, link) = linked.unzip();
                 out.mutations.push(Mutation::CreateItem {
                     kind: kind.to_owned(),
-                    id: None,
-                    fields: starting_fields(kind, schema.as_ref(), &taken),
+                    id,
+                    fields,
                 });
+                out.mutations.extend(link);
                 out.pending_create = Some(PendingCreate {
                     kind: kind.to_owned(),
                     select: cx.attached.param_str("select").map(str::to_owned),

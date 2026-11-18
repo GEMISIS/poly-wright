@@ -516,6 +516,23 @@ fields = { type = "object", properties = { difficulty = { type = "integer" } } }
     let pointers: Vec<&str> = errors.iter().map(|e| e.pointer.as_str()).collect();
     assert_eq!(pointers, ["/title", "/difficulty"]);
     assert_eq!(catalog.field_errors("nope", &json!(1)), vec![]);
+    // The same, as a person is told them: by the field's name on its
+    // form, in words, each place once.
+    assert_eq!(
+        catalog.plain_field_errors("level", &json!({"title": 1, "difficulty": "hard"})),
+        [
+            "Title: This needs to be text.",
+            "Difficulty: This needs to be a whole number."
+        ]
+    );
+    assert_eq!(
+        catalog.plain_field_errors("level", &json!("not fields")),
+        ["This value doesn't fit here."]
+    );
+    assert_eq!(
+        catalog.plain_field_errors("nope", &json!(1)),
+        Vec::<String>::new()
+    );
     level.extends = None;
     level.fields = None;
     let (catalog, _) = build(vec![level]);

@@ -319,7 +319,12 @@ impl Service {
         args.file = Some(prepared.file.path.clone());
         if crate::policy::ask_before_dispatch(&self.preferences(), true) {
             let question = dispatch_question(&args);
-            self.pose(conversation, call, question, Purpose::Dispatch(args));
+            self.pose(
+                conversation,
+                call,
+                question,
+                Purpose::Dispatch(Box::new(args)),
+            );
             return Ok(None);
         }
         let title = args.title.clone();

@@ -1,9 +1,8 @@
 //! A small ledger PolyWright keeps for one project in `.polywright/local/`:
 //! what waits on the user or on a task, read once when the project opens
 //! and written whole on every change, so it outlives a restart. The
-//! repairs under way ([`crate::mend::Repairs`]), the duplicate cards
-//! ([`crate::place::Duplicates`]) and the panel requests waiting on kinds
-//! ([`crate::kinds_first::Routes`]) each keep one.
+//! repairs under way ([`crate::mend::Repairs`]) and the duplicate cards
+//! ([`crate::place::Duplicates`]) each keep one.
 //!
 //! A file that is there but can't be read as the ledger (changed by hand,
 //! cut short, from another build) is never taken for an empty one and

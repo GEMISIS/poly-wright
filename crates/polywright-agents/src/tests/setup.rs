@@ -123,6 +123,10 @@ fn the_deriver_asks_for_one_job_per_action_with_whole_command_lines() {
         "One job per action, named by its verb: Build, Run, Test, Export, never \"Build and run\".",
         "Its commands are the lines one press runs, in the order they run (configure, then \
          build).",
+        // A README's `a && b` came back as one line, which no button ran.
+        "They run without a shell: where the files join steps with `&&` (`cmake -S . -B build \
+         && cmake --build build`), give each step as a line of its own, in that order, and \
+         never a line with a pipe, a redirect or a variable.",
         "Each is a whole line that does the job when run as it is from the project root, taken \
          from the project's own files: a build preset, a script (by its path), a target its \
          build file defines, a step its README states",
@@ -195,8 +199,15 @@ fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
     let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
     let plan = prompt_words(designer_stage(graph, "plan"));
     for phrase in [
-        "The fewest controls that do the job: each panel holds what its jobs need and nothing \
-         more",
+        "Size each panel to its job. A job that only runs something stays small: a build is a \
+         Build button and a Run button, not tabs, cards and logs.",
+        "A panel a person works in (making, tuning or playing what the project makes: \"a place \
+         to work on the game\") is a workspace.",
+        "a request box for the agent that changes it (ctl.invoke with `input`, so the user says \
+         what they want in their own words)",
+        "Never stand in for the thing with its source files or with a document about it",
+        "a panel a person works in starts from `workspace`. A preset is where a panel starts, \
+         never all it may hold",
         "and so does one about what PolyWright already shows (its tasks, decisions, agents and \
          conversations have views of their own): plan no table, tab or panel for them unless \
          `request` asks for one.",
@@ -217,8 +228,10 @@ fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
     assert!(!plan.contains("Every job that runs a command gets a Run button"));
     let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
     for phrase in [
-        "Use the fewest controls that do what the brief asks: one Run button per command, no \
-         view.log unless the brief asks for one.",
+        "Add every control the brief asks for and none it doesn't: one Run button per command, \
+         no view.log unless the brief asks for one.",
+        "A workspace keeps its live view, its editable values and its request box (ctl.invoke \
+         with `input`); never swap any of them for a document or a row of fixed-prompt buttons.",
         "put it in left_out only, never as text on the panel (no `caption` or `description` \
          about it)",
     ] {

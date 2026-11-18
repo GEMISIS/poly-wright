@@ -267,6 +267,28 @@ impl Check<'_> {
                 }
                 Some(decl.kind)
             }
+            ItemRef::Linked { selection, link } => {
+                let from = ItemRef::Selection(selection.clone());
+                let kind = self.item(&from, at).flatten()?;
+                let links = self.model.kind(&kind).map(|info| info.links);
+                let links = links.unwrap_or_default();
+                let Some(target) = links.get(link) else {
+                    let names: Vec<String> = links.keys().cloned().collect();
+                    self.push(
+                        PanelError::new(
+                            ErrorCode::BindingUnresolvable,
+                            format!(
+                                "{kind} has no link {link:?}, so ${selection}.{link} names no item"
+                            ),
+                        )
+                        .expected(format!("one of its links: {}", names.join(", ")))
+                        .suggest(suggest::near_owned(link, &names)),
+                        at.clone(),
+                    );
+                    return None;
+                };
+                Some(target.target.clone())
+            }
         }
     }
 

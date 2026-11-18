@@ -29,11 +29,11 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use panel_spec::path::ProjectPath;
 use polywright_context::bound;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
+use polywright_core::clock::Timestamp;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, detect_mime};
 use polywright_core::kind::KindCatalog;
 use polywright_core::landing::FileChange;
@@ -150,7 +150,7 @@ impl Service {
             if !attached {
                 continue;
             }
-            item.updated = Some(Utc::now());
+            item.updated = Some(Timestamp::now());
             let key = item.key();
             // Placed through the store once the task's files landed, over
             // the item as the run was given it.
@@ -264,4 +264,4 @@ fn loose_matches(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

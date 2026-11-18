@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Utc};
+use crate::clock::{Duration, Timestamp};
 
 use super::*;
 use crate::capability::limits::{ceiling, forget_seen, note_take};
@@ -6,10 +6,8 @@ use crate::capability::{ModelInfo, ProviderInfo};
 
 const CARD: &str = "https://ai.google.dev/models/lyria";
 
-fn at(day: u32) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339(&format!("2026-10-{day:02}T10:00:00Z"))
-        .unwrap()
-        .to_utc()
+fn at(day: u32) -> Timestamp {
+    crate::clock::Timestamp::parse_rfc3339(&format!("2026-10-{day:02}T10:00:00Z")).unwrap()
 }
 
 fn model(id: &str, outputs: &[&str]) -> ModelInfo {

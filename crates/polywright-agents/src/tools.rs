@@ -6,6 +6,7 @@
 //! sides together.
 
 use polywright_backend::ToolSpec;
+use polywright_backend::tools::COPY_ITEM;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, FOLLOW_UP_TASK,
     KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
@@ -22,6 +23,8 @@ mod jobs;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
+mod proposal;
+pub(crate) use proposal::panel_proposer;
 mod stages;
 
 use dispatch::dispatch_specialist;
@@ -85,10 +88,10 @@ const FOCUS_HELP: &str = "What its work centres on, in plain words about the wor
     agent whose work goes wherever each task leads.";
 
 /// What `new_panels` on a dispatch means.
-const NEW_PANELS_HELP: &str = "For the panel_designer: the id of each new panel the task asks for, \
-    one per distinct tool or editor (a level editor and a sprite editor are two panels, never one \
-    tabbed panel), at most 6. It may create that many new panels, and one when this is left out; \
-    an existing panel it may change is named by its id in the task.";
+const NEW_PANELS_HELP: &str = "Leave it out: PolyWright sets it for the panels a setup or an \
+    accepted structure starts. A new panel goes through propose_panel, and a panel_designer \
+    task that names one here is refused; an existing panel it may change is named by its id in \
+    the task.";
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -122,6 +125,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         check_capability(),
         keep_attachment(),
         save_item(),
+        copy_item(),
         find_items(),
         merge_items(),
         place_output(),
@@ -131,6 +135,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         restore_panel(),
         report_bug(),
         propose_structure(),
+        proposal::propose_panel(),
     ]
 }
 
@@ -502,8 +507,7 @@ fn read_panel() -> ToolSpec {
     spec(
         READ_PANEL,
         "Read a panel as it is now: its version, its file and its assets (web/, transforms/, \
-         schemas/). To change it, dispatch the panel_designer and name the panel's id in the \
-         task.",
+         schemas/). To change it: a small change with edit_panel, a rework with propose_panel.",
         panel_id(),
     )
 }
@@ -880,6 +884,60 @@ pub(crate) fn save_item() -> ToolSpec {
                 }
             },
             "required": ["kind", "item"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(crate) fn copy_item() -> ToolSpec {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    let renames = |description: &str| {
+        json!({
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+            "description": description
+        })
+    };
+    spec(
+        COPY_ITEM,
+        "Copy an item yourself, at no agent run: into a new item (a duplicate, with a name, an \
+         id and files of its own) or onto an item that is there, of the same kind or another. \
+         It carries the fields, the parts (each file written again as the copy's own, so the \
+         two never share one) and the links, as far as the target's kind takes them; what it \
+         does not take is left out and named in the result with why, never guessed. Use it \
+         whenever the user asks to duplicate or copy an item, or to give one item another's \
+         values, files or links: never retype an item with save_item, and never dispatch an \
+         agent to copy. To turn an item into one of another kind, name the kind, map what \
+         is called differently there, and set what you change on the way. A two-way door: \
+         follow the user's autonomy setting. The result says what was copied to where and \
+         what was left out.",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": text("The item copied, as kind/id, such as \"enemy/red-slime\". It is only read."),
+                "onto": text("The existing item to copy onto, as kind/id: what is carried replaces its own, and it keeps what it is called unless `fields` names that. Leave it out to make a new item."),
+                "kind": text("The new item's kind when it is not the copied item's, such as \"boss\". Not with `onto`."),
+                "id": text("The new item's id; leave it out to get the copied item's with -copy. Not with `onto`."),
+                "fields": names("The fields to carry, by the copied item's names. With none of fields, parts and links given, everything is carried; with any given, only what they name (\"*\" names all of its sort, and an empty list none)."),
+                "parts": names("The parts to carry, by the copied item's slots, such as [\"sprite\"]. A part's own spec values go with it."),
+                "links": names("The links to carry, by the copied item's names."),
+                "map": {
+                    "type": "object",
+                    "description": "What a carried thing is called on the target, where that differs: the copied item's name to the target's.",
+                    "properties": {
+                        "fields": renames("Fields, such as {\"hp\": \"health\"}."),
+                        "parts": renames("Parts, such as {\"sprite\": \"body\"}."),
+                        "links": renames("Links.")
+                    },
+                    "additionalProperties": false
+                },
+                "set": {
+                    "type": "object",
+                    "description": "Field values to write on top of what is carried, by the target kind's names: the copy's own name, or a value changed on the way. One the kind does not take refuses the copy."
+                }
+            },
+            "required": ["from"],
             "additionalProperties": false
         }),
     )

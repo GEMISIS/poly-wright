@@ -4,10 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{BUG_FILER_STAGE, REPORT_BUG};
 use polywright_backend::{BackendError, McpServer, TaskRequest};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::{DecisionCategory, Door};
 use polywright_core::diagnostics::{BugDraft, BundleFile, BundleResult, issue_body};
@@ -156,7 +156,7 @@ fn the_project_agent_drafts_a_report_for_the_dialog_and_files_nothing() {
         workdir: PathBuf::from("/work/task_7"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,

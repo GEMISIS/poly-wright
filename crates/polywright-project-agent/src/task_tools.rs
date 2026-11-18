@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use polywright_backend::tools::{DispatchArgs, FollowUpTaskArgs, StopTaskArgs, TaskStatusArgs};
+use polywright_core::clock::Timestamp;
 use polywright_core::store::StoreError;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::{Command, ConversationId, TaskId};
@@ -92,7 +92,7 @@ impl Service {
             return Ok(context::tasks_list(&tasks, ALL_TASKS));
         };
         let record = find(&tasks, &task)?;
-        let mut report = status_report(record, Utc::now());
+        let mut report = status_report(record, Timestamp::now());
         report.push_str(&self.live_detail(&record.id));
         Ok(report)
     }
@@ -183,6 +183,7 @@ impl Service {
             None => format!("{}\n\n{}", args.task, seed(earlier)),
         };
         let dispatch = DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist,
             title: args.title,
@@ -257,8 +258,8 @@ pub(crate) fn seed(earlier: &TaskRecord) -> String {
 
 /// task_status's report on one task at `now`: who does it and since when,
 /// then where it stands and what it was asked, or how it ended.
-pub(crate) fn status_report(record: &TaskRecord, now: DateTime<Utc>) -> String {
-    let minutes = (now - record.created_at).num_minutes();
+pub(crate) fn status_report(record: &TaskRecord, now: Timestamp) -> String {
+    let minutes = (now - record.created_at).whole_minutes();
     let mut report = format!(
         "Task [{}]: “{}”, by the {} specialist, started {}.\n",
         record.id.0,

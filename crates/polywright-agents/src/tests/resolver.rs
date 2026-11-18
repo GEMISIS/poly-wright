@@ -29,7 +29,7 @@ fn the_conflict_resolver_is_in_the_catalog_but_not_dispatchable() {
     assert!(!resolver.read_only, "it writes the merged files");
     assert!(resolver.description.len() > 40, "it describes itself");
     assert_eq!(catalog.specialist(CONFLICT_RESOLVER_ID), None);
-    assert_eq!(catalog.specialists.len(), 5, "still the contracted five");
+    assert_eq!(catalog.specialists.len(), 6, "still the contracted six");
 }
 
 #[test]

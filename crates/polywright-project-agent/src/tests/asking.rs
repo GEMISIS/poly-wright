@@ -39,20 +39,25 @@ fn deploy_question() -> serde_json::Value {
 fn an_unclear_panel_request_gets_a_question_before_any_dispatch() {
     let designer = json!({
         "specialist": PANEL_DESIGNER,
-        "title": "Deploy panel",
-        "task": "A panel that shows the staging deploys; the user chose status only, so it \
-                 runs nothing.",
+        "title": "Deploys on the releases panel",
+        "task": "Have the releases panel show the staging deploys; the user chose status \
+                 only, so it runs nothing.",
     });
-    let rig = with_designer(Rig::new(vec![
-        // Information first: the user's setup and the panels there are.
-        calls(vec![
-            call("env", CHECK_ENVIRONMENT, json!({})),
-            call("panels", LIST_DIR, json!({"path": "."})),
-        ]),
-        calls(vec![call("ask", ASK_USER, deploy_question())]),
-        calls(vec![call("go", DISPATCH_SPECIALIST, designer)]),
-        reply("Started the deploy panel."),
-    ]))
+    let rig = super::designer::with_panel;
+    let rig = rig(
+        with_designer(Rig::new(vec![
+            // Information first: the user's setup and the panels there are.
+            calls(vec![
+                call("env", CHECK_ENVIRONMENT, json!({})),
+                call("panels", LIST_DIR, json!({"path": "."})),
+            ]),
+            calls(vec![call("ask", ASK_USER, deploy_question())]),
+            calls(vec![call("go", DISPATCH_SPECIALIST, designer)]),
+            reply("Started the deploy panel."),
+        ])),
+        "releases",
+        "Releases",
+    )
     // Even a user who lets agents decide everything is asked a one-way door.
     .settings(UserSettings {
         autonomy: polywright_core::decision::AutonomyLevel::Autonomous,
@@ -61,7 +66,7 @@ fn an_unclear_panel_request_gets_a_question_before_any_dispatch() {
     });
     let mut h = rig.start();
     let conversation = h.open();
-    h.say(&conversation, "make a panel to deploy to AWS");
+    h.say(&conversation, "make the releases panel deploy to AWS");
     let question = h.question();
     assert_eq!(question.door, Door::OneWay);
     assert_eq!(question.category, DecisionCategory::External);

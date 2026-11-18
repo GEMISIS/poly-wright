@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use polywright_core::clock::{Duration, Timestamp};
 
 use polywright_core::capability::limits::Landed;
 
@@ -17,7 +17,7 @@ fn row(source: LimitSource) -> MediaLimit {
 
 #[test]
 fn each_row_says_where_its_limit_comes_from() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let url = "https://ai.google.dev/lyria".to_string();
     let documented = row(LimitSource::Documented {
         source_url: url.clone(),
@@ -45,7 +45,7 @@ fn each_row_says_where_its_limit_comes_from() {
 
 #[test]
 fn when_a_model_is_looked_up_again_is_said_from_now() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let not_said = |again| row(LimitSource::NotSaid { again });
     assert_eq!(
         said(&not_said(now + Duration::days(29)), true, now),
@@ -91,7 +91,7 @@ fn the_least_a_model_makes_reads_in_seconds_and_its_forget_button_is_named() {
 
 #[test]
 fn beside_the_least_a_model_makes_the_unknown_is_the_most() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let seen_long = |source| MediaLimit {
         seconds: None,
         least: Some(55.0),
@@ -122,7 +122,7 @@ fn landed(asked: f64, made: f64) -> Landed {
     Landed {
         asked,
         made,
-        at: Utc::now(),
+        at: Timestamp::now(),
     }
 }
 

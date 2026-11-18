@@ -20,7 +20,11 @@
 //!   list of property names) is how a form knows the order to list its
 //!   fields in, as a parsed object does not keep it; `x-widget: "slider"`
 //!   asks a bounded number to be edited with a slider; `x-project-file: true`
-//!   marks a string as the path of a file of the project that must exist.
+//!   marks a string as the path of a file of the project that must exist;
+//!   `x-pattern-hint` says beside a `pattern` what to type, for the person
+//!   typing ([`plain`]);
+//!   `x-unique: "name"` on a list of objects is the one of these a value
+//!   is held to ([`UNIQUE_MARK`]): each element named once.
 //!
 //! Any other keyword is refused by [`check`], so a schema never silently
 //! means less than it says. `pattern` uses the `regex` crate's syntax,
@@ -63,8 +67,17 @@ pub const ANNOTATIONS: &[&str] = &[
     "x-order",
     "x-multiline",
     "x-widget",
+    UNIQUE_MARK,
+    plain::PATTERN_HINT,
     crate::catalog::PROJECT_FILE_KEY,
 ];
+
+/// What marks a list of objects whose elements are each named once: the
+/// property that names them (`"x-unique": "name"`). Listed with the
+/// annotations, as [`check`] takes it for one, but [`validate`] holds a
+/// list to it: an element whose name an earlier one has is a problem at
+/// its name. A blank name is no name and repeats nothing.
+pub const UNIQUE_MARK: &str = "x-unique";
 
 /// What marks a property of a kind's view schema (the schema hosts hand
 /// views, never one [`check`] is given) as one of the kind's links rather
@@ -498,6 +511,24 @@ fn array(
         let mut seen = BTreeSet::new();
         if !items.iter().all(|item| seen.insert(item.to_string())) {
             out.push(problem(at, "its items must all differ"));
+        }
+    }
+    if let Some(key) = map.get(UNIQUE_MARK).and_then(Value::as_str) {
+        let named = |item: &Value| {
+            let name = item.get(key).and_then(Value::as_str);
+            name.filter(|name| !name.is_empty()).map(str::to_owned)
+        };
+        let mut seen = BTreeSet::new();
+        for (index, item) in items.iter().enumerate() {
+            if let Some(name) = named(item)
+                && !seen.insert(name.clone())
+            {
+                let here = pointer::push(&pointer::push(at, &index.to_string()), key);
+                out.push(problem(
+                    &here,
+                    format!("{name:?} is used again: each needs its own {key}"),
+                ));
+            }
         }
     }
 }
@@ -970,6 +1001,9 @@ pub fn plural(words: &str) -> String {
     }
     format!("{words}s")
 }
+
+pub mod plain;
+pub mod start;
 
 #[cfg(test)]
 mod tests;

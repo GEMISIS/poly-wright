@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, Utc};
+use crate::clock::{Duration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::resolve::{StageNeed, bare_id};
@@ -33,7 +33,7 @@ pub struct Refused {
     /// What the provider said, in a sentence.
     pub reason: String,
     /// When the model is tried again.
-    pub until: DateTime<Utc>,
+    pub until: Timestamp,
 }
 
 /// Every model refused so, by its bare name.
@@ -41,12 +41,7 @@ pub type ToolsRefused = BTreeMap<String, Refused>;
 
 /// Keep in `refused` that `model`'s provider refused the tools, for
 /// `reason`, at `now`: it holds [`HOLDS_DAYS`] days. When it is tried again.
-pub fn note(
-    refused: &mut ToolsRefused,
-    model: &str,
-    reason: &str,
-    now: DateTime<Utc>,
-) -> DateTime<Utc> {
+pub fn note(refused: &mut ToolsRefused, model: &str, reason: &str, now: Timestamp) -> Timestamp {
     let until = now + Duration::days(HOLDS_DAYS);
     let kept = Refused {
         reason: reason.to_string(),
@@ -57,7 +52,7 @@ pub fn note(
 }
 
 /// Whether `refused` holds for `model` at `now`.
-pub fn holds(refused: &ToolsRefused, model: &str, now: DateTime<Utc>) -> bool {
+pub fn holds(refused: &ToolsRefused, model: &str, now: Timestamp) -> bool {
     refused
         .get(bare_id(model))
         .is_some_and(|kept| now < kept.until)
@@ -70,7 +65,7 @@ pub fn as_marks(
     refused: &ToolsRefused,
     needs: &[StageNeed],
     mut marks: UnfitMarks,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> UnfitMarks {
     let holding = refused
         .iter()

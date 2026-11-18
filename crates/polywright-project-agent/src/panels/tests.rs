@@ -1,8 +1,8 @@
 //! The panel designer's panels read back from its copy: held to its scope
 //! and checked again, fenced, their jobs kept, and said in its summary.
 
-use chrono::Utc;
 use polywright_backend::tools::{PanelFailed, PanelNamed};
+use polywright_core::clock::Timestamp;
 use polywright_core::jobs::Jobs;
 use polywright_core::landing::{FileChange as Landed, Lander};
 use polywright_core::store::StateStore;
@@ -38,7 +38,7 @@ pub(crate) fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
         workdir: workdir.to_path_buf(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,
@@ -116,8 +116,10 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         "locked",
         &shots_spec("locked").replace("Shots", "Mine"),
     );
+    // Its look passed the panel as it was finally written.
+    let text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
     let polish = LookVerdict {
-        hash: "h".to_string(),
+        hash: crate::run_docs::RunDocs::new(&work).look_key(&text),
         judged: Judged::Good,
         problems: Vec::new(),
         polish: vec![found("Say Shots, not Items.")],
@@ -291,6 +293,35 @@ fn the_status_line_says_which_panels_still_need_their_look_s_changes() {
         "{said}"
     );
     assert!(report(&["a", "b"], &[], 0).ends_with("All 2 panels added are ready to use."));
+    // One panel, and it is the one flagged: never "0 of the 1 panels".
+    let said = report(&["a"], &["a"], 0);
+    assert!(
+        said.ends_with(
+            "The panel added isn't ready to use: a still needs the changes its look asked for."
+        ),
+        "{said}"
+    );
+    // The magic-demo Gameplay panel: one panel unrepaired beside one no
+    // look judged, and neither is counted as ready.
+    let mixed = Gathered {
+        added: ["a", "b", "c"]
+            .iter()
+            .map(|id| (id.to_string(), id.to_uppercase()))
+            .collect(),
+        unrepaired: BTreeMap::from([("a".to_string(), vec!["cut".to_string()])]),
+        unlooked: BTreeMap::from([("b".to_string(), Unlooked::default())]),
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    mixed.report(&mut result);
+    assert!(
+        result.summary.ends_with(
+            "1 of the 3 panels added is ready to use; a still needs the changes its look asked \
+             for; b isn't known to be ready, not looked at after its last change."
+        ),
+        "{}",
+        result.summary
+    );
     assert!(report(&[], &[], 2).ends_with("No panels were added.\n\nNot added (ask the panel designer again for each):\n- gone-0: refused: it broke\n- gone-1: refused: it broke"));
 }
 
@@ -549,7 +580,8 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     one.report(&mut alone);
     assert!(
         alone.summary.ends_with(
-            "The panel added is ready to use; shots wasn't looked at again after its last change."
+            "The panel added isn't ready to use: shots isn't known to be ready, not looked at \
+             after its last change."
         ),
         "{}",
         alone.summary
@@ -560,8 +592,8 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
             "{UNLOOKED}\n- cards: {cards_why}\n  - {said}\n- shots: {shots_why}\n  - {said}",
             said = problem.said()
         ),
-        "All 2 panels added are ready to use; cards and shots weren't looked at again after \
-         their last change."
+        "0 of the 2 panels added are ready to use; cards and shots aren't known to be ready, \
+         not looked at after their last change."
             .to_string(),
     ] {
         assert!(summary.contains(&line), "{line:?} in {summary}");
@@ -701,7 +733,8 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
         .unwrap();
     let mut result = TaskResult::default();
     gathered.report(&mut result);
-    let failed = format!("{NEEDS_KINDS} the level and tileset kinds. Levels need them.");
+    let failed =
+        format!("{NEEDS_KINDS} the level and tileset kinds. Levels need them. {PROPOSE_KINDS}");
     assert!(result.summary.starts_with(&failed), "{}", result.summary);
     assert_eq!(
         gathered.outcome(TaskStatus::Succeeded, &mut result),
@@ -736,7 +769,7 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     };
     assert_eq!(
         needs_kinds(&one).unwrap(),
-        format!("{NEEDS_KINDS} the level kind. x")
+        format!("{NEEDS_KINDS} the level kind. x {PROPOSE_KINDS}")
     );
 }
 
@@ -793,10 +826,9 @@ fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
 }
 
 #[test]
-fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
-    // Live run B2's summary listed "the model-designer approval flow was
-    // not started", false a moment later: the request goes on through the
-    // model designer, so nothing of it is left out.
+fn a_plan_that_planned_nothing_for_want_of_kinds_says_so_and_all_it_left_out() {
+    // Nothing carries the request on: the task ends saying which kinds
+    // are missing, how the panel is had with them, and what was left out.
     let said = vec![
         entry(Some("enemies"), "Enemies panel", "no plan was written"),
         entry(
@@ -810,24 +842,26 @@ fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
         missing_kinds: vec!["enemy".to_string()],
         why: "No enemy kind.".to_string(),
     });
-    // What a writer kept is said even so.
+    // It says so, with what a writer kept and what its summary adds:
+    // nothing is handed on in its place.
     let kept = entry(Some("bosses"), "phase", "no phase field");
-    let handed_on = Gathered {
+    let unplanned = Gathered {
         no_plan: no_plan.clone(),
-        handed_on: true,
         left_out: vec![kept.clone()],
         ..Gathered::default()
     };
-    let summary = summarized(&handed_on, said.clone());
+    let summary = summarized(&unplanned, said.clone());
     assert!(
-        summary.starts_with(&format!("{NEEDS_KINDS} the enemy kind.")),
+        summary.starts_with(&format!(
+            "{NEEDS_KINDS} the enemy kind. No enemy kind. {PROPOSE_KINDS}"
+        )),
         "{summary}"
     );
     assert!(
         summary.contains(&format!("{LEFT_OUT}\n- bosses: phase: no phase field")),
         "{summary}"
     );
-    assert!(!summary.contains("approval flow"), "{summary}");
+    assert!(summary.contains("approval flow"), "{summary}");
     // Kinds missing, but the request not handed on (not the Project
     // Agent's dispatch, say): every line is said.
     let kept_here = Gathered {
@@ -854,7 +888,7 @@ fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
     };
     assert_eq!(
         needs_kinds(&unread).unwrap(),
-        format!("{NEEDS_KINDS} the \"3d model\" kind. x")
+        format!("{NEEDS_KINDS} the \"3d model\" kind. x {PROPOSE_KINDS}")
     );
 }
 
@@ -1088,19 +1122,6 @@ fn a_summary_entry_is_not_said_of_a_panel_its_writer_kept_records_for() {
         "{summary}"
     );
     assert!(!summary.contains("reworded") && !summary.contains("map view"));
-    // A request handed on still says what the writers kept, and only that.
-    let handed_on = Gathered {
-        handed_on: true,
-        ..gathered
-    };
-    let said = summarized(&handed_on, vec![entry(None, "a calendar", "x")]);
-    assert!(
-        said.contains(&format!(
-            "{LEFT_OUT}\n- files: owner: no owner field\n- maps: no tile layer to draw"
-        )),
-        "{said}"
-    );
-    assert!(!said.contains("calendar"), "{said}");
 }
 
 #[test]

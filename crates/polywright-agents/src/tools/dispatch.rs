@@ -51,6 +51,11 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "items": { "type": "string" },
                     "description": "The project's items it works from, each as kind/id, such as \"shot/opening\": their files are attached for it to see, and their fields and links, with the items they link to, are put in its context."
                 },
+                "copy": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Items copied for the task, each as kind/id: source material it places where the task says (into a new item, onto another, of another kind) and never changes. Their fields, links and files go in its copied context, and it carries them with its propose_copy tool. For a plain copy that needs no agent, use copy_item yourself instead. Only for an agent made for this project that works on items."
+                },
                 "target": {
                     "type": "string",
                     "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. Save a new item first with save_item, then name it here. Left out, each new item is named after the file the run hands back, else after its kind."

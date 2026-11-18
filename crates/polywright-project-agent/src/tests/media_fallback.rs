@@ -9,6 +9,7 @@ use polywright_core::capability::routing;
 use polywright_core::capability::{
     CapabilityStatus, ContentNeed, Direction, ModelInfo, ProviderAuth, ProviderInfo,
 };
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
@@ -215,13 +216,16 @@ fn a_run_whose_every_model_is_gone_marks_them_unfit_and_starts_again_once_on_gro
     );
     let lasts = mark.until.unwrap() - mark.decided_at;
     assert!(
-        (lasts - chrono::Duration::hours(24)).num_seconds().abs() < 60,
+        (lasts - polywright_core::clock::Duration::hours(24))
+            .whole_seconds()
+            .abs()
+            < 60,
         "{lasts}"
     );
     // A day later the mark has lapsed: Sora is tried again.
     let mut later = marks.clone();
     for mark in &mut later.unfit {
-        mark.until = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+        mark.until = Some(Timestamp::now() - polywright_core::clock::Duration::seconds(1));
     }
     assert!(!later.is_unfit("sora-2", "video"));
     // The first task says plainly what happened.

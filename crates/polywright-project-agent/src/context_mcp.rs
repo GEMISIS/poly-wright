@@ -96,8 +96,9 @@ pub const READ_TOOLS: [&str; 9] = [
 ];
 
 /// The tools that stage a proposal.
-pub const PROPOSE_TOOLS: [&str; 8] = [
+pub const PROPOSE_TOOLS: [&str; 9] = [
     "propose_create",
+    "propose_copy",
     "propose_set_field",
     "propose_set_asset",
     "propose_link",
@@ -668,140 +669,14 @@ fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
     ], "isError": false}))
 }
 
-/// What a propose tool asks: the mutation, what to do about duplicates,
-/// where it goes and its note.
-type Asked = (Mutation, OnDuplicate, Placement, String);
-
-/// The mutation the propose tool `name` asks for with `args`, each read
-/// whole into its typed arguments ([`args`]): where it goes is the run's
-/// default only when it says none.
-/// A slice run is never answered one but `propose_annotate`: its access
-/// gives it no other ([`tool_names`]).
-fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
-    let placed = |placement: Option<Placement>| placement.unwrap_or(run.desk.placement);
-    let asked =
-        |mutation, placement, note| Ok((mutation, OnDuplicate::Ask, placed(placement), note));
-    match name {
-        "propose_create" => {
-            let args::Create {
-                kind,
-                id,
-                fields,
-                on_duplicate,
-                placement,
-                note,
-            } = args::parse(args)?;
-            let mutation = Mutation::CreateItem { kind, id, fields };
-            Ok((mutation, on_duplicate.into(), placed(placement), note))
-        }
-        "propose_set_field" => {
-            let args::SetField {
-                item,
-                path,
-                value,
-                placement,
-                note,
-            } = args::parse(args)?;
-            asked(Mutation::SetField { item, path, value }, placement, note)
-        }
-        "propose_set_asset" => {
-            let args::SetAsset {
-                item,
-                slot,
-                path,
-                placement,
-                note,
-            } = args::parse(args)?;
-            let bytes = wrote(run, &path)?;
-            parts::holds_contract(run, (&item, &slot), (&path, &bytes))?;
-            asked(Mutation::SetAsset { item, slot, path }, placement, note)
-        }
-        "propose_link" | "propose_unlink" => {
-            let args::Link {
-                from,
-                link,
-                to,
-                placement,
-                note,
-            } = args::parse(args)?;
-            let mutation = match name == "propose_link" {
-                true => Mutation::AddLink { from, link, to },
-                false => Mutation::RemoveLink { from, link, to },
-            };
-            asked(mutation, placement, note)
-        }
-        "propose_annotate" => {
-            let args::Annotate {
-                item,
-                note,
-                region,
-                placement,
-            } = args::parse(args)?;
-            let mutation = Mutation::Annotate {
-                item,
-                note: note.clone(),
-                region,
-            };
-            asked(mutation, placement, note)
-        }
-        "propose_layer" => {
-            let args::Layer {
-                item,
-                slot,
-                layer,
-                placement,
-                note,
-            } = args::parse(args)?;
-            asked(
-                Mutation::AddEditLayer { item, slot, layer },
-                placement,
-                note,
-            )
-        }
-        _ => {
-            let args::RegisterType {
-                kind,
-                definition,
-                placement,
-                note,
-            } = args::parse(args)?;
-            asked(Mutation::RegisterType { kind, definition }, placement, note)
-        }
-    }
-}
-
-/// The file the run wrote at the project path `path`, when it wrote one:
-/// it is in its copy of the project, and not as the project has it. A slot
-/// is pointed only at a file the run made, never at another of the
-/// project's.
-fn wrote(run: &Run, path: &str) -> Result<Vec<u8>, PanelError> {
-    let at = panel_spec::path::ProjectPath::new(path)
-        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))?;
-    let copy = run
-        .desk
-        .workspace
-        .as_deref()
-        .map(|copy| copy.join(at.as_str()))
-        .filter(|file| file.symlink_metadata().is_ok_and(|meta| meta.is_file()))
-        .and_then(|file| std::fs::read(file).ok());
-    let project = run
-        .store
-        .root()
-        .and_then(|root| std::fs::read(root.join(at.as_str())).ok());
-    match copy {
-        Some(bytes) if project.as_ref() != Some(&bytes) => Ok(bytes),
-        _ => Err(PanelError::new(
-            ErrorCode::OutOfScope,
-            format!("{path} isn't a file this run wrote: point a slot only at a file you made"),
-        )),
-    }
-}
-
 /// `mutation` as the run proposes it: by its agent, from it, guarded by
 /// the version it saw of what it changes, within its scope.
 pub(crate) fn envelope(run: &Run, mutation: Mutation, on_duplicate: OnDuplicate) -> Envelope {
     let base = match &mutation {
         Mutation::CreateItem { .. } | Mutation::RegisterType { .. } => None,
+        // A copy into a new item changes none there is: the item copied
+        // is only read.
+        Mutation::CopyItem { onto: None, .. } => None,
         other => run.base(other.subject()),
     };
     let mut envelope = Envelope::new(mutation, run.desk.actor(), run.desk.origin())
@@ -822,7 +697,7 @@ fn stage(
     selection: Option<Region>,
 ) -> Result<Value, PanelError> {
     let envelope = envelope(run, mutation, on_duplicate);
-    let warning = judge(run, std::slice::from_ref(&envelope))?;
+    let Judged { warning, copied } = judge(run, std::slice::from_ref(&envelope))?;
     let staged = Staged::Proposal {
         envelope: Box::new(envelope),
         placement,
@@ -830,9 +705,20 @@ fn stage(
         selection,
     };
     run.staged.stage(&staged).map_err(failed)?;
-    Ok(answered(
-        json!({"staged": true, "placement": placement, "warning": warning}),
-    ))
+    let mut answer = json!({"staged": true, "placement": placement, "warning": warning});
+    // What a copy carried, and what its target left out and why.
+    if let Some(copied) = copied {
+        answer["copied"] = json!(copied);
+    }
+    Ok(answered(answer))
+}
+
+/// What judging a run's new changes came to.
+struct Judged {
+    /// What to know of one that is staged all the same.
+    warning: Option<String>,
+    /// For a copy, what it carried and what it left out, in words.
+    copied: Option<String>,
 }
 
 /// Stage each of `mutations` (one slice replacement), directly.
@@ -867,7 +753,7 @@ fn stage_all(
 /// held change is rehearsed again over the item as it is now, so being
 /// held never hides a refusal it would meet once settled (a value its
 /// part is held to, issue #331).
-fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
+fn judge(run: &Run, new: &[Envelope]) -> Result<Judged, PanelError> {
     let mut envelopes = parts::staged(run)?;
     let earlier = envelopes.len();
     envelopes.extend(new.iter().cloned());
@@ -891,9 +777,10 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
         }
     }
     let mut warning = None;
+    let mut copied = None;
     for result in results.into_iter().skip(earlier) {
         match result {
-            Ok(_) => {}
+            Ok(applied) => copied = applied.copied.map(|copied| copied.said()).or(copied),
             Err(Refusal::PossibleDuplicate { candidates }) => {
                 let keys: Vec<String> = candidates.into_iter().map(|c| c.existing).collect();
                 warning = Some(format!(
@@ -911,7 +798,7 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Option<String>, PanelError> {
             Err(refusal) => return Err(refusal.panel_error()),
         }
     }
-    Ok(warning)
+    Ok(Judged { warning, copied })
 }
 
 /// What a panel spec checks to.
@@ -979,10 +866,17 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
             if let Some(docs) = &docs {
                 model = docs.model(model);
             }
-            let options = panel_spec::ValidateOptions::default();
+            // A writer can still act on what a saved panel is only told.
+            // One changing a panel in place can't: it may not take a
+            // part out, so what was there before is not its to answer for.
+            let options = panel_spec::ValidateOptions {
+                writing: !run.desk.panels_in_place,
+                ..Default::default()
+            };
             let catalog = Catalog::builtin();
             let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
             found.extend(crate::apply_buttons::notes(&spec, &run.store));
+            found.extend(crate::start_buttons::errors(&spec, &run.store));
             found.extend(docs.iter().flat_map(|docs| docs.diagram_errors(&spec)));
             let project = run.store.root();
             let places: Vec<&Path> = run
@@ -1130,7 +1024,8 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         notes,
     } = check_panel(run, args)?;
     let root = copy(run)?;
-    if let Some(refused) = may_write(run, root, &file.id) {
+    if let Some(refused) = may_write(run, root, &file.id).or_else(|| in_place::reworked(run, &file))
+    {
         return Err(refused);
     }
     if !errors.is_empty() {
@@ -1158,15 +1053,18 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
 
 mod args;
 pub(crate) mod docs;
+mod in_place;
 mod join;
 mod look;
 mod model;
 mod parts;
+mod propose;
 mod specs;
 mod written;
 pub(crate) use docs::{DOC_TOOL, READ_SPEC_TOOL};
 pub(crate) use join::{JOIN_TOOL, JOINED};
 use look::{look_panel, with_look};
+use propose::mutation;
 pub use specs::{is_read_tool, is_two_way_tool};
 pub use written::{NoPlan, PlannedMain, left_out_of, mains_of, no_plan_of, was_written};
 

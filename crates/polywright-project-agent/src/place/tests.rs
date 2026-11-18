@@ -613,7 +613,7 @@ fn task_record(id: &str) -> TaskRecord {
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: polywright_core::task::TaskStatus::Succeeded,
         run_id: None,
         result: None,

@@ -304,6 +304,14 @@ pub struct InvokeAsk {
     /// (its `pieces` param): each again (the default), the missing, or one
     /// more.
     pub pieces: crate::kind::pieces::PiecesAsk,
+    /// The keys of the items the button copies for its agent (its `copy`
+    /// param): source material to place where the prompt says, never what
+    /// the run changes.
+    pub copy: Vec<String>,
+    /// What the user typed in the button's request box, when it has one
+    /// (its `input` param): their own words, which the prompt holds where
+    /// its template says `{{input}}`, and which name the task.
+    pub typed: Option<String>,
 }
 
 impl InvokeAsk {
@@ -363,7 +371,16 @@ pub enum PanelEvent {
         /// Why, each agent-legible.
         errors: Vec<PanelError>,
     },
-    /// A panel's create made an item.
+    /// The host did what a panel asked, and has something to say of it:
+    /// what a copy left out. Unlike [`PanelEvent::Refused`], nothing the
+    /// panel waits on is given up.
+    Noted {
+        /// The panel.
+        panel: String,
+        /// What it has to say, each a note.
+        notes: Vec<PanelError>,
+    },
+    /// A panel's create, or its copy into a new item, made an item.
     Created {
         /// The panel.
         panel: String,

@@ -30,8 +30,8 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use chrono::{DateTime, Utc};
 use polywright_core::Secret;
+use polywright_core::clock::{self, Timestamp};
 use polywright_core::diagnostics::{CrashReport, Redactor, UNCLEAN_EXIT};
 use polywright_project_agent::IO_THREAD;
 
@@ -98,7 +98,7 @@ pub struct Recorder {
     /// This process's session marker's name, so a panic marks it reported.
     pub session: Option<String>,
     /// The time.
-    pub now: fn() -> DateTime<Utc>,
+    pub now: fn() -> Timestamp,
     /// Writes out the log lines still queued, before the tail is read.
     pub flush: fn(),
     /// The keys every report replaces wherever they appear, once they have
@@ -243,8 +243,8 @@ pub fn contained(thread: Option<&str>) -> bool {
 }
 
 /// A report's id for a crash at `at`, such as `20261019T143012.123Z`.
-fn report_id(at: DateTime<Utc>) -> String {
-    at.format("%Y%m%dT%H%M%S%.3fZ").to_string()
+fn report_id(at: Timestamp) -> String {
+    clock::compact_millis(at)
 }
 
 /// The last `count` lines of the log at `path`; none when it cannot be read.
@@ -279,8 +279,8 @@ fn sessions_dir(dir: &Path) -> PathBuf {
 }
 
 /// A session marker's name for a process `pid` started at `at`.
-pub fn session_name(at: DateTime<Utc>, pid: u32) -> String {
-    format!("{}-{pid}", at.format("%Y%m%dT%H%M%S%.3fZ"))
+pub fn session_name(at: Timestamp, pid: u32) -> String {
+    format!("{}-{pid}", clock::compact_millis(at))
 }
 
 /// This process's session: its marker, locked until it is dropped, which
@@ -444,13 +444,13 @@ pub fn start(
     keys: Keys,
 ) -> Option<Session> {
     let log_file = log_file?;
-    let name = session_name(Utc::now(), std::process::id());
+    let name = session_name(Timestamp::now(), std::process::id());
     let mut recorder = Recorder {
         dir: crashes_dir(&log_file),
         log_file: Some(log_file),
         facts,
         session: None,
-        now: Utc::now,
+        now: Timestamp::now,
         flush,
         keys,
     };

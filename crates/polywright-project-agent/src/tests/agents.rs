@@ -188,16 +188,17 @@ fn a_task_s_runs_are_grafted_under_its_one_task() {
             DISPATCH_SPECIALIST,
             json!({
                 "specialist": PANEL_DESIGNER,
-                "title": "Make a test panel",
-                "task": "One panel that shows how the tests stand."
+                "title": "Retitle the tests panel",
+                "task": "Have the tests panel say how the tests stand."
             }),
         )]),
         reply("I started the panel."),
     ]))
     .with_lander();
+    let rig = super::designer::with_panel(rig, "tests", "Tests");
     let mut h = rig.start();
     let conversation = h.open();
-    h.say(&conversation, "Make a panel that shows the tests");
+    h.say(&conversation, "Make the tests panel say how they stand");
     let task = h.task_started();
     h.rig.backend.wait_started(1);
     running_in(&h, &task, "run_plan", "plan");

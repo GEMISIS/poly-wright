@@ -97,6 +97,10 @@ pub struct RunDesk {
     /// the project has yet.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub new_panels: usize,
+    /// Whether it changes `panels` in place: a write that reworks one
+    /// (other parts, another component, another kind) is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub panels_in_place: bool,
     /// Whether the panels it writes are kept on this machine only, rather
     /// than committed with the project.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -5,6 +5,7 @@ use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{InteractionAnswer, InteractionKind};
 use polywright_core::capability::lookup::ModelSnapshot;
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::store::StateStore;
@@ -603,7 +604,7 @@ fn running(
         workdir: std::path::PathBuf::from("/w/creator"),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: None,
         result: None,

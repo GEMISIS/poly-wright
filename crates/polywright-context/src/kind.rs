@@ -866,7 +866,9 @@ impl KindCatalog {
     /// shot names its characters, a character its shots). A ref whose
     /// `where` doesn't fit the kind it links to keeps its kind: the problem
     /// is listed, `kept`, and the ref takes what it still can, so changing
-    /// one kind never takes another away.
+    /// one kind never takes another away. So does a kind a form's
+    /// buttons can add nothing valid to: a list
+    /// no row starts for, or a default that breaks its field's rules.
     pub fn with_project(project: Vec<KindDef>) -> (Self, Vec<KindProblem>) {
         let mut catalog = Self::core();
         let mut problems = Vec::new();
@@ -906,6 +908,7 @@ impl KindCatalog {
             catalog.kinds.insert(resolved.id.clone(), resolved);
         }
         problems.extend(catalog.check_wheres());
+        problems.extend(catalog.check_starts());
         (catalog, problems)
     }
 
@@ -1165,6 +1168,7 @@ pub mod lint;
 mod names;
 mod paths;
 pub mod pieces;
+mod starts;
 mod view;
 
 #[cfg(test)]

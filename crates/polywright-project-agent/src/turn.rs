@@ -19,10 +19,10 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
 use polywright_core::attachment::StagedAttachment;
+use polywright_core::clock::Timestamp;
 use polywright_core::contain;
 use polywright_core::conversation::{
     Answer, Attachment, FileContext, Message, MessageContent, NoticeTone, Question, Role,
@@ -210,7 +210,6 @@ impl Service {
         // Setting up waits on these, with no tool call behind them.
         let offer = self.offers_panels(question);
         let duplicate = self.duplicates().asks(question);
-        let kinds = self.kind_routes().asks(question);
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
@@ -242,11 +241,6 @@ impl Service {
         if let (true, Answer::Option(index)) = (duplicate, answer) {
             drop(state);
             return self.duplicate_answered(id, &asked, *index, &choice);
-        }
-        // So is a panel request's question about the kinds it needs.
-        if let (true, Answer::Option(index)) = (kinds, answer) {
-            drop(state);
-            return self.kinds_answered(id, &asked, *index, &choice);
         }
         match conversation.take_question(question) {
             Some((call, asked)) => {
@@ -290,7 +284,7 @@ impl Service {
                 // Creating its worktree runs git: not on the dispatcher.
                 let (id, call) = (id.clone(), call.to_string());
                 self.spawn(Box::new(move |service| {
-                    service.dispatch_confirmed(&id, &call, args);
+                    service.dispatch_confirmed(&id, &call, *args);
                 }));
             }
             Purpose::Dispatch(_) => {
@@ -337,7 +331,7 @@ impl Service {
     ) {
         let record = DecisionRecord {
             id: DecisionId::generate(),
-            at: Utc::now(),
+            at: Timestamp::now(),
             conversation: Some(id.clone()),
             task: None,
             summary: question
@@ -414,7 +408,7 @@ impl Service {
             return self.refuse_with(NoticeLevel::Warning, subject, message);
         };
         let superseded = DecisionRecord {
-            at: Utc::now(),
+            at: Timestamp::now(),
             status: DecisionStatus::Superseded,
             ..old.clone()
         };
@@ -595,6 +589,10 @@ impl Service {
             // on the open role's models.
             if let polywright_core::conversation::ConversationKind::Creator(_) = kind {
                 self.interview(id, &mut request);
+            }
+            // A proposal's turn is the Panel Proposer's.
+            if kind.is_proposal() {
+                self.proposing(id, &mut request);
             }
             let sink = self.turn_sink(id, turn);
             let ended = self.runtime.block_on(self.reasoner.turn(request, sink));

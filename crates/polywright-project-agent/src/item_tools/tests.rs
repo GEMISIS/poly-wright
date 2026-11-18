@@ -686,7 +686,7 @@ fn entry(item: &str, diff: &str) -> inbox::InboxEntry {
         ),
         target: None,
         diff: diff.to_owned(),
-        created: Utc::now(),
+        created: Timestamp::now(),
     }
 }
 
@@ -950,4 +950,177 @@ fields = { type = "object", properties = { name = { type = "string" } }, additio
             ..saving("bag", "a")
         })
         .unwrap();
+}
+
+/// A copy of `from`, with everything carried into a new item.
+fn copying(from: &str) -> CopyItemArgs {
+    CopyItemArgs {
+        from: from.to_string(),
+        ..CopyItemArgs::default()
+    }
+}
+
+/// The story with a pilot scene: titled, cast, and scripted.
+fn piloted() -> Unit {
+    let unit = story();
+    unit.rig.store.on_disk(&unit.rig.project.root);
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "The pilot"})),
+            links: links("cast", &["character/mira"]),
+            text: text("script", "# The pilot\n"),
+            ..saving("scene", "pilot")
+        })
+        .unwrap();
+    unit
+}
+
+#[test]
+fn an_item_is_copied_with_a_name_and_a_script_of_its_own() {
+    let unit = piloted();
+    let said = unit.service.copy_item(&copying("scene/pilot")).unwrap();
+    assert_eq!(
+        said,
+        "Copied scene/pilot to scene/pilot-copy: its fields title; its parts script; its links \
+         cast."
+    );
+    let copy = load(&unit, "scene/pilot-copy");
+    assert_eq!(copy.fields["title"], "The pilot copy");
+    assert_eq!(copy.refs, vec![link("cast", "character/mira")]);
+    assert_eq!(copy.parts[0].path.as_str(), "scenes/pilot-copy-script.md");
+    let root = &unit.rig.project.root;
+    assert_eq!(
+        std::fs::read_to_string(root.join("scenes/pilot-copy-script.md")).unwrap(),
+        "# The pilot\n"
+    );
+    let by = copy.provenance.unwrap();
+    assert_eq!(by.from, vec![key("scene/pilot")]);
+    assert_eq!(by.agent.as_deref(), Some("project-agent"));
+}
+
+#[test]
+fn an_item_is_copied_onto_another_and_into_another_kind_with_what_was_left_out_said() {
+    let unit = piloted();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "The finale"})),
+            ..saving("scene", "finale")
+        })
+        .unwrap();
+    // Onto the finale: only its script, and a title set on the way.
+    let onto = CopyItemArgs {
+        onto: Some("scene/finale".to_string()),
+        parts: Some(vec!["script".to_string()]),
+        set: fields(json!({"title": "The end"})),
+        ..copying("scene/pilot")
+    };
+    let said = unit.service.copy_item(&onto).unwrap();
+    assert_eq!(
+        said,
+        "Copied scene/pilot to scene/finale: its fields title; its parts script."
+    );
+    let finale = load(&unit, "scene/finale");
+    assert_eq!(finale.fields["title"], "The end");
+    assert_eq!(finale.parts[0].path.as_str(), "scenes/finale-script.md");
+    // Into a note, which keeps a text as its body and links nothing.
+    let mut map = polywright_backend::tools::CopyNames::default();
+    map.parts.insert("script".to_string(), "body".to_string());
+    let note = CopyItemArgs {
+        kind: Some("note".to_string()),
+        id: Some("pilot-notes".to_string()),
+        map,
+        ..copying("scene/pilot")
+    };
+    let said = unit.service.copy_item(&note).unwrap();
+    let (did, left) = said.split_once('\n').unwrap();
+    assert_eq!(
+        did,
+        "Copied scene/pilot to note/pilot-notes: its fields title; its parts body."
+    );
+    assert_eq!(left, "Left out its link cast: a note has no link \"cast\".");
+    assert_eq!(load(&unit, "note/pilot-notes").parts[0].slot, "body");
+    // With nothing it names there, nothing is copied, and it says so.
+    let nothing = CopyItemArgs {
+        onto: Some("scene/finale".to_string()),
+        fields: Some(vec!["mood".to_string()]),
+        ..copying("scene/pilot")
+    };
+    let said = unit.service.copy_item(&nothing).unwrap();
+    assert!(
+        said.starts_with("Copied nothing from scene/pilot to scene/finale.\nLeft out its field"),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_cannot_be_copied_says_why_and_writes_nothing() {
+    let unit = piloted();
+    let refused = |args: &CopyItemArgs| unit.service.copy_item(args).unwrap_err();
+    assert!(refused(&copying("pilot")).contains("doesn't name an item"));
+    let onto = CopyItemArgs {
+        onto: Some("finale".to_string()),
+        ..copying("scene/pilot")
+    };
+    assert!(refused(&onto).contains("doesn't name an item"));
+    assert_eq!(
+        refused(&copying("scene/gone")),
+        "PolyWright couldn't copy scene/gone: there is no item scene/gone"
+    );
+    // PolyWright's own kinds are no target, by name, by the item copied
+    // onto, or by the item copied.
+    let own = "is PolyWright's own, not an item to copy into";
+    let as_task = CopyItemArgs {
+        kind: Some("task".to_string()),
+        ..copying("scene/pilot")
+    };
+    assert!(refused(&as_task).contains(own));
+    let onto_task = CopyItemArgs {
+        onto: Some("task/t1".to_string()),
+        ..copying("scene/pilot")
+    };
+    assert!(refused(&onto_task).contains(own));
+    assert!(refused(&copying("agent/coder")).contains(own));
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot-copy"))
+            .unwrap()
+            .is_none()
+    );
+    // A command is the Project Agent's to copy, as it is to make.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(
+                json!({"title": "Run tests", "argv": ["cargo", "test"], "category": "check"}),
+            ),
+            ..saving("command", "test")
+        })
+        .unwrap();
+    let said = unit.service.copy_item(&copying("command/test")).unwrap();
+    assert!(
+        said.starts_with("Copied command/test to command/test-copy"),
+        "{said}"
+    );
+}
+
+#[test]
+fn copy_item_is_a_tool_the_project_agent_calls() {
+    let rig = Rig::new(vec![
+        calls(vec![call(
+            "c",
+            polywright_backend::tools::COPY_ITEM,
+            json!({"from": "shot/opening", "set": {"title": "The opening, again"}}),
+        )]),
+        reply("Copied it."),
+    ]);
+    with_story(&rig);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Duplicate the opening shot");
+    h.turn_finished();
+    let (said, failed) = result_of(&h.requests(2)[1], "c");
+    assert!(
+        !failed && said.starts_with("Copied shot/opening to shot/opening-copy: its fields title"),
+        "{said}"
+    );
 }

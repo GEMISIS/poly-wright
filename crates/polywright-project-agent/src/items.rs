@@ -75,10 +75,34 @@ pub(crate) const MAX_LISTED: usize = 50;
 /// in its copy (kept on this machine alone, or left out by the project's
 /// ignore files), which it can't read.
 #[derive(Debug, Default)]
-struct Attached {
-    files: Vec<TaskAttachment>,
-    browse: Vec<String>,
-    unreadable: Vec<String>,
+pub(crate) struct Attached {
+    pub(crate) files: Vec<TaskAttachment>,
+    pub(crate) browse: Vec<String>,
+    pub(crate) unreadable: Vec<String>,
+}
+
+impl Attached {
+    /// A line for the files left to browse and one for those out of reach,
+    /// each when there are any, added to `text`.
+    pub(crate) fn say_rest(&self, text: &mut String) {
+        if !self.browse.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not attached, to read with your tools when the task needs them (at most \
+                 {MAX_ATTACHED} files and {} MB go with one task): {}",
+                MAX_ATTACHED_BYTES / (1024 * 1024),
+                listed(&self.browse)
+            );
+        }
+        if !self.unreadable.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not attached, and not in this task's copy of the project (kept on this machine \
+                 alone, or left out by the project's ignore files), so they can't be read: {}",
+                listed(&self.unreadable)
+            );
+        }
+    }
 }
 
 /// `paths`, comma-separated, at most [`MAX_LISTED`] of them, then how many
@@ -207,6 +231,7 @@ impl Service {
             self.item(&key)?
                 .ok_or_else(|| format!("There is no item {key} in this project."))?;
         }
+        self.check_copied(args)?;
         // A change of an animated part that can't run is refused here,
         // before it is asked about or paid for.
         if let Some(why) = self.change_refusal(args) {
@@ -333,28 +358,9 @@ impl Service {
         if let Some((target, slot)) = redrawn {
             files.retain(|(key, part)| Some(key) != target.as_ref() || part.slot != slot);
         }
-        let Attached {
-            files: attachments,
-            browse,
-            unreadable,
-        } = self.attach(&files, graph, copy);
-        if !browse.is_empty() {
-            let _ = writeln!(
-                text,
-                "Not attached, to read with your tools when the task needs them (at most \
-                 {MAX_ATTACHED} files and {} MB go with one task): {}",
-                MAX_ATTACHED_BYTES / (1024 * 1024),
-                listed(&browse)
-            );
-        }
-        if !unreadable.is_empty() {
-            let _ = writeln!(
-                text,
-                "Not attached, and not in this task's copy of the project (kept on this machine \
-                 alone, or left out by the project's ignore files), so they can't be read: {}",
-                listed(&unreadable)
-            );
-        }
+        let attached = self.attach(&files, graph, copy);
+        attached.say_rest(&mut text);
+        let attachments = attached.files;
         Ok(Handed {
             attachments,
             context: Some((ITEMS.to_string(), text.trim_end().to_string())),
@@ -507,7 +513,7 @@ impl Service {
     /// Describe the item `key` into `text` after `lead`, and add its files
     /// to `files`; the item, or `None` when it has no record or it can't be
     /// read, which `text` says.
-    fn gather(
+    pub(crate) fn gather(
         &self,
         key: &ItemKey,
         lead: &str,
@@ -537,7 +543,12 @@ impl Service {
     /// it that don't, which can't be read. A file missing from the project
     /// is left out; one kept in `.polywright/local/`, which no workspace
     /// copies, goes as its bytes.
-    fn attach(&self, files: &[(ItemKey, PartRef)], graph: &Value, copy: &Path) -> Attached {
+    pub(crate) fn attach(
+        &self,
+        files: &[(ItemKey, PartRef)],
+        graph: &Value,
+        copy: &Path,
+    ) -> Attached {
         let local = format!("{MARKER_DIR}/local/");
         let root = &self.project.root;
         let mut out = Attached::default();

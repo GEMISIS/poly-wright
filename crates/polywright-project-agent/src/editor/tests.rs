@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 use polywright_core::task::{ChangedFile, FileChange, TaskResult};
 use polywright_core::{TaskId, TaskStatus};
 use polywright_testkit::wait_until;
@@ -65,7 +65,7 @@ fn task(title: &str, paths: &[&str], disposition: TaskDisposition) -> TaskRecord
         workdir: "/tmp/task".into(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: Some(TaskResult {

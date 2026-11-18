@@ -29,6 +29,17 @@ pub(super) fn create(
     id: Option<&str>,
     fields: &Map<String, Value>,
 ) -> Result<Plan, Refusal> {
+    let kind_id = creatable(ctx, kind)?;
+    let id = match id {
+        Some(id) => named_id(id)?,
+        None => fresh_id(ctx, &kind_id, fields)?,
+    };
+    made(ctx, kind_id, id, fields)
+}
+
+/// The kind `kind` names, which must exist and be one this change may make
+/// items of: a run's scope names the kinds it may.
+pub(super) fn creatable(ctx: &Ctx<'_>, kind: &str) -> Result<KindId, Refusal> {
     let Some(def) = ctx.catalog.get(kind) else {
         let ids: Vec<String> = ctx
             .catalog
@@ -56,17 +67,28 @@ pub(super) fn create(
             .actual(kind.to_owned()),
         ));
     }
-    let kind_id = def.id.clone();
-    let id = match id {
-        Some(id) if is_record_id(id) => ItemId(id.to_owned()),
-        Some(id) => {
-            return Err(Refusal::rejected(
-                ErrorCode::SchemaViolation,
-                format!("{id:?} can't name an item: use ASCII letters, digits, \"-\" and \"_\""),
-            ));
-        }
-        None => fresh_id(ctx, &kind_id, fields)?,
-    };
+    Ok(def.id.clone())
+}
+
+/// `id` as a new item's id, which must be safe as a file's name.
+pub(super) fn named_id(id: &str) -> Result<ItemId, Refusal> {
+    match is_record_id(id) {
+        true => Ok(ItemId(id.to_owned())),
+        false => Err(Refusal::rejected(
+            ErrorCode::SchemaViolation,
+            format!("{id:?} can't name an item: use ASCII letters, digits, \"-\" and \"_\""),
+        )),
+    }
+}
+
+/// Create the item `id` of `kind_id` with `fields`, under the duplicate
+/// protocol.
+fn made(
+    ctx: &Ctx<'_>,
+    kind_id: KindId,
+    id: ItemId,
+    fields: &Map<String, Value>,
+) -> Result<Plan, Refusal> {
     let choice = ctx
         .envelope
         .map_or(OnDuplicate::Ask, |envelope| envelope.on_duplicate);
@@ -113,7 +135,7 @@ pub(super) fn create(
 }
 
 /// What a new item records about who made it.
-fn made_by(actor: &Actor) -> Provenance {
+pub(super) fn made_by(actor: &Actor) -> Provenance {
     let agent = match actor {
         Actor::Agent { id, .. } => Some(id.clone()),
         _ => None,

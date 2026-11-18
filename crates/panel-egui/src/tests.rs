@@ -280,10 +280,14 @@ impl FakeHost {
     }
 
     /// The key an item reference names, given the selections.
-    fn key_of(reference: &ItemRef, state: &ViewState) -> Option<String> {
+    fn key_of(&self, reference: &ItemRef, state: &ViewState) -> Option<String> {
         match reference {
             ItemRef::Key(key) => Some(key.clone()),
             ItemRef::Selection(name) => state.selected(name).first().cloned(),
+            ItemRef::Linked { selection, link } => {
+                let from = self.items.get(state.selected(selection).first()?)?;
+                from.refs.get(link)?.first().cloned()
+            }
         }
     }
 }
@@ -423,7 +427,7 @@ impl PanelHost for FakeHost {
         };
         match &binding.source {
             Source::Item(reference) => {
-                let Some(key) = Self::key_of(reference, state) else {
+                let Some(key) = self.key_of(reference, state) else {
                     return missing("That item");
                 };
                 match (self.items.get(&key), &binding.asset) {
@@ -444,7 +448,7 @@ impl PanelHost for FakeHost {
                     .collect(),
             },
             Source::Linked { from, link } => {
-                let Some(key) = Self::key_of(from, state) else {
+                let Some(key) = self.key_of(from, state) else {
                     return missing("That item");
                 };
                 let targets = self
@@ -461,7 +465,7 @@ impl PanelHost for FakeHost {
                 }
             }
             Source::Field { item, path } => {
-                let Some(key) = Self::key_of(item, state) else {
+                let Some(key) = self.key_of(item, state) else {
                     return missing("That item");
                 };
                 let value = self

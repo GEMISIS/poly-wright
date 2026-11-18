@@ -10,10 +10,10 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use chrono::Utc;
 use leviath_core::mime::Part;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{CancelToken, TurnItem};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, Message, MessageContent, Question, Role,
 };
@@ -46,7 +46,7 @@ pub(crate) enum Purpose {
     /// The agent's own question, from ask_user.
     Ask,
     /// Guide me's confirmation before a dispatch.
-    Dispatch(DispatchArgs),
+    Dispatch(Box<DispatchArgs>),
     /// The Project Creator's proposal.
     Create(Proposal),
     /// The Project Creator's question whether to make the folder a git
@@ -263,7 +263,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         panel: None,
         attachments: Vec::new(),
         file: None,
-        at: Utc::now(),
+        at: Timestamp::now(),
         content,
     }
 }
@@ -286,7 +286,11 @@ impl Service {
         conversation: &mut Conversation,
         record: TranscriptRecord,
     ) {
-        if self.store.exists() {
+        if conversation.kind.is_proposal() {
+            // A proposal's talk is kept with the proposal, never among the
+            // project's conversations ([`crate::proposals`]).
+            self.keep_proposal_record(id, &record);
+        } else if self.store.exists() {
             self.save_record(id, &record);
         }
         conversation.records.push(record);
@@ -385,6 +389,9 @@ impl Service {
         self.show_waiting();
         self.deliver_news();
         self.say_ledger();
+        // The proposals left open are listed, and nothing more: none
+        // starts work until the user writes in it.
+        self.list_proposals();
         id
     }
 

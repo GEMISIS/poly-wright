@@ -88,7 +88,13 @@ pub(crate) const NOTHING_TO_ADD: &str = "Nothing to add:";
 
 /// How a panel designer task whose plan needed kinds the project lacks
 /// ends, before them.
-pub(crate) const NEEDS_KINDS: &str = "No panels were planned: the model designer must first add";
+pub(crate) const NEEDS_KINDS: &str = "No panels were planned: the project would first need";
+
+/// What follows it: nothing was built in the panel's place, and how the
+/// panel is had with its kinds.
+pub(crate) const PROPOSE_KINDS: &str = "Nothing was added in its place. A panel that needs a \
+    new kind goes through a proposal (propose_panel): it lists the kind, and the user approves \
+    it with the panel.";
 
 /// Why a panel the designer reported is not there, when the task's changes
 /// could not be read, before the error.
@@ -104,12 +110,13 @@ pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWr
 pub(crate) const UNREPAIRED: &str = "Added unrepaired (its look found these blocking, and no \
     look after a repair found them gone; ask the panel designer to make them):";
 
-/// What the summary says before each panel that no look judged after its
-/// last change: why, then what an earlier look found blocking it.
-pub(crate) const UNLOOKED: &str = "Not looked at again after their last change, each with why and \
-    what an earlier look found (the panels check, and may have fixed them):";
+/// What the summary says before each panel that no look judged as it was
+/// finally written: why, then what an earlier look found blocking it.
+pub(crate) const UNLOOKED: &str = "Not looked at after their last change, so not known to be \
+    ready, each with why and what an earlier look found (the panels check, and may have fixed \
+    them):";
 
-/// A panel added that no look judged after its last change
+/// A panel added that no look judged as it was finally written
 /// ([`crate::look_desk::Standing::Unlooked`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Unlooked {
@@ -144,9 +151,10 @@ pub(crate) struct Gathered {
     /// submitted unrepaired, by id: the panel works, and is flagged in the
     /// summary with what is still to fix.
     pub(crate) unrepaired: BTreeMap<String, Vec<String>>,
-    /// Each panel added that no look judged after its last change, by id:
-    /// not known either way. A look it was owed is taken as it lands
-    /// ([`owed`]), so it is here only when that look couldn't be had.
+    /// Each panel added that no look judged as it was finally written, by
+    /// id: not known either way, so never counted as ready. A look it was
+    /// owed is taken as it lands ([`owed`]), so it is here only when that
+    /// look couldn't be had.
     pub(crate) unlooked: BTreeMap<String, Unlooked>,
     /// Where the run's panels are kept.
     pub(crate) storage: PanelStorage,
@@ -162,10 +170,6 @@ pub(crate) struct Gathered {
     pub(crate) unchanged: Vec<String>,
     /// Why the plan stage planned no panel, when it said so.
     pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
-    /// Whether its request goes on to the model designer for the kinds it
-    /// found missing ([`Service::hands_on`]): what its summary says it
-    /// left out is then the hand-off itself, and is not said.
-    pub(crate) handed_on: bool,
     /// What the request asked for that the panels leave out, each with
     /// why, as their writers said it on the run's desk.
     pub(crate) left_out: Vec<LeftOut>,
@@ -260,7 +264,6 @@ impl Service {
         let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
         (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
-        gathered.handed_on = self.hands_on(record, &gathered);
         gathered.left_out = crate::context_mcp::left_out_of(root, run);
         let spec_of = |id: &str| {
             // Read just now: gone since, it reads as no spec, so not delivered.
@@ -448,18 +451,11 @@ impl Gathered {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
         }
         // What the writers kept on the desk, then whatever else the summary
-        // adds, each once. A request handed on for kinds (the model designer
-        // designs them, then it runs again) leaves nothing out: what the
-        // summary adds would be about the hand-off itself (live run B2's
-        // "the model-designer approval flow was not started"). What writers
-        // kept is said.
-        let summary_said: Vec<LeftOut> = match self.handed_on {
-            true => Vec::new(),
-            false => designed
-                .iter()
-                .flat_map(|designed| designed.left_out.iter().cloned())
-                .collect(),
-        };
+        // adds, each once.
+        let summary_said: Vec<LeftOut> = designed
+            .iter()
+            .flat_map(|designed| designed.left_out.iter().cloned())
+            .collect();
         // A panel's title, as added or as the summary named it, finds its
         // id when an entry names the panel by its title.
         let titles: Vec<(&str, &str)> = self
@@ -559,37 +555,53 @@ impl Gathered {
     }
 
     /// The line that says how the panels added stand, from what landed:
-    /// how many are ready to use, which still need their look's changes,
-    /// and how many planned panels were not added (`missing`). `None` when
-    /// none was added: the summary says so already.
+    /// how many are ready to use (a look at each as it was finally written
+    /// found nothing blocking), which still need their look's changes,
+    /// which no look judged and so are not known to be ready, and how many
+    /// planned panels were not added (`missing`). `None` when none was
+    /// added: the summary says so already.
     fn status(&self, missing: usize) -> Option<String> {
         let added = self.added.len();
         let flagged: Vec<&str> = self.unrepaired.keys().map(String::as_str).collect();
-        let ready = added.saturating_sub(flagged.len());
-        let mut line = match (added, flagged.as_slice()) {
-            (0, _) => return None,
-            (1, []) => "The panel added is ready to use.".to_string(),
-            (added, []) => format!("All {added} panels added are ready to use."),
-            (added, flagged) => format!(
-                "{ready} of the {added} panels added {} ready to use; {} still {} the changes \
-                 {} look asked for.",
-                if ready == 1 { "is" } else { "are" },
-                join(flagged),
-                if flagged.len() == 1 { "needs" } else { "need" },
-                if flagged.len() == 1 { "its" } else { "their" },
-            ),
+        let unknown: Vec<&str> = self.unlooked.keys().map(String::as_str).collect();
+        let ready = added.saturating_sub(flagged.len() + unknown.len());
+        let needs = |ids: &[&str]| {
+            format!(
+                "{} still {} the changes {} look asked for",
+                join(ids),
+                if ids.len() == 1 { "needs" } else { "need" },
+                if ids.len() == 1 { "its" } else { "their" },
+            )
         };
-        let unlooked: Vec<&str> = self.unlooked.keys().map(String::as_str).collect();
-        if !unlooked.is_empty() {
-            let one = unlooked.len() == 1;
-            line.pop();
-            line.push_str(&format!(
-                "; {} {} looked at again after {} last change.",
-                join(&unlooked),
-                if one { "wasn't" } else { "weren't" },
+        let unjudged = |ids: &[&str]| {
+            let one = ids.len() == 1;
+            format!(
+                "{} {} known to be ready, not looked at after {} last change",
+                join(ids),
+                if one { "isn't" } else { "aren't" },
                 if one { "its" } else { "their" },
-            ));
-        }
+            )
+        };
+        let mut line = match (added, ready) {
+            (0, _) => return None,
+            (1, 1) => "The panel added is ready to use.".to_string(),
+            (added, ready) if added == ready => {
+                format!("All {added} panels added are ready to use.")
+            }
+            (added, ready) => {
+                let mut said: Vec<String> = Vec::new();
+                said.extend((!flagged.is_empty()).then(|| needs(&flagged)));
+                said.extend((!unknown.is_empty()).then(|| unjudged(&unknown)));
+                let said = said.join("; ");
+                match added {
+                    1 => format!("The panel added isn't ready to use: {said}."),
+                    _ => format!(
+                        "{ready} of the {added} panels added {} ready to use; {said}.",
+                        if ready == 1 { "is" } else { "are" },
+                    ),
+                }
+            }
+        };
         match missing {
             0 => {}
             1 => line.push_str(" 1 planned panel was not added."),
@@ -612,7 +624,7 @@ fn needs_kinds(said: &crate::context_mcp::NoPlan) -> Option<String> {
     (!kinds.is_empty()).then(|| {
         let what = if kinds.len() == 1 { "kind" } else { "kinds" };
         format!(
-            "{NEEDS_KINDS} the {} {what}. {}",
+            "{NEEDS_KINDS} the {} {what}. {} {PROPOSE_KINDS}",
             join(&kinds),
             said.why.trim()
         )
@@ -671,4 +683,4 @@ mod left_out;
 mod owed;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

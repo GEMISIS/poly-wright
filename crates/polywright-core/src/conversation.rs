@@ -1,6 +1,6 @@
 //! Conversations with the Project Agent.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{BlobRef, Part};
 use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
@@ -42,15 +42,24 @@ pub enum ConversationKind {
     ProjectAgent,
     /// The Project Creator's interview, in this mode.
     Creator(CreatorMode),
+    /// The Panel Proposer's, about one panel proposal
+    /// ([`crate::panel_proposal`]): a conversation of its own, beside the
+    /// project's, shown in the proposal's window and kept with it.
+    PanelProposal,
 }
 
 impl ConversationKind {
     /// Whether this is the Project Creator's interview, in either mode.
     pub fn is_creator(self) -> bool {
         match self {
-            Self::ProjectAgent => false,
+            Self::ProjectAgent | Self::PanelProposal => false,
             Self::Creator(_) => true,
         }
+    }
+
+    /// Whether this is the Panel Proposer's conversation about a proposal.
+    pub fn is_proposal(self) -> bool {
+        self == Self::PanelProposal
     }
 }
 
@@ -82,7 +91,7 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     /// When it was written.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// What it says.
     pub content: MessageContent,
 }
@@ -485,7 +494,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_message_round_trips() {
-        let at = DateTime::from_timestamp(1_700_000_000, 5).unwrap();
+        let at = Timestamp::from_unix(1_700_000_000, 5).unwrap();
         for (index, content) in every_content().into_iter().enumerate() {
             let message = Message {
                 id: MessageId(format!("msg_{index}")),
@@ -520,7 +529,7 @@ mod tests {
             panel: None,
             attachments: vec![attachment.clone()],
             file: None,
-            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             content: MessageContent::Text {
                 text: "this".into(),
             },
@@ -625,6 +634,7 @@ mod tests {
                 ConversationKind::Creator(CreatorMode::ExistingProject),
                 r#"{"creator":"existing_project"}"#,
             ),
+            (ConversationKind::PanelProposal, r#""panel_proposal""#),
         ];
         for (kind, json) in kinds {
             assert_eq!(serde_json::to_string(&kind).unwrap(), json);
@@ -642,6 +652,10 @@ mod tests {
         assert!(!ConversationKind::ProjectAgent.is_creator());
         assert!(ConversationKind::Creator(CreatorMode::NewProject).is_creator());
         assert!(ConversationKind::Creator(CreatorMode::ExistingProject).is_creator());
+        // The Panel Proposer's is neither's, and only its own is a proposal's.
+        assert!(!ConversationKind::PanelProposal.is_creator());
+        assert!(ConversationKind::PanelProposal.is_proposal());
+        assert!(!ConversationKind::ProjectAgent.is_proposal());
     }
 
     #[test]
@@ -653,7 +667,7 @@ mod tests {
             panel: None,
             attachments: Vec::new(),
             file: None,
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
             },
@@ -671,7 +685,7 @@ mod tests {
             panel: Some("roadmap".to_string()),
             attachments: Vec::new(),
             file: None,
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
             },
@@ -705,7 +719,7 @@ mod tests {
                 (12, 18),
                 "const a = 1;",
             ))),
-            at: DateTime::from_timestamp(0, 0).unwrap(),
+            at: Timestamp::from_unix(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "why?".to_string(),
             },

@@ -18,7 +18,14 @@ use serde_json::{Value, json};
 
 /// What each input PolyWright sends is, and the share of the window its
 /// region gets; any other gets [`OTHER`].
-const KNOWN: [(&str, &str, &str); 12] = [
+const KNOWN: [(&str, &str, &str); 13] = [
+    (
+        crate::copied::COPIED,
+        "3%",
+        "The items copied for this task, one per line: what to place where the task says, \
+         with propose_copy, never what to change. Their files are attached, or listed to read \
+         when they don't fit.",
+    ),
     (
         "constraints",
         "1%",
@@ -116,7 +123,7 @@ pub(crate) fn declare_context(graph: &mut Value, context: &[(String, String)]) {
 /// Inputs declared at launch that a stage making media never sees: notes
 /// for the stages that brief and report on it, which a media model would
 /// only take into what it makes.
-const NOT_FOR_MAKERS: [&str; 1] = [crate::pass_over::LEFT_OUT];
+const NOT_FOR_MAKERS: [&str; 2] = [crate::pass_over::LEFT_OUT, crate::copied::COPIED];
 
 /// Hide `name` from every stage of `graph` that makes media: those that
 /// hide the `items` input PolyWright declares on every agent

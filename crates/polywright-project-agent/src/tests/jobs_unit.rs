@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use chrono::Utc;
 use polywright_backend::AgentCatalog;
 use polywright_context::testing::Seed;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::{CreationRecord, JOBS_TASK};
 use polywright_core::jobs::{Jobs, Seen};
@@ -120,7 +120,7 @@ fn ended(id: &str, status: TaskStatus, summary: &str) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: None,
         result: Some(TaskResult {

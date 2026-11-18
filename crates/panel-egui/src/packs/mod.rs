@@ -7,6 +7,7 @@
 //! [`crate::Registry::add_pack`].
 
 mod arrange;
+mod copy;
 mod create;
 mod edit;
 pub(crate) mod invoke;
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 use crate::pack::{ControllerPack, PackCx, SelectionWrite};
 
 pub use arrange::Arrange;
+pub use copy::Copy;
 pub use create::Create;
 pub use edit::{Annotate, FieldEdit, TextEdit};
 pub use invoke::{Invoke, Run};
@@ -42,6 +44,7 @@ pub fn builtin() -> Vec<Box<dyn ControllerPack>> {
         Box::new(Annotate),
         Box::new(Invoke),
         Box::new(Create),
+        Box::new(Copy),
         Box::new(Arrange),
         Box::new(Run),
         Box::new(PixelEdit),

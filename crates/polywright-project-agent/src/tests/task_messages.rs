@@ -2,10 +2,10 @@
 //! message_task (delivered, refused by the task's step, or too late), the
 //! user's "Tell this task…", and what task_status says of a running task.
 
-use chrono::Utc;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{MESSAGE_TASK, TASK_STATUS};
 use polywright_backend::{BackendError, TaskEvent};
+use polywright_core::clock::Timestamp;
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::{Command, Event, MessageDelivery, Subject, TaskId};
@@ -137,7 +137,7 @@ fn unfollowed() -> TaskRecord {
         workdir: "/work/far".into(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: Some("run-far".to_string()),
         result: None,

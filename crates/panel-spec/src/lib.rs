@@ -21,6 +21,7 @@ pub mod address;
 pub mod binding;
 pub mod catalog;
 pub mod contract;
+pub mod delta;
 pub mod error;
 pub mod hash;
 pub mod length;

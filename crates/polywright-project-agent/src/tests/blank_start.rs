@@ -23,9 +23,8 @@ use super::designer::{finish, with_designer};
 use super::jobs_first::{design, designed, jobs, latest, started};
 use super::support::*;
 use crate::creator::KIND_FOLDERS;
-use crate::first_step::{AWAITS_ANSWER, FIRST_TASKS, INVITE, PANELS_TITLE, START_ONE};
+use crate::first_step::{AWAITS_ANSWER, FIRST_TASKS, INVITE, START_ONE};
 use crate::focus::SCAFFOLD_KIND_NOTE;
-use crate::generate::NO_DESIGNER;
 use crate::panels::PANEL_DESIGNER;
 
 /// A small game with one kind of its own, no agents, and a hello-world
@@ -361,6 +360,8 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
                 call("s1", PROPOSE_STRUCTURE, structure()),
             ]),
             calls(vec![call("s2", PROPOSE_STRUCTURE, structure())]),
+            // The Project Agent's reply, and the proposer's first turn.
+            reply("Here is the plan."),
             reply("Here is the plan."),
         ],
         true,
@@ -372,9 +373,9 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     assert!(
         proposal.prompt.contains("- enemy/slime: Slime")
             && proposal.prompt.ends_with(
-                "Accepting saves the items (empty, for you and the agents to fill), has the \
-                 panel designer build the panels and lists the tasks for you to start one by \
-                 one. Nothing runs until you ask."
+                "Accepting saves the items (empty, for you and the agents to fill), drafts \
+                 the panels for you to look at before any is built and lists the tasks for \
+                 you to start one by one. Nothing runs until you ask."
             ),
         "{}",
         proposal.prompt
@@ -408,22 +409,23 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         question: again.id,
         answer: Answer::Option(0),
     });
-    // Accepted: the item is saved, empty but for its fields; the panel
-    // designer builds the panel; the tasks are listed, not started.
-    let panels = h.task_started();
-    let request = started(&h, &panels);
-    assert_eq!(request.specialist, PANEL_DESIGNER);
-    assert_eq!(request.title, PANELS_TITLE);
-    assert!(
-        request.instructions.contains("- Bestiary (bestiary):"),
-        "{}",
-        request.instructions
-    );
-    assert!(
-        request.instructions.contains("enemy/slime"),
-        "{}",
-        request.instructions
-    );
+    // Accepted: the item is saved, empty but for its fields; the panels
+    // are proposed as a set, none built; the tasks are listed, not started.
+    let listed = h.next("the panels, proposed", &|e| {
+        matches!(e, Event::Proposal(polywright_core::worker::ProposalEvent::Listed(proposals)) if !proposals.is_empty())
+    });
+    let Event::Proposal(polywright_core::worker::ProposalEvent::Listed(proposals)) = listed else {
+        unreachable!()
+    };
+    assert_eq!(proposals.len(), 1);
+    let set = &proposals[0];
+    assert!(set.set && set.brief.is_none());
+    assert_eq!(set.origin.as_ref(), Some(&home));
+    assert_eq!(set.words, "A frog platformer; start with one slime enemy.");
+    let kept = crate::proposals::Proposals::new(&h.rig.project.root);
+    let passed = kept.passed(&set.id).unwrap();
+    assert!(passed.contains("- Bestiary (bestiary):"), "{passed}");
+    assert!(passed.contains("enemy/slime"), "{passed}");
     let slime = h
         .rig
         .store
@@ -468,7 +470,7 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         "{told}"
     );
     assert!(
-        told.contains("The panel designer is building the panels bestiary (task "),
+        told.contains("The panels bestiary are proposed together, in a window of their own"),
         "{told}"
     );
     assert!(
@@ -488,19 +490,21 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     );
     assert_eq!(
         started_now.iter().filter(|s| *s == PANEL_DESIGNER).count(),
-        2,
-        "the starting panels, then the first step's: {started_now:?}"
+        1,
+        "the starting panels only: the first step's are proposed, not built: {started_now:?}"
     );
     h.stop();
 }
 
 #[test]
-fn a_structure_whose_panels_have_no_designer_says_so_and_still_saves_its_items() {
+fn a_structure_s_panels_are_proposed_with_no_designer_and_its_items_saved() {
     let mut without_tasks = structure();
     without_tasks["tasks"] = json!([]);
     let (mut h, home) = set_up(
         vec![
             calls(vec![call("s", PROPOSE_STRUCTURE, without_tasks)]),
+            // The Project Agent's reply, and the proposer's first turn.
+            reply("Saved what I could."),
             reply("Saved what I could."),
         ],
         false,
@@ -523,7 +527,7 @@ fn a_structure_whose_panels_have_no_designer_says_so_and_still_saves_its_items()
     assert_eq!(own_items(&h), ["enemy/slime"]);
     let told = result_for(&h, "s");
     assert!(
-        told.contains(&format!("The panels couldn't be started: {NO_DESIGNER}")),
+        told.contains("The panels bestiary are proposed together"),
         "{told}"
     );
     assert!(

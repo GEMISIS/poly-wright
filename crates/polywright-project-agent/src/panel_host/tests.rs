@@ -4,6 +4,7 @@
 //! pushes the slices it touched, and its view state reaches the session
 //! file.
 
+use polywright_core::clock::Timestamp;
 use std::time::Duration;
 
 use panel_spec::slice::{ModelSlice, Mutation, ViewState};
@@ -232,6 +233,67 @@ fn a_brand_assets_panel_lists_resolves_edits_and_refreshes() {
     // Listed again only when something changed: the saved state did.
     let again = wait_for(&unit, "the panels again", listed);
     assert_eq!(again[0].saved, Some(state));
+    service.stop_panels();
+}
+
+#[test]
+fn a_copy_into_a_new_item_is_announced_like_a_creation_and_what_it_left_out_is_noted() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.start_panels();
+    wait_for(&unit, "the panels", listed);
+    let copy = |onto: Option<&str>, fields: Option<Vec<String>>| Mutation::CopyItem {
+        from: "brand_asset/logo".to_owned(),
+        onto: onto.map(str::to_owned),
+        kind: None,
+        id: None,
+        fields,
+        parts: None,
+        links: None,
+        map: panel_spec::slice::CopyMap::default(),
+        set: serde_json::Map::new(),
+    };
+    service.panel(PanelCommand::Submit {
+        panel: "brand-assets".to_owned(),
+        component: "header".to_owned(),
+        pack: "ctl.copy".to_owned(),
+        mutations: vec![
+            copy(None, None),
+            copy(Some("brand_asset/shore"), Some(vec!["mood".to_owned()])),
+        ],
+    });
+    let (mut created, mut noted) = (Vec::new(), None);
+    wait_until("the copy and its note", &mut || {
+        for event in unit.link.drain() {
+            match event {
+                Event::Panel(PanelEvent::Created { kind, key, .. }) => created.push((kind, key)),
+                Event::Panel(PanelEvent::Noted { notes, .. }) => noted = Some(notes),
+                Event::Panel(PanelEvent::Refused { errors, .. }) => panic!("{errors:?}"),
+                _ => {}
+            }
+        }
+        !created.is_empty() && noted.is_some()
+    });
+    // Only the copy into a new item made one to select.
+    assert_eq!(
+        created,
+        [("brand_asset".to_owned(), "brand_asset/logo-copy".to_owned())]
+    );
+    let notes = noted.unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(!notes[0].is_error());
+    assert_eq!(
+        notes[0].message,
+        "brand_asset/logo was copied without its field mood: brand_asset/logo has no field \
+         \"mood\""
+    );
+    assert_eq!(notes[0].at.pack.as_deref(), Some("ctl.copy"));
+    let made = service
+        .store
+        .load_item(&polywright_core::item::ItemKey::parse("brand_asset/logo-copy").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(made.fields["title"], "Logo copy");
     service.stop_panels();
 }
 
@@ -1195,7 +1257,7 @@ fn a_panel_lists_tasks_as_items_and_hears_when_one_changes() {
         workdir: std::path::PathBuf::from("/work"),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: None,
         result: None,
@@ -1289,4 +1351,58 @@ fn an_agent_being_set_up_or_whose_setup_failed_stands_in_for_its_item() {
         service.agent_stand_in(&of("agent/painter"), found.clone()),
         found
     );
+}
+
+#[test]
+fn a_create_button_s_item_is_made_under_its_id_and_linked_from_the_picked_one() {
+    let unit = brand_unit();
+    let service = &unit.service;
+    let model = service.model();
+    // An album links to its cover, a brand asset; one album has none.
+    let kind = Mutation::RegisterType {
+        kind: "album".to_owned(),
+        definition: json!({
+            "name": "Album",
+            "fields": {"type": "object", "properties": {"title": {"type": "string"}}},
+            "refs": [{"name": "cover", "kind": "brand_asset"}],
+        }),
+    };
+    model.apply(user(kind)).unwrap();
+    let album = Mutation::CreateItem {
+        kind: "album".to_owned(),
+        id: Some("first".to_owned()),
+        fields: fields(json!({"title": "First"})),
+    };
+    model.apply(user(album)).unwrap();
+    // What the button sends when "Add cover" is pressed on it.
+    service.panel(PanelCommand::Submit {
+        panel: "brand-assets".to_owned(),
+        component: "cover".to_owned(),
+        pack: "ctl.create".to_owned(),
+        mutations: vec![
+            Mutation::CreateItem {
+                kind: "brand_asset".to_owned(),
+                id: Some("first-cover".to_owned()),
+                fields: fields(json!({"title": "Brand asset 3"})),
+            },
+            Mutation::AddLink {
+                from: "album/first".to_owned(),
+                link: "cover".to_owned(),
+                to: "brand_asset/first-cover".to_owned(),
+            },
+        ],
+    });
+    let made = wait_for(&unit, "what was made", |event| match event {
+        Event::Panel(PanelEvent::Created { key, .. }) => Some(key.clone()),
+        _ => None,
+    });
+    assert_eq!(made, "brand_asset/first-cover");
+    // Made under the id it was sent with, and linked.
+    wait_until("the link", &mut || {
+        let key = polywright_core::item::ItemKey::parse("album/first").unwrap();
+        let album = service.model().backend().load_item(&key).unwrap().unwrap();
+        album.refs.iter().any(|to| {
+            to.name == "cover" && to.kind.as_str() == "brand_asset" && to.id.0 == "first-cover"
+        })
+    });
 }

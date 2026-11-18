@@ -1,7 +1,7 @@
 //! Judging a change: what it reads, the checks it must pass, and the
 //! [`Plan`] of records it writes, which [`super::commit`] applies.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::MimeRegistry;
 use panel_spec::error::ErrorCode;
 use panel_spec::model::EditPolicy;
@@ -17,6 +17,7 @@ use crate::kind::contracts::held;
 use crate::kind::{KindCatalog, KindDef, project_registry};
 use crate::log::Log;
 
+mod copy;
 mod external;
 pub(super) mod items;
 mod kinds;
@@ -39,7 +40,7 @@ pub(super) struct Ctx<'a> {
     /// The change and how to judge it, when it came in an envelope.
     pub envelope: Option<&'a Envelope>,
     /// The time now, for what it stamps.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// Check `envelope`'s change against `backend` and apply it, logged in
@@ -108,7 +109,7 @@ impl<'a> Ctx<'a> {
             catalog,
             actor,
             envelope,
-            now: Utc::now(),
+            now: Timestamp::now(),
         })
     }
 
@@ -177,6 +178,30 @@ impl<'a> Ctx<'a> {
                 name,
                 path,
             } => rebind::rebind(self, item, field, name, path.as_deref()),
+            Mutation::CopyItem {
+                from,
+                onto,
+                kind,
+                id,
+                fields,
+                parts,
+                links,
+                map,
+                set,
+            } => copy::copy(
+                self,
+                &copy::Ask {
+                    from,
+                    onto: onto.as_deref(),
+                    kind: kind.as_deref(),
+                    id: id.as_deref(),
+                    fields: fields.as_deref(),
+                    parts: parts.as_deref(),
+                    links: links.as_deref(),
+                    map,
+                    set,
+                },
+            ),
         }
     }
 
@@ -313,17 +338,24 @@ impl<'a> Ctx<'a> {
     /// they are never held to it, and neither is the person accepting a
     /// run's proposal (see [`Envelope::accepted`]).
     pub fn keeps_specs(&self, before: &ItemRecord, after: &ItemRecord) -> Result<(), Refusal> {
+        let moved = self.moves(before, after);
+        match moved.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::Rejected(held::refusal(&before.key(), &moved))),
+        }
+    }
+
+    /// What a run's change of `before` to `after` moves that is the
+    /// asker's to change ([`held::moved`]); nothing for an item the run
+    /// made, and for a change that is no run's.
+    pub fn moves(&self, before: &ItemRecord, after: &ItemRecord) -> Vec<held::Moved> {
         let run = self
             .envelope
             .is_some_and(|envelope| envelope.scope.is_some());
         let def = self.catalog.get(before.kind.as_str());
-        let (true, Some(def)) = (run && !self.made_it(before), def) else {
-            return Ok(());
-        };
-        let moved = held::moved(def, before, after);
-        match moved.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::Rejected(held::refusal(&before.key(), &moved))),
+        match (run && !self.made_it(before), def) {
+            (true, Some(def)) => held::moved(def, before, after),
+            _ => Vec::new(),
         }
     }
 
@@ -419,22 +451,28 @@ impl<'a> Ctx<'a> {
         self.refuse(record, problems)
     }
 
-    /// Refused as a schema violation naming `problems`, unless there are none.
+    /// Refused as a schema violation naming `problems`, unless there are
+    /// none. An agent, another program and PolyWright itself are told
+    /// them by the kind's own terms (a pointer, the rule broken), which
+    /// they fix a value by. The person is told what wasn't saved and
+    /// what to do in a form's words ([`ItemRecord::plain_problems`]), with
+    /// the kind's terms kept behind, as what was found.
     fn refuse(&self, record: &ItemRecord, problems: Vec<String>) -> Result<(), Refusal> {
-        match problems.is_empty() {
-            true => Ok(()),
-            false => Err(Refusal::Rejected(
-                panel_spec::error::PanelError::new(
-                    ErrorCode::SchemaViolation,
-                    format!(
-                        "{} doesn't fit its kind: {}",
-                        record.key(),
-                        problems.join("; ")
-                    ),
-                )
-                .actual(problems.join("; ")),
-            )),
+        if problems.is_empty() {
+            return Ok(());
         }
+        let found = problems.join("; ");
+        let message = match self.actor {
+            Actor::User => format!(
+                "{} wasn't saved. {}",
+                record.label(),
+                record.plain_problems(&self.catalog).join(" ")
+            ),
+            _ => format!("{} doesn't fit its kind: {found}", record.key()),
+        };
+        Err(Refusal::Rejected(
+            panel_spec::error::PanelError::new(ErrorCode::SchemaViolation, message).actual(found),
+        ))
     }
 
     /// Refused as a schema violation, with why in words, unless `kind`'s

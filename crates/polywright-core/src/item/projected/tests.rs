@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use chrono::DateTime;
+use crate::clock::Timestamp;
 use leviath_core::mime::sha256_hex;
 use polywright_testkit::TempProject;
 
@@ -18,8 +18,8 @@ use crate::task::{TaskDisposition, TaskStatus};
 use crate::workspace::WorkspaceManifest;
 use crate::{DecisionId, MessageId, TaskId};
 
-fn at(seconds: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(1_700_000_000 + seconds, 0).unwrap()
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix(1_700_000_000 + seconds, 0).unwrap()
 }
 
 fn view(id: &str, storage: PanelStorage) -> ViewSpec {
@@ -329,6 +329,12 @@ fn a_conversation_reads_as_a_conversation_item() {
     assert_eq!(item.fields["mode"], "existing_project");
     assert_eq!(item.fields["title"], CREATOR_TITLE);
     assert_eq!((item.created, item.updated), (None, None));
+
+    let proposal = [TranscriptRecord::opened(ConversationKind::PanelProposal)];
+    assert_eq!(
+        conversation_item(&id, &proposal).fields["kind"],
+        "panel_proposal"
+    );
 
     let unknown = conversation_item(&id, &[]);
     assert_eq!(

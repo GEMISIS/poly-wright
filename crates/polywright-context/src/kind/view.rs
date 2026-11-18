@@ -1,8 +1,11 @@
-//! A kind as views see it: its fields' schema with its links in it.
+//! A kind as views see it: its fields' schema with its links in it, and
+//! what is wrong with an item's fields as a person is told it.
 
 use serde_json::Value;
 
-use super::{KindDef, KindId};
+use std::collections::BTreeSet;
+
+use super::{KindCatalog, KindDef, KindId};
 use panel_spec::schema;
 
 impl KindDef {
@@ -56,5 +59,38 @@ impl KindDef {
             }
         }
         Some(schema)
+    }
+}
+
+impl KindCatalog {
+    /// Every way `fields` breaks `kind`'s fields schema ([`Self::field_errors`]),
+    /// each once, as a person is told it: where it is by the names a form
+    /// shows, and what to do, never a pointer or a pattern
+    /// ([`schema::plain::said_at`]): "Tiles, row 2, Name: Use lowercase
+    /// letters…".
+    pub fn plain_field_errors(&self, kind: &str, fields: &Value) -> Vec<String> {
+        let def = self.get(kind);
+        let base = def
+            .and_then(|def| def.extends.as_ref())
+            .and_then(|id| self.get(id.as_str()));
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for rules in [base, def]
+            .into_iter()
+            .flatten()
+            .filter_map(|kind| kind.fields.as_ref())
+        {
+            for error in schema::validate(rules, fields) {
+                if !seen.insert(error.pointer.clone()) {
+                    continue;
+                }
+                let (place, what) = schema::plain::said_at(rules, fields, &error.pointer);
+                out.push(match place.is_empty() {
+                    true => what,
+                    false => format!("{place}: {what}"),
+                });
+            }
+        }
+        out
     }
 }

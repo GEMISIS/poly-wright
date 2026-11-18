@@ -3,8 +3,8 @@
 use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::landing::Lander;
@@ -65,7 +65,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: Some("run_1".to_string()),
         result: None,

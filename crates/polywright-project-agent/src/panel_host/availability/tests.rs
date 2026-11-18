@@ -215,6 +215,45 @@ fn a_command_whose_program_is_missing_is_published_with_why_and_nothing_runs() {
 }
 
 #[test]
+fn a_program_that_isnt_there_yet_names_the_command_that_may_build_it() {
+    let unit = Rig::new(Vec::new()).unit();
+    command(&unit, "play", &["./build/game"]);
+    command(&unit, "playtest", &["polywright-no-such-program"]);
+    let why = |key: &str| {
+        unit.service.check_agents(None);
+        unit.service.panels.availability.blocked().remove(key)
+    };
+    // No command builds the project: only that it isn't there yet.
+    assert_eq!(
+        why("command/play").as_deref(),
+        Some("./build/game isn't there yet")
+    );
+    let fields = json!({"title": "Build", "argv": ["./tools/build.sh"], "category": "make"});
+    apply(
+        &unit,
+        Mutation::CreateItem {
+            kind: polywright_core::kind::COMMAND.to_owned(),
+            id: Some("build".to_owned()),
+            fields: fields.as_object().cloned().unwrap(),
+        },
+    );
+    assert_eq!(
+        why("command/play").as_deref(),
+        Some("./build/game isn't there yet; if “Build” makes it, press that first")
+    );
+    // The build is not said to build itself, and a program that isn't
+    // installed is not one a build makes.
+    assert_eq!(
+        why("command/build").as_deref(),
+        Some("./tools/build.sh isn't there yet")
+    );
+    assert_eq!(
+        why("command/playtest").as_deref(),
+        Some("polywright-no-such-program isn't installed")
+    );
+}
+
+#[test]
 fn a_change_of_a_command_and_check_again_look_again() {
     let unit = Rig::new(Vec::new()).unit();
     command(&unit, "playtest", &["polywright-no-such-program"]);

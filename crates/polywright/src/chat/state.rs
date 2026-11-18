@@ -249,6 +249,8 @@ pub struct ChatState {
     creation: Creation,
     /// The open model requests.
     requests: Requests,
+    /// The panel proposals.
+    proposals: super::panel_proposals::Proposals,
     /// A model request asked for a key: the next line is it.
     pending_key: Option<KeyFor>,
     /// Whether the input is a terminal, which keys are never read from.
@@ -315,6 +317,10 @@ impl ChatState {
                 // A held reply the turn ended without a full message for
                 // (a stopped turn, say) is printed as it stands.
                 self.stream.close()
+            }
+            Event::Proposal(event) => {
+                let said = self.proposals.apply(event);
+                self.block(said)
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
@@ -899,6 +905,22 @@ impl ChatState {
             }
             Input::Continue => {
                 let act = self.creation.continued();
+                self.act(act)
+            }
+            Input::Panel(words) => {
+                let act = self.proposals.start(&words);
+                self.act(act)
+            }
+            Input::Proposal(text) => {
+                let act = self.proposals.reply(&text);
+                self.act(act)
+            }
+            Input::Build => {
+                let act = self.proposals.build();
+                self.act(act)
+            }
+            Input::Later => {
+                let act = self.proposals.later();
                 self.act(act)
             }
             Input::Resolve { conflict, mine } => {

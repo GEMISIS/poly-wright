@@ -147,13 +147,13 @@ fn a_reason_said_as_a_sentence_loses_its_own_full_stop() {
 
 #[test]
 fn only_a_repeated_length_miss_says_the_model_made_this_length_before() {
-    use chrono::Utc;
     use polywright_core::capability::limits::Landed;
+    use polywright_core::clock::Timestamp;
     let landed = || {
         let take = Landed {
             asked: 45.0,
             made: 48.17,
-            at: Utc::now(),
+            at: Timestamp::now(),
         };
         Some(("tune-pro".to_owned(), take))
     };

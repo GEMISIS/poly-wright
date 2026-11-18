@@ -4,6 +4,7 @@
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{SpecialistDefinition, StageTime, TaskEvent};
 use polywright_context::stage::StagedRun;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel::{PanelFile, write_panel};
 use polywright_core::task::TaskStatus;
 use polywright_testkit::wait_until;
@@ -29,7 +30,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         workdir: workdir.to_path_buf(),
         branch: Some("polywright/task_p".to_string()),
         base: Some("abc123".to_string()),
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: run.map(str::to_string),
         result: None,
@@ -68,6 +69,7 @@ fn launch(specialist: &str) -> Launch {
     definition.id = specialist.to_string();
     Launch {
         args: DispatchArgs {
+            copy: Vec::new(),
             repairing: None,
             specialist: specialist.to_string(),
             title: "A board".to_string(),

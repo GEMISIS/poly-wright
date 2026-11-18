@@ -35,7 +35,6 @@
 //!   more). The design check and the gap review hold
 //!   to the ceiling alone.
 
-use chrono::Utc;
 use panel_spec::contract::ContractError;
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
 use polywright_context::measure;
@@ -44,6 +43,7 @@ use polywright_core::capability::limits::{
 };
 use polywright_core::capability::overlaps;
 use polywright_core::capability::resolve::{Catalog, bare_id};
+use polywright_core::clock::Timestamp;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::contracts::feeds::{self, Reader};
 use polywright_core::kind::{Contract, KindCatalog, KindDef, PartSlot};
@@ -329,7 +329,9 @@ impl Service {
         let Some(model) = self.made_on(task, mime) else {
             return;
         };
-        self.note_limits(|limits| limits::note_take(limits, &model, (asked, made), Utc::now()));
+        self.note_limits(|limits| {
+            limits::note_take(limits, &model, (asked, made), Timestamp::now())
+        });
     }
 
     /// A sound or clip `bytes` of the type `mime` that `task`'s model
@@ -359,7 +361,7 @@ impl Service {
             return;
         }
         let take = (asked, made_length(bytes, mime));
-        self.note_limits(|limits| limits::note_landed(limits, &model, take, Utc::now()));
+        self.note_limits(|limits| limits::note_landed(limits, &model, take, Timestamp::now()));
     }
 
     /// Apply `note` to the user's limits, and save them when it says they

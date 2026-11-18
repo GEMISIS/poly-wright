@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
     CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, EditPanelArgs, FIND_ITEMS,
@@ -20,7 +19,13 @@ use polywright_backend::tools::{
     RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
+use polywright_backend::tools::{COPY_ITEM, CopyItemArgs};
+use polywright_backend::tools::{
+    DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL, DescribeCatalogArgs, DraftPanelArgs, DropPanelArgs,
+    PROPOSE_PANEL, ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
+};
 use polywright_backend::{AgentDefinition, TurnItem};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
     ConversationKind, MessageContent, Question, QuestionOption, Role,
 };
@@ -154,6 +159,9 @@ impl Service {
             SAVE_ITEM => tools::parse(name, args, schema)
                 .and_then(|args: SaveItemArgs| self.save_item(&args))
                 .map(Some),
+            COPY_ITEM => tools::parse(name, args, schema)
+                .and_then(|args: CopyItemArgs| self.copy_item(&args))
+                .map(Some),
             FIND_ITEMS => tools::parse(name, args, schema)
                 .and_then(|args: FindItemsArgs| self.find_items_call(&args))
                 .map(Some),
@@ -185,6 +193,20 @@ impl Service {
                 .map(|_| Some(self.check_environment())),
             PROPOSE_VERSION_CONTROL => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_version_control(id, &call.id, args)),
+            PROPOSE_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: ProposePanelArgs| self.propose_panel(id, &args))
+                .map(Some),
+            SET_PROPOSAL => tools::parse(name, args, schema)
+                .and_then(|args: SetProposalArgs| self.set_proposal(id, args))
+                .map(Some),
+            DROP_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: DropPanelArgs| self.drop_panel(id, &args))
+                .map(Some),
+            DRAFT_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: DraftPanelArgs| self.draft_panel(id, &args))
+                .map(Some),
+            DESCRIBE_CATALOG => tools::parse::<DescribeCatalogArgs>(name, args, schema)
+                .map(|_| Some(panel_spec::catalog::describe_catalog().to_string())),
             _ => Err(unknown_tool(name, agent)),
         }
     }
@@ -297,7 +319,7 @@ pub(crate) fn agent_decision(
 ) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId::generate(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: Some(id.clone()),
         task: None,
         summary,

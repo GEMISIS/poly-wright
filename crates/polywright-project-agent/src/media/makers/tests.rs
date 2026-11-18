@@ -1,10 +1,10 @@
 //! The section names every maker set up, PolyWright's first pick first,
 //! each with what is known of it, in the words the agent reads.
 
-use chrono::Utc;
 use polywright_core::capability::limits::{Limits, documented, note_take};
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
+use polywright_core::clock::Timestamp;
 
 use super::*;
 use crate::media::{MediaUse, section};
@@ -58,8 +58,8 @@ fn line(models: Vec<ModelInfo>, limits: &Limits) -> String {
 /// `limits` with `short` recorded at 30.8 s of 60, `long` at 55 s of 45.
 fn recorded(short: &str, long: &str) -> Limits {
     let mut limits = Limits::new();
-    note_take(&mut limits, short, (60.0, 30.8), Utc::now());
-    note_take(&mut limits, long, (45.0, 55.0), Utc::now());
+    note_take(&mut limits, short, (60.0, 30.8), Timestamp::now());
+    note_take(&mut limits, long, (45.0, 55.0), Timestamp::now());
     limits
 }
 
@@ -103,7 +103,12 @@ fn one_maker_documented_reads_as_before_with_the_most_it_makes() {
         sound_model("acme", "tune-pro", false),
     ];
     let mut limits = Limits::new();
-    documented::note_documented(&mut limits, "tune-clip", (184.0, "https://a"), Utc::now());
+    documented::note_documented(
+        &mut limits,
+        "tune-clip",
+        (184.0, "https://a"),
+        Timestamp::now(),
+    );
     assert_eq!(
         line(models, &limits),
         "- audio/* (track's clip): agents make it on tune-clip (acme, set up); tune-clip makes \
@@ -169,7 +174,7 @@ fn a_spoken_line_carries_no_lengths() {
 #[test]
 fn what_a_model_is_known_to_make_is_said_by_each_side_or_both() {
     let mut limits = recorded("tune-clip", "tune-pro");
-    note_take(&mut limits, "tune-clip", (20.0, 25.0), Utc::now());
+    note_take(&mut limits, "tune-clip", (20.0, 25.0), Timestamp::now());
     assert_eq!(
         said_known("tune-clip", &limits["tune-clip"]).as_deref(),
         Some("tune-clip makes 25 to 30.8 s")
@@ -186,28 +191,28 @@ fn a_run_is_told_the_lengths_a_model_landed_beside_what_it_missed() {
     // tune-pro made 60 s as asked, then 55 s of a 30 s ask, which the
     // landed take does not show wrong.
     let mut limits = Limits::new();
-    note_take(&mut limits, "tune-pro", (60.0, 61.0), Utc::now());
-    note_take(&mut limits, "tune-pro", (30.0, 55.0), Utc::now());
+    note_take(&mut limits, "tune-pro", (60.0, 61.0), Timestamp::now());
+    note_take(&mut limits, "tune-pro", (30.0, 55.0), Timestamp::now());
     assert_eq!(
         said_known("tune-pro", &limits["tune-pro"]).as_deref(),
         Some("tune-pro makes 55 s or more, though it made 60 s as asked")
     );
     // Takes landed at 30 s and 12.5 s clear the overrun they contradict.
-    note_take(&mut limits, "tune-pro", (30.0, 30.5), Utc::now());
-    note_take(&mut limits, "tune-pro", (12.5, 12.0), Utc::now());
+    note_take(&mut limits, "tune-pro", (30.0, 30.5), Timestamp::now());
+    note_take(&mut limits, "tune-pro", (12.5, 12.0), Timestamp::now());
     assert_eq!(
         said_known("tune-pro", &limits["tune-pro"]).as_deref(),
         Some("tune-pro made 12.5, 30 and 60 s as asked")
     );
     // A model with only landed takes.
     let mut landed = Limits::new();
-    note_take(&mut landed, "tune-x", (45.0, 46.0), Utc::now());
+    note_take(&mut landed, "tune-x", (45.0, 46.0), Timestamp::now());
     assert_eq!(
         said_known("tune-x", &landed["tune-x"]).as_deref(),
         Some("tune-x made 45 s as asked")
     );
     // Under a correction to less, the landed length is not said.
-    documented::correct(&mut landed, "tune-x", 30.0, Utc::now());
+    documented::correct(&mut landed, "tune-x", 30.0, Timestamp::now());
     assert_eq!(
         said_known("tune-x", &landed["tune-x"]).as_deref(),
         Some("tune-x makes up to 30 s")
@@ -218,8 +223,13 @@ fn a_run_is_told_the_lengths_a_model_landed_beside_what_it_missed() {
 fn records_that_disagree_are_each_said_as_known_never_as_a_span() {
     // Documented up to 30 s, yet it made 55 s of a 45 s ask.
     let mut limits = Limits::new();
-    documented::note_documented(&mut limits, "tune-pro", (30.0, "https://a"), Utc::now());
-    note_take(&mut limits, "tune-pro", (45.0, 55.0), Utc::now());
+    documented::note_documented(
+        &mut limits,
+        "tune-pro",
+        (30.0, "https://a"),
+        Timestamp::now(),
+    );
+    note_take(&mut limits, "tune-pro", (45.0, 55.0), Timestamp::now());
     let line = line(both(), &limits);
     assert!(
         line.contains(

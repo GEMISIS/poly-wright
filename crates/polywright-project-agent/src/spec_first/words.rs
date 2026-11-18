@@ -80,13 +80,13 @@ pub(crate) fn unsaved(item: &ItemKey, slot: &str) -> String {
 
 /// That the project's kinds have no `kind` any more, so `what` can't be
 /// made, and what brings a kind back: an undo in History of the change
-/// that removed it, or a panel for its items, which has the model designer
-/// design it again for the user to add ([`crate::kinds_first`]).
+/// that removed it, or a panel for its items, whose proposal lists the kind
+/// for the user to approve with it.
 fn kind_gone(kind: &str, what: &str) -> String {
     format!(
         "The project's kinds have no {kind} kind any more, so {what} can't be made. Undo the \
-         change that removed it in History, or ask for a panel for {kind} items, which has the \
-         kind designed again for you to add."
+         change that removed it in History, or ask for a panel for {kind} items: its proposal \
+         lists the kind for you to approve with the panel."
     )
 }
 

@@ -32,7 +32,7 @@ const COMPONENTS: [&str; 22] = [
     "view.agent_status",
 ];
 
-const PACKS: [&str; 14] = [
+const PACKS: [&str; 15] = [
     "ctl.navigate",
     "ctl.field_edit",
     "ctl.annotate",
@@ -47,6 +47,7 @@ const PACKS: [&str; 14] = [
     "ctl.select",
     "ctl.select_region",
     "ctl.create",
+    "ctl.copy",
 ];
 
 const TRANSFORMS: [&str; 7] = [
@@ -202,7 +203,7 @@ fn hosts_extend_and_describe() {
     );
     assert_eq!(table["selectors"], json!(["subset"]));
     let describe = describe_catalog();
-    assert_eq!(describe["packs"].as_array().unwrap().len(), 14);
+    assert_eq!(describe["packs"].as_array().unwrap().len(), 15);
     assert_eq!(describe["transforms"].as_array().unwrap().len(), 7);
     let pixel = describe["packs"]
         .as_array()

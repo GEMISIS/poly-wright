@@ -645,3 +645,30 @@ fn an_items_slice_carries_each_contracted_part_s_spec() {
         .is_empty()
     );
 }
+
+#[test]
+fn an_item_reached_through_the_picked_item_s_link_follows_the_pick() {
+    let store = memory();
+    character(&store, "mira", "Mira");
+    character(&store, "tomas", "Tomas");
+    create(&store, "character", "nameless", json!({})).unwrap();
+    link(&store, "character/mira", "friends", "character/tomas");
+    let friend = bind(Source::Item(ItemRef::parse("$hero.friends")));
+    let mut view = ViewState::default();
+    let shown = |view: &ViewState| store.resolve(&friend, view, &none()).unwrap();
+    // Nothing picked: pick one.
+    let hint = |text: &str| ModelSlice::Empty { hint: text.into() };
+    assert_eq!(shown(&view), hint("Select hero"));
+    // Mira links to Tomas: he is shown, and changes with the pick.
+    view.select("hero", vec!["character/mira".into()]);
+    assert_eq!(keys(&shown(&view)), ["character/tomas"]);
+    // Tomas links to no one, and says so by his name; an item with no
+    // name says so by its id.
+    view.select("hero", vec!["character/tomas".into()]);
+    assert_eq!(shown(&view), hint("No friends for Tomas yet"));
+    view.select("hero", vec!["character/nameless".into()]);
+    assert_eq!(shown(&view), hint("No friends for nameless yet"));
+    // A pick that is gone is an empty pick.
+    view.select("hero", vec!["character/gone".into()]);
+    assert_eq!(shown(&view), hint("Select hero"));
+}

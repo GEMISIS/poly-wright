@@ -17,7 +17,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::TaskId;
@@ -91,7 +91,7 @@ pub struct LandRecord {
     /// The task.
     pub task: TaskId,
     /// When it landed.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// The files it changed in the project.
     pub files: Vec<FileChange>,
     /// Whether it has been undone.
@@ -313,7 +313,7 @@ mod tests {
     fn landing_types_round_trip() {
         let record = LandRecord {
             task: TaskId("task_1".to_string()),
-            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_700_000_000, 0).unwrap(),
             files: vec![
                 FileChange::Added("a".to_string()),
                 FileChange::Modified("b".to_string()),

@@ -391,6 +391,20 @@ impl Contract {
         matches!(self, Self::TileMap | Self::Values | Self::Data)
     }
 
+    /// The list of its spec whose elements are each named once (a tile
+    /// sheet's `tiles`, a sprite's `states`, a picture set's `pieces`),
+    /// when it has one: a kind's field for it is marked so
+    /// ([`schema::UNIQUE_MARK`]), and an item that names one twice is
+    /// refused when it is saved, not when its part is made.
+    pub fn named_once(self) -> Option<&'static str> {
+        match self {
+            Self::Image => Some("pieces"),
+            Self::TileSheet => Some("tiles"),
+            Self::SpriteAnimation => Some("states"),
+            _ => None,
+        }
+    }
+
     /// The parameters it is made and read by, as a JSON Schema object.
     pub fn spec_schema(self) -> Value {
         let properties = match self {

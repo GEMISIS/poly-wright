@@ -23,6 +23,7 @@ pub(crate) mod open;
 pub(crate) mod panel;
 pub(crate) mod panels;
 pub(crate) mod permission;
+pub(crate) mod proposal;
 pub(crate) mod setup_strip;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
@@ -368,6 +369,8 @@ impl ProjectScreen {
         // An agent's request for the user's OK, over whichever mode; and a
         // file only the user can decide how to land.
         permission::show(ui, &mut ctx);
+        // A panel proposal's window, over the workspace.
+        proposal::show(ui, &mut ctx);
         let mut out = Out {
             outbox: &mut *ctx.outbox,
         };

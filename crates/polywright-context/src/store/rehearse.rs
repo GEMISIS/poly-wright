@@ -36,8 +36,8 @@ struct Rehearsal<'a> {
     files: Option<PathBuf>,
     /// Working copies the rehearsal changed (`None`: removed).
     working: Mutex<BTreeMap<CopyKey, Option<WorkingCopy>>>,
-    /// Files the rehearsal wrote.
-    written: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Files the rehearsal wrote (`None`: removed).
+    written: Mutex<BTreeMap<String, Option<Vec<u8>>>>,
 }
 
 impl<'a> Rehearsal<'a> {
@@ -122,7 +122,7 @@ impl ItemStore for Rehearsal<'_> {
     fn read_file(&self, path: &ProjectPath) -> Result<Option<Vec<u8>>, StoreError> {
         let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(bytes) = written.get(path.as_str()) {
-            return Ok(Some(bytes.clone()));
+            return Ok(bytes.clone());
         }
         drop(written);
         match working::read_file(self.files.as_deref(), path)? {
@@ -137,7 +137,14 @@ impl ItemStore for Rehearsal<'_> {
         _: WriteToken,
     ) -> Result<(), StoreError> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        written.insert(path.as_str().to_owned(), bytes.to_vec());
+        written.insert(path.as_str().to_owned(), Some(bytes.to_vec()));
+        Ok(())
+    }
+    // A file a change removes is gone in the rehearsal only: the run's
+    // copy of the project keeps it.
+    fn remove_file(&self, path: &ProjectPath, _: WriteToken) -> Result<(), StoreError> {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        written.insert(path.as_str().to_owned(), None);
         Ok(())
     }
 }

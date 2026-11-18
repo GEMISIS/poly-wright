@@ -68,6 +68,9 @@ pub(crate) struct Scope {
     /// The panels that exist already, by id: every one outside `panels` is
     /// read-only context.
     pub(crate) existing: BTreeSet<String>,
+    /// Whether it changes `panels` in place, reworking none
+    /// ([`crate::proposals::IN_PLACE`]).
+    pub(crate) in_place: bool,
 }
 
 impl Scope {
@@ -106,6 +109,11 @@ impl Scope {
     /// may own so far.
     pub(crate) fn refuses(&self, id: &str, owned: &mut BTreeSet<String>) -> Option<String> {
         if !panel::valid_panel_id(id) || owned.contains(id) {
+            return None;
+        }
+        // A panel the run may change is its own, however many it may add.
+        if self.panels.contains(id) {
+            owned.insert(id.to_string());
             return None;
         }
         if self.read_only(id) {
@@ -183,10 +191,15 @@ impl Service {
                 panels: BTreeSet::new(),
                 new: STARTING_PANELS,
                 existing,
+                in_place: false,
             };
         }
+        // A task the Project Agent dispatched changes panels in place:
+        // PolyWright's own line saying so names no panel.
+        let in_place = texts.contains(&crate::proposals::IN_PLACE);
         let words: BTreeSet<String> = texts
             .iter()
+            .filter(|text| **text != crate::proposals::IN_PLACE)
             .flat_map(|text| {
                 text.to_lowercase()
                     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
@@ -198,8 +211,12 @@ impl Service {
         let new = asked.difference(&existing).count();
         Scope {
             panels: existing.intersection(&words).cloned().collect(),
-            new: new.clamp(NEW_PANELS, MAX_NEW_PANELS),
+            new: match in_place {
+                true => 0,
+                false => new.clamp(NEW_PANELS, MAX_NEW_PANELS),
+            },
             existing,
+            in_place,
         }
     }
 

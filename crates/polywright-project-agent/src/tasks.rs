@@ -17,9 +17,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::Receiver};
 
-use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink};
+use polywright_core::clock::Timestamp;
 use polywright_core::contain;
 use polywright_core::conversation::{MessageContent, Role, shown_summary};
 use polywright_core::landing::{FileChange as LandedChange, Workspace};
@@ -137,7 +137,7 @@ impl Caller {
     pub(crate) fn waits(&self) -> bool {
         !matches!(
             self.after,
-            After::Report | After::Starting(_) | After::Setup(_) | After::Kinds(_)
+            After::Report | After::Starting(_) | After::Setup(_)
         )
     }
 }
@@ -162,9 +162,6 @@ pub(crate) enum After {
     /// A part of setting a project up ([`crate::setup_flow`]): its end
     /// carries setting up on, with no call waiting.
     Setup(String),
-    /// A step of the panel request this panel task started, carried on
-    /// through the model designer ([`crate::kinds_first`]): as a report.
-    Kinds(TaskId),
 }
 
 impl After {
@@ -174,7 +171,7 @@ impl After {
         match self {
             Self::Design(args) => Some(((**args).clone(), None)),
             Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
-            Self::Report | Self::Scaffold(_) | Self::Setup(_) | Self::Kinds(_) => None,
+            Self::Report | Self::Scaffold(_) | Self::Setup(_) => None,
         }
     }
 }
@@ -225,6 +222,7 @@ impl Service {
         call: &str,
         args: DispatchArgs,
     ) -> Result<Option<String>, String> {
+        let args = self.routed(args)?;
         let problem = self.dispatch_problem(&args.specialist);
         let problem = problem.or_else(|| self.inputs_problem(&args));
         if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
@@ -240,7 +238,8 @@ impl Service {
             return self.dispatch_edit((id, call), args);
         }
         if policy::ask_before_dispatch(&self.preferences(), self.spends(&args.specialist)) {
-            self.pose(id, call, self.question_for(&args), Purpose::Dispatch(args));
+            let question = self.question_for(&args);
+            self.pose(id, call, question, Purpose::Dispatch(Box::new(args)));
             return Ok(None);
         }
         let title = args.title.clone();
@@ -430,6 +429,13 @@ impl Service {
         context.extend(handed.guide.clone());
         context.extend(handed.animation.clone());
         context.extend(handed.pieces.clone());
+        // What it was handed to place elsewhere, not to change. A plan of
+        // an item's values places nothing: the part's own run gets it.
+        if !planning {
+            let copied = self.hand_copied(&args, &graph, &workspace.dir);
+            handed.attachments.extend(copied.attachments);
+            context.extend(copied.context);
+        }
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }
@@ -444,7 +450,7 @@ impl Service {
             workdir: workdir.clone(),
             branch: None,
             base: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
             status: TaskStatus::Queued,
             run_id: None,
             result: None,
@@ -526,6 +532,13 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
+        // One building a proposal starts from its approved draft.
+        self.seed_build(&task, &args.constraints, &workdir, &mut graph);
+        // The item writer proposes through them, within what its task
+        // names.
+        if args.specialist == polywright_agents::ITEM_WRITER_ID {
+            self.writer_desk(&task, &args, &workdir, &mut graph);
+        }
         // The model designer checks its model through the context tools.
         if args.specialist == self.catalog.model_designer.id {
             self.model_desk(&task, &workdir, &mut graph);
@@ -863,6 +876,8 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
+        // Once what it made is in the project, a proposal's build goes on.
+        self.build_ended(&record, &record.status, &result);
         let news = self.failed_task_news((live.caller.as_ref(), live.asked), &record, &checked);
         // A part that breaks its contract is sent for repair once what it
         // made is in the project.
@@ -912,7 +927,6 @@ impl Service {
                 ..record.clone()
             });
             self.setup_task_ended(&record);
-            self.route_ended(&record, None);
             self.offer_panel_update();
             return;
         };
@@ -970,7 +984,6 @@ impl Service {
             After::Scaffold(_) => self.advance_setup(),
             _ => self.refresh_finished(&record),
         }
-        self.route_ended(&record, Some(&caller.after));
         self.offer_panel_update();
         self.tell_failure(news);
     }

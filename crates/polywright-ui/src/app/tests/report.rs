@@ -2,12 +2,12 @@
 //! what goes in, confirming a conversation, making the report and what
 //! follows, and the prompt after a crash.
 
-use chrono::{DateTime, Duration, Utc};
 use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use eframe::egui::{Key, OutputCommand};
 use polywright_core::Event;
 use polywright_core::TaskId;
+use polywright_core::clock::{Duration, Timestamp};
 use polywright_core::diagnostics::{BugDraft, BundleItemKind, CrashReport, ISSUES_URL};
 use polywright_core::launcher::{LauncherCommand, LauncherEvent};
 use polywright_testkit::tracing_guard;
@@ -82,7 +82,7 @@ fn copied(rig: &Rig) -> Option<String> {
         })
 }
 
-fn crash_at(id: &str, at: DateTime<Utc>) -> CrashReport {
+fn crash_at(id: &str, at: Timestamp) -> CrashReport {
     CrashReport {
         id: id.to_string(),
         at,
@@ -336,7 +336,7 @@ fn a_bug_polywright_recovered_from_is_offered_as_one() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.launched_by_screen();
-    let mut bug = crash_at("c1", Utc::now() - Duration::minutes(5));
+    let mut bug = crash_at("c1", Timestamp::now() - Duration::minutes(5));
     bug.contained = true;
     rig.launcher.emit(LauncherEvent::Crashes(vec![bug]));
     rig.harness.run();
@@ -350,7 +350,7 @@ fn a_crash_is_offered_once_and_its_report_dismisses_it() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.launched_by_screen();
-    let crash = crash_at("c1", Utc::now() - Duration::minutes(5));
+    let crash = crash_at("c1", Timestamp::now() - Duration::minutes(5));
     rig.launcher
         .emit(LauncherEvent::Crashes(vec![crash.clone()]));
     rig.harness.run();
@@ -387,8 +387,8 @@ fn a_crash_is_offered_once_and_its_report_dismisses_it() {
 fn not_now_and_dont_ask_answer_the_crash_prompt() {
     let _trace = tracing_guard();
     let crashes = vec![
-        crash_at("c1", Utc::now() - Duration::minutes(5)),
-        crash_at("c0", Utc::now() - Duration::days(1)),
+        crash_at("c1", Timestamp::now() - Duration::minutes(5)),
+        crash_at("c0", Timestamp::now() - Duration::days(1)),
     ];
     let mut rig = Rig::new().loaded();
     rig.launched_by_screen();
@@ -437,8 +437,10 @@ fn the_crash_prompt_waits_for_other_dialogs() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.harness.state_mut().open_about();
-    rig.launcher
-        .emit(LauncherEvent::Crashes(vec![crash_at("c1", Utc::now())]));
+    rig.launcher.emit(LauncherEvent::Crashes(vec![crash_at(
+        "c1",
+        Timestamp::now(),
+    )]));
     rig.harness.run();
     assert!(!rig.app().crash_prompt_open());
     rig.harness.key_press(Key::Escape);
@@ -455,8 +457,10 @@ fn the_crash_prompt_waits_for_other_dialogs() {
         ..Setup::default()
     }
     .build();
-    rig.launcher
-        .emit(LauncherEvent::Crashes(vec![crash_at("c1", Utc::now())]));
+    rig.launcher.emit(LauncherEvent::Crashes(vec![crash_at(
+        "c1",
+        Timestamp::now(),
+    )]));
     rig.harness.run();
     assert!(rig.has_label("Finish setting up"));
     assert!(rig.app().crash_prompt_open());
@@ -468,15 +472,17 @@ fn the_crash_prompt_waits_for_other_dialogs() {
         ..Setup::default()
     }
     .build();
-    rig.launcher
-        .emit(LauncherEvent::Crashes(vec![crash_at("c1", Utc::now())]));
+    rig.launcher.emit(LauncherEvent::Crashes(vec![crash_at(
+        "c1",
+        Timestamp::now(),
+    )]));
     rig.harness.run();
     assert!(!rig.app().crash_prompt_open());
 }
 
 #[test]
 fn the_prompt_says_when_and_each_platform_names_its_file_manager() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let wall = std::time::SystemTime::now();
     assert_eq!(crash::when(&[crash_at("c", now)], wall), "Just now");
     assert_eq!(file_manager(OperatingSystem::Mac), "Show in Finder");

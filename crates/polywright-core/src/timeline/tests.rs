@@ -9,7 +9,7 @@ use super::*;
 fn mutation(seq: u64, mutation: Mutation, origin: Origin, effects: usize) -> Entry {
     Entry::Mutation(Box::new(MutationEntry {
         seq,
-        at: Utc::now(),
+        at: Timestamp::now(),
         actor: Actor::User,
         origin,
         effects: vec![mutation.clone(); effects],
@@ -68,7 +68,7 @@ fn the_timeline_is_newest_first_and_knows_what_was_undone() {
         set(1, panel.clone()),
         Entry::Landed(LandedEntry {
             seq: 2,
-            at: Utc::now(),
+            at: Timestamp::now(),
             actor: Actor::Agent {
                 id: "writer".to_owned(),
                 run: None,
@@ -79,7 +79,7 @@ fn the_timeline_is_newest_first_and_knows_what_was_undone() {
         set(3, Origin::Undo { seq: 1 }),
         Entry::LandingUndone(LandingUndoneEntry {
             seq: 4,
-            at: Utc::now(),
+            at: Timestamp::now(),
             actor: Actor::User,
             of: 2,
         }),
@@ -338,6 +338,34 @@ fn every_origin_and_mutation_says_itself() {
                 path: None,
             },
             "speed of character/beetle no longer follows MOVE_SPEED",
+        ),
+        (
+            Mutation::CopyItem {
+                from: item(),
+                onto: None,
+                kind: None,
+                id: None,
+                fields: None,
+                parts: None,
+                links: None,
+                map: Default::default(),
+                set: Default::default(),
+            },
+            "Copied note/a",
+        ),
+        (
+            Mutation::CopyItem {
+                from: item(),
+                onto: Some("note/b".to_owned()),
+                kind: None,
+                id: None,
+                fields: None,
+                parts: None,
+                links: None,
+                map: Default::default(),
+                set: Default::default(),
+            },
+            "Copied note/a onto note/b",
         ),
     ];
     for (mutation, said) in cases {

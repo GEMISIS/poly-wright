@@ -1,3 +1,4 @@
+use crate::clock::Timestamp;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -121,10 +122,40 @@ fn a_create_that_breaks_its_kind_is_refused_with_why() {
     );
     let bad_id = create(&store, "character", "a/b", json!({})).unwrap_err();
     assert_eq!(code(&bad_id), ErrorCode::SchemaViolation);
-    let bad_field = create(&store, "character", "a", json!({"age": "old"})).unwrap_err();
+    // The person is told what wasn't saved and what to do, by the
+    // field's name on its form, with the kind's terms kept behind.
+    let bad_field = create(
+        &store,
+        "character",
+        "a",
+        json!({"age": "old", "name": "Ann"}),
+    )
+    .unwrap_err()
+    .panel_error();
+    assert_eq!(
+        bad_field.message,
+        "Ann wasn't saved. Age (years): This needs to be a whole number."
+    );
+    assert_eq!(
+        bad_field.actual.as_deref(),
+        Some("its field at \"/age\" a string \"old\" is not of type integer")
+    );
+    // An item with no name is called by its key.
+    let nameless = create(&store, "character", "b", json!({"age": "old"}))
+        .unwrap_err()
+        .panel_error();
+    assert!(nameless.message.starts_with("character/b wasn't saved. "));
+    // An agent is told by the kind's own terms, which it fixes a value by.
+    let mut by_agent = env(Mutation::CreateItem {
+        kind: "character".into(),
+        id: Some("c".into()),
+        fields: fields(json!({"age": "old"})),
+    });
+    by_agent.actor = crate::fixture_tests::agent("run");
+    let told = store.apply(by_agent).unwrap_err().to_string();
     assert!(
-        bad_field.to_string().contains("doesn't fit its kind"),
-        "{bad_field}"
+        told.contains("character/c doesn't fit its kind: its field at \"/age\""),
+        "{told}"
     );
     let locked = create(&store, "sealed", "a", json!({})).unwrap_err();
     assert_eq!(code(&locked), ErrorCode::MutationNotPermitted);
@@ -1705,14 +1736,14 @@ fn a_writer_s_own_stamp_is_kept_unless_older() {
         KindId::new("character").unwrap(),
         crate::ids::ItemId("mira".into()),
     );
-    let then = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let then = Timestamp::from_unix(1_700_000_000, 0).unwrap();
     mira.updated = Some(then);
     store
         .apply_record(mira.clone(), Actor::User, Origin::System, None)
         .unwrap();
     let saved = store.backend().load_item(&mira.key()).unwrap().unwrap();
     assert_eq!(saved.updated, Some(then));
-    mira.updated = Some(then - chrono::Duration::days(1));
+    mira.updated = Some(then - crate::clock::Duration::days(1));
     store
         .apply_record(mira, Actor::User, Origin::System, None)
         .unwrap();

@@ -1,7 +1,7 @@
 //! The words in a report: its system info, its `README.md` index, the
 //! summary for the issue, and the excerpts in it.
 
-use chrono::{DateTime, Utc};
+use polywright_core::clock::Timestamp;
 
 use super::SystemFacts;
 
@@ -67,7 +67,7 @@ pub struct Index<'a> {
     /// The build and machine.
     pub system: &'a SystemFacts,
     /// When it was made.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Every file in it.
     pub rows: &'a [Row],
     /// What went in, by label.
@@ -88,7 +88,11 @@ pub fn readme(index: &Index<'_>) -> String {
     }
     out.push_str(&format!(
         "Made {} by {}.\n\n## What happened\n\n{}\n\n## What’s inside\n\n| File | What it is |\n|---|---|\n",
-        index.at.format("%Y-%m-%d %H:%M UTC"),
+        format_args!(
+            "{} {} UTC",
+            polywright_core::clock::date(index.at.utc().date()),
+            polywright_core::clock::hour_minute(index.at.utc())
+        ),
         version_line(index.system),
         description(index.description),
     ));
@@ -240,7 +244,7 @@ mod tests {
             title: " It crashed ",
             description: "When I opened it.",
             system: &system,
-            at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_800_000_000, 0).unwrap(),
             rows: &rows,
             included: &included,
             excluded: &excluded,
@@ -275,7 +279,7 @@ mod tests {
             title: "",
             description: "",
             system: &system,
-            at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
+            at: Timestamp::from_unix(1_800_000_000, 0).unwrap(),
             rows: &[],
             included: &included,
             excluded: &[],

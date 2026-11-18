@@ -38,7 +38,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use chrono::Utc;
 use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
@@ -48,6 +47,7 @@ use polywright_core::ConversationId;
 use polywright_core::capability::limits::{Ceilings, ceiling_of};
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::creation::AgentOutcome;
 use polywright_core::kind::{
@@ -364,6 +364,7 @@ impl Service {
         self.agents_starting(agents);
         for agent in agents {
             let args = DispatchArgs {
+                copy: Vec::new(),
                 repairing: None,
                 specialist: creator.id.clone(),
                 title: format!("Design the {} agent", agent.name),
@@ -977,7 +978,7 @@ fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
         graph: Value::Null,
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         consumes: agent.consumes.clone(),
         produces: agent.produces.clone(),
     }

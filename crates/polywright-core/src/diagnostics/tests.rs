@@ -95,7 +95,7 @@ fn item_kinds_are_tagged_on_the_wire() {
 fn a_crash_report_round_trips_and_leaves_out_what_it_lacks() {
     let report = CrashReport {
         id: "20261019T143012Z-4f2a".to_string(),
-        at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
+        at: Timestamp::from_unix(1_800_000_000, 0).unwrap(),
         version: "0.1.0 (development build)".to_string(),
         os: "macos aarch64".to_string(),
         message: UNCLEAN_EXIT.to_string(),

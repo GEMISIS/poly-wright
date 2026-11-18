@@ -101,6 +101,15 @@ pub enum Input {
         /// The answer.
         verdict: RunVerdict,
     },
+    /// `/panel TEXT`: propose a panel for what TEXT asks.
+    Panel(String),
+    /// `/proposal TEXT`: tell the proposer what to change in the latest
+    /// proposal.
+    Proposal(String),
+    /// `/build`: build the latest proposal's panel from its draft.
+    Build,
+    /// `/later`: set the latest proposal aside.
+    Later,
     /// A command used wrongly: how to use it.
     Usage(&'static str),
     /// A slash command that does not exist, by name.
@@ -199,6 +208,10 @@ pub fn parse(line: &str) -> Input {
         "compare" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Compare),
         "report" => report(rest),
         "run" => run_job(rest),
+        "panel" => Input::Panel(rest.to_string()),
+        "proposal" => Input::Proposal(rest.to_string()),
+        "build" => Input::Build,
+        "later" => Input::Later,
         other => Input::Unknown(other.to_string()),
     }
 }
@@ -454,6 +467,14 @@ mod tests {
             ("/retry 3", Input::Retry(Some(3))),
             ("/retry x", Input::Usage(NUMBER_USAGE)),
             ("/continue", Input::Continue),
+            (
+                "/panel a place to tune",
+                Input::Panel("a place to tune".into()),
+            ),
+            ("/panel", Input::Panel(String::new())),
+            ("/proposal bigger map", Input::Proposal("bigger map".into())),
+            ("/build", Input::Build),
+            ("/later", Input::Later),
             (
                 "/retarget notes/a",
                 Input::Retarget {

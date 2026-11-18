@@ -128,6 +128,23 @@ fn field(format: &str, description: &str) -> Value {
     object(json!({"field": named(format, description)}), &[])
 }
 
+/// A copy's list of what to carry of one sort: with any of the three
+/// given, only what they name is carried (`"*"` names all of its sort).
+fn carried(what: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "description": format!(
+            "{what}; with none of fields, parts and links given, everything is carried"
+        )
+    })
+}
+
+/// A copy's renames of one sort: the copied item's name to the target's.
+fn renames() -> Value {
+    json!({"type": "object", "additionalProperties": {"type": "string"}})
+}
+
 /// Every built-in pack.
 pub fn packs() -> Vec<PackSpec> {
     let label = json!({"type": "string"});
@@ -178,7 +195,8 @@ pub fn packs() -> Vec<PackSpec> {
              it is fed and may change, or on the bound item (a selection as its slice); its \
              prompt is a Mustache template ({{item.title}}, {{#x}}...{{/x}}, {{^x}}...{{/x}}) \
              rendered from the item, the selections and the other components when pressed; \
-             pieces: add draws one more of a slot's pictures",
+             pieces: add draws one more of a slot's pictures; input: a request box above \
+             the button, what the user types going where the prompt says {{input}}",
             &[],
             &[],
             None,
@@ -188,11 +206,47 @@ pub fn packs() -> Vec<PackSpec> {
                     "item": {"type": "string"},
                     "slot": {"type": "string"},
                     "slice": {"type": "string", "format": SELECTION_FORMAT},
+                    "copy": {
+                        "type": "string",
+                        "description": "An item copied for the agent, a key or a $selection: \
+                                        what its prompt says to place elsewhere (into a new \
+                                        item, onto another, of another kind), never what the \
+                                        run changes"
+                    },
                     "prompt": {
                         "type": "string",
                         "description": "A Mustache template: {{item.<field>}}, {{items}}, \
                                         {{selection.<name>.<field>}}, {{slot.<name>.<field>}}; \
-                                        {{#x}}...{{/x}} when x is set, {{^x}}...{{/x}} when it isn't"
+                                        {{#x}}...{{/x}} when x is set, {{^x}}...{{/x}} when it isn't; \
+                                        {{input}} is what the user typed, with input:"
+                    },
+                    "input": {
+                        "type": "object",
+                        "description": "A request box above the button: the user types what \
+                                        they want and the prompt holds it at {{input}}. For a \
+                                        request the user words each time (ask the coder for a \
+                                        change), where fixed buttons could only offer what \
+                                        was foreseen. Put it on a component in a slot, never \
+                                        in the header",
+                        "properties": {
+                            "placeholder": {
+                                "type": "string",
+                                "description": "What the empty box says (default: Describe \
+                                                what you want)"
+                            },
+                            "multiline": {
+                                "type": "boolean",
+                                "description": "Several lines (default true); false is one \
+                                                line, sent with Enter"
+                            },
+                            "optional": {
+                                "type": "boolean",
+                                "description": "The button also works with nothing typed \
+                                                (default false); write the prompt with \
+                                                {{#input}}...{{/input}}"
+                            }
+                        },
+                        "additionalProperties": false
                     },
                     "label": label,
                     "halo": {"type": "number", "minimum": 0},
@@ -305,13 +359,61 @@ pub fn packs() -> Vec<PackSpec> {
         )),
         standalone(selecting(pack(
             "ctl.create",
-            "A New button: creates an item (duplicate-checked) and selects it",
+            "A New button: creates an item (duplicate-checked) and selects it; with link: \
+             $selection.link, on the part bound to that, it shows only while the picked item \
+             links to nothing there, and makes the item and links it",
             &[],
-            &[CreateItem],
+            &[CreateItem, AddLink],
             None,
             object(
-                json!({"kind": {"type": "string"}, "select": {"type": "string"}, "label": label}),
+                json!({
+                    "kind": {"type": "string"},
+                    "select": {"type": "string"},
+                    "label": label,
+                    "link": {
+                        "type": "string",
+                        "description": "$selection.link: the new item is what the picked item \
+                                        links to by that link, for a part bound to the same"
+                    }
+                }),
                 &["kind"],
+            ),
+        ))),
+        standalone(selecting(pack(
+            "ctl.copy",
+            "A Duplicate button, with no agent run: copies an item (item: a key or a $selection) \
+             with its fields, links and its parts' files into a new item of its own name, selected \
+             into select; onto: copies onto an item there is; kind: the new item's kind, when \
+             another; fields, parts, links: carry only those; map: their names on the target",
+            &[],
+            &[CopyItem],
+            None,
+            object(
+                json!({
+                    "item": {
+                        "type": "string",
+                        "description": "The item copied: a key (kind/id) or a $selection"
+                    },
+                    "onto": {
+                        "type": "string",
+                        "description": "The item copied onto, a key or a $selection; a new \
+                                        item is made without it"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "The new item's kind, when it is not the copied item's"
+                    },
+                    "fields": carried("The fields carried"),
+                    "parts": carried("The parts carried, by slot"),
+                    "links": carried("The links carried"),
+                    "map": object(
+                        json!({"fields": renames(), "parts": renames(), "links": renames()}),
+                        &[],
+                    ),
+                    "select": {"type": "string"},
+                    "label": label
+                }),
+                &["item"],
             ),
         ))),
     ]

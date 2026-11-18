@@ -1,9 +1,9 @@
 //! Conversations: opening, reopening, answering, changing assumptions, view
 //! actions, the ledger and the workspace.
 
-use chrono::Utc;
 use polywright_backend::TurnItem;
 use polywright_backend::tools::ASK_USER;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
     Answer, ConversationKind, CreatorMode, MessageContent, Question, Role,
 };
@@ -42,7 +42,7 @@ fn opened(
 fn assumption(id: &str, choice: &str) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId(id.to_string()),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: None,
         task: None,
         summary: "Test runner".to_string(),
@@ -251,6 +251,7 @@ fn reopening_the_creators_interview_restores_it() {
         TranscriptRecord::Opened {
             creator: true,
             mode: None,
+            proposal: false,
         },
         TranscriptRecord::Message {
             message: new_message(

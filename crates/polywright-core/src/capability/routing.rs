@@ -13,7 +13,7 @@
 //! (`.polywright/models.toml`). They are no longer applied: [`Retired`]
 //! reads them only to say which rules were dropped, once.
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::purposes;
@@ -30,22 +30,22 @@ pub struct UnfitModel {
     /// What the provider said, in a sentence.
     pub reason: String,
     /// When it was marked.
-    pub decided_at: DateTime<Utc>,
+    pub decided_at: Timestamp,
     /// When the mark lapses: a model its provider couldn't serve for a
     /// while may be back. A mark without one (a refusal, a retired model,
     /// or any mark written before marks could lapse) holds for good.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub until: Option<DateTime<Utc>>,
+    pub until: Option<Timestamp>,
 }
 
 impl UnfitModel {
     /// Whether the mark still holds at `now`.
-    pub fn holds_at(&self, now: DateTime<Utc>) -> bool {
+    pub fn holds_at(&self, now: Timestamp) -> bool {
         self.until.is_none_or(|until| now < until)
     }
 
     /// Whether it marks `model` (bare) for `purpose` (normalized) at `now`.
-    pub fn marks(&self, model: &str, purpose: &str, now: DateTime<Utc>) -> bool {
+    pub fn marks(&self, model: &str, purpose: &str, now: Timestamp) -> bool {
         self.model == model && self.purpose == purpose && self.holds_at(now)
     }
 }
@@ -73,10 +73,10 @@ impl UnfitMarks {
         model: &str,
         purpose: &str,
         reason: &str,
-        until: Option<DateTime<Utc>>,
+        until: Option<Timestamp>,
     ) -> bool {
         let (model, purpose) = (bare_id(model).to_string(), purposes::normalize(purpose));
-        let now = Utc::now();
+        let now = Timestamp::now();
         let same = |mark: &UnfitModel| mark.model == model && mark.purpose == purpose;
         let lasts = |mark: &UnfitModel| match (mark.until, until) {
             (None, _) => true,
@@ -105,7 +105,7 @@ impl UnfitMarks {
     /// mark counts as none.
     pub fn is_unfit(&self, model: &str, purpose: &str) -> bool {
         let (model, purpose) = (bare_id(model), purposes::normalize(purpose));
-        let now = Utc::now();
+        let now = Timestamp::now();
         self.unfit
             .iter()
             .any(|mark| mark.marks(model, &purpose, now))

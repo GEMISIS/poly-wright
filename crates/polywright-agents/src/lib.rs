@@ -10,6 +10,11 @@
 //!
 //! # The conversational agents
 //!
+//! Three run on PolyWright's own reasoner: the Project Agent, the Project
+//! Creator, and the Panel Proposer ([`PANEL_PROPOSER_ID`]), which says what a panel
+//! would be and drafts it, in a conversation of its own, before anything
+//! is built.
+//!
 //! Each [`AgentDefinition`] carries its instructions and its tools. A tool's
 //! `parameters` is a JSON Schema written to match its argument type in
 //! [`polywright_backend::tools`] exactly: the same field names, the same
@@ -90,6 +95,8 @@ pub mod media_reader;
 mod model;
 pub mod model_tools;
 mod panels;
+mod proposer;
+pub use proposer::PANEL_PROPOSER_ID;
 mod setup;
 mod specialists;
 #[cfg(test)]
@@ -104,6 +111,9 @@ pub const PROJECT_CREATOR_ID: &str = "project-creator";
 pub const CODER_ID: &str = "coder";
 /// The investigator specialist's id: read-only answers about the project.
 pub const INVESTIGATOR_ID: &str = "investigator";
+/// The item writer's id: makes and changes the project's items from other
+/// items or from words, through the store alone.
+pub const ITEM_WRITER_ID: &str = "item-writer";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
@@ -243,6 +253,7 @@ pub fn catalog() -> AgentCatalog {
         project_agent,
         project_creator,
         existing_project_creator,
+        panel_proposer: proposer::panel_proposer(),
         specialists,
         agent_creator: specialists::agent_creator(),
         provider_scout: specialists::provider_scout(),

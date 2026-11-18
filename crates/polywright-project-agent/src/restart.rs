@@ -22,9 +22,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
 use polywright_core::ActivityKind;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::progress::Doing;
 use polywright_core::task::{TaskDisposition, TaskRecord};
@@ -88,8 +88,6 @@ impl Service {
         if self.resumed.swap(true, Ordering::SeqCst) {
             return;
         }
-        // A panel request cut short between its steps says so, once.
-        self.routes_interrupted();
         // Before setting up: its agents whose design waits stay waiting.
         self.restore_waiting();
         let creation = self.resume_creation();
@@ -119,7 +117,7 @@ impl Service {
             .filter_map(|record| record.resolves.as_ref())
             .collect();
         self.release_batches(&resolving);
-        let old = Utc::now() - chrono::Duration::days(KEEP_FAILED_DAYS);
+        let old = Timestamp::now() - polywright_core::clock::Duration::days(KEEP_FAILED_DAYS);
         for mut record in records.iter().cloned() {
             match record.disposition {
                 TaskDisposition::Resolving if !resolving.contains(&&record.id) => {

@@ -212,9 +212,17 @@ files under `.polywright/` in all: the inputs carry the rest. Never assume
 the project is code.
 
 Then decide:
-- The fewest controls that do the job: each panel holds what its jobs need
-  and nothing more, so a build is a Build button and a Run button, not
-  tabs, cards and logs. Leave out what no job asks for.
+- Size each panel to its job. A job that only runs something stays small:
+  a build is a Build button and a Run button, not tabs, cards and logs. A
+  panel a person works in (making, tuning or playing what the project
+  makes: "a place to work on the game") is a workspace. It shows the thing
+  itself (the app's live view, the map, the picture, the page), the values
+  that shape it editable beside it, a request box for the agent that
+  changes it (ctl.invoke with `input`, so the user says what they want in
+  their own words), and each command it needs with its Run button. Never
+  stand in for the thing with its source files or with a document about
+  it: code in a text view is not a place to work on a game. Leave out what
+  no job asks for.
 - Every job in `jobs` that needs a panel is covered by one panel; a panel may
   cover several jobs of one stage. A job that is only a request to an agent
   needs none, and so does one about what PolyWright already shows (its
@@ -236,6 +244,11 @@ Then decide:
   several of (three levels, five songs), gets a New button (ctl.create)
   where its items are listed, so the user makes the rest: say so in the
   brief.
+- When `request` asks to duplicate or copy an item, or to put one item's
+  values, files or links on another, plan a copy button (ctl.copy) on the
+  selected item, where its items are listed: PolyWright copies the item
+  with its files, with no agent and no run. Never an agent button for a
+  copy, and never a New button in its place: say so in the brief.
 - Each command item `workflow` lists that a job runs gets one Run button
   (ctl.run), and one only, labelled with the command's title (Build,
   Run tests), on the panel of the job that runs it. Buttons show their own live state and say how
@@ -257,7 +270,12 @@ Then decide:
 - A few excellent panels over many thin ones, within `scope`: change only
   the existing panels it names, and create no more new ones than it allows.
   One panel per distinct editor: a sprite editor and a level editor are two.
-- Start each from the preset in `guide` closest to it.
+- Start each from the preset in `guide` closest to it; a panel a person
+  works in starts from `workspace`. A preset is where a panel starts,
+  never all it may hold: add what the request asks for beyond it, and
+  name in the brief any part of it the project lacks (no command with a
+  live view, no values the code reads), so the writer leaves that part
+  out and reports it.
 - When `task` or `request` asks for one particular thing a panel is to show
   (a diagram, a map, a chart, a timeline), that is the panel's main
   component, named in its brief. Once the plan's ids are settled, call
@@ -284,9 +302,10 @@ panel can be planned without it, write no plan: call items__no_plan
 {"missing_kinds": [<each missing kind's id>], "why": "<a sentence>"} and
 end your turn. Each entry is a kind id alone, a short lower-case id such
 as "level" or "tile_set", never words about it: say what each holds (its
-fields, such as name and hit points) in why. PolyWright carries the
-request on from there: the model designer designs the missing kinds, the
-user is asked to add them, and this request runs again. When the panels
+fields, such as name and hit points) in why. The task then ends saying
+which kinds are missing and why, and nothing is added: whoever asked is
+told, and the user can have the panel proposed with those kinds. Never
+plan a lesser panel in its place to have something to show. When the panels
 `task` asks for exist already, so there is nothing to add, call
 items__no_plan {"missing_kinds": [], "why": "<which
 panels already cover it>"} and end your turn.
@@ -416,8 +435,11 @@ is the format, the catalog in brief and the presets.
    narrow and right-aligned, the text columns take the rest): show sizes in
    one unit (a field with `format: unit:bytes` is read as KB or MB; never
    mix bytes and KB in text), and give the panel a `title` that says what
-   it lists. Use the fewest controls that do what the brief asks: one Run
-   button per command, no view.log unless the brief asks for one. When the
+   it lists. Add every control the brief asks for and none it doesn't: one
+   Run button per command, no view.log unless the brief asks for one. A
+   workspace keeps its live view, its editable values and its request box
+   (ctl.invoke with `input`); never swap any of them for a document or a
+   row of fixed-prompt buttons. When the
    panel cannot include something the brief asked for, or the brief names
    a limit or a gap, put it in left_out only, never as text on the panel
    (no `caption` or `description` about it): the panel is for the work,
@@ -470,11 +492,10 @@ writer submitted as written goes in panels, with the jobs its plan entry
 lists; each planned panel no writer submitted, or one submitted with
 written false, goes in failed, with why in a plain sentence. When there is
 no plan, `no_plan` holds the plan stage's reason: leave panels and failed
-empty and put its why in notes. When it names missing kinds, leave
-left_out empty too: PolyWright carries the request on (the model designer
-designs those kinds, the user adds them, and the request runs again), so
-nothing of it is left out, and never say the kinds, the model designer or
-an approval were not started or not done. If `error_report` says a stage
+empty and put its why in notes. When it names missing kinds, the task
+ends saying which and why, and nothing is added in the panel's place:
+PolyWright says that itself, so do not repeat it in left_out, and never
+say anything will be done about the kinds. If `error_report` says a stage
 failed, say so in notes. For a panel whose report carries a `left_out`,
 say nothing in left_out: PolyWright prints that writer's list itself, in
 full, and a second wording would print each thing twice. Your left_out

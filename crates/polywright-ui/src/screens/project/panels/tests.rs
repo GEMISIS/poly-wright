@@ -73,6 +73,8 @@ fn an_agent_button_asks_with_everything_it_was_given() {
         slot: Some("sheet".to_owned()),
         only: true,
         pieces: Some("add".to_owned()),
+        copy: vec!["art/b".to_owned()],
+        typed: Some("make the sky bluer".to_owned()),
     };
     let asked = ask(request.clone());
     assert_eq!(asked.agent, "painter");
@@ -84,6 +86,8 @@ fn an_agent_button_asks_with_everything_it_was_given() {
     assert_eq!(asked.slot.as_deref(), Some("sheet"));
     assert!(asked.only);
     assert_eq!(asked.pieces, PiecesAsk::Add);
+    assert_eq!(asked.copy, ["art/b"]);
+    assert_eq!(asked.typed.as_deref(), Some("make the sky bluer"));
     // Named by none, or by a word the check refuses, it remakes.
     for pieces in [None, Some("more".to_owned())] {
         let asked = ask(InvokeRequest {

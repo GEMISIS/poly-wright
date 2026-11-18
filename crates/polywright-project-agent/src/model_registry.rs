@@ -23,6 +23,7 @@
 //! The app reads it every [`DESK_EVERY_MS`] while an agent creator runs,
 //! and takes it away once none does.
 
+use polywright_core::clock::Timestamp;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -343,7 +344,7 @@ impl Service {
             ),
             true => DecisionRecord {
                 id: DecisionId::generate(),
-                at: chrono::Utc::now(),
+                at: Timestamp::now(),
                 conversation: Some(id.clone()),
                 task: None,
                 summary,

@@ -124,7 +124,55 @@ fn every_mutation() -> Vec<Mutation> {
             name: "SPEED".into(),
             path: Some("a.gd".into()),
         },
+        Mutation::CopyItem {
+            from: item(),
+            onto: None,
+            kind: Some("k".into()),
+            id: Some("3".into()),
+            fields: Some(vec!["title".into()]),
+            parts: Some(vec!["*".into()]),
+            links: Some(Vec::new()),
+            map: CopyMap {
+                fields: [("title".to_owned(), "name".to_owned())].into(),
+                ..CopyMap::default()
+            },
+            set: [("speed".to_owned(), json!(2))].into_iter().collect(),
+        },
     ]
+}
+
+#[test]
+fn a_copy_is_about_the_item_copied_onto_else_the_one_copied() {
+    let copy = |onto: Option<&str>| Mutation::CopyItem {
+        from: "k/1".into(),
+        onto: onto.map(str::to_owned),
+        kind: None,
+        id: None,
+        fields: None,
+        parts: None,
+        links: None,
+        map: CopyMap::default(),
+        set: serde_json::Map::new(),
+    };
+    assert_eq!(copy(None).subject(), "k/1");
+    assert_eq!(copy(Some("k/2")).subject(), "k/2");
+    // What it leaves out is left out of its JSON too.
+    assert_eq!(
+        serde_json::to_value(copy(None)).unwrap(),
+        json!({"op": "CopyItem", "from": "k/1"})
+    );
+    assert!(CopyMap::default().is_empty());
+    let parts = CopyMap {
+        parts: [("sprite".to_owned(), "body".to_owned())].into(),
+        ..CopyMap::default()
+    };
+    let links = CopyMap {
+        links: [("lair".to_owned(), "home".to_owned())].into(),
+        ..CopyMap::default()
+    };
+    assert!(!parts.is_empty() && !links.is_empty());
+    // A copy edits what an item's author wrote.
+    assert!(MutationKind::CopyItem.edits_authored());
 }
 
 #[test]
@@ -154,7 +202,7 @@ fn mutations_know_their_kind_and_subject() {
         .into_iter()
         .filter(|k| k.edits_authored())
         .collect();
-    assert_eq!(authored.len(), 14);
+    assert_eq!(authored.len(), 15);
 }
 
 #[test]

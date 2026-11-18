@@ -597,6 +597,32 @@ fn create_without_a_kind_says_so() {
     );
 }
 
+#[test]
+fn create_for_a_kind_no_item_can_start_for_is_not_pressed_and_says_why() {
+    let mut host = FakeHost::brand();
+    host.schemas.insert(
+        "brand_asset".into(),
+        serde_json::json!({"required": ["code"], "properties": {
+            "code": {"type": "string", "minLength": 3}
+        }}),
+    );
+    let mut harness = run(CREATE, host, None);
+    assert!(
+        harness
+            .get_by_label("Add one")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        harness
+            .query_by_label_contains("A brand asset can't be made yet: its setup needs a fix")
+            .is_some()
+    );
+    harness.get_by_label("Add one").click();
+    harness.run_ok();
+    assert!(harness.state_mut().taken().submissions.is_empty());
+}
+
 const ARRANGE: &str = r#"
 panel_id: order
 title: Order
@@ -766,7 +792,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
 fn every_pack_this_crate_runs_is_in_the_catalog() {
     let catalog = panel_spec::Catalog::builtin();
     let packs = builtin();
-    assert_eq!(packs.len(), 13);
+    assert_eq!(packs.len(), 14);
     for pack in packs {
         assert!(catalog.pack(pack.id()).is_some(), "{}", pack.id());
     }

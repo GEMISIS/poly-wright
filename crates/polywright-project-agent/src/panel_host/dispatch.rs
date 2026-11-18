@@ -139,6 +139,13 @@ pub(crate) fn task_text(ask: &InvokeAsk) -> String {
                 .to_owned(),
         );
     }
+    if !ask.copy.is_empty() {
+        parts.push(format!(
+            "Copied for this request, which the copied input describes: {}. It is what to \
+             place where the request says, never what to change.",
+            ask.copy.join(", ")
+        ));
+    }
     parts.join("\n\n")
 }
 
@@ -155,9 +162,21 @@ pub(crate) fn scope_input(ask: &InvokeAsk) -> Option<String> {
     ))
 }
 
-/// The task's title for `ask`: its agent on the one fixed item, or on how
-/// many.
+/// The most characters of a typed request a task's title shows.
+pub(crate) const TITLE_CHARS: usize = 60;
+
+/// The task's title for `ask`: what the user typed in the button's request
+/// box when they typed something (its first line, cut to [`TITLE_CHARS`]),
+/// so the task is named in their words; else its agent on the one fixed
+/// item, or on how many.
 pub(crate) fn task_title(ask: &InvokeAsk) -> String {
+    let typed = ask.typed.as_deref().unwrap_or_default();
+    if let Some(line) = typed.lines().map(str::trim).find(|line| !line.is_empty()) {
+        return match line.char_indices().nth(TITLE_CHARS) {
+            Some((at, _)) => format!("{}…", line.get(..at).unwrap_or(line).trim_end()),
+            None => line.to_owned(),
+        };
+    }
     match (ask.only, ask.items.as_slice()) {
         (true, [item]) => format!("{} on {item}", ask.agent),
         (_, items) => {
@@ -247,6 +266,7 @@ impl Service {
         };
         let (count, missing) = pieces_asked(ask, held);
         let args = DispatchArgs {
+            copy: ask.copy.clone(),
             repairing: None,
             specialist: ask.agent.clone(),
             title: task_title.clone(),
@@ -306,7 +326,7 @@ impl Service {
     /// The agent `agent` as a task runs it: a built-in one, or the
     /// project's own, routed to a model that handles what it works with, as
     /// the Project Agent's dispatch routes it.
-    fn item_agent(
+    pub(crate) fn item_agent(
         &self,
         agent: &str,
         conversation: &ConversationId,
@@ -384,6 +404,36 @@ mod tests {
             ..whole
         };
         assert!(task_text(&silent).starts_with("Work on"));
+        // What it copies is named as what to place, never what to change.
+        let copying = InvokeAsk {
+            copy: vec!["enemy/slime".to_owned()],
+            ..ask(&[], None)
+        };
+        assert!(task_text(&copying).ends_with(
+            "Copied for this request, which the copied input describes: enemy/slime. It \
+                 is what to place where the request says, never what to change."
+        ));
+    }
+
+    #[test]
+    fn a_typed_request_names_its_task_in_the_user_s_words() {
+        // The magic-demo Gameplay panel could only offer fixed prompts; a
+        // request box sends what the user typed, and the task says it.
+        let typed = |text: &str| InvokeAsk {
+            typed: Some(text.to_owned()),
+            ..ask(&["mage/fiona"], None)
+        };
+        assert_eq!(
+            task_title(&typed("\n  Add a double jump  \nwith a short cooldown")),
+            "Add a double jump"
+        );
+        let long = "Make the slime patrol between the two ledges and turn when it reaches one";
+        let title = task_title(&typed(long));
+        assert_eq!(title.chars().count(), TITLE_CHARS + 1, "{title}");
+        assert!(title.ends_with('…') && long.starts_with(title.trim_end_matches('…')));
+        // Nothing typed (an optional box, or none): named as any button's.
+        assert_eq!(task_title(&typed("  \n ")), "painter on 1 item");
+        assert_eq!(task_title(&ask(&[], None)), "painter on 0 items");
     }
 
     #[test]

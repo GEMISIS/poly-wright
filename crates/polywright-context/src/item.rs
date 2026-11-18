@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use leviath_core::mime::{Blob, BlobRef, MimeRegistry, MimeType, sha256_hex};
 use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Region};
@@ -79,10 +79,10 @@ pub struct ItemRecord {
     pub kind: KindId,
     /// When it was made, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
     /// When it last changed, when that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated: Option<DateTime<Utc>>,
+    pub updated: Option<Timestamp>,
     /// Its field values, which its kind's fields schema describes.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub fields: Map<String, Value>,
@@ -136,7 +136,7 @@ pub struct Annotation {
     /// Who wrote it.
     pub by: Actor,
     /// When.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// How a derived item is computed: a transform over input items, at the
@@ -299,16 +299,41 @@ impl ItemRecord {
     /// is ([`PartRef::detect`]) and never fails for it. Whether linked
     /// items exist is not checked here.
     pub fn problems(&self, catalog: &KindCatalog) -> Vec<String> {
+        self.problems_said(catalog, false)
+    }
+
+    /// [`Self::problems`] as the person who made the change is told
+    /// them: what is wrong with its fields in a form's own words
+    /// ([`KindCatalog::plain_field_errors`]), never a pointer into them or
+    /// a pattern; the rest as they are.
+    pub fn plain_problems(&self, catalog: &KindCatalog) -> Vec<String> {
+        self.problems_said(catalog, true)
+    }
+
+    /// What it is called to people: its title or name, else its key.
+    pub fn label(&self) -> String {
+        panel_spec::schema::start::NAME_FIELDS
+            .iter()
+            .find_map(|field| self.fields.get(*field)?.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .map_or_else(|| self.key().to_string(), str::to_owned)
+    }
+
+    /// [`Self::problems`], its fields' said for a person when `plain`.
+    fn problems_said(&self, catalog: &KindCatalog, plain: bool) -> Vec<String> {
         let kind = self.kind.as_str();
         if catalog.get(kind).is_none() {
             return vec![format!("there is no kind {kind:?}")];
         }
         let fields = Value::Object(self.fields.clone());
-        let mut out: Vec<String> = catalog
-            .field_errors(kind, &fields)
-            .into_iter()
-            .map(|e| format!("its field at {:?} {}", e.pointer, e.message))
-            .collect();
+        let mut out: Vec<String> = match plain {
+            true => catalog.plain_field_errors(kind, &fields),
+            false => catalog
+                .field_errors(kind, &fields)
+                .into_iter()
+                .map(|e| format!("its field at {:?} {}", e.pointer, e.message))
+                .collect(),
+        };
         for part in &self.parts {
             let name = &part.slot;
             if catalog.slot(kind, name).is_none() {

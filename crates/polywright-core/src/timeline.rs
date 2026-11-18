@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use panel_spec::slice::{Mutation, Origin};
 use polywright_context::log::{Entry, actor_name};
 
@@ -33,7 +33,7 @@ pub struct TimelineEntry {
     /// Its place in the log.
     pub seq: u64,
     /// When it happened.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who did it: `user`, `external`, `system`, or an agent's id.
     pub actor: String,
     /// Where from, in words: a panel, a run, an undo.
@@ -207,6 +207,10 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
         } => match path {
             Some(path) => format!("{field} of {item} now follows {name} in {path}"),
             None => format!("{field} of {item} no longer follows {name}"),
+        },
+        Mutation::CopyItem { from, onto, .. } => match onto {
+            Some(onto) => format!("Copied {from} onto {onto}"),
+            None => format!("Copied {from}"),
         },
     };
     match effects {

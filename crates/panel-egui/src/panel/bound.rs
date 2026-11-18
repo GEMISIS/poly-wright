@@ -18,9 +18,15 @@ impl PanelView {
         instance: &Instance,
         host: &dyn crate::view::ViewHost,
     ) -> Option<String> {
+        let selected = |name: &str| self.spec.selections.get(name)?.kind.clone();
         let of = |item: &ItemRef| match item {
-            ItemRef::Selection(name) => self.spec.selections.get(name)?.kind.clone(),
+            ItemRef::Selection(name) => selected(name),
             ItemRef::Key(key) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
+            // What a selection's item links to is of the kind its link
+            // names.
+            ItemRef::Linked { selection, link } => {
+                link_target(&host.kind_schema(&selected(selection)?)?, link)
+            }
         };
         let through = |from: &ItemRef, link: &str| {
             let schema = host.kind_schema(&of(from)?)?;

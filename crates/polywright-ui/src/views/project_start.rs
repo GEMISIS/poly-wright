@@ -276,7 +276,7 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
         ui_state.page = Page::Panel(id);
     }
     if new_panel {
-        ui_state.ask_agent(Some(crate::screens::project::nav::NEW_PANEL_PROMPT));
+        ui_state.proposal.ask();
     }
 }
 
@@ -442,7 +442,7 @@ fn task_row(
             ui.spacing_mut().item_spacing.y = space::S2;
             ui.add(egui::Label::new(Text::BodyStrong.color(&record.title, p.text)).truncate());
             let ago = relative(record.created_at.into(), wall)
-                .unwrap_or_else(|| record.created_at.format("%b %-d").to_string());
+                .unwrap_or_else(|| polywright_core::clock::month_day(record.created_at.utc()));
             let line = format!("{} · {ago}", record.specialist);
             ui.horizontal(|ui| {
                 ui.label(Text::Mono.color(line, p.text_tertiary));

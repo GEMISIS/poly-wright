@@ -59,6 +59,13 @@ pub(crate) fn with_designer(mut rig: Rig) -> Rig {
     rig
 }
 
+/// `rig`, its project keeping the panel `id`, titled `title`, already.
+pub(crate) fn with_panel(rig: Rig, id: &str, title: &str) -> Rig {
+    let kept = panel::from_text(&spec(id, title)).unwrap();
+    panel::write_panel(&rig.project.root, PanelStorage::Committed, &kept).unwrap();
+    rig
+}
+
 /// A spec of the panel `id`, titled `title`: every task, in a table.
 pub(crate) fn spec(id: &str, title: &str) -> String {
     format!(
@@ -426,50 +433,63 @@ fn a_message_sent_while_the_starting_panels_are_written_is_answered_at_once() {
 }
 
 #[test]
-fn a_panel_the_user_asks_for_is_written_under_one_card() {
+fn a_panel_change_the_user_asks_for_is_written_under_one_card() {
     let rig = with_designer(Rig::new(vec![
         calls(vec![call(
             "d",
             DISPATCH_SPECIALIST,
             json!({
                 "specialist": PANEL_DESIGNER,
-                "title": "Make a test panel",
-                "task": "One panel that shows how the tests stand."
+                "title": "Retitle the tests panel",
+                "task": "Have the tests panel say how the tests stand."
             }),
         )]),
-        reply("I started the panel."),
+        reply("I started the change."),
     ]))
     .with_lander();
     // An existing panel the task does not name stays as it is.
-    let roadmap = panel::from_text(&spec("roadmap", "Roadmap")).unwrap();
-    panel::write_panel(&rig.project.root, PanelStorage::Committed, &roadmap).unwrap();
+    let rig = with_panel(with_panel(rig, "tests", "Tests"), "roadmap", "Roadmap");
     let mut h = rig.start();
     let conversation = h.open();
-    h.say(&conversation, "Make a panel that shows the tests");
+    h.say(&conversation, "Make the tests panel say how they stand");
     let task = h.task_started();
     let request = h.rig.backend.started_task(&task);
-    assert!(
-        context(&request, "scope")
-            .contains("read-only context: don't change their files: roadmap.")
-    );
-    // Its desk lets it write one new panel, and not the roadmap.
+    // The designer is told it changes the panel in place, by PolyWright.
+    assert_eq!(request.constraints, [crate::proposals::IN_PLACE]);
+    let scope = context(&request, "scope");
+    assert!(scope.contains("Existing panels you may change: tests."));
+    assert!(scope.contains("New panels you may create: at most 0."));
+    assert!(scope.contains("read-only context: don't change their files: roadmap."));
+    // Its desk lets it change that panel in place, add none, and not
+    // touch the roadmap.
     let desk = polywright_context::stage::StagedRun::new(&h.rig.project.root, &task.0)
         .desk()
         .unwrap()
         .unwrap();
-    assert_eq!((desk.panels.len(), desk.new_panels), (0, 1));
-    write_spec(&request, "tests", &spec("tests", "Tests"));
+    assert_eq!(desk.panels, ["tests"]);
+    assert_eq!((desk.new_panels, desk.panels_in_place), (0, true));
+    write_spec(&request, "tests", &spec("tests", "How the tests stand"));
     write_spec(&request, "roadmap", &spec("roadmap", "Roadmap v2"));
     finish(&h, &task, TaskStatus::Succeeded, &designed(&["tests"], &[]));
     h.message("the task's card", &|c| {
-        matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
-            "Added Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
-        )))
+        // No look could be had of it here (no camera), so it is not called
+        // ready: that is said before what was kept out.
+        matches!(c, MessageContent::TaskFinished { summary, .. }
+            if summary.starts_with("Added How the tests stand.\n\n")
+                && summary.contains(&format!("{OUTSIDE}\n- roadmap: it is an existing panel"))
+                && summary.contains("The panel added isn't ready to use: tests isn't known to be ready")
+                && !summary.contains("is ready to use"))
     });
     let saved = record(&h, &task);
     assert_eq!(saved.disposition, TaskDisposition::Landed);
     let root = h.rig.project.root.clone();
-    assert!(panel::panel_path(&root, PanelStorage::Committed, "tests").exists());
+    let changed =
+        std::fs::read_to_string(panel::panel_path(&root, PanelStorage::Committed, "tests"))
+            .unwrap();
+    assert!(
+        changed.contains("title: How the tests stand\n"),
+        "{changed}"
+    );
     let kept =
         std::fs::read_to_string(panel::panel_path(&root, PanelStorage::Committed, "roadmap"))
             .unwrap();

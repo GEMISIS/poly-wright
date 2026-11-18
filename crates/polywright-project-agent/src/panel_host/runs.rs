@@ -26,11 +26,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::Utc;
 use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
+use polywright_core::clock::Timestamp;
 use polywright_core::command::{CommandSpec, RunStatus, outcome_words};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
@@ -488,12 +488,12 @@ impl Service {
         let mut fields = Map::new();
         fields.insert("title".to_owned(), json!(title));
         fields.insert("status".to_owned(), json!(RunStatus::Running.as_str()));
-        fields.insert("started".to_owned(), json!(Utc::now().to_rfc3339()));
+        fields.insert("started".to_owned(), json!(Timestamp::now().to_rfc3339()));
         fields.insert("command".to_owned(), json!(command));
         let name = command.rsplit('/').next().unwrap_or("run");
         let create = Mutation::CreateItem {
             kind: RUN.to_owned(),
-            id: Some(format!("{name}-{}-{run}", Utc::now().timestamp_millis())),
+            id: Some(format!("{name}-{}-{run}", Timestamp::now().unix_millis())),
             fields,
         };
         // Every run is a run of its own, however alike.
@@ -649,6 +649,14 @@ impl Service {
             said: said_of(ended, status, &state, &errors),
         };
         self.record_run(&origin, &run, output);
+        // What it made may be the program another command runs (a build's
+        // `./build/game`): each is looked at again, nothing runs.
+        let commands: Vec<String> = self
+            .command_items()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        self.check_agents(Some(&commands));
         let outcome = match (exit.success, errors.len()) {
             (true, 1..) => ActivityOutcome::Failed {
                 message: said_errors(errors.len()),
@@ -675,7 +683,7 @@ impl Service {
     /// were kept only in its item).
     fn record_run(&self, origin: &Origin, run: &Ran<'_>, said: &Output) {
         let (stdout, stderr) = (&said.stdout, &said.stderr);
-        let ended = Utc::now().to_rfc3339();
+        let ended = Timestamp::now().to_rfc3339();
         let mut set = vec![
             ("/status", json!(run.status.as_str())),
             ("/stdout", json!(stdout)),

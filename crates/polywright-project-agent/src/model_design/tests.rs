@@ -4,6 +4,7 @@ use polywright_backend::TaskRequest;
 use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::TaskId;
 use polywright_core::capability::ModelInfo;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone};
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::BackendStatus;
@@ -167,7 +168,7 @@ fn the_designer_is_told_what_each_model_makes_and_a_length_over_it_is_refused() 
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),
-        chrono::Utc::now(),
+        Timestamp::now(),
     );
     let settings = UserSettings {
         limits,
@@ -356,7 +357,7 @@ fn a_run_that_ends_with_no_setup_waiting_is_passed_over_and_a_desk_that_fails_is
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,
