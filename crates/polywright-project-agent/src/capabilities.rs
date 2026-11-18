@@ -89,7 +89,7 @@ impl Request {
             After::Setup(part) => crate::record::step_of(part),
             After::Scaffold(_) => Some(CreationStep::Scaffold),
             After::Starting(_) => Some(CreationStep::Agents),
-            After::Report | After::Design(_) | After::Kinds(_) => None,
+            After::Report | After::Design(_) => None,
         }
     }
 }

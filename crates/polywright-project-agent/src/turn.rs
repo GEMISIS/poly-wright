@@ -210,7 +210,6 @@ impl Service {
         // Setting up waits on these, with no tool call behind them.
         let offer = self.offers_panels(question);
         let duplicate = self.duplicates().asks(question);
-        let kinds = self.kind_routes().asks(question);
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
@@ -242,11 +241,6 @@ impl Service {
         if let (true, Answer::Option(index)) = (duplicate, answer) {
             drop(state);
             return self.duplicate_answered(id, &asked, *index, &choice);
-        }
-        // So is a panel request's question about the kinds it needs.
-        if let (true, Answer::Option(index)) = (kinds, answer) {
-            drop(state);
-            return self.kinds_answered(id, &asked, *index, &choice);
         }
         match conversation.take_question(question) {
             Some((call, asked)) => {

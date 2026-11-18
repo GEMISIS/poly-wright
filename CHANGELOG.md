@@ -211,6 +211,9 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Removed
 
+- **The kinds-first detour.** When the panel designer could not plan a panel because the project lacked a kind, PolyWright used to carry the request on by itself: the model designer designed the kinds, you were asked to add them, and the panel designer ran again. Panels that need a new kind now go through a proposal, which lists the kind for you to approve with the panel, so the detour could only start from a small change to a panel that exists, where it had no business adding kinds. It is gone, with its ledger (`local/kinds_first.json`, which is no longer read).
+  - A panel the designer can't plan now simply fails, saying which kinds the project would first need, that nothing was added in the panel's place, and that the panel is had through a proposal. The Project Agent is told, and is instructed to say exactly that and never to make up for it with a direct edit, another task or a lesser panel.
+  - The designer's own instructions no longer promise that anything will be done about the kinds, and say never to plan a lesser panel to have something to show.
 - **Filling and promoting Leviath's default provider**, and sorting the providers PolyWright added by tier. The notice "Specialists will use …, since Leviath had no provider preference yet" is gone with it.
 - **`polywright key --share`** and the "Also share with Leviath" choice: keys go to Leviath on their own when it is installed.
 - **The Meta-only setup flow**, including the Meta key checklist step and `META_AI_API_KEY` setup. Meta is no longer offered as a setup option.

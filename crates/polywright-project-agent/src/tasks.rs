@@ -137,7 +137,7 @@ impl Caller {
     pub(crate) fn waits(&self) -> bool {
         !matches!(
             self.after,
-            After::Report | After::Starting(_) | After::Setup(_) | After::Kinds(_)
+            After::Report | After::Starting(_) | After::Setup(_)
         )
     }
 }
@@ -162,9 +162,6 @@ pub(crate) enum After {
     /// A part of setting a project up ([`crate::setup_flow`]): its end
     /// carries setting up on, with no call waiting.
     Setup(String),
-    /// A step of the panel request this panel task started, carried on
-    /// through the model designer ([`crate::kinds_first`]): as a report.
-    Kinds(TaskId),
 }
 
 impl After {
@@ -174,7 +171,7 @@ impl After {
         match self {
             Self::Design(args) => Some(((**args).clone(), None)),
             Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
-            Self::Report | Self::Scaffold(_) | Self::Setup(_) | Self::Kinds(_) => None,
+            Self::Report | Self::Scaffold(_) | Self::Setup(_) => None,
         }
     }
 }
@@ -930,7 +927,6 @@ impl Service {
                 ..record.clone()
             });
             self.setup_task_ended(&record);
-            self.route_ended(&record, None);
             self.offer_panel_update();
             return;
         };
@@ -988,7 +984,6 @@ impl Service {
             After::Scaffold(_) => self.advance_setup(),
             _ => self.refresh_finished(&record),
         }
-        self.route_ended(&record, Some(&caller.after));
         self.offer_panel_update();
         self.tell_failure(news);
     }
