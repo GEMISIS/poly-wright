@@ -463,6 +463,7 @@ fn a_proposal_is_kept_only_once_it_holds_together() {
                 specialist: "wizard".to_owned(),
                 title: "T".to_owned(),
                 what: "W".to_owned(),
+                reads: Vec::new(),
             },
         ],
         cant_do_yet: Vec::new(),
@@ -563,6 +564,7 @@ fn a_proposal_is_kept_only_once_it_holds_together() {
                 specialist: "coder".to_owned(),
                 title: "Read the tuning".to_owned(),
                 what: "Load gravity from the tuning item.".to_owned(),
+                reads: Vec::new(),
             },
         ],
         ..brief()
@@ -724,6 +726,7 @@ fn a_draft_may_bind_what_the_proposal_says_is_made_first() {
             specialist: "coder".to_owned(),
             title: "Read the tuning".to_owned(),
             what: "Load gravity from the tuning item.".to_owned(),
+            reads: Vec::new(),
         },
     ];
     let wanted = ProposalBrief {
@@ -1040,6 +1043,12 @@ fn an_item_s_values_and_links_are_held_to_its_kind() {
                 items: systems,
                 why: "w".to_owned(),
             },
+            NeedFirst::Task {
+                specialist: "coder".to_owned(),
+                title: "Read the numbers".to_owned(),
+                what: "Load them.".to_owned(),
+                reads: vec!["tuning/physics".to_owned(), "tuning/ghost".to_owned()],
+            },
         ]
     };
     let asking = |systems: Vec<ItemSketch>| ProposalBrief {
@@ -1082,10 +1091,13 @@ fn an_item_s_values_and_links_are_held_to_its_kind() {
          not there",
         "- needs_first[3]: game_system/physics links shots to nothing; write the item it \
          points at as kind/id, or a list of them.",
+        "- needs_first[4]: the task reads tuning/ghost, which is not there; name an item the \
+         project has by key (kind/id), or list it as an items need before the task.",
     ] {
         assert!(refused.contains(problem), "{problem:?} in {refused}");
     }
     assert_eq!(refused.matches("needs_first[3]").count(), 7, "{refused}");
+    assert_eq!(refused.matches("needs_first[4]").count(), 1, "{refused}");
     // Each wrong value of the numbers' own kind is refused too.
     let mut wrong = needs(Vec::new());
     wrong.truncate(2);

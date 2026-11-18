@@ -56,6 +56,7 @@ mod bugs;
 mod calls;
 mod capabilities;
 mod code_reads;
+mod code_rules;
 mod command_runs;
 mod context;
 pub mod context_mcp;

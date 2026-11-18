@@ -270,12 +270,23 @@ impl Service {
                         ));
                     }
                 }
-                NeedFirst::Task { specialist, .. } => {
+                NeedFirst::Task {
+                    specialist, reads, ..
+                } => {
                     if !agents.iter().any(|agent| agent == specialist) {
                         say(format!(
                             "there is no agent {specialist}; name one of {}.",
                             agents.join(", ")
                         ));
+                    }
+                    for key in reads {
+                        if !model.item_exists(key) && !made.contains(key) {
+                            say(format!(
+                                "the task reads {key}, which is not there; name an item the \
+                                 project has by key (kind/id), or list it as an items need \
+                                 before the task."
+                            ));
+                        }
                     }
                 }
             }

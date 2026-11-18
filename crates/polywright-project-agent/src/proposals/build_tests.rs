@@ -427,7 +427,7 @@ fn only_a_build_s_end_touches_its_proposal_and_a_gone_one_seeds_nothing() {
     }
     // Another task's end changes no proposal.
     let other = crate::panels::tests::designer_task(work.path(), "shots");
-    service.build_ended(&other, &TaskStatus::Succeeded);
+    service.build_ended(&other, &TaskStatus::Succeeded, &Default::default());
     assert!(service.panels.proposals.get(&id()).is_some());
     // A draft changed after it was checked is checked again at the build.
     let conversation = service.panels.proposals.get(&id()).unwrap().conversation;
