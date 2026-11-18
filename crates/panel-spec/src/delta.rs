@@ -34,6 +34,9 @@ fn bound_kind(spec: &PanelSpec, part: &ComponentInstance) -> Option<String> {
     let of = |item: &ItemRef| match item {
         ItemRef::Key(key) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
         ItemRef::Selection(name) => spec.selections.get(name)?.kind.clone(),
+        // What a link points at is the model's to say: a part that
+        // follows one is told apart by the link it follows.
+        ItemRef::Linked { selection, link } => Some(format!("${selection}.{link}")),
     };
     match &part.bind.as_ref()?.source {
         Source::Items { kind, .. } => Some(kind.clone()),

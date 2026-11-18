@@ -179,6 +179,14 @@ fn a_binding_that_names_no_kind_is_compared_as_it_is() {
     assert_eq!(reworks(&before, &linked, &catalog), None);
     let field = panel("bind: { field: [$sprite, /notes] }");
     assert_eq!(reworks(&before, &field, &catalog), None);
+    // What the picked item links to is another thing than the item, and
+    // the same thing as itself.
+    let through = panel("bind: { item: $sprite.frames }");
+    assert_eq!(
+        reworks(&before, &through, &catalog).as_deref(),
+        Some("its details part is bound to another kind")
+    );
+    assert_eq!(reworks(&through, &through, &catalog), None);
     // A selection that is not declared names no kind.
     let mut undeclared = before.clone();
     undeclared.selections.clear();
