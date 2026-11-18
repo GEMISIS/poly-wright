@@ -19,6 +19,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::ConversationId;
 use crate::ids::new_id;
@@ -272,8 +273,8 @@ impl NeedFirst {
                 format!("A new kind, {id} ({}): {why}", fields.join(", "))
             }
             Self::Items { kind, items, why } => {
-                let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
-                format!("New {kind} items ({}): {why}", names.join(", "))
+                let names: Vec<String> = items.iter().map(ItemSketch::said).collect();
+                format!("New {kind} items ({}): {why}", names.join("; "))
             }
             Self::Command {
                 title, argv, why, ..
@@ -293,13 +294,60 @@ impl NeedFirst {
 }
 
 /// One item a proposal asks for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemSketch {
     /// Its id: lowercase letters, digits, `-` and `_`. The draft names it
     /// `<kind>/<id>`.
     pub id: String,
     /// What it is called.
     pub name: String,
+    /// The values it starts with, by its kind's field names: what the
+    /// draft shows and the build saves.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub fields: Map<String, Value>,
+    /// The items it links to, by its kind's links: each link's name to
+    /// the item it points at, as `kind/id`, or to a list of them. Each is
+    /// an item the project has or one the proposal makes.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub links: Map<String, Value>,
+}
+
+impl ItemSketch {
+    /// Its links, each with the keys it points at: a link written as one
+    /// key points at that one, and one written as anything but a key or a
+    /// list of keys points at none.
+    pub fn linked(&self) -> Vec<(String, Vec<String>)> {
+        let keys = |to: &Value| match to {
+            Value::String(key) => vec![key.clone()],
+            Value::Array(keys) => keys
+                .iter()
+                .filter_map(|key| key.as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.links
+            .iter()
+            .map(|(name, to)| (name.clone(), keys(to)))
+            .collect()
+    }
+
+    /// It in a few words, as a proposal lists it: its name, then the
+    /// values and links it is made with.
+    pub fn said(&self) -> String {
+        let values = self.fields.iter().map(|(field, value)| match value {
+            Value::String(text) => format!("{field} {text:?}"),
+            other => format!("{field} {other}"),
+        });
+        let links = self
+            .linked()
+            .into_iter()
+            .map(|(name, to)| format!("{name} {}", to.join(" and ")));
+        let with: Vec<String> = values.chain(links).collect();
+        match with.is_empty() {
+            true => self.name.clone(),
+            false => format!("{}: {}", self.name, with.join(", ")),
+        }
+    }
 }
 
 /// One field of a kind a proposal asks for.
@@ -307,11 +355,23 @@ pub struct ItemSketch {
 pub struct FieldSketch {
     /// Its name.
     pub name: String,
-    /// What it holds: `text`, `number`, `integer`, `boolean`, or the
-    /// choices of an enum as `a|b|c`.
+    /// What it holds: `text`, `number`, `integer`, `boolean`, the choices
+    /// of an enum as `a|b|c`, or a link to an item of another kind as
+    /// `link:<kind>` (to any number of them, `links:<kind>`).
     pub holds: String,
     /// What it is for.
     pub about: String,
+}
+
+impl FieldSketch {
+    /// The kind it links to and whether to any number of its items, when
+    /// it is a link and not a value.
+    pub fn link(&self) -> Option<(&str, bool)> {
+        let holds = self.holds.trim();
+        let one = holds.strip_prefix("link:").map(|kind| (kind.trim(), false));
+        let many = holds.strip_prefix("links:").map(|kind| (kind.trim(), true));
+        one.or(many)
+    }
 }
 
 #[cfg(test)]

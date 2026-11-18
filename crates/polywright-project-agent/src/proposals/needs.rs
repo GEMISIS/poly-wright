@@ -22,9 +22,11 @@
 
 use std::sync::Arc;
 
-use polywright_backend::tools::{ProposedKind, SaveItemArgs};
+use polywright_backend::tools::{ItemLinks, ProposedKind, SaveItemArgs};
 use polywright_core::kind::COMMAND;
-use polywright_core::panel_proposal::{FieldSketch, NeedFirst, PanelProposal, ProposalId};
+use polywright_core::panel_proposal::{
+    FieldSketch, ItemSketch, NeedFirst, PanelProposal, ProposalId,
+};
 use polywright_core::{ConversationId, TaskId};
 use serde_json::{Map, Value, json};
 
@@ -92,15 +94,38 @@ fn humanize(id: &str) -> String {
 /// it: each field with what it holds and what it is for, exactly as the
 /// proposal shows them.
 pub(crate) fn sketched_kind(id: &str, fields: &[FieldSketch], why: &str) -> ProposedKind {
-    let fields: Vec<Value> = fields.iter().map(sketched_field).collect();
+    let named = fields
+        .iter()
+        .any(|field| NAMES.contains(&field.name.as_str()));
+    let name = json!({"name": NAMES[0], "type": "string", "description": "What it is called."});
+    let values = fields.iter().filter(|field| field.link().is_none());
+    let values: Vec<Value> = (!named)
+        .then_some(name)
+        .into_iter()
+        .chain(values.map(sketched_field))
+        .collect();
+    let refs: Vec<Value> = fields
+        .iter()
+        .filter_map(|field| {
+            let (kind, many) = field.link()?;
+            Some(json!({
+                "name": field.name, "kind": kind, "many": many, "description": field.about,
+            }))
+        })
+        .collect();
     let kind = json!({
         "id": id,
         "name": humanize(id),
         "description": why,
-        "fields": fields,
+        "fields": values,
+        "refs": refs,
     });
     serde_json::from_value(kind).expect("a sketched kind is a kind")
 }
+
+/// The fields an item's name is kept in, the first a kind has: a sketched
+/// kind with neither is given the first, so no item's name is dropped.
+pub(crate) const NAMES: [&str; 2] = ["name", "title"];
 
 /// One sketched field, as a kind's field: its type from what it `holds`
 /// (text when it says something else), an enum's choices as its options.
@@ -118,10 +143,18 @@ fn sketched_field(field: &FieldSketch) -> Value {
     made
 }
 
+/// The links `item` was sketched with, as a save takes them.
+pub(crate) fn linked(item: &ItemSketch) -> Vec<ItemLinks> {
+    item.linked()
+        .into_iter()
+        .map(|(name, items)| ItemLinks { name, items })
+        .collect()
+}
+
 impl Service {
     /// The fields an item of `kind` called `name` starts with: its name,
     /// in the kind's `name` field, else its `title`, when it has either.
-    fn named_fields(&self, kind: &str, name: &str) -> Map<String, Value> {
+    pub(crate) fn named_fields(&self, kind: &str, name: &str) -> Map<String, Value> {
         let kinds = self.store.load_kinds().unwrap_or_default();
         let schema = kinds
             .iter()
@@ -133,22 +166,38 @@ impl Service {
                 .and_then(|kind| kind["fields"]["properties"].get(field))
                 .is_some()
         };
-        let field = ["name", "title"].into_iter().find(|field| has(field));
+        let field = NAMES.into_iter().find(|field| has(field));
         field
             .map(|field| Map::from_iter([(field.to_owned(), json!(name))]))
             .unwrap_or_default()
     }
 
-    /// Save the item `kind`/`id` with `fields`.
-    fn save_need(&self, kind: &str, id: &str, fields: Map<String, Value>) -> Result<(), String> {
+    /// Save the item `kind`/`id` with `fields` and `links`.
+    fn save_need(
+        &self,
+        kind: &str,
+        id: &str,
+        fields: Map<String, Value>,
+        links: Vec<ItemLinks>,
+    ) -> Result<(), String> {
         let save = SaveItemArgs {
             kind: kind.to_owned(),
             item: id.to_owned(),
             fields,
-            links: Vec::new(),
+            links,
             text: None,
         };
         self.save_item(&save).map(|_| ())
+    }
+
+    /// Make the `items` of `kind` a proposal sketched, each with its name
+    /// and the values it was shown with.
+    fn save_sketched(&self, kind: &str, items: &[ItemSketch]) -> Result<(), String> {
+        items.iter().try_for_each(|item| {
+            let mut fields = self.named_fields(kind, &item.name);
+            fields.extend(item.fields.clone());
+            self.save_need(kind, &item.id, fields, linked(item))
+        })
     }
 
     /// How `need` is made: by PolyWright now, with how that went, or by an
@@ -160,15 +209,13 @@ impl Service {
                 let saved = self.save_kinds(&[kind], true);
                 Step::Done(saved.map_err(|error| error.to_string()))
             }
-            NeedFirst::Items { kind, items, .. } => Step::Done(items.iter().try_for_each(|item| {
-                self.save_need(kind, &item.id, self.named_fields(kind, &item.name))
-            })),
+            NeedFirst::Items { kind, items, .. } => Step::Done(self.save_sketched(kind, items)),
             NeedFirst::Command {
                 id, title, argv, ..
             } => {
                 let fields = json!({"title": title, "argv": argv});
                 let fields = fields.as_object().cloned().unwrap_or_default();
-                Step::Done(self.save_need(COMMAND, id, fields))
+                Step::Done(self.save_need(COMMAND, id, fields, Vec::new()))
             }
             NeedFirst::Task {
                 specialist,

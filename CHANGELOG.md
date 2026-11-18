@@ -8,6 +8,11 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **The items a proposal makes carry their values.** An item listed under what the project needs first was made with a name and nothing else, and the proposer left filling it in to a coder, who cannot change items. The first proposal built this way gave a panel whose details stayed blank whichever item was picked. An item now carries the values and links it starts with, which the proposer reads from the code and files:
+  - The draft shows those items with those values, in lists, as the picked item and through their links, so what you approve is what you get. Anything else the proposal makes first still says it is added when the panel is built.
+  - Building saves exactly them. A value its kind does not hold, a value of the wrong type, a link the kind lacks and a link to an item that is not there are each sent back to the proposer with the edit that fixes it.
+  - A new kind can have links (a field that holds `link:<kind>` or `links:<kind>`), and is given a name field when it was written without one, so no item loses what it is called.
+  - "Needs first" lists each item with its values, in the window and in `polywright chat`.
 - **A new project's first panels are proposed together, in one window.** Accepting the structure the Project Agent proposes for what you described used to start the panel designer on its panels at once. It now opens one proposal for all of them: each panel is a tab with its own wording and its own draft, drawn with the items just saved, beside one conversation with the Panel Proposer, and nothing is built until you press **Build them**. The question you accept says so ("drafts the panels for you to look at before any is built").
   - Each panel of the set is still a proposal of its own, so everything a proposal does holds for it. The proposer tells them apart by panel id, can add a panel you ask for (six at most) and drop one you don't want (`drop_panel`); "Remove this panel" takes the one shown out of the set.
   - What the project needs first is listed once, by the first panel that uses it; the others' drafts bind it as if it were there.

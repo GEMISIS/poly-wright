@@ -68,6 +68,25 @@ pub(crate) fn field_shape(holds: &str) -> Shape {
     }
 }
 
+/// A kind a proposal sketches with `fields`, as a model has it: its
+/// values by name, with the name every sketched kind is given
+/// ([`super::needs::sketched_kind`]), and its links.
+pub(crate) fn sketched_info(fields: &[FieldSketch]) -> KindInfo {
+    let named = fields
+        .iter()
+        .any(|field| super::needs::NAMES.contains(&field.name.as_str()));
+    let name = (!named).then(|| (super::needs::NAMES[0].to_owned(), Shape::Text));
+    let record = fields
+        .iter()
+        .filter(|field| field.link().is_none())
+        .map(|FieldSketch { name, holds, .. }| (name.clone(), field_shape(holds)));
+    let info = KindInfo::new(Shape::Record(name.into_iter().chain(record).collect()));
+    fields
+        .iter()
+        .filter_map(|field| Some((&field.name, field.link()?.0)))
+        .fold(info, |info, (name, kind)| info.link(name, Some(kind)))
+}
+
 /// A model with what a proposal's needs make laid over it: their kinds,
 /// items and commands are there, as they will be once the panel is built.
 pub(crate) struct Proposed<'a> {
@@ -87,11 +106,7 @@ impl<'a> Proposed<'a> {
         for need in needs {
             match need {
                 NeedFirst::Kind { id, fields, .. } => {
-                    let record = fields
-                        .iter()
-                        .map(|FieldSketch { name, holds, .. }| (name.clone(), field_shape(holds)))
-                        .collect();
-                    kinds.insert(id.clone(), KindInfo::new(Shape::Record(record)));
+                    kinds.insert(id.clone(), sketched_info(fields));
                 }
                 NeedFirst::Items {
                     kind,

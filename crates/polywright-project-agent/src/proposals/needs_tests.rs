@@ -37,8 +37,12 @@ fn sketch(name: &str, holds: &str) -> FieldSketch {
     }
 }
 
-/// A tuning kind, its default item, and the command that plays the game:
-/// what PolyWright makes itself.
+fn values(fields: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+    fields.as_object().cloned().unwrap()
+}
+
+/// A tuning kind and its items, a stage linked to them, and the command
+/// that plays the game: what PolyWright makes itself.
 fn made_here() -> Vec<NeedFirst> {
     vec![
         NeedFirst::Kind {
@@ -55,10 +59,19 @@ fn made_here() -> Vec<NeedFirst> {
         },
         NeedFirst::Items {
             kind: "tuning".to_owned(),
-            items: vec![ItemSketch {
-                id: "default".to_owned(),
-                name: "Default".to_owned(),
-            }],
+            items: vec![
+                ItemSketch {
+                    id: "default".to_owned(),
+                    name: "Default".to_owned(),
+                    fields: values(json!({"gravity": 0.5, "mode": "hard"})),
+                    links: serde_json::Map::new(),
+                },
+                ItemSketch {
+                    id: "moon".to_owned(),
+                    name: "Moon".to_owned(),
+                    ..ItemSketch::default()
+                },
+            ],
             why: "today's values".to_owned(),
         },
         NeedFirst::Command {
@@ -130,6 +143,10 @@ fn what_polywright_makes_itself_is_made_before_the_panel_is_built() {
         item.and_then(|item| item.fields.get(field).cloned())
     };
     assert_eq!(field("tuning/default", "name"), Some(json!("Default")));
+    // With the values it was shown with: no item is made blank.
+    assert_eq!(field("tuning/default", "gravity"), Some(json!(0.5)));
+    assert_eq!(field("tuning/default", "mode"), Some(json!("hard")));
+    assert_eq!(field("tuning/moon", "gravity"), None);
     assert_eq!(field("command/play", "title"), Some(json!("Play")));
     assert_eq!(field("command/play", "argv"), Some(json!(["./build/game"])));
     // The draft binds them, and checks against the project as it now is.
@@ -302,6 +319,7 @@ fn a_need_that_cannot_be_made_stops_the_build_there_with_what_was_made_kept() {
             items: vec![ItemSketch {
                 id: "one".to_owned(),
                 name: "One".to_owned(),
+                ..ItemSketch::default()
             }],
             why: "w".to_owned(),
         },
@@ -385,8 +403,26 @@ fn a_need_s_task_is_known_by_its_constraint_and_a_sketch_is_a_kind() {
         ("tile_set", "Tile set")
     );
     assert_eq!(kind.description, "the levels need tiles");
-    assert_eq!(kind.fields[0].options.as_deref(), Some("town, cave"));
-    assert_eq!(kind.fields[1].options, None);
+    // It is given a name, since it was sketched with none.
+    assert_eq!(kind.fields[0].name, "name");
+    assert_eq!(kind.fields[1].options.as_deref(), Some("town, cave"));
+    assert_eq!(kind.fields[2].options, None);
+    // A sketch with a title keeps it as its name, and a link is a link.
+    let kind = sketched_kind(
+        "level",
+        &[sketch("title", "text"), sketch("tiles", "links:tile_set")],
+        "w",
+    );
+    assert_eq!(kind.fields.len(), 1);
+    assert_eq!(kind.fields[0].name, "title");
+    assert_eq!(
+        (
+            kind.refs[0].name.as_str(),
+            kind.refs[0].kind.as_str(),
+            kind.refs[0].many
+        ),
+        ("tiles", "tile_set", true)
+    );
     assert_eq!(sketched_kind("", &[], "").name, "");
 }
 
@@ -411,4 +447,66 @@ fn a_proposal_written_again_says_anew_what_is_to_be_made_and_other_ends_touch_no
         .iter()
         .any(|event| matches!(event, Event::TaskUpdated(_)));
     assert!(!built, "nothing started");
+}
+
+#[test]
+fn a_sketched_item_is_made_with_its_name_its_values_and_its_links() {
+    let mut needs = made_here();
+    needs.extend([
+        NeedFirst::Kind {
+            id: "stage".to_owned(),
+            fields: vec![
+                sketch("size", "integer"),
+                sketch("tuning", "link:tuning"),
+                sketch("also", "links: tuning"),
+            ],
+            why: "each stage has its own numbers".to_owned(),
+        },
+        NeedFirst::Items {
+            kind: "stage".to_owned(),
+            items: vec![ItemSketch {
+                id: "first".to_owned(),
+                name: "First".to_owned(),
+                fields: values(json!({"size": 3})),
+                links: values(json!({
+                    "tuning": "tuning/default",
+                    "also": ["tuning/default", "tuning/moon"],
+                })),
+            }],
+            why: "one to start with".to_owned(),
+        },
+    ]);
+    let mut h = building(Some(gameplay(needs)), Some(GAMEPLAY)).start();
+    h.open();
+    build(&h);
+    let _ = started(&mut h);
+    let items = h.rig.store.inner.load_all_items().unwrap();
+    let field = |key: &str, field: &str| {
+        let item = items.iter().find(|item| item.key().to_string() == key);
+        item.and_then(|item| item.fields.get(field).cloned())
+    };
+    // A kind sketched without a name is given one, so its item keeps what
+    // it is called, and its links are links, each to what it was shown
+    // linked to.
+    assert_eq!(field("stage/first", "name"), Some(json!("First")));
+    assert_eq!(field("stage/first", "size"), Some(json!(3)));
+    assert_eq!(field("stage/first", "tuning"), None);
+    let first = items
+        .iter()
+        .find(|item| item.key().to_string() == "stage/first");
+    let linked: Vec<String> = first
+        .unwrap()
+        .refs
+        .iter()
+        .map(|to| format!("{} {}/{}", to.name, to.kind.as_str(), to.id.0))
+        .collect();
+    assert_eq!(
+        linked,
+        [
+            "also tuning/default",
+            "also tuning/moon",
+            "tuning tuning/default"
+        ]
+    );
+    h.stop();
 }
