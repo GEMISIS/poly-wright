@@ -85,15 +85,17 @@ fn each_need_reads_as_a_line() {
                     ItemSketch {
                         id: "meadow".to_owned(),
                         name: "Meadow".to_owned(),
+                        ..ItemSketch::default()
                     },
                     ItemSketch {
                         id: "cave".to_owned(),
                         name: "Cave".to_owned(),
+                        ..ItemSketch::default()
                     },
                 ],
                 why: "there is no level to lay out".to_owned(),
             },
-            "New level items (Meadow, Cave): there is no level to lay out",
+            "New level items (Meadow; Cave): there is no level to lay out",
         ),
         (
             NeedFirst::Command {
@@ -211,4 +213,71 @@ fn a_proposal_is_read_back_as_it_was_kept_and_a_bare_one_fills_in() {
         serde_json::to_value(&brief).unwrap()["sections"],
         serde_json::json!([])
     );
+}
+
+#[test]
+fn an_item_is_said_with_its_values_and_a_field_knows_when_it_is_a_link() {
+    let plain = ItemSketch {
+        id: "moon".to_owned(),
+        name: "Moon".to_owned(),
+        ..ItemSketch::default()
+    };
+    assert_eq!(plain.said(), "Moon");
+    // One written before items had values still loads, and is written
+    // back as it was.
+    let old: ItemSketch = serde_json::from_str(r#"{"id":"moon","name":"Moon"}"#).unwrap();
+    assert_eq!(old, plain);
+    assert_eq!(
+        serde_json::to_string(&plain).unwrap(),
+        r#"{"id":"moon","name":"Moon"}"#
+    );
+    let valued = ItemSketch {
+        id: "default".to_owned(),
+        name: "Default".to_owned(),
+        fields: serde_json::json!({"gravity": 0.5, "mode": "hard"})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        links: serde_json::json!({"stage": "stage/first"})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    };
+    assert_eq!(
+        valued.said(),
+        "Default: gravity 0.5, mode \"hard\", stage stage/first"
+    );
+    let need = NeedFirst::Items {
+        kind: "tuning".to_owned(),
+        items: vec![valued, plain],
+        why: "today's values".to_owned(),
+    };
+    assert_eq!(
+        need.said(),
+        "New tuning items (Default: gravity 0.5, mode \"hard\", stage stage/first; Moon): \
+         today's values"
+    );
+    // A link is a key or a list of keys; anything else points at nothing.
+    let odd = ItemSketch {
+        links: serde_json::json!({"a": ["x/1", 4], "b": 4})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        ..ItemSketch::default()
+    };
+    assert_eq!(
+        odd.linked(),
+        [
+            ("a".to_owned(), vec!["x/1".to_owned()]),
+            ("b".to_owned(), Vec::new())
+        ]
+    );
+    let holds = |holds: &str| FieldSketch {
+        name: "it".to_owned(),
+        holds: holds.to_owned(),
+        about: String::new(),
+    };
+    assert_eq!(holds("number").link(), None);
+    assert_eq!(holds("link:tuning").link(), Some(("tuning", false)));
+    assert_eq!(holds(" links: tuning ").link(), Some(("tuning", true)));
 }

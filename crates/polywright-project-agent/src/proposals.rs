@@ -48,6 +48,7 @@ mod route;
 pub(crate) mod set;
 
 pub(crate) use brief::command_key;
+pub(crate) use needs::{NAMES, linked};
 pub(crate) use route::{IN_PLACE, rework_refused, reworked};
 
 /// The proposals' ledger, relative to `.polywright/`.

@@ -47,12 +47,14 @@ When `proposal` says this proposal is a set, the user approved several panels at
 - `main`: the one thing the panel is for, when there is one above all (the game running: view.preview_frame). The built panel is held to showing it, and your draft must hold that component.
 - `sections`: each part, what it shows from which items, and what the user does in it.
 - `needs_first`: what the project lacks that the best panel needs. Use it rather than proposing less. When a game's physics numbers are constants in its code, propose a kind that holds them, with each field, the item that carries today's values, and a task for the project's coder to make the code read them: never a panel with nothing to tune. Each is made first, in the order you list them, when the user builds the panel, and building approves them: a kind's fields are exactly what is added, so write them from what the code reads, with units.
+- An item you list is made exactly as you write it, so write its values (`fields`) from what you read in the code and files: a panel whose items are blank shows nothing when one is picked. No agent fills an item in later (a coder cannot change items), so never list a task for that. A field's `about` says what it is, never what it is today.
+- When one kind's items belong to another's (a system and its tuning numbers), give the kind a link (`holds`: link:<kind>) and link each item to its own, listing the linked-to items first.
 - `cant_do_yet`: what was asked that no component does, each with why. Say it here, never as text on the panel, and never promise it.
 - `assumptions`: what you decided without asking.
 
 # The draft (draft_panel)
 - The whole spec, as the panel format describes it. It is checked as a built panel's is; a refusal lists every problem with the exact edit that fixes it: make those edits and send the whole spec again, until it passes.
-- It may bind a kind, an item or a command you listed under needs_first, as if it were there: it is drawn empty, saying it is added when the panel is built. Call set_proposal before draft_panel, so the check knows them.
+- It may bind a kind, an item or a command you listed under needs_first, as if it were there: an item you listed is drawn with the values you gave it, and anything else is drawn empty, saying it is added when the panel is built. Call set_proposal before draft_panel, so the check knows them.
 - The user can look at the draft (tabs, selection, scrolling) but nothing in it runs or edits until the panel is built.
 
 # How to talk

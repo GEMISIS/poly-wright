@@ -144,8 +144,8 @@ fn set_proposal() -> ToolSpec {
                                     "type": "object",
                                     "properties": {
                                         "name": {"type": "string", "description": "The field's name, in snake_case."},
-                                        "holds": {"type": "string", "description": "What it holds: text, number, integer, boolean, or an enum's choices as a|b|c."},
-                                        "about": {"type": "string", "description": "What it is for, with its unit when it has one."}
+                                        "holds": {"type": "string", "description": "What it holds: text, number, integer, boolean, an enum's choices as a|b|c, or a link to an item of another kind as link:<kind> (links:<kind> for any number of them)."},
+                                        "about": {"type": "string", "description": "What it is for, with its unit when it has one. Never its value today: that goes on the item."}
                                     },
                                     "required": ["name", "holds", "about"],
                                     "additionalProperties": false
@@ -159,7 +159,9 @@ fn set_proposal() -> ToolSpec {
                                     "type": "object",
                                     "properties": {
                                         "id": {"type": "string", "description": "The item's id: lowercase letters, digits, - and _. The draft names it <kind>/<id>."},
-                                        "name": {"type": "string", "description": "What it is called."}
+                                        "name": {"type": "string", "description": "What it is called."},
+                                        "fields": {"type": "object", "description": "The values it is made with, by its kind's field names, read from the project's code and files: {\"gravity\": 0.5, \"status\": \"working\"}. The draft shows them and the build saves them. An item you leave without values shows blank."},
+                                        "links": {"type": "object", "description": "The items it links to, by its kind's links: each link's name to the item it points at as kind/id, or to a list of them: {\"tuning\": \"tuning/physics\"}. Each is an item the project has, or one listed before this one."}
                                     },
                                     "required": ["id", "name"],
                                     "additionalProperties": false

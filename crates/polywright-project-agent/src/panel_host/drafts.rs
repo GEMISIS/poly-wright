@@ -8,15 +8,17 @@
 //! nothing else for it: a draft is only looked at, so a request under its
 //! id that would change the project or start work is dropped here
 //! ([`acting`]), whatever the window sent. What a draft binds that the
-//! proposal says is made first is not there yet, and says so
+//! proposal says is made first is not there yet: an item the proposal
+//! sketches is shown with the values it will be made with, and anything
+//! else says it is added when the panel is built
 //! ([`Service::draft_placeholder`]).
 
 use std::collections::BTreeMap;
 
-use panel_spec::slice::ModelSlice;
-use panel_spec::{Binding, ItemRef, Source};
+use panel_spec::slice::{ModelSlice, SliceItem, ViewState};
+use panel_spec::{Binding, EditPolicy, ItemRef, Source};
 use polywright_core::panel_proposal::{NeedFirst, PanelProposal, proposal_of_draft};
-use polywright_core::worker::PanelCommand;
+use polywright_core::worker::{PanelCommand, SliceRequest};
 
 use crate::service::Service;
 
@@ -73,7 +75,108 @@ fn needed(binding: &Binding, needs: &[NeedFirst]) -> bool {
     }
 }
 
+/// The key `item` names with the selections in `state`: its own, or the
+/// first the selection holds.
+fn named_key(item: &ItemRef, state: &ViewState) -> Option<String> {
+    match item {
+        ItemRef::Key(key) => Some(key.clone()),
+        ItemRef::Selection(name) => state.selections.get(name)?.keys().first().cloned(),
+    }
+}
+
 impl Service {
+    /// The items `needs` sketch, as a draft shows them: each with its name
+    /// and the values and links it will be made with, and not to be
+    /// edited.
+    fn sketched_items(&self, needs: &[NeedFirst]) -> Vec<SliceItem> {
+        let sketched = needs.iter().filter_map(|need| match need {
+            NeedFirst::Items { kind, items, .. } => Some((kind, items)),
+            _ => None,
+        });
+        // A kind the proposal sketches is not kept yet: its name goes in
+        // the field every sketched kind has.
+        let named = |kind: &str, name: &str| {
+            let fields = self.named_fields(kind, name);
+            let sketch = needs.iter().find_map(|need| match need {
+                NeedFirst::Kind { id, fields, .. } if id == kind => Some(fields),
+                _ => None,
+            });
+            match sketch {
+                Some(sketch) => {
+                    let names = crate::proposals::NAMES;
+                    let field = names
+                        .into_iter()
+                        .find(|field| sketch.iter().any(|known| known.name == *field))
+                        .unwrap_or(names[0]);
+                    serde_json::Map::from_iter([(field.to_owned(), name.into())])
+                }
+                None => fields,
+            }
+        };
+        sketched
+            .flat_map(|(kind, items)| {
+                items.iter().map(|sketch| {
+                    let mut item = SliceItem::new(kind, &sketch.id);
+                    item.fields = named(kind, &sketch.name);
+                    item.fields.extend(sketch.fields.clone());
+                    for links in crate::proposals::linked(sketch) {
+                        item.refs.insert(links.name, links.items);
+                    }
+                    item.policy = EditPolicy::Locked;
+                    item
+                })
+            })
+            .collect()
+    }
+
+    /// What the draft shows for `binding`, which resolved to `slice` in
+    /// the project, from the items its proposal sketches: `None` when it
+    /// binds none of them.
+    fn sketched_slice(
+        &self,
+        needs: &[NeedFirst],
+        request: &SliceRequest,
+        slice: &ModelSlice,
+    ) -> Option<ModelSlice> {
+        let binding = &request.binding;
+        if binding.asset.is_some() || !binding.transform.is_empty() {
+            return None;
+        }
+        let sketched = self.sketched_items(needs);
+        let one = |item: &ItemRef| {
+            let key = named_key(item, &request.state)?;
+            sketched.iter().find(|item| item.key == key).cloned()
+        };
+        match (&binding.source, slice) {
+            (Source::Items { kind, filter }, _) if filter.is_empty() => {
+                let more: Vec<SliceItem> = sketched
+                    .iter()
+                    .filter(|item| &item.kind == kind)
+                    .cloned()
+                    .collect();
+                let mut items = match slice {
+                    ModelSlice::Collection { items } => items.clone(),
+                    _ => Vec::new(),
+                };
+                items.extend(more.iter().cloned());
+                (!more.is_empty()).then_some(ModelSlice::Collection { items })
+            }
+            (Source::Item(item), ModelSlice::Empty { .. }) => {
+                one(item).map(|item| ModelSlice::Item { item })
+            }
+            (Source::Linked { from, link }, ModelSlice::Empty { .. }) => {
+                let to = one(from)?.refs.remove(link).unwrap_or_default();
+                let items = sketched
+                    .iter()
+                    .filter(|item| to.contains(&item.key))
+                    .cloned()
+                    .collect();
+                Some(ModelSlice::Collection { items })
+            }
+            _ => None,
+        }
+    }
+
     /// The proposal whose draft the panel id `panel` names, when it names
     /// one the project keeps.
     pub(crate) fn proposal_drafted(&self, panel: &str) -> Option<PanelProposal> {
@@ -89,27 +192,32 @@ impl Service {
         Some(spec.map(|spec| spec.bindings).unwrap_or_default())
     }
 
-    /// `slice`, resolved for `binding` of the panel `panel`: for a draft
-    /// that binds what its proposal says is made first, which resolved to
-    /// nothing, one that says it is added when the panel is built, in
-    /// place of "there is no kind".
+    /// `slice`, resolved for `request` of the panel `panel`: for a draft
+    /// that binds what its proposal says is made first, the items the
+    /// proposal sketches, with their values
+    /// ([`Service::sketched_slice`]); and for anything else of it that
+    /// resolved to nothing, a slice that says it is added when the panel
+    /// is built, in place of "there is no kind".
     pub(crate) fn draft_placeholder(
         &self,
         panel: &str,
-        binding: &Binding,
+        request: &SliceRequest,
         slice: ModelSlice,
     ) -> ModelSlice {
-        let ModelSlice::Empty { .. } = &slice else {
-            return slice;
-        };
         let brief = self
             .proposal_drafted(panel)
             .and_then(|proposal| proposal.brief);
-        match brief.is_some_and(|brief| needed(binding, &brief.needs_first)) {
-            true => ModelSlice::Empty {
+        let Some(brief) = brief else {
+            return slice;
+        };
+        if let Some(shown) = self.sketched_slice(&brief.needs_first, request, &slice) {
+            return shown;
+        }
+        match (&slice, needed(&request.binding, &brief.needs_first)) {
+            (ModelSlice::Empty { .. }, true) => ModelSlice::Empty {
                 hint: ADDED_WHEN_BUILT.to_owned(),
             },
-            false => slice,
+            _ => slice,
         }
     }
 }

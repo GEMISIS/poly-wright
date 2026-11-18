@@ -410,6 +410,7 @@ fn a_proposal_is_kept_only_once_it_holds_together() {
     let named = |id: &str| ItemSketch {
         id: id.to_owned(),
         name: "It".to_owned(),
+        ..ItemSketch::default()
     };
     let bad = ProposalBrief {
         title: " ".to_owned(),
@@ -705,6 +706,7 @@ fn a_draft_may_bind_what_the_proposal_says_is_made_first() {
             items: vec![ItemSketch {
                 id: "default".to_owned(),
                 name: "Default".to_owned(),
+                ..ItemSketch::default()
             }],
             why: "today's values".to_owned(),
         },
@@ -775,6 +777,7 @@ fn a_draft_may_bind_what_the_proposal_says_is_made_first() {
                 "mode",
                 Shape::Enum(vec!["easy".to_owned(), "hard".to_owned()])
             ),
+            ("name", Shape::Text),
         ])
     );
     assert_eq!(proposed.kind("shot"), model.kind("shot"));
@@ -980,4 +983,128 @@ fn the_proposer_is_told_the_proposal_as_it_stands_and_keeps_its_models() {
     );
     service.proposing(&ConversationId("conv_none".to_owned()), &mut request);
     assert!(request.context.iter().all(|region| region.name != PROPOSAL));
+}
+
+#[test]
+fn an_item_s_values_and_links_are_held_to_its_kind() {
+    let (unit, conversation) = proposing(None);
+    let service = &unit.service;
+    let field = |name: &str, holds: &str| FieldSketch {
+        name: name.to_owned(),
+        holds: holds.to_owned(),
+        about: "What it is.".to_owned(),
+    };
+    let item = |id: &str, fields: serde_json::Value, links: serde_json::Value| ItemSketch {
+        id: id.to_owned(),
+        name: "It".to_owned(),
+        fields: fields.as_object().cloned().unwrap(),
+        links: links.as_object().cloned().unwrap(),
+    };
+    let needs = |systems: Vec<ItemSketch>| {
+        vec![
+            NeedFirst::Kind {
+                id: "tuning".to_owned(),
+                fields: vec![
+                    field("gravity", "number"),
+                    field("double_jump", "boolean"),
+                    field("mode", "easy|hard"),
+                    field("notes", "text"),
+                    field("extra", "whatever fits"),
+                ],
+                why: "w".to_owned(),
+            },
+            NeedFirst::Items {
+                kind: "tuning".to_owned(),
+                items: vec![item(
+                    "physics",
+                    serde_json::json!({
+                        "gravity": 0.5, "double_jump": true, "mode": "hard",
+                        "notes": "as the code has it", "extra": [1, 2],
+                    }),
+                    serde_json::json!({}),
+                )],
+                why: "w".to_owned(),
+            },
+            NeedFirst::Kind {
+                id: "game_system".to_owned(),
+                fields: vec![
+                    field("summary", "text"),
+                    field("tuning", "link:tuning"),
+                    field("after", "links:game_system"),
+                    field("shots", "links: nowhere"),
+                ],
+                why: "w".to_owned(),
+            },
+            NeedFirst::Items {
+                kind: "game_system".to_owned(),
+                items: systems,
+                why: "w".to_owned(),
+            },
+        ]
+    };
+    let asking = |systems: Vec<ItemSketch>| ProposalBrief {
+        panel_id: "systems".to_owned(),
+        needs_first: needs(systems),
+        ..brief()
+    };
+    let bad = asking(vec![
+        item(
+            "physics",
+            serde_json::json!({"summary": 4, "speed": 1}),
+            serde_json::json!({
+                "tuning": ["tuning/missing", "shot/opening", 4],
+                "numbers": "tuning/physics",
+                "after": "game_system/movement",
+                "shots": 4,
+            }),
+        ),
+        item(
+            "movement",
+            serde_json::json!({}),
+            serde_json::json!({"after": "game_system/physics"}),
+        ),
+    ]);
+    let refused = service.set_proposal(&conversation, bad).unwrap_err();
+    for problem in [
+        "- needs_first[2]: the field shots of game_system links to a kind \"nowhere\" that is \
+         not there; list that kind first, or name one the project keeps.",
+        "- needs_first[3]: game_system/physics sets speed, which a game_system does not hold; \
+         its fields are name, summary.",
+        "- needs_first[3]: game_system/physics sets summary to 4, which is not what the field \
+         holds",
+        "- needs_first[3]: game_system/physics links tuning to tuning/missing, which is not \
+         there; list the item it links to before it.",
+        "- needs_first[3]: game_system/physics links tuning to shot/opening, which is not a \
+         tuning.",
+        "- needs_first[3]: game_system/physics links by \"numbers\", which a game_system does \
+         not have; its links are after, shots, tuning.",
+        "- needs_first[3]: game_system/physics links after to game_system/movement, which is \
+         not there",
+        "- needs_first[3]: game_system/physics links shots to nothing; write the item it \
+         points at as kind/id, or a list of them.",
+    ] {
+        assert!(refused.contains(problem), "{problem:?} in {refused}");
+    }
+    assert_eq!(refused.matches("needs_first[3]").count(), 7, "{refused}");
+    // Each wrong value of the numbers' own kind is refused too.
+    let mut wrong = needs(Vec::new());
+    wrong.truncate(2);
+    if let NeedFirst::Items { items, .. } = &mut wrong[1] {
+        items[0].fields = serde_json::json!({
+            "gravity": "fast", "double_jump": 1, "mode": "medium", "notes": false,
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+    }
+    let wrong = ProposalBrief {
+        panel_id: "systems".to_owned(),
+        needs_first: wrong,
+        ..brief()
+    };
+    let refused = service.set_proposal(&conversation, wrong).unwrap_err();
+    assert_eq!(
+        refused.matches("which is not what the field holds").count(),
+        4
+    );
 }

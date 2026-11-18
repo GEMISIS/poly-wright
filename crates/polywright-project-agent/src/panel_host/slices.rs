@@ -158,7 +158,7 @@ impl Service {
                 let at = (self.model(), self.transforms());
                 let slice = resolve(at, &request.binding, &request.state, &named);
                 let slice = self.agent_stand_in(&request.binding, slice);
-                let slice = self.draft_placeholder(panel, &request.binding, slice);
+                let slice = self.draft_placeholder(panel, request, slice);
                 let slice = self.with_starts(slice);
                 let slice = self.with_holds(slice);
                 gone.extend(

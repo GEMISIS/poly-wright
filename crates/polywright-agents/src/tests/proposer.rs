@@ -123,7 +123,10 @@ fn every_proposer_tool_matches_its_argument_type() {
     );
     holds_item::<ItemSketch>(
         &need["properties"]["items"]["items"],
-        json!({"id": "default", "name": "Default"}),
+        json!({
+            "id": "default", "name": "Default",
+            "fields": {"gravity": 0.5}, "links": {"stage": "stage/first"},
+        }),
     );
     // Each need the schema names is one the type reads, with the fields
     // the schema gives it, and no other need is named.
@@ -181,6 +184,21 @@ fn the_proposer_is_told_to_propose_a_place_to_work_and_draft_it() {
         "You have no tool that writes a file, changes an item or starts an agent or a command",
     ] {
         assert!(instructions.contains(said), "{said}");
+    }
+}
+
+#[test]
+fn the_proposer_is_told_to_write_each_item_s_values_itself() {
+    let said = catalog().panel_proposer.instructions;
+    for told in [
+        "An item you list is made exactly as you write it, so write its values (`fields`)",
+        "No agent fills an item in later (a coder cannot change items), so never list a task \
+         for that.",
+        "A field's `about` says what it is, never what it is today.",
+        "give the kind a link (`holds`: link:<kind>) and link each item to its own",
+        "an item you listed is drawn with the values you gave it",
+    ] {
+        assert!(said.contains(told), "{told}");
     }
 }
 

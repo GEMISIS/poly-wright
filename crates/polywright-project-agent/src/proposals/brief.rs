@@ -4,14 +4,17 @@
 //! that can be made and is not there already. A brief with a problem is
 //! sent back with every problem, so the proposer fixes it in one write.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use panel_spec::catalog::Catalog;
-use panel_spec::model::ModelInfo;
+use panel_spec::model::{KindInfo, ModelInfo};
+use panel_spec::shape::Shape;
 use polywright_core::kind::COMMAND;
 use polywright_core::panel;
-use polywright_core::panel_proposal::{NeedFirst, PanelProposal, ProposalBrief};
+use polywright_core::panel_proposal::{ItemSketch, NeedFirst, PanelProposal, ProposalBrief};
+use serde_json::Value;
 
+use super::draft::sketched_info;
 use crate::service::Service;
 
 /// What a brief that doesn't hold together is sent back under.
@@ -36,6 +39,76 @@ pub(crate) fn plain_id(id: &str) -> bool {
 /// The key of the command a need or a draft names by `id`.
 pub(crate) fn command_key(id: &str) -> String {
     format!("{COMMAND}/{id}")
+}
+
+/// Whether `value` is one a field of `shape` holds.
+fn fits(shape: &Shape, value: &Value) -> bool {
+    match shape {
+        Shape::Text => value.is_string(),
+        Shape::Number => value.is_number(),
+        Shape::Bool => value.is_boolean(),
+        Shape::Enum(choices) => value
+            .as_str()
+            .is_some_and(|said| choices.iter().any(|choice| choice == said)),
+        _ => true,
+    }
+}
+
+/// What is wrong with the values and links `item` of `kind` is sketched
+/// with, against the kind as `info` has it; `there` says whether an item
+/// is in the project or made before this one.
+fn sketch_problems(
+    kind: &str,
+    item: &ItemSketch,
+    info: &KindInfo,
+    there: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    let id = &item.id;
+    let fields = item.fields.iter().filter_map(|(field, value)| {
+        match info.record.field(&format!("/{field}")) {
+            None => Some(format!(
+                "{kind}/{id} sets {field}, which a {kind} does not hold; its fields are {}.",
+                info.record.field_names().join(", ")
+            )),
+            Some(shape) if !fits(&shape, value) => Some(format!(
+                "{kind}/{id} sets {field} to {value}, which is not what the field holds; \
+                 write the value the project's code or files have for it."
+            )),
+            Some(_) => None,
+        }
+    });
+    let linked = item.linked();
+    let links = linked.iter().flat_map(|(name, to)| {
+        let names: Vec<&str> = info.links.keys().map(String::as_str).collect();
+        let Some(known) = info.links.get(name) else {
+            return vec![format!(
+                "{kind}/{id} links by {name:?}, which a {kind} does not have; its links are \
+                 {}. A new kind gets a link from a field that holds link:<kind>.",
+                names.join(", ")
+            )];
+        };
+        if to.is_empty() {
+            return vec![format!(
+                "{kind}/{id} links {name} to nothing; write the item it points at as kind/id, \
+                 or a list of them."
+            )];
+        }
+        let wrong = |to: &String| {
+            let of = to.split_once('/').map(|(of, _)| of);
+            match known.target.as_deref() {
+                Some(wanted) if of != Some(wanted) => Some(format!(
+                    "{kind}/{id} links {name} to {to}, which is not a {wanted}."
+                )),
+                _ if !there(to) => Some(format!(
+                    "{kind}/{id} links {name} to {to}, which is not there; list the item it \
+                     links to before it."
+                )),
+                _ => None,
+            }
+        };
+        to.iter().filter_map(wrong).collect()
+    });
+    fields.chain(links).collect()
 }
 
 impl Service {
@@ -95,7 +168,8 @@ impl Service {
         let agents = self.button_agents();
         let mut problems = Vec::new();
         // What the needs so far make.
-        let mut kinds: BTreeSet<&str> = BTreeSet::new();
+        let mut kinds: BTreeMap<&str, KindInfo> = BTreeMap::new();
+        let mut made: BTreeSet<String> = BTreeSet::new();
         let mut commands: BTreeSet<String> = BTreeSet::new();
         for (at, need) in needs.iter().enumerate() {
             let mut say = |problem: String| problems.push(format!("needs_first[{at}]: {problem}"));
@@ -105,11 +179,25 @@ impl Service {
                         say(format!(
                             "{id:?} is not a kind id; use a short lowercase word."
                         ));
-                    } else if model.kind(id).is_some() || !kinds.insert(id.as_str()) {
+                    } else if model.kind(id).is_some() || kinds.contains_key(id.as_str()) {
                         say(format!(
                             "the project already keeps a kind {id}; bind it, and leave it out here."
                         ));
                     }
+                    for (field, to) in fields
+                        .iter()
+                        .filter_map(|field| Some((field, field.link()?.0)))
+                    {
+                        let known = to == id || kinds.contains_key(to) || model.kind(to).is_some();
+                        if !known {
+                            say(format!(
+                                "the field {} of {id} links to a kind {to:?} that is not there; \
+                                 list that kind first, or name one the project keeps.",
+                                field.name
+                            ));
+                        }
+                    }
+                    kinds.insert(id.as_str(), sketched_info(fields));
                     if fields.is_empty() {
                         say(format!(
                             "the kind {id} has no fields; list what an item of it holds."
@@ -131,7 +219,11 @@ impl Service {
                     items: wanted,
                     ..
                 } => {
-                    if model.kind(kind).is_none() && !kinds.contains(kind.as_str()) {
+                    let info = kinds
+                        .get(kind.as_str())
+                        .cloned()
+                        .or_else(|| model.kind(kind));
+                    if info.is_none() {
                         say(format!(
                             "there is no kind {kind}; list it as a kind need before its items."
                         ));
@@ -149,6 +241,11 @@ impl Service {
                         } else if model.item_exists(&key) {
                             say(format!("the project already has {key}; bind it instead."));
                         }
+                        let there = |to: &str| model.item_exists(to) || made.contains(to);
+                        info.iter()
+                            .flat_map(|info| sketch_problems(kind, item, info, &there))
+                            .for_each(&mut say);
+                        made.insert(key);
                     }
                 }
                 NeedFirst::Command { id, argv, .. } => {
