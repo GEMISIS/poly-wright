@@ -5,7 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::fixture_tests::{character, env, memory, project};
 
-fn mutation(seq: u64, at: DateTime<Utc>, actor: Actor, keys: &[&str], kinds: &[&str]) -> Entry {
+fn mutation(seq: u64, at: Timestamp, actor: Actor, keys: &[&str], kinds: &[&str]) -> Entry {
     Entry::Mutation(Box::new(MutationEntry {
         seq,
         at,
@@ -32,10 +32,13 @@ fn entries_are_numbered_and_kept_a_file_a_month() {
     let files = list_files(&dir, "jsonl").unwrap();
     assert_eq!(files.len(), 1);
     let month = files[0].file_stem().unwrap().to_string_lossy().into_owned();
-    assert_eq!(month, Utc::now().format("%Y-%m").to_string());
+    assert_eq!(
+        month,
+        crate::clock::year_month(crate::clock::Timestamp::now().utc())
+    );
     // An older month's file comes first; a newer, empty one is passed over
     // when numbering.
-    let old = mutation(0, Utc::now(), Actor::User, &[], &[]);
+    let old = mutation(0, Timestamp::now(), Actor::User, &[], &[]);
     let line = serde_json::to_string(&old).unwrap();
     std::fs::write(dir.join("2000-01.jsonl"), format!("{line}\n")).unwrap();
     std::fs::write(dir.join("9999-12.jsonl"), "").unwrap();
@@ -66,7 +69,7 @@ fn a_line_that_does_not_parse_is_skipped() {
 #[test]
 fn a_query_narrows_by_item_kind_actor_and_place_newest_first() {
     let log = Log::for_root(None);
-    let at = Utc::now();
+    let at = Timestamp::now();
     let agent = Actor::Agent {
         id: "maker".into(),
         run: None,
@@ -159,7 +162,7 @@ fn every_kind_of_entry_reads_back_as_written() {
         .unwrap();
     let undone = Entry::LandingUndone(LandingUndoneEntry {
         seq: 9,
-        at: Utc::now(),
+        at: Timestamp::now(),
         actor: Actor::User,
         of: landed,
     });
@@ -214,7 +217,8 @@ fn the_last_seq_is_remembered_until_another_writer_appends() {
     assert_eq!(other.last_seq().unwrap(), 1);
     let dir = p.root().join(".polywright/local/log");
     let file = list_files(&dir, "jsonl").unwrap().remove(0);
-    let line = serde_json::to_string(&mutation(2, Utc::now(), Actor::User, &[], &[])).unwrap();
+    let line =
+        serde_json::to_string(&mutation(2, Timestamp::now(), Actor::User, &[], &[])).unwrap();
     files::append_line(&file, &line).unwrap();
     assert_eq!(p.store.log().last_seq().unwrap(), 2);
     assert_eq!(character(&p.store, "tomas", "Tomas").seq, Some(3));

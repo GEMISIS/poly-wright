@@ -3,9 +3,9 @@
 //! 30 s, the pro model 55 to 63 s of a 45 s ask, and twelve paid takes
 //! landed nothing).
 
-use chrono::Utc;
 use polywright_core::capability::ModelInfo;
 use polywright_core::capability::limits::{Limits, note_take};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::MessageContent;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use serde_json::json;
@@ -40,7 +40,7 @@ fn clip_short() -> UserSettings {
         &mut limits,
         "lyria-3-clip-preview",
         (60.0, 30.8),
-        Utc::now(),
+        Timestamp::now(),
     );
     UserSettings {
         limits,
@@ -112,7 +112,7 @@ fn a_repair_that_misses_a_length_its_model_landed_before_says_so_when_it_stops()
         &mut settings.limits,
         "lyria-3-pro-preview",
         (45.0, 48.17),
-        Utc::now(),
+        Timestamp::now(),
     );
     let models = vec![muse(), lyria(), pro()];
     let mut h = composing_agent(&timed_sound_of(45), settings, &[], (two_makers(), models));
@@ -152,7 +152,7 @@ fn both_recorded() -> UserSettings {
         &mut settings.limits,
         "lyria-3-pro-preview",
         (45.0, 55.0),
-        Utc::now(),
+        Timestamp::now(),
     );
     settings
 }

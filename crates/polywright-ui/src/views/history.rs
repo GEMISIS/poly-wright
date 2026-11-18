@@ -13,9 +13,9 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
 use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, Stroke, Ui, pos2, vec2};
 use polywright_core::agents::Spend;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::shown_summary;
 use polywright_core::landing::{self, LandRecord};
 use polywright_core::spend::spend_words;
@@ -75,7 +75,7 @@ pub(crate) enum Row<'a> {
 
 impl Row<'_> {
     /// When it happened.
-    fn at(&self) -> DateTime<Utc> {
+    fn at(&self) -> Timestamp {
         match self {
             Row::Task(entry) => entry.at,
             Row::Change(change) => change.at,
@@ -110,7 +110,7 @@ pub(crate) struct Entry<'a> {
     /// Its landing, once it has landed something.
     pub(crate) landed: Option<&'a LandRecord>,
     /// When it landed, or for one that has not, when it started.
-    pub(crate) at: DateTime<Utc>,
+    pub(crate) at: Timestamp,
 }
 
 impl Entry<'_> {
@@ -176,8 +176,8 @@ pub(crate) fn entries(tasks: &Tasks) -> Vec<Entry<'_>> {
 
 /// When `at` was, as History says it: relative for the last week, then a
 /// short date such as `Oct 3`.
-pub(crate) fn when(at: DateTime<Utc>, wall: SystemTime) -> String {
-    relative(at.into(), wall).unwrap_or_else(|| at.format("%b %-d").to_string())
+pub(crate) fn when(at: Timestamp, wall: SystemTime) -> String {
+    relative(at.into(), wall).unwrap_or_else(|| polywright_core::clock::month_day(at.utc()))
 }
 
 /// What the detail says of when an entry landed, and how much.

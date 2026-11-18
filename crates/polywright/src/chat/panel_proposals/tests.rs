@@ -2,6 +2,7 @@
 //! and acted on by the commands the print names.
 
 use polywright_core::ConversationId;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel_proposal::{Draft, Limit, NeedFirst, ProposalBrief, Section};
 
 use super::*;
@@ -22,7 +23,7 @@ fn started(id: &str) -> PanelProposal {
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     }
 }
 

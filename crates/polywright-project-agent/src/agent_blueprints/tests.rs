@@ -2,6 +2,7 @@
 //! changes.
 
 use polywright_core::blueprints::StageSummary;
+use polywright_core::clock::Timestamp;
 use serde_json::json;
 
 use super::*;
@@ -215,7 +216,7 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: polywright_core::TaskStatus::Queued,
         run_id: None,
         result: None,

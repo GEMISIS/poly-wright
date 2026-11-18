@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use chrono::Utc;
 use polywright_backend::BackendError;
+use polywright_core::clock::Timestamp;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 
 use super::*;
@@ -199,7 +199,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
         workdir: std::path::PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: run.map(str::to_owned),
         result: None,

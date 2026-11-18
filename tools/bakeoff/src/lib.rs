@@ -290,16 +290,25 @@ fn online_flags(options: &Options) -> Vec<&'static str> {
     .collect()
 }
 
+/// The local date and minute, `2026-08-18-1432`, for a run's folder.
+fn local_minute() -> String {
+    let now = polywright_core::clock::Timestamp::now().local();
+    format!(
+        "{}-{:02}{:02}",
+        polywright_core::clock::date(now.date()),
+        now.hour(),
+        now.minute()
+    )
+}
+
 /// Re-score the report at `path` under the live `candidates.toml`, into the
 /// folder `--out` names or a dated one.
 pub fn rescore(options: &Options, path: &Path) -> Result<()> {
     let candidates = candidates::Candidates::load(&tool_dir().join("candidates.toml"))?;
     let out = options.out.clone().unwrap_or_else(|| {
-        repo_root().join("target/bakeoff").join(
-            chrono::Local::now()
-                .format("%Y-%m-%d-%H%M-rescored")
-                .to_string(),
-        )
+        repo_root()
+            .join("target/bakeoff")
+            .join(format!("{}-rescored", local_minute()))
     });
     rescore_with(options, path, &candidates, &out)
 }
@@ -367,7 +376,7 @@ pub fn run(options: Options) -> Result<()> {
     };
     let out = options.out.clone().unwrap_or_else(|| {
         root.join("target/bakeoff")
-            .join(chrono::Local::now().format("%Y-%m-%d-%H%M").to_string())
+            .join(local_minute())
     });
     tokio.block_on(runner::run(&root, &out, &options, plan, models, key))
 }

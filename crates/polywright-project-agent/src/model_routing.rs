@@ -8,6 +8,7 @@
 //! resolver's pick over Leviath's catalog. When nothing fits, the user is
 //! offered a provider to connect in Leviath, or the provider scout.
 
+use polywright_core::clock::Timestamp;
 use std::sync::Arc;
 
 use polywright_core::MARKER_DIR;
@@ -52,7 +53,7 @@ impl Service {
     /// ([`polywright_core::capability::tools_refused`]).
     pub(crate) fn dispatch_unfit(&self, needs: &[StageNeed]) -> UnfitMarks {
         let refused = self.user_settings().tools_refused;
-        tools_refused::as_marks(&refused, needs, self.unfit_marks(), chrono::Utc::now())
+        tools_refused::as_marks(&refused, needs, self.unfit_marks(), Timestamp::now())
     }
 
     /// Change the unfit marks with `change` and save them.

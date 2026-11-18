@@ -2,6 +2,7 @@
 
 use polywright_core::ConversationId;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel_proposal::{
     NeedFirst, PanelProposal, ProposalBrief, ProposalId, ProposalState,
 };
@@ -41,7 +42,7 @@ fn proposal() -> PanelProposal {
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     }
 }
 

@@ -3,9 +3,9 @@
 //! logged and undone through the Lander; the inbox's entries are accepted,
 //! retargeted and rejected.
 
-use chrono::Utc;
 use panel_spec::slice::{Mutation, Origin};
 use polywright_context::Envelope;
+use polywright_core::clock::Timestamp;
 use polywright_core::inbox::{self, InboxEntry};
 use polywright_core::landing::Landing;
 use polywright_core::timeline::TimelineEntry;
@@ -202,7 +202,7 @@ fn entry(id: &str, title: &str) -> InboxEntry {
         proposal: edit(title),
         target: None,
         diff: format!("title: {title}"),
-        created: Utc::now(),
+        created: Timestamp::now(),
     }
 }
 
@@ -380,7 +380,7 @@ fn a_runs_waiting_proposal_the_user_accepts_wins_over_the_value_a_part_is_held_t
         proposal,
         target: None,
         diff: "seconds: 30".to_owned(),
-        created: Utc::now(),
+        created: Timestamp::now(),
     };
     inbox::append(&unit.rig.project.root, &waiting).unwrap();
     service.inbox_accept("a");

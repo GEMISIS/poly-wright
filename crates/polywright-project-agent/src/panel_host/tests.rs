@@ -4,6 +4,7 @@
 //! pushes the slices it touched, and its view state reaches the session
 //! file.
 
+use polywright_core::clock::Timestamp;
 use std::time::Duration;
 
 use panel_spec::slice::{ModelSlice, Mutation, ViewState};
@@ -1256,7 +1257,7 @@ fn a_panel_lists_tasks_as_items_and_hears_when_one_changes() {
         workdir: std::path::PathBuf::from("/work"),
         branch: None,
         base: None,
-        created_at: chrono::Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: None,
         result: None,

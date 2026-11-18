@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::files;
@@ -31,7 +31,7 @@ pub struct RecentEntry {
     /// The folder's name when it was last opened.
     pub name: String,
     /// When a window last opened it.
-    pub last_opened: DateTime<Utc>,
+    pub last_opened: Timestamp,
 }
 
 impl RecentEntry {
@@ -40,7 +40,7 @@ impl RecentEntry {
         Self {
             path: project.root.clone(),
             name: project.name.clone(),
-            last_opened: DateTime::from(when),
+            last_opened: Timestamp::from(when),
         }
     }
 }
@@ -117,7 +117,7 @@ struct RecentsFile {
 struct Record {
     path: String,
     name: String,
-    last_opened: DateTime<Utc>,
+    last_opened: Timestamp,
 }
 
 impl From<&RecentEntry> for Record {

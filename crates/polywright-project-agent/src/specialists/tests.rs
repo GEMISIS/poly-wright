@@ -239,7 +239,7 @@ fn specialist_for(graph: Value) -> ProjectSpecialist {
         graph,
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         consumes: Vec::new(),
         produces: Vec::new(),
     }

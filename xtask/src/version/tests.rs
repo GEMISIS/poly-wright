@@ -217,7 +217,7 @@ fn today_is_an_iso_date() {
     let today = today();
     assert_eq!(today.len(), 10, "{today}");
     assert!(
-        chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").is_ok(),
+        time::Date::parse(&today, &time::format_description::well_known::Iso8601::DATE).is_ok(),
         "{today}"
     );
 }

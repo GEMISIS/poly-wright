@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use chrono::DateTime;
+use crate::clock::Timestamp;
 use leviath_core::mime::sha256_hex;
 use polywright_testkit::TempProject;
 
@@ -18,8 +18,8 @@ use crate::task::{TaskDisposition, TaskStatus};
 use crate::workspace::WorkspaceManifest;
 use crate::{DecisionId, MessageId, TaskId};
 
-fn at(seconds: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(1_700_000_000 + seconds, 0).unwrap()
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_unix(1_700_000_000 + seconds, 0).unwrap()
 }
 
 fn view(id: &str, storage: PanelStorage) -> ViewSpec {

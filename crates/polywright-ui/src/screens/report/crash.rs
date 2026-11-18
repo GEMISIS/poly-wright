@@ -71,8 +71,8 @@ pub(crate) fn when(crashes: &[CrashReport], wall: SystemTime) -> String {
         .iter()
         .map(|crash| crash.at)
         .max()
-        .unwrap_or_default();
-    let seconds = u64::try_from(newest.timestamp()).unwrap_or_default();
+        .unwrap_or(polywright_core::clock::Timestamp::UNIX_EPOCH);
+    let seconds = u64::try_from(newest.unix_seconds()).unwrap_or_default();
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
     let ago = relative_time(at, wall);
     match crashes.len() {

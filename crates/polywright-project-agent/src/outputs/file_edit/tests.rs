@@ -3,11 +3,11 @@
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use image::{GenericImageView as _, ImageFormat};
 use polywright_backend::BackendError;
 use polywright_context::testing::Seed;
 use polywright_core::TaskId;
+use polywright_core::clock::Timestamp;
 use polywright_core::landing::Lander as _;
 use polywright_core::store::{FsStateStore, ItemStore as _};
 use polywright_core::task::{ItemPlan, TaskDisposition, TaskLanding};
@@ -51,7 +51,7 @@ fn record(path: &str, mime: &str, plan: Option<ItemPlan>) -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: Some("run_1".to_string()),
         result: None,

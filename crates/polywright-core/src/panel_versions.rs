@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::files::write_atomic;
@@ -153,7 +153,7 @@ pub struct PanelVersion {
     /// Its number: each panel's versions count up from 1.
     pub seq: u64,
     /// When it was kept.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Who made the change.
     pub by: ChangedBy,
     /// What changed, in a few words.
@@ -326,7 +326,7 @@ pub fn record_state(
     };
     let version = PanelVersion {
         seq,
-        at: Utc::now(),
+        at: Timestamp::now(),
         by,
         summary,
         hash,

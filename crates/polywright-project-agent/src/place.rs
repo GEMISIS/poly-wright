@@ -29,13 +29,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, MutexGuard};
 
-use chrono::Utc;
 use panel_spec::slice::{Mutation, Origin};
 use polywright_context::backend::ItemStore;
 use polywright_context::item::{ItemKey, ItemRecord};
 use polywright_context::stage::{Placement, RunVersions, Staged, StagedRun};
 use polywright_context::store::{OnDuplicate, Relation};
 use polywright_context::{Envelope, HeldPlacement, Refusal, Store};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::inbox::{self, InboxEntry};
@@ -539,7 +539,7 @@ impl Service {
             proposal: envelope,
             target,
             diff,
-            created: Utc::now(),
+            created: Timestamp::now(),
         };
         match inbox::append(&self.project.root, &entry) {
             Ok(()) => {

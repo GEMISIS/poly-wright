@@ -2,6 +2,7 @@
 //! core channel, played from the `wait` seam so no test starts a thread or
 //! sleeps, plus builders for the events it sends.
 
+use polywright_core::clock::Timestamp;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{self, Write};
@@ -246,7 +247,6 @@ pub(crate) fn message(role: Role, content: MessageContent) -> Message {
         panel: None,
         attachments: Vec::new(),
         file: None,
-        // chrono is not a dependency here; serde knows the field's type.
         at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
         content,
     }
@@ -410,7 +410,7 @@ pub(crate) fn inbox_entry(
         proposal: polywright_core::inbox::Envelope::new(change, Actor::User, Origin::System),
         target: target.map(str::to_owned),
         diff: diff.to_owned(),
-        created: chrono::Utc::now(),
+        created: Timestamp::now(),
     }
 }
 

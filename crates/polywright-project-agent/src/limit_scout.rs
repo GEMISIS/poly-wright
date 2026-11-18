@@ -31,12 +31,12 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::tools::{LimitReport, ProposedKind};
 use polywright_core::ConversationId;
 use polywright_core::capability::limits::{self, LookupState, documented};
 use polywright_core::capability::resolve::{Catalog, bare_id};
 use polywright_core::capability::{ContentNeed, Direction, overlaps};
+use polywright_core::clock::Timestamp;
 use polywright_core::task::TaskRecord;
 use polywright_core::worker::Subject;
 
@@ -162,7 +162,7 @@ impl Service {
         if models.is_empty() {
             return;
         }
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut begun = Vec::new();
         self.record_in_settings("which media models' limits are being looked up", &mut |s| {
             begun = documented::begin_lookups(&mut s.limits, &models, now);
@@ -177,7 +177,7 @@ impl Service {
 
     /// Keep where looking `model` up stands, as of now.
     fn note_lookup(&self, model: &str, state: LookupState) {
-        let at = Utc::now();
+        let at = Timestamp::now();
         self.record_in_settings("how a media model's look-up went", &mut |settings| {
             documented::note_lookup(&mut settings.limits, model, state, at);
         });
@@ -227,7 +227,7 @@ impl Service {
         });
         match (found, report.is_some()) {
             (Some((seconds, source)), _) => {
-                let at = Utc::now();
+                let at = Timestamp::now();
                 self.record_in_settings("a media model's documented limit", &mut |settings| {
                     let found = (seconds, source.as_str());
                     documented::note_documented(&mut settings.limits, model, found, at);
@@ -243,7 +243,7 @@ impl Service {
     /// over whatever was found or seen, and show the limits again; a
     /// length that is none ([`documented::correct`]) is refused.
     pub(crate) fn correct_media_limit(&self, model: &str, seconds: f64) {
-        let at = Utc::now();
+        let at = Timestamp::now();
         let mut kept = false;
         self.record_in_settings("your correction of a media limit", &mut |settings| {
             kept = documented::correct(&mut settings.limits, model, seconds, at);

@@ -22,7 +22,6 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{ConversationId, TaskId};
@@ -37,8 +36,8 @@ pub use issue::{
 };
 pub use redact::{MIN_SECRET, REDACTED, Redactor};
 
-/// When something happened: the type every PolyWright record uses.
-pub type Timestamp = DateTime<Utc>;
+// When something happened: the type every PolyWright record uses.
+pub use crate::clock::Timestamp;
 
 /// What a bug report can hold. The user chooses each one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

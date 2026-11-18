@@ -3,6 +3,7 @@
 //! the hook is in place. Every panic happens on a thread of its own, which
 //! the test joins: the runner never sees it, let alone aborts.
 
+use polywright_core::clock::Timestamp;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -149,7 +150,7 @@ fn panics_are_recorded_without_stopping_the_process() {
         log_file: None,
         facts: facts(),
         session: Some("gone".to_string()),
-        now: chrono::Utc::now,
+        now: Timestamp::now,
         flush: no_flush,
         keys: Keys::default(),
     });

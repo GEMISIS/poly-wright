@@ -117,7 +117,7 @@ fn proposing(brief: Option<ProposalBrief>) -> (Unit, ConversationId) {
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     };
     unit.service.panels.proposals.put(proposal.clone());
     (unit, proposal.conversation)
@@ -871,7 +871,7 @@ fn the_ledger_keeps_each_proposal_in_a_folder_of_its_own_and_reads_what_it_can()
         made: 0,
         set: false,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     };
     let (first, second) = (named("pp_a"), named("pp_b"));
     proposals.put(first.clone());

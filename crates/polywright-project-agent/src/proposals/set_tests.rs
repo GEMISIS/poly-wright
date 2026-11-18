@@ -60,7 +60,7 @@ fn member(panel: &str, drafted: bool) -> PanelProposal {
         made: 0,
         set: true,
         left: Vec::new(),
-        at: chrono::Utc::now(),
+        at: Timestamp::now(),
     }
 }
 

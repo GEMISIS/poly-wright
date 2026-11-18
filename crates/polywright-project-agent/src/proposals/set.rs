@@ -28,9 +28,9 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::tools::DropPanelArgs;
 use polywright_core::ConversationId;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel;
 use polywright_core::panel_proposal::{
     NeedFirst, PanelProposal, ProposalBrief, ProposalId, ProposalState,
@@ -120,7 +120,7 @@ impl Service {
             draft: None,
             state: ProposalState::Open,
             made: 0,
-            at: Utc::now(),
+            at: Timestamp::now(),
             ..first.clone()
         };
         Ok((fresh, true))

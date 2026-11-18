@@ -34,10 +34,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{DateTime, Duration, Local, Utc};
 use polywright_backend::CredentialProvider;
 use polywright_core::MARKER_DIR;
 use polywright_core::Secret;
+use polywright_core::clock::{self, Duration, Timestamp};
 use polywright_core::diagnostics::{
     BundleItem, BundleItemKind, BundleRequest, BundleResult, CrashReport, Redactor,
 };
@@ -92,7 +92,7 @@ pub struct ReportParts {
     /// Makes Leviath's own bundles.
     pub rage: Arc<RageRunner>,
     /// The time.
-    pub now: fn() -> DateTime<Utc>,
+    pub now: fn() -> Timestamp,
     /// The build and machine.
     pub system: SystemFacts,
     /// Reads the keys a report replaces exactly, wherever they appear. It
@@ -149,7 +149,7 @@ impl ReportParts {
             home: profile.dirs().home.clone(),
             store: Arc::new(|root: &Path| Arc::new(FsStateStore::new(root)) as Arc<dyn StateStore>),
             rage,
-            now: Utc::now,
+            now: Timestamp::now,
             system: SystemFacts::this_build(profile, commit),
             keys,
         }
@@ -206,9 +206,13 @@ pub const NOT_WRITTEN: &str =
 /// is not a time.
 fn crash_time(id: &str) -> String {
     let stamp = id.get(..20).unwrap_or(id);
-    match chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%S%.3fZ") {
-        Ok(at) => at.format("%b %-d, %H:%M UTC").to_string(),
-        Err(_) => id.to_string(),
+    match Timestamp::parse_compact_millis(stamp) {
+        Some(at) => format!(
+            "{}, {} UTC",
+            clock::month_day(at.utc()),
+            clock::hour_minute(at.utc())
+        ),
+        None => id.to_string(),
     }
 }
 
@@ -267,7 +271,13 @@ pub fn list_items(parts: &ReportParts, project: Option<&Path>) -> Vec<BundleItem
         .unwrap_or_default();
     let mut details = Vec::new();
     for report in crashes.iter().take(MAX_CRASHES) {
-        let when = report.at.with_timezone(&Local).format("%b %-d at %-H:%M");
+        let local = report.at.local();
+        let when = format!(
+            "{} at {}:{:02}",
+            clock::month_day(local),
+            local.hour(),
+            local.minute()
+        );
         let message = report.message.lines().next().unwrap_or_default();
         let message = redactor.redact(&cut(message, MAX_TITLE));
         details.push((report.id.clone(), format!("{when} — {message}")));
@@ -529,12 +539,12 @@ fn leviath(
 /// The lines of `log` from `since` on. A line is dated by the timestamp it
 /// starts with; one without (the rest of a multi-line message) goes with
 /// the line before it.
-pub fn recent_lines(log: &str, since: DateTime<Utc>) -> String {
+pub fn recent_lines(log: &str, since: Timestamp) -> String {
     let mut keep = false;
     let mut out = String::new();
     for line in log.lines() {
         let stamp = line.split_whitespace().next().unwrap_or_default();
-        if let Ok(at) = DateTime::parse_from_rfc3339(stamp) {
+        if let Some(at) = Timestamp::parse_rfc3339(stamp) {
             keep = at >= since;
         }
         if keep {
@@ -555,7 +565,7 @@ pub fn build(parts: &ReportParts, request: &BundleRequest) -> Result<BundleResul
     let at = (parts.now)();
     let name = unique_name(
         out_dir,
-        &format!("polywright-report-{}", at.format("%Y%m%d-%H%M%S")),
+        &format!("polywright-report-{}", clock::compact(at.utc())),
     );
     let path = out_dir.join(format!("{name}.zip"));
     let redactor = parts.redactor();

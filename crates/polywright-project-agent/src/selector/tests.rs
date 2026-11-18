@@ -1,10 +1,10 @@
 //! Choosing the items in focus: mentions, attachments, the panel asked
 //! from, links one hop out, kinds named, and the budgets.
 
-use chrono::Utc;
 use leviath_core::mime::BlobRef;
 use polywright_backend::region_text;
 use polywright_context::testing::Seed;
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Answer, Attachment};
 use polywright_core::store::StateStore;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
@@ -114,7 +114,7 @@ fn user(text: &str, panel: Option<&str>, attachments: Vec<Attachment>) -> Messag
         panel: panel.map(str::to_string),
         attachments,
         file: None,
-        at: Utc::now(),
+        at: Timestamp::now(),
         content: MessageContent::Text {
             text: text.to_string(),
         },

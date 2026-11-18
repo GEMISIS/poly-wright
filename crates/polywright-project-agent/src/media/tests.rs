@@ -1,6 +1,6 @@
 //! The models and media section, on the game project's kinds.
 
-use chrono::Utc;
+use polywright_core::clock::Timestamp;
 const META: &str = "meta";
 use polywright_core::capability::limits::Limits;
 use polywright_core::capability::routing::UnfitMarks;
@@ -110,7 +110,7 @@ pub(crate) fn agent(
         }),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     }
 }
 

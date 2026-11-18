@@ -156,7 +156,7 @@ pub(crate) fn record() -> TaskRecord {
         workdir: PathBuf::new(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Running { stage: None },
         run_id: None,
         result: None,

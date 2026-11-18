@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
     CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, EditPanelArgs, FIND_ITEMS,
@@ -26,6 +25,7 @@ use polywright_backend::tools::{
     PROPOSE_PANEL, ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
     ConversationKind, MessageContent, Question, QuestionOption, Role,
 };
@@ -319,7 +319,7 @@ pub(crate) fn agent_decision(
 ) -> DecisionRecord {
     DecisionRecord {
         id: DecisionId::generate(),
-        at: Utc::now(),
+        at: Timestamp::now(),
         conversation: Some(id.clone()),
         task: None,
         summary,

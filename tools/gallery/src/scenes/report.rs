@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{Duration, Utc};
+use polywright_core::clock::{Duration, Timestamp};
 use eframe::egui::accesskit::Role;
 use polywright_core::diagnostics::{
     BugDraft, BundleFile, BundleItem, BundleItemKind, BundleResult, CrashReport,
@@ -256,7 +256,7 @@ fn report_failed(stage: &mut Stage) {
 fn crash() -> CrashReport {
     CrashReport {
         id: "20261019T081207.114Z".to_string(),
-        at: Utc::now() - Duration::minutes(12),
+        at: Timestamp::now() - Duration::minutes(12),
         version: "0.1.0 (development build)".to_string(),
         os: "macos aarch64".to_string(),
         message: "index out of bounds: the len is 3 but the index is 3".to_string(),
@@ -278,7 +278,7 @@ fn crash_prompt_start(stage: &mut Stage) {
     stage.settle();
     let mut older = crash();
     older.id = "20261018T200000.000Z".to_string();
-    older.at = Utc::now() - Duration::days(1);
+    older.at = Timestamp::now() - Duration::days(1);
     stage.launcher_says(LauncherEvent::Crashes(vec![crash(), older]));
 }
 

@@ -20,7 +20,6 @@
 use polywright_context::{Actor, Origin};
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use leviath_core::mime::{Blob, MimeType};
 use panel_spec::slice::Mutation;
 use polywright_backend::tools::{
@@ -28,6 +27,7 @@ use polywright_backend::tools::{
 };
 use polywright_context::registry::FindQuery;
 use polywright_context::{Envelope, Refusal};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{Question, QuestionOption};
 use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::files;
@@ -215,7 +215,7 @@ impl Service {
         let before = existing.clone();
         let mut record = existing.unwrap_or_else(|| {
             let mut fresh = ItemRecord::new(key.kind.clone(), key.id.clone());
-            fresh.created = Some(Utc::now());
+            fresh.created = Some(Timestamp::now());
             fresh
         });
         for (name, value) in &args.fields {
@@ -253,7 +253,7 @@ impl Service {
             record.parts.retain(|kept| kept.slot != part.slot);
             record.parts.push(part.clone());
         }
-        record.updated = Some(Utc::now());
+        record.updated = Some(Timestamp::now());
         let problems = record.problems_written(&catalog, before.as_ref());
         if !problems.is_empty() {
             return Err(format!(

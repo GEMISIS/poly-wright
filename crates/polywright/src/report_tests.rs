@@ -3,7 +3,6 @@
 
 use std::io::Write as _;
 
-use chrono::TimeZone;
 use polywright_core::conversation::{ConversationKind, CreatorMode, Message, MessageContent, Role};
 
 use polywright_core::manifest::ProjectManifest;
@@ -16,17 +15,16 @@ use super::*;
 use crate::crash::{CrashFacts, Recorder};
 
 /// The time every test runs at: 2027-01-15 08:00 UTC.
-pub(crate) fn stamp() -> DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_000, 0).unwrap()
+pub(crate) fn stamp() -> Timestamp {
+    Timestamp::from_unix(1_800_000_000, 0).unwrap()
 }
 
 /// A line of the log `days` and `hours` before [`stamp`].
 fn logged(days: i64, text: &str) -> String {
     let at = stamp() - Duration::days(days) - Duration::minutes(5);
-    format!(
-        "{}  {text}",
-        at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
-    )
+    // The shape the log's lines start with: microseconds and a `Z`.
+    let at = clock::date_time(at.utc()).replacen(' ', "T", 1);
+    format!("{at}.000000Z  {text}")
 }
 
 pub(crate) fn system() -> SystemFacts {

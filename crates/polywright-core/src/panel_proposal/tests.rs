@@ -1,7 +1,7 @@
 //! A proposal's record: what it is called, how its needs read, and that it
 //! is kept as it was written.
 
-use chrono::Utc;
+use crate::clock::Timestamp;
 
 use super::*;
 
@@ -18,7 +18,7 @@ fn proposal(words: &str) -> PanelProposal {
         made: 0,
         set: false,
         left: Vec::new(),
-        at: Utc::now(),
+        at: Timestamp::now(),
     }
 }
 

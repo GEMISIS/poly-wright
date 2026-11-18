@@ -138,7 +138,12 @@ toml = "1"
 # `Value::apply_merge`.
 serde_norway = "0.9.42"
 toml_edit = "0.25"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+# Calendar time (`polywright_context::clock`), as in Leviath's
+# `leviath_core::clock`: `std` has no calendar and no local UTC offset, and
+# the offset is an OS call a crate that forbids `unsafe` cannot make itself.
+# The features are Leviath's own, so the two declarations unify. No `macros`
+# or `formatting`: the few shapes PolyWright prints are written out by hand.
+time = { version = "0.3", default-features = false, features = ["std", "local-offset", "parsing"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it
 # on anyway, and it makes each tracing macro expand a second branch that hands
 # the event to the `log` crate; computed field values in that branch are
@@ -250,7 +255,10 @@ apollo-compiler = "1"
 # shared context assembly (`context`) and hydration (`mime::hydrate`) of
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
-# release carries them; deny.toml allows this one git source. At 5cf23f76,
+# release carries them; deny.toml allows this one git source. At c3d6b106,
+# Leviath no longer depends on chrono, which RustSec lists as unmaintained
+# (RUSTSEC-2026-0543), and its dates come from `leviath_core::clock` on the
+# `time` crate, which PolyWright's own `clock` reuses. At 5cf23f76,
 # a stage's prompt stays cached when the conversation loses turns or a cache
 # marker moves (Leviath #1139), in leviath-runtime and in the OpenRouter
 # request body of leviath-providers, both linked here; a failed run also
@@ -295,18 +303,18 @@ apollo-compiler = "1"
 # call; and #1099/#1101, which retired `default_provider`: PolyWright relies
 # on `provider_order` being the one routing setting, with an empty order
 # meaning no provider is set up.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "5cf23f766298771034be808677adff39bc30ee75" }
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "c3d6b1067ecd342ce4ef5c5c31936ad198895b74" }
 # Leviath's region kinds (polywright-project-agent), and its spawn-time
 # resolver, which polywright-leviath runs in process behind `offline-check`
 # so a test checks a launch the way Leviath checks it.
-leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "5cf23f766298771034be808677adff39bc30ee75" }
+leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "c3d6b1067ecd342ce4ef5c5c31936ad198895b74" }
 # Leviath's `ResolveEnv` is an async trait, so the offline check's machine
 # implements it with the crate Leviath declares it with.
 async-trait = "0.1"
 # Leviath's provider implementations, which the Project Agent runs its turns
 # on in process (polywright-llm): the same streaming, failover and reasoning
 # replay a Leviath run uses, over the user's own Leviath credentials.
-leviath-providers = { git = "https://github.com/GEMISIS/leviath", rev = "5cf23f766298771034be808677adff39bc30ee75" }
+leviath-providers = { git = "https://github.com/GEMISIS/leviath", rev = "c3d6b1067ecd342ce4ef5c5c31936ad198895b74" }
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,

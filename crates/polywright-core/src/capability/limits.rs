@@ -57,7 +57,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use crate::clock::Timestamp;
 
 use panel_spec::contract::media::within;
 use polywright_context::kind::{KindDef, PartSlot};
@@ -83,7 +83,7 @@ pub struct Shortfall {
     /// The length it made, in seconds.
     pub made: f64,
     /// When it landed.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// A sound or clip a model made longer than it was asked, the last time it
@@ -95,7 +95,7 @@ pub struct Overrun {
     /// The length it made, in seconds.
     pub made: f64,
     /// When it landed.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// A sound or clip a model made within what it was asked: a take that
@@ -107,7 +107,7 @@ pub struct Landed {
     /// The length it made, in seconds.
     pub made: f64,
     /// When it landed.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 /// The most landed takes one model's record keeps: one per length asked
@@ -314,7 +314,7 @@ pub fn note_take(
     limits: &mut Limits,
     model: &str,
     (asked, made): (f64, f64),
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> bool {
     let name = bare_id(model).to_string();
     if within(asked, made) {
@@ -385,7 +385,7 @@ pub fn note_landed(
     limits: &mut Limits,
     model: &str,
     (asked, made): (f64, Option<f64>),
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> bool {
     let name = bare_id(model).to_string();
     if made.is_some() {

@@ -8,6 +8,7 @@ use polywright_core::capability::routing;
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ModelInfo, ProviderAuth, ProviderInfo,
 };
+use polywright_core::clock::Timestamp;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::specialist::ProjectSpecialist;
@@ -488,7 +489,7 @@ fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_
     let refusal = "the provider rejected the request: HTTP 400 \
                    Function calling is not enabled for this model";
     let (unit, record) = refusing();
-    let before = chrono::Utc::now();
+    let before = Timestamp::now();
     let said = unit
         .service
         .media_refusal((&record, Some("render")), failed(refusal.to_string()))
@@ -503,14 +504,16 @@ fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_
             .reason
             .contains("Function calling is not enabled for this model")
     );
-    let week = chrono::Duration::days(polywright_core::capability::tools_refused::HOLDS_DAYS);
-    assert!(refused.until >= before + week && refused.until <= chrono::Utc::now() + week);
+    let week = polywright_core::clock::Duration::days(
+        polywright_core::capability::tools_refused::HOLDS_DAYS,
+    );
+    assert!(refused.until >= before + week && refused.until <= Timestamp::now() + week);
     assert_eq!(
         message,
         format!(
             "tunesmith-1 refused the tools PolyWright's media stage sends; retried after {}. \
              Until then PolyWright tries the stage's other models first. Run the task again.",
-            refused.until.format("%Y-%m-%d")
+            polywright_core::clock::date(refused.until.utc().date())
         )
     );
     let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
@@ -533,7 +536,7 @@ fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_
     );
     // Once it lapses, the model is tried again.
     let mut settings = unit.rig.settings.inner.load().unwrap();
-    let lapsed = chrono::Utc::now() - chrono::Duration::seconds(1);
+    let lapsed = Timestamp::now() - polywright_core::clock::Duration::seconds(1);
     settings.tools_refused.get_mut("tunesmith-1").unwrap().until = lapsed;
     unit.rig.settings.inner.save(&settings).unwrap();
     assert!(unit.service.dispatch_unfit(needs).unfit.is_empty());

@@ -23,11 +23,11 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use eframe::egui::{self, Ui, vec2};
 use polywright_core::Command;
 use polywright_core::capability::limits::documented::is_length;
 use polywright_core::capability::limits::{Landed, LimitSource, MediaLimit};
+use polywright_core::clock::Timestamp;
 
 use super::super::{group, note, row_divider, wide_row};
 use crate::model::setup::MediaLimits;
@@ -96,7 +96,7 @@ pub(crate) const SOURCE: &str = "Source";
 /// What one row says of where its limit comes from, at `now`: the caption
 /// beside the number, or the sentence in its place when it is unknown.
 /// `web_research` says whether the web tools a look-up needs are there.
-pub(crate) fn said(row: &MediaLimit, web_research: bool, now: DateTime<Utc>) -> String {
+pub(crate) fn said(row: &MediaLimit, web_research: bool, now: Timestamp) -> String {
     let words = source_words(row, web_research, now);
     // Beside the least it makes, what is unknown is the most.
     match (row.least, words.strip_prefix(UNKNOWN)) {
@@ -112,7 +112,7 @@ const UNKNOWN: &str = "Unknown";
 pub(crate) const MOST_UNKNOWN: &str = "The most it makes is unknown";
 
 /// [`said`], before it says which side is unknown.
-fn source_words(row: &MediaLimit, web_research: bool, now: DateTime<Utc>) -> String {
+fn source_words(row: &MediaLimit, web_research: bool, now: Timestamp) -> String {
     match &row.source {
         LimitSource::Corrected { .. } => CORRECTED.to_string(),
         LimitSource::Documented { .. } => FROM_DOCS.to_string(),
@@ -127,8 +127,8 @@ fn source_words(row: &MediaLimit, web_research: bool, now: DateTime<Utc>) -> Str
 
 /// When a model looked up before is looked up again, from `now`: in so
 /// many days, or when a project next needs it once that time has come.
-pub(crate) fn again_in(again: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let hours = (again - now).num_hours();
+pub(crate) fn again_in(again: Timestamp, now: Timestamp) -> String {
+    let hours = (again - now).whole_hours();
     if hours <= 0 {
         return WHEN_NEEDED.to_string();
     }
@@ -256,7 +256,7 @@ fn model_row(
     outbox: &mut Vec<Command>,
 ) {
     let p = colors(ui);
-    let words = said(row, web_research, Utc::now());
+    let words = said(row, web_research, Timestamp::now());
     // Both sides of what it makes read as one block, closer together than
     // the row's other parts.
     ui.vertical(|ui| {

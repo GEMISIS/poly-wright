@@ -23,8 +23,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::tools::{DraftPanelArgs, SetProposalArgs};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::ConversationKind;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_core::panel_proposal::{Draft, PanelProposal, ProposalId, ProposalState};
@@ -301,7 +301,7 @@ impl Service {
             made: 0,
             set,
             left: Vec::new(),
-            at: Utc::now(),
+            at: Timestamp::now(),
         };
         // Kept before its conversation's first record, which is written
         // into its folder.

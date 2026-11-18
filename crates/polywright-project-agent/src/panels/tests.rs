@@ -1,8 +1,8 @@
 //! The panel designer's panels read back from its copy: held to its scope
 //! and checked again, fenced, their jobs kept, and said in its summary.
 
-use chrono::Utc;
 use polywright_backend::tools::{PanelFailed, PanelNamed};
+use polywright_core::clock::Timestamp;
 use polywright_core::jobs::Jobs;
 use polywright_core::landing::{FileChange as Landed, Lander};
 use polywright_core::store::StateStore;
@@ -38,7 +38,7 @@ pub(crate) fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
         workdir: workdir.to_path_buf(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,

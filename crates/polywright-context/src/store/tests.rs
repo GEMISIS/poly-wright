@@ -1,3 +1,4 @@
+use crate::clock::Timestamp;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -1735,14 +1736,14 @@ fn a_writer_s_own_stamp_is_kept_unless_older() {
         KindId::new("character").unwrap(),
         crate::ids::ItemId("mira".into()),
     );
-    let then = chrono::DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+    let then = Timestamp::from_unix(1_700_000_000, 0).unwrap();
     mira.updated = Some(then);
     store
         .apply_record(mira.clone(), Actor::User, Origin::System, None)
         .unwrap();
     let saved = store.backend().load_item(&mira.key()).unwrap().unwrap();
     assert_eq!(saved.updated, Some(then));
-    mira.updated = Some(then - chrono::Duration::days(1));
+    mira.updated = Some(then - crate::clock::Duration::days(1));
     store
         .apply_record(mira, Actor::User, Origin::System, None)
         .unwrap();

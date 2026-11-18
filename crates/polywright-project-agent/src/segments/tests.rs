@@ -1,9 +1,9 @@
 //! A part longer than one request makes is designed as segments and a
 //! join: told to the agent creator, checked in its design.
 
-use chrono::Utc;
 use polywright_context::testing::Seed;
 use polywright_core::capability::limits::{Limits, note_take};
+use polywright_core::clock::Timestamp;
 use polywright_core::kind::KindDef;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
@@ -61,7 +61,7 @@ fn project(short: bool, graph: Value) -> Unit {
             &mut limits,
             "lyria-3-clip-preview",
             (60.0, 30.8),
-            Utc::now(),
+            Timestamp::now(),
         );
     }
     let rig = Rig::new(Vec::new()).settings(UserSettings {

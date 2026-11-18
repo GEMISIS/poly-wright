@@ -158,7 +158,7 @@ fn reports_say_what_happened() {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Failed {
             message: "tests fail".to_string(),
         },
@@ -227,7 +227,7 @@ fn a_report_says_what_became_of_the_changes() {
         workdir: PathBuf::from("w"),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,

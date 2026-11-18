@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use chrono::Utc;
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::clock::Timestamp;
 use polywright_core::panel::{PanelFile, PanelStorage, write_panel};
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskStatus};
@@ -123,7 +123,7 @@ fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
         workdir: "/w".into(),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status: TaskStatus::Succeeded,
         run_id: None,
         result: None,

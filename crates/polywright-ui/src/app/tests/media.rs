@@ -4,6 +4,7 @@
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::NodeT;
 use polywright_core::capability::{ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Event, Subject};
 use polywright_testkit::tracing_guard;
@@ -251,7 +252,7 @@ fn what_takes_showed_is_said_on_both_sides_and_only_then_can_be_forgotten() {
         landed: vec![Landed {
             asked: 45.0,
             made: 48.17,
-            at: chrono::Utc::now(),
+            at: Timestamp::now(),
         }],
         learned: true,
     };

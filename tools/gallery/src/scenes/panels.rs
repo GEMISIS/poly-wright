@@ -7,7 +7,7 @@
 //! (out of date, and why on hover), and a workshop whose tabs follow the
 //! system picked, one through a link.
 
-use chrono::{Duration, Utc};
+use polywright_core::clock::{Duration, Timestamp};
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::slice::{Actor, Mutation, Origin};
@@ -508,7 +508,7 @@ fn proposal(
         ),
         target: target.map(str::to_owned),
         diff: diff.to_owned(),
-        created: Utc::now() - Duration::minutes(ago),
+        created: Timestamp::now() - Duration::minutes(ago),
     }
 }
 
@@ -569,7 +569,7 @@ fn entry(
 ) -> TimelineEntry {
     TimelineEntry {
         seq,
-        at: Utc::now() - Duration::minutes(ago),
+        at: Timestamp::now() - Duration::minutes(ago),
         actor: actor.to_owned(),
         origin: origin.to_owned(),
         kind: TimelineKind::Mutation,

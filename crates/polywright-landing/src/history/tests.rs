@@ -1,6 +1,6 @@
 use std::fs;
 
-use chrono::DateTime;
+use polywright_core::clock::Timestamp;
 use polywright_testkit::TempProject;
 
 use super::*;
@@ -95,7 +95,7 @@ fn every_record_comes_newest_first_and_unreadable_ones_are_skipped() {
     let temp = TempProject::new();
     let dir = temp.path();
     assert_eq!(all(dir), Ok(Vec::new()), "nothing landed yet");
-    let at = |secs| DateTime::from_timestamp(secs, 0).unwrap();
+    let at = |secs| Timestamp::from_unix(secs, 0).unwrap();
     for (id, secs) in [("t1", 100), ("t2", 300), ("t3", 200), ("t4", 200)] {
         let mut record = Record::new(&task(id));
         record.at = at(secs);

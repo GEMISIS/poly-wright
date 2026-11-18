@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
-use chrono::Utc;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, MessageContent, Role};
 use polywright_core::landing::Lander;
 use polywright_core::store::{StateStore, TranscriptRecord};
@@ -38,7 +38,7 @@ fn record(
         workdir: PathBuf::from(format!("/work/{id}")),
         branch: None,
         base: None,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         status,
         run_id: run_id.map(str::to_string),
         result: None,

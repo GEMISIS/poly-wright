@@ -1,9 +1,9 @@
 //! A panel's versions, from its "…" menu: the list, a preview of what
 //! restoring one would change, and Restore with its confirm step.
 
-use chrono::{Duration, Utc};
 use eframe::egui::Key;
 use egui_kittest::kittest::NodeT;
+use polywright_core::clock::{Duration, Timestamp};
 use polywright_core::panel::PanelStorage;
 use polywright_core::panel_versions::{ChangedBy, PanelVersion};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
@@ -38,7 +38,7 @@ fn versions_open() -> Rig {
 fn version(seq: u64, by: ChangedBy, summary: &str) -> PanelVersion {
     PanelVersion {
         seq,
-        at: Utc::now() - Duration::minutes(5 * seq as i64),
+        at: Timestamp::now() - Duration::minutes(5 * seq as i64),
         by,
         summary: summary.to_string(),
         hash: format!("{seq:08x}"),

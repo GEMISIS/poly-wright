@@ -1,9 +1,9 @@
 //! The regions' shapes, keys and budgets.
 
-use chrono::Utc;
 use leviath_core::region::Volatility;
 use polywright_backend::region_text;
 use polywright_core::capability::{ContentNeed, Direction};
+use polywright_core::clock::Timestamp;
 use polywright_core::conversation::Role;
 use polywright_core::specialist::SPECIALIST_SCHEMA;
 use polywright_core::task::{TaskResult, TaskStatus};
@@ -41,7 +41,7 @@ fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist
         graph: json!({}),
         stages: Vec::new(),
         roles: Vec::new(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         consumes: Vec::new(),
         produces: Vec::new(),
     }

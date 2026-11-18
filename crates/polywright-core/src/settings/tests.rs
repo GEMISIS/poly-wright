@@ -35,9 +35,7 @@ fn custom() -> UserSettings {
                 seconds: Some(crate::capability::limits::Shortfall {
                     asked: 60.0,
                     made: 30.8,
-                    at: chrono::DateTime::parse_from_rfc3339("2026-10-29T10:00:00Z")
-                        .unwrap()
-                        .to_utc(),
+                    at: crate::clock::Timestamp::parse_rfc3339("2026-10-29T10:00:00Z").unwrap(),
                 }),
                 ..Default::default()
             },
@@ -47,9 +45,7 @@ fn custom() -> UserSettings {
             "gemini-omni-1.2-flash".to_string(),
             crate::capability::tools_refused::Refused {
                 reason: "Function calling is not enabled for this model".to_string(),
-                until: chrono::DateTime::parse_from_rfc3339("2026-11-17T05:08:30Z")
-                    .unwrap()
-                    .to_utc(),
+                until: crate::clock::Timestamp::parse_rfc3339("2026-11-17T05:08:30Z").unwrap(),
             },
         )]
         .into(),

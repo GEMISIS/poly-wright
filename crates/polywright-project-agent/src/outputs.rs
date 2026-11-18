@@ -61,13 +61,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
 use panel_spec::path::ProjectPath;
 use polywright_backend::RunFile;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::ItemId;
+use polywright_core::clock::Timestamp;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
@@ -1094,7 +1094,7 @@ fn record(
     if item.created.is_none() {
         fill_title(&mut item, &landing.catalog);
     }
-    let now = Utc::now();
+    let now = Timestamp::now();
     item.created.get_or_insert(now);
     item.updated = Some(now);
     let base = landing.base(&key);

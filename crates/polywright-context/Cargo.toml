@@ -23,7 +23,8 @@ serde_json = { workspace = true }
 serde_norway = { workspace = true }
 # The project's own mime rows stay Leviath's TOML layout.
 toml = { workspace = true }
-chrono = { workspace = true }
+# Instants and the calendar (`clock`), beside Leviath's `leviath_core::clock`.
+time = { workspace = true }
 uuid = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

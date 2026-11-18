@@ -41,7 +41,7 @@ impl Service {
                 format!(
                     "- {} · {} · {} · {} · {}{current}",
                     version.seq,
-                    version.at.format("%-d %b %H:%M UTC"),
+                    crate::versions::when(version.at),
                     version.by.words(),
                     version.summary,
                     version.hash
