@@ -157,7 +157,7 @@ uuid = { version = "1", features = ["v7", "serde"] }
 dirs = "7"
 # Native open-folder dialogs. Defaults only: the xdg-desktop-portal backend on
 # Linux (no gtk), Wayland support, and the system dialogs on macOS and Windows.
-rfd = "0.17"
+rfd = "0.18"
 # The macOS menu bar (NSMenu), driven from the app's menu model. macOS only,
 # so its gtk default feature is off: Windows and Linux draw the menus in the
 # window instead.
