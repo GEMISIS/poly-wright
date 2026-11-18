@@ -111,13 +111,13 @@ fn a_map_the_task_wrote_that_copies_its_level_s_field_is_said() {
     );
 }
 
-fn task() -> TaskId {
+pub(crate) fn task() -> TaskId {
     TaskId("task_1".to_string())
 }
 
 /// A rig whose project has the level kind, and the task's workspace with
 /// the `frozen-spring` level in it, its map `map` when given.
-fn rig(map: Option<&str>) -> (Unit, PathBuf) {
+pub(crate) fn rig(map: Option<&str>) -> (Unit, PathBuf) {
     let rig = Rig::new(Vec::new());
     let level: KindDef = toml::from_str(LEVEL).unwrap();
     rig.store.inner.save_kind(&level).unwrap();
@@ -133,7 +133,7 @@ fn rig(map: Option<&str>) -> (Unit, PathBuf) {
     (rig.unit(), workspace.dir)
 }
 
-fn write(unit: &Unit, dir: &Path, files: &[(&str, &[u8])]) {
+pub(crate) fn write(unit: &Unit, dir: &Path, files: &[(&str, &[u8])]) {
     let mut changes = Vec::new();
     for (path, bytes) in files {
         let at = dir.join(path);
@@ -145,7 +145,7 @@ fn write(unit: &Unit, dir: &Path, files: &[(&str, &[u8])]) {
     unit.rig.lander.set_changes(&task(), changes);
 }
 
-fn record() -> TaskRecord {
+pub(crate) fn record() -> TaskRecord {
     TaskRecord {
         id: task(),
         conversation: None,
@@ -173,7 +173,7 @@ fn record() -> TaskRecord {
     }
 }
 
-fn keep(unit: &Unit, status: TaskStatus) -> Vec<String> {
+pub(crate) fn keep(unit: &Unit, status: TaskStatus) -> Vec<String> {
     let mut result = TaskResult::default();
     unit.service
         .keep_laid_out_files(&record(), &status, &mut result);

@@ -54,6 +54,7 @@ fn needs() -> Vec<NeedFirst> {
             specialist: "coder".to_owned(),
             title: "Read the tuning".to_owned(),
             what: "Load gravity.".to_owned(),
+            reads: Vec::new(),
         },
     ]
 }

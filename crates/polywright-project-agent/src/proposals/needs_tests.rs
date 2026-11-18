@@ -102,6 +102,7 @@ fn coder_task(title: &str) -> NeedFirst {
         specialist: "coder".to_owned(),
         title: title.to_owned(),
         what: "Load gravity from the tuning item.".to_owned(),
+        reads: Vec::new(),
     }
 }
 
@@ -375,6 +376,7 @@ fn a_need_that_cannot_be_made_stops_the_build_there_with_what_was_made_kept() {
             specialist: "wizard".to_owned(),
             title: "Cast".to_owned(),
             what: "Cast it.".to_owned(),
+            reads: Vec::new(),
         }]));
     });
     let mut h = rig.start();
@@ -439,7 +441,7 @@ fn a_proposal_written_again_says_anew_what_is_to_be_made_and_other_ends_touch_no
     let work = tempfile::tempdir().unwrap();
     let mut other = crate::panels::tests::designer_task(work.path(), "shots");
     other.constraints = vec![format!("{MAKES}pp_gone.")];
-    service.build_ended(&other, &TaskStatus::Succeeded);
+    service.build_ended(&other, &TaskStatus::Succeeded, &Default::default());
     // An item of a kind with neither a name nor a title starts with none.
     assert!(service.model().kind("shot").is_some());
     let events = unit.events();
@@ -508,5 +510,268 @@ fn a_sketched_item_is_made_with_its_name_its_values_and_its_links() {
             "tuning tuning/default"
         ]
     );
+    h.stop();
+}
+
+/// The coder's task that makes the code read `tuning/default`.
+fn reading_task() -> NeedFirst {
+    NeedFirst::Task {
+        specialist: "coder".to_owned(),
+        title: "Read the tuning".to_owned(),
+        what: "Make the game read gravity from the tuning item.".to_owned(),
+        reads: vec!["tuning/default".to_owned()],
+    }
+}
+
+/// How the task `task` ended, once it has.
+fn ended(h: &Harness, task: &TaskId) -> TaskStatus {
+    polywright_testkit::wait_until("the task to end", &mut || {
+        record(h, task).status.is_terminal()
+    });
+    record(h, task).status
+}
+
+/// Wait for the proposal to be open again with `made` of its needs made.
+fn open_again(h: &mut Harness, made: usize) {
+    listed(h, &|all| {
+        all.iter()
+            .any(|kept| kept.state == ProposalState::Open && kept.made == made)
+    });
+}
+
+#[test]
+fn a_task_that_reads_items_is_handed_them_and_must_leave_them_bound() {
+    let mut needs = made_here();
+    needs.push(reading_task());
+    let mut h = building(Some(gameplay(needs)), Some(GAMEPLAY)).start();
+    h.open();
+    build(&h);
+    let (first, request) = started(&mut h);
+    // It is told where the item's values go, after its own words, and is
+    // handed the item with the values it was made with.
+    let told = &request.instructions;
+    assert!(told.starts_with("Make the game read gravity from the tuning item.\n\n"));
+    for said in [
+        "never from `.polywright/`",
+        "- tuning/default: its values file is `data/tuning/default.json`",
+        "a constant marked `polywright: tuning/default.<field>`",
+    ] {
+        assert!(told.contains(said), "{said:?} in {told}");
+    }
+    let items = request.context.iter().find(|(name, _)| name == "items");
+    let items = &items.expect("the item is handed over").1;
+    assert!(items.contains("tuning/default"), "{items}");
+    assert!(items.contains("0.5"), "{items}");
+    // It ends saying it is done, with nothing binding the item to the
+    // code: that is not done. Nothing lands and the build stops there.
+    finish(&h, &first, TaskStatus::Succeeded, "Done.");
+    let TaskStatus::Failed { message } = ended(&h, &first) else {
+        panic!("it was kept");
+    };
+    open_again(&mut h, 3);
+    assert_eq!(
+        message,
+        format!(
+            "tuning/default are not bound to the code. {}",
+            crate::code_rules::UNBOUND
+        )
+    );
+    // Asked again, it reads the item's record out of PolyWright's own
+    // folder: refused, however it is bound.
+    build(&h);
+    let (second, request) = started(&mut h);
+    let write = |file: &str, text: &str| {
+        let path = request.workdir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("data/tuning/default.json", r#"{"gravity": 0.5}"#);
+    write(
+        "src/game.py",
+        "values = open(\".polywright/items/tuning/default.yaml\").read()\n",
+    );
+    finish(&h, &second, TaskStatus::Succeeded, "Done.");
+    let TaskStatus::Failed { message } = ended(&h, &second) else {
+        panic!("it was kept");
+    };
+    open_again(&mut h, 3);
+    assert!(
+        message.starts_with("src/game.py reads PolyWright's own .polywright/ folder"),
+        "{message}"
+    );
+    h.stop();
+}
+
+#[test]
+fn code_that_read_polywright_s_folder_before_is_not_the_task_s_to_answer_for() {
+    let rig = building(
+        Some(ProposalBrief {
+            main: None,
+            ..gameplay(vec![coder_task("Add a pause")])
+        }),
+        Some(&super::tests::shots_spec("gameplay")),
+    );
+    // The project's code read the folder before this task.
+    let old = "values = open(\".polywright/items/tuning/default.yaml\").read()\n";
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/old.py"), old).unwrap();
+    let mut h = rig.start();
+    h.open();
+    build(&h);
+    let (task, request) = started(&mut h);
+    std::fs::create_dir_all(request.workdir.join("src")).unwrap();
+    std::fs::write(
+        request.workdir.join("src/old.py"),
+        format!("{old}pause = True\n"),
+    )
+    .unwrap();
+    finish(&h, &task, TaskStatus::Succeeded, "Done.");
+    assert_eq!(ended(&h, &task), TaskStatus::Succeeded);
+    let (_, request) = started(&mut h);
+    assert_eq!(request.specialist, PANEL_DESIGNER);
+    h.stop();
+}
+
+#[test]
+fn a_kind_a_proposal_adds_is_one_the_panels_were_planned_with() {
+    use polywright_core::jobs::Jobs;
+    use polywright_core::store::StateStore;
+    // With the project's jobs worked out, the kind joins what was offered.
+    let rig = building(Some(gameplay(made_here())), Some(GAMEPLAY));
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let mut h = rig.start();
+    h.open();
+    build(&h);
+    let _ = started(&mut h);
+    let jobs = h.rig.store.inner.load_jobs().unwrap().unwrap();
+    assert_eq!(jobs.offered.kinds, ["tuning"]);
+    h.stop();
+    // That it could not be noted is said, and the kind is still made.
+    let rig = building(Some(gameplay(made_here())), Some(GAMEPLAY));
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    rig.store.fail.set("save_jobs");
+    let mut h = rig.start();
+    h.open();
+    build(&h);
+    let (_, request) = started(&mut h);
+    assert_eq!(request.specialist, PANEL_DESIGNER);
+    h.stop();
+}
+
+#[test]
+fn where_values_go_is_said_only_for_a_task_that_reads_items() {
+    use super::needs::bound_how;
+    assert_eq!(bound_how(&[]), "");
+    let said = bound_how(&["tuning/default".to_owned(), "odd".to_owned()]);
+    assert!(said.contains("- tuning/default: its values file is `data/tuning/default.json`"));
+    assert!(said.contains("- odd: its values file is `data/odd/.json`"));
+}
+
+#[test]
+fn what_a_need_s_task_left_undone_is_kept_and_told_to_the_build() {
+    use super::needs::left_undone;
+    use polywright_core::report::{CheckedReport, CodeReport, Finding, TaskReport, Verdict};
+    use polywright_core::task::TaskResult;
+    // A coder's caveats and another agent's findings, each naming its task.
+    let step = || json!({"outcome": "passed", "command": "make", "detail": ""});
+    let answer = json!({
+        "outcome": "done", "files": [],
+        "verified": {"build": step(), "tests": step(), "run": step(), "exercise": step()},
+        "beyond_focus": [], "blocked": [],
+        "caveats": [" The items are still empty. "], "bindings": [],
+    });
+    let code = CodeReport::parse(&answer.to_string()).unwrap();
+    let coded = TaskResult {
+        report: Some(TaskReport::Code(Box::new(code))),
+        ..TaskResult::default()
+    };
+    assert_eq!(
+        left_undone("Read the tuning", &coded),
+        ["Read the tuning: The items are still empty."]
+    );
+    let checked = TaskResult {
+        report: Some(TaskReport::Checked(CheckedReport {
+            verdict: Verdict::Pass,
+            findings: vec![Finding {
+                part: "tuning/default".to_owned(),
+                problem: "its values were not saved".to_owned(),
+                fix: "save them".to_owned(),
+            }],
+            report: String::new(),
+            beyond_focus: Vec::new(),
+        })),
+        ..TaskResult::default()
+    };
+    let found = left_undone("Fill it", &checked);
+    assert_eq!(
+        found,
+        ["Fill it: tuning/default: its values were not saved"]
+    );
+    assert_eq!(
+        left_undone("T", &TaskResult::default()),
+        Vec::<String>::new()
+    );
+    assert_eq!(super::build::left_said(&[]), "");
+    // Kept with the proposal, one task's after another's, and the panel's
+    // build is told, after its own words.
+    let rig = building(Some(gameplay(made_here())), Some(GAMEPLAY));
+    let proposals = Proposals::new(&rig.project.root);
+    proposals.keep_left(&id(), &[]);
+    assert_eq!(proposals.left(&id()), Vec::<String>::new());
+    proposals.keep_left(&id(), &left_undone("Read the tuning", &coded));
+    proposals.keep_left(&id(), &["Fill it: two\nlines".to_owned()]);
+    assert_eq!(
+        proposals.left(&id()),
+        [
+            "Read the tuning: The items are still empty.",
+            "Fill it: two lines"
+        ]
+    );
+    let mut h = rig.start();
+    h.open();
+    build(&h);
+    let (_, request) = started(&mut h);
+    assert_eq!(request.specialist, PANEL_DESIGNER);
+    let told = &request.instructions;
+    assert!(
+        told.starts_with("Build the panel gameplay as the user approved it"),
+        "{told}"
+    );
+    assert!(
+        told.ends_with(
+            "say so in `left_out`, in the user's terms:\n- Read the tuning: The items are \
+             still empty.\n- Fill it: two lines"
+        ),
+        "{told}"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_task_whose_item_is_gone_by_the_time_it_is_built_is_not_started() {
+    // The project changed since the proposal: the item the task reads is
+    // no longer there.
+    let mut gone = reading_task();
+    if let NeedFirst::Task { reads, .. } = &mut gone {
+        *reads = vec!["tuning/gone".to_owned()];
+    }
+    let rig = building(
+        Some(ProposalBrief {
+            main: None,
+            ..gameplay(vec![gone])
+        }),
+        Some(&super::tests::shots_spec("gameplay")),
+    );
+    let mut h = rig.start();
+    h.open();
+    build(&h);
+    let refused = h.refused(&Subject::Settings);
+    assert!(
+        refused.starts_with(&format!("{NOT_MADE} (Read the tuning, by coder: ")),
+        "{refused}"
+    );
+    assert!(refused.contains("tuning/gone"), "{refused}");
+    assert!(h.rig.backend.started().is_empty(), "no task started");
     h.stop();
 }

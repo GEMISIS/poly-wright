@@ -264,4 +264,4 @@ fn loose_matches(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

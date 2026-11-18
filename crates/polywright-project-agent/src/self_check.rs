@@ -149,8 +149,10 @@ impl Service {
         let own = self.project_specialist(&record.specialist).is_some();
         let verdict = own.then(|| failure(result)).flatten();
         // That nothing landed is said first: it is what the task came to,
-        // whatever the agent's own check said of its work.
-        let said: Vec<String> = missing.into_iter().chain(verdict).collect();
+        // whatever the agent's own check said of its work. Then what its
+        // change may not do ([`crate::code_rules`]).
+        let broken = self.code_refusals(record);
+        let said: Vec<String> = missing.into_iter().chain(verdict).chain(broken).collect();
         match said.is_empty() {
             true => status,
             false => TaskStatus::Failed {

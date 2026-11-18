@@ -118,6 +118,7 @@ fn each_need_reads_as_a_line() {
                 specialist: "game-coder".to_owned(),
                 title: "Read the tuning values".to_owned(),
                 what: "Load gravity and jump speed from the tuning item.".to_owned(),
+                reads: Vec::new(),
             },
             "Read the tuning values, by game-coder: Load gravity and jump speed from the tuning \
              item.",

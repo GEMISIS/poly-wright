@@ -23,10 +23,13 @@
 use std::sync::Arc;
 
 use polywright_backend::tools::{ItemLinks, ProposedKind, SaveItemArgs};
+use polywright_core::jobs::Seen;
 use polywright_core::kind::COMMAND;
 use polywright_core::panel_proposal::{
     FieldSketch, ItemSketch, NeedFirst, PanelProposal, ProposalId,
 };
+use polywright_core::report::TaskReport;
+use polywright_core::task::TaskResult;
 use polywright_core::{ConversationId, TaskId};
 use serde_json::{Map, Value, json};
 
@@ -54,6 +57,50 @@ pub(crate) fn made_by(constraints: &[String]) -> Option<ProposalId> {
     })
 }
 
+/// In a proposal's folder, what the tasks that made its needs said they
+/// left undone, a line each.
+pub(crate) const LEFT_FILE: &str = "left.md";
+
+/// What the task titled `title` said it left undone in `result`: a
+/// coder's caveats, another agent's findings on its own work, each a line
+/// that names the task.
+pub(crate) fn left_undone(title: &str, result: &TaskResult) -> Vec<String> {
+    let said: Vec<String> = match &result.report {
+        Some(TaskReport::Code(report)) => report.caveats.clone(),
+        Some(TaskReport::Checked(report)) => report
+            .findings
+            .iter()
+            .map(|found| format!("{}: {}", found.part, found.problem))
+            .collect(),
+        None => Vec::new(),
+    };
+    said.iter()
+        .map(|line| format!("{title}: {}", line.trim()))
+        .collect()
+}
+
+impl super::Proposals {
+    /// Keep `left`, what a task that made one of the proposal `id`'s needs
+    /// left undone, with what earlier ones did. One that can't be written
+    /// is done without: the task's own report has it.
+    pub(crate) fn keep_left(&self, id: &ProposalId, left: &[String]) {
+        if left.is_empty() {
+            return;
+        }
+        let mut all = self.left(id);
+        all.extend(left.iter().map(|line| line.replace('\n', " ")));
+        let _ = std::fs::create_dir_all(self.folder(id));
+        let _ = std::fs::write(self.folder(id).join(LEFT_FILE), all.join("\n"));
+    }
+
+    /// What the tasks that made the proposal `id`'s needs left undone, a
+    /// line each.
+    pub(crate) fn left(&self, id: &ProposalId) -> Vec<String> {
+        let kept = std::fs::read_to_string(self.folder(id).join(LEFT_FILE)).unwrap_or_default();
+        kept.lines().map(str::to_owned).collect()
+    }
+}
+
 /// What making a proposal's needs came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Made {
@@ -77,6 +124,8 @@ enum Step {
         task: String,
         /// Whether it adds the app's live view client.
         live_view: bool,
+        /// The items whose values the code is to read once it is done.
+        reads: Vec<String>,
     },
 }
 
@@ -143,6 +192,36 @@ fn sketched_field(field: &FieldSketch) -> Value {
     made
 }
 
+/// What a task whose code is to read the values of the items `reads` is
+/// told after its own words: where each one's values go, so that a panel
+/// that edits them changes what the code reads. Nothing when it reads
+/// none.
+pub(crate) fn bound_how(reads: &[String]) -> String {
+    if reads.is_empty() {
+        return String::new();
+    }
+    let each: Vec<String> = reads
+        .iter()
+        .map(|key| {
+            let (kind, id) = key.split_once('/').unwrap_or((key, ""));
+            let file = polywright_context::bound::values_path(kind, id);
+            format!(
+                "- {key}: its values file is `{file}`, a JSON object of its fields that you \
+                 write with the values the items input gives; or each value is a constant \
+                 marked `polywright: {key}.<field>`."
+            )
+        })
+        .collect();
+    format!(
+        "\n\nThe code reads these items' values the one way your rules give for a project \
+         like this, a values file it loads or constants marked for PolyWright, and never \
+         from `.polywright/`. PolyWright keeps that file or constant in step when the user \
+         edits the item, and the task is done only when each item is bound one of those \
+         ways:\n{}",
+        each.join("\n")
+    )
+}
+
 /// The links `item` was sketched with, as a save takes them.
 pub(crate) fn linked(item: &ItemSketch) -> Vec<ItemLinks> {
     item.linked()
@@ -170,6 +249,24 @@ impl Service {
         field
             .map(|field| Map::from_iter([(field.to_owned(), json!(name))]))
             .unwrap_or_default()
+    }
+
+    /// The kind `id`, which a proposal just added, counts as one the
+    /// project's panels were planned with: the panel the user is building
+    /// is for it, so they are not then asked whether to update the panels
+    /// for it ([`Service::offer_panel_update`]).
+    fn kind_planned(&self, id: &str) {
+        let Some(mut jobs) = self.store.load_jobs().ok().flatten() else {
+            return;
+        };
+        let added = Seen {
+            kinds: vec![id.to_owned()],
+            agents: Vec::new(),
+        };
+        jobs.offered = jobs.offered.with(&added);
+        if let Err(error) = self.store.save_jobs(&jobs) {
+            self.store_failed(&error);
+        }
     }
 
     /// Save the item `kind`/`id` with `fields` and `links`.
@@ -207,6 +304,9 @@ impl Service {
             NeedFirst::Kind { id, fields, why } => {
                 let kind = sketched_kind(id, fields, why);
                 let saved = self.save_kinds(&[kind], true);
+                if saved.is_ok() {
+                    self.kind_planned(id);
+                }
                 Step::Done(saved.map_err(|error| error.to_string()))
             }
             NeedFirst::Items { kind, items, .. } => Step::Done(self.save_sketched(kind, items)),
@@ -221,11 +321,13 @@ impl Service {
                 specialist,
                 title,
                 what,
+                reads,
             } => Step::Task {
                 agent: specialist.clone(),
                 title: title.clone(),
-                task: what.clone(),
+                task: format!("{what}{}", bound_how(reads)),
                 live_view: false,
+                reads: reads.clone(),
             },
             NeedFirst::LiveView { command, why } => {
                 let argv = self.command_argv(command);
@@ -241,6 +343,7 @@ impl Service {
                     title: format!("Add a live view to {command}"),
                     task,
                     live_view: true,
+                    reads: Vec::new(),
                 }
             }
         }
@@ -282,9 +385,10 @@ impl Service {
                     title,
                     task,
                     live_view,
+                    reads,
                 } => {
                     let asked = (agent.as_str(), title.as_str(), task, live_view);
-                    let task = self.start_need(proposal, asked, conversation);
+                    let task = self.start_need(proposal, asked, reads, conversation);
                     return task.map(Made::Waiting).map_err(stopped);
                 }
             }
@@ -295,16 +399,23 @@ impl Service {
 
     /// Start the task that makes a need of `proposal`, in `conversation`:
     /// `agent` doing `task`, titled `title`, adding a live view client
-    /// when `live_view`.
+    /// when `live_view`, about the items `reads`.
     fn start_need(
         self: &Arc<Self>,
         proposal: &PanelProposal,
         (agent, title, task, live_view): (&str, &str, String, bool),
+        reads: Vec<String>,
         conversation: &ConversationId,
     ) -> Result<TaskId, String> {
         let definition = self.item_agent(agent, conversation)?;
         let mut args = setup_args(agent, title, task);
         args.live_view = live_view;
+        // The items whose values the code is to read are the task's own:
+        // it is handed them as any task about items is.
+        args.items = reads;
+        if let Some(problem) = self.items_problem(&args) {
+            return Err(problem);
+        }
         args.constraints = vec![format!("{MAKES}{}.", proposal.id.0)];
         let context = self.call_context(&args, proposal.words.clone());
         let launched = self.launch_refusing(Launch {

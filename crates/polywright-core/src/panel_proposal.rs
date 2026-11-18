@@ -261,6 +261,11 @@ pub enum NeedFirst {
         title: String,
         /// What it is to do.
         what: String,
+        /// The items whose values the project's code is to read once it
+        /// is done, by key: the task is handed them and where their
+        /// values go, and is done only when each is bound to the code.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reads: Vec<String>,
     },
 }
 
@@ -288,6 +293,7 @@ impl NeedFirst {
                 specialist,
                 title,
                 what,
+                ..
             } => format!("{title}, by {specialist}: {what}"),
         }
     }

@@ -131,7 +131,7 @@ fn set_proposal() -> ToolSpec {
                 },
                 "needs_first": {
                     "type": "array",
-                    "description": "What the project lacks that the panel needs. Each is made first, in this order, when the user presses Build it, which approves them all: write exactly what will be made. Each entry is one of five needs, named by `need`, with that need's fields: kind (id, fields, why): a kind of item the project does not keep; items (kind, items, why): items to make, of a kind the project keeps or a kind need above; command (id, title, argv, why): a command the project has no command item for; live_view (command, why): the app drawing live into the panel, through a small client added to it that does nothing unless PolyWright launches it; task (specialist, title, what): work for one of the project's agents, such as making the code read the values the panel edits.",
+                    "description": "What the project lacks that the panel needs. Each is made first, in this order, when the user presses Build it, which approves them all: write exactly what will be made. Each entry is one of five needs, named by `need`, with that need's fields: kind (id, fields, why): a kind of item the project does not keep; items (kind, items, why): items to make, of a kind the project keeps or a kind need above; command (id, title, argv, why): a command the project has no command item for; live_view (command, why): the app drawing live into the panel, through a small client added to it that does nothing unless PolyWright launches it; task (specialist, title, what, reads): work for one of the project's agents, such as making the code read the values the panel edits.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -172,6 +172,7 @@ fn set_proposal() -> ToolSpec {
                             "command": {"type": "string", "description": "live_view: the command that runs the app, by key (command/<id>): one the project has, or a command need above."},
                             "specialist": {"type": "string", "description": "task: the agent, by id: one `kinds` lists, or a built-in."},
                             "what": {"type": "string", "description": "task: what it is to do, bounded, in a few sentences."},
+                            "reads": {"type": "array", "items": {"type": "string"}, "description": "task: the items whose values the code is to read once the task is done, by key (kind/id), each one the project has or one listed before the task. The agent is handed them and where their values go, and the build stops if the code does not end up reading them."},
                             "why": {"type": "string", "description": "kind, items, command, live_view: why the panel needs it, in a sentence the user reads."}
                         },
                         "required": ["need"],

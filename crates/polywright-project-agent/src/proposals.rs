@@ -160,7 +160,7 @@ impl Proposals {
 
     /// The folder of the proposal `id`: its id as a file name, so one
     /// written by hand can name no place outside the proposals' folder.
-    fn folder(&self, id: &ProposalId) -> PathBuf {
+    pub(crate) fn folder(&self, id: &ProposalId) -> PathBuf {
         let name: String =
             id.0.chars()
                 .map(|c| match c {

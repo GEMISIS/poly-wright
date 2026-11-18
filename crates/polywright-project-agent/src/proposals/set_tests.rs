@@ -212,6 +212,7 @@ fn what_a_set_needs_first_is_listed_once_and_bound_by_every_panel() {
         specialist: "coder".to_owned(),
         title: "Read the props".to_owned(),
         what: "Load them.".to_owned(),
+        reads: Vec::new(),
     };
     let needs = vec![task.clone(), prop_kind(), play_command()];
     let first = PanelProposal {
@@ -571,6 +572,7 @@ fn a_set_s_need_that_fails_stops_the_set_and_one_that_is_made_goes_on() {
         specialist: "coder".to_owned(),
         title: "Read the shots".to_owned(),
         what: "Load them.".to_owned(),
+        reads: Vec::new(),
     };
     let needing = PanelProposal {
         brief: Some(brief_of("shots", vec![coder])),
@@ -634,7 +636,7 @@ fn a_build_s_end_for_a_proposal_that_is_gone_touches_nothing() {
         message: "no".to_owned(),
     };
     for status in [TaskStatus::Succeeded, failed] {
-        service.build_ended(&ended, &status);
+        service.build_ended(&ended, &status, &Default::default());
         assert_eq!(states(&unit), [("shots".to_owned(), ProposalState::Open)]);
     }
 }

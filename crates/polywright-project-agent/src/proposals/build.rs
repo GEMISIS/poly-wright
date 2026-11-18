@@ -27,7 +27,7 @@ use polywright_context::stage::StagedRun;
 use polywright_core::TaskId;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_core::panel_proposal::{PanelProposal, ProposalBrief, ProposalId, ProposalState};
-use polywright_core::task::{TaskRecord, TaskStatus};
+use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::Subject;
 use serde_json::{Value, json};
 
@@ -64,6 +64,22 @@ pub(crate) fn built_by(constraints: &[String]) -> Option<ProposalId> {
         let id = line.strip_prefix(BUILDS)?.trim_end_matches('.');
         Some(ProposalId(id.to_owned()))
     })
+}
+
+/// What the build is told after its own words when making what the
+/// proposal needs first left something undone (`left`, a line each), so
+/// its report says what the panel shows that is not there yet. Nothing
+/// when nothing was.
+pub(crate) fn left_said(left: &[String]) -> String {
+    if left.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nMaking what the proposal needs first left this undone, as the agents that made \
+         it said. Change nothing for it; where a part of the panel shows or edits something \
+         it names, say so in `left_out`, in the user's terms:\n- {}",
+        left.join("\n- ")
+    )
 }
 
 /// What the build's one writer is told: the brief its plan entry holds.
@@ -199,6 +215,10 @@ impl Service {
                 brief.panel_id
             ),
         };
+        let task = format!(
+            "{task}{}",
+            left_said(&self.panels.proposals.left(&proposal.id))
+        );
         let mut args = setup_args(PANEL_DESIGNER, &title, task);
         args.constraints = vec![format!("{BUILDS}{}.", proposal.id.0)];
         if proposal.reworks.is_none() {
@@ -280,8 +300,17 @@ impl Service {
     /// A designer task ended `status`: when it built a proposal, the
     /// proposal is done and forgotten once its panel was added, and open
     /// again, as it was, when the build failed or was stopped.
-    pub(crate) fn build_ended(self: &Arc<Self>, record: &TaskRecord, status: &TaskStatus) {
+    pub(crate) fn build_ended(
+        self: &Arc<Self>,
+        record: &TaskRecord,
+        status: &TaskStatus,
+        result: &TaskResult,
+    ) {
         if let Some(id) = made_by(&record.constraints) {
+            if *status == TaskStatus::Succeeded {
+                let left = super::needs::left_undone(&record.title, result);
+                self.panels.proposals.keep_left(&id, &left);
+            }
             return self.need_ended(&id, status);
         }
         let Some(id) = built_by(&record.constraints) else {
