@@ -1,13 +1,21 @@
-//! `view.text_doc`: prose or code.
+//! `view.text_doc`: prose, a screenplay or code.
 //!
-//! The text is a field of the bound item (the `field` prop, else the first
-//! of the usual names), a single field, or a plain value. With a
-//! `language` prop it is code, in mono on an inset well, as is a project
-//! file whose extension isn't prose's (`scripts/player.gd`, not
-//! `README.md`: live run 7's scripts read in a proportional font);
-//! otherwise it is Markdown. With `ctl.text_edit` attached, and an item whose edit policy
-//! permits it, it can be edited in a text area; the edit is committed
-//! when the area loses focus and reported, never written here.
+//! The text is a field of the bound item (the one its `ctl.text_edit`
+//! names, else the `field` prop, else the first of the usual names), a
+//! single field, or a plain value. With a `language` prop it is code, in
+//! mono on an inset well, as is a project file whose extension isn't
+//! prose's (`scripts/player.gd`, not `README.md`: live run 7's scripts
+//! read in a proportional font); otherwise it reads as its `format` prop
+//! says ([`Format`]): Markdown, plain text, or a screenplay laid out as a
+//! script page. With `ctl.text_edit` attached, and an item whose edit
+//! policy permits it, it can be written in a text area; the edit is
+//! committed when the area loses focus and reported, never written here.
+//!
+//! It says what it is and what it wants: its field's name stands over it
+//! (from the data, never a prop: the catalog refuses a component a title
+//! of its own), and while its text is empty the box says what to write
+//! and the page says nothing is written yet (issue #407: an empty
+//! screenplay was a blank panel that changed colour between its tabs).
 
 use std::sync::Arc;
 
@@ -17,7 +25,7 @@ use panel_spec::slice::{ModelSlice, MutationKind, SliceItem, SlicePart};
 use serde_json::{Value, json};
 
 use crate::controls::{self, settled};
-use crate::fields::lookup;
+use crate::fields::{humanize, lookup};
 use crate::mdparse::{self, Block, Span};
 use crate::states;
 use crate::theme::Theme;
@@ -27,8 +35,13 @@ use crate::view::{
 
 /// The fields a document is looked for in, when the `field` prop names none.
 pub const DOC_FIELDS: [&str; 5] = ["text", "body", "content", "description", "notes"];
-/// What the tabs of an editable document say.
-pub const MODES: [&str; 2] = ["Edit", "Preview"];
+/// What the tabs of an editable document say: where it is written, and
+/// where it is read as it will look.
+pub const MODES: [&str; 2] = ["Write", "Read"];
+/// What an empty text's box says, when nothing says what to put in it.
+pub const WRITE_HERE: &str = "Write here";
+/// What an empty text says where it is read.
+pub const NOTHING_WRITTEN: &str = "Nothing written yet";
 /// How many lines a document filling its pane shows at least.
 pub const READ_LINES: f32 = 8.0;
 
@@ -41,9 +54,14 @@ struct Source {
     text: String,
     /// The item and JSON Pointer to edit, when it is a field of an item.
     target: Option<(String, String)>,
+    /// The field it is, by name, when it is one.
+    field: Option<String>,
+    /// The kind of the item it is a field of, when the slice says.
+    kind: Option<String>,
     /// Whether the item's edit policy permits editing it.
     permitted: bool,
-    /// Identifies what the text is now, so a draft is dropped when it moves.
+    /// Identifies where the text lives, so a draft is dropped when the
+    /// view moves to another item or field.
     base: Value,
     /// For a project file read as an item, the SHA-256 of the file as it
     /// is now: an edit saves its whole text, from that version.
@@ -91,12 +109,47 @@ fn is_code_file(slice: &ModelSlice) -> bool {
     ext.is_some_and(|(stem, ext)| !stem.is_empty() && !PROSE.contains(&ext.as_str()))
 }
 
-/// Where `slice` keeps its text, or `None` if it has none.
-fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
+/// How a document reads (code, or what its `format` prop says).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// Code, as written, in mono on a well.
+    Code,
+    /// Markdown (the default).
+    Markdown,
+    /// As written, wrapped.
+    Plain,
+    /// Plain screenplay text, laid out as a script page
+    /// ([`crate::screenplay`]).
+    Screenplay,
+}
+
+impl Format {
+    /// How `slice` reads with `props`: code with a `language` or for a
+    /// file of code, else as `format` says.
+    fn of(slice: &ModelSlice, props: &Props<'_>) -> Self {
+        if props.str("language").is_some() || is_code_file(slice) {
+            return Self::Code;
+        }
+        match props.str("format") {
+            Some("plain") => Self::Plain,
+            Some("screenplay") => Self::Screenplay,
+            _ => Self::Markdown,
+        }
+    }
+
+    /// Whether it is written in mono: code, and a screenplay, whose
+    /// lines are told apart by where they stand.
+    fn mono(self) -> bool {
+        matches!(self, Self::Code | Self::Screenplay)
+    }
+}
+
+/// Where `slice` keeps its text, or `None` if it has none; of an item,
+/// in `field` when it names one.
+fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
     match slice {
         ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => {
-            let field = props
-                .str("field")
+            let field = field
                 .map(str::to_owned)
                 .or_else(|| {
                     DOC_FIELDS
@@ -116,10 +169,12 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
                 .unwrap_or_default()
                 .to_owned();
             Some(Source {
-                base: json!({"key": item.key, "version": item.version, "field": field}),
+                base: json!({"key": item.key, "field": field}),
                 target: Some((item.key.clone(), pointer)),
                 permitted: item.policy.permits(MutationKind::SetField),
                 file: file_sha(item),
+                kind: Some(item.kind.clone()),
+                field: Some(field),
                 text,
             })
         }
@@ -128,8 +183,10 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
                 .as_str()
                 .map_or_else(|| value.to_string(), str::to_owned),
             target: Some((item.clone(), path.clone())),
+            field: path.rsplit('/').next().map(str::to_owned),
+            kind: None,
             permitted: true,
-            base: json!({"key": item, "path": path, "value": value}),
+            base: json!({"key": item, "path": path}),
             file: None,
         }),
         ModelSlice::Value { value } => Some(Source {
@@ -137,8 +194,10 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
                 .as_str()
                 .map_or_else(|| value.to_string(), str::to_owned),
             target: None,
+            field: None,
+            kind: None,
             permitted: false,
-            base: value.clone(),
+            base: Value::Null,
             file: None,
         }),
         _ => None,
@@ -147,7 +206,65 @@ fn source(slice: &ModelSlice, props: &Props<'_>) -> Option<Source> {
 
 /// The text `slice` holds (for a view that shows it another way).
 pub fn text_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
-    source(slice, props).map(|source| source.text)
+    source(slice, props.str("field")).map(|source| source.text)
+}
+
+/// What a text's kind says of it.
+#[derive(Default)]
+struct Said {
+    /// What it is called: its field's `title`, else the field's name in
+    /// words (the rule a form labels its fields by). `None` for a text
+    /// that is no field.
+    label: Option<String>,
+    /// What to put in it: its piece's hint
+    /// ([`panel_spec::piece::PIECES_MARK`]).
+    hint: Option<String>,
+}
+
+/// What `source`'s kind says of its text, as `host` knows the kind.
+fn said(host: &dyn crate::view::ViewHost, source: &Source) -> Said {
+    let Some(field) = source.field.as_deref().filter(|field| !field.is_empty()) else {
+        return Said::default();
+    };
+    let schema = source
+        .kind
+        .as_deref()
+        .and_then(|kind| host.kind_schema(kind));
+    let title = schema
+        .as_ref()
+        .and_then(|schema| schema.pointer(&format!("/properties/{field}/title")))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let hint = panel_spec::piece::notes(schema.as_ref())
+        .remove(field)
+        .and_then(|note| note.hint);
+    Said {
+        label: Some(title.unwrap_or_else(|| humanize(field))),
+        hint,
+    }
+}
+
+/// An empty text, where it is read: a quiet line, and what to put in it
+/// when something says.
+fn nothing_written(ui: &mut Ui, theme: &Theme, hint: Option<&str>) {
+    states::empty(ui, theme, NOTHING_WRITTEN);
+    if let Some(hint) = hint {
+        ui.vertical_centered(|ui| {
+            let text = egui::RichText::new(hint)
+                .size(theme.caption_size)
+                .color(theme.text_tertiary);
+            ui.add(egui::Label::new(text).wrap());
+        });
+    }
+}
+
+/// A caption over the text: the file it is, or the field.
+fn caption(ui: &mut Ui, theme: &Theme, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(theme.caption_size)
+            .color(theme.text_secondary),
+    );
 }
 
 impl ViewComponent for TextDoc {
@@ -166,34 +283,49 @@ impl ViewComponent for TextDoc {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return ViewResponse::default();
         }
-        let Some(source) = source(slice, props) else {
+        // The field its pack edits is the one it shows.
+        let field = cx.needs.text_field.as_deref().or(props.str("field"));
+        let Some(source) = source(slice, field) else {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
         let top = ui.cursor().top();
+        let said = said(cx.host, &source);
         // A project file says which it is: in a grid of files, nothing
         // else does (live run 10's Code & Data tab).
-        if let Some(path) = file_path(slice) {
-            ui.label(
-                egui::RichText::new(path)
-                    .size(cx.theme.caption_size)
-                    .color(cx.theme.text_secondary),
-            );
+        let path = file_path(slice);
+        if let Some(path) = path {
+            caption(ui, cx.theme, path);
         }
+        // Any other text says which field it is, beside its tabs when it
+        // has them: an editor gives no line of its room to its name.
+        let label = said.label.as_deref().filter(|_| path.is_none());
+        let hint = props.str("hint").or(said.hint.as_deref());
         let editable = cx.needs.edits && source.permitted && source.target.is_some();
-        if state.get("base") != Some(&source.base) {
-            *state = json!({"base": source.base, "mode": 0});
-        }
+        // The tab chosen is the view's, kept through a save and from one
+        // item to the next; a draft is its item's and field's.
         let mode = state.get("mode").and_then(Value::as_u64).unwrap_or(0);
+        if state.get("base") != Some(&source.base) {
+            *state = json!({"base": source.base, "mode": mode});
+        }
+        if editable || label.is_some() {
+            ui.horizontal(|ui| {
+                if let Some(label) = label {
+                    caption(ui, cx.theme, label);
+                }
+                if editable {
+                    let mut at = mode as usize;
+                    let labels: Vec<String> = MODES.iter().map(|m| (*m).to_owned()).collect();
+                    if controls::tabs(ui, cx.id.with("mode"), &labels, &mut at).changed() {
+                        state["mode"] = json!(at);
+                    }
+                }
+            });
+        }
         if editable {
-            let mut at = mode as usize;
-            let labels: Vec<String> = MODES.iter().map(|m| (*m).to_owned()).collect();
-            if controls::tabs(ui, cx.id.with("mode"), &labels, &mut at).changed() {
-                state["mode"] = json!(at);
-            }
             ui.add_space(cx.theme.gap);
         }
-        let code = props.str("language").is_some() || is_code_file(slice);
+        let format = Format::of(slice, props);
         if let (true, 0, Some(target)) = (editable, mode, source.target.clone()) {
             // The editor grows: in its pane it needs what stands over it
             // and its rows at least, for the pane to be sized by it: in an
@@ -201,11 +333,18 @@ impl ViewComponent for TextDoc {
             // run 13's Godot Build & Code).
             let rows = ui.text_style_height(&egui::TextStyle::Monospace) * controls::TEXT_ROWS;
             crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + rows);
-            return edit(ui, cx, &source, target, code, state);
+            let look = (format.mono(), hint.unwrap_or(WRITE_HERE));
+            return edit(ui, cx, &source, target, look, state);
         }
-        let read = |ui: &mut Ui| match code {
-            true => code_block(ui, cx.theme, &source.text),
-            false => markdown(ui, cx.theme, &source.text),
+        if source.text.trim().is_empty() {
+            nothing_written(ui, cx.theme, hint);
+            return ViewResponse::default();
+        }
+        let read = |ui: &mut Ui| match format {
+            Format::Code => code_block(ui, cx.theme, &source.text),
+            Format::Markdown => markdown(ui, cx.theme, &source.text),
+            Format::Plain => plain(ui, cx.theme, &source.text),
+            Format::Screenplay => script::screenplay(ui, cx.theme, &source.text),
         };
         // Filling its pane, a document grows: it needs a few lines and
         // scrolls its own past the pane's height.
@@ -229,47 +368,55 @@ impl ViewComponent for TextDoc {
 }
 
 /// The text area editing `source`, its draft kept in `state`: what was
-/// typed, from which version of a file, and what was last saved. An edit
-/// is reported once, when the area loses focus. A draft is dropped once
-/// the text is what it says (it was saved), and, for a file, once the
-/// file moved under a draft no longer being typed into: that draft was
-/// saved and refused, and what was refused is kept by the host to settle.
-/// `code` is edited in mono.
+/// typed, from which version of a file, what was last sent to be saved
+/// and the text last seen. An edit is reported once, when the area loses
+/// focus. A draft is dropped once the text is what it says (it was
+/// saved); once a field's text became something this view neither holds
+/// nor sent (someone else changed it: what the item says is what is
+/// shown), while a save of its own landing under a newer draft leaves
+/// the draft be; and, for a file, once the file moved under a draft no
+/// longer being typed into: that draft was saved and refused, and what
+/// was refused is kept by the host to settle. With `mono` it is edited
+/// in mono, and empty it says `placeholder`.
 fn edit(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     source: &Source,
     (item, path): (String, String),
-    code: bool,
+    (mono, placeholder): (bool, &str),
     state: &mut ComponentState,
 ) -> ViewResponse {
     let mut out = ViewResponse::default();
     let id = cx.id.with("edit");
     let typing = ui.memory(|memory| memory.has_focus(id));
-    let draft = state.get("draft").and_then(Value::as_str);
-    let from = state.get("from").and_then(Value::as_str);
-    let saved = draft == Some(source.text.as_str());
+    let now = Some(source.text.as_str());
+    let held = |name: &str| state.get(name).and_then(Value::as_str);
+    let (draft, from) = (held("draft"), held("from"));
+    let saved = draft == now;
     let moved = !typing && source.file.is_some() && from != source.file.as_deref();
-    if (saved || (draft.is_some() && moved))
+    let changed = held("seen").is_some_and(|seen| Some(seen) != now);
+    let outside = source.file.is_none() && changed && held("sent") != now;
+    if (saved || outside || (draft.is_some() && moved))
         && let Some(kept) = state.as_object_mut()
     {
         for key in ["draft", "from", "sent"] {
             kept.remove(key);
         }
     }
+    state["seen"] = json!(source.text);
     let mut text = state
         .get("draft")
         .and_then(Value::as_str)
         .unwrap_or(&source.text)
         .to_owned();
     // Code is edited in the mono it is shown in.
-    if code {
+    if mono {
         ui.style_mut().override_font_id = Some(cx.theme.mono());
     }
     // In a slot of its own, the editor is the slot's height.
     let response = match cx.fill {
-        true => controls::text_area_filling(ui, id, &mut text),
-        false => controls::text_field(ui, id, "", "", true, &mut text),
+        true => controls::text_area_filling(ui, id, placeholder, &mut text),
+        false => controls::text_field(ui, id, "", placeholder, true, &mut text),
     };
     if response.changed() {
         if state.get("draft").is_none() {
@@ -311,6 +458,14 @@ pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
                 .color(theme.text);
             ui.add(egui::Label::new(text).wrap());
         });
+}
+
+/// Text as written, wrapped to the room.
+pub fn plain(ui: &mut Ui, theme: &Theme, text: &str) {
+    let text = egui::RichText::new(text)
+        .font(theme.font(theme.body_size))
+        .color(theme.text);
+    ui.add(egui::Label::new(text).wrap());
 }
 
 /// Rendered Markdown.
@@ -436,9 +591,59 @@ fn item(ui: &mut Ui, theme: &Theme, marker: &str, spans: &[Span]) {
     });
 }
 
-/// One wrapped block of runs: code in mono on a soft tint, bold brighter,
-/// italics slanted, links accented, images as their alt text.
+/// Whether a link to `url` opens when clicked: a web page or an email
+/// address, never a file or another program's scheme.
+pub fn opens(url: &str) -> bool {
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+}
+
+/// Whether `span` is a link that opens ([`opens`]).
+fn is_open_link(span: &Span) -> bool {
+    matches!(span, Span::Link { url, .. } if opens(url))
+}
+
+/// One wrapped block of runs: code in mono on a soft tint, bold in the
+/// host's bold face (brighter where it has none), italics slanted, links
+/// accented, images as their alt text. A link that opens ([`opens`]) is
+/// a link to press, in the flow of the text; it opens in the browser.
 fn runs(ui: &mut Ui, theme: &Theme, spans: &[Span], font: &egui::FontId) {
+    let bold = theme.strong_font(ui.ctx(), font.size);
+    if !spans.iter().any(is_open_link) {
+        ui.add(egui::Label::new(job(theme, spans, font, bold.as_ref())).wrap());
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.visuals_mut().hyperlink_color = theme.accent;
+        // A row is a line of the text, so a link sits on the line the
+        // words around it are on, not in the middle of a control's height.
+        let line = ui.fonts_mut(|fonts| fonts.row_height(font));
+        ui.set_row_height(line);
+        // Each link on its own, the text between them as it was.
+        for run in spans.chunk_by(|a, b| !is_open_link(a) && !is_open_link(b)) {
+            match &run[0] {
+                Span::Link { text, url } if opens(url) => {
+                    let text = egui::RichText::new(text).font(font.clone());
+                    ui.add(egui::Hyperlink::from_label_and_url(text, url).open_in_new_tab(true));
+                }
+                _ => {
+                    ui.add(egui::Label::new(job(theme, run, font, bold.as_ref())).wrap());
+                }
+            }
+        }
+    });
+}
+
+/// `spans` as one run of text in `font`, bold in `bold` when there is
+/// such a face.
+fn job(
+    theme: &Theme,
+    spans: &[Span],
+    font: &egui::FontId,
+    bold: Option<&egui::FontId>,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     for span in spans {
         let mut format = TextFormat::simple(font.clone(), theme.text);
@@ -450,6 +655,7 @@ fn runs(ui: &mut Ui, theme: &Theme, spans: &[Span], font: &egui::FontId) {
             }
             Span::Strong(text) => {
                 format.color = theme.text.gamma_multiply(1.1);
+                format.font_id = bold.unwrap_or(font).clone();
                 text.clone()
             }
             Span::Emphasis(text) => {
@@ -465,8 +671,10 @@ fn runs(ui: &mut Ui, theme: &Theme, spans: &[Span], font: &egui::FontId) {
         };
         job.append(&text, 0.0, format);
     }
-    ui.add(egui::Label::new(job).wrap());
+    job
 }
+
+mod script;
 
 #[cfg(test)]
 mod tests;

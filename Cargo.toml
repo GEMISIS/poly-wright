@@ -29,7 +29,7 @@ members = [
 # gallery` and `cargo xtask render`. The model bake-off (tools/bakeoff) talks
 # HTTP to OpenRouter with the owner's key, so it stays out of the app and its
 # coverage gate the same way; run it with `cargo xtask bakeoff`.
-exclude = ["tools/gallery", "tools/render", "tools/bakeoff"]
+exclude = ["tools/gallery", "tools/render", "tools/bakeoff", "tools/demos"]
 
 [workspace.package]
 version = "0.1.0"

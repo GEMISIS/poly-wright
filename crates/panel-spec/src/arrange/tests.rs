@@ -342,6 +342,7 @@ components:
       item: $beat
     props:
       field: screenplay
+      format: screenplay
       language: fountain
     controllers:
       - pack: ctl.text_edit
@@ -1424,10 +1425,10 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
         given(
             doc(),
             "text.doc",
-            json!({"language": "fountain", "format": "screenplay", "field": "other"}),
+            json!({"language": "fountain", "format": "screenplay", "sparkle": 3, "field": "other"}),
             "view.text_doc"
         ),
-        json!({"language": "fountain"})
+        json!({"language": "fountain", "format": "screenplay"})
     );
     // A value the prop can't hold is dropped.
     let picture = || file("art", &["image/png"], "");

@@ -31,10 +31,11 @@ impl Place<'_> {
         }
     }
 
-    /// The hint an empty text shows: the column's name in a cell.
+    /// The hint an empty text shows: in a form what to put in it, when
+    /// its kind says ([`Field::hint`]); the column's name in a cell.
     fn hint<'f>(&self, field: &'f Field) -> &'f str {
         match self {
-            Place::Form => "",
+            Place::Form => field.hint.as_deref().unwrap_or_default(),
             Place::Cell(_) => &field.label,
         }
     }

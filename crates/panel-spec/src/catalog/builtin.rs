@@ -116,6 +116,10 @@ pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
     }
 }
 
+/// The ways `view.text_doc` reads its text (its `format` prop), the
+/// default first.
+pub const TEXT_FORMATS: [&str; 3] = ["markdown", "plain", "screenplay"];
+
 /// Every built-in component.
 pub fn components() -> Vec<ComponentSpec> {
     let none = empty_object_schema;
@@ -193,12 +197,31 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.text_doc",
-            "Prose or code: a document, a text field, or a text file",
+            "Prose, a screenplay or code: a document, a text field, or a text file; headed by \
+             its field's name, and empty it says what to write",
             one_of(vec![Shape::Document, record(), Shape::asset("text/*")]),
             object(
                 json!({
                     "field": named("field:text", "The text field shown"),
-                    "language": {"type": "string"}
+                    "language": {
+                        "type": "string",
+                        "description": "Code in this language: shown in mono, as written"
+                    },
+                    "format": {
+                        "enum": TEXT_FORMATS,
+                        "description": "How its text reads: markdown (default), plain (as \
+                                        written), or screenplay (plain screenplay text laid \
+                                        out as a script page: INT./EXT. scene headings, a \
+                                        character's name in capitals over what they say, \
+                                        transitions ending TO:)"
+                    },
+                    "hint": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "What its empty text says to write (default: the \
+                                        field's own hint in its kind)"
+                    }
                 }),
                 &[],
             ),

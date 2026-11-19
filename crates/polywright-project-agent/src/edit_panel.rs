@@ -176,7 +176,7 @@ impl Service {
 
     /// Check the spec `doc` of the panel `id` and save it as a new version
     /// by `by`, summarized `summary`: its new hash, or what kept it.
-    fn save_doc(
+    pub(crate) fn save_doc(
         &self,
         id: &str,
         storage: PanelStorage,
@@ -212,11 +212,25 @@ impl Service {
 
 /// Why a changed spec wasn't saved.
 #[derive(Debug)]
-enum Saving {
+pub(crate) enum Saving {
     /// It doesn't check.
     Check(Vec<PanelError>),
     /// Its file couldn't be written.
     Write(String),
+}
+
+impl Saving {
+    /// Why the panel `id` wasn't saved, in a sentence.
+    pub(crate) fn said(&self, id: &str) -> String {
+        match self {
+            Self::Check(errors) => {
+                let problems: Vec<&str> =
+                    errors.iter().map(|error| error.message.as_str()).collect();
+                format!("the panel \"{id}\" doesn't check: {}", problems.join("; "))
+            }
+            Self::Write(error) => format!("PolyWright couldn't save the panel \"{id}\": {error}"),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -57,3 +57,10 @@ fn type_is_proportional_and_code_is_mono() {
     assert_eq!(theme.mono().size, theme.mono_size);
     assert_eq!(theme.mono().family, egui::FontFamily::Monospace);
 }
+
+#[test]
+fn bold_has_a_face_only_where_the_host_names_one() {
+    let ctx = egui::Context::default();
+    assert_eq!(Theme::dark().strong, None);
+    assert_eq!(Theme::dark().strong_font(&ctx, 13.0), None);
+}

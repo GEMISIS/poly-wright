@@ -93,7 +93,7 @@ fn a_new_kind_is_made_with_every_shape_of_piece() {
         "Made the kind Beat. Its pieces: name (short text), screenplay (long text), minutes \
          (number), order (whole number), done (yes or no), act (choice), moods (tags), ideas \
          (list of lines), table (rows), extra (data), cast (links), reference (any file), \
-         mood_board (image file)."
+         mood_board (image file). It has a panel of its own, \"beat\"."
     );
     let beat = kind_of(&unit, "beat");
     assert_eq!(beat.description, "One story beat.");

@@ -2,7 +2,7 @@
 //! palette and type scale. [`Theme::dark`] and [`Theme::light`] are the
 //! standalone defaults.
 
-use egui::{Color32, FontId};
+use egui::{Color32, FontFamily, FontId};
 
 /// Colors, sizes and spacing for one appearance.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +68,9 @@ pub struct Theme {
     pub heading_size: f32,
     /// Title text size.
     pub title_size: f32,
+    /// The family that draws bold text, when the host has one: bold in a
+    /// document is then that weight. With none it is only brighter.
+    pub strong: Option<FontFamily>,
 }
 
 impl Theme {
@@ -109,6 +112,7 @@ impl Theme {
             caption_size: 11.0,
             heading_size: 15.0,
             title_size: 19.0,
+            strong: None,
         }
     }
 
@@ -173,6 +177,15 @@ impl Theme {
     /// Proportional type at `size`.
     pub fn font(&self, size: f32) -> FontId {
         FontId::proportional(size)
+    }
+
+    /// Bold type at `size`: the host's bold family ([`Theme::strong`]),
+    /// when it has one and `ctx` has its fonts; `None` when bold has no
+    /// face of its own here.
+    pub fn strong_font(&self, ctx: &egui::Context, size: f32) -> Option<FontId> {
+        let family = self.strong.as_ref()?;
+        ctx.fonts(|fonts| fonts.families().contains(family))
+            .then(|| FontId::new(size, family.clone()))
     }
 
     /// Monospace type at the theme's mono size.

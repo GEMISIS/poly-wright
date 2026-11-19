@@ -284,7 +284,10 @@ pub fn packs() -> Vec<PackSpec> {
             &["view.text_doc"],
             &[SetField, SetFileText],
             Some(one_of(vec![Shape::Document, record()])),
-            field("field:text", "The text field it edits"),
+            field(
+                "field:text",
+                "The text field it edits and its document shows (default: the document's field)",
+            ),
         ),
         on_view(pack(
             "ctl.pixel_edit",
