@@ -355,12 +355,16 @@ impl PanelView {
         // scrolls inside it: scrolled with the card, its edge left and
         // what scrolled ran up to the pane's edge bare (live run 11's
         // Level Editor fields).
-        let lone = match layout {
-            Layout::Single(slot) => self.lone_instance(slot),
+        // The parts of one item's area are one column on one card, which
+        // scrolls them together.
+        let column = self.column_of(layout);
+        let lone = match (&column, layout) {
+            (None, Layout::Single(slot)) => self.lone_instance(slot),
             _ => None,
         };
-        let (need, (holds, showing)) = match &lone {
-            Some(instance) => {
+        let (need, (holds, showing)) = match (&column, &lone) {
+            (Some(parts), _) => self.column_in(&mut child, host, (parts, &path), theme, out),
+            (None, Some(instance)) => {
                 // Its view is told its share of the first screen as what
                 // of its pane is past it, taken from the room it has.
                 let room = Room::Pane(share.map(|share| rect.height() - share));
@@ -387,7 +391,7 @@ impl PanelView {
                 let need = held::need(&mut self.held, &instance.id, subject, rect.width(), need);
                 (need, shown)
             }
-            None => {
+            (None, None) => {
                 let height = rect.height();
                 let scrolled = egui::ScrollArea::vertical()
                     .id_salt(("pane", &path))

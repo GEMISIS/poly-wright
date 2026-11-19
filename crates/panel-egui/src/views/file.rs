@@ -6,9 +6,12 @@
 //! beneath, [`MAX_LINES`] at most, saying so when there are more. A slot
 //! with no file yet says [`NOT_MADE`], as the media views do. It shows and
 //! nothing else: a file is made by its agent's button and opened in the
-//! app that reads it.
+//! app that reads it. As a part of an item's area
+//! ([`panel_spec::catalog::SECTION`]) it leaves what it is called to the
+//! area, which says it over every part alike.
 
 use egui::{Margin, Stroke, Ui};
+use panel_spec::catalog::SECTION;
 use panel_spec::schema::humanize;
 use panel_spec::slice::{ModelSlice, SlicePart, split_slot};
 
@@ -125,7 +128,11 @@ impl ViewComponent for FileView {
             .map_or_else(|| humanize(split_slot(&part.slot).0), str::to_owned);
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(label).color(theme.text).strong());
+            // As a part of an item's area it is called so over it, as
+            // every part is.
+            if props.str(SECTION).is_none() {
+                ui.label(egui::RichText::new(label).color(theme.text).strong());
+            }
             if !is_made(&part) {
                 ui.label(quiet(NOT_MADE.to_owned()));
                 return;

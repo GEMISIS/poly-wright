@@ -136,3 +136,18 @@ fn empty_pending_and_wrong_slices_say_so() {
             .is_some()
     );
 }
+
+#[test]
+fn as_a_part_of_an_items_area_it_leaves_what_it_is_called_to_the_area() {
+    // The area says what each part is called over it, a file as a picture.
+    let pdf = made("papers/tides.pdf", "application/pdf", 2765, None);
+    let props = json!({"label": "The paper", "section": "next", "section_label": "The paper"});
+    let bench = ViewBench::new(paper(Some(pdf))).props(props);
+    let harness = view_harness(FileView, bench, size());
+    assert!(harness.query_by_label("The paper").is_none());
+    assert!(
+        harness
+            .query_by_label("tides.pdf · application/pdf · 2.7 KB")
+            .is_some()
+    );
+}

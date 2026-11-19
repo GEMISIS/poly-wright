@@ -235,6 +235,11 @@ impl PanelView {
         theme: &Theme,
         out: &mut FrameOutput,
     ) -> Need {
+        // The parts of one item's area are one column, whatever they are
+        // laid out as.
+        if let Some(parts) = self.column_of(layout) {
+            return self.column(ui, host, &parts, theme, out);
+        }
         match layout {
             // Templates are expanded before drawing; one left over says so
             // instead of leaving a blank.
@@ -520,11 +525,24 @@ impl PanelView {
                 }
                 let props = Props::new(&instance.props);
                 cutoff::enter(ui, &instance.id, &self.title_of(instance));
-                (response, drawn) = match pinned {
+                (response, drawn) = match (self.vacant(instance, &slice), pinned) {
+                    // A part of an item's area whose file isn't made says
+                    // so in a line, with nothing to zoom or play: the
+                    // button that makes it comes right under.
+                    (Some(line), _) => {
+                        let start = ui.cursor().top();
+                        ui.label(egui::RichText::new(line).color(theme.text_tertiary));
+                        let taken = ui.min_rect().bottom() - start;
+                        let said = ViewResponse {
+                            inert: true,
+                            ..ViewResponse::default()
+                        };
+                        (said, [taken; 2])
+                    }
                     // A view taller than the room it is left scrolls in
                     // it, so the controls pinned under it stay in view
                     // (and it is cut off: its pane was sized short).
-                    Some(height) => {
+                    (None, Some(height)) => {
                         let height = height.max(crate::view::whole_height(ui, id));
                         let shown = egui::ScrollArea::vertical()
                             .id_salt(id.with("pinned view"))
@@ -539,7 +557,7 @@ impl PanelView {
                         cutoff::report(ui, &cut, natural, taken);
                         (shown.inner, [taken, natural])
                     }
-                    None => {
+                    (None, None) => {
                         let start = ui.cursor().top();
                         let response = view.render(ui, &cx, &slice, &props, &mut state);
                         let taken = (ui.min_rect().bottom() - start).max(0.0);
@@ -768,8 +786,11 @@ impl PanelView {
     }
 }
 
+mod column;
 mod header;
 mod panes;
+
+pub use column::{BAR_OPACITY, BAR_ROOM, COLUMN_LEAST, is_vacant, vacant_line};
 
 pub(crate) use header::HeaderPlaces;
 pub use panes::{

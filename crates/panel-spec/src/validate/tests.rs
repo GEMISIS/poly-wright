@@ -963,8 +963,8 @@ fn a_prop_a_component_does_not_take_is_refused_with_what_it_takes_and_a_title_wi
     assert_eq!(
         titled.message,
         "props/title: the property \"title\" is not allowed; it takes caption, columns, \
-         extensions; a component has no title of its own: the panel's `title` names what it \
-         shows, and where it shares the panel, put it in a tab, whose `title` heads it \
+         extensions, lead; a component has no title of its own: the panel's `title` names what \
+         it shows, and where it shares the panel, put it in a tab, whose `title` heads it \
          (`{tabs: [{title: Files, content: files}, ...]}`)"
     );
     assert_eq!(titled.suggestions, ["delete props.title"]);
@@ -972,7 +972,8 @@ fn a_prop_a_component_does_not_take_is_refused_with_what_it_takes_and_a_title_wi
     let other = table("{ rows: 3 }");
     assert_eq!(
         other.message,
-        "props/rows: the property \"rows\" is not allowed; it takes caption, columns, extensions"
+        "props/rows: the property \"rows\" is not allowed; it takes caption, columns, \
+         extensions, lead"
     );
     assert!(other.suggestions.is_empty(), "{other:?}");
     // Set by a binding: what it takes, then the note.
@@ -982,8 +983,8 @@ fn a_prop_a_component_does_not_take_is_refused_with_what_it_takes_and_a_title_wi
     assert_eq!(
         bound.message,
         "view.table has no prop \"title\" for a binding to set; it takes caption, columns, \
-         extensions; a component has no title of its own: the panel's `title` names what it \
-         shows, and where it shares the panel, put it in a tab, whose `title` heads it \
+         extensions, lead; a component has no title of its own: the panel's `title` names what \
+         it shows, and where it shares the panel, put it in a tab, whose `title` heads it \
          (`{tabs: [{title: Files, content: files}, ...]}`)"
     );
     let catalog = Catalog::builtin();

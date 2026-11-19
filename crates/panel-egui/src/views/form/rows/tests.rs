@@ -431,12 +431,12 @@ fn a_wide_form_gives_the_table_a_line_of_its_own() {
     let mut schema = tileset_schema();
     schema["x-order"] = json!(["tile_size", "tiles", "pixel_art"]);
     let fields = from_schema(&schema);
-    let keys: Vec<Vec<&str>> = lines(&fields, 3)
+    let keys: Vec<Vec<&str>> = lines(&fields, 3, false)
         .iter()
         .map(|line| line.iter().map(|field| field.key.as_str()).collect())
         .collect();
     assert_eq!(keys, [vec!["tile_size"], vec!["tiles"], vec!["pixel_art"]]);
-    let keys: Vec<usize> = lines(&fields, 1).iter().map(Vec::len).collect();
+    let keys: Vec<usize> = lines(&fields, 1, false).iter().map(Vec::len).collect();
     assert_eq!(keys, [1, 1, 1]);
 }
 
@@ -501,7 +501,7 @@ fn each_kind_of_cell_commits_its_value() {
 fn a_list_of_strings_in_a_cell_removes_an_entry() {
     let list = json!([{"notes": ["x, y", "z"]}]);
     let mut harness = view_harness(FieldGrid, every_kind(list), egui::vec2(1200.0, 700.0));
-    harness.get_all_by_label("Remove").next().unwrap().click();
+    harness.get_by_label("Remove Notes 1, entry 1").click();
     harness.run_ok();
     assert_eq!(last(&harness, "/list")[0]["notes"], json!(["z"]));
 }

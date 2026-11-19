@@ -11,6 +11,7 @@
 //! [`ViewResponse`], never written here.
 
 use egui::{Id, Margin, Ui, vec2};
+use panel_spec::catalog::{SECTION, SECTION_NEXT};
 use panel_spec::length;
 use panel_spec::schema::plain::plain;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
@@ -74,17 +75,20 @@ impl ViewComponent for FieldGrid {
         // run 9's Tuning tab: the hero's and the enemy's speeds in two
         // cards that looked the same; and a form of a kind with no name,
         // which showed the same blank fields whichever item was picked).
+        // A part of an item's area never does: the area names its item
+        // once, over all of its parts.
         let named = fields
             .iter()
             .any(|field| TITLE_FIELDS.contains(&field.key.as_str()));
-        if !named {
+        if !named && props.str(SECTION).is_none() {
             ui.label(
                 egui::RichText::new(item_title(item))
                     .size(cx.theme.heading_size)
                     .color(cx.theme.text),
             );
         }
-        draw_fields(ui, cx, item, &fields, state)
+        let area = props.str(SECTION).is_some();
+        draw_fields(ui, cx, (item, area), &fields, state)
     }
 }
 
@@ -108,7 +112,6 @@ impl ViewComponent for ItemCard {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
-        let theme = cx.theme;
         let mut fields = fields_of(cx, item);
         let asked = props.strings("fields");
         if asked.is_empty() {
@@ -118,32 +121,43 @@ impl ViewComponent for ItemCard {
         } else {
             pick(&mut fields, &asked);
         }
-        ui.horizontal_top(|ui| {
-            // An item with no picture has no placeholder for one: its
-            // title says what it is (live run 10's level card drew a "P").
-            if picture_part(item, "").is_some() {
-                thumbnail(ui, cx, item, "", 72.0);
-            }
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new(item_title(item))
-                        .size(theme.heading_size)
-                        .color(theme.text),
-                );
-                let mut caption = format!("{} · {}", item.kind, item.key);
-                if item.policy != panel_spec::EditPolicy::Authored {
-                    caption.push_str(&format!(" · {}", item.policy.name()));
-                }
-                ui.label(
-                    egui::RichText::new(caption)
-                        .size(theme.caption_size)
-                        .color(theme.text_tertiary),
-                );
-            });
-        });
-        ui.add_space(theme.field_gap);
-        draw_fields(ui, cx, item, &fields, state)
+        // A card that carries an item's area on is headed by the area.
+        if props.str(SECTION) != Some(SECTION_NEXT) {
+            card_head(ui, cx, item);
+        }
+        let area = props.str(SECTION).is_some();
+        draw_fields(ui, cx, (item, area), &fields, state)
     }
+}
+
+/// What heads an item's card: its picture when it has one, its title, and
+/// under it its kind, key and (when it isn't authored) how it may change.
+fn card_head(ui: &mut Ui, cx: &ViewCx<'_>, item: &SliceItem) {
+    let theme = cx.theme;
+    ui.horizontal_top(|ui| {
+        // An item with no picture has no placeholder for one: its
+        // title says what it is (live run 10's level card drew a "P").
+        if picture_part(item, "").is_some() {
+            thumbnail(ui, cx, item, "", 72.0);
+        }
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new(item_title(item))
+                    .size(theme.heading_size)
+                    .color(theme.text),
+            );
+            let mut caption = format!("{} · {}", item.kind, item.key);
+            if item.policy != panel_spec::EditPolicy::Authored {
+                caption.push_str(&format!(" · {}", item.policy.name()));
+            }
+            ui.label(
+                egui::RichText::new(caption)
+                    .size(theme.caption_size)
+                    .color(theme.text_tertiary),
+            );
+        });
+    });
+    ui.add_space(theme.field_gap);
 }
 
 /// The fields of `item`: its kind's schema, or its own values' shape.
@@ -171,10 +185,12 @@ fn pick(fields: &mut Vec<Field>, names: &[String]) {
 pub(crate) const LOCKED_FIX: &str = "Fix its binding from the item's card to edit it here";
 
 /// Draw `fields` of `item`, read-only or as inputs, and report the edits.
+/// As a part of an item's `area`, prose takes a line of the form to
+/// itself ([`is_wide`]).
 fn draw_fields(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
-    item: &SliceItem,
+    (item, area): (&SliceItem, bool),
     fields: &[Field],
     state: &mut ComponentState,
 ) -> ViewResponse {
@@ -201,8 +217,8 @@ fn draw_fields(
     let column = (width - gap * (across - 1) as f32) / across as f32;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = cx.theme.field_gap;
-        for row in lines(fields, across) {
-            if across == 1 || is_wide(row[0]) {
+        for row in lines(fields, across, area) {
+            if across == 1 || is_wide(row[0], area) {
                 grid.field(ui, row[0]);
                 continue;
             }
@@ -223,18 +239,20 @@ fn draw_fields(
 }
 
 /// Whether `field` takes a line of the form to itself, however wide the
-/// form: a table of rows needs the room for its columns.
-fn is_wide(field: &Field) -> bool {
-    matches!(field.kind, FieldKind::Rows(_))
+/// form: a table of rows needs the room for its columns, and in an
+/// item's `area` prose reads across the form, not down a third of it
+/// beside nothing (a form a panel places by itself keeps its columns).
+fn is_wide(field: &Field, area: bool) -> bool {
+    matches!(field.kind, FieldKind::Rows(_)) || (area && field.multiline)
 }
 
-/// `fields` in lines of up to `across`, each wide one ([`is_wide`]) on a
-/// line of its own, in order.
-fn lines(fields: &[Field], across: usize) -> Vec<Vec<&Field>> {
+/// `fields` in lines of up to `across`, each wide one ([`is_wide`], in an
+/// item's `area` or not) on a line of its own, in order.
+fn lines(fields: &[Field], across: usize, area: bool) -> Vec<Vec<&Field>> {
     let mut out = Vec::new();
     let mut line = Vec::new();
     for field in fields {
-        if is_wide(field) {
+        if is_wide(field, area) {
             if !line.is_empty() {
                 out.push(std::mem::take(&mut line));
             }

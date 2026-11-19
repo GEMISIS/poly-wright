@@ -516,7 +516,7 @@ fn nesting(schema: &Value) -> usize {
 fn every_tool_schema_is_one_a_model_api_takes() {
     // Model APIs refuse a schema that refers back to itself (Anthropic's,
     // Meta's) or nests past ten levels (Meta's). A panel's arrangement,
-    // whose areas hold areas once, is the deepest.
+    // whose areas hold areas that hold areas, is the deepest.
     let catalog = catalog();
     let tools = catalog
         .project_agent
@@ -532,7 +532,7 @@ fn every_tool_schema_is_one_a_model_api_takes() {
             spec.name
         );
         assert!(
-            nesting(&spec.parameters) <= 8,
+            nesting(&spec.parameters) <= panel_spec::arrange::SCHEMA_DEPTH,
             "{} nests shallowly",
             spec.name
         );

@@ -249,6 +249,13 @@ pub fn packs() -> Vec<PackSpec> {
                         "additionalProperties": false
                     },
                     "label": label,
+                    "tip": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "A line shown on hover, such as who does the work \
+                                        when the label says what is done"
+                    },
                     "halo": {"type": "number", "minimum": 0},
                     "pieces": {
                         "enum": ["remake", "missing", "add"],
