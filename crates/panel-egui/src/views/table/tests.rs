@@ -226,6 +226,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             files: false,
             default: None,
             lead: false,
+            own: false,
         },
         Column {
             spec: "t".into(),
@@ -236,6 +237,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             files: false,
             default: None,
             lead: false,
+            own: false,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None, false), [0, 1, 2]);
@@ -544,6 +546,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         files: false,
         default: None,
         lead: false,
+        own: false,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -703,6 +706,7 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             files: false,
             default: None,
             lead: false,
+            own: false,
         })
         .collect()
 }
@@ -738,6 +742,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 files: false,
                 default: None,
                 lead: false,
+                own: false,
             })
             .to_vec(),
         Some(&schema),
@@ -1266,4 +1271,89 @@ fn a_cell_of_an_unset_field_shows_what_the_form_shows() {
     // The form beside it says the same.
     let harness = view_harness(crate::views::FieldGrid, bench, size());
     assert!(harness.query_by_label("100 hp").is_some());
+}
+
+#[test]
+fn a_table_told_what_leads_it_puts_no_title_in_front_and_a_kinds_own_field_wins() {
+    // A track's `key` is its musical key, and a finding is known by its
+    // claim: the built-in columns of those names never stand in for them.
+    let mut host = crate::tests::FakeHost::brand();
+    host.schemas.insert(
+        "track".into(),
+        json!({"type": "object", "properties": {
+            "claim": {"type": "string"},
+            "key": {"enum": ["A minor", "C major"]},
+            "kind": {"type": "string"}
+        }}),
+    );
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &host,
+        id: egui::Id::unique("t"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        screen: None,
+        kind: Some("track"),
+    };
+    let bass = item(
+        "track",
+        "bass",
+        json!({"claim": "Low end", "key": "A minor"}),
+    );
+    let unset = item("track", "keys", json!({"claim": "Chords"}));
+    let items = [bass.clone(), unset.clone()];
+    let specs = |columns: &[Column]| -> Vec<String> {
+        columns.iter().map(|column| column.spec.clone()).collect()
+    };
+    // Led by its claim: no title in front. Told nothing, or a lead it
+    // doesn't show, the title leads as ever.
+    let led = columns_for(
+        &props(json!({"columns": ["claim", "kind"], "lead": "claim"})),
+        &cx,
+        &items,
+    );
+    assert_eq!(specs(&led), ["claim", "kind"]);
+    for told in [
+        json!({"columns": ["claim", "kind"]}),
+        json!({"columns": ["claim", "kind"], "lead": "mood"}),
+    ] {
+        let columns = columns_for(&props(told), &cx, &items);
+        assert_eq!(specs(&columns), ["title", "claim", "kind"]);
+    }
+    // The kind's own key and kind are what their columns show: the value,
+    // or nothing where it is unset, never the item's key or kind.
+    let own = columns_for(
+        &props(json!({"columns": ["claim", "key", "kind"], "lead": "claim"})),
+        &cx,
+        &items,
+    );
+    assert!(own[1].own && own[2].own);
+    assert_eq!(shown(&bass, &own[1]), "A minor");
+    assert_eq!(shown(&unset, &own[1]), "");
+    assert_eq!(shown(&unset, &own[2]), "");
+    // With no schema to say, an item that holds the field shows it, and
+    // one that doesn't its key.
+    assert_eq!(cell(&bass, "key"), "A minor");
+    assert_eq!(cell(&unset, "key"), "track/keys");
+    let kinded = item("track", "x", json!({"kind": "loop"}));
+    assert_eq!(cell(&kinded, "kind"), "loop");
+    assert_eq!(cell(&bass, "kind"), "track");
+    // A kind with no such field keeps the built-in.
+    let plain = ViewCx { kind: None, ..cx };
+    let asset = item("brand_asset", "a", json!({"title": "A"}));
+    let built_in = columns_for(
+        &props(json!({"columns": ["key", "title"]})),
+        &plain,
+        std::slice::from_ref(&asset),
+    );
+    assert!(!built_in[0].own);
+    assert_eq!(shown(&asset, &built_in[0]), "brand_asset/a");
 }

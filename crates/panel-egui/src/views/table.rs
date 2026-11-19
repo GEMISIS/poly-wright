@@ -1,7 +1,8 @@
 //! `view.table`: items as rows.
 //!
 //! Columns come from the `columns` prop (with the title in front when it
-//! names nothing that says which item a row is), else the title and the
+//! names nothing that says which item a row is: its key, a title-like
+//! field, or the column its `lead` prop names), else the title and the
 //! first few short fields of the kind's schema, else of the items' own
 //! values. A column named
 //! `part_status:<slot>` shows whether that file is "made" or "not made
@@ -10,6 +11,7 @@
 //! click sorts, and with `ctl.arrange` a row drags to a new place.
 
 use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
+use panel_spec::catalog::{BUILT_IN_COLUMNS, LEAD_COLUMN};
 use panel_spec::slice::{ModelSlice, PartStatus, SliceItem};
 use serde_json::{Value, json};
 
@@ -86,6 +88,10 @@ pub struct Column {
     /// Whether it leads the table: a row with nothing in it is called by its
     /// title ([`item_title`]) instead, so a row always says which item it is.
     pub lead: bool,
+    /// Whether the kind's schema has a field of this name: its value is
+    /// what is shown, never the built-in column of the same name (a
+    /// track's `key` is its musical key, not the item's).
+    pub own: bool,
 }
 
 /// The units a count of bytes is read in, smallest first.
@@ -105,6 +111,7 @@ pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
             Column {
                 unit: field.and_then(|field| field.unit.clone()),
                 default: field.and_then(|field| field.default.clone()),
+                own: field.is_some(),
                 numeric: field.is_some_and(|field| {
                     matches!(field.kind, FieldKind::Number | FieldKind::Integer)
                 }),
@@ -223,10 +230,13 @@ pub fn human_size(bytes: u64) -> String {
 pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
     let mut named = props.strings("columns");
     let files = bound_to(cx, FILE_KIND);
+    // The column the panel says each row is known by (a finding's claim).
+    let lead = props.str(LEAD_COLUMN);
     let specs: Vec<String> = if named.is_empty() {
         automatic(cx, items, files)
     } else {
-        if !named.iter().any(|spec| is_identity(spec, files)) {
+        let says = |spec: &String| is_identity(spec, files) || Some(spec.as_str()) == lead;
+        if !named.iter().any(says) {
             named.insert(0, "title".to_owned());
         }
         named
@@ -245,6 +255,7 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             files,
             default: None,
             lead: false,
+            own: false,
         })
         .collect();
     let columns = columns
@@ -325,8 +336,11 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem], files: bool) -> Vec<String> {
 /// column's rows are files or the item is one.
 fn cell_of(item: &SliceItem, column: &Column) -> String {
     let file = column.files || item.kind == FILE_KIND;
+    let own = column.own && BUILT_IN_COLUMNS[..2].contains(&column.spec.as_str());
     let text = match (item.fields.get(&column.spec), &column.default) {
         (None, Some(default)) => value_text(&column.spec, Some(default)),
+        // The kind's own field, where a built-in column has its name.
+        (value, _) if own => value_text(&column.spec, value),
         _ => cell_as(item, &column.spec, file),
     };
     match column.lead && text.trim().is_empty() {
@@ -351,8 +365,9 @@ fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
             .to_owned();
     }
     match spec {
-        "key" => item.key.clone(),
-        "kind" => item.kind.clone(),
+        // A field of the item wins over the built-in of its name.
+        "key" if !item.fields.contains_key(spec) => item.key.clone(),
+        "kind" if !item.fields.contains_key(spec) => item.kind.clone(),
         "title" if !item.fields.contains_key("title") => item_title(item),
         // A file by its path, so its folder shows (live run 12's code
         // list read "player.gd").

@@ -222,6 +222,53 @@ impl FieldSort {
     }
 }
 
+/// The prop that makes a component a part of an item's area, one of
+/// [`SECTIONS`]: an arrangement's `item` area compiles to several
+/// components (a form, a picture, a document), and a panel draws the ones
+/// so marked as one column that scrolls together, the item named once.
+pub const SECTION: &str = "section";
+
+/// What [`SECTION`] may say: the part that starts an item's area under the
+/// item's name, the one that starts it with no name over it (its own
+/// fields say it), and each part that carries it on.
+pub const SECTIONS: [&str; 3] = [SECTION_HEADED, SECTION_FIRST, SECTION_NEXT];
+
+/// The [`SECTION`] of the part that starts an item's area under its name.
+pub const SECTION_HEADED: &str = "headed";
+
+/// The [`SECTION`] of the part that starts an item's area unnamed.
+pub const SECTION_FIRST: &str = "first";
+
+/// The [`SECTION`] of a part that carries an item's area on.
+pub const SECTION_NEXT: &str = "next";
+
+/// The prop naming the field a headed item's area is named by.
+pub const SECTION_TITLE: &str = "section_title";
+
+/// The prop saying what a part of an item's area is called.
+pub const SECTION_LABEL: &str = "section_label";
+
+/// The components that may be a part of an item's area: the ones whose
+/// props take [`SECTION`].
+pub const SECTIONED: [&str; 12] = [
+    "view.field_grid",
+    "view.item_card",
+    "view.text_doc",
+    "view.diagram",
+    "view.image_canvas",
+    "view.animation",
+    "view.gallery",
+    "view.tile_grid",
+    "view.audio",
+    "view.video",
+    "view.model3d",
+    "view.file",
+];
+
+/// The table prop naming the column that says which item a row is, when
+/// it is none of the built-in ones.
+pub const LEAD_COLUMN: &str = "lead";
+
 /// The columns a table shows of every item, whatever its kind's fields.
 pub const BUILT_IN_COLUMNS: [&str; 3] = ["key", "kind", "title"];
 

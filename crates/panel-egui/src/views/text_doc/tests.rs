@@ -678,3 +678,72 @@ fn bold_is_the_host_s_bold_face_where_it_has_one() {
     });
     assert_eq!(family_of(&harness, "heavy"), egui::FontFamily::Proportional);
 }
+
+/// The box a document is written in, when it is where it is written.
+fn editor<'a>(
+    harness: &'a egui_kittest::Harness<'static, ViewBench>,
+) -> Option<egui_kittest::Node<'a>> {
+    let found = harness.query_by_role(Role::MultilineTextInput);
+    found.or_else(|| harness.query_by_role(Role::TextInput))
+}
+
+#[test]
+fn a_piece_of_an_items_area_opens_read_with_something_in_it_and_write_when_empty() {
+    assert_eq!(open_mode("Words", false), 1);
+    assert_eq!(open_mode(" \n", false), 0);
+    assert_eq!(open_mode("Words", true), 0);
+    assert_eq!(open_mode("", true), 0);
+    let piece = |text: &str, more: Value| {
+        let mut props = json!({"field": "body", "section": "next"});
+        let more = more.as_object().cloned().unwrap_or_default();
+        props.as_object_mut().unwrap().extend(more);
+        editable(doc(json!({"body": text}))).props(props)
+    };
+    let other = |id: &str, text: &str| ModelSlice::Item {
+        item: item("doc", id, json!({"body": text})),
+    };
+    let writes = |harness: &egui_kittest::Harness<'static, ViewBench>| editor(harness).is_some();
+    // Something written: it is read. The same text in a document a panel
+    // places by itself, or as code, opens where it is written.
+    let mut harness = view_harness(TextDoc, piece("Words", json!({})), size());
+    assert!(!writes(&harness));
+    assert!(harness.query_by_label("Words").is_some());
+    let alone = editable(doc(json!({"body": "Words"}))).props(json!({"field": "body"}));
+    assert!(writes(&view_harness(TextDoc, alone, size())));
+    let code = piece("fn main() {}", json!({"language": "rust"}));
+    assert!(writes(&view_harness(TextDoc, code, size())));
+    // The next item has none: it is written; and back.
+    harness.state_mut().slice = other("blank", "");
+    harness.run_ok();
+    assert!(writes(&harness));
+    harness.state_mut().slice = other("full", "More words");
+    harness.run_ok();
+    assert!(!writes(&harness));
+
+    // Typed into, an empty text stays where it is written once its save
+    // lands, and opens read again only for another item.
+    let mut harness = view_harness(TextDoc, piece("", json!({})), size());
+    editor(&harness).unwrap().focus();
+    harness.run_ok();
+    editor(&harness).unwrap().type_text("Draft");
+    harness.run_ok();
+    bump(&mut harness, 2, "body", "Draft");
+    assert!(harness.text_input("Draft").is_some());
+    harness.state_mut().slice = other("full", "More words");
+    harness.run_ok();
+    assert!(!writes(&harness));
+
+    // A tab chosen sticks, from one item to the next.
+    harness.get_by_label("Write").click();
+    harness.run_ok();
+    assert!(harness.text_input("More words").is_some());
+    harness.state_mut().slice = other("readme", "Words");
+    harness.run_ok();
+    assert!(harness.text_input("Words").is_some());
+    harness.get_by_label("Read").click();
+    harness.run_ok();
+    harness.state_mut().slice = other("blank", "");
+    harness.run_ok();
+    assert!(!writes(&harness));
+    assert!(harness.query_by_label(NOTHING_WRITTEN).is_some());
+}

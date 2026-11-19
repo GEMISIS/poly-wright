@@ -20,8 +20,9 @@ mod need;
 mod scope;
 
 pub use draw::{
-    COMFORTABLE_PANE, LAYOUT_STATE, LOOK_ONLY, MIN_CELL, MIN_PANE, PANE_INSET, UNKNOWN_PANE,
-    columns_that_fit, pane_heights, pane_widths, row_heights, set_tab, side_height,
+    BAR_OPACITY, BAR_ROOM, COLUMN_LEAST, COMFORTABLE_PANE, LAYOUT_STATE, LOOK_ONLY, MIN_CELL,
+    MIN_PANE, PANE_INSET, UNKNOWN_PANE, columns_that_fit, is_vacant, pane_heights, pane_widths,
+    row_heights, set_tab, side_height, vacant_line,
 };
 pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, Need, pane_least};
 

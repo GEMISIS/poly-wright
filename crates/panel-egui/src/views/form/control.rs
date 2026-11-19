@@ -173,8 +173,18 @@ pub fn chips(
     Edit::when(chosen_after(options, chosen, &picked), changed, changed)
 }
 
-/// A list of strings: a field per entry with Remove, then Add. Each entry
-/// is edited on its own, so one holding a comma is never split.
+/// What the control at the end of a line of a list of strings says: it
+/// takes the line out.
+pub const REMOVE: &str = "×";
+/// What the button under a list of strings says.
+pub const ADD: &str = "Add";
+/// The widest a line of a list of strings gets in a form: a line is a
+/// name or a short phrase, and its remove control stays beside it.
+pub const MAX_LINE: f32 = 420.0;
+
+/// A list of strings: its label once, a field per line with a small
+/// remove control at its end, then Add. Each line is edited on its own,
+/// so one holding a comma is never split.
 pub fn strings(
     ui: &mut Ui,
     field: &Field,
@@ -193,25 +203,36 @@ pub fn strings(
     if !label.is_empty() {
         ui.label(label);
     }
+    // What a screen reader calls each line: `Checkpoints 2` in a form,
+    // `Notes 1, entry 2` in a table's cell.
+    let called = |at: usize| match place {
+        Place::Form => format!("{} {}", field.label, at + 1),
+        Place::Cell(name) => format!("{name}, entry {}", at + 1),
+    };
+    // The remove control's width, so the line's field takes what is left.
+    let spacing = ui.spacing();
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let end = crate::fit::natural(ui, REMOVE, font) + spacing.button_padding.x * 2.0;
+    let room = ui.available_width() - end - spacing.item_spacing.x;
+    let width = match place {
+        Place::Form => room.min(MAX_LINE),
+        Place::Cell(_) => room,
+    };
     for (at, entry) in items.iter_mut().enumerate() {
-        ui.horizontal_wrapped(|ui| {
-            if controls::button(ui, "Remove", controls::ButtonStyle::Plain, true).clicked() {
-                removed = Some(at);
-            }
-            let response = match place {
-                Place::Form => {
-                    let label = format!("{label} {}", at + 1);
-                    controls::text_field(ui, id.with(at), &label, "", false, entry)
-                }
-                Place::Cell(name) => {
-                    let response =
-                        controls::text_field(ui, id.with(at), "", &field.label, false, entry);
-                    named(ui, &response, &format!("{name}, entry {}", at + 1));
-                    response
-                }
-            };
+        ui.horizontal(|ui| {
+            let line = called(at);
+            let edit = egui::TextEdit::singleline(entry)
+                .id(id.with(at))
+                .desired_width(width.max(0.0));
+            let response = ui.add(edit);
+            named(ui, &response, &line);
             changed |= response.changed();
             commit |= settled(&response);
+            let remove = controls::button(ui, REMOVE, controls::ButtonStyle::Plain, true);
+            named(ui, &remove, &format!("Remove {line}"));
+            if remove.on_hover_text("Remove").clicked() {
+                removed = Some(at);
+            }
         });
     }
     if let Some(at) = removed {
@@ -219,7 +240,7 @@ pub fn strings(
         changed = true;
         commit = true;
     }
-    if controls::button(ui, "Add", controls::ButtonStyle::Plain, true).clicked() {
+    if controls::button(ui, ADD, controls::ButtonStyle::Secondary, true).clicked() {
         items.push(String::new());
         changed = true;
     }

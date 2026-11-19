@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
+use panel_spec::catalog::SECTION;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem, SlicePart};
 use serde_json::{Value, json};
 
@@ -44,6 +45,17 @@ pub const WRITE_HERE: &str = "Write here";
 pub const NOTHING_WRITTEN: &str = "Nothing written yet";
 /// How many lines a document filling its pane shows at least.
 pub const READ_LINES: f32 = 8.0;
+/// Where the view's state keeps that its text was typed into here, for
+/// as long as it shows that text.
+const WRITING: &str = "writing";
+
+/// The tab (of [`MODES`]) a document opens on when nobody chose one: where
+/// it is read when it has `text`, where it is written when it has none or
+/// is being written (`writing`: typed into here, or code, or a document
+/// that is no piece of an item's area, which open as they always did).
+pub fn open_mode(text: &str, writing: bool) -> u64 {
+    u64::from(!writing && !text.trim().is_empty())
+}
 
 /// `view.text_doc`.
 pub struct TextDoc;
@@ -304,10 +316,21 @@ impl ViewComponent for TextDoc {
         let editable = cx.needs.edits && source.permitted && source.target.is_some();
         // The tab chosen is the view's, kept through a save and from one
         // item to the next; a draft is its item's and field's.
-        let mode = state.get("mode").and_then(Value::as_u64).unwrap_or(0);
+        let chosen = state.get("mode").and_then(Value::as_u64);
         if state.get("base") != Some(&source.base) {
-            *state = json!({"base": source.base, "mode": mode});
+            *state = json!({"base": source.base});
+            if let Some(chosen) = chosen {
+                state["mode"] = json!(chosen);
+            }
         }
+        // With no tab chosen, a piece of an item's area that has something
+        // is read and an empty one written; one being written here stays
+        // so once saved. Code, and a document a panel places by itself,
+        // open where they are written.
+        let format = Format::of(slice, props);
+        let piece = props.str(SECTION).is_some() && format != Format::Code;
+        let writing = state.get(WRITING).is_some() || !piece;
+        let mode = chosen.unwrap_or(open_mode(&source.text, writing));
         if editable || label.is_some() {
             ui.horizontal(|ui| {
                 if let Some(label) = label {
@@ -325,7 +348,6 @@ impl ViewComponent for TextDoc {
         if editable {
             ui.add_space(cx.theme.gap);
         }
-        let format = Format::of(slice, props);
         if let (true, 0, Some(target)) = (editable, mode, source.target.clone()) {
             // The editor grows: in its pane it needs what stands over it
             // and its rows at least, for the pane to be sized by it: in an
@@ -423,6 +445,8 @@ fn edit(
             state["from"] = json!(source.file);
         }
         state["draft"] = json!(text);
+        // Written here: it stays where it is written once it is saved.
+        state[WRITING] = json!(true);
     }
     let sent = state.get("sent").and_then(Value::as_str) == Some(text.as_str());
     if !settled(&response) || text == source.text || sent {

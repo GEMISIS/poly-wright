@@ -568,6 +568,60 @@ fn book(out: &Path) -> Result<()> {
     demo.finish()
 }
 
+/// A project with what the others lack: an item whose picture isn't made
+/// (with the agent that makes it), a kind with no items yet, and areas
+/// nested two levels.
+fn atlas(out: &Path) -> Result<()> {
+    let mut demo = Demo::new(out, "atlas", "Coast Atlas", "A walker's atlas of a coast.")?;
+    demo.kind(
+        "place",
+        "Place",
+        "Somewhere worth stopping.",
+        vec![
+            short("name", "What it is called."),
+            choice("region", "Which stretch of coast.", &["north", "bay", "south"]),
+            file("photo", "How it looks.", "image/*", Some(("image@1", json!({"width": 320, "height": 240})))),
+            long("notes", "What to know before going.", "Tides, paths, where to leave the car."),
+            piece("sightings", DataType::TextList, "What was seen there."),
+        ],
+    )?;
+    demo.kind(
+        "route",
+        "Route",
+        "A walk between places.",
+        vec![
+            short("name", "What the walk is called."),
+            link("places", "Where it passes.", "place", true),
+            number("distance", "How far, in kilometres.", false),
+        ],
+    )?;
+    demo.register()?;
+    demo.agents.push(ArrangeAgent {
+        id: "photographer".to_owned(),
+        name: "Photographer".to_owned(),
+        makes: vec![("place".to_owned(), "photo".to_owned())],
+    });
+    demo.agents.push(ArrangeAgent {
+        id: "scribe".to_owned(),
+        name: "Scribe".to_owned(),
+        makes: vec![("place".to_owned(), "notes".to_owned())],
+    });
+    demo.item("place", "arch", json!({"name": "The sea arch", "region": "north", "notes": "", "sightings": ["Seals", "A peregrine"]}), &[])?;
+    demo.item("place", "harbour", json!({"name": "Old harbour", "region": "bay", "notes": "Park by the lifeboat station.", "sightings": []}), &[])?;
+    demo.file("place/harbour", "photo", "places/harbour-photo.png", &picture(320, 240, [120, 170, 200], [70, 90, 100], 0.4))?;
+    demo.panel(&arrangement("atlas", "Atlas", "Places and the walks between them.", "columns", vec![
+        area(json!({"layout": "rows", "areas": [
+            {"list": "place", "as": "gallery"},
+            {"list": "route", "as": "table"}
+        ]})),
+        area(json!({"layout": "rows", "areas": [
+            {"item": "place"},
+            {"layout": "columns", "areas": [{"item": "route"}, "history"]}
+        ]})),
+    ]))?;
+    demo.finish()
+}
+
 fn main() -> Result<()> {
     let out = std::env::args()
         .nth(1)
@@ -579,5 +633,6 @@ fn main() -> Result<()> {
     song(&out)?;
     research(&out)?;
     book(&out)?;
+    atlas(&out)?;
     Ok(())
 }

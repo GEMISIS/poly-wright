@@ -694,11 +694,23 @@ fn a_list_of_texts_adds_edits_and_removes() {
     let made = edits(&harness);
     let toys = made.iter().rev().find(|edit| edit.path == "/toys").unwrap();
     assert_eq!(toys.value, json!(["balls", ""]));
-    harness.get_all_by_label("Remove").next().unwrap().click();
+    // Each line ends in a small control that takes it out, and the list
+    // in a button like any other.
+    let remove = harness.get_by_label("Remove Toys 1");
+    let line = harness.get_text_input("balls").rect();
+    assert!(remove.rect().left() >= line.right(), "{line:?}");
+    assert!((remove.rect().center().y - line.center().y).abs() < 4.0);
+    assert!(line.width() <= control::MAX_LINE + 0.5, "{line:?}");
+    remove.click();
     harness.run_ok();
     let made = edits(&harness);
     let toys = made.iter().rev().find(|edit| edit.path == "/toys").unwrap();
     assert_eq!(toys.value, json!([""]));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, control::ADD)
+            .is_some()
+    );
 }
 
 #[test]
@@ -922,4 +934,93 @@ fn an_empty_text_field_says_what_its_kind_says_to_put_in_it() {
     bench.host.schemas.insert("beat".into(), schema);
     let harness = view_harness(FieldGrid, bench, size());
     assert!(!paints(&harness, "What the beat is called"));
+}
+
+#[test]
+fn a_part_of_an_items_area_leaves_the_name_to_its_area() {
+    // The area names its item once over all its parts: a form that is one
+    // of them heads itself with nothing, whatever it shows.
+    for section in ["headed", "first", "next"] {
+        let props = json!({"fields": ["type", "rights_notes"], "section": section});
+        let bench = ViewBench::new(brand_item("honolulu")).props(props);
+        let harness = view_harness(FieldGrid, bench, size());
+        assert!(
+            harness
+                .query_by_label("Honolulu shoreline reference")
+                .is_none(),
+            "{section}"
+        );
+        assert!(harness.query_by_label("Type").is_some());
+    }
+    // A card that starts an area keeps its head; one that carries it on
+    // is its fields alone.
+    let card = |section: &str| {
+        let props = json!({"fields": ["type"], "section": section});
+        let bench = ViewBench::new(brand_item("honolulu")).props(props);
+        view_harness(ItemCard, bench, size())
+    };
+    let head = "brand_asset · brand_asset/honolulu";
+    assert!(card("first").query_by_label(head).is_some());
+    let next = card("next");
+    assert!(next.query_by_label(head).is_none());
+    assert!(
+        next.query_by_label("Honolulu shoreline reference")
+            .is_none()
+    );
+    assert!(next.query_by_label("Type").is_some());
+}
+
+#[test]
+fn in_an_items_area_prose_takes_a_line_of_the_form_and_short_fields_share_one() {
+    let wide = egui::vec2(1000.0, 700.0);
+    let notes = |section: Option<&str>| {
+        let mut props = json!({"fields": ["type", "rights_notes", "approved", "weight"]});
+        if let Some(section) = section {
+            props["section"] = json!(section);
+        }
+        let bench = editable(brand_item("honolulu")).props(props);
+        let harness = view_harness(FieldGrid, bench, wide);
+        let rect = |label: &str| harness.get_all_by_label(label).next().unwrap().rect();
+        (
+            harness.get_text_input("Licensed for 2026").rect(),
+            rect("Type"),
+            rect("Approved"),
+            rect("Weight"),
+        )
+    };
+    // A form a panel places by itself keeps its columns: the notes are one
+    // of three across.
+    let (prose, kind, ..) = notes(None);
+    assert!(prose.width() < wide.x / 2.0, "{prose:?}");
+    assert!(prose.left() > kind.right(), "{prose:?} beside {kind:?}");
+    // In an area the notes span the form, under the line before them, and
+    // the short fields after them share the next.
+    let (prose, kind, approved, weight) = notes(Some("next"));
+    assert!(prose.width() > wide.x * 0.9, "{prose:?}");
+    assert!(prose.top() > kind.bottom(), "{prose:?} under {kind:?}");
+    assert!(approved.top() > prose.bottom());
+    assert!((approved.top() - weight.top()).abs() < 12.0);
+    assert!(weight.left() > approved.right());
+
+    let fields = fields_from(&crate::tests::brand_schema());
+    let keys = |area: bool| -> Vec<Vec<String>> {
+        lines(&fields, 3, area)
+            .iter()
+            .map(|line| line.iter().map(|field| field.key.clone()).collect())
+            .collect()
+    };
+    assert_eq!(keys(false).len(), 2);
+    assert_eq!(
+        keys(true),
+        [
+            vec!["title".to_owned(), "type".to_owned(), "approved".to_owned()],
+            vec!["rights_notes".to_owned()],
+            vec!["tags".to_owned(), "weight".to_owned()],
+        ]
+    );
+}
+
+/// The fields a schema gives.
+fn fields_from(schema: &serde_json::Value) -> Vec<Field> {
+    from_schema(schema)
 }

@@ -250,14 +250,15 @@ pub fn said_short(said: &str) -> String {
 }
 
 /// The button `label` (off with `missing` as its reason when that says
-/// why), with its work's `live` state beside it: a spinner while it
+/// why; saying `hint` on hover when it has one), with its work's `live`
+/// state beside it: a spinner while it
 /// starts or goes, a caption while it waits, Stop while there is
 /// something to stop, and how it ended once it did, in the host's words
 /// when it `said` them ("Built in 12 s"), else in one.
 fn live_button(
     ui: &mut Ui,
     cx: &PackCx<'_>,
-    (label, missing): (&str, Option<&str>),
+    (label, hint, missing): (&str, &str, Option<&str>),
     (live, said): (Option<&ActionState>, &str),
     whose: Whose,
 ) -> Drawn {
@@ -271,6 +272,10 @@ fn live_button(
         ui.spacing_mut().item_spacing.x = theme.gap;
         let on = missing.is_none() && !going;
         let press = controls::button(ui, label, ButtonStyle::Primary, on);
+        let press = match hint.is_empty() {
+            true => press,
+            false => press.on_hover_text(hint).on_disabled_hover_text(hint),
+        };
         drawn.pressed = press.clicked() && on;
         let caption = |ui: &mut Ui, text: &str, color| {
             ui.label(
@@ -454,7 +459,9 @@ impl ControllerPack for Invoke {
         } else {
             None
         };
-        let shown = (label.as_str(), missing.as_deref());
+        // What its `tip` says on hover: who does what the label says.
+        let tip = cx.attached.param_str("tip").unwrap_or_default();
+        let shown = (label.as_str(), tip, missing.as_deref());
         let drawn = live_button(ui, cx, shown, (live.as_ref(), ""), Whose::Agent);
         // Enter in a one-line request box sends, when the button is on.
         let going = live.as_ref().is_some_and(ActionState::is_live);
@@ -545,7 +552,7 @@ impl ControllerPack for Run {
             Some(_) => Whose::Command,
             None => Whose::Shown,
         };
-        let shown = (label, missing.as_deref());
+        let shown = (label, "", missing.as_deref());
         let said = action::find(actions, &key).map_or("", |action| action.said.as_str());
         let drawn = live_button(ui, cx, shown, (live.as_ref(), said), whose);
         // Once its program is there, a press asks again; nothing runs.

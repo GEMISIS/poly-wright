@@ -60,8 +60,8 @@ const LANGUAGE: OptionInfo = OptionInfo {
 /// What a form's field shows while empty.
 const FIELD_EMPTY: &str = "An empty field with the piece's hint in it.";
 /// What a file's surface shows while empty.
-const FILE_EMPTY: &str =
-    "\"Not made yet\", with a button for the agent that makes the piece when there is one.";
+const FILE_EMPTY: &str = "Its label and a line saying it isn't made (\"No picture yet\"), with a \
+                          button for the agent that makes the piece when there is one.";
 
 /// Shorthand for an entry: its id, what it shows, what it is for and not
 /// for, what it shows while empty, and its options.
@@ -181,7 +181,7 @@ pub const DESCRIBED: [ComponentInfo; 21] = [
         "Any file: its name, type and size, and its first lines when it is text.",
         "A file no other component shows: a document, a data file, an archive.",
         "A picture, a sound, a video or a model, which have components of their own.",
-        "\"Not made yet\".",
+        FILE_EMPTY,
         &[],
     ),
     info!(

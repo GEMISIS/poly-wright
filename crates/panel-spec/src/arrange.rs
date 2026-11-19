@@ -26,7 +26,7 @@
 //!   - item: frame
 //!     show: [image, shot]
 //!   - action: frame-artist   # a button for an agent or a command
-//!   - layout: rows           # an area may nest, one level
+//!   - layout: rows           # an area may nest, two levels
 //!     areas: [live, history]
 //! ```
 //!
@@ -52,7 +52,8 @@
 //! - `live: true` (or the word `live`): the running project.
 //! - `web: <path>`: a web page the project has.
 //! - `history: true` (or the word `history`): what changed, newest first.
-//! - `layout` with `areas`: areas inside this one, at most one level down.
+//! - `layout` with `areas`: areas inside this one, which may hold areas
+//!   too: at most two levels down ([`NESTING`]).
 //!
 //! `title` names an area's tab under a `tabs` layout.
 //!
@@ -64,8 +65,16 @@
 //! pieces are drawn in order: plain values together in one form, and each
 //! piece that needs a surface of its own (a document, a picture, a sound)
 //! on one, as its component says (the `shown` submodule holds the table).
-//! A tile sheet is a gallery of its own tiles. An agent that makes a piece
-//! gets a button on that piece's component.
+//! A tile sheet is a gallery of its own tiles. Those components are the
+//! parts of one area ([`crate::catalog::SECTION`]): a panel draws them as
+//! one column that scrolls together, with the item's name once over it
+//! and each surface under what its piece is called. An agent that makes a
+//! piece gets a button on that piece's component, saying what it does
+//! (`Generate picture`, `Write summary`) and on hover who does it.
+//!
+//! A table always says which item a row is: with no title, name or key
+//! among its columns, the piece that names the kind's items (its first
+//! line of text) leads it.
 //!
 //! No piece is left out of an item's area. A file no other component
 //! shows (a PDF, a CSV, a slot that takes any type, or one shown as a
@@ -101,6 +110,15 @@ pub const LIST_WAYS: [&str; 5] = ["table", "gallery", "tree", "timeline", "graph
 
 /// The ways an item's plain values may be shown (`as`).
 pub const ITEM_WAYS: [&str; 2] = ["form", "card"];
+
+/// How many levels down an area may be: an area of the arrangement may
+/// hold areas, and those may hold areas, which hold none.
+pub const NESTING: usize = 2;
+
+/// How many levels of subschemas [`schema`] nests, its root counted: no
+/// more than the model APIs it is handed to take in a tool's parameters
+/// (the strictest refuses a schema past ten), with room to spare.
+pub const SCHEMA_DEPTH: usize = 8;
 
 /// The areas that may be written as their word alone.
 const WORDS: [&str; 2] = ["live", "history"];
@@ -346,8 +364,9 @@ fn panel_id(id: &str) -> String {
 }
 
 /// The JSON Schema of an [`Arrangement`], for whoever is asked to write
-/// one as JSON. Nesting is spelled out to its one level, so the schema
-/// refers to nothing.
+/// one as JSON. Nesting is spelled out to its [`NESTING`] levels, so the
+/// schema refers to nothing, and it nests [`SCHEMA_DEPTH`] subschemas at
+/// its deepest.
 pub fn schema() -> Value {
     json!({
         "type": "object",
@@ -375,7 +394,7 @@ pub fn schema() -> Value {
             "areas": {
                 "type": "array",
                 "minItems": 1,
-                "items": area_schema(true),
+                "items": area_schema(NESTING),
                 "description": "What the panel shows, in order."
             }
         },
@@ -384,8 +403,9 @@ pub fn schema() -> Value {
     })
 }
 
-/// The schema of one area; `nests` when it may hold areas of its own.
-fn area_schema(nests: bool) -> Value {
+/// The schema of one area that may hold areas `levels` levels down: none
+/// of its own when that is 0.
+fn area_schema(levels: usize) -> Value {
     let mut properties = json!({
         "list": {
             "type": "string",
@@ -441,17 +461,35 @@ fn area_schema(nests: bool) -> Value {
             "description": "The area's tab title, under a tabs layout."
         }
     });
-    if nests {
-        properties["layout"] = json!({
-            "enum": LAYOUTS,
-            "description": "This area holds areas of its own, laid out this way."
-        });
-        properties["areas"] = json!({
-            "type": "array",
-            "minItems": 1,
-            "items": area_schema(false),
-            "description": "The areas inside this one. They hold none of their own."
-        });
+    match levels.checked_sub(1) {
+        Some(inner) => {
+            let holds = match inner {
+                0 => "The areas inside this one. They hold none of their own.",
+                _ => "The areas inside this one, which may hold areas of their own.",
+            };
+            properties["layout"] = json!({
+                "enum": LAYOUTS,
+                "description": "This area holds areas of its own, laid out this way."
+            });
+            properties["areas"] = json!({
+                "type": "array",
+                "minItems": 1,
+                "items": area_schema(inner),
+                "description": holds
+            });
+        }
+        // The innermost areas say what `show` lists in words alone:
+        // typing its items would nest the schema a level past
+        // [`SCHEMA_DEPTH`], and reading the arrangement refuses anything
+        // but names all the same.
+        None => {
+            properties["show"] = json!({
+                "type": "array",
+                "description": "The names (strings) of the kind's pieces to show, in order. A \
+                                list: its columns, or its caption. An item: its pieces (all of \
+                                them when left out)."
+            });
+        }
     }
     json!({
         "type": "object",

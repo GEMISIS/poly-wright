@@ -3,7 +3,10 @@
 
 use serde_json::{Value, json};
 
-use super::{ComponentSpec, LayoutHints, PROJECT_FILE_KEY, TransformSpec, empty_object_schema};
+use super::{
+    ComponentSpec, LEAD_COLUMN, LayoutHints, PROJECT_FILE_KEY, SECTION, SECTION_LABEL,
+    SECTION_TITLE, SECTIONED, SECTIONS, TransformSpec, empty_object_schema,
+};
 use crate::shape::Shape;
 use crate::spec::RegionShape::{self, *};
 
@@ -48,6 +51,33 @@ pub(super) fn named_list(format: &str, description: &str) -> Value {
     })
 }
 
+/// `props`, an object schema, with the props that make a component a part
+/// of an item's area ([`SECTION`], [`SECTION_TITLE`], [`SECTION_LABEL`]):
+/// what an arrangement's `item` area compiles to, read by the panel's frame
+/// and never by the view.
+fn sectioned(mut props: Value) -> Value {
+    let section = json!({
+        "enum": SECTIONS,
+        "description": "Set by an arrangement's item area: this is a part of one item's area, \
+                        the parts drawn as one column that scrolls together. headed starts it \
+                        under the item's name, first starts it with no name over it (its own \
+                        fields say it), next carries it on"
+    });
+    let title = named(
+        "field",
+        "With section: headed, the field whose value names the item (default: its title)",
+    );
+    let label = json!({
+        "type": "string",
+        "minLength": 1,
+        "description": "With section: what this part is called, said over it"
+    });
+    props["properties"][SECTION] = section;
+    props["properties"][SECTION_TITLE] = title;
+    props["properties"][SECTION_LABEL] = label;
+    props
+}
+
 /// A component with these parts.
 fn component(
     id: &str,
@@ -61,7 +91,10 @@ fn component(
         id: id.to_owned(),
         summary: summary.to_owned(),
         accepts,
-        props,
+        props: match SECTIONED.contains(&id) {
+            true => sectioned(props),
+            false => props,
+        },
         selectors: selectors.to_vec(),
         hints: LayoutHints {
             min_width: if prefers_main { 320 } else { 200 },
@@ -157,6 +190,11 @@ pub fn components() -> Vec<ComponentSpec> {
                     "columns": named_list(
                         "column",
                         "The bound kind's fields, key, kind, title or part_status:<slot>"
+                    ),
+                    LEAD_COLUMN: named(
+                        "column",
+                        "The column that says which item each row is, when none is its key or \
+                         title: no title is put in front of it"
                     ),
                     "extensions": strings(),
                     "caption": {

@@ -332,6 +332,8 @@ components:
     props:
       fields:
         - summary
+      section: headed
+      section_title: name
     controllers:
       - pack: ctl.field_edit
         fields:
@@ -344,14 +346,16 @@ components:
       field: screenplay
       format: screenplay
       language: fountain
+      section: next
     controllers:
       - pack: ctl.text_edit
         field: screenplay
       - pack: ctl.invoke
         agent: screenwriter
         item: $beat
-        label: Screenwriter
+        label: Write screenplay
         prompt: "Make {{item.name}}'s screenplay."
+        tip: Screenwriter
   - slot: frame_list
     component: view.gallery
     bind:
@@ -360,6 +364,7 @@ components:
         - beat: $beat
     props:
       asset: image
+      caption: shot
     controllers:
       - pack: ctl.select
         into: frame
@@ -373,12 +378,16 @@ components:
     bind:
       item: $frame
       asset: image
+    props:
+      section: headed
+      section_label: Image
+      section_title: shot
     controllers:
       - ctl.navigate
       - pack: ctl.invoke
         agent: frame-artist
         item: $frame
-        label: Make image
+        label: Generate picture
         prompt: "Make {{item.id}}'s image."
         slot: image
   - slot: frame_form
@@ -388,6 +397,7 @@ components:
     props:
       fields:
         - shot
+      section: next
     controllers:
       - pack: ctl.field_edit
         fields:
@@ -648,7 +658,8 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
             "item": "$sprite",
             "slot": "sheet",
             "prompt": "Make {{item.name}}'s sheet.",
-            "label": "Sprite Artist",
+            "label": "Generate picture",
+            "tip": "Sprite Artist",
         })
         .as_object()
         .unwrap()
@@ -668,7 +679,12 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         serde_json::to_value(&map.bind).unwrap(),
         json!({"item": "$level"})
     );
-    assert_eq!(map.props, *json!({"part": "map"}).as_object().unwrap());
+    assert_eq!(
+        map.props,
+        *json!({"part": "map", "section": "next", "section_label": "Map"})
+            .as_object()
+            .unwrap()
+    );
     assert_eq!(map.controllers[0].param_str("label"), Some("Make map"));
     assert_eq!(
         part(&spec, "level_form_2").props["fields"],
@@ -682,7 +698,13 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         serde_json::to_value(&tiles.bind).unwrap(),
         json!({"item": "$tileset", "asset": "sheet"})
     );
-    assert!(tiles.props.is_empty() && tiles.controllers.is_empty());
+    assert_eq!(
+        tiles.props,
+        *json!({"section": "next", "section_label": "Sheet"})
+            .as_object()
+            .unwrap()
+    );
+    assert!(tiles.controllers.is_empty());
 
     // The command runs once, however it is named; the agent works on the
     // picked item of the kind it makes a piece of.
@@ -727,7 +749,7 @@ fn a_song_plays_and_its_words_stay_in_the_card() {
             "agent": "lyricist",
             "item": "$song",
             "prompt": "Make {{item.title}}'s lyrics.",
-            "label": "Make lyrics",
+            "label": "Write lyrics",
         })
         .as_object()
         .unwrap()
@@ -769,7 +791,9 @@ fn research_keeps_its_values_in_forms_around_a_file_of_any_type() {
     );
     assert_eq!(
         attachment.props,
-        *json!({"label": "Attachment"}).as_object().unwrap()
+        *json!({"label": "Attachment", "section": "next", "section_label": "Attachment"})
+            .as_object()
+            .unwrap()
     );
     assert_eq!(
         attachment.controllers[0].to_value(),
@@ -799,7 +823,7 @@ fn research_keeps_its_values_in_forms_around_a_file_of_any_type() {
     let body = part(&spec, "note_body");
     assert_eq!(
         body.props,
-        *json!({"field": "body", "language": "md"})
+        *json!({"field": "body", "language": "md", "section": "next"})
             .as_object()
             .unwrap()
     );
@@ -846,7 +870,9 @@ fn a_kind_with_nothing_to_show_is_still_a_list_and_a_form() {
     assert!(list.props.is_empty());
     let form = part(&spec, "empty_form");
     assert_eq!(form.component.as_deref(), Some("view.field_grid"));
-    assert!(form.props.is_empty());
+    // With nothing that names the item, its area is headed by what it is.
+    let headed = json!({"section": "headed"});
+    assert_eq!(Value::Object(form.props.clone()), headed);
     assert_eq!(form.controllers[0].to_value(), json!("ctl.field_edit"));
 
     // Only files no view of their type takes (an archive, plain text, a
@@ -869,7 +895,10 @@ fn a_kind_with_nothing_to_show_is_still_a_list_and_a_form() {
     // An item told to show nothing is its whole form too.
     let shown = arrangement("{id: a, title: A, areas: [{item: sound_effect, show: []}]}");
     let spec = compiled(&shown, &model);
-    assert!(part(&spec, "sound_effect_form").props.is_empty());
+    assert_eq!(
+        Value::Object(part(&spec, "sound_effect_form").props.clone()),
+        headed
+    );
 }
 
 #[test]
@@ -989,7 +1018,7 @@ fn a_list_shows_what_it_is_told_to() {
     // A file's column says whether it is made.
     assert_eq!(
         props("{list: frame, as: table, show: [shot, image, beat]}"),
-        json!({"columns": ["shot", "part_status:image", "beat"]})
+        json!({"columns": ["shot", "part_status:image", "beat"], "lead": "shot"})
     );
     // A gallery is captioned by the first shown piece that is no file,
     // and shows the kind's picture whether or not it is named.
@@ -1155,7 +1184,9 @@ areas:
   - layout: stack
     areas:
       - layout: rows
-        areas: [live]
+        areas:
+          - layout: tabs
+            areas: [live]
   - layout: rows
   - layout: rows
     areas:
@@ -1183,8 +1214,8 @@ areas:
              history, or a layout with areas",
             "areas[7]: `web:` needs the path of a page the project has, such as web/index.html",
             "areas[8]: `layout: stack` is not a layout; use columns, rows or tabs",
-            "areas[8].areas[0]: areas nest one level deep, and this one is inside another; put \
-             its areas beside it, or in a panel of their own",
+            "areas[8].areas[0].areas[0]: areas nest two levels deep, and this one is inside two \
+             others; put its areas beside it, or in a panel of their own",
             "areas[9]: nothing here is shown; give it at least one list, item, live, web or \
              history area",
             "areas[10]: nothing here is shown; give it at least one list, item, live, web or \
@@ -1475,7 +1506,10 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
     let mut model = odd();
     let label = |model: &ArrangeModel| {
         let spec = compiled(&automatic(&model.kinds[1], model), model);
-        part(&spec, "sound_effect_pack").props["label"].clone()
+        let props = &part(&spec, "sound_effect_pack").props;
+        // Its area says the same over it.
+        assert_eq!(props["section_label"], props["label"]);
+        props["label"].clone()
     };
     assert_eq!(label(&model), json!("Pack"));
     let told = shown_by(
@@ -1567,17 +1601,31 @@ fn the_schema_takes_every_example_and_refuses_what_compiling_would() {
     assert!(refused(
         json!({"id": "a", "title": "A", "layout": "rows", "areas": [{"as": "board"}]})
     ));
-    // Areas nest one level.
+    // Areas nest two levels, and no third.
     let nested = |inner: Value| {
         json!({
             "id": "a", "title": "A", "layout": "rows",
             "areas": [{"layout": "tabs", "areas": [inner]}]
         })
     };
+    let rows = |inner: Value| json!({"layout": "rows", "areas": [inner]});
     assert!(!refused(nested(json!({"list": "beat", "as": "tree"}))));
-    assert!(refused(nested(
-        json!({"layout": "rows", "areas": [{"live": true}]})
-    )));
+    assert!(!refused(nested(rows(json!({"live": true})))));
+    assert!(refused(nested(rows(rows(json!({"live": true}))))));
+    // What is shown is a list of names at every level; the innermost
+    // leaves its items' type to its words, which keeps the schema within
+    // the depth a model API takes.
+    let shows = |show: Value| json!({"item": "beat", "show": show});
+    assert!(refused(nested(shows(json!([3])))));
+    assert!(refused(nested(rows(shows(json!("name"))))));
+    assert!(!refused(nested(rows(shows(json!(["name"]))))));
+    fn depth(schema: &Value) -> usize {
+        let props = schema.get("properties").and_then(Value::as_object);
+        let inside = props.into_iter().flat_map(|map| map.values());
+        let inside = inside.chain(schema.get("items"));
+        1 + inside.map(depth).max().unwrap_or(0)
+    }
+    assert_eq!(depth(&schema), SCHEMA_DEPTH);
     // The ways a schema lists are the ways compiling knows.
     let listed: Vec<&str> = super::compile::LIST_VIEWS
         .iter()
@@ -1607,4 +1655,253 @@ fn names_and_problems_read_plainly() {
     };
     assert_eq!(problem("").to_string(), "no kind `scene`");
     assert_eq!(problem("areas[2]").to_string(), "areas[2]: no kind `scene`");
+}
+
+/// A review's kinds: a finding named by its claim, a figure with a
+/// picture and nothing that names it, and a reading of only numbers.
+fn review() -> ArrangeModel {
+    let number = |name: &str| field(name, DataType::Number { whole: true });
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "finding",
+                "Finding",
+                vec![
+                    text("claim"),
+                    choice("confidence", &["low", "high"]),
+                    file("chart", &["image/png"], ""),
+                    field("argument", DataType::LongText),
+                ],
+            ),
+            kind(
+                "reading",
+                "Reading",
+                vec![
+                    number("a"),
+                    number("b"),
+                    number("c"),
+                    number("d"),
+                    text("term"),
+                ],
+            ),
+            kind("figure", "Figure", vec![file("plot", &["image/png"], "")]),
+        ],
+        agents: Vec::new(),
+        commands: Vec::new(),
+    }
+}
+
+#[test]
+fn areas_nest_two_levels() {
+    let two = "
+id: deep
+title: Deep
+areas:
+  - layout: rows
+    areas:
+      - list: beat
+      - layout: tabs
+        areas:
+          - item: beat
+          - history
+";
+    let spec = compiled(&arrangement(two), &storyboard());
+    let slots = spec.layout.slots();
+    assert_eq!(slots.first(), Some(&"beat_list"));
+    assert_eq!(slots.last(), Some(&"history"));
+    // The innermost areas are tabs under the list.
+    let layout = spec.layout.to_value();
+    assert_eq!(layout["split"]["direction"], json!("vertical"));
+    let tabs = layout["split"]["b"]["tabs"].as_array().unwrap();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[1], json!({"title": "History", "content": "history"}));
+    assert_eq!(NESTING, 2);
+}
+
+#[test]
+fn the_parts_of_an_items_area_say_so_and_the_item_is_named_once() {
+    let sections = |spec: &PanelSpec, of: &str| -> Vec<(String, Value)> {
+        let mine = |component: &&ComponentInstance| {
+            let slot = component.slot.as_deref().unwrap_or_default();
+            slot.starts_with(of) && !slot.ends_with("_list")
+        };
+        spec.components
+            .iter()
+            .filter(mine)
+            .map(|component| {
+                let mut props = component.props.clone();
+                props.remove("fields");
+                (component.slot.clone().unwrap(), Value::Object(props))
+            })
+            .collect()
+    };
+    // A form that shows what names the item starts its area unnamed; each
+    // part after it carries the area on.
+    let model = storyboard();
+    let beat = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: beat}]}"),
+        &model,
+    );
+    assert_eq!(
+        sections(&beat, "beat"),
+        [
+            ("beat_form".to_owned(), json!({"section": "first"})),
+            (
+                "beat_screenplay".to_owned(),
+                json!({
+                    "field": "screenplay", "format": "screenplay", "language": "fountain",
+                    "section": "next"
+                })
+            ),
+            ("beat_form_2".to_owned(), json!({"section": "next"})),
+        ]
+    );
+    // A form that leaves the name out is under it, as a surface is; a
+    // surface is told what its piece is called.
+    let review = review();
+    let finding = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: finding, show: [confidence, chart]}]}"),
+        &review,
+    );
+    assert_eq!(
+        sections(&finding, "finding"),
+        [
+            (
+                "finding_form".to_owned(),
+                json!({"section": "headed", "section_title": "claim"})
+            ),
+            (
+                "finding_chart".to_owned(),
+                json!({"section": "next", "section_label": "Chart"})
+            ),
+        ]
+    );
+    // A card names its item itself, whatever it shows; a kind nothing
+    // names is headed by what its item is.
+    let card = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: finding, as: card, show: [confidence]}]}"),
+        &review,
+    );
+    assert_eq!(
+        sections(&card, "finding"),
+        [("finding_form".to_owned(), json!({"section": "first"}))]
+    );
+    let figure = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: figure}]}"),
+        &review,
+    );
+    assert_eq!(
+        sections(&figure, "figure"),
+        [(
+            "figure_plot".to_owned(),
+            json!({"section": "headed", "section_label": "Plot"})
+        )]
+    );
+    // Every view an item's area may come to takes the props.
+    let catalog = Catalog::builtin();
+    let mut views: Vec<&str> = shown::COMPONENTS
+        .iter()
+        .filter_map(|(_, draw)| match draw {
+            Draw::Surface(surface) => Some(surface.view),
+            Draw::Form => None,
+        })
+        .chain(super::compile::ITEM_VIEWS.iter().map(|(_, view)| *view))
+        .collect();
+    views.sort_unstable();
+    views.dedup();
+    let mut sectioned = crate::catalog::SECTIONED.to_vec();
+    sectioned.sort_unstable();
+    assert_eq!(views, sectioned);
+    for view in views {
+        let props = &catalog.component(view).unwrap().props["properties"];
+        for prop in ["section", "section_title", "section_label"] {
+            assert!(props[prop].is_object(), "{view} {prop}");
+        }
+    }
+    let table = &catalog.component("view.table").unwrap().props["properties"];
+    assert!(table["section"].is_null() && table["lead"].is_object());
+}
+
+#[test]
+fn a_table_is_led_by_what_names_its_items() {
+    let model = review();
+    let props = |area: &str| {
+        let yaml = format!("{{id: a, title: A, areas: [{area}]}}");
+        let spec = compiled(&arrangement(&yaml), &model);
+        Value::Object(spec.components[0].props.clone())
+    };
+    // No title or name: the first line of text leads, where it is.
+    assert_eq!(
+        props("{list: finding, as: table}"),
+        json!({"columns": ["claim", "confidence"], "lead": "claim"})
+    );
+    // Left out of what is shown, it is put in front.
+    assert_eq!(
+        props("{list: finding, as: table, show: [confidence, chart]}"),
+        json!({"columns": ["claim", "confidence", "part_status:chart"], "lead": "claim"})
+    );
+    // Told none, a table keeps to its few columns with it in front.
+    assert_eq!(
+        props("{list: reading}"),
+        json!({"columns": ["term", "a", "b", "c"], "lead": "term"})
+    );
+    // Nothing names a figure: the view calls each row by its id.
+    assert_eq!(props("{list: figure, as: table}"), json!({}));
+    // A gallery's cards are called by it too.
+    assert_eq!(
+        props("{list: finding}"),
+        json!({"asset": "chart", "caption": "claim"})
+    );
+}
+
+#[test]
+fn a_make_button_says_what_it_does_and_who_does_it_on_hover() {
+    let says = |piece: Piece| super::compile::make_label(&piece);
+    assert_eq!(says(file("art", &["image/png"], "")), "Generate picture");
+    assert_eq!(says(file("take", &["audio/*"], "")), "Generate sound");
+    assert_eq!(says(file("clip", &["video/mp4"], "")), "Generate video");
+    assert_eq!(says(file("mesh", &["model/obj"], "")), "Generate 3D model");
+    assert_eq!(says(file("notes", &["text/plain"], "")), "Write notes");
+    assert_eq!(says(file("pack", &["application/zip"], "")), "Make pack");
+    assert_eq!(says(file("loose", &[], "")), "Make loose");
+    assert_eq!(says(text("tag_line")), "Write tag line");
+    assert_eq!(says(field("body", DataType::LongText)), "Write body");
+    assert_eq!(says(field("hard", DataType::Toggle)), "Make hard");
+
+    // One agent: what it does, its name on hover when it has one. Two for
+    // one piece: each says its name too, where it has one.
+    let mut model = storyboard();
+    model
+        .agents
+        .push(agent("painter", "Painter", &[("frame", "image")]));
+    model
+        .agents
+        .push(agent("sketcher", " ", &[("frame", "image")]));
+    let spec = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: frame}, {item: beat}]}"),
+        &model,
+    );
+    let said = |slot: &str| -> Vec<(Option<String>, Option<String>)> {
+        let buttons = part(&spec, slot).controllers.iter();
+        buttons
+            .filter(|pack| pack.id == "ctl.invoke")
+            .map(|pack| {
+                let text = |name: &str| pack.param_str(name).map(str::to_owned);
+                (text("label"), text("tip"))
+            })
+            .collect()
+    };
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        said("frame_image"),
+        [
+            (text("Generate picture"), None),
+            (text("Generate picture (Painter)"), text("Painter")),
+            (text("Generate picture"), None),
+        ]
+    );
+    assert_eq!(
+        said("beat_screenplay"),
+        [(text("Write screenplay"), text("Screenwriter"))]
+    );
 }

@@ -467,3 +467,59 @@ fn one_item_s_slot_shows_its_pictures_or_says_none_is_made() {
     let harness = view_harness(Gallery, ViewBench::new(of(&loose)), size());
     assert!(harness.query_by_label(NOT_MADE).is_some());
 }
+
+/// Where `text` was painted on its own (a tile's words are no label).
+fn painted_text(
+    harness: &egui_kittest::Harness<'static, ViewBench>,
+    text: &str,
+) -> Vec<egui::Rect> {
+    let shapes = &harness.output().shapes;
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                Some(egui::Rect::from_min_size(shape.pos, shape.galley.size()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_item_with_no_picture_is_a_tile_that_says_so_under_its_name() {
+    use panel_spec::slice::SlicePart;
+    // The heron has no picture; the beetle's is made and still loading.
+    let heron = crate::tests::item("creature", "heron", json!({"name": "Old heron"}));
+    let mut beetle = crate::tests::item("creature", "beetle", json!({"name": "Meadow beetle"}));
+    beetle
+        .parts
+        .push(SlicePart::made("portrait", "art/beetle.png", "image/png"));
+    let bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![heron, beetle],
+    })
+    .props(json!({"asset": "portrait"}));
+    let harness = view_harness(Gallery, bench, size());
+    let tile = harness
+        .get_by_role_and_label(Role::Button, "Old heron")
+        .rect();
+    // Its name and the note, one over the other, in the middle of its
+    // tile and inside it: empty on purpose, not a picture that failed.
+    let names = painted_text(&harness, "Old heron");
+    let name = names
+        .iter()
+        .find(|name| (name.center().y - (tile.top() + tile.width() / 2.0)).abs() < 24.0)
+        .expect("the name in the tile");
+    let note = painted_text(&harness, crate::views::NO_PICTURE_YET);
+    assert_eq!(note.len(), 1, "only the one with none says so");
+    assert!(note[0].top() >= name.bottom(), "{name:?} {note:?}");
+    for words in [name, &note[0]] {
+        assert!(tile.left() <= words.left() && words.right() <= tile.right());
+        assert!(
+            (words.center().x - tile.center().x).abs() < 1.0,
+            "{words:?}"
+        );
+    }
+    // No initial stands in for it; the one still loading keeps its own.
+    assert!(painted_text(&harness, "O").is_empty());
+    assert_eq!(painted_text(&harness, "M").len(), 1);
+}

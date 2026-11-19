@@ -235,6 +235,8 @@ pub fn thumbnail(
                 .corner_radius(theme.radius / 2)
                 .paint_at(ui, at);
         }
+        // No picture to wait for: the tile says so, and whose it is.
+        None if part.is_none() => no_picture(ui, theme, rect, &item_title(item)),
         None => {
             ui.painter()
                 .rect_filled(rect, theme.radius / 2, theme.inset);
@@ -253,6 +255,42 @@ pub fn thumbnail(
         }
     }
     response
+}
+
+/// What a [`thumbnail`] of an item with no picture says under its name.
+pub const NO_PICTURE_YET: &str = "No picture yet";
+
+/// A tile for an item that has no picture, in `rect`: a quiet outlined
+/// well with the item's `name` and [`NO_PICTURE_YET`] under it, each cut
+/// to the tile, so it reads as empty on purpose and never as a picture
+/// that failed.
+fn no_picture(ui: &Ui, theme: &Theme, rect: egui::Rect, name: &str) {
+    let rounding = theme.radius / 2;
+    let painter = ui.painter();
+    painter.rect_filled(rect, rounding, theme.inset.gamma_multiply(0.6));
+    painter.rect_stroke(
+        rect,
+        rounding,
+        Stroke::new(1.0, theme.hairline),
+        egui::StrokeKind::Inside,
+    );
+    let room = (rect.width() - 16.0).max(1.0);
+    let (name, _) = crate::fit::line(ui, name, theme.font(theme.body_size), room);
+    let (note, _) = crate::fit::line(ui, NO_PICTURE_YET, theme.font(theme.caption_size), room);
+    let gap = 4.0;
+    let top = rect.center().y - (name.size().y + gap + note.size().y) / 2.0;
+    let centered = |width: f32| rect.center().x - width / 2.0;
+    let under = top + name.size().y + gap;
+    painter.galley(
+        egui::pos2(centered(name.size().x), top),
+        name,
+        theme.text_secondary,
+    );
+    painter.galley(
+        egui::pos2(centered(note.size().x), under),
+        note,
+        theme.text_tertiary,
+    );
 }
 
 /// The part a [`thumbnail`] of `item` shows (`slot`, or with none named
