@@ -8,11 +8,16 @@
 //! which is its key pose and which its sheet). Tiles reflow to the width,
 //! never past it. The selected tiles are highlighted, a click is reported
 //! (the item's key), and with `ctl.arrange` a tile drags to a new place.
+//!
+//! Bound to one item's file (`{item: $set, asset: sheet}`), it is that
+//! item alone, by the slot bound: its tile sheet's tiles or its slot's
+//! pictures as cards, the picked one ringed, and `Not made yet` until the
+//! slot has a picture.
 
 use egui::{Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem, SlicePart};
 
-use crate::media::{Tile, aspect, contained, picture_size, tiles_of};
+use crate::media::{NOT_MADE, Tile, aspect, contained, is_made, picture_size, tiles_of};
 use crate::view::{pick, picked};
 use serde_json::Value;
 
@@ -87,19 +92,32 @@ impl ViewComponent for Gallery {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return ViewResponse::default();
         }
-        let ModelSlice::Collection { items } = slice else {
-            states::unsupported(ui, cx.theme, self.id(), slice);
-            return ViewResponse::default();
+        // Many items, each by its `asset` slot; or one item's file, the
+        // item alone by the slot it is bound to.
+        let (items, slot, one) = match slice {
+            ModelSlice::Collection { items } => {
+                let slot = props.str("asset").unwrap_or_default();
+                (items.as_slice(), slot, false)
+            }
+            ModelSlice::Asset { item, slot } => (std::slice::from_ref(item), slot.as_str(), true),
+            _ => {
+                states::unsupported(ui, cx.theme, self.id(), slice);
+                return ViewResponse::default();
+            }
         };
         let theme = cx.theme;
         if items.is_empty() {
             states::empty(ui, theme, cx.empty_hint);
             return ViewResponse::default();
         }
+        let made = |item: &SliceItem| item.pictures(slot).iter().any(|(_, part)| is_made(part));
+        if one && !items.iter().any(made) {
+            states::empty(ui, theme, NOT_MADE);
+            return ViewResponse::default();
+        }
         let gap = theme.gap;
         let (across, side) = tiles_across(ui.available_width(), gap);
         let caption = props.str("caption");
-        let slot = props.str("asset").unwrap_or_default();
         let caption_height = theme.caption_size + 10.0;
         let row_height = side + caption_height + gap;
         // Each item, or each of its tiles (its pictures, or its tile
@@ -196,9 +214,14 @@ impl ViewComponent for Gallery {
                             );
                             // Of a set, only its picked tile is ringed, and
                             // inside the tile: a ring past it would be cut
-                            // off at the gallery's edge.
+                            // off at the gallery's edge. One item's tiles
+                            // are that item's, picked or not.
                             let shown = number.is_none_or(|n| picked(state, &item.key) + 1 == n);
-                            let ringed = cx.selected.contains(&item.key) && shown;
+                            let chosen = match one {
+                                true => number.is_some(),
+                                false => cx.selected.contains(&item.key),
+                            };
+                            let ringed = chosen && shown;
                             if ringed {
                                 ui.painter().rect_stroke(
                                     tile,

@@ -17,6 +17,7 @@
 //! pending ([`ModelSlice::Pending`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 
 use panel_spec::binding::{Binding, ItemRef, LogFilter, Source};
@@ -30,7 +31,7 @@ use crate::kind::contracts::files::Lookup;
 use crate::kind::contracts::findings::{self, Files};
 use crate::kind::{ItemFilter, KindCatalog};
 use crate::measure::kept::Kept;
-use panel_spec::address::is_inline_json;
+use panel_spec::address::{TEXT_HEAD, is_inline_json, is_text};
 
 use crate::log::LogQuery;
 use crate::store::Store;
@@ -142,6 +143,10 @@ pub fn slice_item(
                 Some(FileStatus::Missing) => (PartStatus::Missing, None),
             };
             let value = root.and_then(|root| json_value(root, part));
+            // A project file read as an item holds its text in its fields.
+            let head = root
+                .filter(|_| !is_project_file(record, part))
+                .and_then(|root| text_head(root, part));
             let part = SlicePart {
                 slot: part.slot.clone(),
                 path: Some(part.path.to_string()),
@@ -150,6 +155,8 @@ pub fn slice_item(
                 status,
                 working: None,
                 value,
+                size: Some(part.blob.size),
+                head,
             };
             (part, now)
         })
@@ -254,6 +261,20 @@ fn json_value(root: &Path, part: &crate::item::PartRef) -> Option<Value> {
     }
     let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The start of `part`, a text file ([`is_text`]) in the project at
+/// `root`, read: its first [`TEXT_HEAD`] bytes at most, as text; `None`
+/// for any other part, or one that is not there.
+fn text_head(root: &Path, part: &crate::item::PartRef) -> Option<String> {
+    if !is_text(part.blob.mime_type.as_str()) {
+        return None;
+    }
+    let file = std::fs::File::open(root.join(part.path.as_str())).ok()?;
+    let mut bytes = Vec::new();
+    let read = file.take(TEXT_HEAD as u64).read_to_end(&mut bytes);
+    read.ok()
+        .map(|_| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A binding that can't be resolved, saying `message`.

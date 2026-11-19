@@ -1,5 +1,5 @@
-//! How a piece of an item is drawn: in the item's form, on a surface of its
-//! own, or nowhere.
+//! How a piece of an item is drawn: in the item's form, or on a surface of
+//! its own.
 //!
 //! A piece names the component that shows it (`shown.component`), and
 //! [`COMPONENTS`] is the one table from those ids to what draws them. A
@@ -10,9 +10,10 @@
 //! that view takes the type the kind's slot says first, as the catalog
 //! has it, so what is compiled always passes validation.
 //!
-//! Two ids have no view of their own yet. `image.tiles` is the sheet on a
-//! canvas: a gallery shows many items' tiles, never one item's. `file` is
-//! drawn nowhere: no view shows a file of any type.
+//! A file none of those shows (a PDF, a CSV, a slot that takes any type)
+//! is on the surface that shows any file ([`FILE`]): what it is called,
+//! its name, type and size, and its first lines when it is text. So every
+//! piece of an item is drawn somewhere.
 
 use serde_json::{Map, Value};
 
@@ -30,6 +31,9 @@ pub(super) enum Takes {
     TextValue,
     /// The file in the piece's slot.
     File,
+    /// The file in the piece's slot, told what the piece is called
+    /// (`label`).
+    NamedFile,
     /// The item, told which slot holds its map (`part`).
     MapFile,
 }
@@ -52,8 +56,6 @@ pub(super) enum Draw {
     Form,
     /// On a surface of its own.
     Surface(Surface),
-    /// Nowhere: nothing shows it.
-    Nowhere,
 }
 
 /// A document or code: a text field, edited in place.
@@ -82,6 +84,20 @@ const FRAMES: Surface = Surface {
     view: "view.animation",
     takes: Takes::File,
     packs: &["ctl.transport"],
+};
+
+/// One item's tile sheet, as its tiles.
+const TILES: Surface = Surface {
+    view: "view.gallery",
+    takes: Takes::File,
+    packs: &[],
+};
+
+/// A file of any type: what it is, and its first lines when it is text.
+const FILE: Surface = Surface {
+    view: "view.file",
+    takes: Takes::NamedFile,
+    packs: &[],
 };
 
 /// A tile map.
@@ -121,12 +137,12 @@ pub(super) const COMPONENTS: [(&str, Draw); 21] = [
     ("text.diagram", Draw::Surface(DIAGRAM)),
     ("image", Draw::Surface(IMAGE)),
     ("image.frames", Draw::Surface(FRAMES)),
-    ("image.tiles", Draw::Surface(IMAGE)),
+    ("image.tiles", Draw::Surface(TILES)),
     ("grid", Draw::Surface(GRID)),
     ("audio", Draw::Surface(AUDIO)),
     ("video", Draw::Surface(VIDEO)),
     ("model3d", Draw::Surface(MODEL)),
-    ("file", Draw::Nowhere),
+    ("file", Draw::Surface(FILE)),
     ("choice", Draw::Form),
     ("tags", Draw::Form),
     ("number", Draw::Form),
@@ -141,7 +157,7 @@ pub(super) const COMPONENTS: [(&str, Draw); 21] = [
 const CONTRACTS: [(&str, Surface); 3] = [
     ("sprite_animation", FRAMES),
     ("tile_map", GRID),
-    ("tile_sheet", IMAGE),
+    ("tile_sheet", TILES),
 ];
 
 /// The surface a file has by its type's family, when it chooses none and
@@ -203,7 +219,7 @@ fn fits(surface: Surface, piece: &Piece, catalog: &Catalog) -> bool {
     match (surface.takes, &piece.data) {
         (Takes::TextField | Takes::TextValue, _) => is_text_field(piece),
         (Takes::MapFile, DataType::File { .. }) => true,
-        (Takes::File, DataType::File { accepts, .. }) => {
+        (Takes::File | Takes::NamedFile, DataType::File { accepts, .. }) => {
             let file = Shape::asset(first_type(accepts));
             catalog
                 .component(surface.view)
@@ -215,8 +231,7 @@ fn fits(surface: Surface, piece: &Piece, catalog: &Catalog) -> bool {
 
 /// How `piece` is drawn in an item's area. See the module docs.
 pub(super) fn draw(piece: &Piece, catalog: &Catalog) -> Draw {
-    let chosen = chosen(piece);
-    let asked = match chosen {
+    let asked = match chosen(piece) {
         Some(Draw::Surface(surface)) => Some(surface),
         _ => None,
     };
@@ -229,17 +244,14 @@ pub(super) fn draw(piece: &Piece, catalog: &Catalog) -> Draw {
             None => Draw::Form,
         };
     };
-    if chosen == Some(Draw::Nowhere) {
-        return Draw::Nowhere;
-    }
     let contract = contract.as_deref().unwrap_or_default();
     let by_contract = listed(&CONTRACTS, contract.split('@').next().unwrap_or_default());
     let by_family = listed(&FAMILIES, family(first_type(accepts)));
-    [asked, by_contract, by_family]
+    let fitting = [asked, by_contract, by_family]
         .into_iter()
         .flatten()
-        .find(|surface| fits(*surface, piece, catalog))
-        .map_or(Draw::Nowhere, Draw::Surface)
+        .find(|surface| fits(*surface, piece, catalog));
+    Draw::Surface(fitting.unwrap_or(FILE))
 }
 
 /// The options `piece` set for its component that `view` takes as props:

@@ -32,6 +32,22 @@ pub fn is_inline_json(mime: &str, size: u64) -> bool {
     (mime == "application/json" || mime.ends_with("+json")) && size <= MAX_INLINE_JSON
 }
 
+/// The most of a text part's content a slice carries, from its start, in
+/// bytes ([`crate::slice::SlicePart::head`]): enough for its first lines.
+pub const TEXT_HEAD: usize = 8 * 1024;
+
+/// Whether a part of media type `mime` is text whose start a slice
+/// carries: `text/*` (a CSV among them), JSON, YAML or TOML, in any case.
+pub fn is_text(mime: &str) -> bool {
+    let mime = mime.to_ascii_lowercase();
+    let essence = mime.split(';').next().unwrap_or_default().trim();
+    let Some((family, subtype)) = essence.split_once('/') else {
+        return false;
+    };
+    let format = subtype.rsplit(['+', '-', '.']).next().unwrap_or_default();
+    family == "text" || matches!(format, "json" | "yaml" | "toml")
+}
+
 /// What is known of one part of an item, in the item's part order: enough
 /// to place an address without caring where the parts came from.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -43,12 +43,8 @@ fn cells_show_fields_keys_kinds_statuses_and_gaps() {
     assert_eq!(cell(&one, "part_status:content"), "not made yet");
     one.parts.push(panel_spec::slice::SlicePart {
         slot: "content".into(),
-        path: None,
-        mime: None,
-        sha256: None,
         status: PartStatus::Made,
-        working: None,
-        value: None,
+        ..Default::default()
     });
     assert_eq!(cell(&one, "part_status:content"), "made");
     // A title column of an item with no title field falls back to its name.

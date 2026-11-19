@@ -569,7 +569,8 @@ areas:
 ";
 
 /// Kinds a panel has little to show of: one with no pieces, one whose
-/// files no view takes, and two whose ids make the same name.
+/// files no view of their type takes, and two whose ids make the same
+/// name.
 fn odd() -> ArrangeModel {
     ArrangeModel {
         kinds: vec![
@@ -673,10 +674,14 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         json!(["tileset", "hard"])
     );
 
-    // A tile sheet is its picture: no view shows one item's tiles.
+    // A tile sheet is its tiles: the picked set's own gallery.
     let tiles = part(&spec, "tileset_sheet");
-    assert_eq!(tiles.component.as_deref(), Some("view.image_canvas"));
-    assert_eq!(packs(tiles), ["ctl.navigate"]);
+    assert_eq!(tiles.component.as_deref(), Some("view.gallery"));
+    assert_eq!(
+        serde_json::to_value(&tiles.bind).unwrap(),
+        json!({"item": "$tileset", "asset": "sheet"})
+    );
+    assert!(tiles.props.is_empty() && tiles.controllers.is_empty());
 
     // The command runs once, however it is named; the agent works on the
     // picked item of the kind it makes a piece of.
@@ -741,25 +746,32 @@ fn a_song_plays_and_its_words_stay_in_the_card() {
 }
 
 #[test]
-fn research_keeps_its_values_in_one_form_and_skips_a_file_no_view_shows() {
+fn research_keeps_its_values_in_forms_around_a_file_of_any_type() {
     let spec = compiled(&arrangement(RESEARCH), &research());
     let tree = part(&spec, "note_list");
     assert_eq!(tree.component.as_deref(), Some("view.tree"));
     assert_eq!(tree.props, *json!({"path": "title"}).as_object().unwrap());
     assert_eq!(packs(tree), ["ctl.select", "ctl.create"]);
 
-    // The file is left out, and the values on either side of it stay
-    // together; its maker's button is above the panel.
+    // A file of any type is shown where it is among the pieces, as what
+    // it is called, with its maker's button; the values on either side of
+    // it are forms.
     assert_eq!(
         part(&spec, "note_form").props["fields"],
-        json!([
-            "title", "source", "tags", "related", "topics", "lead", "cast", "table", "extra",
-            "done", "weight"
-        ])
+        json!(["title", "source", "tags", "related", "topics"])
     );
-    assert!(spec.component_in("note_attachment").is_none());
+    let attachment = part(&spec, "note_attachment");
+    assert_eq!(attachment.component.as_deref(), Some("view.file"));
     assert_eq!(
-        spec.header[0].controllers[0].to_value(),
+        serde_json::to_value(&attachment.bind).unwrap(),
+        json!({"item": "$note", "asset": "attachment"})
+    );
+    assert_eq!(
+        attachment.props,
+        *json!({"label": "Attachment"}).as_object().unwrap()
+    );
+    assert_eq!(
+        attachment.controllers[0].to_value(),
         json!({
             "pack": "ctl.invoke",
             "agent": "archivist",
@@ -769,6 +781,12 @@ fn research_keeps_its_values_in_one_form_and_skips_a_file_no_view_shows() {
             "label": "Make attachment",
         })
     );
+    assert_eq!(
+        part(&spec, "note_form_2").props["fields"],
+        json!(["lead", "cast", "table", "extra", "done", "weight"])
+    );
+    // No piece's button is above the panel: each is on its piece.
+    assert!(spec.header.is_empty());
 
     let flow = part(&spec, "note_flow");
     assert_eq!(flow.component.as_deref(), Some("view.diagram"));
@@ -830,11 +848,22 @@ fn a_kind_with_nothing_to_show_is_still_a_list_and_a_form() {
     assert!(form.props.is_empty());
     assert_eq!(form.controllers[0].to_value(), json!("ctl.field_edit"));
 
-    // Only files no view takes: each is left out, and the form stands in.
+    // Only files no view of their type takes (an archive, plain text, a
+    // slot that says no type): none is left out, each shown as a file.
     let spec = compiled(&automatic(&model.kinds[1], &model), &model);
     let slots: Vec<&str> = spec.layout.slots();
-    assert_eq!(slots, ["sound_effect_list", "sound_effect_form"]);
-    assert!(part(&spec, "sound_effect_form").props.is_empty());
+    let files = [
+        "sound_effect_pack",
+        "sound_effect_notes",
+        "sound_effect_loose",
+    ];
+    assert_eq!(slots[0], "sound_effect_list");
+    assert_eq!(slots[1..], files);
+    for (slot, piece) in files.into_iter().zip(["pack", "notes", "loose"]) {
+        let file = part(&spec, slot);
+        assert_eq!(file.component.as_deref(), Some("view.file"));
+        assert_eq!(file.bind.as_ref().unwrap().asset.as_deref(), Some(piece));
+    }
 
     // An item told to show nothing is its whole form too.
     let shown = arrangement("{id: a, title: A, areas: [{item: sound_effect, show: []}]}");
@@ -1292,7 +1321,6 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     let view = |piece: &Piece| match shown::draw(piece, &catalog) {
         Draw::Form => "form",
         Draw::Surface(surface) => surface.view,
-        Draw::Nowhere => "nowhere",
     };
     let long = || field("words", DataType::LongText);
     let number = || field("count", DataType::Number { whole: true });
@@ -1337,14 +1365,14 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     for (id, shows) in [
         ("image", "view.image_canvas"),
         ("image.frames", "view.animation"),
-        ("image.tiles", "view.image_canvas"),
+        ("image.tiles", "view.gallery"),
         ("grid", "view.tile_grid"),
         ("audio", "view.image_canvas"),
         ("video", "view.image_canvas"),
         ("model3d", "view.image_canvas"),
         ("number", "view.image_canvas"),
         ("text.doc", "view.image_canvas"),
-        ("file", "nowhere"),
+        ("file", "view.file"),
     ] {
         assert_eq!(view(&shown_by(picture(), id, json!({}))), shows, "{id}");
     }
@@ -1352,17 +1380,29 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     assert_eq!(view(&file("sound", &["audio/wav"], "")), "view.audio");
     assert_eq!(view(&file("clip", &["video/mp4"], "")), "view.video");
     assert_eq!(view(&file("mesh", &["model/obj"], "")), "view.model3d");
+    // A tile sheet is its tiles, by its contract or because it says so;
+    // one that is no picture is a file.
+    assert_eq!(
+        view(&file("sheet", &["image/png"], "tile_sheet@1")),
+        "view.gallery"
+    );
     let json_file = |contract: &str| file("made", &["application/json"], contract);
     assert_eq!(view(&json_file("tile_map@1")), "view.tile_grid");
-    assert_eq!(view(&json_file("sprite_animation@1")), "nowhere");
-    assert_eq!(view(&json_file("values@1")), "nowhere");
-    assert_eq!(view(&json_file("")), "nowhere");
-    assert_eq!(view(&file("notes", &["text/plain"], "")), "nowhere");
-    // A file of any type is shown only as what it chooses.
-    assert_eq!(view(&file("any", &["*/*"], "")), "nowhere");
-    assert_eq!(view(&file("any", &[], "")), "nowhere");
+    assert_eq!(view(&json_file("tile_sheet@1")), "view.file");
+    // A file nothing else shows is shown as a file: never left out.
+    assert_eq!(view(&json_file("sprite_animation@1")), "view.file");
+    assert_eq!(view(&json_file("values@1")), "view.file");
+    assert_eq!(view(&json_file("")), "view.file");
+    assert_eq!(view(&file("notes", &["text/plain"], "")), "view.file");
+    assert_eq!(view(&file("paper", &["application/pdf"], "")), "view.file");
+    assert_eq!(view(&file("table", &["text/csv"], "")), "view.file");
+    // A file of any type is a file, or what it chooses.
+    assert_eq!(view(&file("any", &["*/*"], "")), "view.file");
+    assert_eq!(view(&file("any", &[], "")), "view.file");
     let any = shown_by(file("any", &["*/*"], ""), "audio", json!({}));
     assert_eq!(view(&any), "view.audio");
+    let sound = shown_by(file("sound", &["audio/wav"], ""), "file", json!({}));
+    assert_eq!(view(&sound), "view.file");
 
     // The table names each id once.
     let ids: std::collections::BTreeSet<&str> =

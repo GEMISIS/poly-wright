@@ -5367,7 +5367,14 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // item held, so it was wrong from the day it was drawn.
     // And one for the button that makes what a picked item links to
     // when it has none: the part said "No tuning yet" with no way on.
-    assert!(guide.len() < 27_900, "{} bytes", guide.len());
+    // And half a kilobyte for what a compiled panel could not say: a
+    // list of the items that link to the picked one (a beat's frames, by
+    // each frame's `beat`) with the button that makes one; a gallery of
+    // one item's tiles; and a view for a file no other view shows, which
+    // was left off the panel.
+    assert!(guide.len() < 28_300, "{} bytes", guide.len());
+    assert!(guide.contains("`{items: [frame, {beat: $beat}]}` keeps the frames whose `beat`"));
+    assert!(guide.contains("`{pack: ctl.create, kind: frame, links: {beat: $beat}}`"));
     assert!(guide.contains("`{pack: ctl.create, kind: tileset, link: $asset.tileset}`"));
     assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
     assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));

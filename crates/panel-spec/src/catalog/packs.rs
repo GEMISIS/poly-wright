@@ -360,10 +360,9 @@ pub fn packs() -> Vec<PackSpec> {
         standalone(selecting(pack(
             "ctl.create",
             "A New button: creates an item (duplicate-checked) and selects it; with link: \
-             $selection.link, on the part bound to that, it makes the item and links the picked \
-             item to it, and shows only while that link takes one more (a link to one: while it \
-             has none); with links: {link: $selection}, on a list of the items pointing at the \
-             picked one, the new item points at it too",
+             $selection.link, on the part bound to that, it also links the picked item to it, \
+             and shows while that link takes one more; with links: {link: $selection}, on a \
+             list of the items whose link is the picked one, the new item points at it too",
             &[],
             &[CreateItem, AddLink],
             None,

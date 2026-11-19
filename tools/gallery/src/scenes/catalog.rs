@@ -32,6 +32,8 @@
 //! | `view-web` | `view.web` | `ctl.web_bridge` |
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
+//! | `view-gallery-tiles` | `view.gallery` (one tile set's sheet, as its tiles) | — |
+//! | `view-file` | `view.file` (a text file, a PDF, a file not made yet) | — |
 
 use panel_spec::slice::Mutation;
 use serde_json::json;
@@ -453,6 +455,20 @@ pub fn scenes() -> Vec<Scene> {
         scene(
             "view-agent-status",
             "panel_id: maker\ntitle: \"Brand Asset Maker\"\nlayout: { single: status }\nheader:\n  - controllers: [{ pack: ctl.create, kind: brand_asset }]\ncomponents:\n  - slot: status\n    component: view.agent_status\n    bind: { item: agent/brand-asset-maker }\n".to_owned(),
+        ),
+        scene(
+            "view-gallery-tiles",
+            single(
+                "beach-tiles",
+                "Beach tiles",
+                "view.gallery",
+                "{ item: tile-set/beach, asset: sheet }",
+                "",
+            ),
+        ),
+        scene(
+            "view-file",
+            "panel_id: handouts\ntitle: \"Handouts\"\nlayout: { split: { direction: horizontal, a: changelog, b: { split: { direction: vertical, a: guide, b: kit } } } }\ncomponents:\n  - slot: changelog\n    component: view.file\n    bind: { item: download/changelog-txt, asset: file }\n    props: { label: Changelog }\n  - slot: guide\n    component: view.file\n    bind: { item: download/brand-guide-pdf, asset: file }\n    props: { label: Brand guide }\n  - slot: kit\n    component: view.file\n    bind: { item: download/press-kit-zip, asset: file }\n".to_owned(),
         ),
     ]
 }

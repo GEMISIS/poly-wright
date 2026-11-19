@@ -64,19 +64,15 @@
 //! pieces are drawn in order: plain values together in one form, and each
 //! piece that needs a surface of its own (a document, a picture, a sound)
 //! on one, as its component says (the `shown` submodule holds the table).
-//! An agent that makes a shown piece gets a button on that piece's
-//! component.
+//! A tile sheet is a gallery of its own tiles. An agent that makes a piece
+//! gets a button on that piece's component.
 //!
-//! A piece no component can show (a file of a type no view takes, or one
-//! shown as a plain `file`) is left out of an item's area, and an agent
-//! that makes it gets its button above the panel instead. An item's area
-//! left with nothing to show is the item's form with every field, so an
-//! arrangement always compiles to something that can be opened.
-//!
-//! # What a spec can't say yet
-//!
-//! - One item's tile sheet is its picture on a canvas: a gallery shows the
-//!   tiles of many items, never of one.
+//! No piece is left out of an item's area. A file no other component
+//! shows (a PDF, a CSV, a slot that takes any type, or one shown as a
+//! plain `file`) is shown as a file: what it is called, its name, type and
+//! size, and its first lines when it is text. An item's area told to show
+//! nothing is the item's form with every field, so an arrangement always
+//! compiles to something that can be opened.
 
 mod compile;
 mod shown;

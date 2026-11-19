@@ -270,8 +270,19 @@ fn shapes_must_fit() {
     assert_eq!(error.code, ErrorCode::ShapeMismatch);
     assert_eq!(error.suggestions, vec!["asset: content"]);
     assert_eq!(error.expected.as_deref(), Some("asset(image/*)"));
+    // A gallery takes one item's pictures too: its picture slot is offered.
     let error = only(&single(
         "    component: view.gallery\n    bind: { item: \"game.sprite/hero\" }\n",
+    ));
+    assert_eq!(error.suggestions, vec!["asset: frames"]);
+    assert_eq!(
+        errors(&single(
+            "    component: view.gallery\n    bind: { item: \"game.sprite/hero\", asset: frames }\n",
+        )),
+        vec![]
+    );
+    let error = only(&single(
+        "    component: view.table\n    bind: { item: \"game.sprite/hero\" }\n",
     ));
     assert_eq!(error.suggestions, Vec::<String>::new());
     let error = only(

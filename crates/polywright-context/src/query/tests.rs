@@ -561,6 +561,51 @@ fn a_small_json_part_carries_its_content() {
 }
 
 #[test]
+fn a_part_carries_its_size_and_a_text_one_its_start() {
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    let catalog = p.store.catalog().unwrap();
+    let load = || {
+        let key = crate::item::ItemKey::parse("character/mira").unwrap();
+        p.store.backend().load_item(&key).unwrap().unwrap()
+    };
+    let shown = |path: &str| {
+        let unlinked = &crate::kind::contracts::files::unlinked;
+        let item = slice_item(&load(), &catalog, Some(p.root()), unlinked);
+        let mut parts = item.parts.into_iter();
+        parts
+            .find(|part| part.path.as_deref() == Some(path))
+            .unwrap()
+    };
+    let extras = |path: &str, bytes: &[u8]| {
+        p.file(path, bytes);
+        p.store
+            .apply(env(Mutation::SetAsset {
+                item: "character/mira".into(),
+                slot: "extras".into(),
+                path: path.into(),
+            }))
+            .unwrap();
+        shown(path)
+    };
+    let notes = extras("notes.txt", b"hello\nthere\n");
+    assert_eq!(notes.size, Some(12));
+    assert_eq!(notes.head.as_deref(), Some("hello\nthere\n"));
+    // Once the file went it carries no text.
+    std::fs::remove_file(p.root().join("notes.txt")).unwrap();
+    let gone = shown("notes.txt");
+    assert_eq!((gone.status, gone.head), (PartStatus::Missing, None));
+    // A long one carries its start only.
+    let long = "line\n".repeat(TEXT_HEAD);
+    let cut = extras("long.md", long.as_bytes());
+    assert_eq!(cut.size, Some(long.len() as u64));
+    assert_eq!(cut.head.map(|head| head.len()), Some(TEXT_HEAD));
+    // Any other file carries its size, and no text.
+    let blob = extras("data.bin", &[0, 159, 146, 150]);
+    assert_eq!((blob.size, blob.head), (Some(4), None));
+}
+
+#[test]
 fn a_project_file_read_as_an_item_is_made_without_hashing_it_again() {
     let p = project();
     let catalog = p.store.catalog().unwrap();

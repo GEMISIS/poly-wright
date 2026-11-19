@@ -159,10 +159,8 @@ impl FakeHost {
             slot: "content".into(),
             path: Some("assets/honolulu.png".into()),
             mime: Some("image/png".into()),
-            sha256: None,
             status: PartStatus::Made,
-            working: None,
-            value: None,
+            ..SlicePart::default()
         });
         let logo = item(
             "brand_asset",

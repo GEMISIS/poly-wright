@@ -747,13 +747,6 @@ impl<'a> Build<'a> {
                     parts.extend(group.map(|group| self.form(form, &selection, &item, group)));
                     parts.push(self.surface(surface, &selection, piece, buttons));
                 }
-                Draw::Nowhere => {
-                    self.header
-                        .extend(buttons.into_iter().map(|button| ComponentInstance {
-                            controllers: vec![button],
-                            ..ComponentInstance::default()
-                        }))
-                }
             }
         }
         parts.extend(open.map(|group| self.form(form, &selection, &item, group)));
@@ -811,6 +804,10 @@ impl<'a> Build<'a> {
         let mut told = None;
         match surface.takes {
             Takes::File => bind.asset = Some(piece.name.clone()),
+            Takes::NamedFile => {
+                bind.asset = Some(piece.name.clone());
+                props.insert("label".to_owned(), json!(piece.label));
+            }
             Takes::MapFile => {
                 props.insert("part".to_owned(), name);
             }

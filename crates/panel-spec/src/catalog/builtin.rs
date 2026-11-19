@@ -171,12 +171,20 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.gallery",
-            "Items or pictures as thumbnails",
-            one_of(vec![records(), Shape::collection(Shape::asset("image/*"))]),
+            "Items or pictures as thumbnails; bound to one item's picture slot, its tile \
+             sheet's tiles or its pictures",
+            one_of(vec![
+                records(),
+                Shape::collection(Shape::asset("image/*")),
+                Shape::asset("image/*"),
+            ]),
             object(
                 json!({
                     "caption": named("field", "The field each card is captioned with"),
-                    "asset": named("part", "The slot whose pictures are shown")
+                    "asset": named(
+                        "part",
+                        "The slot whose pictures are shown, of items; one item's is its binding's"
+                    )
                 }),
                 &[],
             ),
@@ -371,6 +379,21 @@ pub fn components() -> Vec<ComponentSpec> {
             "An agent's state: ready, working, waiting on you",
             record(),
             none(),
+            &[],
+            false,
+        ),
+        component(
+            "view.file",
+            "Any file no other view shows: its name, type and size, and a text file's first \
+             lines",
+            Shape::asset("*/*"),
+            object(
+                json!({"label": {
+                    "type": "string",
+                    "description": "What the file is called (default: its slot, as words)"
+                }}),
+                &[],
+            ),
             &[],
             false,
         ),

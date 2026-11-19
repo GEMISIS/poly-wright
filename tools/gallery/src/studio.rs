@@ -144,6 +144,8 @@ fields:
   properties:
     name: { type: string }
     size: { type: integer, format: "unit:bytes" }
+parts:
+  - { name: file, accepts: ["*/*"] }
 "#,
     r#"
 id: metric
@@ -460,7 +462,9 @@ pub fn issues(m: &Model, count: usize) {
     }
 }
 
-/// A few files with their sizes, for a table with a size column.
+/// A few files with their sizes, for a table with a size column. The
+/// guide and the changelog have their file (a PDF no view shows, and a
+/// text longer than is shown of one); the others' are not made yet.
 pub fn downloads(m: &Model) {
     let files = [
         ("northstar-setup.pkg", 48_234_496),
@@ -476,6 +480,25 @@ pub fn downloads(m: &Model) {
             json!({"name": name, "size": size}),
         );
     }
+    let guide = b"%PDF-1.4\n% Northstar brand guide\n";
+    m.asset(
+        "download/brand-guide-pdf",
+        "file",
+        "downloads/brand-guide.pdf",
+        guide,
+    );
+    let mut changelog = String::from("# Changelog\n\n");
+    for release in (1..=30).rev() {
+        changelog.push_str(&format!(
+            "## 1.{release}\n- Faster sync on slow connections\n- Fixes from playtest {release}\n\n"
+        ));
+    }
+    m.asset(
+        "download/changelog-txt",
+        "file",
+        "downloads/changelog.txt",
+        changelog.as_bytes(),
+    );
 }
 
 /// Two weeks of visits and signups.
