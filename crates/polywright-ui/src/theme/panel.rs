@@ -7,7 +7,7 @@ use eframe::egui::{Context, Visuals};
 use panel_egui::Theme;
 
 use super::series::{DARK_SERIES, LIGHT_SERIES};
-use super::{Text, palette, radius, space};
+use super::{Text, fonts, palette, radius, space};
 
 /// The shell's palette and type scale as panel-egui's theme.
 pub fn panel_theme(ctx: &Context) -> Theme {
@@ -60,5 +60,6 @@ pub fn panel_theme_for(visuals: &Visuals) -> Theme {
         caption_size: Text::Caption.size(),
         heading_size: Text::Headline.size(),
         title_size: Text::Title.size(),
+        strong: Some(fonts::family(fonts::Weight::SemiBold)),
     }
 }

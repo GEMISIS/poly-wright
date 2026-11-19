@@ -88,7 +88,7 @@ fn build_host() -> FakeHost {
 /// bottom of its card.
 fn code_shown(harness: &Harness<'static, Bench>) -> f32 {
     let text = harness.get_by_role(egui::Role::TextInput).rect();
-    let card = card_around(harness, harness.get_by_label("Edit").rect());
+    let card = card_around(harness, harness.get_by_label("Write").rect());
     card.bottom() - text.top()
 }
 

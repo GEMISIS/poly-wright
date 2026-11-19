@@ -101,6 +101,9 @@ pub struct Field {
     pub label: String,
     /// A line of help under it.
     pub help: Option<String>,
+    /// What to put in it, shown while it is empty: its piece's hint in
+    /// its kind's schema ([`panel_spec::piece::PIECES_MARK`]).
+    pub hint: Option<String>,
     /// What it edits.
     pub kind: FieldKind,
     /// Whether it is prose, edited in a tall, growing box: the schema says
@@ -150,6 +153,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             pointer: format!("/{key}"),
             label: humanize(key),
             help: None,
+            hint: None,
             kind: match value {
                 Value::String(_) => FieldKind::Text,
                 Value::Number(_) => FieldKind::Number,
@@ -174,6 +178,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
 fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
     let empty = Map::new();
     let required = names(schema, "required");
+    let notes = panel_spec::piece::notes(Some(schema));
     let properties = schema
         .get("properties")
         .and_then(Value::as_object)
@@ -208,6 +213,7 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                 key: key.clone(),
                 label: text("title").unwrap_or_else(|| humanize(key)),
                 help: text("description"),
+                hint: notes.get(key).and_then(|note| note.hint.clone()),
                 unit: property
                     .get("format")
                     .and_then(Value::as_str)

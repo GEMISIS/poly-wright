@@ -5367,7 +5367,13 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // item held, so it was wrong from the day it was drawn.
     // And one for the button that makes what a picked item links to
     // when it has none: the part said "No tuning yet" with no way on.
-    assert!(guide.len() < 27_900, "{} bytes", guide.len());
+    // And two for a long text: what view.text_doc says of itself (its
+    // field's name, its hint while empty) and the screenplay format, with
+    // the catalog's words for its `format` and `hint` props. An empty
+    // screenplay was a blank panel, and its designer had no way to ask
+    // for a script page (issue #407).
+    assert!(guide.len() < 28_100, "{} bytes", guide.len());
+    assert!(guide.contains("A screenplay takes `format: screenplay`"));
     assert!(guide.contains("`{pack: ctl.create, kind: tileset, link: $asset.tileset}`"));
     assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
     assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));

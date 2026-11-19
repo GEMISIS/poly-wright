@@ -49,6 +49,7 @@ pub mod panel;
 pub mod playback;
 pub mod prompt;
 pub mod registry;
+pub mod screenplay;
 pub mod selection;
 pub mod states;
 pub mod texture;

@@ -108,6 +108,9 @@ fn panels_take_the_shell_s_palette_in_either_appearance() {
     let light = crate::theme::panel::panel_theme_for(&eframe::egui::Visuals::light());
     assert_eq!(light.raised, palette_of(Appearance::Light).raised);
     assert_eq!(light.series[0], crate::theme::series::LIGHT_SERIES[0]);
+    // Bold in a panel's documents is the shell's own weight.
+    let bold = crate::theme::family(crate::theme::Weight::SemiBold);
+    assert_eq!(dark.strong, Some(bold));
 }
 
 #[test]

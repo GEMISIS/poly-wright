@@ -135,21 +135,21 @@ fn a_read_only_document_has_no_tabs_or_inputs() {
         ViewBench::new(doc(json!({"body": "Words"}))),
         size(),
     );
-    assert!(harness.query_by_label("Edit").is_none());
+    assert!(harness.query_by_label("Write").is_none());
     assert!(harness.query_by_role(Role::MultilineTextInput).is_none());
 }
 
 #[test]
 fn an_editable_document_edits_and_previews() {
     let mut harness = view_harness(TextDoc, editable(doc(json!({"body": "Words"}))), size());
-    assert!(harness.query_by_label("Edit").is_some());
+    assert!(harness.query_by_label("Write").is_some());
     harness.get_text_input("Words").focus();
     harness.run_ok();
     harness.get_text_input("Words").type_text("!");
     harness.run_ok();
     assert!(edits(&harness).is_empty());
     // Leaving the box commits it.
-    harness.get_by_label("Preview").click();
+    harness.get_by_label("Read").click();
     harness.run_ok();
     let made = edits(&harness);
     assert_eq!(made.len(), 1);
@@ -168,10 +168,10 @@ fn an_unchanged_document_commits_nothing_and_a_new_version_drops_the_draft() {
     let mut harness = view_harness(TextDoc, editable(doc(json!({"body": "Words"}))), size());
     harness.get_text_input("Words").focus();
     harness.run_ok();
-    harness.get_by_label("Preview").click();
+    harness.get_by_label("Read").click();
     harness.run_ok();
     assert!(edits(&harness).is_empty());
-    harness.get_by_label("Edit").click();
+    harness.get_by_label("Write").click();
     harness.run_ok();
     harness.get_text_input("Words").focus();
     harness.run_ok();
@@ -198,7 +198,7 @@ fn a_field_slice_edits_its_item_and_a_plain_value_is_read_only() {
     harness.run_ok();
     harness.get_text_input("Field text").type_text("!");
     harness.run_ok();
-    harness.get_by_label("Preview").click();
+    harness.get_by_label("Read").click();
     harness.run_ok();
     assert_eq!(edits(&harness)[0].item, "doc/x");
     let harness = view_harness(
@@ -208,7 +208,7 @@ fn a_field_slice_edits_its_item_and_a_plain_value_is_read_only() {
         }),
         size(),
     );
-    assert!(harness.query_by_label("Edit").is_none());
+    assert!(harness.query_by_label("Write").is_none());
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn a_refused_policy_makes_a_document_read_only() {
     let mut locked = item("doc", "readme", json!({"body": "Words"}));
     locked.policy = EditPolicy::Locked;
     let harness = view_harness(TextDoc, editable(ModelSlice::Item { item: locked }), size());
-    assert!(harness.query_by_label("Edit").is_none());
+    assert!(harness.query_by_label("Write").is_none());
 }
 
 #[test]
@@ -273,9 +273,9 @@ fn type_into(harness: &mut egui_kittest::Harness<'static, ViewBench>, value: &st
         harness.get_text_input(value).type_text(more);
         harness.run_ok();
     }
-    harness.get_by_label("Preview").click();
+    harness.get_by_label("Read").click();
     harness.run_ok();
-    harness.get_by_label("Edit").click();
+    harness.get_by_label("Write").click();
     harness.run_ok();
 }
 
@@ -400,4 +400,281 @@ fn a_wrapped_table_cell_grows_its_row() {
         after.top() >= cell.bottom() && after.top() - cell.bottom() < 24.0,
         "what follows starts just below the whole row: {after:?} vs {cell:?}"
     );
+}
+
+/// A beat's kind: its screenplay titled, with a hint for whoever fills it.
+fn beat_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "script": {"type": "string", "title": "Screenplay", "format": "textarea"}
+        },
+        "x-pieces": {"script": {"hint": "Write the scene"}}
+    })
+}
+
+/// A beat holding `script`, editable, its kind known to the host.
+fn beat(script: &str) -> ViewBench {
+    let slice = ModelSlice::Item {
+        item: item("beat", "opening", json!({"script": script})),
+    };
+    let mut bench = editable(slice).props(json!({"field": "script"}));
+    bench.host.schemas.insert("beat".into(), beat_schema());
+    bench
+}
+
+/// The item the bench shows, now at `version` holding `text` in `field`.
+fn bump(
+    harness: &mut egui_kittest::Harness<'static, ViewBench>,
+    version: u64,
+    field: &str,
+    text: &str,
+) {
+    if let ModelSlice::Item { item } = &mut harness.state_mut().slice {
+        item.version = version;
+        item.fields.insert(field.into(), json!(text));
+    }
+    harness.run_ok();
+}
+
+#[test]
+fn an_empty_text_says_what_to_write_and_that_nothing_is_written() {
+    // Issue #407: an empty screenplay was a blank panel that changed
+    // colour between its tabs.
+    let mut harness = view_harness(TextDoc, beat(""), size());
+    assert!(harness.query_by_label("Screenplay").is_some());
+    assert!(harness.query_by_label("Write the scene").is_some());
+    assert!(harness.query_by_label(NOTHING_WRITTEN).is_none());
+    harness.get_by_label("Read").click();
+    harness.run_ok();
+    assert!(harness.query_by_label(NOTHING_WRITTEN).is_some());
+    assert!(harness.query_by_label("Write the scene").is_some());
+    // The view's own hint wins over the kind's.
+    let bench = beat("").props(json!({"field": "script", "hint": "INT. somewhere"}));
+    let harness = view_harness(TextDoc, bench, size());
+    assert!(harness.query_by_label("INT. somewhere").is_some());
+    assert!(harness.query_by_label("Write the scene").is_none());
+    // With nothing to say what goes in it, the box still says to write,
+    // filling its pane or not.
+    for fill in [false, true] {
+        let mut bench = editable(doc(json!({"body": ""})));
+        bench.fill = fill;
+        let mut harness = view_harness(TextDoc, bench, size());
+        assert!(harness.query_by_label(WRITE_HERE).is_some(), "{fill}");
+        harness.get_by_label("Read").click();
+        harness.run_ok();
+        assert!(harness.query_by_label(NOTHING_WRITTEN).is_some(), "{fill}");
+    }
+    // Read-only, blank text is the same empty state, as code too.
+    for props in [json!({}), json!({"language": "rust"})] {
+        let bench = ViewBench::new(doc(json!({"body": " \n"}))).props(props);
+        let harness = view_harness(TextDoc, bench, size());
+        assert!(harness.query_by_label(NOTHING_WRITTEN).is_some());
+    }
+}
+
+#[test]
+fn a_text_is_headed_by_its_field_s_name_and_a_file_by_its_path() {
+    // The schema's title.
+    let harness = view_harness(TextDoc, beat("INT. HALL"), size());
+    assert!(harness.query_by_label("Screenplay").is_some());
+    // No schema: the field's name in words, read-only too.
+    let read_only = ViewBench::new(doc(json!({"rights_notes": "Ours"})));
+    let harness = view_harness(TextDoc, read_only, size());
+    assert!(harness.query_by_label("Rights notes").is_some());
+    // One field: the end of its path.
+    let field = ModelSlice::Field {
+        item: "doc/x".into(),
+        path: "/meta/long_summary".into(),
+        value: json!("Field text"),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(field), size());
+    assert!(harness.query_by_label("Long summary").is_some());
+    // A file has its path, not its field; a value has neither.
+    let harness = view_harness(TextDoc, editable(script("extends Node", "v1")), size());
+    assert!(harness.query_by_label("scripts/hop.gd").is_some());
+    assert!(harness.query_by_label("Text").is_none());
+    let value = ModelSlice::Value { value: json!("v") };
+    let harness = view_harness(TextDoc, ViewBench::new(value), size());
+    assert_eq!(harness.query_all_by_role(Role::Label).count(), 1);
+}
+
+#[test]
+fn the_tab_chosen_survives_a_save_and_a_save_landing_leaves_a_newer_draft() {
+    let mut harness = view_harness(TextDoc, editable(doc(json!({"body": "Words"}))), size());
+    // Typed and left (so sent to be saved), then typed into again before
+    // the save lands.
+    type_into(&mut harness, "Words", "!");
+    assert_eq!(edits(&harness).len(), 1);
+    harness.get_text_input("Words!").focus();
+    harness.run_ok();
+    harness.get_text_input("Words!").type_text("?");
+    harness.run_ok();
+    bump(&mut harness, 2, "body", "Words!");
+    assert!(harness.text_input("Words!?").is_some());
+    // Reading, a save lands: still reading.
+    harness.get_by_label("Read").click();
+    harness.run_ok();
+    bump(&mut harness, 3, "body", "Words!?");
+    assert!(harness.query_by_role(Role::MultilineTextInput).is_none());
+    assert!(harness.query_by_label("Words!?").is_some());
+    // Another field of the item changing is no change to the text.
+    bump(&mut harness, 4, "title", "Renamed");
+    assert!(harness.query_by_label("Words!?").is_some());
+    // Writing again with no draft, what someone else wrote is shown.
+    harness.get_by_label("Write").click();
+    harness.run_ok();
+    bump(&mut harness, 5, "body", "Theirs");
+    assert!(harness.text_input("Theirs").is_some());
+    // Another item starts with no draft, on the tab that was chosen.
+    harness.get_by_label("Read").click();
+    harness.run_ok();
+    harness.state_mut().slice = ModelSlice::Item {
+        item: item("doc", "other", json!({"body": "Other words"})),
+    };
+    harness.run_ok();
+    assert!(harness.query_by_role(Role::MultilineTextInput).is_none());
+    assert!(harness.query_by_label("Other words").is_some());
+}
+
+#[test]
+fn the_field_its_pack_names_is_the_one_shown_and_edited() {
+    let mut bench = editable(doc(json!({"body": "Body text", "notes": "Notes text"})))
+        .props(json!({"field": "body"}));
+    bench.needs.text_field = Some("notes".into());
+    let mut harness = view_harness(TextDoc, bench, size());
+    assert!(harness.query_by_label("Notes").is_some());
+    type_into(&mut harness, "Notes text", "!");
+    assert_eq!(edits(&harness)[0].path, "/notes");
+}
+
+#[test]
+fn plain_text_reads_as_written() {
+    let bench =
+        ViewBench::new(doc(json!({"body": "# not *a* heading"}))).props(json!({"format": "plain"}));
+    let harness = view_harness(TextDoc, bench, size());
+    assert!(harness.query_by_label("# not *a* heading").is_some());
+    // A language still makes it code.
+    let bench = ViewBench::new(doc(json!({"body": "let x;"})))
+        .props(json!({"format": "plain", "language": "rust"}));
+    assert_eq!(
+        Format::of(&bench.slice, &Props::new(&bench.props)),
+        Format::Code
+    );
+}
+
+#[test]
+fn a_screenplay_reads_as_a_script_page_and_is_written_as_plain_text() {
+    let text = "int. kitchen - night\n\nMara waits by the sink.\n\nMARA\n(quietly)\nYou're late.\n\nCUT TO:";
+    let bench = beat(text).props(json!({"field": "script", "format": "screenplay"}));
+    let mut harness = view_harness(TextDoc, bench, size());
+    // Written as the text it is.
+    assert!(harness.text_input(text).is_some());
+    harness.get_by_label("Read").click();
+    harness.run_ok();
+    let heading = painted(&harness, "INT. KITCHEN - NIGHT");
+    let action = painted(&harness, "Mara waits");
+    let cue = painted(&harness, "MARA");
+    let aside = painted(&harness, "(quietly)");
+    let said = painted(&harness, "You're late.");
+    let cut = painted(&harness, "CUT TO:");
+    assert!(
+        (heading.left() - action.left()).abs() < 4.0,
+        "flush left: {heading:?} {action:?}"
+    );
+    assert!(
+        action.left() < said.left() && said.left() < aside.left() && aside.left() < cue.left(),
+        "set in toward the middle: {said:?} {aside:?} {cue:?}"
+    );
+    assert!(cut.right() > size().x - 40.0, "against the right: {cut:?}");
+    assert!(
+        heading.top() < action.top() && cue.top() < aside.top() && aside.top() < said.top(),
+        "in order"
+    );
+    // What is said stays under the name; a new part starts apart.
+    assert!(aside.top() - cue.bottom() < action.top() - heading.bottom());
+    // Parsed once while it is shown.
+    let first = script::parsed(&harness.ctx, text);
+    assert!(std::sync::Arc::ptr_eq(
+        &first,
+        &script::parsed(&harness.ctx, text)
+    ));
+}
+
+/// The links the last frame asked the platform to open.
+fn opened(harness: &egui_kittest::Harness<'static, ViewBench>) -> Vec<String> {
+    harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_web_link_opens_in_the_browser_and_any_other_stays_text() {
+    let text = "See [the site](https://example.com/a) or [a file](file:///etc/hosts), **now**.";
+    let bench = ViewBench::new(doc(json!({"body": text})));
+    let mut harness = view_harness(TextDoc, bench, size());
+    assert!(harness.query_by_label("See ").is_some());
+    assert!(harness.query_by_label(" or a file, now.").is_some());
+    harness.get_by_label("the site").click();
+    harness.step();
+    assert_eq!(opened(&harness), ["https://example.com/a"]);
+    assert!(opens("mailto:a@example.com") && opens("http://x"));
+    assert!(!opens("javascript:alert(1)") && !opens("notes.md"));
+}
+
+/// The family of the run `text` was painted in.
+fn family_of<S>(harness: &egui_kittest::Harness<'static, S>, text: &str) -> egui::FontFamily {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) => shape.galley.job.sections.iter().find_map(|section| {
+                let range = section.byte_range.start.0..section.byte_range.end.0;
+                (shape.galley.job.text.get(range) == Some(text))
+                    .then(|| section.format.font_id.family.clone())
+            }),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{text} is painted"))
+}
+
+#[test]
+fn bold_is_the_host_s_bold_face_where_it_has_one() {
+    let bold = egui::FontFamily::Name("bold".into());
+    let theme = Theme {
+        strong: Some(bold.clone()),
+        ..Theme::default()
+    };
+    let draw = move |ui: &mut Ui, installed: &mut bool| {
+        markdown(ui, &theme, "Some **heavy** words");
+        // The face arrives after the first frame: until then bold is
+        // drawn without it, never a panic for a family egui lacks.
+        if !*installed {
+            let mut fonts = egui::FontDefinitions::default();
+            let text = fonts.families[&egui::FontFamily::Proportional].clone();
+            fonts
+                .families
+                .insert(egui::FontFamily::Name("bold".into()), text);
+            ui.ctx().set_fonts(fonts);
+            *installed = true;
+        }
+    };
+    let mut harness = crate::tests::ui_harness(false, size(), draw);
+    harness.run_ok();
+    assert_eq!(family_of(&harness, "heavy"), bold);
+    assert_eq!(family_of(&harness, "Some "), egui::FontFamily::Proportional);
+    // A host with no bold face: brighter only.
+    let harness = crate::tests::ui_harness((), size(), |ui, ()| {
+        markdown(ui, &Theme::default(), "Some **heavy** words");
+    });
+    assert_eq!(family_of(&harness, "heavy"), egui::FontFamily::Proportional);
 }

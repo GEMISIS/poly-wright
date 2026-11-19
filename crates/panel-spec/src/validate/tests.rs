@@ -1535,3 +1535,24 @@ fn a_copy_button_names_items_there_are_and_a_kind_that_takes_the_copy() {
     assert_eq!(itemless.len(), 1, "{itemless:?}");
     assert_eq!(itemless[0].0, ErrorCode::SchemaViolation);
 }
+
+#[test]
+fn a_text_doc_takes_a_format_and_a_hint() {
+    let doc = |props: &str| {
+        single(&format!(
+            "    component: view.text_doc\n    bind: {{ field: [\"report/weekly\", /summary] }}\n    props: {props}\n"
+        ))
+    };
+    for format in crate::catalog::TEXT_FORMATS {
+        let props = format!("{{ format: {format}, hint: Write the scene }}");
+        assert_eq!(errors(&doc(&props)), vec![], "{format}");
+    }
+    let refused = only(&doc("{ format: fountain }"));
+    assert!(refused.message.starts_with("props/format"), "{refused:#?}");
+    // Still no title of its own: its field's name heads it.
+    let titled = only(&doc("{ title: Screenplay }"));
+    assert!(
+        titled.message.contains("no title of its own"),
+        "{titled:#?}"
+    );
+}

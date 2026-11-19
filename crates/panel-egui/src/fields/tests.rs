@@ -279,3 +279,32 @@ fn a_list_of_objects_in_a_nested_object_stays_read_only() {
     };
     assert_eq!(children[0].kind, FieldKind::Unsupported);
 }
+
+#[test]
+fn a_field_carries_its_piece_s_hint() {
+    let fields = from_schema(&json!({
+        "type": "object",
+        "properties": {
+            "script": {"type": "string"},
+            "act": {"type": "string"},
+            "home": {"type": "object", "properties": {"city": {"type": "string"}}}
+        },
+        "x-pieces": {
+            "script": {"hint": "Write the scene"},
+            "act": {"shown": {"component": "text.line"}},
+            "city": {"hint": "Not a piece of the kind"}
+        }
+    }));
+    assert_eq!(
+        by_key(&fields, "script").hint.as_deref(),
+        Some("Write the scene")
+    );
+    assert_eq!(by_key(&fields, "act").hint, None);
+    // A nested object's fields are no pieces: only the kind's own are.
+    let FieldKind::Object(inner) = by_key(&fields, "home").kind else {
+        panic!("home is an object");
+    };
+    assert_eq!(inner[0].hint, None);
+    let guessed = from_values(json!({"script": ""}).as_object().unwrap());
+    assert_eq!(guessed[0].hint, None);
+}
