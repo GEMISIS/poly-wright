@@ -454,7 +454,7 @@ impl Resolver<'_> {
                 // a value, or one of a list; the kind's default for a field
                 // an item leaves out.
                 let filter = ItemFilter::from(&values);
-                let mut items = Vec::new();
+                let mut items: Vec<(Option<f64>, SliceItem)> = Vec::new();
                 for def in self.catalog.kinds() {
                     if !self.catalog.is_a(def.id.as_str(), kind) {
                         continue;
@@ -474,9 +474,16 @@ impl Resolver<'_> {
                                 };
                                 filter.matches(value_of)
                             })
-                            .map(|i| self.slice(i)),
+                            .map(|i| (placed(i), self.slice(i))),
                     );
                 }
+                // Items that say where they come (`order`) come in that
+                // order, the ones that don't after them, as they were.
+                items.sort_by(|(a, _), (b, _)| {
+                    let unplaced = a.is_none().cmp(&b.is_none());
+                    unplaced.then(a.unwrap_or(0.0).total_cmp(&b.unwrap_or(0.0)))
+                });
+                let items = items.into_iter().map(|(_, item)| item).collect();
                 Ok(ModelSlice::Collection { items })
             }
             Source::Linked { from, link } => {
@@ -741,6 +748,16 @@ impl Subscriptions {
             .collect()
     }
 }
+
+/// Where `item` says it comes among its kind's items: its `order` field,
+/// when that is a number.
+fn placed(item: &ItemRecord) -> Option<f64> {
+    item.fields.get(ORDER_FIELD).and_then(Value::as_f64)
+}
+
+/// The field an item's place among its kind's items is kept in, which a
+/// list is shown by and dragging a row rewrites.
+pub const ORDER_FIELD: &str = "order";
 
 #[cfg(test)]
 mod tests;

@@ -765,3 +765,33 @@ fn an_items_binding_lists_the_items_whose_link_points_at_the_picked_one() {
     let error = shown(&of_hero, &view).unwrap_err();
     assert!(error.message.contains("character/gone"), "{error}");
 }
+
+#[test]
+fn a_list_comes_in_its_items_order_with_the_unplaced_after() {
+    let store = memory();
+    for (id, order) in [
+        ("ada", json!(null)),
+        ("bo", json!(2)),
+        ("cy", json!(1)),
+        ("di", json!("soon")),
+    ] {
+        let mut held = json!({"name": id});
+        if !order.is_null() {
+            held["order"] = order;
+        }
+        create(&store, "character", id, held).unwrap();
+    }
+    let all = bind(Source::Items {
+        kind: "character".into(),
+        filter: Default::default(),
+    });
+    assert_eq!(
+        keys(&store.resolve(&all, &ViewState::default(), &none()).unwrap()),
+        [
+            "character/cy",
+            "character/bo",
+            "character/ada",
+            "character/di"
+        ]
+    );
+}

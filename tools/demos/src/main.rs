@@ -399,7 +399,7 @@ fn movie(out: &Path) -> Result<()> {
                 {"item": "beat", "show": ["summary", "screenplay"]}
             ]})),
             area(json!({"layout": "columns", "areas": [
-                {"list": "frame", "as": "gallery"},
+                {"list": "frame", "of": "beat", "as": "gallery"},
                 {"item": "frame", "show": ["image", "shot"]}
             ]})),
         ],
