@@ -1341,6 +1341,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 SAVE_ITEM,
                 polywright_backend::tools::COPY_ITEM,
                 polywright_backend::tools::SET_KIND,
+                polywright_backend::tools::SET_PANEL,
                 FIND_ITEMS,
                 MERGE_ITEMS,
                 PLACE_OUTPUT,

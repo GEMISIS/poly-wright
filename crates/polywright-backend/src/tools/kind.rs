@@ -124,3 +124,28 @@ pub struct ItemText {
     /// The whole text.
     pub content: String,
 }
+
+/// Make a panel, or change one, by writing its arrangement: which of the
+/// project's kinds it lists, which pieces of the selected item it shows,
+/// and how those areas sit beside each other.
+pub const SET_PANEL: &str = "set_panel";
+
+/// Arguments of [`SET_PANEL`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetPanelArgs {
+    /// The panel's id: one the project has is replaced, a new id makes one.
+    pub id: String,
+    /// The title shown in the panel's tab.
+    pub title: String,
+    /// What the panel is for, in a sentence.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// How its areas share the panel: `columns`, `rows` or `tabs`.
+    pub layout: String,
+    /// What it shows, in order: each area as the arrangement format has
+    /// it.
+    pub areas: Vec<serde_json::Value>,
+    /// What the change is, in a few words, for its version.
+    #[serde(default)]
+    pub summary: String,
+}

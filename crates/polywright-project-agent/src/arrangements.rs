@@ -17,6 +17,7 @@
 use std::path::PathBuf;
 
 use panel_spec::arrange::{self, Area, ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement};
+use polywright_backend::tools::SetPanelArgs;
 use polywright_core::kind::{COMMAND, KindCatalog, KindId};
 use polywright_core::panel::{PanelFile, PanelStorage};
 use polywright_core::panel_versions::ChangedBy;
@@ -201,6 +202,43 @@ impl Service {
                     .map(|why| format!("The panel \"{}\" was left as it was: {why}", kept.id))
             })
             .collect()
+    }
+}
+
+impl Service {
+    /// set_panel: compile the arrangement `args` gives and keep it as the
+    /// panel of its id, and say what was made or changed, or what in it
+    /// doesn't fit the project.
+    pub(crate) fn set_panel(&self, args: &SetPanelArgs) -> Result<String, String> {
+        let written = serde_json::json!({
+            "id": args.id,
+            "title": args.title,
+            "description": args.description,
+            "layout": args.layout,
+            "areas": args.areas,
+        });
+        let arrangement: Arrangement = serde_json::from_value(written)
+            .map_err(|error| format!("That doesn't read as an arrangement: {error}"))?;
+        let id = arrangement.id.clone();
+        let had = self.panel_state(&id).is_some();
+        let summary = match args.summary.trim() {
+            "" => "arranged by the Project Agent",
+            summary => summary,
+        };
+        self.save_arrangement(&arrangement, ChangedBy::Agent, summary)
+            .map_err(|why| {
+                format!(
+                    "Nothing was saved: the arrangement doesn't fit the project. Fix these and \
+                     call set_panel again.\n{why}"
+                )
+            })?;
+        Ok(match had {
+            true => format!(
+                "Changed the panel \"{id}\". The version before is kept, so restore_panel puts \
+                 it back."
+            ),
+            false => format!("Made the panel \"{id}\", \"{}\".", arrangement.title),
+        })
     }
 }
 

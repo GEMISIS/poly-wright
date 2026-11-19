@@ -411,6 +411,18 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "drop_values": false
         }),
     );
+    holds::<polywright_backend::tools::SetPanelArgs>(
+        &tools,
+        polywright_backend::tools::SET_PANEL,
+        json!({
+            "id": "storyboard",
+            "title": "Storyboard",
+            "description": "Pick a beat and board its shots.",
+            "layout": "columns",
+            "areas": [{"list": "beat"}, {"item": "beat", "show": ["summary"]}],
+            "summary": "made the storyboard"
+        }),
+    );
     let set_kind = &tool(&tools, polywright_backend::tools::SET_KIND).parameters;
     holds_item::<polywright_backend::tools::PieceArg>(
         &set_kind["properties"]["pieces"]["items"],
@@ -501,7 +513,8 @@ fn nesting(schema: &Value) -> usize {
 #[test]
 fn every_tool_schema_is_one_a_model_api_takes() {
     // Model APIs refuse a schema that refers back to itself (Anthropic's,
-    // Meta's) or nests past ten levels (Meta's).
+    // Meta's) or nests past ten levels (Meta's). A panel's arrangement,
+    // whose areas hold areas once, is the deepest.
     let catalog = catalog();
     let tools = catalog
         .project_agent
@@ -517,7 +530,7 @@ fn every_tool_schema_is_one_a_model_api_takes() {
             spec.name
         );
         assert!(
-            nesting(&spec.parameters) <= 6,
+            nesting(&spec.parameters) <= 8,
             "{} nests shallowly",
             spec.name
         );
@@ -528,10 +541,10 @@ fn every_tool_schema_is_one_a_model_api_takes() {
 }
 
 #[test]
-fn the_project_agent_has_no_way_to_write_a_panel() {
+fn the_project_agent_writes_a_panel_as_an_arrangement_never_as_a_spec() {
     let catalog = catalog();
-    // The panel format is the designer's and the proposer's, not the
-    // Project Agent's.
+    // The spec format is the designer's and the proposer's, not the
+    // Project Agent's: it writes kinds and pieces, with set_panel.
     let instructions = &catalog.project_agent.instructions;
     assert!(!instructions.contains(&crate::guide::panel_guide()));
     // Its one way to a new panel opens a proposal, which takes what the
@@ -552,7 +565,13 @@ fn the_project_agent_has_no_way_to_write_a_panel() {
     );
     // The instructions route a new panel and a rework to it, and never
     // to the designer.
-    assert!(instructions.contains("call propose_panel with what they asked for"));
+    assert!(instructions.contains(
+        "write its arrangement yourself with set_panel, then say in a sentence what the panel \
+         shows"
+    ));
+    assert!(
+        instructions.contains("goes to propose_panel, with what they asked for and what you found")
+    );
     assert!(
         instructions.contains("never dispatch the `panel_designer` for a new panel or a rework")
     );
@@ -876,6 +895,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             SAVE_ITEM,
             polywright_backend::tools::COPY_ITEM,
             polywright_backend::tools::SET_KIND,
+            polywright_backend::tools::SET_PANEL,
             FIND_ITEMS,
             MERGE_ITEMS,
             PLACE_OUTPUT,
@@ -995,7 +1015,7 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "their conversation would be included",
         "exclude it in the Report dialog",
         "never say a report was filed",
-        "call propose_panel with what they asked for and what you found",
+        "goes to propose_panel, with what they asked for and what you found",
         "Make a panel that",
         "name the panel's id in the task",
         "never a message through chat",
@@ -1104,7 +1124,7 @@ fn the_project_agent_asks_before_dispatching_an_unclear_request() {
     // A panel is agreed as a proposal, whatever the user's autonomy: the
     // Project Agent opens it and asks nothing the proposer will.
     for phrase in [
-        "A panel is agreed with the user before it is built",
+        "A panel shows the project's kinds",
         "builds nothing until they press Build it",
         "never ask the questions the proposer will ask",
         "Look first only as far as it helps the proposer",

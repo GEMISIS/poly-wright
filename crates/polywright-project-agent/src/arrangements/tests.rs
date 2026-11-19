@@ -276,3 +276,66 @@ fn a_new_kind_whose_panel_id_is_taken_is_made_without_one() {
     let said = unit.service.set_kind(&making("beat", "Beat")).unwrap();
     assert_eq!(said, "Made the kind Beat. Its pieces: name (short text).");
 }
+
+fn shots_panel(list: &str) -> polywright_backend::tools::SetPanelArgs {
+    polywright_backend::tools::SetPanelArgs {
+        id: "shots".to_owned(),
+        title: "Shots".to_owned(),
+        description: None,
+        layout: "columns".to_owned(),
+        areas: vec![
+            serde_json::json!({"list": list}),
+            serde_json::json!({"item": "shot"}),
+        ],
+        summary: String::new(),
+    }
+}
+
+#[test]
+fn set_panel_makes_a_panel_changes_it_and_says_what_does_not_fit() {
+    let unit = story();
+    let said = unit.service.set_panel(&shots_panel("shot")).unwrap();
+    assert_eq!(said, "Made the panel \"shots\", \"Shots\".");
+    let mut again = shots_panel("shot");
+    again.summary = "the same".to_owned();
+    let said = unit.service.set_panel(&again).unwrap();
+    assert!(said.starts_with("Changed the panel \"shots\"."), "{said}");
+
+    let why = unit.service.set_panel(&shots_panel("scene")).unwrap_err();
+    assert!(
+        why.starts_with("Nothing was saved: the arrangement doesn't fit the project.")
+            && why.contains("scene"),
+        "{why}"
+    );
+    let mut unread = shots_panel("shot");
+    unread.areas = vec![serde_json::json!(7)];
+    let why = unit.service.set_panel(&unread).unwrap_err();
+    assert!(
+        why.starts_with("That doesn't read as an arrangement"),
+        "{why}"
+    );
+}
+
+#[test]
+fn set_panel_is_a_tool_the_project_agent_calls() {
+    let rig = Rig::new(vec![
+        calls(vec![call(
+            "c",
+            polywright_backend::tools::SET_PANEL,
+            serde_json::json!({
+                "id": "shots",
+                "title": "Shots",
+                "layout": "columns",
+                "areas": [{"list": "shot"}, {"item": "shot"}]
+            }),
+        )]),
+        reply("Made it."),
+    ]);
+    with_story(&rig);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "A panel for shots");
+    h.turn_finished();
+    let (said, failed) = result_of(&h.requests(2)[1], "c");
+    assert!(!failed && said.starts_with("Made the panel"), "{said}");
+}
