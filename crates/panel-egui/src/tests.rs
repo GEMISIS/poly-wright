@@ -439,14 +439,31 @@ impl PanelHost for FakeHost {
                     (None, _) => missing(&key),
                 }
             }
-            Source::Items { kind, .. } => ModelSlice::Collection {
-                items: self
-                    .items
-                    .values()
-                    .filter(|item| &item.kind == kind)
-                    .cloned()
-                    .collect(),
-            },
+            Source::Items { kind, filter } => {
+                // The items its links must point at (`{beat: $beat}`).
+                let pointed: Vec<(&String, String)> = filter
+                    .iter()
+                    .filter_map(|(link, want)| {
+                        let to = panel_spec::binding::pointed_at(want)?;
+                        Some((link, self.key_of(&to, state)?))
+                    })
+                    .collect();
+                let points = |item: &&SliceItem| {
+                    let has = |(link, key): &(&String, String)| {
+                        item.refs.get(*link).is_some_and(|to| to.contains(key))
+                    };
+                    pointed.iter().all(has)
+                };
+                ModelSlice::Collection {
+                    items: self
+                        .items
+                        .values()
+                        .filter(|item| &item.kind == kind)
+                        .filter(points)
+                        .cloned()
+                        .collect(),
+                }
+            }
             Source::Linked { from, link } => {
                 let Some(key) = self.key_of(from, state) else {
                     return missing("That item");

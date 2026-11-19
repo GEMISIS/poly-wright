@@ -360,8 +360,10 @@ pub fn packs() -> Vec<PackSpec> {
         standalone(selecting(pack(
             "ctl.create",
             "A New button: creates an item (duplicate-checked) and selects it; with link: \
-             $selection.link, on the part bound to that, it shows only while the picked item \
-             links to nothing there, and makes the item and links it",
+             $selection.link, on the part bound to that, it makes the item and links the picked \
+             item to it, and shows only while that link takes one more (a link to one: while it \
+             has none); with links: {link: $selection}, on a list of the items pointing at the \
+             picked one, the new item points at it too",
             &[],
             &[CreateItem, AddLink],
             None,
@@ -374,6 +376,13 @@ pub fn packs() -> Vec<PackSpec> {
                         "type": "string",
                         "description": "$selection.link: the new item is what the picked item \
                                         links to by that link, for a part bound to the same"
+                    },
+                    "links": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                        "description": "The new item's own links, each to a $selection's item \
+                                        ({beat: $beat}), for a list bound to items: [kind, {beat: \
+                                        $beat}]; the button shows while each has an item picked"
                     }
                 }),
                 &["kind"],

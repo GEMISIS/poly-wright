@@ -354,9 +354,9 @@ components:
   - slot: frame_list
     component: view.gallery
     bind:
-      linked:
-        - $beat
-        - frames
+      items:
+        - frame
+        - beat: $beat
     props:
       asset: image
     controllers:
@@ -364,7 +364,8 @@ components:
         into: frame
       - pack: ctl.create
         kind: frame
-        link: $beat.frames
+        links:
+          beat: $beat
         select: frame
   - slot: frame_image
     component: view.image_canvas
@@ -978,8 +979,48 @@ fn a_list_shows_what_it_is_told_to() {
 }
 
 #[test]
-fn a_list_of_a_picked_item_follows_its_link_and_links_what_it_makes() {
+fn a_list_of_a_picked_item_lists_what_points_at_it_and_links_what_it_makes() {
+    // Each frame points at its beat: the frames whose `beat` is the
+    // picked one, and a new frame points at it too.
+    let model = storyboard();
+    let of_beat = "{id: a, title: A, areas: [{list: beat}, {list: frame, of: beat}]}";
+    let spec = compiled(&arrangement(of_beat), &model);
+    let frames = part(&spec, "frame_list");
+    assert_eq!(
+        serde_json::to_value(&frames.bind).unwrap(),
+        json!({"items": ["frame", {"beat": "$beat"}]})
+    );
+    assert_eq!(
+        frames.controllers[0].to_value(),
+        json!({
+            "pack": "ctl.create",
+            "kind": "frame",
+            "select": "frame",
+            "links": {"beat": "$beat"}
+        })
+    );
+    // The list follows the picked beat, so the beats' list picks.
+    assert_eq!(
+        packs(part(&spec, "beat_list")),
+        ["ctl.select", "ctl.create"]
+    );
+    // A kind may point at its own: the beats under the picked one.
+    let mut nested = storyboard();
+    nested.kinds[0].pieces.push(link("parent", "beat", false));
+    let under = "{id: a, title: A, areas: [{list: beat, of: beat}, {item: beat}]}";
+    let spec = compiled(&arrangement(under), &nested);
+    assert_eq!(
+        serde_json::to_value(&part(&spec, "beat_list").bind).unwrap(),
+        json!({"items": ["beat", {"parent": "$beat"}]})
+    );
+}
+
+#[test]
+fn a_list_of_a_picked_item_follows_the_link_it_holds_when_nothing_points_back() {
+    // The frames point at nothing: the beat's own `frames` is followed,
+    // and a new frame is linked from the picked beat.
     let mut model = storyboard();
+    model.kinds[1].pieces.retain(|piece| piece.name != "beat");
     let of_beat = "{id: a, title: A, areas: [{list: beat}, {list: frame, of: beat}]}";
     let spec = compiled(&arrangement(of_beat), &model);
     let frames = part(&spec, "frame_list");
@@ -991,27 +1032,14 @@ fn a_list_of_a_picked_item_follows_its_link_and_links_what_it_makes() {
         frames.controllers[0].to_value(),
         json!({"pack": "ctl.create", "kind": "frame", "select": "frame", "link": "$beat.frames"})
     );
-    // The list follows the picked beat, so the beats' list picks.
-    assert_eq!(
-        packs(part(&spec, "beat_list")),
-        ["ctl.select", "ctl.create"]
-    );
-
-    // The other way round, a frame's own link is one to follow.
-    let of_frame = "{id: a, title: A, areas: [{list: beat, of: frame}]}";
-    let spec = compiled(&arrangement(of_frame), &model);
-    assert_eq!(
-        serde_json::to_value(&part(&spec, "beat_list").bind).unwrap(),
-        json!({"linked": ["$frame", "beat"]})
-    );
 
     // Two links to the same kind: one is named.
     model.kinds[0].pieces.push(link("drafts", "frame", true));
     assert_eq!(
         problems(&arrangement(of_beat), &model),
         [
-            "areas[1]: `beat` links to `frame` by more than one piece; name one with `via:` \
-          (frames, drafts)"
+            "areas[1]: more than one piece links `frame` and `beat`; name one with `via:` \
+             (`frame` links to `beat` by no piece, and `beat` to `frame` by frames, drafts)"
         ]
     );
     let via = "{id: a, title: A, areas: [{list: frame, of: beat, via: drafts}, {item: beat}]}";
@@ -1020,40 +1048,54 @@ fn a_list_of_a_picked_item_follows_its_link_and_links_what_it_makes() {
         serde_json::to_value(&part(&spec, "frame_list").bind).unwrap(),
         json!({"linked": ["$beat", "drafts"]})
     );
+}
+
+#[test]
+fn via_names_the_link_on_whichever_kind_has_it() {
+    let mut model = storyboard();
+    let bound = |yaml: &str, model: &ArrangeModel| {
+        let spec = compiled(&arrangement(yaml), model);
+        serde_json::to_value(&part(&spec, "frame_list").bind).unwrap()
+    };
+    // Both link the other: `via` picks the side, the listed kind's first.
+    let held = "{id: a, title: A, areas: [{list: frame, of: beat, via: frames}, {item: beat}]}";
+    assert_eq!(bound(held, &model), json!({"linked": ["$beat", "frames"]}));
+    let own = "{id: a, title: A, areas: [{list: frame, of: beat, via: beat}, {item: beat}]}";
+    assert_eq!(
+        bound(own, &model),
+        json!({"items": ["frame", {"beat": "$beat"}]})
+    );
+    // A second link of the frame's own: one is named, whatever the beat
+    // holds.
+    model.kinds[1].pieces.push(link("after", "beat", false));
+    let of_beat = "{id: a, title: A, areas: [{list: frame, of: beat}, {item: beat}]}";
+    assert_eq!(
+        problems(&arrangement(of_beat), &model),
+        [
+            "areas[0]: more than one piece links `frame` and `beat`; name one with `via:` \
+             (`frame` links to `beat` by beat, after, and `beat` to `frame` by frames)"
+        ]
+    );
+    let after = "{id: a, title: A, areas: [{list: frame, of: beat, via: after}, {item: beat}]}";
+    assert_eq!(
+        bound(after, &model),
+        json!({"items": ["frame", {"after": "$beat"}]})
+    );
     let wrong = "{id: a, title: A, areas: [{list: frame, of: beat, via: nope}]}";
     assert_eq!(
         problems(&arrangement(wrong), &model),
         [
-            "areas[0]: `via: nope` is not a piece of `beat` that links to `frame`; it has frames, \
-          drafts"
+            "areas[0]: `via: nope` is no link between `frame` and `beat`; `frame` links to \
+             `beat` by beat, after, and `beat` to `frame` by frames"
         ]
-    );
-}
-
-#[test]
-fn a_list_cannot_yet_follow_a_link_its_own_items_hold() {
-    // The beat holds no link to its frames: each frame points at its beat.
-    let mut model = storyboard();
-    model.kinds[0].pieces.retain(|piece| piece.name != "frames");
-    let not_yet = "areas[0]: `list: frame` with `of: beat` can't be shown yet: a `frame` points \
-                   at its `beat` (beat), and a list can only follow a link the selected item \
-                   holds; give `beat` a piece that links to its `frame` items, or leave out `of`";
-    let of_beat = "{id: a, title: A, areas: [{list: frame, of: beat}, {item: frame}]}";
-    assert_eq!(problems(&arrangement(of_beat), &model), [not_yet]);
-    let via = "{id: a, title: A, areas: [{list: frame, of: beat, via: beat}]}";
-    assert_eq!(problems(&arrangement(via), &model), [not_yet]);
-    let wrong = "{id: a, title: A, areas: [{list: frame, of: beat, via: nope}]}";
-    assert_eq!(
-        problems(&arrangement(wrong), &model),
-        ["areas[0]: `via: nope` is not a piece of `beat` that links to `frame`; it has none"]
     );
     // Nothing links them either way.
     let itself = "{id: a, title: A, areas: [{list: beat, of: beat}]}";
     assert_eq!(
         problems(&arrangement(itself), &model),
         [
-            "areas[0]: `beat` has no piece that links to `beat`, so `of: beat` has nothing to \
-          follow; give `beat` a piece that links to its `beat` items, or leave out `of`"
+            "areas[0]: nothing links `beat` and `beat`, so `of: beat` has nothing to follow; \
+             give `beat` a piece that links to its `beat`, or leave out `of`"
         ]
     );
 }

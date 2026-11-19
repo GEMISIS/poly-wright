@@ -40,9 +40,11 @@
 //!   pieces a table has as columns (a file's column says whether it is
 //!   made), the first of which captions a gallery's cards and gives a tree
 //!   its paths; left out, a table shows the first few short pieces. `of:
-//!   <kind>` keeps only the items the selected item of that kind links to
-//!   (a beat's `frames`), and links a new one to it; `via: <piece>` names
-//!   the link when that kind has more than one to this one.
+//!   <kind>` keeps only the selected item of that kind's: the items that
+//!   point at it by a link of their own (each frame's `beat`), or, when
+//!   they have none, the ones it links to (a beat's `frames`); a new one
+//!   is linked the same way. `via: <piece>` names the link, on whichever
+//!   of the two kinds has it, when there is more than one.
 //! - `item: <kind>`: the selected item of the kind. `show` names its
 //!   pieces, in order (all of them when left out); `as` is `form` or
 //!   `card` ([`ITEM_WAYS`]), the component its plain values share.
@@ -73,9 +75,6 @@
 //!
 //! # What a spec can't say yet
 //!
-//! - A list `of` a kind follows a link the picked item holds (a beat's
-//!   `frames`). Where the listed items point at it instead (each frame's
-//!   `beat`), no binding lists them, and compiling says so.
 //! - One item's tile sheet is its picture on a canvas: a gallery shows the
 //!   tiles of many items, never of one.
 
@@ -159,10 +158,10 @@ pub struct Area {
     /// How the areas inside it share it: one of [`LAYOUTS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
-    /// A list: the kind whose selected item's links it lists.
+    /// A list: the kind whose selected item it lists the items of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<String>,
-    /// A list `of` a kind: the link piece it follows.
+    /// A list `of` a kind: the link piece that joins the two, on either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
     /// How a list (one of [`LIST_WAYS`]) or an item (one of
@@ -427,13 +426,14 @@ fn area_schema(nests: bool) -> Value {
         },
         "of": {
             "type": "string",
-            "description": "A list: a kind's id. Only the items the selected item of that \
-                            kind links to are listed, and a new one is linked to it."
+            "description": "A list: a kind's id. Only the selected item of that kind's are \
+                            listed (the items that link to it, or else the ones it links to), \
+                            and a new one is linked to it."
         },
         "via": {
             "type": "string",
-            "description": "A list with of: the name of the link piece to follow, when there \
-                            is more than one."
+            "description": "A list with of: the name of the link piece that joins the two \
+                            kinds, on either, when there is more than one."
         },
         "title": {
             "type": "string",

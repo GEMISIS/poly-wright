@@ -1,9 +1,16 @@
 //! `ctl.create`: a "New" button (`New brand asset`) for a kind.
 //!
-//! With `link: $selection.link`, on the part bound to the same, it is the
-//! way out of that part's empty state: it shows only while the picked item
-//! links to nothing there, and makes the item under an id of its own, then
-//! links it ([`Linking`]).
+//! With `link: $selection.link`, on the part bound to the same, it makes
+//! the item under an id of its own, then links the picked item to it
+//! ([`Linking`]). A link that holds one item is that part's way out of its
+//! empty state: the button shows only while the picked item links to
+//! nothing there. A link to many takes one more each time, so the button
+//! stays.
+//!
+//! With `links: {link: $selection}`, on a list of the items that point at
+//! the picked one (`items: [frame, {beat: $beat}]`), the item it makes
+//! points at it too, by a link of its own. It shows while something is
+//! picked.
 //!
 //! It emits one `CreateItem` (the store runs its duplicate check), with
 //! the kind's defaults and a name of its own ([`starting_fields`]), and
@@ -74,47 +81,105 @@ pub fn starting_fields(
     })
 }
 
-/// What a button with a `link` works on now.
+/// What a button whose `link` is not `$selection.link` says.
+pub const NO_LINK: &str = "This button's link names no link of a picked item";
+
+/// What a button one of whose `links` is not `$selection` says.
+pub const NO_PICK: &str = "This button's links name no picked item";
+
+/// What a button links the item it makes to. Nothing, for a plain New
+/// button.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Links {
+    /// The picked item, by key, and its link the new item goes in (the
+    /// button's `link`).
+    from: Option<(String, String)>,
+    /// Whether that link holds one item only: the button adds the one it
+    /// lacks, and says so.
+    lacks: bool,
+    /// The new item's own links, each with the picked item, by key, it
+    /// points at (the button's `links`).
+    to: Vec<(String, String)>,
+}
+
+/// What a button works on now.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Linking {
-    /// It has no `link`: a plain New button.
-    None,
-    /// Nothing to add: nothing is picked, or the picked item has its link.
+    /// Nothing to add: nothing is picked, or the picked item's link holds
+    /// the one item it takes.
     Hidden,
-    /// The picked item, by key, and the link it lacks.
-    Missing(String, String),
-    /// Its `link` is not `$selection.link`.
-    Unreadable,
+    /// What it links the item it makes to.
+    Links(Links),
+    /// Its `link` is not `$selection.link`, or one of its `links` not
+    /// `$selection`: what it says of it.
+    Unreadable(&'static str),
+}
+
+/// Whether `kind`'s link `link` takes many items, as the kind's view
+/// schema says it (a list of refs).
+fn takes_many(cx: &PackCx<'_>, kind: &str, link: &str) -> bool {
+    let schema = cx.host.kind_schema(kind);
+    let property = schema.as_ref().and_then(|schema| schema.get("properties"));
+    let said = property.and_then(|properties| properties.get(link)?.get("type")?.as_str());
+    said == Some("array")
 }
 
 /// What the button `cx` attaches works on, with the picks in `state`.
 fn linking(cx: &PackCx<'_>, state: &ViewState) -> Linking {
-    let Some(text) = cx.attached.param_str("link") else {
-        return Linking::None;
-    };
-    let ItemRef::Linked { selection, link } = ItemRef::parse(text) else {
-        return Linking::Unreadable;
-    };
-    let picked = state.selected(&selection).first();
-    let from = picked.and_then(|key| cx.scope.item(key));
-    match from {
-        Some(from) if from.refs.get(&link).is_none_or(Vec::is_empty) => {
-            Linking::Missing(from.key, link)
+    let mut links = Links::default();
+    if let Some(text) = cx.attached.param_str("link") {
+        let ItemRef::Linked { selection, link } = ItemRef::parse(text) else {
+            return Linking::Unreadable(NO_LINK);
+        };
+        let picked = state.selected(&selection).first();
+        let Some(from) = picked.and_then(|key| cx.scope.item(key)) else {
+            return Linking::Hidden;
+        };
+        // A link to many always takes one more.
+        links.lacks = !takes_many(cx, &from.kind, &link);
+        if links.lacks && from.refs.get(&link).is_some_and(|to| !to.is_empty()) {
+            return Linking::Hidden;
         }
-        _ => Linking::Hidden,
+        links.from = Some((from.key, link));
     }
+    for (link, text) in cx.attached.param_map("links") {
+        let ItemRef::Selection(selection) = ItemRef::parse(text) else {
+            return Linking::Unreadable(NO_PICK);
+        };
+        let Some(to) = state.selected(&selection).first() else {
+            return Linking::Hidden;
+        };
+        links.to.push((link.to_owned(), to.clone()));
+    }
+    Linking::Links(links)
 }
 
-/// An id for the item made for `from`'s `link` that none of `taken`
-/// (keys of its kind) has: `physics-tuning`, then `physics-tuning-2`.
-fn linked_id(kind: &str, from: &str, link: &str, taken: &[String]) -> String {
-    let owner = from.split_once('/').map_or(from, |(_, id)| id);
-    let base = format!("{owner}-{link}");
+/// The id of the item `key` (`kind/id`).
+fn id_of(key: &str) -> &str {
+    key.split_once('/').map_or(key, |(_, id)| id)
+}
+
+/// An id for the item of `kind` made with `links` that none of `taken`
+/// (keys of its kind) has, so the links that follow can name it:
+/// `physics-tuning` for the picked `physics`'s `tuning`, then
+/// `physics-tuning-2`; `opening-frame` for a frame that points at the
+/// picked `opening`. `None` for an item linked to nothing, which the store
+/// names.
+fn linked_id(kind: &str, links: &Links, taken: &[String]) -> Option<String> {
+    let base = match (&links.from, links.to.first()) {
+        (Some((from, link)), _) => format!("{}-{link}", id_of(from)),
+        (None, Some((_, to))) => format!("{}-{kind}", id_of(to)),
+        (None, None) => return None,
+    };
+    // Only what an item's id may hold.
+    let plain = |c: char| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+        true => c,
+        false => '-',
+    };
+    let base: String = base.chars().map(plain).collect();
     let free = |id: &String| !taken.contains(&format!("{kind}/{id}"));
     let numbered = (2..).map(|n| format!("{base}-{n}"));
-    std::iter::once(base.clone())
-        .chain(numbered)
-        .find(free)
-        .unwrap_or(base)
+    std::iter::once(base.clone()).chain(numbered).find(free)
 }
 
 impl ControllerPack for Create {
@@ -138,19 +203,18 @@ impl ControllerPack for Create {
             reason(ui, cx, "This button names no kind");
             return out;
         };
-        let missing = match linking(cx, state) {
-            Linking::None => None,
+        let links = match linking(cx, state) {
             Linking::Hidden => return out,
-            Linking::Missing(from, link) => Some((from, link)),
-            Linking::Unreadable => {
-                reason(ui, cx, "This button's link names no link of a picked item");
+            Linking::Links(links) => links,
+            Linking::Unreadable(why) => {
+                reason(ui, cx, why);
                 return out;
             }
         };
         let label = cx.attached.param_str("label").map_or_else(
-            || match &missing {
-                Some((_, link)) => format!("Add {}", humanize(link).to_lowercase()),
-                None => format!("New {}", humanize(kind).to_lowercase()),
+            || match &links.from {
+                Some((_, link)) if links.lacks => format!("Add {}", humanize(link).to_lowercase()),
+                _ => format!("New {}", humanize(kind).to_lowercase()),
             },
             str::to_owned,
         );
@@ -197,21 +261,28 @@ impl ControllerPack for Create {
                 }
             };
             if press.clicked() {
-                // What a picked item lacks is made under an id of its own,
-                // so the link that follows can name it.
+                // An item linked to a picked one is made under an id of its
+                // own, so the links that follow can name it: the picked
+                // item's to it, then its own to what is picked.
                 let keys: Vec<String> = picks.iter().map(|pick| pick.key.clone()).collect();
-                let linked = missing.map(|(from, link)| {
-                    let id = linked_id(kind, &from, &link, &keys);
-                    let to = format!("{kind}/{id}");
-                    (id, Mutation::AddLink { from, link, to })
-                });
-                let (id, link) = linked.unzip();
+                let id = linked_id(kind, &links, &keys);
+                let made = format!("{kind}/{}", id.as_deref().unwrap_or_default());
                 out.mutations.push(Mutation::CreateItem {
                     kind: kind.to_owned(),
                     id,
                     fields,
                 });
-                out.mutations.extend(link);
+                let held = links.from.map(|(from, link)| Mutation::AddLink {
+                    from,
+                    link,
+                    to: made.clone(),
+                });
+                let own = links.to.into_iter().map(|(link, to)| Mutation::AddLink {
+                    from: made.clone(),
+                    link,
+                    to,
+                });
+                out.mutations.extend(held.into_iter().chain(own));
                 out.pending_create = Some(PendingCreate {
                     kind: kind.to_owned(),
                     select: cx.attached.param_str("select").map(str::to_owned),

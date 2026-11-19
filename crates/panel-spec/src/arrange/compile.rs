@@ -194,54 +194,64 @@ fn share(
     layout
 }
 
-/// The pieces of `from` that link to items of the kind `to`.
-fn links<'a>(from: &'a ArrangeKind, to: &str) -> impl Iterator<Item = &'a Piece> {
-    from.pieces.iter().filter(
-        move |piece| matches!(&piece.data, DataType::Link { kind: Some(kind), .. } if kind == to),
-    )
+/// The pieces of `from` that link to items of the kind `to`, by name: the
+/// ones the kind keeps among its links.
+fn links<'a>(from: &'a ArrangeKind, to: &str) -> Vec<&'a str> {
+    let joins = |piece: &&Piece| {
+        piece.source == PieceSource::Link
+            && matches!(&piece.data, DataType::Link { kind: Some(kind), .. } if kind == to)
+    };
+    let pieces = from.pieces.iter().filter(joins);
+    pieces.map(|piece| piece.name.as_str()).collect()
 }
 
-/// The link piece of `of` a list of `kind`'s items follows from the
-/// selected `of`: the one it has, or the one `via` names. A link is one
-/// the kind keeps among its links, pointing at `kind`. Else what is wrong.
+/// How a list of one kind's items follows the picked item of another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follow<'a> {
+    /// Each listed item points at the picked one, by this link of its own
+    /// (each frame's `beat`).
+    Points(&'a str),
+    /// The picked item links to the listed ones, by this link of its own
+    /// (a beat's `frames`).
+    Holds(&'a str),
+}
+
+/// How a list of `kind`'s items follows the selected `of`: by the link
+/// `via` names, on whichever of the two has it; else by the one link
+/// `kind` has to `of`; else by the one `of` has to `kind`. Else what is
+/// wrong, with the links there are.
 fn follow<'a>(
-    kind: &ArrangeKind,
+    kind: &'a ArrangeKind,
     of: &'a ArrangeKind,
     via: Option<&str>,
-) -> Result<&'a str, String> {
-    let forward: Vec<&str> = links(of, &kind.id)
-        .filter(|piece| piece.source == PieceSource::Link)
-        .map(|piece| piece.name.as_str())
-        .collect();
-    let back: Vec<&str> = links(kind, &of.id)
-        .map(|piece| piece.name.as_str())
-        .collect();
-    let wanted: Vec<&str> = forward
-        .iter()
-        .copied()
-        .filter(|name| via.is_none_or(|via| via == *name))
-        .collect();
+) -> Result<Follow<'a>, String> {
+    let (own, held) = (links(kind, &of.id), links(of, &kind.id));
     let (list, picked) = (&kind.id, &of.id);
-    let fix =
-        format!("give `{picked}` a piece that links to its `{list}` items, or leave out `of`");
-    match (wanted.as_slice(), via) {
-        ([one], _) => Ok(one),
-        ([], Some(via)) if !back.contains(&via) => Err(format!(
-            "`via: {via}` is not a piece of `{picked}` that links to `{list}`; it has {}",
-            listed(&forward, "none")
+    let there_are = format!(
+        "`{list}` links to `{picked}` by {}, and `{picked}` to `{list}` by {}",
+        listed(&own, "no piece"),
+        listed(&held, "no piece")
+    );
+    if let Some(via) = via {
+        let named = |names: &[&'a str]| names.iter().copied().find(|name| *name == via);
+        return match (named(&own), named(&held)) {
+            (Some(link), _) => Ok(Follow::Points(link)),
+            (None, Some(link)) => Ok(Follow::Holds(link)),
+            (None, None) => Err(format!(
+                "`via: {via}` is no link between `{list}` and `{picked}`; {there_are}"
+            )),
+        };
+    }
+    match (own.as_slice(), held.as_slice()) {
+        ([link], _) => Ok(Follow::Points(link)),
+        ([], [link]) => Ok(Follow::Holds(link)),
+        ([], []) => Err(format!(
+            "nothing links `{list}` and `{picked}`, so `of: {picked}` has nothing to follow; \
+             give `{list}` a piece that links to its `{picked}`, or leave out `of`"
         )),
-        ([], _) if !back.is_empty() => Err(format!(
-            "`list: {list}` with `of: {picked}` can't be shown yet: a `{list}` points at its \
-             `{picked}` ({}), and a list can only follow a link the selected item holds; {fix}",
-            back.join(", ")
-        )),
-        ([], _) => Err(format!(
-            "`{picked}` has no piece that links to `{list}`, so `of: {picked}` has nothing to \
-             follow; {fix}"
-        )),
-        (several, _) => Err(format!(
-            "`{picked}` links to `{list}` by more than one piece; name one with `via:` ({})",
-            several.join(", ")
+        _ => Err(format!(
+            "more than one piece links `{list}` and `{picked}`; name one with `via:` \
+             ({there_are})"
         )),
     }
 }
@@ -600,8 +610,8 @@ impl<'a> Build<'a> {
         };
         let kind = kind?;
         let shown = self.pieces(kind, area, at);
-        let link = match of.map(|of| follow(kind, of, area.via.as_deref())) {
-            Some(Ok(link)) => Some(link),
+        let follows = match of.map(|of| follow(kind, of, area.via.as_deref())) {
+            Some(Ok(follows)) => Some(follows),
             Some(Err(why)) => {
                 self.problem(at, why);
                 None
@@ -617,22 +627,28 @@ impl<'a> Build<'a> {
             false => LIST_VIEWS[0].1,
         });
         let selection = self.selection(kind);
-        let from = of.map(|of| self.selection(of)).zip(link);
+        // What it lists, and how the item its New button makes is linked
+        // to the picked one: the button's `link`, or its `links`.
+        let from = of.map(|of| self.selection(of)).zip(follows);
+        let mut filter = Map::new();
         let (source, linked) = match from {
-            Some((picked, link)) => (
+            Some((picked, Follow::Holds(link))) => (
                 Source::Linked {
                     from: ItemRef::Selection(picked.clone()),
                     link: link.to_owned(),
                 },
-                Some(format!("${picked}.{link}")),
+                Some(("link", json!(format!("${picked}.{link}")))),
             ),
-            None => (
-                Source::Items {
-                    kind: kind.id.clone(),
-                    filter: Map::new(),
-                },
-                None,
-            ),
+            Some((picked, Follow::Points(link))) => {
+                filter.insert(link.to_owned(), json!(format!("${picked}")));
+                let kind = kind.id.clone();
+                let links = Some(("links", Value::Object(filter.clone())));
+                (Source::Items { kind, filter }, links)
+            }
+            None => {
+                let kind = kind.id.clone();
+                (Source::Items { kind, filter }, None)
+            }
         };
         let mut props = Map::new();
         let mut set = |name: &str, value: Option<Value>| {
@@ -671,14 +687,15 @@ impl<'a> Build<'a> {
             ListWay::Plain => {}
         }
         let mut controllers = vec![pack("ctl.select", [("into", Some(json!(selection)))])];
-        let made = format!("create {} {}", kind.id, linked.clone().unwrap_or_default());
+        let (how, to) = linked.unzip();
+        let made = format!("create {} {}", kind.id, to.clone().unwrap_or_default());
         if self.buttons.insert(made) {
             controllers.push(pack(
                 "ctl.create",
                 [
                     ("kind", Some(json!(kind.id))),
                     ("select", Some(json!(selection))),
-                    ("link", linked.map(Value::String)),
+                    (how.unwrap_or("link"), to),
                 ],
             ));
         }

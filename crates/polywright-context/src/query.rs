@@ -6,7 +6,7 @@
 //! | Source | Resolves to |
 //! |---|---|
 //! | `item` | the item (following a tombstone to its survivor), or one of its files with `asset` |
-//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's, read kind by kind |
+//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's and whose links point at the items it names by selection (`{beat: $beat}`), read kind by kind |
 //! | `linked` | the items `from` links through `link`; when its kind has no such link, the items linking to it through one of that name |
 //! | `field` | one field's value |
 //! | `log` | mutation log entries, newest first |
@@ -405,12 +405,34 @@ impl Resolver<'_> {
                     return Err(unresolvable(format!("there is no kind {kind:?}"))
                         .suggest(panel_spec::suggest::near_owned(kind, &ids)));
                 }
+                // What its links must point at (`{beat: $beat}`), each the
+                // item a selection holds now: none of them while one holds
+                // nothing. The rest are its fields' values.
+                let mut pointed: Vec<(&str, ItemKey)> = Vec::new();
+                let mut values = filter.clone();
+                for (link, want) in filter {
+                    let Some(item) = panel_spec::binding::pointed_at(want) else {
+                        continue;
+                    };
+                    let Some(key) = self.key(&item) else {
+                        return Ok(self.none(&item));
+                    };
+                    pointed.push((link, self.item(&key)?.key()));
+                    values.remove(link);
+                }
+                let points = |record: &ItemRecord| {
+                    let has = |(link, to): &(&str, ItemKey)| {
+                        let mut refs = record.refs.iter();
+                        refs.any(|r| r.name == *link && r.key() == *to)
+                    };
+                    pointed.iter().all(has)
+                };
                 // Kind by kind, so a backend that projects a core kind
                 // (tasks, agents) answers for it without listing it with
                 // every item. The filter matches as a ref's `where` does:
                 // a value, or one of a list; the kind's default for a field
                 // an item leaves out.
-                let filter = ItemFilter::from(filter);
+                let filter = ItemFilter::from(&values);
                 let mut items = Vec::new();
                 for def in self.catalog.kinds() {
                     if !self.catalog.is_a(def.id.as_str(), kind) {
@@ -424,7 +446,7 @@ impl Resolver<'_> {
                     items.extend(
                         records
                             .iter()
-                            .filter(|i| i.tombstone.is_none())
+                            .filter(|i| i.tombstone.is_none() && points(i))
                             .filter(|i| {
                                 let value_of = |field: &str| {
                                     self.catalog.field_value(def.id.as_str(), &i.fields, field)

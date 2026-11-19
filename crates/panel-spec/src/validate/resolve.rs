@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::Check;
-use crate::binding::{Binding, ItemRef, Source};
+use crate::binding::{self, Binding, ItemRef, Source};
 use crate::catalog::log_entry_shape;
 use crate::error::{ErrorCode, PanelError, Where};
 use crate::pointer;
@@ -118,7 +118,11 @@ impl Check<'_> {
             Source::Items { kind, filter } => {
                 let record = self.kind_record(kind, at)?;
                 let names = record.field_names();
-                for field in filter.keys() {
+                for (field, want) in filter {
+                    if let Some(item) = binding::pointed_at(want) {
+                        self.pointing(kind, field, &item, at);
+                        continue;
+                    }
                     if !names.is_empty() && !names.contains(field) {
                         self.push(
                             PanelError::new(
@@ -222,6 +226,43 @@ impl Check<'_> {
                     kind: decl.kind,
                 })
             }
+        }
+    }
+
+    /// An `items` filter's `link: $name` on `kind`: `link` is one of the
+    /// kind's links, and the item `item` names is one it can point at.
+    fn pointing(&mut self, kind: &str, link: &str, item: &ItemRef, at: &Where) {
+        let links = self.model.kind(kind).map(|info| info.links);
+        let links = links.unwrap_or_default();
+        let Some(target) = links.get(link) else {
+            let names: Vec<String> = links.keys().cloned().collect();
+            self.push(
+                PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!(
+                        "{kind} has no link {link:?}, and only a link is matched against {item} \
+                         (a field is matched against a value)"
+                    ),
+                )
+                .expected(format!("one of its links: {}", names.join(", ")))
+                .suggest(suggest::near_owned(link, &names)),
+                at.clone(),
+            );
+            return;
+        };
+        let held = self.item(item, at).flatten();
+        if let (Some(wanted), Some(held)) = (&target.target, held)
+            && *wanted != held
+        {
+            self.push(
+                PanelError::new(
+                    ErrorCode::ShapeMismatch,
+                    format!("{kind}'s link {link:?} points at a {wanted}, and {item} is a {held}"),
+                )
+                .expected(format!("a selection of kind {wanted}"))
+                .actual(held),
+                at.clone(),
+            );
         }
     }
 

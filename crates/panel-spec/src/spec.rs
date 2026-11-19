@@ -89,6 +89,7 @@ impl ComponentInstance {
                 Source::Item(item) | Source::Field { item, .. } => selected(item),
                 Source::Linked { from, .. } => selected(from),
                 Source::Selection(own) => own == name,
+                Source::Items { .. } => binding.selections().contains(&name),
                 _ => false,
             });
         let picks = self.controllers.iter().any(|pack| {
@@ -130,6 +131,28 @@ impl PackRef {
     /// The string param `name`, when present.
     pub fn param_str(&self, name: &str) -> Option<&str> {
         self.params.get(name).and_then(Value::as_str)
+    }
+
+    /// The entries of the map param `name` that are text, each with its
+    /// name: a New button's `links` (`{beat: $beat}`).
+    pub fn param_map(&self, name: &str) -> Vec<(&str, &str)> {
+        let map = self.params.get(name).and_then(Value::as_object);
+        map.into_iter()
+            .flatten()
+            .filter_map(|(name, value)| Some((name.as_str(), value.as_str()?)))
+            .collect()
+    }
+
+    /// Every text its params hold: each param that is text, and each text
+    /// of a param that is a map (`links`), so whatever names a selection
+    /// (`$name`) is among them.
+    pub fn param_texts(&self) -> Vec<&str> {
+        let mut texts = Vec::new();
+        for value in self.params.values() {
+            let inner = value.as_object().into_iter().flat_map(Map::values);
+            texts.extend(inner.chain([value]).filter_map(Value::as_str));
+        }
+        texts
     }
 
     /// The agent it starts, when it is an agent button (`ctl.invoke`)

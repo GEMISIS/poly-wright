@@ -436,6 +436,66 @@ fn bindings_that_resolve() {
 }
 
 #[test]
+fn an_items_filter_matches_a_link_against_a_selection_s_item() {
+    let decls = "  tile: { kind: tile }\n  sprite: { kind: game.sprite }\n  many: { kind: tile, \
+                 cardinality: many }\n";
+    let found = |bind: &str| -> Vec<(ErrorCode, String)> {
+        let table = format!("    component: view.table\n    bind: {bind}\n");
+        problems(&with_selections(decls, &table))
+    };
+    // The levels whose tiles include the picked one, with a field's value
+    // beside; a link to any kind takes whatever is picked.
+    for bind in [
+        "{ items: [level, { tiles: $tile }] }",
+        "{ items: [level, { tiles: $tile, name: Pond }] }",
+        "{ items: [brand_asset, { related: $sprite }] }",
+        "{ items: [game.sprite, { frames: $sprite.frames }] }",
+    ] {
+        assert_eq!(found(bind), vec![], "{bind}");
+    }
+    // Only a link is matched against a selection.
+    assert_eq!(
+        found("{ items: [level, { name: $tile }] }"),
+        [(
+            ErrorCode::BindingUnresolvable,
+            "level has no link \"name\", and only a link is matched against $tile (a field is \
+             matched against a value)"
+                .to_owned()
+        )]
+    );
+    let unknown = with_selections(
+        decls,
+        "    component: view.table\n    bind: { items: [level, { tile: $tile }] }\n",
+    );
+    let unknown = only(&unknown);
+    assert_eq!(unknown.expected.as_deref(), Some("one of its links: tiles"));
+    assert_eq!(unknown.suggestions, ["tiles"]);
+    // What it points at is of the link's kind, one item of a selection
+    // there is.
+    assert_eq!(
+        found("{ items: [level, { tiles: $sprite }] }"),
+        [(
+            ErrorCode::ShapeMismatch,
+            "level's link \"tiles\" points at a tile, and $sprite is a game.sprite".to_owned()
+        )]
+    );
+    assert_eq!(
+        found("{ items: [level, { tiles: $many }] }"),
+        [(
+            ErrorCode::ShapeMismatch,
+            "$many holds many items; item: needs one".to_owned()
+        )]
+    );
+    assert_eq!(
+        found("{ items: [level, { tiles: $nowhere }] }"),
+        [(
+            ErrorCode::UnknownSelection,
+            "$nowhere is not a declared selection".to_owned()
+        )]
+    );
+}
+
+#[test]
 fn selection_bindings() {
     let decls = "  one: { kind: game.sprite }\n  many: { kind: task, cardinality: many }\n  any: {}\n  region: { of: main }\n";
     let good = [

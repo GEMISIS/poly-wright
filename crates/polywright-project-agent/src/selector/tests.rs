@@ -100,6 +100,19 @@ fn a_panel_shows_the_kinds_its_bindings_and_selections_read() {
     assert_eq!(cast.1.as_ref().unwrap()["id"], "mira");
     assert_eq!(kinds.len(), 3, "{kinds:?}");
     assert!(panel_kinds(&json!({})).is_empty());
+    // What a list's links must point at follows the pick: it narrows
+    // nothing here, and a field's value beside it still does.
+    let of_picked = |filter: Value| {
+        let list = json!({"slot": "main", "component": "view.table",
+                          "bind": {"items": ["shot", filter]}});
+        panel_kinds(&board(json!([list]), json!({}), json!({})))
+    };
+    assert_eq!(
+        of_picked(json!({"location": "$picked"})),
+        [("shot".to_string(), None)]
+    );
+    let kinds = of_picked(json!({"location": "$picked", "mood": "tense"}));
+    assert_eq!(kinds[0].1, json!({"mood": "tense"}).as_object().cloned());
 }
 
 fn record(message: Message) -> TranscriptRecord {

@@ -672,3 +672,51 @@ fn an_item_reached_through_the_picked_item_s_link_follows_the_pick() {
     view.select("hero", vec!["character/gone".into()]);
     assert_eq!(shown(&view), hint("Select hero"));
 }
+
+#[test]
+fn an_items_binding_lists_the_items_whose_link_points_at_the_picked_one() {
+    let store = memory();
+    character(&store, "mira", "Mira");
+    character(&store, "tomas", "Tomas");
+    for (id, title, mood) in [("s1", "One", "calm"), ("s2", "Two", "tense")] {
+        create(&store, "shot", id, json!({"title": title, "mood": mood})).unwrap();
+    }
+    link(&store, "shot/s1", "cast", "character/mira");
+    link(&store, "shot/s2", "cast", "character/mira");
+    let shots = |filter: serde_json::Value| {
+        bind(Source::Items {
+            kind: "shot".into(),
+            filter: fields(filter),
+        })
+    };
+    let of_hero = shots(json!({"cast": "$hero"}));
+    let mut view = ViewState::default();
+    let shown = |binding: &Binding, view: &ViewState| store.resolve(binding, view, &none());
+    // Nothing picked: pick one.
+    let hint = |text: &str| ModelSlice::Empty { hint: text.into() };
+    assert_eq!(shown(&of_hero, &view).unwrap(), hint("Select hero"));
+    // The shots that cast the picked character, and of those the ones
+    // whose fields fit.
+    view.select("hero", vec!["character/mira".into()]);
+    assert_eq!(
+        keys(&shown(&of_hero, &view).unwrap()),
+        ["shot/s1", "shot/s2"]
+    );
+    let tense = shots(json!({"cast": "$hero", "mood": "tense"}));
+    assert_eq!(keys(&shown(&tense, &view).unwrap()), ["shot/s2"]);
+    // One nothing points at: the empty list, not a hint to pick.
+    view.select("hero", vec!["character/tomas".into()]);
+    let empty = shown(&of_hero, &view).unwrap();
+    assert_eq!(keys(&empty), Vec::<String>::new());
+    // A link made to it is a change to a shot, which lists them again.
+    let mut subs = Subscriptions::new();
+    subs.track("shots", &of_hero, &empty, &none());
+    let heard = store.subscribe();
+    link(&store, "shot/s1", "cast", "character/tomas");
+    assert_eq!(subs.affected(&heard.recv().unwrap()), ["shots"]);
+    assert_eq!(keys(&shown(&of_hero, &view).unwrap()), ["shot/s1"]);
+    // A pick that is gone lists nothing, and says why.
+    view.select("hero", vec!["character/gone".into()]);
+    let error = shown(&of_hero, &view).unwrap_err();
+    assert!(error.message.contains("character/gone"), "{error}");
+}
