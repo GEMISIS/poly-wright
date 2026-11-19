@@ -15,9 +15,11 @@
 //! scaffold that succeeds lands like every task ([`crate::land`]); one
 //! that does not land at once says why on its step. Once the
 //! scaffolder finishes (or at once, with nothing to scaffold) the interview
-//! ends and a fresh Project Agent conversation opens on its workspace
-//! generation ([`crate::generate`]), with a notice that says how the
-//! scaffold went and that the agents and panels are still on their way.
+//! ends and the Project Agent's conversation opens on its workspace
+//! generation ([`crate::generate`]): the one the user had beside the
+//! interview when it is free ([`crate::planning`]), else a fresh one, with
+//! a notice that says how the scaffold went and that the agents and panels
+//! are still on their way.
 //! That the project is set up is said only once they are all over
 //! ([`crate::setup_agents`]): in the live setup run of 2026-11-10 the
 //! scaffolder's "is set up" came while three agent creators still ran.
@@ -90,9 +92,22 @@ pub(crate) struct Proposal {
     pub(crate) args: ProposeProjectArgs,
     /// Which creator proposed it.
     pub(crate) mode: CreatorMode,
+    /// The agents the user left out of it as they accepted it, by id
+    /// ([`crate::planning::leave_out`]): they are gone from `args`, whose
+    /// workflow steps still name them.
+    pub(crate) left_out: Vec<String>,
 }
 
 impl Proposal {
+    /// `args` as the creator in `mode` proposed them, nothing left out.
+    pub(crate) fn new(args: ProposeProjectArgs, mode: CreatorMode) -> Self {
+        Self {
+            args,
+            mode,
+            left_out: Vec::new(),
+        }
+    }
+
     /// Whether accepting runs the scaffolder.
     pub(crate) fn scaffolds(&self) -> bool {
         self.mode == CreatorMode::NewProject && !self.args.starting_setup.trim().is_empty()
@@ -126,17 +141,11 @@ impl Service {
                 if !args.starting_setup.trim().is_empty() {
                     return Err(NO_SCAFFOLD.to_string());
                 }
-                Proposal {
-                    args,
-                    mode: CreatorMode::ExistingProject,
-                }
+                Proposal::new(args, CreatorMode::ExistingProject)
             }
             ConversationKind::Creator(CreatorMode::NewProject)
             | ConversationKind::ProjectAgent
-            | ConversationKind::PanelProposal => Proposal {
-                args,
-                mode: CreatorMode::NewProject,
-            },
+            | ConversationKind::PanelProposal => Proposal::new(args, CreatorMode::NewProject),
         };
         let lines = self.proposal_lines(&proposal.args);
         let question = project_question(&proposal, &lines);
@@ -190,8 +199,8 @@ impl Service {
         let interview = polywright_core::spend::CallFor::Conversation(id.clone());
         record.turns = self.calls_of(&interview);
         record.panels_request = Some(starting_request(&proposal.args));
-        record.workflow = workflow_words(&proposal.args);
-        record.accepted = Some(accepted_work(&proposal.args));
+        record.workflow = workflow_words(&proposal.args, &proposal.left_out);
+        record.accepted = Some(accepted_work(&proposal.args, &proposal.left_out));
         record.jobs_first = self.jobs_first();
         record.live_view = Some(proposal.args.live_view.trim().to_string())
             .filter(|view| scaffolds && !view.is_empty());
@@ -401,9 +410,12 @@ impl Service {
     }
 
     /// End the interview: carry over anything the user sent meanwhile, and
-    /// open a fresh Project Agent conversation that starts with `notice`, in
-    /// its tone, and generates the workspace: a new project's with the panel
-    /// designer, otherwise on a turn of its own. Returns its id.
+    /// open the Project Agent's conversation, which goes on with `notice`,
+    /// in its tone, and generates the workspace: a new project's with the
+    /// panel designer, otherwise on a turn of its own. It is the one the
+    /// user had beside the interview when that is free to carry on
+    /// ([`Service::take_beside`]), so what they said there stays with what
+    /// follows; otherwise a fresh one. Returns its id.
     pub(crate) fn end_creator(
         &self,
         state: &mut State,
@@ -413,8 +425,11 @@ impl Service {
         let interview = conversation(state, creator);
         interview.resume = false;
         let carried = std::mem::take(&mut interview.queue);
-        let id = ConversationId::generate();
-        let mut fresh = self.fresh(&id, ConversationKind::ProjectAgent);
+        let (id, mut fresh) = self.take_beside(state, creator).unwrap_or_else(|| {
+            let id = ConversationId::generate();
+            let fresh = self.fresh(&id, ConversationKind::ProjectAgent);
+            (id, fresh)
+        });
         self.record(
             &id,
             &mut fresh,

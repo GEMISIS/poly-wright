@@ -33,10 +33,7 @@ fn plan() -> Value {
 
 /// `plan` as the creator of `mode` proposed it.
 fn proposed(plan: Value, mode: CreatorMode) -> Proposal {
-    Proposal {
-        args: serde_json::from_value(plan).unwrap(),
-        mode,
-    }
+    Proposal::new(serde_json::from_value(plan).unwrap(), mode)
 }
 
 fn agent(id: &str, name: &str, purpose: &str) -> PlanAgent {
@@ -135,6 +132,7 @@ fn what_the_user_left_out_is_taken_out_of_the_plan() {
     let mut kept = whole.clone();
     leave_out(&mut kept, &LeftOut::default());
     assert_eq!(kept.args, whole.args);
+    assert!(kept.left_out.is_empty());
     // An agent, by id; one the plan does not have leaves it as it is.
     let mut fewer = whole.clone();
     let left = LeftOut {
@@ -144,6 +142,9 @@ fn what_the_user_left_out_is_taken_out_of_the_plan() {
     leave_out(&mut fewer, &left);
     let ids: Vec<&str> = fewer.args.agents.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["writer"]);
+    // The proposal remembers the one it had: its workflow may still name it.
+    assert_eq!(fewer.left_out, ["artist"]);
+    assert_eq!(fewer.args.workflow, whole.args.workflow);
     assert_eq!(fewer.args.starting_setup, whole.args.starting_setup);
     assert_eq!(fewer.args.live_view, whole.args.live_view);
     // The live view alone.

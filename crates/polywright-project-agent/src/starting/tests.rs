@@ -262,20 +262,20 @@ fn the_lint_s_advice_goes_back_to_the_creator_once_with_the_format_advice() {
 #[test]
 fn a_workflow_reads_in_words() {
     let args = proposal(json!({}));
-    assert_eq!(workflow_words(&args), None);
+    assert_eq!(workflow_words(&args, &[]), None);
     let args = proposal(json!({
         "agents": [{"id": "a", "name": "A", "purpose": " Draws. ", "why": "w",
                     "produces": [{"kind": "page"}]}]
     }));
     assert_eq!(
-        workflow_words(&args).unwrap(),
+        workflow_words(&args, &[]).unwrap(),
         "- a (A): consumes none named; produces page (being set up): Draws."
     );
     let args = proposal(json!({
         "workflow": [{"step": " sort ", "from": ["a", "b"], "to": ["c"], "by": "user"}]
     }));
     assert_eq!(
-        workflow_words(&args).unwrap(),
+        workflow_words(&args, &[]).unwrap(),
         "- sort: a, b -> c, by the user"
     );
 }
@@ -456,8 +456,8 @@ fn accepted_record(
         &polywright_core::ConversationId("c".to_string()),
         "p",
     );
-    record.workflow = workflow_words(args);
-    record.accepted = Some(accepted_work(args));
+    record.workflow = workflow_words(args, &[]);
+    record.accepted = Some(accepted_work(args, &[]));
     for agent in &args.agents {
         let kept = polywright_core::creation::SetupAgent {
             name: agent.name.clone(),
@@ -532,6 +532,59 @@ fn the_accepted_workflow_says_how_each_agent_stands_when_it_is_read() {
     assert!(
         workflow.contains("none named (being set up): Does composer."),
         "{workflow}"
+    );
+}
+
+#[test]
+fn a_step_by_an_agent_left_out_of_the_plan_says_it_is_not_wanted() {
+    let unit = Rig::new(Vec::new()).unit();
+    // The plan as accepted: the composer was taken out of its agents, and
+    // its step stays.
+    let mut args = work_by(&["artist", "composer"]);
+    args.agents.retain(|agent| agent.id != "composer");
+    let left_out = ["composer".to_string()];
+    // The words kept when it is accepted say so already.
+    let words = workflow_words(&args, &left_out).unwrap();
+    assert_eq!(
+        words,
+        "- artist work:  -> page, by the agent artist\n\
+         - composer work:  -> page, by the agent composer (not wanted: left out of the plan)\n\
+         - read: page -> , by the user\n\
+         - artist (ARTIST): consumes none named; produces none named (being set up): Does \
+         artist."
+    );
+    let mut record = accepted_record(&args, &|_| AgentOutcome::Designing);
+    record.workflow = Some(words.clone());
+    record.accepted = Some(accepted_work(&args, &left_out));
+    assert!(!record.agents.contains_key("composer"));
+    unit.service.begin_record(record.clone());
+    // Built from the record, it says the same: the one left out is not an
+    // agent still being set up, and has no line among the agents.
+    assert_eq!(unit.service.workflow_input(), words);
+    // Before the agents start there are only the words, which say it too.
+    record.agents.clear();
+    unit.service.begin_record(record);
+    assert_eq!(unit.service.workflow_input(), words);
+}
+
+#[test]
+fn an_agent_left_out_of_the_plan_and_made_since_does_its_step() {
+    let rig = Rig::new(Vec::new());
+    rig.store
+        .inner
+        .save_specialist(&mine("composer", Vec::new(), true))
+        .unwrap();
+    let unit = rig.unit();
+    let mut args = work_by(&["composer"]);
+    args.agents.clear();
+    let mut record = accepted_record(&args, &|_| AgentOutcome::Made);
+    record.accepted = Some(accepted_work(&args, &["composer".to_string()]));
+    unit.service.begin_record(record);
+    // The user asked for it after all: the project has it, so its step is
+    // an agent's like any other.
+    assert_eq!(
+        unit.service.workflow_input(),
+        "- composer work:  -> page, by the agent composer\n- read: page -> , by the user"
     );
 }
 

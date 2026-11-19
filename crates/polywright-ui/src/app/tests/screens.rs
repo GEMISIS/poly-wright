@@ -666,7 +666,7 @@ fn setting_up_shows_as_a_card_in_the_chat_and_is_dismissed_once_it_is_over() {
 }
 
 #[test]
-fn a_paused_setup_says_so_on_the_card_and_continues_from_it() {
+fn a_paused_setup_says_so_on_the_card_and_continues_from_the_strip() {
     let _trace = tracing_guard();
     let mut rig = workspace();
     rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
@@ -683,9 +683,13 @@ fn a_paused_setup_says_so_on_the_card_and_continues_from_it() {
     // A step that says why it waits shows at once, in a whole sentence.
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(rig.has_label("Waits for you to continue."));
-    assert_eq!(rig.label_count(CONTINUE), 2, "the strip's and the card's");
+    assert_eq!(
+        rig.label_count(CONTINUE),
+        1,
+        "the strip's: one in the window"
+    );
     rig.commands();
-    click_lowest(&mut rig, CONTINUE);
+    rig.click(CONTINUE);
     assert_eq!(rig.commands(), [Command::ContinueSetup]);
     rig.harness.run();
     assert!(!rig.has_label(CONTINUE));

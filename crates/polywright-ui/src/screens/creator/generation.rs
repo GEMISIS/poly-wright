@@ -22,8 +22,10 @@
 //!
 //! A setup picked back up after a restart that comes to a step which had
 //! not started is paused there: opening a project starts nothing. The
-//! card says so, how far it came, and has one action, Continue setting
-//! up, which starts that step; from there it carries on as it always did.
+//! card says so and how far it came; the one action that starts that
+//! step, Continue setting up, is the strip's under the toolbar
+//! ([`crate::screens::project::setup_strip`]), which shows whether or not
+//! the chat is open.
 
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
@@ -281,15 +283,18 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     };
     let p = colors(ui);
     let mut dismiss = false;
+    // How it stands and the way to put it away on one line, the title
+    // whole beneath: a drawer is too narrow for all three side by side.
     ui.horizontal(|ui| {
-        ui.label(Text::BodyStrong.color(&title, p.text));
+        tag(ui, word, tone);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if finished {
                 dismiss = Button::ghost(DISMISS).size(Size::Small).show(ui).clicked();
             }
-            tag(ui, word, tone);
         });
     });
+    ui.add_space(space::S4);
+    ui.add(egui::Label::new(Text::BodyStrong.color(&title, p.text)).wrap());
     if let Some(note) = note {
         ui.add_space(space::S4);
         ui.add(egui::Label::new(Text::Callout.color(note, p.text_secondary)).wrap());
@@ -299,20 +304,12 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         ctx.ui_state.setup_seen = true;
     }
     if paused {
+        // How far it came. The action that carries it on is the strip's,
+        // under the toolbar, which shows wherever the user is: one
+        // Continue in the window, never two.
         let came = steps_done(&steps(&ctx.model.creation));
-        let mut go = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S12;
-            let carry_on = Button::primary(CONTINUE)
-                .trailing_icon(crate::icons::Icon::ArrowRight)
-                .size(Size::Small);
-            go = carry_on.show(ui).clicked();
-            ui.label(Text::Callout.color(came, p.text_secondary));
-        });
+        ui.label(Text::Callout.color(came, p.text_secondary));
         ui.add_space(space::S12);
-        if go {
-            ctx.outbox.push(Command::ContinueSetup);
-        }
     }
     let rows = steps(&ctx.model.creation);
     let mut chosen = None;

@@ -199,13 +199,19 @@ pub(crate) const ALREADY_SET_UP: &str =
 
 impl Conversation {
     /// A saved conversation, reopened from its `records`: the Project
-    /// Creator's when its first record says so.
+    /// Creator's when its first record says so, its plan waiting again
+    /// when its question was never answered
+    /// ([`crate::planning::waiting_plan`]). Nothing else waits, and no
+    /// turn runs: reading a conversation back is no gesture.
     pub(crate) fn reopened(records: Vec<TranscriptRecord>) -> Self {
+        let kind = records
+            .first()
+            .and_then(TranscriptRecord::kind)
+            .unwrap_or_default();
+        let plan = crate::planning::waiting_plan(kind, &records);
         Self {
-            kind: records
-                .first()
-                .and_then(TranscriptRecord::kind)
-                .unwrap_or_default(),
+            kind,
+            outstanding: plan.into_iter().collect(),
             records,
             ..Self::default()
         }

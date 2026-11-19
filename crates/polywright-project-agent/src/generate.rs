@@ -9,7 +9,7 @@
 //! writers write and check, then "Checking" while it reports. Its task
 //! lands like every task ([`crate::land`]).
 //!
-//! The fresh Project Agent conversation never waits for it: like every
+//! The Project Agent's conversation never waits for it: like every
 //! task's, the designer's progress is on the setup progress and the
 //! toolbar's activity, and the user's messages are answered at once
 //! meanwhile. When it ends, a card says what was added ([`added_card`]),
