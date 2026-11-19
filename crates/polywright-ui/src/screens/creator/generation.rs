@@ -58,6 +58,9 @@ pub(crate) const DISMISS: &str = "Dismiss";
 /// under it always has room.
 pub(crate) const MAX_HEIGHT: f32 = 320.0;
 
+/// The most of the drawer's free height the card takes.
+pub(crate) const MAX_SHARE: f32 = 0.4;
+
 /// The tag, and the bar's status, while setting up is paused.
 pub(crate) const PAUSED: &str = "paused";
 
@@ -217,6 +220,10 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     if !shows(ctx) {
         return;
     }
+    // Never more than its share of a short drawer: the conversation and
+    // the composer keep theirs. Measured out here, where the height is the
+    // drawer's and not the card's own.
+    let most = MAX_HEIGHT.min(ui.available_height() * MAX_SHARE);
     egui::Panel::top("polywright-setting-up")
         .frame(egui::Frame::NONE.inner_margin(egui::Margin {
             left: 0,
@@ -228,10 +235,10 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         .show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("polywright-setting-up-rows")
-                .max_height(MAX_HEIGHT)
+                .max_height(most)
                 // The panel is as tall as what it held last frame, so a
                 // card that only ever shrank to fit would never grow.
-                .min_scrolled_height(MAX_HEIGHT)
+                .min_scrolled_height(most)
                 .show(ui, |ui| contents(ui, ctx));
         });
 }

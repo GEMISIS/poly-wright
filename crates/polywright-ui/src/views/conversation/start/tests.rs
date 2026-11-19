@@ -202,9 +202,17 @@ fn before_anything_was_found_there_is_no_card() {
     };
     let mut harness = crate::tests::themed(draw, Default::default());
     harness.run();
-    assert!(harness.query_by_label("What PolyWright found").is_none());
+    assert!(
+        harness
+            .query_by_label("This looks like a game project.")
+            .is_none()
+    );
     harness.state_mut().model.found = Some(game());
     harness.run();
-    assert!(harness.query_by_label("What PolyWright found").is_some());
+    assert!(
+        harness
+            .query_by_label("This looks like a game project.")
+            .is_some()
+    );
     assert!(harness.state().outbox.is_empty());
 }
