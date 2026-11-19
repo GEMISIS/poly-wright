@@ -29,6 +29,7 @@ pub mod mime;
 pub mod model;
 pub mod open;
 pub mod path;
+pub mod piece;
 pub mod pointer;
 pub mod presets;
 pub mod raster;

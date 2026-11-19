@@ -67,6 +67,7 @@ pub const ANNOTATIONS: &[&str] = &[
     "x-order",
     "x-multiline",
     "x-widget",
+    crate::piece::PIECES_MARK,
     UNIQUE_MARK,
     plain::PATTERN_HINT,
     crate::catalog::PROJECT_FILE_KEY,
