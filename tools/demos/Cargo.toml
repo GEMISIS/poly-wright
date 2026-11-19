@@ -1,0 +1,21 @@
+[package]
+name = "polywright-demos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Builds small PolyWright projects of several types (a movie, a game, a song, research, a book) with their kinds, items and panels, for `cargo xtask render` to draw"
+
+# A workspace of its own, outside the root one like the other tools: it
+# writes sample projects and is no part of the app or its coverage gate.
+# Run it with `cargo run --manifest-path tools/demos/Cargo.toml -- OUT_DIR`.
+[workspace]
+
+[dependencies]
+polywright-core = { path = "../../crates/polywright-core" }
+polywright-context = { path = "../../crates/polywright-context" }
+panel-spec = { path = "../../crates/panel-spec" }
+leviath-core = { git = "https://github.com/GEMISIS/leviath", rev = "c3d6b1067ecd342ce4ef5c5c31936ad198895b74" }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+anyhow = "1"
