@@ -70,3 +70,37 @@ fn a_new_item_fits_its_kind_s_own_rules_or_says_why_none_can() {
         "{why}"
     );
 }
+
+#[test]
+fn an_item_linked_to_a_pick_gets_an_id_of_its_own_that_an_id_may_hold() {
+    let taken =
+        |keys: &[&str]| -> Vec<String> { keys.iter().map(|key| (*key).to_owned()).collect() };
+    // Linked to nothing: the store names it.
+    assert_eq!(linked_id("frame", &Links::default(), &[]), None);
+    // What a picked item lacks is named after it and the link, the first
+    // number free.
+    let held = Links {
+        from: Some(("system/physics".into(), "tuning".into())),
+        to: vec![("system".into(), "system/other".into())],
+        lacks: true,
+    };
+    assert_eq!(
+        linked_id("tuning", &held, &[]).as_deref(),
+        Some("physics-tuning")
+    );
+    let two = taken(&["tuning/physics-tuning", "tuning/physics-tuning-2"]);
+    assert_eq!(
+        linked_id("tuning", &held, &two).as_deref(),
+        Some("physics-tuning-3")
+    );
+    // What points at a picked item is named after it and its own kind,
+    // with only what an id may hold.
+    let own = Links {
+        to: vec![("beat".into(), "beat/act_1.end".into())],
+        ..Links::default()
+    };
+    assert_eq!(
+        linked_id("story.frame", &own, &[]).as_deref(),
+        Some("act_1-end-story-frame")
+    );
+}

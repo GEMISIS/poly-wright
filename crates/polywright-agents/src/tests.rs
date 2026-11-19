@@ -384,6 +384,68 @@ fn every_project_agent_tool_matches_its_argument_type() {
         polywright_backend::tools::COPY_ITEM,
         json!({"from": "enemy/red-slime", "onto": "enemy/blue-slime"}),
     );
+    let piece = json!({
+        "name": "image",
+        "type": "file",
+        "label": "Picture",
+        "description": "The drawn frame.",
+        "hint": "Draw the shot.",
+        "options": [],
+        "kind": "beat",
+        "many": false,
+        "accepts": ["image/*"],
+        "contract": "image@1",
+        "spec": {"width": 1280, "height": 720}
+    });
+    holds::<polywright_backend::tools::SetKindArgs>(
+        &tools,
+        polywright_backend::tools::SET_KIND,
+        json!({
+            "kind": "frame",
+            "name": "Frame",
+            "description": "One storyboard frame.",
+            "folder": "art/frames",
+            "pieces": [piece.clone()],
+            "remove": ["sketch"],
+            "order": ["image"],
+            "drop_values": false
+        }),
+    );
+    holds::<polywright_backend::tools::SetPanelArgs>(
+        &tools,
+        polywright_backend::tools::SET_PANEL,
+        json!({
+            "id": "storyboard",
+            "title": "Storyboard",
+            "description": "Pick a beat and board its shots.",
+            "layout": "columns",
+            "areas": [{"list": "beat"}, {"item": "beat", "show": ["summary"]}],
+            "summary": "made the storyboard"
+        }),
+    );
+    let set_kind = &tool(&tools, polywright_backend::tools::SET_KIND).parameters;
+    holds_item::<polywright_backend::tools::PieceArg>(
+        &set_kind["properties"]["pieces"]["items"],
+        piece,
+    );
+    let types = names(&[
+        polywright_backend::tools::PieceType::ShortText,
+        polywright_backend::tools::PieceType::LongText,
+        polywright_backend::tools::PieceType::Number,
+        polywright_backend::tools::PieceType::WholeNumber,
+        polywright_backend::tools::PieceType::Toggle,
+        polywright_backend::tools::PieceType::Choice,
+        polywright_backend::tools::PieceType::Tags,
+        polywright_backend::tools::PieceType::List,
+        polywright_backend::tools::PieceType::Rows,
+        polywright_backend::tools::PieceType::Data,
+        polywright_backend::tools::PieceType::Link,
+        polywright_backend::tools::PieceType::File,
+    ]);
+    assert_eq!(
+        set_kind["properties"]["pieces"]["items"]["properties"]["type"]["enum"],
+        Value::Array(types)
+    );
     holds::<SaveItemArgs>(
         &tools,
         SAVE_ITEM,
@@ -451,7 +513,8 @@ fn nesting(schema: &Value) -> usize {
 #[test]
 fn every_tool_schema_is_one_a_model_api_takes() {
     // Model APIs refuse a schema that refers back to itself (Anthropic's,
-    // Meta's) or nests past ten levels (Meta's).
+    // Meta's) or nests past ten levels (Meta's). A panel's arrangement,
+    // whose areas hold areas once, is the deepest.
     let catalog = catalog();
     let tools = catalog
         .project_agent
@@ -467,7 +530,7 @@ fn every_tool_schema_is_one_a_model_api_takes() {
             spec.name
         );
         assert!(
-            nesting(&spec.parameters) <= 6,
+            nesting(&spec.parameters) <= 8,
             "{} nests shallowly",
             spec.name
         );
@@ -478,10 +541,10 @@ fn every_tool_schema_is_one_a_model_api_takes() {
 }
 
 #[test]
-fn the_project_agent_has_no_way_to_write_a_panel() {
+fn the_project_agent_writes_a_panel_as_an_arrangement_never_as_a_spec() {
     let catalog = catalog();
-    // The panel format is the designer's and the proposer's, not the
-    // Project Agent's.
+    // The spec format is the designer's and the proposer's, not the
+    // Project Agent's: it writes kinds and pieces, with set_panel.
     let instructions = &catalog.project_agent.instructions;
     assert!(!instructions.contains(&crate::guide::panel_guide()));
     // Its one way to a new panel opens a proposal, which takes what the
@@ -502,7 +565,13 @@ fn the_project_agent_has_no_way_to_write_a_panel() {
     );
     // The instructions route a new panel and a rework to it, and never
     // to the designer.
-    assert!(instructions.contains("call propose_panel with what they asked for"));
+    assert!(instructions.contains(
+        "write its arrangement yourself with set_panel, then say in a sentence what the panel \
+         shows"
+    ));
+    assert!(
+        instructions.contains("goes to propose_panel, with what they asked for and what you found")
+    );
     assert!(
         instructions.contains("never dispatch the `panel_designer` for a new panel or a rework")
     );
@@ -825,6 +894,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             KEEP_ATTACHMENT,
             SAVE_ITEM,
             polywright_backend::tools::COPY_ITEM,
+            polywright_backend::tools::SET_KIND,
+            polywright_backend::tools::SET_PANEL,
             FIND_ITEMS,
             MERGE_ITEMS,
             PLACE_OUTPUT,
@@ -944,7 +1015,7 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "their conversation would be included",
         "exclude it in the Report dialog",
         "never say a report was filed",
-        "call propose_panel with what they asked for and what you found",
+        "goes to propose_panel, with what they asked for and what you found",
         "Make a panel that",
         "name the panel's id in the task",
         "never a message through chat",
@@ -1053,7 +1124,7 @@ fn the_project_agent_asks_before_dispatching_an_unclear_request() {
     // A panel is agreed as a proposal, whatever the user's autonomy: the
     // Project Agent opens it and asks nothing the proposer will.
     for phrase in [
-        "A panel is agreed with the user before it is built",
+        "A panel shows the project's kinds",
         "builds nothing until they press Build it",
         "never ask the questions the proposer will ask",
         "Look first only as far as it helps the proposer",
@@ -1157,11 +1228,17 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
          one (\"each item sets seconds by its field `seconds`\"), so save that field with \
          save_item, then have the part made again with `target` and `slot`.",
         "When the kind has no such field for the value, the value is the kind's, the same for \
-         every item: say so, and that changing a kind after setup is not something PolyWright \
-         does yet.",
-        "Nothing in PolyWright changes an existing kind yet: when one is at fault, tell the user \
-         what is wrong with it, and that they can undo a change to it in History. Never send \
-         the user to edit anything under `.polywright/` by hand.",
+         every item: change it on the kind with set_kind, giving the piece again with its new \
+         spec.",
+        // The movie demo (#407): a storyboard frame had no place for a
+        // picture, and the Project Agent could only say that was missing.
+        "Change a kind yourself with set_kind: when the project needs to keep something it has \
+         no place for (a picture on a storyboard frame, a status on a task, a new kind of \
+         thing altogether), add the piece or make the kind, then say what was added.",
+        "A kind that holds a file an agent should make needs an agent that makes it: when the \
+         project has none, say so and offer to create one.",
+        "Taking a piece out loses what items hold in it, so ask the user first. Never send the \
+         user to edit anything under `.polywright/` by hand.",
         "When a report or a refusal lists what can be done, offer the user only those answers, \
          each one you carry out from their reply.",
     ] {
@@ -1171,6 +1248,7 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
     assert!(!text.contains("A target that does not exist yet is made with that id"));
     assert!(!text.contains("Never dispatch a specialist to change a kind or an item"));
     assert!(!text.contains("can't be changed here"));
+    assert!(!text.contains("Nothing in PolyWright changes an existing kind"));
     assert!(!text.contains("through the agent that makes them"));
     let order = |phrase: &str| text.find(phrase).expect(phrase);
     assert!(order("Never dispatch a specialist to edit a kind") < order("# When no specialist"));
@@ -5309,7 +5387,20 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // item held, so it was wrong from the day it was drawn.
     // And one for the button that makes what a picked item links to
     // when it has none: the part said "No tuning yet" with no way on.
-    assert!(guide.len() < 27_900, "{} bytes", guide.len());
+    // And two for a long text: what view.text_doc says of itself (its
+    // field's name, its hint while empty) and the screenplay format, with
+    // the catalog's words for its `format` and `hint` props. An empty
+    // screenplay was a blank panel, and its designer had no way to ask
+    // for a script page (issue #407).
+    // And half a kilobyte for what a compiled panel could not say: a
+    // list of the items that link to the picked one (a beat's frames, by
+    // each frame's `beat`) with the button that makes one; a gallery of
+    // one item's tiles; and a view for a file no other view shows, which
+    // was left off the panel.
+    assert!(guide.len() < 28_600, "{} bytes", guide.len());
+    assert!(guide.contains("A screenplay takes `format: screenplay`"));
+    assert!(guide.contains("`{items: [frame, {beat: $beat}]}` keeps the frames whose `beat`"));
+    assert!(guide.contains("`{pack: ctl.create, kind: frame, links: {beat: $beat}}`"));
     assert!(guide.contains("`{pack: ctl.create, kind: tileset, link: $asset.tileset}`"));
     assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
     assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));

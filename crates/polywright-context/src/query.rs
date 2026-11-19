@@ -6,7 +6,7 @@
 //! | Source | Resolves to |
 //! |---|---|
 //! | `item` | the item (following a tombstone to its survivor), or one of its files with `asset` |
-//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's, read kind by kind |
+//! | `items` | every live item of a kind (or one extending it) whose fields equal the filter's and whose links point at the items it names by selection (`{beat: $beat}`), read kind by kind |
 //! | `linked` | the items `from` links through `link`; when its kind has no such link, the items linking to it through one of that name |
 //! | `field` | one field's value |
 //! | `log` | mutation log entries, newest first |
@@ -17,6 +17,7 @@
 //! pending ([`ModelSlice::Pending`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 
 use panel_spec::binding::{Binding, ItemRef, LogFilter, Source};
@@ -30,7 +31,7 @@ use crate::kind::contracts::files::Lookup;
 use crate::kind::contracts::findings::{self, Files};
 use crate::kind::{ItemFilter, KindCatalog};
 use crate::measure::kept::Kept;
-use panel_spec::address::is_inline_json;
+use panel_spec::address::{TEXT_HEAD, is_inline_json, is_text};
 
 use crate::log::LogQuery;
 use crate::store::Store;
@@ -142,6 +143,10 @@ pub fn slice_item(
                 Some(FileStatus::Missing) => (PartStatus::Missing, None),
             };
             let value = root.and_then(|root| json_value(root, part));
+            // A project file read as an item holds its text in its fields.
+            let head = root
+                .filter(|_| !is_project_file(record, part))
+                .and_then(|root| text_head(root, part));
             let part = SlicePart {
                 slot: part.slot.clone(),
                 path: Some(part.path.to_string()),
@@ -150,6 +155,8 @@ pub fn slice_item(
                 status,
                 working: None,
                 value,
+                size: Some(part.blob.size),
+                head,
             };
             (part, now)
         })
@@ -254,6 +261,20 @@ fn json_value(root: &Path, part: &crate::item::PartRef) -> Option<Value> {
     }
     let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The start of `part`, a text file ([`is_text`]) in the project at
+/// `root`, read: its first [`TEXT_HEAD`] bytes at most, as text; `None`
+/// for any other part, or one that is not there.
+fn text_head(root: &Path, part: &crate::item::PartRef) -> Option<String> {
+    if !is_text(part.blob.mime_type.as_str()) {
+        return None;
+    }
+    let file = std::fs::File::open(root.join(part.path.as_str())).ok()?;
+    let mut bytes = Vec::new();
+    let read = file.take(TEXT_HEAD as u64).read_to_end(&mut bytes);
+    read.ok()
+        .map(|_| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// A binding that can't be resolved, saying `message`.
@@ -405,13 +426,35 @@ impl Resolver<'_> {
                     return Err(unresolvable(format!("there is no kind {kind:?}"))
                         .suggest(panel_spec::suggest::near_owned(kind, &ids)));
                 }
+                // What its links must point at (`{beat: $beat}`), each the
+                // item a selection holds now: none of them while one holds
+                // nothing. The rest are its fields' values.
+                let mut pointed: Vec<(&str, ItemKey)> = Vec::new();
+                let mut values = filter.clone();
+                for (link, want) in filter {
+                    let Some(item) = panel_spec::binding::pointed_at(want) else {
+                        continue;
+                    };
+                    let Some(key) = self.key(&item) else {
+                        return Ok(self.none(&item));
+                    };
+                    pointed.push((link, self.item(&key)?.key()));
+                    values.remove(link);
+                }
+                let points = |record: &ItemRecord| {
+                    let has = |(link, to): &(&str, ItemKey)| {
+                        let mut refs = record.refs.iter();
+                        refs.any(|r| r.name == *link && r.key() == *to)
+                    };
+                    pointed.iter().all(has)
+                };
                 // Kind by kind, so a backend that projects a core kind
                 // (tasks, agents) answers for it without listing it with
                 // every item. The filter matches as a ref's `where` does:
                 // a value, or one of a list; the kind's default for a field
                 // an item leaves out.
-                let filter = ItemFilter::from(filter);
-                let mut items = Vec::new();
+                let filter = ItemFilter::from(&values);
+                let mut items: Vec<(Option<f64>, SliceItem)> = Vec::new();
                 for def in self.catalog.kinds() {
                     if !self.catalog.is_a(def.id.as_str(), kind) {
                         continue;
@@ -424,16 +467,23 @@ impl Resolver<'_> {
                     items.extend(
                         records
                             .iter()
-                            .filter(|i| i.tombstone.is_none())
+                            .filter(|i| i.tombstone.is_none() && points(i))
                             .filter(|i| {
                                 let value_of = |field: &str| {
                                     self.catalog.field_value(def.id.as_str(), &i.fields, field)
                                 };
                                 filter.matches(value_of)
                             })
-                            .map(|i| self.slice(i)),
+                            .map(|i| (placed(i), self.slice(i))),
                     );
                 }
+                // Items that say where they come (`order`) come in that
+                // order, the ones that don't after them, as they were.
+                items.sort_by(|(a, _), (b, _)| {
+                    let unplaced = a.is_none().cmp(&b.is_none());
+                    unplaced.then(a.unwrap_or(0.0).total_cmp(&b.unwrap_or(0.0)))
+                });
+                let items = items.into_iter().map(|(_, item)| item).collect();
                 Ok(ModelSlice::Collection { items })
             }
             Source::Linked { from, link } => {
@@ -698,6 +748,16 @@ impl Subscriptions {
             .collect()
     }
 }
+
+/// Where `item` says it comes among its kind's items: its `order` field,
+/// when that is a number.
+fn placed(item: &ItemRecord) -> Option<f64> {
+    item.fields.get(ORDER_FIELD).and_then(Value::as_f64)
+}
+
+/// The field an item's place among its kind's items is kept in, which a
+/// list is shown by and dragging a row rewrites.
+pub const ORDER_FIELD: &str = "order";
 
 #[cfg(test)]
 mod tests;

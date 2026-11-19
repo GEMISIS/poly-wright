@@ -868,7 +868,7 @@ fn a_project_file_s_text_is_saved_whole_and_a_locked_one_says_why() {
     harness.run_ok();
     harness.get_text_input("extends Node").type_text("2D");
     harness.run_ok();
-    harness.get_by_label("Preview").click();
+    harness.get_by_label("Read").click();
     harness.run_ok();
     let out = harness.state_mut().taken();
     assert_eq!(
@@ -895,5 +895,31 @@ fn a_project_file_s_text_is_saved_whole_and_a_locked_one_says_why() {
         harness
             .query_by_label_contains("Read-only. This file is not text.")
             .is_some()
+    );
+}
+
+#[test]
+fn a_text_edit_s_field_is_the_one_its_document_shows_and_edits() {
+    let named = EDIT.replace(
+        "props: { field: rights_notes }\n    controllers: [ctl.text_edit]",
+        "props: { field: title }\n    controllers: [{ pack: ctl.text_edit, field: rights_notes }]",
+    );
+    assert_ne!(named, EDIT);
+    let mut harness = run(&named, FakeHost::brand(), Some(with_asset()));
+    // The document's own prop says title: the pack's field wins.
+    harness.get_text_input("Ours").focus();
+    harness.run_ok();
+    harness.get_text_input("Ours").type_text("!");
+    harness.run_ok();
+    harness.get_by_label("Read").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(
+        out.mutations(),
+        [&Mutation::SetField {
+            item: "brand_asset/logo".into(),
+            path: "/rights_notes".into(),
+            value: json!("Ours!"),
+        }]
     );
 }

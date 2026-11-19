@@ -156,6 +156,29 @@ fn selections_read() {
     assert_eq!(names(json!({"selection": "d"})), vec!["d"]);
     assert_eq!(names(json!({"items": ["k"]})), Vec::<String>::new());
     assert_eq!(names(json!("n")), Vec::<String>::new());
+    // An items filter reads the selections its links must point at, and
+    // none for what its fields must be.
+    let of_picked = json!({"items": ["frame", {"beat": "$e", "status": "open", "n": 1}]});
+    assert_eq!(names(of_picked.clone()), vec!["e"]);
+    assert_eq!(parse(of_picked.clone()).unwrap().to_value(), of_picked);
+    let through = json!({"items": ["frame", {"beat": "$scene.beat"}]});
+    assert_eq!(names(through), vec!["scene"]);
+}
+
+#[test]
+fn a_filter_value_written_as_a_selection_is_what_a_link_points_at() {
+    assert_eq!(
+        pointed_at(&json!("$beat")),
+        Some(ItemRef::Selection("beat".into()))
+    );
+    assert_eq!(
+        pointed_at(&json!("$scene.beat")),
+        Some(ItemRef::parse("$scene.beat"))
+    );
+    // Any other value is one a field has.
+    for value in [json!("open"), json!(3), json!(["$a"]), json!(null)] {
+        assert_eq!(pointed_at(&value), None, "{value}");
+    }
 }
 
 #[test]

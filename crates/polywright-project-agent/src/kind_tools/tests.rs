@@ -1,0 +1,334 @@
+//! set_kind: kinds made and changed piece by piece.
+
+use polywright_backend::tools::{PieceArg, PieceType, SetKindArgs};
+use polywright_context::testing::Seed;
+use polywright_core::kind::KindDef;
+use serde_json::json;
+
+use crate::tests::kinds::*;
+use crate::tests::support::*;
+
+fn story() -> Unit {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.unit()
+}
+
+fn kind_of(unit: &Unit, id: &str) -> KindDef {
+    unit.service
+        .store
+        .load_kinds()
+        .unwrap()
+        .into_iter()
+        .find(|kind| kind.id.as_str() == id)
+        .unwrap()
+}
+
+fn piece(name: &str, holds: PieceType) -> PieceArg {
+    PieceArg {
+        name: name.to_owned(),
+        holds,
+        ..PieceArg::default()
+    }
+}
+
+fn on(kind: &str) -> SetKindArgs {
+    SetKindArgs {
+        kind: kind.to_owned(),
+        ..SetKindArgs::default()
+    }
+}
+
+#[test]
+fn a_new_kind_is_made_with_every_shape_of_piece() {
+    let unit = story();
+    let said = unit
+        .service
+        .set_kind(&SetKindArgs {
+            name: Some("Beat".to_owned()),
+            description: Some("One story beat.".to_owned()),
+            pieces: vec![
+                piece("name", PieceType::ShortText),
+                PieceArg {
+                    label: Some("Script".to_owned()),
+                    description: Some("The beat's scene.".to_owned()),
+                    hint: Some("Write the scene.".to_owned()),
+                    ..piece("screenplay", PieceType::LongText)
+                },
+                piece("minutes", PieceType::Number),
+                piece("order", PieceType::WholeNumber),
+                piece("done", PieceType::Toggle),
+                PieceArg {
+                    options: vec!["setup".to_owned(), "resolution".to_owned()],
+                    ..piece("act", PieceType::Choice)
+                },
+                PieceArg {
+                    options: vec!["dark".to_owned()],
+                    ..piece("moods", PieceType::Tags)
+                },
+                piece("ideas", PieceType::List),
+                piece("table", PieceType::Rows),
+                piece("extra", PieceType::Data),
+                PieceArg {
+                    kind: Some("character".to_owned()),
+                    many: true,
+                    ..piece("cast", PieceType::Link)
+                },
+                piece("reference", PieceType::File),
+                PieceArg {
+                    accepts: vec!["image/*".to_owned()],
+                    contract: Some("image@1".to_owned()),
+                    spec: json!({"width": 1280, "height": 720})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    ..piece("mood_board", PieceType::File)
+                },
+            ],
+            ..on("beat")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Made the kind Beat. Its pieces: name (short text), screenplay (long text), minutes \
+         (number), order (whole number), done (yes or no), act (choice), moods (tags), ideas \
+         (list of lines), table (rows), extra (data), cast (links), reference (any file), \
+         mood_board (image file). It has a panel of its own, \"beat\"."
+    );
+    let beat = kind_of(&unit, "beat");
+    assert_eq!(beat.description, "One story beat.");
+    assert_eq!(beat.layout.as_ref().unwrap().folder, "beat");
+    let screenplay = beat.piece("screenplay").unwrap();
+    assert_eq!(screenplay.label, "Script");
+    assert_eq!(screenplay.hint.as_deref(), Some("Write the scene."));
+    assert_eq!(beat.parts[0].accepts, ["*/*"]);
+}
+
+#[test]
+fn a_new_kind_needs_a_name_and_an_id_of_its_own() {
+    let unit = story();
+    let error = unit.service.set_kind(&on("beat")).unwrap_err();
+    assert_eq!(
+        error,
+        "There is no kind \"beat\" yet: give a new kind its name."
+    );
+    let error = unit.service.set_kind(&on("task")).unwrap_err();
+    assert!(error.contains("one of PolyWright's own kinds"), "{error}");
+    assert!(unit.service.set_kind(&on("Not An Id")).is_err());
+}
+
+#[test]
+fn a_kind_the_project_has_gets_a_piece_a_name_a_folder_and_an_order() {
+    let unit = story();
+    let said = unit
+        .service
+        .set_kind(&SetKindArgs {
+            name: Some("Place".to_owned()),
+            folder: Some("art/places".to_owned()),
+            pieces: vec![piece("mood", PieceType::LongText)],
+            order: vec!["mood".to_owned()],
+            ..on("location")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Changed the kind Place. Its pieces: mood (long text), plate (image file)."
+    );
+    let location = kind_of(&unit, "location");
+    assert_eq!(location.layout.as_ref().unwrap().folder, "art/places");
+
+    let moved = unit
+        .service
+        .set_kind(&SetKindArgs {
+            folder: Some("art/shots2".to_owned()),
+            ..on("shot")
+        })
+        .unwrap();
+    assert!(moved.starts_with("Changed the kind Shot."), "{moved}");
+    assert_eq!(
+        kind_of(&unit, "shot").layout.as_ref().unwrap().folder,
+        "art/shots2"
+    );
+}
+
+#[test]
+fn a_piece_put_in_again_keeps_its_hint_unless_given_another() {
+    let unit = story();
+    let hinted = |hint: Option<&str>| SetKindArgs {
+        pieces: vec![PieceArg {
+            hint: hint.map(str::to_owned),
+            ..piece("title", PieceType::LongText)
+        }],
+        ..on("shot")
+    };
+    unit.service.set_kind(&hinted(Some("Name it."))).unwrap();
+    unit.service
+        .set_kind(&SetKindArgs {
+            description: Some("A shot.".to_owned()),
+            ..hinted(None)
+        })
+        .unwrap();
+    let title = kind_of(&unit, "shot").piece("title").unwrap();
+    assert_eq!(title.hint.as_deref(), Some("Name it."));
+    unit.service.set_kind(&hinted(Some("Call it."))).unwrap();
+    let title = kind_of(&unit, "shot").piece("title").unwrap();
+    assert_eq!(title.hint.as_deref(), Some("Call it."));
+}
+
+#[test]
+fn nothing_to_change_says_so_and_registers_nothing() {
+    let unit = story();
+    let said = unit.service.set_kind(&on("shot")).unwrap();
+    assert_eq!(
+        said,
+        "Shot is already like that. Its pieces: title (short text), characters (links), \
+         location (link), frame (image file), boards (image files)."
+    );
+    let said = unit.service.set_kind(&on("location")).unwrap();
+    assert_eq!(
+        said, "Changed the kind Location. Its pieces: plate (image file).",
+        "its files get a folder"
+    );
+    unit.service
+        .set_kind(&SetKindArgs {
+            name: Some("Idea".to_owned()),
+            ..on("idea")
+        })
+        .unwrap();
+    let said = unit.service.set_kind(&on("idea")).unwrap();
+    assert_eq!(said, "Idea is already like that. It has no pieces yet.");
+}
+
+#[test]
+fn a_piece_items_hold_is_taken_out_only_once_the_user_agreed() {
+    let unit = story();
+    let taking = |pieces: &[&str], drop_values| SetKindArgs {
+        remove: pieces.iter().map(|piece| (*piece).to_owned()).collect(),
+        drop_values,
+        ..on("shot")
+    };
+    let error = unit
+        .service
+        .set_kind(&taking(&["title", "characters", "frame"], false))
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "Nothing was changed: 1 shot item holds its title; 1 shot item holds its characters. \
+         Taking a piece out loses what items hold in it. Ask the user, and call again with \
+         drop_values only when they agree."
+    );
+    let said = unit.service.set_kind(&taking(&["frame"], false)).unwrap();
+    assert!(!said.contains("frame"), "{said}");
+
+    let mut second = item("shot/closing");
+    second.fields.insert("title".to_owned(), json!("The end"));
+    unit.rig.store.inner.save_item(&second).unwrap();
+    let error = unit
+        .service
+        .set_kind(&taking(&["title"], false))
+        .unwrap_err();
+    assert!(error.contains("2 shot items hold their title"), "{error}");
+
+    let said = unit.service.set_kind(&taking(&["title"], true)).unwrap();
+    assert!(!said.contains("title"), "{said}");
+    let error = unit
+        .service
+        .set_kind(&taking(&["title"], true))
+        .unwrap_err();
+    assert!(error.contains("has no piece named \"title\""), "{error}");
+}
+
+#[test]
+fn a_change_the_kind_cannot_take_changes_nothing() {
+    let unit = story();
+    let before = kind_of(&unit, "shot");
+    let bad_piece = unit
+        .service
+        .set_kind(&SetKindArgs {
+            pieces: vec![piece("Bad Name", PieceType::ShortText)],
+            ..on("shot")
+        })
+        .unwrap_err();
+    assert!(bad_piece.contains("a piece's name is"), "{bad_piece}");
+    let bad_order = unit
+        .service
+        .set_kind(&SetKindArgs {
+            order: vec!["nothing".to_owned()],
+            ..on("shot")
+        })
+        .unwrap_err();
+    assert!(bad_order.contains("has no piece named"), "{bad_order}");
+    let refused = unit
+        .service
+        .set_kind(&SetKindArgs {
+            pieces: vec![PieceArg {
+                kind: Some("nowhere".to_owned()),
+                ..piece("place", PieceType::Link)
+            }],
+            ..on("shot")
+        })
+        .unwrap_err();
+    assert!(refused.starts_with("Nothing was changed: "), "{refused}");
+    assert_eq!(kind_of(&unit, "shot"), before);
+}
+
+#[test]
+fn kinds_that_cannot_be_read_say_so() {
+    let unit = story();
+    unit.rig.store.fail.set("load_items");
+    let error = unit
+        .service
+        .set_kind(&SetKindArgs {
+            remove: vec!["title".to_owned()],
+            ..on("shot")
+        })
+        .unwrap_err();
+    assert!(
+        error.starts_with("PolyWright couldn't read the shot items"),
+        "{error}"
+    );
+    unit.rig.store.fail.set("load_kinds");
+    let error = unit.service.set_kind(&on("shot")).unwrap_err();
+    assert!(
+        error.starts_with("PolyWright couldn't read this project's kinds"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_file_piece_items_hold_counts_as_held() {
+    let unit = story();
+    let error = unit
+        .service
+        .set_kind(&SetKindArgs {
+            remove: vec!["sheet".to_owned()],
+            ..on("character")
+        })
+        .unwrap_err();
+    assert!(
+        error.contains("1 character item holds its sheet"),
+        "{error}"
+    );
+}
+
+#[test]
+fn set_kind_is_a_tool_the_project_agent_calls() {
+    let rig = Rig::new(vec![
+        calls(vec![call(
+            "c",
+            polywright_backend::tools::SET_KIND,
+            json!({"kind": "shot", "pieces": [{"name": "notes", "type": "long_text"}]}),
+        )]),
+        reply("Added notes."),
+    ]);
+    with_story(&rig);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Shots need notes");
+    h.turn_finished();
+    let (said, failed) = result_of(&h.requests(2)[1], "c");
+    assert!(
+        !failed && said.starts_with("Changed the kind Shot."),
+        "{said}"
+    );
+}

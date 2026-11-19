@@ -401,3 +401,69 @@ fn a_poster_is_asked_for_by_the_place_of_the_video_not_the_bare_slot() {
     assert!(!timed.is_empty());
     assert!(timed.iter().all(|ask| ask == "clip/a@take#1"), "{timed:?}");
 }
+
+/// Whether the card called `name` is ringed.
+fn ringed(harness: &egui_kittest::Harness<'static, ViewBench>, name: &str) -> bool {
+    use egui_kittest::kittest::NodeT;
+    let card = harness.get_by_role_and_label(Role::Button, name);
+    card.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+}
+
+#[test]
+fn one_item_s_tile_sheet_is_a_card_for_each_of_its_tiles() {
+    use crate::tests::contracts::{POND_TILES, SET, SHEET, tile_set};
+    // Bound to the set's sheet alone, with no `asset` prop and nothing
+    // selected: the sheet cut into its tiles, each by its name.
+    let slice = ModelSlice::Asset {
+        item: tile_set(),
+        slot: SHEET.into(),
+    };
+    let mut bench = ViewBench::new(slice);
+    let sheet = format!("{SET}@{SHEET}");
+    bench.host.sizes.insert(sheet.clone(), [128, 16]);
+    bench.host.images.insert(sheet, egui::TextureId::Managed(0));
+    let mut harness = view_harness(Gallery, bench, size());
+    assert_eq!(
+        harness.query_all_by_role(Role::Button).count(),
+        POND_TILES.len()
+    );
+    // The first is the picked one until another is; picking one is kept
+    // for the set's other views, and reported.
+    assert!(ringed(&harness, "grass-top") && !ringed(&harness, "water"));
+    harness.get_by_role_and_label(Role::Button, "water").click();
+    harness.run_ok();
+    assert!(ringed(&harness, "water") && !ringed(&harness, "grass-top"));
+    assert_eq!(picked(&harness.state().state, SET), 5);
+    let responses = &harness.state().responses;
+    assert!(responses.iter().any(|r| r.clicked.as_deref() == Some(SET)));
+}
+
+#[test]
+fn one_item_s_slot_shows_its_pictures_or_says_none_is_made() {
+    use panel_spec::slice::{PartStatus, SlicePart};
+    // A slot of several pictures: a card for each, numbered.
+    let mut loose = crate::tests::item("tileset", "loose", json!({"name": "Loose"}));
+    for file in ["art/a.png", "art/b.png"] {
+        loose
+            .parts
+            .push(SlicePart::made("tiles", file, "image/png"));
+    }
+    let of = |item: &SliceItem| ModelSlice::Asset {
+        item: item.clone(),
+        slot: "tiles".into(),
+    };
+    let harness = view_harness(Gallery, ViewBench::new(of(&loose)), size());
+    assert!(ringed(&harness, "Loose 1") && !ringed(&harness, "Loose 2"));
+    // One picture is the item's one card, with no ring of its own.
+    loose.parts.truncate(1);
+    let harness = view_harness(Gallery, ViewBench::new(of(&loose)), size());
+    assert!(!ringed(&harness, "Loose"));
+    // No picture made yet: it says so, as a canvas does.
+    loose.parts[0].status = PartStatus::Missing;
+    let harness = view_harness(Gallery, ViewBench::new(of(&loose)), size());
+    assert!(harness.query_by_label(NOT_MADE).is_some());
+    assert_eq!(harness.query_all_by_role(Role::Button).count(), 0);
+    loose.parts.clear();
+    let harness = view_harness(Gallery, ViewBench::new(of(&loose)), size());
+    assert!(harness.query_by_label(NOT_MADE).is_some());
+}

@@ -144,6 +144,10 @@ fn sample(id: &str) -> Option<Sample> {
             ),
             "content",
         )),
+        "view.file" => Sample::of(asset(
+            with_part("paper", "a", ("source", "papers/a.pdf", "application/pdf")),
+            "source",
+        )),
         "view.preview_frame" => {
             let mut host = FakeHost::default();
             host.frames

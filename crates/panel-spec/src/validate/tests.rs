@@ -270,8 +270,19 @@ fn shapes_must_fit() {
     assert_eq!(error.code, ErrorCode::ShapeMismatch);
     assert_eq!(error.suggestions, vec!["asset: content"]);
     assert_eq!(error.expected.as_deref(), Some("asset(image/*)"));
+    // A gallery takes one item's pictures too: its picture slot is offered.
     let error = only(&single(
         "    component: view.gallery\n    bind: { item: \"game.sprite/hero\" }\n",
+    ));
+    assert_eq!(error.suggestions, vec!["asset: frames"]);
+    assert_eq!(
+        errors(&single(
+            "    component: view.gallery\n    bind: { item: \"game.sprite/hero\", asset: frames }\n",
+        )),
+        vec![]
+    );
+    let error = only(&single(
+        "    component: view.table\n    bind: { item: \"game.sprite/hero\" }\n",
     ));
     assert_eq!(error.suggestions, Vec::<String>::new());
     let error = only(
@@ -433,6 +444,66 @@ fn bindings_that_resolve() {
         "    component: view.chart\n    bind: { items: [task], transform: [{ tf: tf.series_extract, x: title }] }\n",
     ));
     assert_eq!(bad_params.message, "params: it needs the property \"y\"");
+}
+
+#[test]
+fn an_items_filter_matches_a_link_against_a_selection_s_item() {
+    let decls = "  tile: { kind: tile }\n  sprite: { kind: game.sprite }\n  many: { kind: tile, \
+                 cardinality: many }\n";
+    let found = |bind: &str| -> Vec<(ErrorCode, String)> {
+        let table = format!("    component: view.table\n    bind: {bind}\n");
+        problems(&with_selections(decls, &table))
+    };
+    // The levels whose tiles include the picked one, with a field's value
+    // beside; a link to any kind takes whatever is picked.
+    for bind in [
+        "{ items: [level, { tiles: $tile }] }",
+        "{ items: [level, { tiles: $tile, name: Pond }] }",
+        "{ items: [brand_asset, { related: $sprite }] }",
+        "{ items: [game.sprite, { frames: $sprite.frames }] }",
+    ] {
+        assert_eq!(found(bind), vec![], "{bind}");
+    }
+    // Only a link is matched against a selection.
+    assert_eq!(
+        found("{ items: [level, { name: $tile }] }"),
+        [(
+            ErrorCode::BindingUnresolvable,
+            "level has no link \"name\", and only a link is matched against $tile (a field is \
+             matched against a value)"
+                .to_owned()
+        )]
+    );
+    let unknown = with_selections(
+        decls,
+        "    component: view.table\n    bind: { items: [level, { tile: $tile }] }\n",
+    );
+    let unknown = only(&unknown);
+    assert_eq!(unknown.expected.as_deref(), Some("one of its links: tiles"));
+    assert_eq!(unknown.suggestions, ["tiles"]);
+    // What it points at is of the link's kind, one item of a selection
+    // there is.
+    assert_eq!(
+        found("{ items: [level, { tiles: $sprite }] }"),
+        [(
+            ErrorCode::ShapeMismatch,
+            "level's link \"tiles\" points at a tile, and $sprite is a game.sprite".to_owned()
+        )]
+    );
+    assert_eq!(
+        found("{ items: [level, { tiles: $many }] }"),
+        [(
+            ErrorCode::ShapeMismatch,
+            "$many holds many items; item: needs one".to_owned()
+        )]
+    );
+    assert_eq!(
+        found("{ items: [level, { tiles: $nowhere }] }"),
+        [(
+            ErrorCode::UnknownSelection,
+            "$nowhere is not a declared selection".to_owned()
+        )]
+    );
 }
 
 #[test]
@@ -1534,4 +1605,25 @@ fn a_copy_button_names_items_there_are_and_a_kind_that_takes_the_copy() {
     let itemless = problems(&panel("{ pack: ctl.copy, select: asset }"));
     assert_eq!(itemless.len(), 1, "{itemless:?}");
     assert_eq!(itemless[0].0, ErrorCode::SchemaViolation);
+}
+
+#[test]
+fn a_text_doc_takes_a_format_and_a_hint() {
+    let doc = |props: &str| {
+        single(&format!(
+            "    component: view.text_doc\n    bind: {{ field: [\"report/weekly\", /summary] }}\n    props: {props}\n"
+        ))
+    };
+    for format in crate::catalog::TEXT_FORMATS {
+        let props = format!("{{ format: {format}, hint: Write the scene }}");
+        assert_eq!(errors(&doc(&props)), vec![], "{format}");
+    }
+    let refused = only(&doc("{ format: fountain }"));
+    assert!(refused.message.starts_with("props/format"), "{refused:#?}");
+    // Still no title of its own: its field's name heads it.
+    let titled = only(&doc("{ title: Screenplay }"));
+    assert!(
+        titled.message.contains("no title of its own"),
+        "{titled:#?}"
+    );
 }

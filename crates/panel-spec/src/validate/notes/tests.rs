@@ -169,6 +169,10 @@ fn what_a_view_shows_of_a_selection_and_what_a_button_works_on() {
     assert!(bound("{linked: {from: $tile, link: x}}").shows_selection("tile"));
     assert!(bound("{selection: tile}").shows_selection("tile"));
     assert!(!bound("{items: [tile]}").shows_selection("tile"));
+    // A list of what points at the picked item shows the pick too.
+    let of_level = bound("{items: [tile, {level: $level, size: 8}]}");
+    assert!(of_level.shows_selection("level"));
+    assert!(!of_level.shows_selection("tile"));
     assert!(!bound("{item: tile/a}").shows_selection("tile"));
     let buttons: ComponentInstance = serde_norway::from_str(
         "controllers: [{pack: ctl.invoke, item: $tile, prompt: Go}, {pack: ctl.create, select: level}, \
@@ -457,4 +461,90 @@ fn a_create_button_s_link_is_a_link_of_the_picked_kind_to_the_kind_it_makes() {
             .any(|said| said.starts_with("link: $nowhere has no link")),
         "{gone:?}"
     );
+}
+
+#[test]
+fn a_create_button_s_own_links_point_at_one_picked_item_of_the_link_s_kind() {
+    // Each tile points at its level, and at whatever it was drawn from: a
+    // button on the picked level's tiles makes a tile that points at it.
+    let model = agents().with_kind(
+        "tile",
+        crate::KindInfo::new(crate::Shape::any_record())
+            .link("level", Some("level"))
+            .link("source", None),
+    );
+    let button = |params: &str| -> Vec<crate::PanelError> {
+        let yaml = panel(SPLIT, CHANGE_BOTH)
+            .replace(
+                "bind: {items: [tile]}",
+                "bind: {items: [tile, {level: $level}]}",
+            )
+            .replace(
+                "controllers: [{pack: ctl.select, into: tile}]",
+                &format!(
+                    "controllers: [{{pack: ctl.select, into: tile}}, {{pack: ctl.create, \
+                     {params}}}]"
+                ),
+            )
+            .replace(
+                "tile: {kind: tile}",
+                "tile: {kind: tile}\n  all: {kind: level, cardinality: many}",
+            );
+        let spec = parse_panel(&yaml).unwrap();
+        crate::validate::validate(&spec, &Catalog::builtin(), &model)
+    };
+    let checked = |links: &str| button(&format!("kind: tile, links: {links}"));
+    let found = |links: &str| -> Vec<String> {
+        let all = checked(links).into_iter();
+        all.map(|problem| problem.message).collect()
+    };
+    assert_eq!(found("{level: $level}"), Vec::<String>::new());
+    assert_eq!(
+        found("{level: $level, source: $tile}"),
+        Vec::<String>::new()
+    );
+    let unknown = checked("{levels: $level}");
+    assert_eq!(
+        unknown[0].message,
+        "links: tile has no link \"levels\", so the tile this button makes would point at nothing"
+    );
+    assert_eq!(
+        unknown[0].expected.as_deref(),
+        Some("one of its links: level, source")
+    );
+    assert_eq!(unknown[0].suggestions, ["level"]);
+    // One picked item, by its selection: no key, no link of it, no
+    // selection of many or that is not there.
+    for text in ["level/one", "$level.tiles", "$all", "$nowhere"] {
+        assert_eq!(
+            found(&format!("{{level: {text}}}")),
+            [format!(
+                "links: level: {text:?} names no selection of one item of a kind"
+            )]
+        );
+    }
+    assert_eq!(
+        found("{level: $tile}"),
+        ["links: tile's link \"level\" points at a level, and $tile is a tile"]
+    );
+    // A button that names no kind is told that, and nothing of links no
+    // kind can be asked about.
+    let kindless = button("links: {nope: $level}");
+    assert_eq!(kindless.len(), 1, "{kindless:#?}");
+    assert!(kindless[0].message.contains("\"kind\""), "{kindless:#?}");
+}
+
+#[test]
+fn a_button_whose_new_item_points_at_a_pick_reads_it() {
+    let model = agents().with_kind(
+        "tile",
+        crate::KindInfo::new(crate::Shape::any_record()).link("level", Some("level")),
+    );
+    let header = "  - controllers: [{pack: ctl.create, kind: tile, select: tile, links: {level: \
+                  $level}}, {pack: ctl.invoke, agent: painter, item: $tile, prompt: Go}]";
+    let spec = parse_panel(&panel(SPLIT, header)).unwrap();
+    let options = ValidateOptions::default();
+    let all = validate_all(&spec, &Catalog::builtin(), &model, &options);
+    let unshown = all.iter().filter(|note| note.message.contains(UNSHOWN));
+    assert_eq!(unshown.count(), 0, "{all:#?}");
 }

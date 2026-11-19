@@ -5,7 +5,7 @@
 //! | Source | YAML | Resolves to |
 //! |---|---|---|
 //! | item | `{ item: "game.sprite/hero" }`, `{ item: $asset }` | the item's record |
-//! | items | `{ items: [brand_asset] }`, `{ items: [task, { status: open }] }` | a collection of records |
+//! | items | `{ items: [brand_asset] }`, `{ items: [task, { status: open }] }`, `{ items: [frame, { beat: $beat }] }` | a collection of records |
 //! | linked | `{ linked: ["game.sprite/hero", frames] }` | the linked records |
 //! | field | `{ field: ["game.sprite/hero", /size] }` | one field's value |
 //! | log | `{ log: { item: $asset, limit: 50 } }` | mutation log entries |
@@ -20,6 +20,11 @@
 //!
 //! An item reference is a literal `kind/id` key or `$name`, a declared
 //! selection.
+//!
+//! An `items` filter names fields, each with the value an item must have,
+//! and links, each with the selection whose item it must point at
+//! (`{ beat: $beat }`: the frames of the picked beat). A value written
+//! `$name` is always the second ([`pointed_at`]).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -124,6 +129,21 @@ pub struct LogFilter {
     pub limit: Option<u64>,
 }
 
+/// The item an `items` filter's `value` says a link must point at: the
+/// `$name` (or `$name.link`) it is written as. `None` for any other value,
+/// which is one a field must have.
+pub fn pointed_at(value: &Value) -> Option<ItemRef> {
+    let text = value.as_str()?;
+    text.starts_with('$').then(|| ItemRef::parse(text))
+}
+
+/// The selection an `items` filter's `value` reads, when it is written
+/// `$name` ([`pointed_at`]).
+fn pointed_selection(value: &Value) -> Option<&str> {
+    let name = value.as_str()?.strip_prefix('$')?;
+    name.split('.').next()
+}
+
 /// Where a binding's data comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Source {
@@ -131,13 +151,16 @@ pub enum Source {
     Named(String),
     /// One item.
     Item(ItemRef),
-    /// Every item of a kind whose fields match `filter`.
+    /// Every item of a kind whose fields and links match `filter`.
     Items {
         /// The kind.
         kind: String,
         /// Field values every item must have (`{status: open}`), or one of
         /// a list of them (`{status: [open, held]}`; a list field holds
-        /// one), matched as a ref's `where` is; empty for all.
+        /// one), matched as a ref's `where` is; and the items its links
+        /// must point at, each a selection's (`{beat: $beat}`,
+        /// [`pointed_at`]): none are listed while that selection is empty.
+        /// Empty for all.
         filter: Map<String, Value>,
     },
     /// The items `from`'s link `link` points at.
@@ -223,7 +246,10 @@ impl Binding {
             }
             Source::Log(filter) => filter.item.as_ref().and_then(ItemRef::selection),
             Source::Selection(name) => Some(name.as_str()),
-            Source::Named(_) | Source::Items { .. } => None,
+            Source::Items { filter, .. } => {
+                return filter.values().filter_map(pointed_selection).collect();
+            }
+            Source::Named(_) => None,
         };
         reference.into_iter().collect()
     }

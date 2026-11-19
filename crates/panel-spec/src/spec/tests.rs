@@ -111,6 +111,18 @@ fn pack_refs() {
         PackRef::from_value(json!({"into": "a"})).unwrap_err(),
         "a controller needs `pack: <id>`"
     );
+    // A map param's texts by name, and every text the params hold.
+    let create = PackRef::from_value(json!({
+        "pack": "ctl.create",
+        "kind": "frame",
+        "links": {"beat": "$beat", "order": 3},
+        "halo": 2
+    }))
+    .unwrap();
+    assert_eq!(create.param_map("links"), [("beat", "$beat")]);
+    assert!(create.param_map("kind").is_empty());
+    assert!(create.param_map("nope").is_empty());
+    assert_eq!(create.param_texts(), ["frame", "$beat"]);
 }
 
 #[test]

@@ -561,6 +561,51 @@ fn a_small_json_part_carries_its_content() {
 }
 
 #[test]
+fn a_part_carries_its_size_and_a_text_one_its_start() {
+    let p = project();
+    character(&p.store, "mira", "Mira");
+    let catalog = p.store.catalog().unwrap();
+    let load = || {
+        let key = crate::item::ItemKey::parse("character/mira").unwrap();
+        p.store.backend().load_item(&key).unwrap().unwrap()
+    };
+    let shown = |path: &str| {
+        let unlinked = &crate::kind::contracts::files::unlinked;
+        let item = slice_item(&load(), &catalog, Some(p.root()), unlinked);
+        let mut parts = item.parts.into_iter();
+        parts
+            .find(|part| part.path.as_deref() == Some(path))
+            .unwrap()
+    };
+    let extras = |path: &str, bytes: &[u8]| {
+        p.file(path, bytes);
+        p.store
+            .apply(env(Mutation::SetAsset {
+                item: "character/mira".into(),
+                slot: "extras".into(),
+                path: path.into(),
+            }))
+            .unwrap();
+        shown(path)
+    };
+    let notes = extras("notes.txt", b"hello\nthere\n");
+    assert_eq!(notes.size, Some(12));
+    assert_eq!(notes.head.as_deref(), Some("hello\nthere\n"));
+    // Once the file went it carries no text.
+    std::fs::remove_file(p.root().join("notes.txt")).unwrap();
+    let gone = shown("notes.txt");
+    assert_eq!((gone.status, gone.head), (PartStatus::Missing, None));
+    // A long one carries its start only.
+    let long = "line\n".repeat(TEXT_HEAD);
+    let cut = extras("long.md", long.as_bytes());
+    assert_eq!(cut.size, Some(long.len() as u64));
+    assert_eq!(cut.head.map(|head| head.len()), Some(TEXT_HEAD));
+    // Any other file carries its size, and no text.
+    let blob = extras("data.bin", &[0, 159, 146, 150]);
+    assert_eq!((blob.size, blob.head), (Some(4), None));
+}
+
+#[test]
 fn a_project_file_read_as_an_item_is_made_without_hashing_it_again() {
     let p = project();
     let catalog = p.store.catalog().unwrap();
@@ -671,4 +716,82 @@ fn an_item_reached_through_the_picked_item_s_link_follows_the_pick() {
     // A pick that is gone is an empty pick.
     view.select("hero", vec!["character/gone".into()]);
     assert_eq!(shown(&view), hint("Select hero"));
+}
+
+#[test]
+fn an_items_binding_lists_the_items_whose_link_points_at_the_picked_one() {
+    let store = memory();
+    character(&store, "mira", "Mira");
+    character(&store, "tomas", "Tomas");
+    for (id, title, mood) in [("s1", "One", "calm"), ("s2", "Two", "tense")] {
+        create(&store, "shot", id, json!({"title": title, "mood": mood})).unwrap();
+    }
+    link(&store, "shot/s1", "cast", "character/mira");
+    link(&store, "shot/s2", "cast", "character/mira");
+    let shots = |filter: serde_json::Value| {
+        bind(Source::Items {
+            kind: "shot".into(),
+            filter: fields(filter),
+        })
+    };
+    let of_hero = shots(json!({"cast": "$hero"}));
+    let mut view = ViewState::default();
+    let shown = |binding: &Binding, view: &ViewState| store.resolve(binding, view, &none());
+    // Nothing picked: pick one.
+    let hint = |text: &str| ModelSlice::Empty { hint: text.into() };
+    assert_eq!(shown(&of_hero, &view).unwrap(), hint("Select hero"));
+    // The shots that cast the picked character, and of those the ones
+    // whose fields fit.
+    view.select("hero", vec!["character/mira".into()]);
+    assert_eq!(
+        keys(&shown(&of_hero, &view).unwrap()),
+        ["shot/s1", "shot/s2"]
+    );
+    let tense = shots(json!({"cast": "$hero", "mood": "tense"}));
+    assert_eq!(keys(&shown(&tense, &view).unwrap()), ["shot/s2"]);
+    // One nothing points at: the empty list, not a hint to pick.
+    view.select("hero", vec!["character/tomas".into()]);
+    let empty = shown(&of_hero, &view).unwrap();
+    assert_eq!(keys(&empty), Vec::<String>::new());
+    // A link made to it is a change to a shot, which lists them again.
+    let mut subs = Subscriptions::new();
+    subs.track("shots", &of_hero, &empty, &none());
+    let heard = store.subscribe();
+    link(&store, "shot/s1", "cast", "character/tomas");
+    assert_eq!(subs.affected(&heard.recv().unwrap()), ["shots"]);
+    assert_eq!(keys(&shown(&of_hero, &view).unwrap()), ["shot/s1"]);
+    // A pick that is gone lists nothing, and says why.
+    view.select("hero", vec!["character/gone".into()]);
+    let error = shown(&of_hero, &view).unwrap_err();
+    assert!(error.message.contains("character/gone"), "{error}");
+}
+
+#[test]
+fn a_list_comes_in_its_items_order_with_the_unplaced_after() {
+    let store = memory();
+    for (id, order) in [
+        ("ada", json!(null)),
+        ("bo", json!(2)),
+        ("cy", json!(1)),
+        ("di", json!("soon")),
+    ] {
+        let mut held = json!({"name": id});
+        if !order.is_null() {
+            held["order"] = order;
+        }
+        create(&store, "character", id, held).unwrap();
+    }
+    let all = bind(Source::Items {
+        kind: "character".into(),
+        filter: Default::default(),
+    });
+    assert_eq!(
+        keys(&store.resolve(&all, &ViewState::default(), &none()).unwrap()),
+        [
+            "character/cy",
+            "character/bo",
+            "character/ada",
+            "character/di"
+        ]
+    );
 }

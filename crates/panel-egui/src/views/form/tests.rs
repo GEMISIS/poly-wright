@@ -877,3 +877,49 @@ fn a_value_its_field_refuses_is_said_by_the_field_in_words_and_held() {
     let guessed = crate::fields::from_values(json!({"tag": "x"}).as_object().unwrap());
     assert_eq!(Grid::problem(&guessed[0], &json!(3)), None);
 }
+
+/// Whether `text` was painted on its own (a placeholder is no label).
+fn paints(harness: &egui_kittest::Harness<'static, ViewBench>, text: &str) -> bool {
+    harness.output().shapes.iter().any(
+        |clipped| matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == text),
+    )
+}
+
+#[test]
+fn an_empty_text_field_says_what_its_kind_says_to_put_in_it() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "summary": {"type": "string", "format": "textarea"},
+            "act": {"type": "string"}
+        },
+        "x-pieces": {
+            "name": {"hint": "What the beat is called"},
+            "summary": {"hint": "What happens, in a line or two"}
+        }
+    });
+    for view in [true, false] {
+        let mut bench = editable(ModelSlice::Item {
+            item: crate::tests::item("beat", "opening", json!({"act": "One"})),
+        });
+        bench.host.schemas.insert("beat".into(), schema.clone());
+        let harness = match view {
+            true => view_harness(FieldGrid, bench, size()),
+            false => view_harness(ItemCard, bench, size()),
+        };
+        assert!(paints(&harness, "What the beat is called"), "{view}");
+        assert!(paints(&harness, "What happens, in a line or two"), "{view}");
+    }
+    // Filled in, it says nothing more.
+    let mut bench = editable(ModelSlice::Item {
+        item: crate::tests::item(
+            "beat",
+            "opening",
+            json!({"name": "Opening", "summary": "S"}),
+        ),
+    });
+    bench.host.schemas.insert("beat".into(), schema);
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(!paints(&harness, "What the beat is called"));
+}

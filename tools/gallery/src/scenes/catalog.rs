@@ -15,6 +15,8 @@
 //! | `view-table-files` | `view.table` (the project's files: path and size) | — |
 //! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
+//! | `view-text-doc-formats` | `view.text_doc` (a screenplay, Markdown and plain text, each headed by its field) | — |
+//! | `view-text-doc-empty` | `view.text_doc` (the same three with nothing written: the hint to write by, and the empty page) | `ctl.text_edit` |
 //! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
 //! | `view-sprite-sheet` | `view.sprite_sheet` | `ctl.transport` |
 //! | `view-animation` | `view.animation` | `ctl.transport` |
@@ -32,6 +34,8 @@
 //! | `view-web` | `view.web` | `ctl.web_bridge` |
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
+//! | `view-gallery-tiles` | `view.gallery` (one tile set's sheet, as its tiles) | — |
+//! | `view-file` | `view.file` (a text file, a PDF, a file not made yet) | — |
 
 use panel_spec::slice::Mutation;
 use serde_json::json;
@@ -270,8 +274,65 @@ fn files() -> Scene {
     })
 }
 
+/// A beat of a film: a screenplay, a summary in Markdown and plain notes,
+/// each with a hint for whoever fills it in.
+const BEAT: &str = r#"
+id: beat
+name: Beat
+fields:
+  type: object
+  properties:
+    title: { type: string }
+    script: { type: string, title: Screenplay, format: textarea }
+    summary: { type: string, format: textarea }
+    notes: { type: string, title: "Director's notes", format: textarea }
+  x-pieces:
+    script: { hint: "Write the scene: INT. or EXT., then who does and says what" }
+    summary: { hint: "What happens, in a line or two" }
+    notes: { hint: "Anything the crew should know" }
+"#;
+
+/// A beat's three texts side by side, each in its format; the screenplay
+/// and the notes take `controllers` (YAML, or nothing for read-only).
+fn beat_panel(id: &str, title: &str, item: &str, controllers: &str) -> String {
+    format!(
+        "panel_id: {id}\ntitle: \"{title}\"\nlayout: {{ grid: {{ rows: 1, cols: 3, cells: [script, summary, notes] }} }}\ncomponents:\n  - slot: script\n    component: view.text_doc\n    bind: {{ item: {item} }}\n    props: {{ field: script, format: screenplay }}\n{controllers}  - slot: summary\n    component: view.text_doc\n    bind: {{ item: {item} }}\n    props: {{ field: summary }}\n  - slot: notes\n    component: view.text_doc\n    bind: {{ item: {item} }}\n    props: {{ field: notes, format: plain }}\n{controllers}"
+    )
+}
+
+/// `view.text_doc` in each format, written and with nothing written yet.
+fn text_formats() -> [Scene; 2] {
+    let model = || {
+        let model = crate::model::Model::new(&[BEAT]);
+        model.create(
+            "beat",
+            "opening",
+            json!({
+                "title": "Opening",
+                "script": "INT. LIGHTHOUSE - NIGHT\n\nRain on the glass. MARA climbs the last steps, lamp in hand.\n\nMARA\n(calling up)\nJon? The light's out.\n\nJON (O.S.)\nI know. Come and see why.\n\nShe stops at the door.\n\nCUT TO:\n\nEXT. SHORE - CONTINUOUS\n\nA boat with no lights, drifting in.",
+                "summary": "## Opening\n\nMara finds the lamp **dark** and Jon already at the top.\n\n- Sets up the boat\n- First mention of the keeper's log\n\nReference: [how lighthouses work](https://example.com/lighthouses).",
+                "notes": "Shoot at dusk, not night: the rain needs backlight.\n* two lamps *\nKeep the stairs wet.",
+            }),
+        );
+        model.create("beat", "blank", json!({"title": "Untitled beat"}));
+        model
+    };
+    [
+        Scene::script("view-text-doc-formats", move |stage| {
+            let yaml = beat_panel("beat", "Opening", "beat/opening", "");
+            kit::open(stage, model(), &[&yaml]);
+        }),
+        Scene::script("view-text-doc-empty", move |stage| {
+            let edit = "    controllers: [ctl.text_edit]\n";
+            let yaml = beat_panel("blank", "Untitled beat", "beat/blank", edit);
+            kit::open(stage, model(), &[&yaml]);
+        }),
+    ]
+}
+
 /// Every view's scene.
 pub fn scenes() -> Vec<Scene> {
+    let [text_formats, text_empty] = text_formats();
     vec![
         scene(
             "view-field-grid",
@@ -320,6 +381,8 @@ pub fn scenes() -> Vec<Scene> {
             "view-text-doc",
             "panel_id: notes\ntitle: \"Notes\"\nlayout: { split: { direction: horizontal, a: prose, b: code } }\ncomponents:\n  - slot: prose\n    component: view.text_doc\n    bind: { item: note/launch-plan }\n    props: { field: body }\n    controllers: [ctl.text_edit]\n  - slot: code\n    component: view.text_doc\n    bind: { item: note/sync-flow }\n    props: { field: body, language: mermaid }\n".to_owned(),
         ),
+        text_formats,
+        text_empty,
         scene(
             "view-image-canvas",
             single(
@@ -453,6 +516,20 @@ pub fn scenes() -> Vec<Scene> {
         scene(
             "view-agent-status",
             "panel_id: maker\ntitle: \"Brand Asset Maker\"\nlayout: { single: status }\nheader:\n  - controllers: [{ pack: ctl.create, kind: brand_asset }]\ncomponents:\n  - slot: status\n    component: view.agent_status\n    bind: { item: agent/brand-asset-maker }\n".to_owned(),
+        ),
+        scene(
+            "view-gallery-tiles",
+            single(
+                "beach-tiles",
+                "Beach tiles",
+                "view.gallery",
+                "{ item: tile-set/beach, asset: sheet }",
+                "",
+            ),
+        ),
+        scene(
+            "view-file",
+            "panel_id: handouts\ntitle: \"Handouts\"\nlayout: { split: { direction: horizontal, a: changelog, b: { split: { direction: vertical, a: guide, b: kit } } } }\ncomponents:\n  - slot: changelog\n    component: view.file\n    bind: { item: download/changelog-txt, asset: file }\n    props: { label: Changelog }\n  - slot: guide\n    component: view.file\n    bind: { item: download/brand-guide-pdf, asset: file }\n    props: { label: Brand guide }\n  - slot: kit\n    component: view.file\n    bind: { item: download/press-kit-zip, asset: file }\n".to_owned(),
         ),
     ]
 }

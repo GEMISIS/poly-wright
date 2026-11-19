@@ -207,8 +207,13 @@ impl ControllerPack for TextEdit {
         "ctl.text_edit"
     }
 
-    fn configure(&self, _attached: &PackRef, needs: &mut ViewNeeds) {
+    fn configure(&self, attached: &PackRef, needs: &mut ViewNeeds) {
         needs.edits = true;
+        // The field it names is the one its document shows and edits.
+        let field = attached.params.get("field").and_then(Value::as_str);
+        if let Some(field) = field {
+            needs.text_field = Some(field.to_owned());
+        }
     }
 
     fn has_affordances(&self, _cx: &PackCx<'_>, slice: &ModelSlice) -> bool {

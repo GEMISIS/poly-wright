@@ -64,7 +64,7 @@ fn every_catalog_view_this_crate_draws_is_registered() {
     let registry = Registry::builtin();
     let catalog = panel_spec::Catalog::builtin();
     let ids = registry.view_ids();
-    assert_eq!(ids.len(), 22);
+    assert_eq!(ids.len(), 23);
     for id in ids {
         assert!(catalog.component(id).is_some(), "{id} is in the catalog");
     }

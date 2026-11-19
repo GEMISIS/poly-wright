@@ -10,7 +10,8 @@
 //! the host implements, returning agent-legible [`error::PanelError`]s.
 //! [`presets`] hold layout templates and component bundles, layered
 //! built-in < team < user < project, and [`yaml`] parses and canonically
-//! formats every file.
+//! formats every file. Nobody has to write a spec by hand: an [`arrange`]ment
+//! says which kinds a panel shows and how, and compiles to one.
 //!
 //! The reusable [`schema`] (a JSON Schema subset), [`mime`], [`path`],
 //! [`open`], [`hash`], [`contract`] and [`mod@pointer`] modules are shared by the
@@ -18,6 +19,7 @@
 
 pub mod action;
 pub mod address;
+pub mod arrange;
 pub mod binding;
 pub mod catalog;
 pub mod contract;
@@ -29,6 +31,7 @@ pub mod mime;
 pub mod model;
 pub mod open;
 pub mod path;
+pub mod piece;
 pub mod pointer;
 pub mod presets;
 pub mod raster;

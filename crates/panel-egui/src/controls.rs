@@ -210,9 +210,9 @@ pub fn text_field(
 
 /// A text area, unlabelled, that fills the height left in `ui` (a code
 /// editor in its pane), scrolling past it; [`text_field`]'s cap where
-/// that is less.
-pub fn text_area_filling(ui: &mut Ui, id: Id, text: &mut String) -> Response {
-    field(ui, id, ("", ""), true, text, true)
+/// that is less. Empty, it says `placeholder`.
+pub fn text_area_filling(ui: &mut Ui, id: Id, placeholder: &str, text: &mut String) -> Response {
+    field(ui, id, ("", placeholder), true, text, true)
 }
 
 /// [`text_field`], filling the height left in `ui` when `fill`.

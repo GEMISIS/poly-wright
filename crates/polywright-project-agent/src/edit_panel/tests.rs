@@ -346,3 +346,15 @@ fn the_panel_command_edits_the_prompt_off_the_ui_thread() {
         Some("Redo {{item.title}} now")
     );
 }
+
+#[test]
+fn a_spec_that_does_not_check_says_each_problem() {
+    let kept = Saving::Check(vec![
+        PanelError::new(ErrorCode::SchemaViolation, "no such slot"),
+        PanelError::new(ErrorCode::SchemaViolation, "no such field"),
+    ]);
+    assert_eq!(
+        kept.said("shots"),
+        "the panel \"shots\" doesn't check: no such slot; no such field"
+    );
+}

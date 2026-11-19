@@ -30,7 +30,7 @@ use crate::error::{ErrorCode, PanelError, Where};
 use crate::open::FILE;
 use crate::scope::{HeaderScope, header_scopes};
 use crate::slice::MutationKind;
-use crate::spec::{ComponentInstance, PackRef};
+use crate::spec::{Cardinality, ComponentInstance, PackRef};
 
 /// The views that play or cut an item's frames.
 pub(crate) const FRAMES_VIEWS: [&str; 2] = ["view.animation", "view.sprite_sheet"];
@@ -276,9 +276,65 @@ impl Check<'_> {
         self.create_links();
     }
 
+    /// A create button's own `links`, each `link: $selection`: a link of
+    /// the kind `makes` it makes, to the kind of a declared selection of
+    /// one item. Anything else makes an item that points at nothing.
+    fn create_points(&mut self, pack: &PackRef, makes: &str, at: &Where) {
+        let links = self.model.kind(makes).map(|info| info.links);
+        let links = links.unwrap_or_default();
+        for (link, text) in pack.param_map("links") {
+            let Some(target) = links.get(link) else {
+                let names: Vec<String> = links.keys().cloned().collect();
+                let problem = PanelError::new(
+                    ErrorCode::BindingUnresolvable,
+                    format!(
+                        "links: {makes} has no link {link:?}, so the {makes} this button makes \
+                         would point at nothing"
+                    ),
+                )
+                .expected(format!("one of its links: {}", names.join(", ")))
+                .suggest(crate::suggest::near_owned(link, &names));
+                self.push(problem, at.clone());
+                continue;
+            };
+            let picked = match ItemRef::parse(text) {
+                ItemRef::Selection(name) => self.spec.selections.get(&name),
+                _ => None,
+            };
+            let held = picked.filter(|decl| decl.cardinality == Cardinality::One);
+            let Some(held) = held.and_then(|decl| decl.kind.as_deref()) else {
+                let problem = PanelError::new(
+                    ErrorCode::UnknownSelection,
+                    format!("links: {link}: {text:?} names no selection of one item of a kind"),
+                )
+                .expected("$selection, as the list it sits on is bound");
+                self.push(problem, at.clone());
+                continue;
+            };
+            if target
+                .target
+                .as_deref()
+                .is_some_and(|wanted| wanted != held)
+            {
+                let wanted = target.target.clone().unwrap_or_default();
+                let problem = PanelError::new(
+                    ErrorCode::ShapeMismatch,
+                    format!(
+                        "links: {makes}'s link {link:?} points at a {wanted}, and {text} is a \
+                         {held}"
+                    ),
+                )
+                .expected(format!("a selection of kind {wanted}"))
+                .actual(held.to_owned());
+                self.push(problem, at.clone());
+            }
+        }
+    }
+
     /// A create button's `link`: `$selection.link` of a declared selection
     /// whose kind has that link, pointing at the kind the button makes.
-    /// Anything else makes an item the picked one never shows.
+    /// Anything else makes an item the picked one never shows. Its own
+    /// `links` are [`Check::create_points`]'s.
     fn create_links(&mut self) {
         let spec = self.spec;
         for (label, instance) in spec.instances() {
@@ -287,11 +343,14 @@ impl Check<'_> {
                 .iter()
                 .filter(|pack| pack.id == "ctl.create");
             for pack in creates {
-                let (Some(text), Some(makes)) = (pack.param_str("link"), pack.param_str("kind"))
-                else {
+                let Some(makes) = pack.param_str("kind") else {
                     continue;
                 };
                 let at = self.here().component(&label).pack(&pack.id);
+                self.create_points(pack, makes, &at);
+                let Some(text) = pack.param_str("link") else {
+                    continue;
+                };
                 let ItemRef::Linked { selection, link } = ItemRef::parse(text) else {
                     let problem = PanelError::new(
                         ErrorCode::UnknownSelection,
@@ -343,14 +402,11 @@ impl Check<'_> {
                 .iter()
                 .chain(self.spec.bindings.values())
                 .any(|binding| binding.selections().contains(&name));
-            let params = instance
+            let mut params = instance
                 .controllers
                 .iter()
-                .flat_map(|pack| pack.params.values());
-            bound
-                || params
-                    .filter_map(serde_json::Value::as_str)
-                    .any(|text| reads(text, name))
+                .flat_map(|pack| pack.param_texts());
+            bound || params.any(|text| reads(text, name))
         };
         let instances = self.spec.instances();
         let unshown: Vec<(String, String)> = self

@@ -14,6 +14,32 @@ fn json_is_read_by_type_in_any_case_up_to_the_cap() {
     assert!(!is_inline_json("text/plain", 1));
 }
 
+#[test]
+fn text_is_told_by_its_type_whatever_its_case_or_parameters() {
+    for mime in [
+        "text/plain",
+        "text/csv",
+        "Text/Markdown; charset=utf-8",
+        "application/json",
+        "application/vnd.x+json",
+        "application/yaml",
+        "application/x-yaml",
+        "application/toml",
+        "application/csv",
+    ] {
+        assert!(is_text(mime), "{mime}");
+    }
+    for mime in [
+        "application/pdf",
+        "image/png",
+        "application/octet-stream",
+        "",
+        "text",
+    ] {
+        assert!(!is_text(mime), "{mime}");
+    }
+}
+
 /// A sprite's slot as it is recorded: the index, the key pose, the sheet.
 fn sprite() -> Vec<Facts<'static>> {
     vec![

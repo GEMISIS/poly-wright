@@ -8,6 +8,7 @@
 mod chart;
 mod chart_plot;
 mod diagram;
+pub mod file;
 pub mod flow;
 mod form;
 mod gallery;
@@ -30,6 +31,7 @@ use crate::view::{
 
 pub use chart::Chart;
 pub use diagram::Diagram;
+pub use file::FileView;
 pub use form::{FieldGrid, ItemCard};
 pub use gallery::Gallery;
 pub use graph::GraphView;
@@ -54,6 +56,7 @@ pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
         Box::new(Diagram),
         Box::new(AgentStatus),
         Box::new(Command),
+        Box::new(FileView),
     ];
     all.extend(crate::media::views());
     all

@@ -132,6 +132,7 @@ impl ItemStore for TestStore {
         self.inner.load_item(key)
     }
     fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("load_items")?;
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
@@ -1339,6 +1340,8 @@ pub(crate) fn catalog() -> AgentCatalog {
                 KEEP_ATTACHMENT,
                 SAVE_ITEM,
                 polywright_backend::tools::COPY_ITEM,
+                polywright_backend::tools::SET_KIND,
+                polywright_backend::tools::SET_PANEL,
                 FIND_ITEMS,
                 MERGE_ITEMS,
                 PLACE_OUTPUT,

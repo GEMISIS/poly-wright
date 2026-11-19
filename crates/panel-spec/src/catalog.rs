@@ -9,6 +9,8 @@
 mod builtin;
 mod packs;
 
+pub use builtin::TEXT_FORMATS;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

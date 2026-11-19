@@ -1,0 +1,1610 @@
+//! Tests for arrangements: the format, what each area compiles to, every
+//! problem, and the automatic arrangement.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+use super::shown::{self, Draw};
+use super::*;
+use crate::catalog::Catalog;
+use crate::model::{AgentKinds, KindInfo, MemoryModel};
+use crate::piece::{DataType, PieceSource, Shown};
+use crate::shape::Shape;
+use crate::spec::{ComponentInstance, Direction, Layout, PanelSpec};
+use crate::validate::{ValidateOptions, validate, validate_with};
+use crate::yaml::{from_yaml, parse_panel, to_canonical_yaml, to_yaml};
+
+/// A field piece holding `data`.
+fn field(name: &str, data: DataType) -> Piece {
+    Piece::new(name, data, PieceSource::Field)
+}
+
+/// A line of text.
+fn text(name: &str) -> Piece {
+    field(name, DataType::ShortText)
+}
+
+/// One of `values`.
+fn choice(name: &str, values: &[&str]) -> Piece {
+    let values = values.iter().map(|value| (*value).to_owned()).collect();
+    field(name, DataType::Choice { values })
+}
+
+/// A link the kind keeps, to `kind`.
+fn link(name: &str, kind: &str, many: bool) -> Piece {
+    let data = DataType::Link {
+        kind: Some(kind.to_owned()),
+        many,
+    };
+    Piece::new(name, data, PieceSource::Link)
+}
+
+/// A file slot taking `accepts`, held to `contract` when it names one.
+fn file(name: &str, accepts: &[&str], contract: &str) -> Piece {
+    let data = DataType::File {
+        accepts: accepts.iter().map(|mime| (*mime).to_owned()).collect(),
+        many: false,
+        contract: (!contract.is_empty()).then(|| contract.to_owned()),
+        spec: serde_json::Map::new(),
+    };
+    Piece::new(name, data, PieceSource::Part)
+}
+
+/// `piece` shown by `component` with `options`.
+fn shown_by(mut piece: Piece, component: &str, options: Value) -> Piece {
+    piece.shown = Some(Shown {
+        component: component.to_owned(),
+        options: options.as_object().cloned().unwrap_or_default(),
+    });
+    piece
+}
+
+/// A kind.
+fn kind(id: &str, name: &str, pieces: Vec<Piece>) -> ArrangeKind {
+    ArrangeKind {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        pieces,
+    }
+}
+
+/// An agent that makes `makes`, each a kind and a piece.
+fn agent(id: &str, name: &str, makes: &[(&str, &str)]) -> ArrangeAgent {
+    ArrangeAgent {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        makes: makes
+            .iter()
+            .map(|(kind, piece)| ((*kind).to_owned(), (*piece).to_owned()))
+            .collect(),
+    }
+}
+
+/// The shape a store gives a field holding `data`.
+fn shape(data: &DataType) -> Shape {
+    match data {
+        DataType::ShortText => Shape::Text,
+        DataType::LongText => Shape::Document,
+        DataType::Number { .. } => Shape::Number,
+        DataType::Toggle => Shape::Bool,
+        DataType::Choice { values } => Shape::Enum(values.clone()),
+        DataType::Tags { values } => Shape::collection(Shape::Enum(values.clone())),
+        DataType::TextList => Shape::collection(Shape::Text),
+        DataType::Link { kind, many: false } => Shape::ItemRef(kind.clone()),
+        DataType::Link { kind, many: true } => Shape::collection(Shape::ItemRef(kind.clone())),
+        DataType::Rows => Shape::collection(Shape::any_record()),
+        _ => Shape::Any,
+    }
+}
+
+/// What a store would tell validation of `model`: each kind's fields as a
+/// record, its file slots by the first type each takes, its links, the
+/// agents and the commands' items.
+fn info(model: &ArrangeModel) -> MemoryModel {
+    let mut info = MemoryModel::new().with_kind("command", KindInfo::new(Shape::any_record()));
+    info.agents = Some(Vec::new());
+    for kind in &model.kinds {
+        let mut fields = BTreeMap::new();
+        let mut known = KindInfo::new(Shape::any_record());
+        for piece in &kind.pieces {
+            match (&piece.data, piece.source) {
+                (DataType::File { accepts, .. }, _) => {
+                    known = known.part(&piece.name, shown::first_type(accepts));
+                }
+                (DataType::Link { kind, .. }, PieceSource::Link) => {
+                    known = known.link(&piece.name, kind.as_deref());
+                }
+                (data, _) => {
+                    fields.insert(piece.name.clone(), shape(data));
+                }
+            }
+        }
+        known.record = Shape::Record(fields);
+        info = info.with_kind(&kind.id, known);
+    }
+    for agent in &model.agents {
+        let produces = agent.makes.iter().map(|(kind, _)| kind.clone()).collect();
+        let kinds = AgentKinds {
+            consumes: Vec::new(),
+            produces,
+        };
+        info = info.with_agent_kinds(&agent.id, kinds);
+    }
+    for command in &model.commands {
+        info = info.with_item(&format!("command/{command}"));
+    }
+    info
+}
+
+/// `arrangement` compiled over `model`: a spec that validates with no
+/// error, also as a panel being written, and that round-trips as YAML.
+fn compiled(arrangement: &Arrangement, model: &ArrangeModel) -> PanelSpec {
+    let spec = compile(arrangement, model).unwrap();
+    let (catalog, info) = (Catalog::builtin(), info(model));
+    let yaml = to_canonical_yaml(&spec);
+    let errors = validate(&spec, &catalog, &info);
+    assert!(errors.is_empty(), "{errors:?}\n{yaml}");
+    let strict = ValidateOptions {
+        writing: true,
+        ..ValidateOptions::default()
+    };
+    let errors = validate_with(&spec, &catalog, &info, &strict);
+    assert!(errors.is_empty(), "{errors:?}\n{yaml}");
+    assert_eq!(parse_panel(&yaml).unwrap(), spec);
+    spec
+}
+
+/// What is wrong with `arrangement` over `model`, each problem as it is
+/// told.
+fn problems(arrangement: &Arrangement, model: &ArrangeModel) -> Vec<String> {
+    let problems = compile(arrangement, model).unwrap_err();
+    problems.iter().map(ToString::to_string).collect()
+}
+
+/// An arrangement from its YAML.
+fn arrangement(yaml: &str) -> Arrangement {
+    from_yaml(yaml).unwrap()
+}
+
+/// The ids of the packs `component` carries.
+fn packs(component: &ComponentInstance) -> Vec<&str> {
+    component
+        .controllers
+        .iter()
+        .map(|pack| pack.id.as_str())
+        .collect()
+}
+
+/// The component in `slot` of `spec`.
+fn part<'a>(spec: &'a PanelSpec, slot: &str) -> &'a ComponentInstance {
+    spec.component_in(slot).unwrap()
+}
+
+/// The titles of the tabs `spec` is laid out in.
+fn tab_titles(spec: &PanelSpec) -> Vec<String> {
+    let layout = spec.layout.to_value();
+    let tabs = layout["tabs"].as_array().unwrap();
+    tabs.iter()
+        .map(|tab| tab["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A storyboard's kinds: beats, each with the frames that board it.
+fn storyboard() -> ArrangeModel {
+    let screenplay = shown_by(
+        field("screenplay", DataType::LongText),
+        "text.doc",
+        json!({"format": "screenplay", "language": "fountain"}),
+    );
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "beat",
+                "Beat",
+                vec![
+                    text("name"),
+                    choice("act", &["one", "two", "three"]),
+                    choice("status", &["draft", "final"]),
+                    field("summary", DataType::LongText),
+                    screenplay,
+                    link("frames", "frame", true),
+                ],
+            ),
+            kind(
+                "frame",
+                "Frame",
+                vec![
+                    link("beat", "beat", false),
+                    text("shot"),
+                    file("image", &["image/*"], ""),
+                    field("order", DataType::Number { whole: true }),
+                ],
+            ),
+        ],
+        agents: vec![
+            agent("frame-artist", "", &[("frame", "image")]),
+            agent("screenwriter", "Screenwriter", &[("beat", "screenplay")]),
+        ],
+        commands: vec!["export".to_owned()],
+    }
+}
+
+/// The storyboard example.
+const STORYBOARD: &str = "
+id: storyboard
+title: Storyboard
+description: Pick a beat, write it, board its shots.
+layout: columns
+areas:
+  - list: beat
+    as: table
+    show: [name, act, status]
+  - item: beat
+    show: [summary, screenplay]
+    as: form
+  - list: frame
+    of: beat
+    as: gallery
+  - item: frame
+    show: [image, shot]
+  - action: frame-artist
+  - layout: rows
+    title: Notes
+    areas: [history, live]
+";
+
+/// What the storyboard example compiles to.
+const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
+title: Storyboard
+description: Pick a beat, write it, board its shots.
+layout:
+  split:
+    a:
+      split:
+        a:
+          split:
+            a:
+              split:
+                a: beat_list
+                b:
+                  split:
+                    a: beat_form
+                    b: beat_screenplay
+                    direction: vertical
+                    ratio: 0.33
+                direction: horizontal
+                ratio: 0.28
+            b: frame_list
+            direction: horizontal
+            ratio: 0.78
+        b:
+          split:
+            a: frame_image
+            b: frame_form
+            direction: vertical
+            ratio: 0.67
+        direction: horizontal
+        ratio: 0.64
+    b:
+      split:
+        a: history
+        b: live
+        direction: vertical
+        ratio: 0.5
+    direction: horizontal
+    ratio: 0.74
+selections:
+  beat:
+    kind: beat
+    default: first
+  frame:
+    kind: frame
+    default: first
+header:
+  - controllers:
+      - pack: ctl.invoke
+        agent: frame-artist
+        item: $frame
+        label: Frame artist
+        prompt: "Work on {{item.id}}."
+components:
+  - slot: beat_list
+    component: view.table
+    bind:
+      items:
+        - beat
+    props:
+      columns:
+        - name
+        - act
+        - status
+    controllers:
+      - pack: ctl.select
+        into: beat
+      - pack: ctl.create
+        kind: beat
+        select: beat
+  - slot: beat_form
+    component: view.field_grid
+    bind:
+      item: $beat
+    props:
+      fields:
+        - summary
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - summary
+  - slot: beat_screenplay
+    component: view.text_doc
+    bind:
+      item: $beat
+    props:
+      field: screenplay
+      format: screenplay
+      language: fountain
+    controllers:
+      - pack: ctl.text_edit
+        field: screenplay
+      - pack: ctl.invoke
+        agent: screenwriter
+        item: $beat
+        label: Screenwriter
+        prompt: "Make {{item.name}}'s screenplay."
+  - slot: frame_list
+    component: view.gallery
+    bind:
+      items:
+        - frame
+        - beat: $beat
+    props:
+      asset: image
+    controllers:
+      - pack: ctl.select
+        into: frame
+      - pack: ctl.create
+        kind: frame
+        links:
+          beat: $beat
+        select: frame
+  - slot: frame_image
+    component: view.image_canvas
+    bind:
+      item: $frame
+      asset: image
+    controllers:
+      - ctl.navigate
+      - pack: ctl.invoke
+        agent: frame-artist
+        item: $frame
+        label: Make image
+        prompt: "Make {{item.id}}'s image."
+        slot: image
+  - slot: frame_form
+    component: view.field_grid
+    bind:
+      item: $frame
+    props:
+      fields:
+        - shot
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - shot
+  - slot: history
+    component: view.log
+    bind:
+      log:
+        limit: 50
+  - slot: live
+    component: view.preview_frame
+"#;
+
+/// A game's kinds: an animated sprite, a level with a tile map, and the
+/// tile set it is drawn from.
+fn game() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "sprite",
+                "Sprite",
+                vec![
+                    text("name"),
+                    file(
+                        "sheet",
+                        &["image/*", "application/json"],
+                        "sprite_animation@1",
+                    ),
+                    field("speed", DataType::Number { whole: false }),
+                ],
+            ),
+            kind(
+                "level",
+                "Level",
+                vec![
+                    text("title"),
+                    file("map", &["application/json"], "tile_map@1"),
+                    link("tileset", "tileset", false),
+                    field("hard", DataType::Toggle),
+                ],
+            ),
+            kind(
+                "tileset",
+                "Tile set",
+                vec![text("title"), file("sheet", &["image/png"], "tile_sheet@1")],
+            ),
+        ],
+        agents: vec![
+            agent("sprite-artist", "Sprite Artist", &[("sprite", "sheet")]),
+            agent("level-designer", "", &[("level", "map")]),
+        ],
+        commands: vec!["play".to_owned()],
+    }
+}
+
+/// The game, a tab for each kind.
+const GAME: &str = "
+id: game
+title: Game
+layout: tabs
+areas:
+  - layout: columns
+    title: Sprites
+    areas:
+      - list: sprite
+      - item: sprite
+  - layout: columns
+    areas:
+      - list: level
+      - item: level
+  - list: tileset
+  - item: tileset
+    title: Sheet
+  - action: play
+  - action: command/play
+  - action: level-designer
+";
+
+/// A music project's kind: a song with its sound, its words and what
+/// plays with it.
+fn music() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![kind(
+            "song",
+            "Song",
+            vec![
+                text("title"),
+                field("lyrics", DataType::LongText),
+                file("audio", &["audio/*"], ""),
+                file("clip", &["video/mp4"], ""),
+                file("stage", &["model/gltf-binary"], ""),
+                field(
+                    "mood",
+                    DataType::Tags {
+                        values: vec!["bright".to_owned(), "dark".to_owned()],
+                    },
+                ),
+            ],
+        )],
+        agents: vec![
+            agent("composer", "", &[("song", "audio")]),
+            agent("lyricist", "", &[("song", "lyrics")]),
+        ],
+        commands: Vec::new(),
+    }
+}
+
+/// The songs over the picked one.
+const MUSIC: &str = "
+id: songs
+title: Songs
+layout: rows
+areas:
+  - list: song
+    as: timeline
+  - item: song
+    as: card
+";
+
+/// A research project's kinds: a note holding every sort of value, and a
+/// person nothing is known of.
+fn research() -> ArrangeModel {
+    let reference = |many| DataType::Link {
+        kind: Some("person".to_owned()),
+        many,
+    };
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "note",
+                "Note",
+                vec![
+                    text("title"),
+                    text("source"),
+                    field(
+                        "tags",
+                        DataType::Tags {
+                            values: vec!["todo".to_owned()],
+                        },
+                    ),
+                    link("related", "note", true),
+                    field("topics", DataType::TextList),
+                    file("attachment", &["*/*"], ""),
+                    field("lead", reference(false)),
+                    field("cast", reference(true)),
+                    field("table", DataType::Rows),
+                    field("extra", DataType::Data),
+                    field("done", DataType::Toggle),
+                    field("weight", DataType::Number { whole: false }),
+                    shown_by(field("flow", DataType::LongText), "text.diagram", json!({})),
+                    shown_by(
+                        field("body", DataType::LongText),
+                        "text.code",
+                        json!({"language": "md", "wrap": true}),
+                    ),
+                ],
+            ),
+            kind("person", "", Vec::new()),
+        ],
+        agents: vec![
+            agent("archivist", "", &[("note", "attachment")]),
+            agent("summarizer", "Summarize", &[("note", "body")]),
+        ],
+        commands: Vec::new(),
+    }
+}
+
+/// The notes as a tree and a graph, the picked one between them.
+const RESEARCH: &str = "
+id: research
+title: Research
+areas:
+  - list: note
+    as: tree
+    show: [tags, title]
+  - item: note
+  - list: note
+    as: graph
+  - web: web/index.html
+";
+
+/// Kinds a panel has little to show of: one with no pieces, one whose
+/// files no view of their type takes, and two whose ids make the same
+/// name.
+fn odd() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![
+            kind("empty", "", Vec::new()),
+            kind(
+                "sound_effect",
+                "Sound effect",
+                vec![
+                    file("pack", &["application/zip"], ""),
+                    file("notes", &["text/plain"], ""),
+                    file("loose", &[], ""),
+                ],
+            ),
+            kind("game.sprite", "Sprite", vec![text("title")]),
+            kind("game_sprite", "Sprite", vec![text("title")]),
+        ],
+        agents: Vec::new(),
+        commands: Vec::new(),
+    }
+}
+
+/// Every example: its arrangement and the model it is for.
+fn examples() -> Vec<(Arrangement, ArrangeModel)> {
+    vec![
+        (arrangement(STORYBOARD), storyboard()),
+        (arrangement(GAME), game()),
+        (arrangement(MUSIC), music()),
+        (arrangement(RESEARCH), research()),
+    ]
+}
+
+#[test]
+fn the_storyboard_compiles_to_its_spec() {
+    let spec = compiled(&arrangement(STORYBOARD), &storyboard());
+    assert_eq!(to_canonical_yaml(&spec), STORYBOARD_SPEC);
+}
+
+#[test]
+fn every_example_compiles_and_validates() {
+    for (arrangement, model) in examples() {
+        compiled(&arrangement, &model);
+    }
+}
+
+#[test]
+fn a_game_shows_its_animation_its_map_and_its_tiles() {
+    let spec = compiled(&arrangement(GAME), &game());
+    assert_eq!(
+        tab_titles(&spec),
+        ["Sprites", "Levels", "Tile sets", "Sheet"]
+    );
+
+    // A kind with a picture is a gallery of it.
+    let sprites = part(&spec, "sprite_list");
+    assert_eq!(sprites.component.as_deref(), Some("view.gallery"));
+    assert_eq!(
+        sprites.props,
+        *json!({"asset": "sheet"}).as_object().unwrap()
+    );
+
+    // The pieces in order: a form, the animation, the rest in a form.
+    assert_eq!(part(&spec, "sprite_form").props["fields"], json!(["name"]));
+    let sheet = part(&spec, "sprite_sheet");
+    assert_eq!(sheet.component.as_deref(), Some("view.animation"));
+    assert_eq!(
+        serde_json::to_value(&sheet.bind).unwrap(),
+        json!({"item": "$sprite", "asset": "sheet"})
+    );
+    assert_eq!(packs(sheet), ["ctl.transport", "ctl.invoke"]);
+    assert_eq!(
+        sheet.controllers[1].params,
+        *json!({
+            "agent": "sprite-artist",
+            "item": "$sprite",
+            "slot": "sheet",
+            "prompt": "Make {{item.name}}'s sheet.",
+            "label": "Sprite Artist",
+        })
+        .as_object()
+        .unwrap()
+    );
+    assert_eq!(
+        part(&spec, "sprite_form_2").props["fields"],
+        json!(["speed"])
+    );
+
+    // A kind with no picture is a table of its first short pieces.
+    let levels = part(&spec, "level_list");
+    assert_eq!(levels.component.as_deref(), Some("view.table"));
+    assert_eq!(levels.props["columns"], json!(["title", "tileset", "hard"]));
+    let map = part(&spec, "level_map");
+    assert_eq!(map.component.as_deref(), Some("view.tile_grid"));
+    assert_eq!(
+        serde_json::to_value(&map.bind).unwrap(),
+        json!({"item": "$level"})
+    );
+    assert_eq!(map.props, *json!({"part": "map"}).as_object().unwrap());
+    assert_eq!(map.controllers[0].param_str("label"), Some("Make map"));
+    assert_eq!(
+        part(&spec, "level_form_2").props["fields"],
+        json!(["tileset", "hard"])
+    );
+
+    // A tile sheet is its tiles: the picked set's own gallery.
+    let tiles = part(&spec, "tileset_sheet");
+    assert_eq!(tiles.component.as_deref(), Some("view.gallery"));
+    assert_eq!(
+        serde_json::to_value(&tiles.bind).unwrap(),
+        json!({"item": "$tileset", "asset": "sheet"})
+    );
+    assert!(tiles.props.is_empty() && tiles.controllers.is_empty());
+
+    // The command runs once, however it is named; the agent works on the
+    // picked item of the kind it makes a piece of.
+    let header: Vec<Value> = spec
+        .header
+        .iter()
+        .map(|entry| entry.controllers[0].to_value())
+        .collect();
+    assert_eq!(
+        header,
+        [
+            json!({"pack": "ctl.run", "command": "command/play", "label": "Run play"}),
+            json!({
+                "pack": "ctl.invoke",
+                "agent": "level-designer",
+                "item": "$level",
+                "prompt": "Work on {{item.title}}.",
+                "label": "Level designer",
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_song_plays_and_its_words_stay_in_the_card() {
+    let spec = compiled(&arrangement(MUSIC), &music());
+    let split = &spec.layout.to_value()["split"];
+    assert_eq!(split["direction"], json!("vertical"));
+    assert_eq!(split["ratio"], json!(0.5));
+    let songs = part(&spec, "song_list");
+    assert_eq!(songs.component.as_deref(), Some("view.lanes"));
+    assert!(songs.props.is_empty());
+
+    // Long text is the form's own field unless it is shown as a document.
+    let card = part(&spec, "song_form");
+    assert_eq!(card.component.as_deref(), Some("view.item_card"));
+    assert_eq!(card.props["fields"], json!(["title", "lyrics"]));
+    assert_eq!(packs(card), ["ctl.field_edit", "ctl.invoke"]);
+    assert_eq!(
+        card.controllers[1].params,
+        *json!({
+            "agent": "lyricist",
+            "item": "$song",
+            "prompt": "Make {{item.title}}'s lyrics.",
+            "label": "Make lyrics",
+        })
+        .as_object()
+        .unwrap()
+    );
+
+    let audio = part(&spec, "song_audio");
+    assert_eq!(audio.component.as_deref(), Some("view.audio"));
+    assert_eq!(packs(audio), ["ctl.transport", "ctl.invoke"]);
+    assert_eq!(audio.controllers[1].param_str("slot"), Some("audio"));
+    let clip = part(&spec, "song_clip");
+    assert_eq!(clip.component.as_deref(), Some("view.video"));
+    assert_eq!(packs(clip), ["ctl.transport"]);
+    let stage = part(&spec, "song_stage");
+    assert_eq!(stage.component.as_deref(), Some("view.model3d"));
+    assert!(stage.controllers.is_empty());
+    assert_eq!(part(&spec, "song_form_2").props["fields"], json!(["mood"]));
+}
+
+#[test]
+fn research_keeps_its_values_in_forms_around_a_file_of_any_type() {
+    let spec = compiled(&arrangement(RESEARCH), &research());
+    let tree = part(&spec, "note_list");
+    assert_eq!(tree.component.as_deref(), Some("view.tree"));
+    assert_eq!(tree.props, *json!({"path": "title"}).as_object().unwrap());
+    assert_eq!(packs(tree), ["ctl.select", "ctl.create"]);
+
+    // A file of any type is shown where it is among the pieces, as what
+    // it is called, with its maker's button; the values on either side of
+    // it are forms.
+    assert_eq!(
+        part(&spec, "note_form").props["fields"],
+        json!(["title", "source", "tags", "related", "topics"])
+    );
+    let attachment = part(&spec, "note_attachment");
+    assert_eq!(attachment.component.as_deref(), Some("view.file"));
+    assert_eq!(
+        serde_json::to_value(&attachment.bind).unwrap(),
+        json!({"item": "$note", "asset": "attachment"})
+    );
+    assert_eq!(
+        attachment.props,
+        *json!({"label": "Attachment"}).as_object().unwrap()
+    );
+    assert_eq!(
+        attachment.controllers[0].to_value(),
+        json!({
+            "pack": "ctl.invoke",
+            "agent": "archivist",
+            "item": "$note",
+            "slot": "attachment",
+            "prompt": "Make {{item.title}}'s attachment.",
+            "label": "Make attachment",
+        })
+    );
+    assert_eq!(
+        part(&spec, "note_form_2").props["fields"],
+        json!(["lead", "cast", "table", "extra", "done", "weight"])
+    );
+    // No piece's button is above the panel: each is on its piece.
+    assert!(spec.header.is_empty());
+
+    let flow = part(&spec, "note_flow");
+    assert_eq!(flow.component.as_deref(), Some("view.diagram"));
+    assert_eq!(
+        serde_json::to_value(&flow.bind).unwrap(),
+        json!({"field": ["$note", "/flow"]})
+    );
+    assert_eq!(packs(flow), ["ctl.navigate"]);
+    let body = part(&spec, "note_body");
+    assert_eq!(
+        body.props,
+        *json!({"field": "body", "language": "md"})
+            .as_object()
+            .unwrap()
+    );
+    assert_eq!(packs(body), ["ctl.text_edit", "ctl.invoke"]);
+
+    // The second list of a kind is in a slot of its own and has no second
+    // New button.
+    let graph = part(&spec, "note_list_2");
+    assert_eq!(graph.component.as_deref(), Some("view.graph"));
+    assert_eq!(packs(graph), ["ctl.select"]);
+    let web = part(&spec, "web");
+    assert_eq!(web.component.as_deref(), Some("view.web"));
+    assert_eq!(web.props["entry"], json!("web/index.html"));
+}
+
+#[test]
+fn every_kind_has_an_automatic_arrangement_that_compiles() {
+    let mut seen = Vec::new();
+    for model in [storyboard(), game(), music(), research(), odd()] {
+        for kind in &model.kinds {
+            let auto = automatic(kind, &model);
+            let spec = compiled(&auto, &model);
+            assert!(spec.components.len() >= 2, "{}", kind.id);
+            seen.push((auto.id.clone(), auto.title.clone()));
+            assert_eq!(auto.layout, "columns");
+            assert_eq!(auto.areas, [Area::list(&kind.id), Area::item(&kind.id)]);
+        }
+    }
+    let has = |id: &str, title: &str| seen.contains(&(id.to_owned(), title.to_owned()));
+    assert!(has("beat", "Beats"));
+    assert!(has("sound-effect", "Sound effects"));
+    assert!(has("game-sprite", "Sprites"));
+    // A kind with no name is called by its id.
+    assert!(has("person", "Persons"));
+}
+
+#[test]
+fn a_kind_with_nothing_to_show_is_still_a_list_and_a_form() {
+    let model = odd();
+    // No pieces: a table with no columns of its own, and the item's form.
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    let list = part(&spec, "empty_list");
+    assert_eq!(list.component.as_deref(), Some("view.table"));
+    assert!(list.props.is_empty());
+    let form = part(&spec, "empty_form");
+    assert_eq!(form.component.as_deref(), Some("view.field_grid"));
+    assert!(form.props.is_empty());
+    assert_eq!(form.controllers[0].to_value(), json!("ctl.field_edit"));
+
+    // Only files no view of their type takes (an archive, plain text, a
+    // slot that says no type): none is left out, each shown as a file.
+    let spec = compiled(&automatic(&model.kinds[1], &model), &model);
+    let slots: Vec<&str> = spec.layout.slots();
+    let files = [
+        "sound_effect_pack",
+        "sound_effect_notes",
+        "sound_effect_loose",
+    ];
+    assert_eq!(slots[0], "sound_effect_list");
+    assert_eq!(slots[1..], files);
+    for (slot, piece) in files.into_iter().zip(["pack", "notes", "loose"]) {
+        let file = part(&spec, slot);
+        assert_eq!(file.component.as_deref(), Some("view.file"));
+        assert_eq!(file.bind.as_ref().unwrap().asset.as_deref(), Some(piece));
+    }
+
+    // An item told to show nothing is its whole form too.
+    let shown = arrangement("{id: a, title: A, areas: [{item: sound_effect, show: []}]}");
+    let spec = compiled(&shown, &model);
+    assert!(part(&spec, "sound_effect_form").props.is_empty());
+}
+
+#[test]
+fn ids_that_make_the_same_name_get_selections_and_slots_of_their_own() {
+    let model = odd();
+    let both = arrangement(
+        "{id: sprites, title: Sprites, areas: [{list: game.sprite}, {item: game.sprite}, \
+         {list: game_sprite}, {item: game_sprite}]}",
+    );
+    let spec = compiled(&both, &model);
+    let names: Vec<&str> = spec.selections.keys().map(String::as_str).collect();
+    assert_eq!(names, ["game_sprite", "game_sprite_2"]);
+    assert_eq!(
+        spec.selections["game_sprite"].kind.as_deref(),
+        Some("game.sprite")
+    );
+    assert_eq!(
+        spec.layout.slots(),
+        [
+            "game_sprite_list",
+            "game_sprite_form",
+            "game_sprite_2_list",
+            "game_sprite_2_form"
+        ]
+    );
+}
+
+#[test]
+fn areas_share_a_row_evenly_and_a_list_takes_less_beside_anything_else() {
+    let model = storyboard();
+    let ratios = |yaml: &str| {
+        let spec = compiled(&arrangement(yaml), &model);
+        let mut found = Vec::new();
+        let mut next = Some(&spec.layout);
+        while let Some(Layout::Split(split)) = next {
+            found.push((split.direction, split.ratio));
+            next = Some(&split.a);
+        }
+        found
+    };
+    let across = Direction::Horizontal;
+    assert_eq!(
+        ratios("{id: a, title: A, areas: [{list: beat}, {item: beat, show: [name]}]}"),
+        [(across, 0.28)]
+    );
+    // Lists alone, or none at all, share evenly.
+    assert_eq!(
+        ratios("{id: a, title: A, areas: [{list: beat}, {list: frame}, {list: beat}]}"),
+        [(across, 0.67), (across, 0.5)]
+    );
+    assert_eq!(
+        ratios("{id: a, title: A, areas: [live, history]}"),
+        [(across, 0.5)]
+    );
+    assert_eq!(
+        ratios("{id: a, title: A, layout: rows, areas: [{list: beat}, live, history]}"),
+        [(Direction::Vertical, 0.67), (Direction::Vertical, 0.5)]
+    );
+}
+
+#[test]
+fn tabs_are_titled_by_what_they_show_unless_told() {
+    let spec = compiled(
+        &arrangement(
+            "{id: a, title: A, layout: tabs, areas: [{list: beat}, {item: beat}, live, \
+             {history: true, title: Changes}, {web: a.html}, {layout: rows, areas: [live]}]}",
+        ),
+        &storyboard(),
+    );
+    assert_eq!(
+        tab_titles(&spec),
+        ["Beats", "Beat", "Live", "Changes", "Web", "Live"]
+    );
+    assert_eq!(
+        spec.layout.slots()[4..],
+        ["live", "history", "web", "live_2"]
+    );
+}
+
+#[test]
+fn a_list_picks_only_when_something_follows_its_pick() {
+    let model = storyboard();
+    // Nothing shows the picked beat: the list makes beats, and picks none.
+    let alone = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: beat}]}"),
+        &model,
+    );
+    assert_eq!(packs(part(&alone, "beat_list")), ["ctl.create"]);
+    // A button that works on the picked frame follows it.
+    let worked = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: frame}, {action: frame-artist}]}"),
+        &model,
+    );
+    assert_eq!(
+        packs(part(&worked, "frame_list")),
+        ["ctl.select", "ctl.create"]
+    );
+    // An item with no list of its kind is the first one.
+    let item = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: frame}]}"),
+        &model,
+    );
+    assert_eq!(
+        item.selections["frame"].default,
+        crate::spec::SelectionDefault::First
+    );
+}
+
+#[test]
+fn a_list_shows_what_it_is_told_to() {
+    let model = storyboard();
+    let props = |area: &str| {
+        let yaml = format!("{{id: a, title: A, areas: [{area}, {{item: frame}}, {{item: beat}}]}}");
+        let spec = compiled(&arrangement(&yaml), &model);
+        Value::Object(spec.components[0].props.clone())
+    };
+    // A file's column says whether it is made.
+    assert_eq!(
+        props("{list: frame, as: table, show: [shot, image, beat]}"),
+        json!({"columns": ["shot", "part_status:image", "beat"]})
+    );
+    // A gallery is captioned by the first shown piece that is no file,
+    // and shows the kind's picture whether or not it is named.
+    assert_eq!(
+        props("{list: frame, show: [image, shot]}"),
+        json!({"asset": "image", "caption": "shot"})
+    );
+    assert_eq!(
+        props("{list: frame, show: [order]}"),
+        json!({"asset": "image", "caption": "order"})
+    );
+    assert_eq!(props("{list: beat, as: gallery}"), json!({}));
+    // A tree's paths are a text field's.
+    assert_eq!(props("{list: beat, as: tree, show: [act]}"), json!({}));
+    assert_eq!(props("{list: beat, as: tree}"), json!({}));
+    assert_eq!(props("{list: beat, as: timeline, show: [name]}"), json!({}));
+}
+
+#[test]
+fn a_list_of_a_picked_item_lists_what_points_at_it_and_links_what_it_makes() {
+    // Each frame points at its beat: the frames whose `beat` is the
+    // picked one, and a new frame points at it too.
+    let model = storyboard();
+    let of_beat = "{id: a, title: A, areas: [{list: beat}, {list: frame, of: beat}]}";
+    let spec = compiled(&arrangement(of_beat), &model);
+    let frames = part(&spec, "frame_list");
+    assert_eq!(
+        serde_json::to_value(&frames.bind).unwrap(),
+        json!({"items": ["frame", {"beat": "$beat"}]})
+    );
+    assert_eq!(
+        frames.controllers[0].to_value(),
+        json!({
+            "pack": "ctl.create",
+            "kind": "frame",
+            "select": "frame",
+            "links": {"beat": "$beat"}
+        })
+    );
+    // The list follows the picked beat, so the beats' list picks.
+    assert_eq!(
+        packs(part(&spec, "beat_list")),
+        ["ctl.select", "ctl.create"]
+    );
+    // A kind may point at its own: the beats under the picked one.
+    let mut nested = storyboard();
+    nested.kinds[0].pieces.push(link("parent", "beat", false));
+    let under = "{id: a, title: A, areas: [{list: beat, of: beat}, {item: beat}]}";
+    let spec = compiled(&arrangement(under), &nested);
+    assert_eq!(
+        serde_json::to_value(&part(&spec, "beat_list").bind).unwrap(),
+        json!({"items": ["beat", {"parent": "$beat"}]})
+    );
+}
+
+#[test]
+fn a_list_of_a_picked_item_follows_the_link_it_holds_when_nothing_points_back() {
+    // The frames point at nothing: the beat's own `frames` is followed,
+    // and a new frame is linked from the picked beat.
+    let mut model = storyboard();
+    model.kinds[1].pieces.retain(|piece| piece.name != "beat");
+    let of_beat = "{id: a, title: A, areas: [{list: beat}, {list: frame, of: beat}]}";
+    let spec = compiled(&arrangement(of_beat), &model);
+    let frames = part(&spec, "frame_list");
+    assert_eq!(
+        serde_json::to_value(&frames.bind).unwrap(),
+        json!({"linked": ["$beat", "frames"]})
+    );
+    assert_eq!(
+        frames.controllers[0].to_value(),
+        json!({"pack": "ctl.create", "kind": "frame", "select": "frame", "link": "$beat.frames"})
+    );
+
+    // Two links to the same kind: one is named.
+    model.kinds[0].pieces.push(link("drafts", "frame", true));
+    assert_eq!(
+        problems(&arrangement(of_beat), &model),
+        [
+            "areas[1]: more than one piece links `frame` and `beat`; name one with `via:` \
+             (`frame` links to `beat` by no piece, and `beat` to `frame` by frames, drafts)"
+        ]
+    );
+    let via = "{id: a, title: A, areas: [{list: frame, of: beat, via: drafts}, {item: beat}]}";
+    let spec = compiled(&arrangement(via), &model);
+    assert_eq!(
+        serde_json::to_value(&part(&spec, "frame_list").bind).unwrap(),
+        json!({"linked": ["$beat", "drafts"]})
+    );
+}
+
+#[test]
+fn via_names_the_link_on_whichever_kind_has_it() {
+    let mut model = storyboard();
+    let bound = |yaml: &str, model: &ArrangeModel| {
+        let spec = compiled(&arrangement(yaml), model);
+        serde_json::to_value(&part(&spec, "frame_list").bind).unwrap()
+    };
+    // Both link the other: `via` picks the side, the listed kind's first.
+    let held = "{id: a, title: A, areas: [{list: frame, of: beat, via: frames}, {item: beat}]}";
+    assert_eq!(bound(held, &model), json!({"linked": ["$beat", "frames"]}));
+    let own = "{id: a, title: A, areas: [{list: frame, of: beat, via: beat}, {item: beat}]}";
+    assert_eq!(
+        bound(own, &model),
+        json!({"items": ["frame", {"beat": "$beat"}]})
+    );
+    // A second link of the frame's own: one is named, whatever the beat
+    // holds.
+    model.kinds[1].pieces.push(link("after", "beat", false));
+    let of_beat = "{id: a, title: A, areas: [{list: frame, of: beat}, {item: beat}]}";
+    assert_eq!(
+        problems(&arrangement(of_beat), &model),
+        [
+            "areas[0]: more than one piece links `frame` and `beat`; name one with `via:` \
+             (`frame` links to `beat` by beat, after, and `beat` to `frame` by frames)"
+        ]
+    );
+    let after = "{id: a, title: A, areas: [{list: frame, of: beat, via: after}, {item: beat}]}";
+    assert_eq!(
+        bound(after, &model),
+        json!({"items": ["frame", {"after": "$beat"}]})
+    );
+    let wrong = "{id: a, title: A, areas: [{list: frame, of: beat, via: nope}]}";
+    assert_eq!(
+        problems(&arrangement(wrong), &model),
+        [
+            "areas[0]: `via: nope` is no link between `frame` and `beat`; `frame` links to \
+             `beat` by beat, after, and `beat` to `frame` by frames"
+        ]
+    );
+    // Nothing links them either way.
+    let itself = "{id: a, title: A, areas: [{list: beat, of: beat}]}";
+    assert_eq!(
+        problems(&arrangement(itself), &model),
+        [
+            "areas[0]: nothing links `beat` and `beat`, so `of: beat` has nothing to follow; \
+             give `beat` a piece that links to its `beat`, or leave out `of`"
+        ]
+    );
+}
+
+#[test]
+fn every_problem_is_told_in_the_arrangements_words() {
+    let wrong = arrangement(
+        "
+id: Story Board
+title: ' '
+layout: grid
+areas:
+  - list: scene
+    as: board
+  - list: frame
+    show: [picture]
+    of: scene
+  - item: frame
+    as: board
+    show: [picture, shot]
+  - item: scene
+  - list: beat
+    item: beat
+  - title: Nothing
+  - action: painter
+  - web: ' '
+  - layout: stack
+    areas:
+      - layout: rows
+        areas: [live]
+  - layout: rows
+  - layout: rows
+    areas:
+      - action: export
+",
+    );
+    assert_eq!(
+        problems(&wrong, &storyboard()),
+        [
+            "`id: Story Board` is not a panel id; use 1-64 lowercase letters, digits and dashes, \
+             such as story-board",
+            "the arrangement needs a `title`, shown in its tab",
+            "`layout: grid` is not a layout; use columns, rows or tabs",
+            "areas[0]: no kind `scene`; the project has beat, frame",
+            "areas[0]: `as: board` is not a way to show a list; use table, gallery, tree, \
+             timeline or graph",
+            "areas[1]: no kind `scene`; the project has beat, frame",
+            "areas[1]: `frame` has no piece `picture`; it has beat, shot, image, order",
+            "areas[2]: `as: board` is not a way to show an item; use form or card",
+            "areas[2]: `frame` has no piece `picture`; it has beat, shot, image, order",
+            "areas[3]: no kind `scene`; the project has beat, frame",
+            "areas[4]: an area is one thing, and this one is list and item; give each an area \
+             of its own",
+            "areas[5]: this area shows nothing; give it one of list, item, action, live, web or \
+             history, or a layout with areas",
+            "areas[7]: `web:` needs the path of a page the project has, such as web/index.html",
+            "areas[8]: `layout: stack` is not a layout; use columns, rows or tabs",
+            "areas[8].areas[0]: areas nest one level deep, and this one is inside another; put \
+             its areas beside it, or in a panel of their own",
+            "areas[9]: nothing here is shown; give it at least one list, item, live, web or \
+             history area",
+            "areas[10]: nothing here is shown; give it at least one list, item, live, web or \
+             history area",
+            "areas[6]: `action: painter` is neither an agent nor a command; the project's \
+             agents are frame-artist, screenwriter, and its commands export",
+        ]
+    );
+}
+
+#[test]
+fn a_problem_beside_good_areas_still_refuses_the_arrangement() {
+    let model = storyboard();
+    let mixed = arrangement("{id: a, title: A, areas: [{list: beat}, {item: scene}]}");
+    assert_eq!(
+        problems(&mixed, &model),
+        ["areas[1]: no kind `scene`; the project has beat, frame"]
+    );
+    // Only buttons: nothing is shown.
+    let buttons = arrangement("{id: a, title: A, areas: [{action: export}]}");
+    assert_eq!(
+        problems(&buttons, &model),
+        ["nothing here is shown; give it at least one list, item, live, web or history area"]
+    );
+}
+
+#[test]
+fn a_project_with_nothing_says_so() {
+    let nothing = ArrangeModel::default();
+    let asks = arrangement("{id: '', title: A, areas: [{list: beat}, {action: go}]}");
+    assert_eq!(
+        problems(&asks, &nothing),
+        [
+            "`id: ` is not a panel id; use 1-64 lowercase letters, digits and dashes, such as \
+             panel",
+            "areas[0]: no kind `beat`; the project has no kinds yet",
+            "areas[1]: `action: go` is neither an agent nor a command; the project's agents \
+             are none, and its commands none",
+        ]
+    );
+    let model = odd();
+    let shows = arrangement("{id: a, title: A, areas: [{item: empty, show: [name]}]}");
+    assert_eq!(
+        problems(&shows, &model),
+        ["areas[0]: `empty` has no piece `name`; it has no pieces"]
+    );
+}
+
+#[test]
+fn an_agent_gets_one_button_for_each_piece_it_makes() {
+    let mut model = storyboard();
+    model.agents.push(agent(
+        "director",
+        "Director",
+        &[("scene", "plan"), ("beat", "summary"), ("frame", "image")],
+    ));
+    // The same item twice: its makers' buttons are on the first.
+    let twice = "{id: a, title: A, areas: [{item: frame, show: [image]}, {item: frame, show: \
+                 [image]}, {action: director}, {action: screenwriter}, {action: director}]}";
+    let spec = compiled(&arrangement(twice), &model);
+    assert_eq!(
+        packs(part(&spec, "frame_image")),
+        ["ctl.navigate", "ctl.invoke", "ctl.invoke"]
+    );
+    assert_eq!(packs(part(&spec, "frame_image_2")), ["ctl.navigate"]);
+    // A button above the panel works on the picked item of the first kind
+    // its agent makes a piece of that the panel shows, or on none.
+    let header: Vec<Value> = spec
+        .header
+        .iter()
+        .map(|entry| entry.controllers[0].to_value())
+        .collect();
+    assert_eq!(
+        header,
+        [
+            json!({
+                "pack": "ctl.invoke",
+                "agent": "director",
+                "item": "$frame",
+                "prompt": "Work on {{item.id}}.",
+                "label": "Director",
+            }),
+            json!({
+                "pack": "ctl.invoke",
+                "agent": "screenwriter",
+                "prompt": "Start your work on this project.",
+                "label": "Screenwriter",
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_prompt_calls_an_item_by_its_title_or_name_when_that_is_a_line_of_text() {
+    let model = ArrangeModel {
+        kinds: vec![
+            kind(
+                "poem",
+                "Poem",
+                vec![
+                    field("title", DataType::LongText),
+                    text("name"),
+                    field("body {{x}}", DataType::LongText),
+                ],
+            ),
+            kind(
+                "credit",
+                "Credit",
+                vec![link("name", "poem", false), text("role")],
+            ),
+        ],
+        agents: vec![agent(
+            "poet",
+            "",
+            &[("poem", "body {{x}}"), ("credit", "role")],
+        )],
+        commands: Vec::new(),
+    };
+    let spec = compiled(
+        &arrangement("{id: a, title: A, layout: rows, areas: [{item: poem}, {item: credit}]}"),
+        &model,
+    );
+    let prompt = |slot: &str| {
+        let button = part(&spec, slot).controllers.last().unwrap();
+        button.param_str("prompt").unwrap().to_owned()
+    };
+    // A piece's label is said with none of a template's braces.
+    assert_eq!(prompt("poem_form"), "Make {{item.name}}'s body x.");
+    assert_eq!(prompt("credit_form"), "Make {{item.id}}'s role.");
+}
+
+#[test]
+fn each_component_a_piece_may_choose_draws_what_can_show_it() {
+    let catalog = Catalog::builtin();
+    let view = |piece: &Piece| match shown::draw(piece, &catalog) {
+        Draw::Form => "form",
+        Draw::Surface(surface) => surface.view,
+    };
+    let long = || field("words", DataType::LongText);
+    let number = || field("count", DataType::Number { whole: true });
+    let picture = || file("art", &["image/png"], "");
+
+    // Values are the form's, whatever they choose that isn't theirs.
+    assert_eq!(view(&long()), "form");
+    assert_eq!(view(&shown_by(text("line"), "sparkle", json!({}))), "form");
+    for id in [
+        "text.line",
+        "text.area",
+        "choice",
+        "tags",
+        "number",
+        "toggle",
+        "link",
+        "rows",
+        "text.list",
+        "data",
+        "file",
+        "image",
+        "grid",
+        "audio",
+    ] {
+        assert_eq!(view(&shown_by(number(), id, json!({}))), "form", "{id}");
+    }
+    // Text may be a document, code or a diagram; nothing else may.
+    for (id, shows) in [
+        ("text.doc", "view.text_doc"),
+        ("text.code", "view.text_doc"),
+        ("text.diagram", "view.diagram"),
+    ] {
+        assert_eq!(view(&shown_by(long(), id, json!({}))), shows);
+        assert_eq!(view(&shown_by(text("line"), id, json!({}))), shows);
+        assert_eq!(view(&shown_by(number(), id, json!({}))), "form");
+        let linked = Piece::new("line", DataType::ShortText, PieceSource::Link);
+        assert_eq!(view(&shown_by(linked, id, json!({}))), "form");
+    }
+
+    // A file is on the surface it chooses when that can show it, else on
+    // the one its contract or its type has.
+    for (id, shows) in [
+        ("image", "view.image_canvas"),
+        ("image.frames", "view.animation"),
+        ("image.tiles", "view.gallery"),
+        ("grid", "view.tile_grid"),
+        ("audio", "view.image_canvas"),
+        ("video", "view.image_canvas"),
+        ("model3d", "view.image_canvas"),
+        ("number", "view.image_canvas"),
+        ("text.doc", "view.image_canvas"),
+        ("file", "view.file"),
+    ] {
+        assert_eq!(view(&shown_by(picture(), id, json!({}))), shows, "{id}");
+    }
+    assert_eq!(view(&picture()), "view.image_canvas");
+    assert_eq!(view(&file("sound", &["audio/wav"], "")), "view.audio");
+    assert_eq!(view(&file("clip", &["video/mp4"], "")), "view.video");
+    assert_eq!(view(&file("mesh", &["model/obj"], "")), "view.model3d");
+    // A tile sheet is its tiles, by its contract or because it says so;
+    // one that is no picture is a file.
+    assert_eq!(
+        view(&file("sheet", &["image/png"], "tile_sheet@1")),
+        "view.gallery"
+    );
+    let json_file = |contract: &str| file("made", &["application/json"], contract);
+    assert_eq!(view(&json_file("tile_map@1")), "view.tile_grid");
+    assert_eq!(view(&json_file("tile_sheet@1")), "view.file");
+    // A file nothing else shows is shown as a file: never left out.
+    assert_eq!(view(&json_file("sprite_animation@1")), "view.file");
+    assert_eq!(view(&json_file("values@1")), "view.file");
+    assert_eq!(view(&json_file("")), "view.file");
+    assert_eq!(view(&file("notes", &["text/plain"], "")), "view.file");
+    assert_eq!(view(&file("paper", &["application/pdf"], "")), "view.file");
+    assert_eq!(view(&file("table", &["text/csv"], "")), "view.file");
+    // A file of any type is a file, or what it chooses.
+    assert_eq!(view(&file("any", &["*/*"], "")), "view.file");
+    assert_eq!(view(&file("any", &[], "")), "view.file");
+    let any = shown_by(file("any", &["*/*"], ""), "audio", json!({}));
+    assert_eq!(view(&any), "view.audio");
+    let sound = shown_by(file("sound", &["audio/wav"], ""), "file", json!({}));
+    assert_eq!(view(&sound), "view.file");
+
+    // The table names each id once.
+    let ids: std::collections::BTreeSet<&str> =
+        shown::COMPONENTS.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids.len(), shown::COMPONENTS.len());
+}
+
+#[test]
+fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
+    let catalog = Catalog::builtin();
+    let given = |piece: Piece, component: &str, options: Value, view: &str| {
+        let piece = shown_by(piece, component, options);
+        Value::Object(shown::options(&piece, view, &catalog))
+    };
+    let doc = || field("words", DataType::LongText);
+    // One it declares is kept; one it doesn't, or one that names a piece
+    // of the kind (compiling sets those), is dropped.
+    assert_eq!(
+        given(
+            doc(),
+            "text.doc",
+            json!({"language": "fountain", "format": "screenplay", "sparkle": 3, "field": "other"}),
+            "view.text_doc"
+        ),
+        json!({"language": "fountain", "format": "screenplay"})
+    );
+    // A value the prop can't hold is dropped.
+    let picture = || file("art", &["image/png"], "");
+    assert_eq!(
+        given(
+            picture(),
+            "image",
+            json!({"grid": false}),
+            "view.image_canvas"
+        ),
+        json!({"grid": false})
+    );
+    assert_eq!(
+        given(
+            picture(),
+            "image",
+            json!({"grid": "yes"}),
+            "view.image_canvas"
+        ),
+        json!({})
+    );
+    assert_eq!(
+        given(
+            file("map", &["application/json"], "tile_map@1"),
+            "grid",
+            json!({"cell_size": 16, "part": "other", "tiles_via_link": "tileset"}),
+            "view.tile_grid"
+        ),
+        json!({"cell_size": 16})
+    );
+    // A view that takes no props takes none.
+    assert_eq!(
+        given(
+            file("sound", &["audio/wav"], ""),
+            "audio",
+            json!({"speed": 2}),
+            "view.audio"
+        ),
+        json!({})
+    );
+    assert!(shown::options(&doc(), "view.text_doc", &catalog).is_empty());
+    // A file is called what its piece is, unless its component is told
+    // another name.
+    let mut model = odd();
+    let label = |model: &ArrangeModel| {
+        let spec = compiled(&automatic(&model.kinds[1], model), model);
+        part(&spec, "sound_effect_pack").props["label"].clone()
+    };
+    assert_eq!(label(&model), json!("Pack"));
+    let told = shown_by(
+        model.kinds[1].pieces[0].clone(),
+        "file",
+        json!({"label": "Sample pack", "size": 3}),
+    );
+    model.kinds[1].pieces[0] = told;
+    assert_eq!(label(&model), json!("Sample pack"));
+}
+
+#[test]
+fn an_arrangement_round_trips_through_yaml_and_json() {
+    for (arrangement, _) in examples() {
+        let yaml = to_yaml(&arrangement);
+        assert_eq!(
+            from_yaml::<Arrangement>(&yaml).unwrap(),
+            arrangement,
+            "{yaml}"
+        );
+        let json = serde_json::to_string(&arrangement).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Arrangement>(&json).unwrap(),
+            arrangement
+        );
+        assert_eq!(from_yaml::<Arrangement>(&json).unwrap(), arrangement);
+    }
+    // An area that is a word alone is written as the map it means.
+    let words = arrangement("{id: a, title: A, areas: [live, history, {web: a.html}]}");
+    assert_eq!(words.layout, "columns");
+    assert_eq!(
+        to_yaml(&words),
+        "id: a\ntitle: A\nlayout: columns\nareas:\n  - live: true\n  - history: true\n  - web: \
+         a.html\n"
+    );
+    assert_eq!(
+        serde_json::to_value(&arrangement(STORYBOARD).areas[2]).unwrap(),
+        json!({"list": "frame", "of": "beat", "as": "gallery"})
+    );
+}
+
+#[test]
+fn an_area_that_is_no_area_is_refused_when_read() {
+    let read = |yaml: &str| from_yaml::<Arrangement>(yaml).unwrap_err().message;
+    let word = read("{id: a, title: A, areas: [live, board]}");
+    assert!(
+        word.contains(
+            "areas[1]: an area is a map such as `list: <kind>`, or the word live or history, \
+             not \"board\""
+        ),
+        "{word}"
+    );
+    let key = read("{id: a, title: A, areas: [{lst: beat}]}");
+    assert!(key.contains("areas[0]: unknown field `lst`"), "{key}");
+    let inside = read("{id: a, title: A, areas: [{layout: rows, areas: [3]}]}");
+    assert!(
+        inside.contains("areas[0]: areas[0]: invalid type"),
+        "{inside}"
+    );
+    assert!(read("{id: a, title: A}").contains("missing field `areas`"));
+    let no_list = read("{id: a, title: A, areas: live}");
+    assert!(no_list.contains("invalid type"), "{no_list}");
+    assert!(Area::from_value(json!("live")).unwrap().live);
+    assert_eq!(
+        Area::from_value(json!({"item": "beat"})).unwrap(),
+        Area::item("beat")
+    );
+}
+
+#[test]
+fn the_schema_takes_every_example_and_refuses_what_compiling_would() {
+    let schema = schema();
+    crate::schema::check(&schema).unwrap();
+    for (arrangement, _) in examples() {
+        let value = serde_json::to_value(&arrangement).unwrap();
+        let wrong = crate::schema::validate(&schema, &value);
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+    let refused = |value: Value| !crate::schema::validate(&schema, &value).is_empty();
+    assert!(refused(
+        json!({"id": "A b", "title": "A", "layout": "rows", "areas": [{"live": true}]})
+    ));
+    assert!(refused(
+        json!({"id": "a", "title": "A", "layout": "grid", "areas": [{"live": true}]})
+    ));
+    assert!(refused(
+        json!({"id": "a", "title": "A", "layout": "rows", "areas": []})
+    ));
+    assert!(refused(
+        json!({"id": "a", "title": "A", "layout": "rows", "areas": [{"as": "board"}]})
+    ));
+    // Areas nest one level.
+    let nested = |inner: Value| {
+        json!({
+            "id": "a", "title": "A", "layout": "rows",
+            "areas": [{"layout": "tabs", "areas": [inner]}]
+        })
+    };
+    assert!(!refused(nested(json!({"list": "beat", "as": "tree"}))));
+    assert!(refused(nested(
+        json!({"layout": "rows", "areas": [{"live": true}]})
+    )));
+    // The ways a schema lists are the ways compiling knows.
+    let listed: Vec<&str> = super::compile::LIST_VIEWS
+        .iter()
+        .map(|(way, _)| *way)
+        .collect();
+    assert_eq!(listed, LIST_WAYS);
+    let listed: Vec<&str> = super::compile::ITEM_VIEWS
+        .iter()
+        .map(|(way, _)| *way)
+        .collect();
+    assert_eq!(listed, ITEM_WAYS);
+}
+
+#[test]
+fn names_and_problems_read_plainly() {
+    let model = odd();
+    assert_eq!(model.kind("empty").unwrap().called(), "Empty");
+    assert_eq!(model.kind("sound_effect").unwrap().called(), "Sound effect");
+    assert!(model.kind("nope").is_none());
+    assert!(model.kinds[2].piece("title").is_some());
+    assert_eq!(panel_id("Game.Sprite v2"), "game-sprite-v2");
+    assert_eq!(panel_id(""), "panel");
+    assert_eq!(panel_id(&"x".repeat(80)).len(), 64);
+    let problem = |at: &str| ArrangeProblem {
+        at: at.to_owned(),
+        message: "no kind `scene`".to_owned(),
+    };
+    assert_eq!(problem("").to_string(), "no kind `scene`");
+    assert_eq!(problem("areas[2]").to_string(), "areas[2]: no kind `scene`");
+}

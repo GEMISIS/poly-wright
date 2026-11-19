@@ -1167,6 +1167,7 @@ pub mod filter;
 pub mod lint;
 mod names;
 mod paths;
+mod piece;
 pub mod pieces;
 mod starts;
 mod view;

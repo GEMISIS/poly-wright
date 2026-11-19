@@ -1,0 +1,1007 @@
+//! Compiling an arrangement to a panel spec.
+//!
+//! Every problem is collected, each said in the arrangement's words with
+//! what would be right, and a spec is given only when there is none. What
+//! is given passes [`crate::validate()`] against the model it was compiled
+//! for, also as a panel being written ([`crate::ValidateOptions::writing`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value, json};
+
+use super::shown::{self, Draw, Surface, Takes};
+use super::{Area, ArrangeAgent, ArrangeKind, ArrangeModel, ArrangeProblem, Arrangement, LAYOUTS};
+use crate::binding::{Binding, ItemRef, LogFilter, Source};
+use crate::catalog::Catalog;
+use crate::path;
+use crate::piece::{DataType, Piece, PieceSource};
+use crate::pointer;
+use crate::schema::{humanize, plural};
+use crate::spec::{
+    ComponentInstance, Direction, Layout, PackRef, PanelSpec, SelectionDecl, SelectionDefault,
+    Split, Tab,
+};
+
+/// The share of a row a list takes beside anything that is no list.
+const LIST_SHARE: f64 = 0.28;
+
+/// How much more of a stack a component that wants the room gets (a
+/// canvas, a document) than one that doesn't (a form).
+const MAIN_SHARE: f64 = 2.0;
+
+/// The most columns a table shows when it is told none.
+const COLUMNS: usize = 4;
+
+/// The entries a history shows.
+const HISTORY: u64 = 50;
+
+/// The fields that name an item, the first a kind has being what a prompt
+/// calls its item by.
+const NAMES: [&str; 2] = ["title", "name"];
+
+/// How a list is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListWay {
+    /// Rows, with the shown pieces as columns.
+    Table,
+    /// Thumbnails, captioned.
+    Gallery,
+    /// A tree, by path.
+    Tree,
+    /// Anything else: the view takes no props.
+    Plain,
+}
+
+/// The ways a list may be shown, each with its view.
+pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 5] = [
+    ("table", (ListWay::Table, "view.table")),
+    ("gallery", (ListWay::Gallery, "view.gallery")),
+    ("tree", (ListWay::Tree, "view.tree")),
+    ("timeline", (ListWay::Plain, "view.lanes")),
+    ("graph", (ListWay::Plain, "view.graph")),
+];
+
+/// The ways an item's plain values may be shown, each with its view.
+pub(super) const ITEM_VIEWS: [(&str, &str); 2] =
+    [("form", "view.field_grid"), ("card", "view.item_card")];
+
+/// What one area came to: its place in the layout, its tab's title, and
+/// whether it is a list.
+struct Node {
+    /// Its layout.
+    layout: Layout,
+    /// What its tab is called.
+    title: String,
+    /// Whether it is a list, which takes less of a row.
+    list: bool,
+}
+
+/// One compile in progress.
+struct Build<'a> {
+    /// The model.
+    model: &'a ArrangeModel,
+    /// The catalog what is compiled is drawn from.
+    catalog: Catalog,
+    /// The problems so far.
+    problems: Vec<ArrangeProblem>,
+    /// Each kind's selection, by the kind's id.
+    picked: BTreeMap<String, String>,
+    /// The selections declared.
+    selections: BTreeMap<String, SelectionDecl>,
+    /// The entries above the layout.
+    header: Vec<ComponentInstance>,
+    /// The components, each in its slot.
+    components: Vec<ComponentInstance>,
+    /// The slots taken.
+    slots: BTreeSet<String>,
+    /// The buttons made, each by what it does, so none is made twice.
+    buttons: BTreeSet<String>,
+    /// The `action` areas, each with where it is: made once every area is
+    /// read, when the selections they may work on are known.
+    actions: Vec<(String, String)>,
+}
+
+/// `arrangement` as a panel spec over `model`'s kinds, or everything that
+/// is wrong with it. See the module docs of [`super`] for what each area
+/// compiles to.
+pub fn compile(
+    arrangement: &Arrangement,
+    model: &ArrangeModel,
+) -> Result<PanelSpec, Vec<ArrangeProblem>> {
+    let mut build = Build {
+        model,
+        catalog: Catalog::builtin(),
+        problems: Vec::new(),
+        picked: BTreeMap::new(),
+        selections: BTreeMap::new(),
+        header: Vec::new(),
+        components: Vec::new(),
+        slots: BTreeSet::new(),
+        buttons: BTreeSet::new(),
+        actions: Vec::new(),
+    };
+    build.basics(arrangement);
+    let top = build.group(&arrangement.layout, &arrangement.areas, "", true);
+    build.actions();
+    build.unpicked();
+    match top {
+        Some(top) if build.problems.is_empty() => Ok(PanelSpec {
+            panel_id: arrangement.id.clone(),
+            title: arrangement.title.clone(),
+            description: arrangement.description.clone(),
+            layout: top.layout,
+            selections: build.selections,
+            bindings: BTreeMap::new(),
+            header: build.header,
+            components: build.components,
+        }),
+        _ => Err(build.problems),
+    }
+}
+
+/// `words` as a choice: `a, b or c`.
+fn either(words: &[&str]) -> String {
+    let (head, last) = words.split_at(words.len().saturating_sub(1));
+    format!("{} or {}", head.join(", "), last.join(""))
+}
+
+/// `names` as a list, or `none` when there are none.
+fn listed(names: &[&str], none: &str) -> String {
+    match names.is_empty() {
+        true => none.to_owned(),
+        false => names.join(", "),
+    }
+}
+
+/// `id` as a name with nothing a selection or a slot can't hold: a letter,
+/// a digit or an underscore for each character.
+fn plain(id: &str) -> String {
+    id.chars()
+        .map(|letter| match letter.is_alphanumeric() {
+            true => letter,
+            false => '_',
+        })
+        .collect()
+}
+
+/// `base`, or `base_2`, `base_3` and so on: the first that isn't `taken`.
+fn unique(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    let numbered = (2..).map(|n| format!("{base}_{n}"));
+    std::iter::once(base.to_owned())
+        .chain(numbered)
+        .find(|name| !taken(name))
+        .unwrap_or_default()
+}
+
+/// `first` then `rest` sharing a row (or a stack), each with the share of
+/// the room its weight is of all of them.
+fn share(
+    first: (Layout, f64),
+    rest: impl IntoIterator<Item = (Layout, f64)>,
+    direction: Direction,
+) -> Layout {
+    let (mut layout, mut weight) = first;
+    for (next, own) in rest {
+        let ratio = (weight / (weight + own) * 100.0).round() / 100.0;
+        layout = Layout::Split(Split {
+            direction,
+            ratio: ratio.clamp(0.05, 0.95),
+            a: Box::new(layout),
+            b: Box::new(next),
+        });
+        weight += own;
+    }
+    layout
+}
+
+/// The pieces of `from` that link to items of the kind `to`, by name: the
+/// ones the kind keeps among its links.
+fn links<'a>(from: &'a ArrangeKind, to: &str) -> Vec<&'a str> {
+    let joins = |piece: &&Piece| {
+        piece.source == PieceSource::Link
+            && matches!(&piece.data, DataType::Link { kind: Some(kind), .. } if kind == to)
+    };
+    let pieces = from.pieces.iter().filter(joins);
+    pieces.map(|piece| piece.name.as_str()).collect()
+}
+
+/// How a list of one kind's items follows the picked item of another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follow<'a> {
+    /// Each listed item points at the picked one, by this link of its own
+    /// (each frame's `beat`).
+    Points(&'a str),
+    /// The picked item links to the listed ones, by this link of its own
+    /// (a beat's `frames`).
+    Holds(&'a str),
+}
+
+/// How a list of `kind`'s items follows the selected `of`: by the link
+/// `via` names, on whichever of the two has it; else by the one link
+/// `kind` has to `of`; else by the one `of` has to `kind`. Else what is
+/// wrong, with the links there are.
+fn follow<'a>(
+    kind: &'a ArrangeKind,
+    of: &'a ArrangeKind,
+    via: Option<&str>,
+) -> Result<Follow<'a>, String> {
+    let (own, held) = (links(kind, &of.id), links(of, &kind.id));
+    let (list, picked) = (&kind.id, &of.id);
+    let there_are = format!(
+        "`{list}` links to `{picked}` by {}, and `{picked}` to `{list}` by {}",
+        listed(&own, "no piece"),
+        listed(&held, "no piece")
+    );
+    if let Some(via) = via {
+        let named = |names: &[&'a str]| names.iter().copied().find(|name| *name == via);
+        return match (named(&own), named(&held)) {
+            (Some(link), _) => Ok(Follow::Points(link)),
+            (None, Some(link)) => Ok(Follow::Holds(link)),
+            (None, None) => Err(format!(
+                "`via: {via}` is no link between `{list}` and `{picked}`; {there_are}"
+            )),
+        };
+    }
+    match (own.as_slice(), held.as_slice()) {
+        ([link], _) => Ok(Follow::Points(link)),
+        ([], [link]) => Ok(Follow::Holds(link)),
+        ([], []) => Err(format!(
+            "nothing links `{list}` and `{picked}`, so `of: {picked}` has nothing to follow; \
+             give `{list}` a piece that links to its `{picked}`, or leave out `of`"
+        )),
+        _ => Err(format!(
+            "more than one piece links `{list}` and `{picked}`; name one with `via:` \
+             ({there_are})"
+        )),
+    }
+}
+
+/// The field a prompt calls an item of `kind` by: its title or name when
+/// it has one as a line of text, else its id.
+fn called_by(kind: &ArrangeKind) -> &'static str {
+    NAMES
+        .into_iter()
+        .find(|name| {
+            kind.piece(name).is_some_and(|piece| {
+                piece.source == PieceSource::Field && piece.data == DataType::ShortText
+            })
+        })
+        .unwrap_or("id")
+}
+
+/// `text` as words in a prompt: lowercase, with none of a template's
+/// braces.
+fn words(text: &str) -> String {
+    text.replace(['{', '}'], "").to_lowercase()
+}
+
+/// A pack `id` with `params`, leaving out the ones that are `None`.
+fn pack<const N: usize>(id: &str, params: [(&str, Option<Value>); N]) -> PackRef {
+    let mut pack = PackRef::new(id);
+    for (name, value) in params {
+        pack.params
+            .extend(value.map(|value| (name.to_owned(), value)));
+    }
+    pack
+}
+
+/// The column a table shows `piece` in: the piece, or for a file whether
+/// it is made.
+fn column(piece: &Piece) -> String {
+    match &piece.data {
+        DataType::File { .. } => format!("{}{}", crate::catalog::PART_STATUS_COLUMN, piece.name),
+        _ => piece.name.clone(),
+    }
+}
+
+/// Whether `piece` is short enough for a table's column.
+fn is_short(piece: &Piece) -> bool {
+    matches!(
+        piece.data,
+        DataType::ShortText
+            | DataType::Number { .. }
+            | DataType::Toggle
+            | DataType::Choice { .. }
+            | DataType::Link { many: false, .. }
+    )
+}
+
+impl<'a> Build<'a> {
+    /// Record a problem at `at`.
+    fn problem(&mut self, at: &str, message: String) {
+        self.problems.push(ArrangeProblem {
+            at: at.to_owned(),
+            message,
+        });
+    }
+
+    /// The arrangement's id and title.
+    fn basics(&mut self, arrangement: &Arrangement) {
+        let id = &arrangement.id;
+        if !path::is_panel_id(id) {
+            self.problem(
+                "",
+                format!(
+                    "`id: {id}` is not a panel id; use 1-64 lowercase letters, digits and \
+                     dashes, such as {}",
+                    super::panel_id(id)
+                ),
+            );
+        }
+        if arrangement.title.trim().is_empty() {
+            self.problem(
+                "",
+                "the arrangement needs a `title`, shown in its tab".to_owned(),
+            );
+        }
+    }
+
+    /// The areas of the arrangement (`top`) or of the area at `at`, laid
+    /// out as `word` says.
+    fn group(&mut self, word: &str, areas: &[Area], at: &str, top: bool) -> Option<Node> {
+        let before = self.problems.len();
+        if !LAYOUTS.contains(&word) {
+            self.problem(
+                at,
+                format!("`layout: {word}` is not a layout; use {}", either(&LAYOUTS)),
+            );
+        }
+        let mut nodes = Vec::new();
+        for (index, area) in areas.iter().enumerate() {
+            let here = match top {
+                true => format!("areas[{index}]"),
+                false => format!("{at}.areas[{index}]"),
+            };
+            nodes.extend(self.area(area, &here, top));
+        }
+        if nodes.is_empty() && self.problems.len() == before {
+            self.problem(
+                at,
+                "nothing here is shown; give it at least one list, item, live, web or history \
+                 area"
+                    .to_owned(),
+            );
+        }
+        let mixed = nodes.iter().any(|node| node.list) && nodes.iter().any(|node| !node.list);
+        let mut nodes = nodes.into_iter();
+        let first = nodes.next()?;
+        let title = first.title.clone();
+        let across = |node: Node| {
+            let weight = match (mixed, node.list) {
+                (true, true) => LIST_SHARE,
+                (true, false) => 1.0 - LIST_SHARE,
+                (false, _) => 1.0,
+            };
+            (node.layout, weight)
+        };
+        let layout = match word {
+            "tabs" => Layout::Tabs(
+                std::iter::once(first)
+                    .chain(nodes)
+                    .map(|node| Tab {
+                        title: node.title,
+                        content: node.layout,
+                    })
+                    .collect(),
+            ),
+            "rows" => share(
+                (first.layout, 1.0),
+                nodes.map(|node| (node.layout, 1.0)),
+                Direction::Vertical,
+            ),
+            _ => share(across(first), nodes.map(across), Direction::Horizontal),
+        };
+        Some(Node {
+            layout,
+            title,
+            list: false,
+        })
+    }
+
+    /// One area, at `at`; `top` when it is the arrangement's own.
+    fn area(&mut self, area: &Area, at: &str, top: bool) -> Option<Node> {
+        let heads: Vec<&str> = [
+            area.list.as_ref().map(|_| "list"),
+            area.item.as_ref().map(|_| "item"),
+            area.action.as_ref().map(|_| "action"),
+            area.live.then_some("live"),
+            area.web.as_ref().map(|_| "web"),
+            area.history.then_some("history"),
+            area.layout.as_ref().map(|_| "layout"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if heads.len() > 1 {
+            self.problem(
+                at,
+                format!(
+                    "an area is one thing, and this one is {}; give each an area of its own",
+                    heads.join(" and ")
+                ),
+            );
+            return None;
+        }
+        let node = if let Some(kind) = &area.list {
+            self.list(area, kind, at)
+        } else if let Some(kind) = &area.item {
+            self.item(area, kind, at)
+        } else if let Some(id) = &area.action {
+            self.actions.push((id.clone(), at.to_owned()));
+            None
+        } else if area.live {
+            Some(self.lone("live", "view.preview_frame", None, Map::new()))
+        } else if let Some(entry) = &area.web {
+            self.web(entry, at)
+        } else if area.history {
+            let filter = LogFilter {
+                limit: Some(HISTORY),
+                ..LogFilter::default()
+            };
+            let bind = Binding::new(Source::Log(filter));
+            Some(self.lone("history", "view.log", Some(bind), Map::new()))
+        } else if let Some(word) = &area.layout {
+            self.nested(area, word, at, top)
+        } else {
+            self.problem(
+                at,
+                "this area shows nothing; give it one of list, item, action, live, web or \
+                 history, or a layout with areas"
+                    .to_owned(),
+            );
+            None
+        };
+        let mut node = node?;
+        node.title = area.title.clone().unwrap_or(node.title);
+        Some(node)
+    }
+
+    /// An area that holds areas: laid out when it is the arrangement's
+    /// own, a problem when it is itself inside one.
+    fn nested(&mut self, area: &Area, word: &str, at: &str, top: bool) -> Option<Node> {
+        if !top {
+            self.problem(
+                at,
+                "areas nest one level deep, and this one is inside another; put its areas \
+                 beside it, or in a panel of their own"
+                    .to_owned(),
+            );
+            return None;
+        }
+        self.group(word, &area.areas, at, false)
+    }
+
+    /// A web page's area.
+    fn web(&mut self, entry: &str, at: &str) -> Option<Node> {
+        if entry.trim().is_empty() {
+            self.problem(
+                at,
+                "`web:` needs the path of a page the project has, such as web/index.html"
+                    .to_owned(),
+            );
+            return None;
+        }
+        let mut props = Map::new();
+        props.insert("entry".to_owned(), json!(entry));
+        Some(self.lone("web", "view.web", None, props))
+    }
+
+    /// A component that shows nothing of a kind, in a slot named `name`.
+    fn lone(
+        &mut self,
+        name: &str,
+        view: &str,
+        bind: Option<Binding>,
+        props: Map<String, Value>,
+    ) -> Node {
+        let slot = self.slot(name);
+        self.components.push(ComponentInstance {
+            slot: Some(slot.clone()),
+            component: Some(view.to_owned()),
+            bind,
+            props,
+            controllers: Vec::new(),
+        });
+        Node {
+            layout: Layout::Single(slot),
+            title: humanize(name),
+            list: false,
+        }
+    }
+
+    /// The kind `id`, or a problem at `at`.
+    fn kind(&mut self, id: &str, at: &str) -> Option<&'a ArrangeKind> {
+        let model = self.model;
+        let found = model.kind(id);
+        if found.is_none() {
+            let known: Vec<&str> = model.kinds.iter().map(|kind| kind.id.as_str()).collect();
+            self.problem(
+                at,
+                format!(
+                    "no kind `{id}`; the project has {}",
+                    listed(&known, "no kinds yet")
+                ),
+            );
+        }
+        found
+    }
+
+    /// The pieces of `kind` that `area` names to show, with a problem for
+    /// each name that is none of them.
+    fn pieces(&mut self, kind: &'a ArrangeKind, area: &Area, at: &str) -> Vec<&'a Piece> {
+        let mut found = Vec::new();
+        for name in area.show.iter().flatten() {
+            match kind.piece(name) {
+                Some(piece) => found.push(piece),
+                None => {
+                    let has: Vec<&str> = kind.pieces.iter().map(|p| p.name.as_str()).collect();
+                    self.problem(
+                        at,
+                        format!(
+                            "`{}` has no piece `{name}`; it has {}",
+                            kind.id,
+                            listed(&has, "no pieces")
+                        ),
+                    );
+                }
+            }
+        }
+        found
+    }
+
+    /// How `area` asks to be shown, when it asks and it is one of `ways`
+    /// to show `what`; a problem when it asks for any other.
+    fn asked<T: Copy>(
+        &mut self,
+        area: &Area,
+        ways: &[(&'static str, T)],
+        what: &str,
+        at: &str,
+    ) -> Option<T> {
+        let word = area.shown_as.as_deref()?;
+        let found = ways.iter().find(|(way, _)| *way == word);
+        if found.is_none() {
+            let words: Vec<&str> = ways.iter().map(|(way, _)| *way).collect();
+            self.problem(
+                at,
+                format!(
+                    "`as: {word}` is not a way to show {what}; use {}",
+                    either(&words)
+                ),
+            );
+        }
+        found.map(|(_, way)| *way)
+    }
+
+    /// The selection that holds the picked item of `kind`, declared the
+    /// first time it is asked for.
+    fn selection(&mut self, kind: &ArrangeKind) -> String {
+        if let Some(name) = self.picked.get(&kind.id) {
+            return name.clone();
+        }
+        let name = unique(&plain(&kind.id), |name| self.selections.contains_key(name));
+        self.picked.insert(kind.id.clone(), name.clone());
+        self.selections.insert(
+            name.clone(),
+            SelectionDecl {
+                kind: Some(kind.id.clone()),
+                default: SelectionDefault::First,
+                ..SelectionDecl::default()
+            },
+        );
+        name
+    }
+
+    /// A slot of its own, named `base` or the nearest name free.
+    fn slot(&mut self, base: &str) -> String {
+        let name = unique(&plain(base), |name| self.slots.contains(name));
+        self.slots.insert(name.clone());
+        name
+    }
+
+    /// A list of the items of the kind `id`.
+    fn list(&mut self, area: &Area, id: &str, at: &str) -> Option<Node> {
+        let before = self.problems.len();
+        let kind = self.kind(id, at);
+        let way = self.asked(area, &LIST_VIEWS, "a list", at);
+        let of = match &area.of {
+            Some(of) => self.kind(of, at),
+            None => None,
+        };
+        let kind = kind?;
+        let shown = self.pieces(kind, area, at);
+        let follows = match of.map(|of| follow(kind, of, area.via.as_deref())) {
+            Some(Ok(follows)) => Some(follows),
+            Some(Err(why)) => {
+                self.problem(at, why);
+                None
+            }
+            None => None,
+        };
+        if self.problems.len() > before {
+            return None;
+        }
+        let pictured = kind.pieces.iter().any(shown::is_picture);
+        let (way, view) = way.unwrap_or(match pictured {
+            true => LIST_VIEWS[1].1,
+            false => LIST_VIEWS[0].1,
+        });
+        let selection = self.selection(kind);
+        // What it lists, and how the item its New button makes is linked
+        // to the picked one: the button's `link`, or its `links`.
+        let from = of.map(|of| self.selection(of)).zip(follows);
+        let mut filter = Map::new();
+        let (source, linked) = match from {
+            Some((picked, Follow::Holds(link))) => (
+                Source::Linked {
+                    from: ItemRef::Selection(picked.clone()),
+                    link: link.to_owned(),
+                },
+                Some(("link", json!(format!("${picked}.{link}")))),
+            ),
+            Some((picked, Follow::Points(link))) => {
+                filter.insert(link.to_owned(), json!(format!("${picked}")));
+                let kind = kind.id.clone();
+                let links = Some(("links", Value::Object(filter.clone())));
+                (Source::Items { kind, filter }, links)
+            }
+            None => {
+                let kind = kind.id.clone();
+                (Source::Items { kind, filter }, None)
+            }
+        };
+        let mut props = Map::new();
+        let mut set = |name: &str, value: Option<Value>| {
+            props.extend(value.map(|value| (name.to_owned(), value)));
+        };
+        match way {
+            ListWay::Table => {
+                let columns: Vec<String> = match shown.is_empty() {
+                    true => kind
+                        .pieces
+                        .iter()
+                        .filter(|piece| is_short(piece))
+                        .take(COLUMNS)
+                        .map(column)
+                        .collect(),
+                    false => shown.iter().map(|piece| column(piece)).collect(),
+                };
+                set("columns", (!columns.is_empty()).then(|| json!(columns)));
+            }
+            ListWay::Gallery => {
+                let picture = shown
+                    .iter()
+                    .copied()
+                    .chain(&kind.pieces)
+                    .find(|piece| shown::is_picture(piece));
+                let caption = shown
+                    .iter()
+                    .find(|piece| !matches!(piece.data, DataType::File { .. }));
+                set("asset", picture.map(|piece| json!(piece.name)));
+                set("caption", caption.map(|piece| json!(piece.name)));
+            }
+            ListWay::Tree => {
+                let path = shown.iter().find(|piece| shown::is_text_field(piece));
+                set("path", path.map(|piece| json!(piece.name)));
+            }
+            ListWay::Plain => {}
+        }
+        let mut controllers = vec![pack("ctl.select", [("into", Some(json!(selection)))])];
+        let (how, to) = linked.unzip();
+        let made = format!("create {} {}", kind.id, to.clone().unwrap_or_default());
+        if self.buttons.insert(made) {
+            controllers.push(pack(
+                "ctl.create",
+                [
+                    ("kind", Some(json!(kind.id))),
+                    ("select", Some(json!(selection))),
+                    (how.unwrap_or("link"), to),
+                ],
+            ));
+        }
+        let slot = self.slot(&format!("{selection}_list"));
+        self.components.push(ComponentInstance {
+            slot: Some(slot.clone()),
+            component: Some(view.to_owned()),
+            bind: Some(Binding::new(source)),
+            props,
+            controllers,
+        });
+        Some(Node {
+            layout: Layout::Single(slot),
+            title: plural(&kind.called()),
+            list: true,
+        })
+    }
+
+    /// The selected item of the kind `id`: its shown pieces in order, the
+    /// plain values together in forms and each other piece on its own
+    /// surface, stacked.
+    fn item(&mut self, area: &Area, id: &str, at: &str) -> Option<Node> {
+        let before = self.problems.len();
+        let kind = self.kind(id, at);
+        let form = self.asked(area, &ITEM_VIEWS, "an item", at);
+        let kind = kind?;
+        let shown = match area.show.is_some() {
+            true => self.pieces(kind, area, at),
+            false => kind.pieces.iter().collect(),
+        };
+        if self.problems.len() > before {
+            return None;
+        }
+        let form = form.unwrap_or(ITEM_VIEWS[0].1);
+        let selection = self.selection(kind);
+        let item = Binding::new(Source::Item(ItemRef::Selection(selection.clone())));
+        let mut parts: Vec<(Layout, f64)> = Vec::new();
+        let mut open: Option<(Vec<String>, Vec<PackRef>)> = None;
+        for piece in shown {
+            let buttons = self.makers(kind, &selection, piece);
+            match shown::draw(piece, &self.catalog) {
+                Draw::Form => {
+                    let (fields, makers) = open.get_or_insert_with(Default::default);
+                    fields.push(piece.name.clone());
+                    makers.extend(buttons);
+                }
+                Draw::Surface(surface) => {
+                    let group = open.take();
+                    parts.extend(group.map(|group| self.form(form, &selection, &item, group)));
+                    parts.push(self.surface(surface, &selection, piece, buttons));
+                }
+            }
+        }
+        parts.extend(open.map(|group| self.form(form, &selection, &item, group)));
+        let first = match parts.is_empty() {
+            true => self.form(form, &selection, &item, (Vec::new(), Vec::new())),
+            false => parts.remove(0),
+        };
+        Some(Node {
+            layout: share(first, parts, Direction::Vertical),
+            title: kind.called(),
+            list: false,
+        })
+    }
+
+    /// A form of the picked item's `fields`, edited in place, with the
+    /// `buttons` of the agents that make them; every field when it is told
+    /// none. Its place in the stack, with its weight.
+    fn form(
+        &mut self,
+        view: &str,
+        selection: &str,
+        item: &Binding,
+        (fields, buttons): (Vec<String>, Vec<PackRef>),
+    ) -> (Layout, f64) {
+        let named = (!fields.is_empty()).then(|| json!(fields));
+        let mut props = Map::new();
+        props.extend(named.clone().map(|fields| ("fields".to_owned(), fields)));
+        let mut controllers = vec![pack("ctl.field_edit", [("fields", named)])];
+        controllers.extend(buttons);
+        self.place(
+            &format!("{selection}_form"),
+            ComponentInstance {
+                slot: None,
+                component: Some(view.to_owned()),
+                bind: Some(item.clone()),
+                props,
+                controllers,
+            },
+        )
+    }
+
+    /// `piece` of the picked item on `surface`, with the `buttons` of the
+    /// agents that make it. Its place in the stack, with its weight.
+    fn surface(
+        &mut self,
+        surface: Surface,
+        selection: &str,
+        piece: &Piece,
+        buttons: Vec<PackRef>,
+    ) -> (Layout, f64) {
+        let picked = ItemRef::Selection(selection.to_owned());
+        let name = json!(piece.name);
+        let mut bind = Binding::new(Source::Item(picked.clone()));
+        let mut props = shown::options(piece, surface.view, &self.catalog);
+        let mut told = None;
+        match surface.takes {
+            Takes::File => bind.asset = Some(piece.name.clone()),
+            Takes::NamedFile => {
+                bind.asset = Some(piece.name.clone());
+                let label = props.entry("label".to_owned());
+                label.or_insert(json!(piece.label));
+            }
+            Takes::MapFile => {
+                props.insert("part".to_owned(), name);
+            }
+            Takes::TextField => {
+                props.insert("field".to_owned(), name.clone());
+                told = Some(name);
+            }
+            Takes::TextValue => {
+                bind.source = Source::Field {
+                    item: picked,
+                    path: pointer::push("", &piece.name),
+                };
+            }
+        }
+        let mut controllers: Vec<PackRef> = surface
+            .packs
+            .iter()
+            .map(|id| pack(id, [("field", told.clone())]))
+            .collect();
+        controllers.extend(buttons);
+        self.place(
+            &format!("{selection}_{}", piece.name),
+            ComponentInstance {
+                slot: None,
+                component: Some(surface.view.to_owned()),
+                bind: Some(bind),
+                props,
+                controllers,
+            },
+        )
+    }
+
+    /// `component` in a slot of its own named `name`: its place in a
+    /// stack, with the weight its view wants.
+    fn place(&mut self, name: &str, mut component: ComponentInstance) -> (Layout, f64) {
+        let slot = self.slot(name);
+        let wants_room = component
+            .component
+            .as_deref()
+            .and_then(|view| self.catalog.component(view))
+            .is_some_and(|view| view.hints.prefers_main);
+        let weight = match wants_room {
+            true => MAIN_SHARE,
+            false => 1.0,
+        };
+        component.slot = Some(slot.clone());
+        self.components.push(component);
+        (Layout::Single(slot), weight)
+    }
+
+    /// A button for each agent that makes `piece` of `kind`, working on
+    /// the item `selection` holds; none for a button the panel has.
+    fn makers(&mut self, kind: &ArrangeKind, selection: &str, piece: &Piece) -> Vec<PackRef> {
+        let model = self.model;
+        let makes = |agent: &&ArrangeAgent| {
+            agent
+                .makes
+                .iter()
+                .any(|(of, made)| *of == kind.id && *made == piece.name)
+        };
+        let slot = matches!(piece.data, DataType::File { .. }).then(|| json!(piece.name));
+        let what = words(&piece.label);
+        let mut buttons = Vec::new();
+        for agent in model.agents.iter().filter(makes) {
+            if !self
+                .buttons
+                .insert(format!("make {} {} {}", agent.id, kind.id, piece.name))
+            {
+                continue;
+            }
+            let label = match agent.name.trim().is_empty() {
+                true => format!("Make {what}"),
+                false => agent.name.clone(),
+            };
+            let prompt = format!("Make {{{{item.{}}}}}'s {what}.", called_by(kind));
+            buttons.push(pack(
+                "ctl.invoke",
+                [
+                    ("agent", Some(json!(agent.id))),
+                    ("item", Some(json!(format!("${selection}")))),
+                    ("slot", slot.clone()),
+                    ("prompt", Some(json!(prompt))),
+                    ("label", Some(json!(label))),
+                ],
+            ));
+        }
+        buttons
+    }
+
+    /// The `action` areas' buttons, above the panel: an agent's works on
+    /// the picked item of the first kind it makes a piece of that the
+    /// panel has a selection for, a command's runs it. One for each, and a
+    /// problem for an id that is neither.
+    fn actions(&mut self) {
+        let model = self.model;
+        for (id, at) in std::mem::take(&mut self.actions) {
+            let command = id.strip_prefix("command/").unwrap_or(&id);
+            let runs = |known: &String| known.strip_prefix("command/").unwrap_or(known) == command;
+            let button = if let Some(agent) = model.agents.iter().find(|agent| agent.id == id) {
+                let on = agent.makes.iter().find_map(|(kind, _)| {
+                    let selection = self.picked.get(kind)?;
+                    Some((model.kind(kind).map_or("id", called_by), selection))
+                });
+                let prompt = match on {
+                    Some((name, _)) => format!("Work on {{{{item.{name}}}}}."),
+                    None => "Start your work on this project.".to_owned(),
+                };
+                let label = match agent.name.trim().is_empty() {
+                    true => humanize(&agent.id),
+                    false => agent.name.clone(),
+                };
+                pack(
+                    "ctl.invoke",
+                    [
+                        ("agent", Some(json!(agent.id))),
+                        (
+                            "item",
+                            on.map(|(_, selection)| json!(format!("${selection}"))),
+                        ),
+                        ("prompt", Some(json!(prompt))),
+                        ("label", Some(json!(label))),
+                    ],
+                )
+            } else if model.commands.iter().any(runs) {
+                pack(
+                    "ctl.run",
+                    [
+                        ("command", Some(json!(format!("command/{command}")))),
+                        (
+                            "label",
+                            Some(json!(format!("Run {}", words(&humanize(command))))),
+                        ),
+                    ],
+                )
+            } else {
+                let agents: Vec<&str> = model.agents.iter().map(|a| a.id.as_str()).collect();
+                let commands: Vec<&str> = model.commands.iter().map(String::as_str).collect();
+                self.problem(
+                    &at,
+                    format!(
+                        "`action: {id}` is neither an agent nor a command; the project's agents \
+                         are {}, and its commands {}",
+                        listed(&agents, "none"),
+                        listed(&commands, "none")
+                    ),
+                );
+                continue;
+            };
+            // One button for each thing done, however its area names it.
+            if self.buttons.insert(format!("action {}", button.to_value())) {
+                self.header.push(ComponentInstance {
+                    controllers: vec![button],
+                    ..ComponentInstance::default()
+                });
+            }
+        }
+    }
+
+    /// Take the picking out of each list whose selection nothing on the
+    /// panel follows: no part is bound to it and no button works on it, so
+    /// a pick there would change nothing a person could see.
+    fn unpicked(&mut self) {
+        let follows = |instance: &ComponentInstance, name: &str| {
+            let bound = instance
+                .bind
+                .iter()
+                .any(|binding| binding.selections().contains(&name));
+            let named = instance
+                .controllers
+                .iter()
+                .flat_map(|pack| pack.params.values())
+                .filter_map(Value::as_str)
+                .any(|text| ItemRef::parse(text).selection() == Some(name));
+            bound || named
+        };
+        let followed: BTreeSet<&String> = self
+            .selections
+            .keys()
+            .filter(|name| {
+                self.header
+                    .iter()
+                    .chain(&self.components)
+                    .any(|instance| follows(instance, name))
+            })
+            .collect();
+        let kept = |pack: &PackRef| {
+            pack.id != "ctl.select"
+                || pack
+                    .param_str("into")
+                    .is_some_and(|into| followed.iter().any(|name| *name == into))
+        };
+        for component in &mut self.components {
+            component.controllers.retain(kept);
+        }
+    }
+}

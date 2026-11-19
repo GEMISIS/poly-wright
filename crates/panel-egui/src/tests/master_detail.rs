@@ -645,3 +645,179 @@ fn a_create_button_whose_link_is_no_link_says_so_and_a_label_of_its_own_is_kept(
     let harness = panel_harness(view_of(&named, None), host, egui::vec2(1000.0, 800.0));
     assert!(harness.query_by_label("Tune it").is_some());
 }
+
+/// A list of beats, and the frames the picked one holds in its `frames`.
+const HELD: &str = r#"
+panel_id: board
+title: Board
+layout: { split: { direction: horizontal, a: beats, b: frames } }
+selections:
+  beat: { kind: beat, cardinality: one, default: first }
+components:
+  - slot: beats
+    component: view.table
+    bind: { items: [beat] }
+    controllers: [{ pack: ctl.select, into: beat }]
+  - slot: frames
+    component: view.table
+    bind: { linked: [$beat, frames] }
+    controllers: [{ pack: ctl.create, kind: frame, link: $beat.frames }]
+"#;
+
+/// The opening beat with one frame, the ending with one of its own; a
+/// beat's `frames` taking many when `many`.
+fn board(many: bool) -> FakeHost {
+    let mut host = FakeHost::default();
+    let frames = match many {
+        true => json!({"type": "array", "items": {"type": "string", "format": "ref:frame"}}),
+        false => json!({"type": "string", "format": "ref:frame"}),
+    };
+    host.schemas.insert(
+        "beat".into(),
+        json!({"properties": {"name": {"type": "string"}, "frames": frames}}),
+    );
+    let mut opening = item("beat", "opening", json!({"name": "Opening"}));
+    let held = vec!["frame/opening-frames".into()];
+    opening.refs.insert("frames".into(), held);
+    let mut wide = item("frame", "opening-frames", json!({"name": "Wide"}));
+    wide.refs.insert("beat".into(), vec!["beat/opening".into()]);
+    let mut close = item("frame", "close", json!({"name": "Close"}));
+    close.refs.insert("beat".into(), vec!["beat/ending".into()]);
+    let ending = item("beat", "ending", json!({"name": "Ending"}));
+    for one in [opening, ending, wide, close] {
+        host.items.insert(one.key.clone(), one);
+    }
+    host
+}
+
+#[test]
+fn a_link_to_many_keeps_its_button_once_the_picked_item_links_to_something() {
+    // The compiler's own list of a beat's frames lost its New button at
+    // the first frame: a second could never be made.
+    let size = egui::vec2(1000.0, 800.0);
+    let mut harness = panel_harness(view_of(HELD, None), board(true), size);
+    click_row(&mut harness, "Opening");
+    assert!(harness.query_by_label("Add frames").is_none());
+    harness.get_by_label("New frame").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    let made = &out.submissions[0].mutations;
+    assert!(
+        matches!(&made[0], Mutation::CreateItem { kind, id, .. }
+            if kind == "frame" && id.as_deref() == Some("opening-frames-2")),
+        "{made:?}"
+    );
+    assert_eq!(
+        made[1..],
+        [Mutation::AddLink {
+            from: "beat/opening".into(),
+            link: "frames".into(),
+            to: "frame/opening-frames-2".into(),
+        }]
+    );
+    // A link that holds one frame has its one: nothing to add, until a
+    // beat with none is picked.
+    let mut harness = panel_harness(view_of(HELD, None), board(false), size);
+    click_row(&mut harness, "Opening");
+    assert!(harness.query_by_label("New frame").is_none());
+    assert!(harness.query_by_label("Add frames").is_none());
+    click_row(&mut harness, "Ending");
+    assert!(harness.query_by_label("Add frames").is_some());
+    // With no beat picked there is nothing to link a frame from.
+    let unpicked = HELD.replace("default: first", "default: none");
+    let harness = panel_harness(view_of(&unpicked, None), board(true), size);
+    assert!(harness.query_by_label("New frame").is_none());
+}
+
+/// A list of beats, and the frames that point at the picked one by their
+/// own `beat`.
+const POINTING: &str = r#"
+panel_id: board
+title: Board
+layout: { split: { direction: horizontal, a: beats, b: frames } }
+selections:
+  beat: { kind: beat, cardinality: one, default: none }
+  frame: { kind: frame, default: none }
+components:
+  - slot: beats
+    component: view.table
+    bind: { items: [beat] }
+    controllers: [{ pack: ctl.select, into: beat }]
+  - slot: frames
+    component: view.table
+    bind: { items: [frame, { beat: $beat }] }
+    controllers:
+      - { pack: ctl.select, into: frame }
+      - { pack: ctl.create, kind: frame, select: frame, links: { beat: $beat } }
+"#;
+
+#[test]
+fn a_list_of_what_points_at_the_picked_item_follows_the_pick_and_its_new_item_points_at_it() {
+    let size = egui::vec2(1000.0, 800.0);
+    let mut harness = panel_harness(view_of(POINTING, None), board(true), size);
+    let row = |harness: &Harness<'static, Bench>, title: &str| {
+        harness
+            .query_by_role_and_label(Role::Button, title)
+            .is_some()
+    };
+    // Nothing picked: the list says to pick, and there is nothing a new
+    // frame could point at.
+    assert!(harness.query_by_label("Select a beat").is_some());
+    assert!(harness.query_by_label("New frame").is_none());
+    // The picked beat's frames, and no other's.
+    click_row(&mut harness, "Opening");
+    assert!(row(&harness, "Wide") && !row(&harness, "Close"));
+    click_row(&mut harness, "Ending");
+    assert!(row(&harness, "Close") && !row(&harness, "Wide"));
+    // A new frame is made under an id of its own and points at the pick.
+    harness.get_by_label("New frame").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert_eq!(out.submissions.len(), 1);
+    let made = out.submissions[0].mutations.clone();
+    assert!(
+        matches!(&made[0], Mutation::CreateItem { kind, id, .. }
+            if kind == "frame" && id.as_deref() == Some("ending-frame")),
+        "{made:?}"
+    );
+    assert_eq!(
+        made[1..],
+        [Mutation::AddLink {
+            from: "frame/ending-frame".into(),
+            link: "beat".into(),
+            to: "beat/ending".into(),
+        }]
+    );
+    // Made and linked, it is listed with the pick's frames and selected;
+    // the next takes the next id.
+    let state = harness.state_mut();
+    state.host.apply(&made[0]);
+    let new = state.host.items.get_mut("frame/ending-frame").unwrap();
+    new.fields.insert("name".into(), json!("Two shot"));
+    new.refs.insert("beat".into(), vec!["beat/ending".into()]);
+    assert!(state.view.item_created("frame", "frame/ending-frame"));
+    harness.run_ok();
+    assert!(row(&harness, "Two shot") && row(&harness, "Close"));
+    let picked = harness.state().view.view_state().selected("frame").to_vec();
+    assert_eq!(picked, ["frame/ending-frame"]);
+    harness.get_by_label("New frame").click();
+    harness.run_ok();
+    let out = harness.state_mut().taken();
+    assert!(
+        matches!(&out.submissions[0].mutations[0], Mutation::CreateItem { id, .. }
+            if id.as_deref() == Some("ending-frame-2")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn a_create_button_whose_links_name_no_pick_says_so() {
+    let odd = POINTING.replace("links: { beat: $beat }", "links: { beat: beat/opening }");
+    let mut harness = panel_harness(view_of(&odd, None), board(true), egui::vec2(1000.0, 800.0));
+    click_row(&mut harness, "Opening");
+    assert!(
+        harness
+            .query_by_label("This button's links name no picked item")
+            .is_some()
+    );
+}

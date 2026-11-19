@@ -214,7 +214,8 @@ fn words(text: &str) -> Vec<String> {
 
 /// The kinds the panel spec `document` shows, each with the field values
 /// its items must have (none for all of them): every items binding's, then
-/// every selection's kind.
+/// every selection's kind. What an items binding's links must point at is
+/// left out: that follows what is picked.
 pub(crate) fn panel_kinds(
     document: &Value,
 ) -> Vec<(String, Option<serde_json::Map<String, Value>>)> {
@@ -229,7 +230,11 @@ pub(crate) fn panel_kinds(
         .chain(spec.bindings.values());
     let items = bindings.filter_map(|binding| match &binding.source {
         Source::Items { kind, filter } => {
-            Some((kind.clone(), (!filter.is_empty()).then(|| filter.clone())))
+            // What a link must point at (`{beat: $beat}`) is the pick's
+            // to say: any item the fields let through may be shown.
+            let mut values = filter.clone();
+            values.retain(|_, want| panel_spec::binding::pointed_at(want).is_none());
+            Some((kind.clone(), (!values.is_empty()).then_some(values)))
         }
         _ => None,
     });

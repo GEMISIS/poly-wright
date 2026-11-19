@@ -116,6 +116,14 @@ pub struct SlicePart {
     /// data (a level's tile layout); `None` for any other part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<Value>,
+    /// Its file's size in bytes, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// The start of a text part's content, read
+    /// ([`address::TEXT_HEAD`] bytes at most), for a view that shows what
+    /// a file says; `None` for any other part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 impl SlicePart {
