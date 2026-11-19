@@ -68,6 +68,11 @@ pub(crate) struct Model {
     pub(crate) conversation: Conversation,
     /// What a look through the project found, once it was said.
     pub(crate) found: Option<polywright_core::suggestion::Found>,
+    /// The parts of the plan the Project Creator last asked about.
+    pub(crate) plan: Option<polywright_core::plan::PlanParts>,
+    /// Whether the project is being planned in an interview beside the
+    /// Project Agent's conversation.
+    pub(crate) planning: bool,
     /// Specialist tasks.
     pub(crate) tasks: Tasks,
     /// The decision ledger.
@@ -124,6 +129,8 @@ impl Default for Model {
             setup: SetupState::default(),
             conversation: Conversation::default(),
             found: None,
+            plan: None,
+            planning: false,
             tasks: Tasks::default(),
             ledger: Ledger::default(),
             workspace: Workspace::default(),
@@ -191,6 +198,8 @@ impl Model {
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
             Event::Setup(report) => self.setup.loaded(report),
             Event::Found(found) => self.found = Some(found),
+            Event::Plan(parts) => self.plan = Some(parts),
+            Event::Planning(planning) => self.planning = planning,
             Event::MediaLimits {
                 limits,
                 web_research,
@@ -513,8 +522,9 @@ impl Model {
             | Command::AskAboutFile { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
+            | Command::ShowConversation(_)
             | Command::StartCreator(_) => self.conversation.refusal = None,
-            Command::AnswerQuestion { question, .. } => {
+            Command::AnswerQuestion { question, .. } | Command::AcceptPlan { question, .. } => {
                 self.conversation.answer_refusals.remove(question);
             }
             Command::ChangeAssumption { decision, .. } => {
@@ -633,8 +643,16 @@ impl Model {
             | Command::SaveProjectConfig(_) => {
                 self.setup.saving = true;
             }
-            Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
+            Command::OpenConversation
+            | Command::NewConversation
+            | Command::ShowConversation(_)
+            | Command::StartCreator(_) => {
                 self.conversation.opening = true;
+            }
+            // Accepting a plan is answering its question with "yes".
+            Command::AcceptPlan { question, .. } => {
+                let yes = polywright_core::conversation::Answer::Option(0);
+                self.conversation.answering.insert(question.clone(), yes);
             }
             Command::SendMessage {
                 conversation, text, ..

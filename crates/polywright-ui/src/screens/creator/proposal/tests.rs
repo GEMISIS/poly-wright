@@ -3,6 +3,7 @@ use polywright_core::conversation::{MessageContent, QuestionOption, Role};
 
 use super::*;
 use crate::tests::fixtures::{conv, message, question};
+use polywright_core::plan::LeftOut;
 
 /// The question the Project Creator asks to end the interview.
 pub(crate) fn proposal_question(prompt: &str) -> Question {
@@ -137,6 +138,8 @@ fn drawn(question: Question, conversation: Conversation) -> bool {
                 id: &conv(),
                 change: &mut chat.change,
                 outbox: &mut chat.outbox,
+                parts: None,
+                left_out: &mut LeftOut::default(),
             };
             chat.drew = in_chat(ui, &chat.question, review);
         },

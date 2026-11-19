@@ -26,9 +26,10 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
+use polywright_backend::tools::SuggestPanelArgs;
 use polywright_backend::{InteractionAnswer, TaskEvent, TaskRequest, TaskSink};
 use polywright_core::project_map::{self, ProjectMap};
-use polywright_core::suggestion::{self, Reading};
+use polywright_core::suggestion::{self, MAX_SUGGESTIONS, Reading, Suggestion};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::worker::Event;
 use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, TaskId};
@@ -91,6 +92,14 @@ pub(crate) const ITERATIONS_PER_AREA: u64 = 3;
 
 /// The most iterations it gets, however large the project.
 pub(crate) const MAX_ITERATIONS: u64 = 90;
+
+/// What suggest_panel answers: the suggestion is on screen, and the user's
+/// to add.
+pub(crate) const SUGGESTED: &str = "Suggested: it shows to the user as a card with an Add \
+    button. Don't open a proposal for it unless the user asks: adding the card opens one.";
+
+/// What suggest_panel answers when the title or the reason is blank.
+pub(crate) const SUGGESTION_BLANK: &str = "A suggestion needs a `title` and a `why`, each a few words: call suggest_panel again with both.";
 
 /// The stage of the explorer's graph that reads.
 pub(crate) const EXPLORE_STAGE: &str = "explore";
@@ -174,7 +183,32 @@ impl Service {
             true => Reading::Read,
             false => reading,
         };
-        self.emit(Event::Found(suggestion::found(&map, reading)));
+        let suggested = self.state().suggested.clone();
+        self.emit(Event::Found(suggestion::found_with(
+            &map, reading, &suggested,
+        )));
+    }
+
+    /// suggest_panel: keep the panel the Project Agent suggests for this
+    /// session, and say what was found again with it in front. It opens
+    /// nothing and waits for nothing. One suggested already is kept once,
+    /// and past [`MAX_SUGGESTIONS`] the oldest gives way.
+    pub(crate) fn suggest_panel(&self, args: &SuggestPanelArgs) -> Result<String, String> {
+        if args.title.trim().is_empty() || args.why.trim().is_empty() {
+            return Err(SUGGESTION_BLANK.to_string());
+        }
+        let suggestion = Suggestion::from_agent(&args.title, &args.why);
+        {
+            let mut state = self.state();
+            let kept = &mut state.suggested;
+            if kept.iter().all(|known| known.id != suggestion.id) {
+                kept.push(suggestion);
+                let over = kept.len().saturating_sub(MAX_SUGGESTIONS);
+                kept.drain(..over);
+            }
+        }
+        self.say_found(Reading::NotAsked);
+        Ok(SUGGESTED.to_string())
     }
 
     /// LookDeeper: the user asked for the project to be read. The explorer
@@ -308,9 +342,12 @@ impl Service {
     }
 
     /// Whether the map is still wanted: PolyWright is not closing, and the
-    /// creator's interview `creator` is still the conversation open.
+    /// creator's interview `creator` is still the conversation open, or
+    /// the one the project is planned in while the Project Agent's is
+    /// shown ([`crate::planning`]).
     fn still_setting_up(&self, creator: &ConversationId) -> bool {
-        !self.closing.load(Ordering::SeqCst) && self.state().current.as_ref() == Some(creator)
+        let open = self.state().current.as_ref() == Some(creator);
+        !self.closing.load(Ordering::SeqCst) && (open || self.plans_in(creator))
     }
 }
 

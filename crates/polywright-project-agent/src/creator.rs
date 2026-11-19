@@ -94,7 +94,7 @@ pub(crate) struct Proposal {
 
 impl Proposal {
     /// Whether accepting runs the scaffolder.
-    fn scaffolds(&self) -> bool {
+    pub(crate) fn scaffolds(&self) -> bool {
         self.mode == CreatorMode::NewProject && !self.args.starting_setup.trim().is_empty()
     }
 }
@@ -139,12 +139,11 @@ impl Service {
             },
         };
         let lines = self.proposal_lines(&proposal.args);
-        self.pose(
-            id,
-            call,
-            project_question(&proposal, &lines),
-            Purpose::Create(proposal),
-        );
+        let question = project_question(&proposal, &lines);
+        // What the user can leave out of it follows the question.
+        let parts = crate::planning::plan_parts(&question, &proposal);
+        self.pose(id, call, question, Purpose::Create(proposal));
+        self.emit(Event::Plan(parts));
         Ok(None)
     }
 
@@ -452,6 +451,7 @@ impl Service {
         state.conversations.insert(id.clone(), fresh);
         state.current = Some(id.clone());
         self.opened(state, &id);
+        self.planning_ended(state);
         self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
     }

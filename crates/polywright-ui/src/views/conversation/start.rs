@@ -272,21 +272,54 @@ pub(crate) fn found(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mu
             section_label(ui, SUGGESTIONS);
             ui.add_space(space::S4);
         }
-        for suggestion in &rows {
-            ui.add_space(space::S8);
-            match row(ui, suggestion) {
-                Some(Did::Add) => {
-                    out.outbox.push(Command::Proposal(ProposalCommand::Start {
-                        words: suggestion.request.clone(),
-                        reworks: None,
-                    }));
-                    settled = Some(suggestion.id.clone());
-                }
-                Some(Did::Dismiss) => settled = Some(suggestion.id.clone()),
-                None => {}
-            }
-        }
+        settled = rows_of(ui, &rows, out);
         deeper(ui, model, found.reading, out);
+    });
+    ui_state.start.settled.extend(settled);
+}
+
+/// A row for each of `rows`, adding the one the user asks for. Returns the
+/// id of the suggestion settled this frame, added or set aside.
+fn rows_of(ui: &mut Ui, rows: &[&Suggestion], out: &mut Out<'_>) -> Option<String> {
+    let mut settled = None;
+    for suggestion in rows {
+        ui.add_space(space::S8);
+        match row(ui, suggestion) {
+            Some(Did::Add) => {
+                out.outbox.push(Command::Proposal(ProposalCommand::Start {
+                    words: suggestion.request.clone(),
+                    reworks: None,
+                }));
+                settled = Some(suggestion.id.clone());
+            }
+            Some(Did::Dismiss) => settled = Some(suggestion.id.clone()),
+            None => {}
+        }
+    }
+    settled
+}
+
+/// The panels worth adding, as a card of their own: after a conversation
+/// that has begun (where the Project Agent's own suggestions arrive), and
+/// on Project start while the chat is closed. Nothing once the project
+/// has panels, or with no suggestion left open.
+pub(crate) fn suggested(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
+    let Some(found) = &model.found else {
+        return;
+    };
+    let rows = open(found, &ui_state.start);
+    if rows.is_empty() || standing(model) == Standing::Under {
+        return;
+    }
+    ui.add_space(space::S20);
+    let opts = CardOpts {
+        name: SUGGESTIONS,
+        ..CardOpts::default()
+    };
+    let mut settled = None;
+    card(ui, opts, |ui| {
+        section_label(ui, SUGGESTIONS);
+        settled = rows_of(ui, &rows, out);
     });
     ui_state.start.settled.extend(settled);
 }

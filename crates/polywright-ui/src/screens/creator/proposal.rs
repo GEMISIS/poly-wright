@@ -25,6 +25,7 @@
 use eframe::egui::{self, Align, Layout, Ui};
 use polywright_core::conversation::{Answer, Question};
 use polywright_core::decision::Door;
+use polywright_core::plan::{LeftOut, PlanAgent, PlanParts};
 use polywright_core::{Command, ConversationId};
 
 use super::frame;
@@ -33,7 +34,7 @@ use crate::model::conversation::Conversation;
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::conversation::composer::{Composer, ComposerAction, composer_card};
 use crate::widgets::indicator::initials;
-use crate::widgets::{Button, CardOpts, Size, card, divider, monogram, tag};
+use crate::widgets::{Button, CardOpts, Size, card, checkbox, divider, monogram, tag};
 
 /// What the proposal does when accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +129,10 @@ pub(crate) struct Review<'a> {
     pub(crate) change: &'a mut Option<String>,
     /// Commands for the project's service.
     pub(crate) outbox: &'a mut Vec<Command>,
+    /// The parts the plan would make, when the service said them.
+    pub(crate) parts: Option<&'a PlanParts>,
+    /// The parts the user unticked.
+    pub(crate) left_out: &'a mut LeftOut,
 }
 
 /// Draw `question` as the plan's card, with its actions under it, when it
@@ -144,7 +149,14 @@ pub(crate) fn in_chat(ui: &mut Ui, question: &Question, review: Review<'_>) -> b
     if !open {
         return false;
     }
+    // Only the parts said for this very question are its own.
+    let parts = review.parts.filter(|parts| parts.question == question.id);
+    let accepting = review.conversation.answer_to(&question.id).is_some();
     show(ui, question, &proposal, review.conversation);
+    if let Some(parts) = parts {
+        ui.add_space(space::S12);
+        ui.add_enabled_ui(!accepting, |ui| parts_card(ui, parts, review.left_out));
+    }
     ui.add_space(space::S12);
     actions(ui, question, &proposal, review);
     true
@@ -153,6 +165,65 @@ pub(crate) fn in_chat(ui: &mut Ui, question: &Question, review: Review<'_>) -> b
 /// Where the card remembers to bring the change field into view.
 fn scroll_id() -> egui::Id {
     egui::Id::unique("polywright-proposal-change")
+}
+
+/// What heads the parts a plan would make.
+pub(crate) const PARTS: &str = "What gets made";
+
+/// What the parts are for.
+pub(crate) const PARTS_NOTE: &str = "Untick anything you don’t want yet. You can ask for it later.";
+
+/// What the starting files' tick says.
+pub(crate) const STARTING_FILES: &str = "Starting files";
+
+/// What the live view's tick says.
+pub(crate) const LIVE_VIEW: &str = "Live view of the running project";
+
+/// What an agent's tick says.
+pub(crate) fn agent_label(agent: &PlanAgent) -> String {
+    format!("Agent: {}", agent.name)
+}
+
+/// The parts the plan would make, each with a tick the user can clear;
+/// nothing when the plan makes none. Without starting files there is no
+/// live view to add, so its tick goes with theirs.
+fn parts_card(ui: &mut Ui, parts: &PlanParts, left_out: &mut LeftOut) {
+    if parts.agents.is_empty() && !parts.starting_files && !parts.live_view {
+        return;
+    }
+    let opts = CardOpts {
+        padding: space::S16,
+        name: PARTS,
+        ..CardOpts::default()
+    };
+    card(ui, opts, |ui| {
+        let p = colors(ui);
+        ui.label(Text::Label.color(PARTS, p.text_tertiary));
+        ui.add_space(space::S4);
+        ui.add(egui::Label::new(Text::Callout.color(PARTS_NOTE, p.text_secondary)).wrap());
+        if parts.starting_files {
+            ui.add_space(space::S8);
+            let mut wanted = !left_out.starting_files;
+            checkbox(ui, &mut wanted, STARTING_FILES);
+            left_out.starting_files = !wanted;
+        }
+        if parts.live_view && !left_out.starting_files {
+            ui.add_space(space::S8);
+            let mut wanted = !left_out.live_view;
+            checkbox(ui, &mut wanted, LIVE_VIEW);
+            left_out.live_view = !wanted;
+        }
+        for agent in &parts.agents {
+            ui.add_space(space::S8);
+            let mut wanted = !left_out.agents.contains(&agent.id);
+            let tick = checkbox(ui, &mut wanted, &agent_label(agent));
+            tick.on_hover_text(&agent.purpose);
+            left_out.agents.retain(|id| id != &agent.id);
+            if !wanted {
+                left_out.agents.push(agent.id.clone());
+            }
+        }
+    });
 }
 
 /// Draw the plan as a summary card. Its buttons are [`actions`].
@@ -229,7 +300,10 @@ fn actions(ui: &mut Ui, question: &Question, proposal: &Proposal, review: Review
         id,
         change,
         outbox,
+        parts,
+        left_out,
     } = review;
+    let parts = parts.filter(|parts| parts.question == question.id);
     let accepting = conversation.answer_to(&question.id).is_some();
     let mut answer = None;
     let mut cancel = false;
@@ -284,12 +358,19 @@ fn actions(ui: &mut Ui, question: &Question, proposal: &Proposal, review: Review
             }
         });
     }
-    if let Some(answer) = answer {
-        outbox.push(Command::AnswerQuestion {
+    match answer {
+        // Accepting a plan whose parts are known says which were unticked.
+        Some(Answer::Option(_)) if parts.is_some() => outbox.push(Command::AcceptPlan {
+            conversation: id.clone(),
+            question: question.id.clone(),
+            leave_out: std::mem::take(left_out),
+        }),
+        Some(answer) => outbox.push(Command::AnswerQuestion {
             conversation: id.clone(),
             question: question.id.clone(),
             answer,
-        });
+        }),
+        None => {}
     }
 }
 

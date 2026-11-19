@@ -367,6 +367,22 @@ pub enum Command {
     /// and the ones after it as they would have; their news follows as
     /// [`Event::CreationProgress`]. Nothing when setting up is not paused.
     ContinueSetup,
+    /// The user accepted the plan the Project Creator asked as `question`,
+    /// leaving out the parts they unticked: the plan is set up without
+    /// them, exactly as answering the question with its first option
+    /// would set it up whole.
+    AcceptPlan {
+        /// The interview the plan was asked in.
+        conversation: ConversationId,
+        /// The plan's question.
+        question: QuestionId,
+        /// What the user unticked.
+        leave_out: crate::plan::LeftOut,
+    },
+    /// Show the other of the project's two conversations while it is
+    /// planned ([`Event::Planning`]): the Project Agent's, or the
+    /// interview. Starts no turn.
+    ShowConversation(crate::plan::Side),
     /// Say what a look through the project found, and the panels worth
     /// adding, without a model: answered with [`Event::Found`].
     LoadSuggestions,
@@ -651,6 +667,15 @@ pub enum Event {
     ///   before working out the project's commands: from the files alone
     ///   or after landing a kept copy, only the user can say.
     CreationPaused(SetupPause),
+    /// The parts of the plan the Project Creator just asked about, which
+    /// the user can leave out ([`Command::AcceptPlan`]): sent right after
+    /// the plan's question, and again when its conversation is opened
+    /// while the question still waits.
+    Plan(crate::plan::PlanParts),
+    /// Whether the project is being planned in an interview that has not
+    /// ended, beside the Project Agent's conversation: while it is, the
+    /// chat can show either ([`Command::ShowConversation`]).
+    Planning(bool),
     /// What a look through the project found, and the panels worth
     /// adding: after [`Command::LoadSuggestions`], and as reading it with
     /// a model starts and ends ([`Command::LookDeeper`]).

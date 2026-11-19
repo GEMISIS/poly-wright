@@ -39,7 +39,7 @@ use crate::widgets::ProgressState;
 const HELP: &str = "WHAT I CAN HELP WITH";
 
 /// A report for a folder PolyWright never saw, with a model connected.
-fn fresh() -> SetupReport {
+pub(super) fn fresh() -> SetupReport {
     SetupReport {
         project_state: false,
         ..ready_report()
@@ -48,7 +48,7 @@ fn fresh() -> SetupReport {
 
 /// Answer `rig`'s first requests with `report` and what a look through
 /// the folder `found`, and let it settle.
-fn answered(mut rig: Rig, report: SetupReport, found: Option<Found>) -> Rig {
+pub(super) fn answered(mut rig: Rig, report: SetupReport, found: Option<Found>) -> Rig {
     rig.commands();
     rig.answer_startup(report, Vec::new());
     if let Some(found) = found {
@@ -59,7 +59,7 @@ fn answered(mut rig: Rig, report: SetupReport, found: Option<Found>) -> Rig {
 }
 
 /// A window on a project that is set up, its chat open and empty.
-fn workspace() -> Rig {
+pub(super) fn workspace() -> Rig {
     answered(Rig::new(), ready_report(), None)
 }
 
@@ -82,7 +82,7 @@ fn blank() -> Rig {
 }
 
 /// What a look through a folder with a game in it says.
-fn game() -> Found {
+pub(super) fn game() -> Found {
     Found {
         headline: "This looks like a game project.".to_string(),
         facts: vec!["42 files in 1 folder".to_string(), "Uses git".to_string()],
@@ -105,13 +105,16 @@ fn game() -> Found {
 }
 
 /// A window on a folder PolyWright never saw, with a game in it.
-fn found_game() -> Rig {
+pub(super) fn found_game() -> Rig {
     answered(Rig::new(), fresh(), Some(game()))
 }
 
 /// A window whose chat is the Project Creator's interview in `mode`, with
 /// `messages`.
-fn planning_in(mode: CreatorMode, messages: Vec<polywright_core::conversation::Message>) -> Rig {
+pub(super) fn planning_in(
+    mode: CreatorMode,
+    messages: Vec<polywright_core::conversation::Message>,
+) -> Rig {
     let report = match mode {
         CreatorMode::NewProject => ready_report(),
         CreatorMode::ExistingProject => fresh(),
@@ -128,7 +131,7 @@ fn planning_in(mode: CreatorMode, messages: Vec<polywright_core::conversation::M
 }
 
 /// A window whose chat is the interview that plans a new project.
-fn planning() -> Rig {
+pub(super) fn planning() -> Rig {
     planning_in(CreatorMode::NewProject, Vec::new())
 }
 
@@ -149,7 +152,7 @@ fn finished() -> Event {
 }
 
 /// The Project Creator's proposal, as it asks it.
-fn proposal(new: bool) -> Question {
+pub(super) fn proposal(new: bool) -> Question {
     let (verb, accept) = if new {
         ("Create", "Create it")
     } else {
@@ -175,7 +178,7 @@ fn proposal(new: bool) -> Question {
     }
 }
 
-fn asked(question: Question) -> Event {
+pub(super) fn asked(question: Question) -> Event {
     Event::MessageAdded {
         conversation: conv(),
         message: message(Role::Agent, MessageContent::Question(question)),
@@ -189,7 +192,7 @@ fn top(node: &egui_kittest::Node<'_>) -> f32 {
 
 /// Click the lowest control named `label`: the card's, where the window's
 /// frame has one so named too.
-fn click_lowest(rig: &mut Rig, label: &str) {
+pub(super) fn click_lowest(rig: &mut Rig, label: &str) {
     rig.harness
         .query_all_by_label(label)
         .filter(|node| node.accesskit_node().role() != AccessRole::Label)
@@ -202,7 +205,7 @@ fn click_lowest(rig: &mut Rig, label: &str) {
 
 /// Write `text` in the field for what to change about the plan, which is
 /// above the chat's own.
-fn write_change(rig: &mut Rig, text: &str) {
+pub(super) fn write_change(rig: &mut Rig, text: &str) {
     let field = rig
         .harness
         .query_all_by_role_and_label(AccessRole::MultilineTextInput, "Message")
@@ -215,7 +218,7 @@ fn write_change(rig: &mut Rig, text: &str) {
 }
 
 /// Click Send beside the field for what to change about the plan.
-fn send_change(rig: &mut Rig) {
+pub(super) fn send_change(rig: &mut Rig) {
     rig.harness
         .query_all_by_label("Send")
         .min_by(|a, b| top(a).total_cmp(&top(b)))
@@ -226,7 +229,7 @@ fn send_change(rig: &mut Rig) {
 }
 
 /// The answer `answer` to the plan, as the service is sent it.
-fn answer(answer: Answer) -> Command {
+pub(super) fn answer(answer: Answer) -> Command {
     Command::AnswerQuestion {
         conversation: conv(),
         question: QuestionId("proposal".to_string()),

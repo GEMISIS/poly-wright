@@ -71,6 +71,37 @@ impl Found {
     }
 }
 
+impl Suggestion {
+    /// A panel the Project Agent suggested, `title`, and `why` it would
+    /// help: its id is `agent/<slug of the title>`.
+    pub fn from_agent(title: &str, why: &str) -> Self {
+        suggestion(AGENT_SOURCE, title.trim(), why.trim())
+    }
+}
+
+/// Where the Project Agent's own suggestions come from, in their ids.
+pub const AGENT_SOURCE: &str = "agent";
+
+/// [`found`], led by the panels the Project Agent `suggested` this
+/// session: its suggestions first, then the scan's that are not called the
+/// same, [`MAX_SUGGESTIONS`] at most. An empty folder still carries the
+/// agent's suggestions, under no headline.
+pub fn found_with(map: &ProjectMap, reading: Reading, suggested: &[Suggestion]) -> Found {
+    let mut found = found(map, reading);
+    let scanned = std::mem::take(&mut found.suggestions);
+    for suggestion in suggested.iter().cloned().chain(scanned) {
+        let known = found
+            .suggestions
+            .iter()
+            .any(|kept| kept.title.eq_ignore_ascii_case(&suggestion.title));
+        if !known {
+            found.suggestions.push(suggestion);
+        }
+    }
+    found.suggestions.truncate(MAX_SUGGESTIONS);
+    found
+}
+
 /// What `map` shows of its project, with reading it at `reading`. An empty
 /// folder shows nothing.
 pub fn found(map: &ProjectMap, reading: Reading) -> Found {
@@ -266,6 +297,45 @@ mod tests {
         assert_eq!(found.facts, ["1 file in 2 folders", "3 Levels"]);
         assert_eq!(found.suggestions.len(), 1);
         assert_eq!(found.suggestions[0].id, "kind/levels");
+    }
+
+    #[test]
+    fn the_agent_s_suggestions_lead_the_scan_s_and_are_said_once() {
+        let board = Suggestion::from_agent(" Task board ", " What is left to do. ");
+        assert_eq!(board.id, "agent/task-board");
+        assert_eq!(board.title, "Task board");
+        assert_eq!(
+            board.request,
+            "Add a panel for this project: Task board. What is left to do."
+        );
+        // The scan's suggestion of the same name gives way to the agent's.
+        let editor = Suggestion::from_agent("level editor", "Lay the levels out.");
+        let found = found_with(&game(), Reading::NotAsked, &[board.clone(), editor]);
+        let ids: Vec<&str> = found.suggestions.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "agent/task-board",
+                "agent/level-editor",
+                "game/sprite-and-asset-board",
+                "game/run-and-build-buttons"
+            ]
+        );
+        assert_eq!(found.headline, "This looks like a game project.");
+        // An empty folder carries them under no headline.
+        let blank = found_with(
+            &ProjectMap::default(),
+            Reading::NotAsked,
+            std::slice::from_ref(&board),
+        );
+        assert!(blank.headline.is_empty());
+        assert_eq!(blank.suggestions, [board]);
+        // And never more than the most shown.
+        let many: Vec<Suggestion> = (0..MAX_SUGGESTIONS + 2)
+            .map(|n| Suggestion::from_agent(&format!("Panel {n}"), "Why."))
+            .collect();
+        let found = found_with(&game(), Reading::NotAsked, &many);
+        assert_eq!(found.suggestions, many[..MAX_SUGGESTIONS]);
     }
 
     #[test]

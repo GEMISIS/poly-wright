@@ -6,6 +6,7 @@ use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
 };
 use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::plan::{PlanAgent, PlanParts};
 use polywright_core::suggestion::{Found, Reading, Suggestion};
 use polywright_core::worker::{CreationProgress, CreationStep, SetupPause, StepState};
 use polywright_core::{Event, QuestionId, TurnId};
@@ -43,6 +44,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
         Scene::app("setting-up-no-key", Launch::Project, no_key),
         Scene::app("creator-byline", Launch::Project, byline),
+        Scene::app("start-plan-parts", Launch::Creator, plan_parts),
         Scene::app("start-welcome", Launch::Creator, welcome),
         Scene::app("start-plan-offer", Launch::Creator, plan_offer),
         Scene::app("start-found", Launch::Project, found),
@@ -268,6 +270,33 @@ fn propose(stage: &mut Stage, new: bool) {
             MessageContent::Question(proposal_question(new)),
             1,
         ),
+    });
+    stage.settle();
+}
+
+/// The plan with its parts, while the project is planned beside the
+/// Project Agent's conversation: the ticks, and the way to the other side.
+fn plan_parts(stage: &mut Stage) {
+    interview(stage, CreatorMode::NewProject);
+    stage.emit(Event::Planning(true));
+    let question = proposal_question(true);
+    let agent = |id: &str, name: &str, purpose: &str| PlanAgent {
+        id: id.to_string(),
+        name: name.to_string(),
+        purpose: purpose.to_string(),
+    };
+    stage.emit(Event::Plan(PlanParts {
+        question: question.id.clone(),
+        agents: vec![
+            agent("roadmap-writer", "Roadmap Writer", "Drafts roadmap items."),
+            agent("release-notes", "Release Notes", "Writes release notes."),
+        ],
+        starting_files: true,
+        live_view: true,
+    }));
+    stage.emit(Event::MessageAdded {
+        conversation: fixtures::conv(),
+        message: message(Role::Agent, MessageContent::Question(question), 1),
     });
     stage.settle();
 }

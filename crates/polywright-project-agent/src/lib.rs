@@ -126,6 +126,7 @@ mod pass_over;
 mod pictures;
 mod pieces;
 mod place;
+mod planning;
 pub mod policy;
 mod proposals;
 mod provider_setup;

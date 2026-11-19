@@ -196,6 +196,8 @@ pub(crate) struct UiState {
     pub(crate) start: conversation::start::StartUi,
     /// What to change about the plan, while the user writes it.
     pub(crate) plan_change: Option<String>,
+    /// The parts of the plan the user unticked.
+    pub(crate) plan_left_out: polywright_core::plan::LeftOut,
     /// Whether the user put the setting-up card away once it was over.
     pub(crate) setup_seen: bool,
     /// The project configuration being edited in Settings.

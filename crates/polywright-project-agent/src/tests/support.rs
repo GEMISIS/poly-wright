@@ -1349,6 +1349,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 REPORT_BUG,
                 polywright_backend::tools::PROPOSE_STRUCTURE,
                 polywright_backend::tools::PROPOSE_PANEL,
+                polywright_backend::tools::SUGGEST_PANEL,
                 MYSTERY_TOOL,
             ]
             .into_iter()

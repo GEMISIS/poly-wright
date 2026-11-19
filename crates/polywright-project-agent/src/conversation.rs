@@ -362,6 +362,10 @@ impl Service {
             messages: context::messages(&conversation.records),
             kind: conversation.kind,
         });
+        // A plan still waiting there comes with what can be left out of it.
+        if let Some(parts) = conversation.plan() {
+            self.emit(Event::Plan(parts));
+        }
     }
 
     /// OpenConversation: the open conversation, else the latest saved one,
@@ -382,6 +386,8 @@ impl Service {
             }
         };
         self.opened(&state, &id);
+        // A window opened again learns whether the project is being planned.
+        self.say_planning(&mut state, &id);
         drop(state);
         // What waits on the user shows each time, once the conversation is
         // there to anchor it, and news kept for the Project Agent reaches
@@ -432,6 +438,8 @@ impl Service {
     /// which the model sees and the transcript does not show, so the user's
     /// first sight of the interview is the summary. A new project's folder
     /// that already has files is mapped too, while the interview goes on.
+    /// In a project that has its state the interview runs beside the
+    /// Project Agent's conversation ([`crate::planning`]).
     pub(crate) fn start_creator(self: &Arc<Self>, mode: CreatorMode) {
         // A project made a moment ago has its `.polywright/` already, and
         // may still be planned once: until it was, nothing is set up.
@@ -440,7 +448,12 @@ impl Service {
             let id = self.open_conversation();
             return self.refuse(Subject::Conversation(id), ALREADY_SET_UP.to_string());
         }
+        // The Project Agent's conversation it was asked from stays beside it.
+        let beside = crate::waiting::news_home(&self.state());
         let id = self.new_conversation(ConversationKind::Creator(mode));
+        if self.store.exists() {
+            self.planning_started(&id, beside);
+        }
         match mode {
             CreatorMode::ExistingProject => self.explore(id, true),
             CreatorMode::NewProject if !self.scanned_map().is_empty() => self.explore(id, false),

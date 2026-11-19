@@ -158,6 +158,12 @@ pub(crate) struct State {
     /// ([`crate::seed_commands::refused_text`]), so the same notice is
     /// not said again on each designer launch.
     pub(crate) refused_told: Option<String>,
+    /// The interview the project is being planned in, while it has not
+    /// ended ([`crate::planning`]).
+    pub(crate) planning: Option<crate::planning::Planning>,
+    /// The panels the Project Agent suggested this session, oldest first
+    /// ([`Service::suggest_panel`]).
+    pub(crate) suggested: Vec<polywright_core::suggestion::Suggestion>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -616,6 +622,12 @@ impl Service {
             Command::ContinueSetup => {
                 self.spawn(Box::new(|service| service.continue_setup()));
             }
+            Command::AcceptPlan {
+                conversation,
+                question,
+                leave_out,
+            } => self.accept_plan(&conversation, &question, &leave_out),
+            Command::ShowConversation(side) => self.show_conversation(side),
             Command::LoadSuggestions => self.say_found(Reading::NotAsked),
             Command::LookDeeper => self.look_deeper(),
             Command::ConnectProvider { request, how, key } => {

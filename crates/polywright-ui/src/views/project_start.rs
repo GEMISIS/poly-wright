@@ -109,7 +109,7 @@ pub(crate) fn show(
             ui.add_space(space::S32);
             divider(ui);
             ui.add_space(space::S32);
-            panels(ui, project, model, ui_state);
+            panels(ui, project, model, ui_state, out);
             ui.add_space(space::S40);
             recent(ui, model, ui_state, out, wall);
             ui.add_space(space::S32);
@@ -209,7 +209,13 @@ fn section_title(ui: &mut Ui, title: &str, caption: &str) {
 /// The project's panels as a grid of cards, and a dashed card to ask for a
 /// new one; skeleton cards while they load; or, with none yet, an
 /// invitation to ask for some.
-fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState) {
+fn panels(
+    ui: &mut Ui,
+    project: &Project,
+    model: &Model,
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
     let caption = format!(
         "Generated from {}’s needs, and yours to change.",
         project.name
@@ -223,6 +229,11 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
             .is_some_and(|response| response.clicked())
         {
             ui_state.ask_agent(Some(SUGGEST_PANELS));
+        }
+        // With the chat closed, what is worth adding shows here: closing
+        // the drawer loses nothing.
+        if !ui_state.drawer_open {
+            super::conversation::start::suggested(ui, model, ui_state, out);
         }
         return;
     }

@@ -208,6 +208,11 @@ fn list(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, w
     // A project still blank can be planned whole: offered after what was
     // said, never in its way.
     start::plan_offer(ui, model, ui_state, out);
+    // What is worth adding follows the conversation too, where the
+    // Project Agent's own suggestions arrive.
+    if model.conversation.kind == polywright_core::conversation::ConversationKind::ProjectAgent {
+        start::suggested(ui, model, ui_state, out);
+    }
     ui.add_space(space::S8);
 }
 
@@ -300,6 +305,8 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
                 id: shown.id,
                 change: &mut ui_state.plan_change,
                 outbox: &mut *out.outbox,
+                parts: model.plan.as_ref(),
+                left_out: &mut ui_state.plan_left_out,
             };
             if crate::screens::creator::proposal::in_chat(ui, question, review) {
                 return;
