@@ -246,6 +246,9 @@ pub struct ViewNeeds {
     pub edits: bool,
     /// Which fields may be edited; `None` is all of them.
     pub edit_fields: Option<Vec<String>>,
+    /// The text field a document's pack edits, when it names one: the
+    /// document shows and edits it, whatever its own `field` prop says.
+    pub text_field: Option<String>,
     /// Drag to reorder is reported.
     pub reorder: bool,
     /// Pan and zoom are reported.

@@ -234,7 +234,15 @@ fn text_fields_are_single_or_multiline_and_labelled_or_not() {
             false,
             &mut bare,
         );
+        // With neither a label nor a placeholder it still has a name, and
+        // one filling its room says its placeholder.
+        let mut unnamed = String::new();
+        text_field(ui, Id::unique("four"), "", "", false, &mut unnamed);
+        let mut filling = String::new();
+        text_area_filling(ui, Id::unique("five"), "Write it", &mut filling);
     });
+    assert!(harness.query_by_label(UNNAMED_TEXT).is_some());
+    assert!(harness.query_by_label("Write it").is_some());
     assert!(harness.query_by_label("Title").is_some());
     assert!(harness.query_by_label("Notes").is_some());
     assert!(harness.query_by_label("Say something").is_some());
