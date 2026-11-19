@@ -77,6 +77,10 @@ pub struct ProposeStructureArgs {
     /// has it: what the project keeps, before any item of it.
     #[serde(default)]
     pub kinds: Vec<SetKindArgs>,
+    /// The agents to design, one for each thing a model makes (a frame's
+    /// picture, a clip, a track): accepting the structure accepts them.
+    #[serde(default)]
+    pub agents: Vec<ProposedAgent>,
     /// The items to make first, in order.
     #[serde(default)]
     pub items: Vec<ProposedItem>,
@@ -1293,12 +1297,18 @@ mod tests {
         );
         let full: ProposeStructureArgs = serde_json::from_value(json!({
             "summary": "A platformer.",
+            "agents": [{"id": "artist", "name": "Artist", "purpose": "Draws each enemy.",
+                        "produces": [{"kind": "enemy", "slot": "sprite"}], "why": "it draws"}],
             "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}}],
             "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy"}],
             "tasks": [{"title": "Draw the slime", "what": "its sprite", "specialist": "artist"},
                       {"title": "Plan a level", "what": "its layout"}]
         }))
         .unwrap();
+        // The agents that make what a model makes come with the structure.
+        assert_eq!(full.agents[0].id, "artist");
+        assert_eq!(full.agents[0].produces[0].slot.as_deref(), Some("sprite"));
+        assert!(least.agents.is_empty());
         assert_eq!(full.items[0].name.as_deref(), Some("Slime"));
         assert_eq!(full.items[0].fields["hp"], 3);
         assert_eq!(full.panels[0].id, "enemies");

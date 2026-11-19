@@ -465,11 +465,16 @@ fn every_project_agent_tool_matches_its_argument_type() {
         PROPOSE_STRUCTURE,
         json!({
             "summary": "A platformer.",
+            "agents": [proposed_agent()],
             "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}}],
             "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy"}],
             "tasks": [{"title": "Draw the slime", "what": "its sprite", "specialist": "artist"}]
         }),
     );
+    // A piece nobody makes stays empty: the structure's agents are held to
+    // the same schema as the ones a new project starts with.
+    let structure = &tool(&tools, PROPOSE_STRUCTURE).parameters["properties"];
+    holds_item::<ProposedAgent>(&structure["agents"]["items"], proposed_agent());
     holds::<PanelIdArgs>(&tools, PANEL_VERSIONS, json!({"id": "open-todos"}));
     holds::<RestorePanelArgs>(
         &tools,

@@ -152,11 +152,19 @@ pub fn is_read_tool(tool: &str) -> bool {
 /// Whether `tool`, as a stage names it, is one of the store's tools whose
 /// call can be taken back or changes nothing (a two-way door): each that
 /// only reads ([`is_read_tool`]), and the look, whose only effect is
-/// drawing the run's own panel and judging the picture. The store's
-/// writes and proposals are not: they go to the run's desk and land in
-/// the project.
+/// drawing the run's own panel and judging the picture, and each
+/// proposal ([`is_proposal_tool`]), which lands with its task and is
+/// undone with it. The store's panel writes are not.
 pub fn is_two_way_tool(tool: &str) -> bool {
-    is_read_tool(tool) || tool == tool_name(LOOK_TOOL)
+    is_read_tool(tool) || tool == tool_name(LOOK_TOOL) || is_proposal_tool(tool)
+}
+
+/// Whether `tool`, as a stage names it, is one of the store's proposals
+/// (`items__propose_create`): a change the run stages on its desk, held to
+/// the desk's scope, that reaches the project only when its task lands and
+/// is undone with it.
+pub fn is_proposal_tool(tool: &str) -> bool {
+    tool.starts_with(&tool_name("propose_"))
 }
 
 /// Every tool's spec, each marked (`annotations.readOnlyHint`) by whether

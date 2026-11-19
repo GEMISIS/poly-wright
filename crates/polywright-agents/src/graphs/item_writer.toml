@@ -27,8 +27,11 @@ title = "PolyWright item writer"
 description = "Makes or changes the project's items from other items or from words: copies one into a new item or onto another, of its kind or another, and fills fields and links"
 entry = "write"
 
+# Its own propose tools go without asking: what they propose is held to the
+# desk's scope, placed when the run ends and undone in History like any
+# task, and the task itself was started as the user's autonomy says.
 # A `deny` cannot be lifted by `--allow` or `--yolo`.
-tool_permissions = { read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+tool_permissions = { items__propose_copy = "allow", items__propose_create = "allow", items__propose_set_field = "allow", items__propose_link = "allow", items__propose_unlink = "allow", read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
 
 [[graph.inputs]]
 name = "task"

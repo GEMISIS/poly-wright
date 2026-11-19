@@ -170,6 +170,26 @@ fn the_verdict_says_what_it_judges_and_what_never_fails_it_alone() {
 }
 
 #[test]
+fn a_usable_take_that_misses_a_detail_passes_with_the_miss_listed() {
+    // Live, a storyboard frame that was the scene asked for was failed over
+    // a gesture, and one that held as it would land over the size its model
+    // drew it at: each cost the user the run and left the part empty.
+    for must in [
+        "Four things never fail it by themselves",
+        "details of the request that a picture, sound or clip misses",
+        "pass and list each miss in `findings`",
+        "Only a take that is unusable, or of something else, fails.",
+        "A part items__check_made says holds, holds its contract as it will land",
+        "its size, format or channels as its model made it are never a finding",
+    ] {
+        assert!(
+            VERDICT_SCOPE.contains(must),
+            "{must:?} missing from {VERDICT_SCOPE}"
+        );
+    }
+}
+
+#[test]
 fn each_example_is_an_answer_its_schema_takes() {
     let code = CodeReport::example();
     assert!(CodeReport::parse(&code).is_ok(), "{code}");

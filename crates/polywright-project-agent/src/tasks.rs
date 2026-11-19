@@ -1020,6 +1020,10 @@ impl Service {
         // A run that ended is not a task that did its job: a project agent
         // whose own check failed, or that landed none of the media its
         // graph makes, failed.
+        // But a part that landed holding its contract is kept, with what
+        // its agent's own check found said first.
+        let held = !kept.checked.sound.is_empty() && kept.checked.findings.is_empty();
+        crate::self_check::keep_held(&mut result, held);
         let status = self.judged(&record, status, &result, kept.missing.clone());
         let changed = self
             .lander
