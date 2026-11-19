@@ -104,17 +104,6 @@ pub fn confirm_popover_keep(
     popover(anchor, open, confirm, Some(RectAlign::BOTTOM_END), keep)
 }
 
-/// [`confirm_popover`] whose way out says `keep` rather than Cancel, lined
-/// up with `anchor`'s left edge, for a control at the left, such as Back.
-pub fn confirm_popover_keep_start(
-    anchor: &Response,
-    open: &mut bool,
-    confirm: Confirm<'_>,
-    keep: &str,
-) -> Option<bool> {
-    popover(anchor, open, confirm, None, keep)
-}
-
 /// How wide a confirmation popover is.
 const POPOVER_WIDTH: f32 = 320.0;
 

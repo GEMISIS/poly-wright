@@ -32,6 +32,7 @@ mod nav_room;
 mod panel_files;
 mod panels;
 mod permissions;
+mod planning;
 mod proposal;
 mod providers;
 mod refusals;
@@ -62,7 +63,7 @@ use egui::os::OperatingSystem;
 use egui::{Key, Modifiers, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use polywright_core::conversation::{ConversationKind, CreatorMode, Message};
+use polywright_core::conversation::{ConversationKind, Message};
 use polywright_core::launcher::{
     LauncherCommand, LauncherEndpoint, LauncherEvent, UserSetup, launcher_channel,
 };
@@ -131,10 +132,17 @@ pub(crate) fn sample_entries() -> Vec<Entry> {
     ]
 }
 
-/// What the first frame sends, for a project or for a new one.
-pub(crate) fn startup_commands(creator: bool) -> Vec<Command> {
-    let mut commands = vec![Command::LoadSummary];
-    commands.extend(first_commands(creator.then_some(CreatorMode::NewProject)));
+/// What the first frame sends, for a project or for one made a moment
+/// ago (`new`), whose `.polywright/` is written under its name first.
+pub(crate) fn startup_commands(new: bool) -> Vec<Command> {
+    let mut commands = Vec::new();
+    if new {
+        commands.push(Command::InitProjectState);
+        let named = ProjectManifest::named("todo-web");
+        commands.push(Command::SaveProjectConfig(named));
+    }
+    commands.push(Command::LoadSummary);
+    commands.extend(first_commands());
     commands
 }
 
@@ -807,9 +815,10 @@ fn the_first_frame_asks_for_everything_once_and_shows_it_loading() {
 }
 
 #[test]
-fn a_new_project_opens_on_the_project_creator() {
+fn a_new_project_opens_on_its_workspace_and_is_asked_what_it_is() {
+    use crate::views::conversation::start::{PLAN, WELCOME_TITLE};
     let _trace = tracing_guard();
-    let rig = Setup {
+    let mut rig = Setup {
         config: LaunchConfig {
             creator: true,
             ..config()
@@ -817,13 +826,35 @@ fn a_new_project_opens_on_the_project_creator() {
         ..Setup::default()
     }
     .build();
+    // Its `.polywright/` is written under its name, then everything loads.
     assert_eq!(rig.commands(), startup_commands(true));
-    assert_eq!(
-        first_commands(Some(CreatorMode::NewProject))[2],
-        Command::StartCreator(CreatorMode::NewProject)
-    );
-    assert!(rig.has_label("Create a project with an agent"));
-    assert!(rig.has_label("Step 2: Shape the approach (current)"));
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.emit(Event::Found(polywright_core::suggestion::Found::default()));
+    rig.harness.run();
+    // The workspace, with the Project Agent's chat open on its question.
+    assert!(rig.project_screen().ui_state.drawer_open);
+    assert!(rig.has_label(WELCOME_TITLE));
+    assert!(rig.has_label(PLAN));
+    assert!(rig.has_label("Back to projects"), "the workspace's toolbar");
+    assert!(rig.commands().is_empty(), "nothing starts on its own");
+}
+
+#[test]
+fn opening_a_project_starts_no_work() {
+    // Everything the first frame sends reads; planning and setting up
+    // wait for the user to ask.
+    for command in startup_commands(false) {
+        let starts = matches!(
+            command,
+            Command::StartCreator(_)
+                | Command::ContinueSetup
+                | Command::LookDeeper
+                | Command::InitProjectState
+                | Command::SaveProjectConfig(_)
+                | Command::SendMessage { .. }
+        );
+        assert!(!starts, "{command:?}");
+    }
 }
 
 /// The sandbox.

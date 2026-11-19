@@ -29,6 +29,19 @@ pub struct ProposePanelArgs {
     pub findings: Option<String>,
 }
 
+/// Project Agent: suggest a panel worth adding, shown to the user as a
+/// card they can add; it opens nothing.
+pub const SUGGEST_PANEL: &str = "suggest_panel";
+
+/// Arguments of [`SUGGEST_PANEL`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestPanelArgs {
+    /// What the panel is called, a few words.
+    pub title: String,
+    /// What it shows and why it would help, in a sentence.
+    pub why: String,
+}
+
 /// Arguments of [`SET_PROPOSAL`]: the proposal's brief, whole.
 pub type SetProposalArgs = polywright_core::panel_proposal::ProposalBrief;
 
@@ -71,6 +84,16 @@ mod tests {
         let dropped: DropPanelArgs = serde_json::from_str(r#"{"panel_id": "sprites"}"#).unwrap();
         assert_eq!(dropped.panel_id, "sprites");
         assert_eq!(PROPOSE_PANEL, "propose_panel");
+        assert_eq!(SUGGEST_PANEL, "suggest_panel");
+        let suggested: SuggestPanelArgs =
+            serde_json::from_str(r#"{"title": "Task board", "why": "What is left."}"#).unwrap();
+        assert_eq!(
+            suggested,
+            SuggestPanelArgs {
+                title: "Task board".to_owned(),
+                why: "What is left.".to_owned(),
+            }
+        );
         let asked: ProposePanelArgs = serde_json::from_str(r#"{"goal": "play the game"}"#).unwrap();
         assert_eq!(
             asked,

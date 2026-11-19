@@ -1,6 +1,7 @@
 //! The chat before its first message: the setup notice when something is
-//! missing, the project at a glance, what the Project Agent can help with,
-//! and starter prompts that send on a click.
+//! missing, the project at a glance, how it starts ([`start`]: what a new
+//! project is asked, what a look through an existing one found), what the
+//! Project Agent can help with, and starter prompts that send on a click.
 
 use eframe::egui::{self, Align, Layout, Ui};
 
@@ -8,6 +9,7 @@ use super::super::messages::icon_tile;
 use super::super::{Out, UiState, banners};
 use super::composer::model_connected;
 use super::send;
+use super::start::{self, Standing};
 use crate::icons::Icon;
 use crate::model::{Model, SummaryState};
 use crate::theme::{Text, Tone, colors, space};
@@ -32,15 +34,23 @@ pub(crate) const STARTERS: [&str; 4] = [
     "Find something to improve",
 ];
 
-/// Draw the empty chat. The Project Creator's interview starts on its own,
-/// so it shows only the setup notice.
+/// Draw the empty chat. Planning a project says what to write; a blank
+/// project is asked what it is, and nothing else yet.
 pub(crate) fn show(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
     banners::show(ui, &model.setup, ui_state);
     if model.conversation.kind.is_creator() {
-        return;
+        return start::planning(ui);
     }
     project(ui, model);
     ui.add_space(space::S24);
+    match start::standing(model) {
+        Standing::Blank => return start::welcome(ui, model, out),
+        Standing::Found => {
+            start::found(ui, model, ui_state, out);
+            ui.add_space(space::S24);
+        }
+        Standing::Under => {}
+    }
     help(ui);
     if model_connected(model) {
         ui.add_space(space::S24);

@@ -10,6 +10,7 @@
 
 pub(crate) mod composer;
 pub(crate) mod empty;
+pub(crate) mod start;
 
 use std::collections::BTreeMap;
 use std::time::SystemTime;
@@ -204,6 +205,14 @@ fn list(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, w
     pending(ui, model, ui_state);
     // Jobs asked for here wait last, where the user is reading.
     super::job_approval::cards(ui, model, out);
+    // A project still blank can be planned whole: offered after what was
+    // said, never in its way.
+    start::plan_offer(ui, model, ui_state, out);
+    // What is worth adding follows the conversation too, where the
+    // Project Agent's own suggestions arrive.
+    if model.conversation.kind == polywright_core::conversation::ConversationKind::ProjectAgent {
+        start::suggested(ui, model, ui_state, out);
+    }
     ui.add_space(space::S8);
 }
 
@@ -289,6 +298,19 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
         (MessageContent::Text { text }, Role::Agent) => messages::markdown(ui, text),
         (MessageContent::Text { text }, Role::System) => messages::system(ui, text),
         (MessageContent::Question(question), _) => {
+            // The Project Creator's plan reads as a plan, not as a wall of
+            // question text.
+            let review = crate::screens::creator::proposal::Review {
+                conversation,
+                id: shown.id,
+                change: &mut ui_state.plan_change,
+                outbox: &mut *out.outbox,
+                parts: model.plan.as_ref(),
+                left_out: &mut ui_state.plan_left_out,
+            };
+            if crate::screens::creator::proposal::in_chat(ui, question, review) {
+                return;
+            }
             let card = QuestionCard {
                 conversation,
                 id: shown.id,

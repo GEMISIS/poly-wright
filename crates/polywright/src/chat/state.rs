@@ -478,6 +478,9 @@ impl ChatState {
             | Event::AttachmentStaged { .. }
             | Event::AttachmentPicture { .. }
             | Event::Timeline(_)
+            | Event::Found(_)
+            | Event::Plan(_)
+            | Event::Planning(_)
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }

@@ -362,6 +362,10 @@ impl Service {
             messages: context::messages(&conversation.records),
             kind: conversation.kind,
         });
+        // A plan still waiting there comes with what can be left out of it.
+        if let Some(parts) = conversation.plan() {
+            self.emit(Event::Plan(parts));
+        }
     }
 
     /// OpenConversation: the open conversation, else the latest saved one,
@@ -382,6 +386,8 @@ impl Service {
             }
         };
         self.opened(&state, &id);
+        // A window opened again learns whether the project is being planned.
+        self.say_planning(&mut state, &id);
         drop(state);
         // What waits on the user shows each time, once the conversation is
         // there to anchor it, and news kept for the Project Agent reaches
@@ -421,21 +427,33 @@ impl Service {
         id
     }
 
-    /// StartCreator: the interview for a folder without project state. Once
-    /// the project is set up it is refused, and the Project Agent's
-    /// conversation opens instead. For a codebase that already exists, the
+    /// StartCreator: the interview that plans a project, asked for from the
+    /// Project Agent's chat. Once the project is set up it is refused, and
+    /// the Project Agent's conversation opens instead: an existing project
+    /// as soon as it has its `.polywright/`, a new one (which has it from
+    /// the start) once it was planned. For a codebase that already exists, the
     /// explorer maps it first ([`crate::explore`]), then the creator starts
     /// by reading the map: its first turn is asked for with
     /// [`READ_FIRST`](crate::creator::READ_FIRST),
     /// which the model sees and the transcript does not show, so the user's
     /// first sight of the interview is the summary. A new project's folder
     /// that already has files is mapped too, while the interview goes on.
+    /// In a project that has its state the interview runs beside the
+    /// Project Agent's conversation ([`crate::planning`]).
     pub(crate) fn start_creator(self: &Arc<Self>, mode: CreatorMode) {
-        if self.store.exists() {
+        // A project made a moment ago has its `.polywright/` already, and
+        // may still be planned once: until it was, nothing is set up.
+        let planned = mode == CreatorMode::ExistingProject || self.creation_record().is_some();
+        if self.store.exists() && planned {
             let id = self.open_conversation();
             return self.refuse(Subject::Conversation(id), ALREADY_SET_UP.to_string());
         }
+        // The Project Agent's conversation it was asked from stays beside it.
+        let beside = crate::waiting::news_home(&self.state());
         let id = self.new_conversation(ConversationKind::Creator(mode));
+        if self.store.exists() {
+            self.planning_started(&id, beside);
+        }
         match mode {
             CreatorMode::ExistingProject => self.explore(id, true),
             CreatorMode::NewProject if !self.scanned_map().is_empty() => self.explore(id, false),

@@ -196,6 +196,9 @@ impl Service {
             PROPOSE_PANEL => tools::parse(name, args, schema)
                 .and_then(|args: ProposePanelArgs| self.propose_panel(id, &args))
                 .map(Some),
+            polywright_backend::tools::SUGGEST_PANEL => tools::parse(name, args, schema)
+                .and_then(|args| self.suggest_panel(&args))
+                .map(Some),
             SET_PROPOSAL => tools::parse(name, args, schema)
                 .and_then(|args: SetProposalArgs| self.set_proposal(id, args))
                 .map(Some),

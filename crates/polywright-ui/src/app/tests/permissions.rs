@@ -907,8 +907,7 @@ fn escape_sets_the_dialog_aside_before_the_floating_drawer() {
     assert!(rig.project_screen().ui_state.drawer_open, "still open");
 }
 
-/// A new project's Project Creator, setting the project up, its scaffold
-/// running.
+/// A new project being set up from its chat, its scaffold running.
 fn generating() -> Rig {
     let mut rig = Setup {
         config: LaunchConfig {
@@ -970,11 +969,11 @@ fn the_scaffold_waits_for_your_ok_and_review_brings_the_request_back() {
         Some(&format!("Waiting for you: {first}")),
     ));
     ask(&mut rig, "t1", &prompt, Door::OneWay);
-    assert!(rig.has_label(TITLE), "over the Project Creator");
+    assert!(rig.has_label(TITLE), "over the workspace");
     assert!(rig.has_label("Scaffolder is working on “Scaffold the project” in todo-web."));
     rig.click(CLOSE);
     assert!(!rig.has_label(TITLE));
-    assert!(rig.has_label("Project Creator · waiting for you"));
+    assert!(rig.has_label("waiting for you"), "the setup card's tag");
     assert_eq!(
         row_value(&rig, "Set up the project: waiting for you"),
         WAITING_OK
@@ -984,7 +983,7 @@ fn the_scaffold_waits_for_your_ok_and_review_brings_the_request_back() {
         "no raw prompt"
     );
 
-    rig.click(REVIEW);
+    rig.reveal_and_click(REVIEW);
     assert!(rig.has_label(TITLE));
     rig.commands();
     rig.click("Allow");
@@ -1033,7 +1032,7 @@ fn the_live_view_s_coder_asking_to_run_a_command_holds_its_row() {
         WAITING_OK
     );
     // The coder's request is not the panels'.
-    rig.click(crate::screens::creator::generation::DETAILS);
+    rig.reveal_and_click(crate::screens::creator::generation::DETAILS);
     assert!(rig.has_label("Generate the workspace panels: running"));
 }
 
@@ -1058,7 +1057,7 @@ fn the_scaffolder_s_own_request_holds_the_scaffold_whatever_it_says() {
         Door::OneWay,
     );
     rig.click(CLOSE);
-    rig.click(crate::screens::creator::generation::DETAILS);
+    rig.reveal_and_click(crate::screens::creator::generation::DETAILS);
     assert!(
         rig.has_label("Set up the project: running"),
         "another agent's request is not the scaffold's"

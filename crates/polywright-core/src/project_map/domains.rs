@@ -39,6 +39,9 @@ pub struct DomainProfile {
     pub agents: &'static str,
     /// What not to suggest for it.
     pub avoid: &'static str,
+    /// The panels offered for it before any model has read the project:
+    /// each one's title, and what it shows.
+    pub starters: &'static [(&'static str, &'static str)],
 }
 
 /// How much one marker file counts, against one file of the domain's
@@ -79,6 +82,20 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "sprite and tile artists, a level designer, sound effects and music, and a coder \
                  for gameplay",
         avoid: "",
+        starters: &[
+            (
+                "Level editor",
+                "Lay out and edit the game's levels or maps.",
+            ),
+            (
+                "Sprite and asset board",
+                "Every sprite and asset, side by side.",
+            ),
+            (
+                "Run and build buttons",
+                "A button for each of the game's build and run commands.",
+            ),
+        ],
     },
     DomainProfile {
         id: "film",
@@ -103,6 +120,11 @@ pub const DOMAINS: [DomainProfile; 7] = [
                  lists, captions and subtitles, and a render step that exports with a command \
                  such as ffmpeg when it is installed",
         avoid: "source control, branches, commits, code review, builds and tests",
+        starters: &[
+            ("Footage library", "The clips, with their takes and notes."),
+            ("Cut list", "The edit as a cut list or timeline."),
+            ("Shot list", "Each shot, with where it stands."),
+        ],
     },
     DomainProfile {
         id: "music",
@@ -120,6 +142,14 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "a session organiser that names and tags takes, a lyric and arrangement helper, \
                  and a mixdown or mastering step that runs a command when one is installed",
         avoid: "source control, branches, commits, code review, builds and tests",
+        starters: &[
+            ("Sound library", "The takes and stems, playable in place."),
+            ("Track list", "Each track, with its status."),
+            (
+                "Mix and master exports",
+                "The exports, with what made them.",
+            ),
+        ],
     },
     DomainProfile {
         id: "visual_art",
@@ -146,6 +176,14 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "an illustrator or 3D artist that makes and varies pieces, and an export step \
                  that sizes and converts them",
         avoid: "source control, branches, commits, code review, builds and tests",
+        starters: &[
+            ("Gallery", "The work, with its versions."),
+            (
+                "Reference board",
+                "Mood and reference pictures in one place.",
+            ),
+            ("Exports", "The exports at each size."),
+        ],
     },
     DomainProfile {
         id: "research",
@@ -167,6 +205,14 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "a reader that summarises sources, an analyst that runs the notebooks or \
                  scripts, and a writer for the report",
         avoid: "",
+        starters: &[
+            ("Datasets", "Each dataset, with what it holds."),
+            (
+                "Analyses and results",
+                "The analyses, with their results and figures.",
+            ),
+            ("Sources", "The sources read, with notes on each."),
+        ],
     },
     DomainProfile {
         id: "software",
@@ -183,6 +229,17 @@ pub const DOMAINS: [DomainProfile; 7] = [
                  cover",
         avoid: "item tables, item editors and sample rows: a software project keeps no kinds \
                 or items unless it has real records or assets",
+        starters: &[
+            (
+                "Project parts",
+                "Its crates, packages or modules, with what each does.",
+            ),
+            ("Tests", "The tests, with their latest results."),
+            (
+                "Build and lint checks",
+                "A button for each of the project's checks.",
+            ),
+        ],
     },
     DomainProfile {
         id: "writing",
@@ -205,6 +262,14 @@ pub const DOMAINS: [DomainProfile; 7] = [
         agents: "an editor that reviews chapters, a continuity checker, and an export step that \
                  builds the book or script",
         avoid: "source control, branches, commits, code review, builds and tests",
+        starters: &[
+            ("Manuscript", "The chapters or scenes, with their status."),
+            ("Outline", "The outline, beside the draft."),
+            (
+                "Characters and notes",
+                "The cast and the notes kept on them.",
+            ),
+        ],
     },
 ];
 

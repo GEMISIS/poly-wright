@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{
-    CHECK_ENVIRONMENT, PROPOSE_VERSION_CONTROL, ProposedKind, ProposedSlot,
+    CHECK_ENVIRONMENT, PROPOSE_VERSION_CONTROL, ProposedKind, ProposedSlot, SUGGEST_PANEL,
+    SuggestPanelArgs,
 };
 use polywright_backend::{
     BackendError, Interaction, InteractionAnswer, InteractionKind, TaskEvent,
@@ -18,6 +19,7 @@ use polywright_core::kind::KindId;
 use polywright_core::project_map::{self, PROJECT_MAP_FILE, ProjectMap};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::suggestion::{Found, MAX_SUGGESTIONS, Reading};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{ActivityOutcome, Command, Event, MARKER_DIR, TaskId};
 use polywright_testkit::projects::{film_folder, rust_workspace};
@@ -28,8 +30,8 @@ use super::support::*;
 use crate::evidence::NOT_CODE;
 use crate::explore::{
     BASE_ITERATIONS, EXPLORE_FAILED, EXPLORE_TITLE, EXPLORING, ITERATIONS_PER_AREA, LOST,
-    MAX_ITERATIONS, NOT_A_MAP, NOT_NEEDED, PROJECT_MAP, READ_ONLY, SCAN_FRESH, TOO_LONG,
-    explore_task, report, scale,
+    MAX_ITERATIONS, NOT_A_MAP, NOT_NEEDED, PROJECT_MAP, READ_ONLY, SCAN_FRESH, SUGGESTED,
+    SUGGESTION_BLANK, TOO_LONG, explore_task, report, scale,
 };
 
 /// A graph for the explorer, enough to see it scaled.
@@ -551,4 +553,173 @@ fn an_explorer_the_backend_loses_track_of_is_abandoned() {
     assert!(failure(&events).ends_with(LOST), "{events:?}");
     // The scan's map stands.
     assert!(!unit.service.project_map().explored);
+}
+
+/// What a look through the project found, as the service says it next.
+fn found(h: &mut Harness) -> Found {
+    match h.next("what was found", &|e| matches!(e, Event::Found(_))) {
+        Event::Found(found) => found,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_look_through_a_folder_says_what_it_found_without_a_model() {
+    let rig = folder(film_folder, vec![stalled()], Vec::new());
+    let mut h = rig.start();
+    h.send(Command::LoadSuggestions);
+    let found = found(&mut h);
+    assert_eq!(found.headline, "This looks like a film and video project.");
+    assert_eq!(found.suggestions[0].title, "Footage library");
+    assert_eq!(found.reading, Reading::NotAsked);
+    // Nothing read it: no run, no turn, and nothing written.
+    assert!(h.rig.backend.started().is_empty());
+    assert!(h.requests(0).is_empty());
+    assert!(!h.rig.project.root.join(MARKER_DIR).exists());
+}
+
+#[test]
+fn looking_deeper_reads_the_project_and_says_what_it_found_again() {
+    let script = FakeTaskScript::Events(vec![finished(&workspace_report().to_string())]);
+    let rig = folder(rust_workspace, vec![script], Vec::new());
+    let mut h = rig.start();
+    h.send(Command::LookDeeper);
+    let first = found(&mut h);
+    assert_eq!(first.reading, Reading::Reading);
+    assert_eq!(first.headline, "This looks like a software project.");
+    let read = found(&mut h);
+    assert_eq!(read.reading, Reading::Read);
+    assert_eq!(read.headline, "Gears, a Rust workspace of two crates.");
+    assert_eq!(read.suggestions[0].title, "Crate");
+    // Asked again, the map the explorer read still speaks.
+    h.send(Command::LoadSuggestions);
+    assert_eq!(found(&mut h), read);
+}
+
+#[test]
+fn a_deeper_look_that_fails_leaves_what_the_scan_found() {
+    let refused = FakeTaskScript::Refuse(BackendError::Rejected("bad graph".to_string()));
+    let rig = folder(film_folder, vec![refused], Vec::new());
+    let mut h = rig.start();
+    // With a conversation open, the explorer's run is filed under it.
+    h.open();
+    h.send(Command::LookDeeper);
+    assert_eq!(found(&mut h).reading, Reading::Reading);
+    let after = found(&mut h);
+    assert_eq!(after.reading, Reading::NotAsked);
+    assert_eq!(after.headline, "This looks like a film and video project.");
+}
+
+#[test]
+fn an_explorer_keeps_reading_while_the_other_conversation_is_shown() {
+    let mut rig = Rig::with(
+        Vec::new(),
+        vec![stalled()],
+        BackendStatus::Ready {
+            version: "lev 1.0".to_string(),
+        },
+    );
+    rust_workspace(&rig.project.root);
+    rig.catalog.project_explorer.graph = explorer_graph();
+    let unit = rig.unit();
+    let creator = unit
+        .service
+        .new_conversation(ConversationKind::Creator(CreatorMode::NewProject));
+    // The project is planned in the interview, and the Project Agent's
+    // conversation is the one shown.
+    unit.service.planning_started(&creator, None);
+    unit.service
+        .show_conversation(polywright_core::plan::Side::Project);
+    assert_ne!(unit.service.state().current, Some(creator.clone()));
+    unit.service.state().explore_wait = Some(Duration::from_millis(50));
+    unit.service.explore(creator, false);
+    // Only its deadline stops it.
+    let events = unit.events();
+    assert!(failure(&events).ends_with(TOO_LONG), "{events:?}");
+}
+
+/// A folder nothing is put in.
+fn nothing(_: &std::path::Path) {}
+
+#[test]
+fn a_panel_the_project_agent_suggests_leads_what_was_found() {
+    let suggest = |id: &str, title: &str, why: &str| {
+        call(id, SUGGEST_PANEL, json!({"title": title, "why": why}))
+    };
+    let rig = folder(
+        film_folder,
+        Vec::new(),
+        vec![
+            calls(vec![
+                suggest("s1", "Shot list", "Every shot and where it stands."),
+                suggest("s2", "Shot list", "The shots again."),
+                suggest("s3", " ", "No title."),
+            ]),
+            reply("Three ideas are on screen."),
+        ],
+    );
+    let mut h = rig.start();
+    let open = h.open();
+    h.say(&open, "What would help?");
+    let first = found(&mut h);
+    let titles: Vec<&str> = first.suggestions.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles[..2], ["Shot list", "Footage library"]);
+    let shot_list = &first.suggestions[0];
+    assert_eq!(shot_list.id, "agent/shot-list");
+    assert_eq!(
+        shot_list.request,
+        "Add a panel for this project: Shot list. Every shot and where it stands."
+    );
+    assert_eq!(first.headline, "This looks like a film and video project.");
+    // Suggested again, it is said again and kept once.
+    assert_eq!(found(&mut h), first);
+    h.turn_finished();
+    // Each call is answered at once: nothing opened, nothing asked.
+    let second = &h.requests(2)[1];
+    assert_eq!(result_of(second, "s1"), (SUGGESTED.to_string(), false));
+    assert_eq!(result_of(second, "s2"), (SUGGESTED.to_string(), false));
+    assert_eq!(
+        result_of(second, "s3"),
+        (SUGGESTION_BLANK.to_string(), true)
+    );
+    // Asked for again, what was found still leads with it.
+    h.send(Command::LoadSuggestions);
+    assert_eq!(found(&mut h), first);
+    assert!(h.rig.backend.started().is_empty());
+    assert_eq!(h.count(&|e| question_of(e).is_some()), 0);
+    h.stop();
+}
+
+#[test]
+fn an_empty_folder_still_shows_what_the_project_agent_suggests_newest_kept() {
+    let unit = folder(nothing, Vec::new(), Vec::new()).unit();
+    // Its map says nothing: there is nothing in it yet.
+    unit.service.state().project_map = Some(ProjectMap::default());
+    for n in 0..MAX_SUGGESTIONS + 2 {
+        let args = SuggestPanelArgs {
+            title: format!("Panel {n}"),
+            why: "It would help.".to_string(),
+        };
+        assert_eq!(unit.service.suggest_panel(&args), Ok(SUGGESTED.to_string()));
+    }
+    let blank = SuggestPanelArgs {
+        title: "Panel".to_string(),
+        why: String::new(),
+    };
+    assert_eq!(
+        unit.service.suggest_panel(&blank),
+        Err(SUGGESTION_BLANK.to_string())
+    );
+    let events = unit.events();
+    let Some(Event::Found(found)) = events.last() else {
+        unreachable!("{events:?}")
+    };
+    // Nothing was found in the folder, and the suggestions are there.
+    assert!(found.headline.is_empty() && found.facts.is_empty());
+    let titles: Vec<&str> = found.suggestions.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["Panel 2", "Panel 3", "Panel 4", "Panel 5", "Panel 6"]
+    );
+    assert_eq!(found.suggestions.len(), MAX_SUGGESTIONS);
 }

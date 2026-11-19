@@ -136,6 +136,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         report_bug(),
         propose_structure(),
         proposal::propose_panel(),
+        proposal::suggest_panel(),
     ]
 }
 

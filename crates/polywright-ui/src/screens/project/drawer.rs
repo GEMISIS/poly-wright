@@ -15,6 +15,7 @@ use eframe::egui::{
     self, Align, Id, Layout, Margin, Order, Rect, Shadow, Ui, UiBuilder, emath::easing, pos2, vec2,
 };
 use polywright_core::Command;
+use polywright_core::plan::Side;
 
 use super::Ctx;
 use crate::icons::Icon;
@@ -23,7 +24,7 @@ use crate::theme::{Text, Tone, colors, motion, shell, space};
 use crate::views::messages::agent_name;
 use crate::views::{DrawerTab, Out, common, conversation};
 use crate::widgets::{
-    IconButton, Segment, SegmentNote, link, menu_item, more_menu, segmented_with,
+    IconButton, Segment, SegmentNote, link, menu_item, more_menu, segmented, segmented_with,
 };
 
 /// What the drawer's close button is called.
@@ -160,7 +161,9 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ui.add_space(space::S4);
     match ctx.ui_state.drawer_tab {
         DrawerTab::Chat => {
+            sides(ui, ctx);
             filed(ui, ctx);
+            crate::screens::creator::generation::show(ui, ctx);
             let mut out = Out { outbox: ctx.outbox };
             conversation::show(
                 ui,
@@ -172,6 +175,31 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             );
         }
         DrawerTab::Tasks => tasks::show(ui, ctx),
+    }
+}
+
+/// The two conversations of a project being planned, by name.
+pub(crate) const SIDES: [&str; 2] = ["Project", "Planning"];
+
+/// While the project is planned beside the Project Agent's conversation:
+/// which of the two the chat shows, and the way to the other. The
+/// interview goes on while the Project Agent's conversation shows.
+fn sides(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    if !ctx.model.planning {
+        return;
+    }
+    let shown = usize::from(ctx.model.conversation.kind.is_creator());
+    let mut chosen = shown;
+    ui.vertical_centered(|ui| {
+        segmented(ui, &mut chosen, &SIDES, "Conversation");
+    });
+    ui.add_space(space::S8);
+    if chosen != shown {
+        let side = match chosen {
+            0 => Side::Project,
+            _ => Side::Planning,
+        };
+        ctx.outbox.push(Command::ShowConversation(side));
     }
 }
 

@@ -19,7 +19,6 @@ use crate::menu::{
 };
 use crate::screens::Screen;
 use crate::screens::about::{self, About};
-use crate::screens::project::ProjectMode;
 use crate::screens::report::crash::{self as crash_prompt, Choice};
 use crate::screens::report::{self, Report};
 use crate::screens::settings::{self, SettingsSection};
@@ -198,7 +197,7 @@ impl PolyWrightApp {
         let project = match &self.screen {
             Screen::Start(_) => None,
             Screen::Project(project) => Some(ProjectMenu {
-                workspace: project.mode == ProjectMode::Workspace,
+                workspace: true,
                 drawer_open: project.ui_state.drawer_open,
                 nav_visible: !project.ui_state.nav_hidden,
                 panels: project.panel_items(),

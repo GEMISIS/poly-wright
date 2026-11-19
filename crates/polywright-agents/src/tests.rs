@@ -506,6 +506,25 @@ fn the_project_agent_has_no_way_to_write_a_panel() {
     assert!(
         instructions.contains("never dispatch the `panel_designer` for a new panel or a rework")
     );
+    // A panel worth having is offered as a card, never opened unasked.
+    let suggest = tools
+        .iter()
+        .find(|tool| tool.name == polywright_backend::tools::SUGGEST_PANEL)
+        .unwrap();
+    assert_eq!(suggest.parameters["required"], json!(["title", "why"]));
+    holds::<polywright_backend::tools::SuggestPanelArgs>(
+        tools,
+        polywright_backend::tools::SUGGEST_PANEL,
+        json!({"title": "Task board", "why": "What is left to do."}),
+    );
+    assert!(
+        instructions.contains("offer up to three panels with suggest_panel, one call each"),
+        "{instructions}"
+    );
+    assert!(
+        instructions.contains("A panel the user asks for directly still goes to propose_panel")
+    );
+    assert!(instructions.contains("\n- suggest_panel: offer a panel worth adding"));
 }
 
 #[test]
@@ -815,7 +834,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             RESTORE_PANEL,
             REPORT_BUG,
             PROPOSE_STRUCTURE,
-            PROPOSE_PANEL
+            PROPOSE_PANEL,
+            polywright_backend::tools::SUGGEST_PANEL
         ]
     );
     assert_eq!(

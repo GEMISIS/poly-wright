@@ -6,15 +6,13 @@
 //!   Open a folder), and the recent projects as cards, each with a "…" menu
 //!   ([`recent`]). Arrow keys move between cards and Enter opens one;
 //!   Cmd+N and Cmd+O (Ctrl elsewhere) start a project or open a folder.
-//! - **New project** ([`new_project`]): the Project Creator's first step,
-//!   the name, where it goes and a brief, in the creator's own frame, so
-//!   creating a project reads as one flow into the interview.
+//! - **New project** ([`new_project`]): the name and where it goes. The
+//!   project opens on its workspace as soon as it is created.
 //!
 //! The page queues [`LauncherCommand`]s in [`StartScreen::outbox`]; the
 //! shell sends them and applies what the launcher answers with
 //! [`StartScreen::apply`]. When a project it created opens, the shell takes
-//! the brief with [`StartScreen::take_created`] and sends it as the
-//! interview's first message.
+//! the name the user gave it with [`StartScreen::take_created`].
 
 pub(crate) mod home;
 pub(crate) mod new_project;
@@ -22,7 +20,6 @@ pub(crate) mod recent;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
 use polywright_core::launcher::{LauncherCommand, LauncherEvent, PickPurpose, ProjectCard};
@@ -58,7 +55,7 @@ pub(crate) enum StartPage {
     /// The title, the primary cards and the recent projects.
     #[default]
     Home,
-    /// The New project brief.
+    /// The New project page.
     NewProject(Box<NewProjectDraft>),
 }
 
@@ -67,8 +64,6 @@ pub(crate) enum StartPage {
 pub(crate) struct Created {
     /// The name the user gave it.
     pub(crate) name: String,
-    /// The brief, if they wrote one.
-    pub(crate) brief: Option<String>,
 }
 
 /// The start page's state.
@@ -95,13 +90,10 @@ pub(crate) struct StartScreen {
     /// The projects being set up in this window's background, by folder,
     /// as their cards show them; the shell refreshes it every frame.
     pub(crate) busy: BTreeMap<PathBuf, Busy>,
-    /// Which example brief the New project page shows in this window.
-    pub(crate) example: usize,
 }
 
 impl StartScreen {
-    /// A fresh start page, asking for the recent projects, with the first
-    /// example brief.
+    /// A fresh start page, asking for the recent projects.
     pub(crate) fn new() -> Self {
         Self {
             outbox: vec![LauncherCommand::LoadRecents],
@@ -109,14 +101,10 @@ impl StartScreen {
         }
     }
 
-    /// A fresh start page for a window that just opened, as [`Self::new`],
-    /// its example brief picked by the wall clock so windows vary; on the
-    /// New project page when `new_project` asks for it.
+    /// A fresh start page for a window that just opened, as [`Self::new`];
+    /// on the New project page when `new_project` asks for it.
     pub(crate) fn opened(new_project: bool) -> Self {
-        let since = SystemTime::now().duration_since(UNIX_EPOCH);
-        let example = since.map_or(0, |since| since.as_secs() as usize);
         let mut screen = Self::new();
-        screen.example = example;
         if new_project {
             screen.new_project();
         }
@@ -134,10 +122,7 @@ impl StartScreen {
     /// Show the New project page, keeping what it holds if it is open.
     pub(crate) fn new_project(&mut self) {
         if self.page == StartPage::Home {
-            self.page = StartPage::NewProject(Box::new(NewProjectDraft {
-                example: self.example,
-                ..NewProjectDraft::default()
-            }));
+            self.page = StartPage::NewProject(Box::default());
         }
     }
 
@@ -200,15 +185,13 @@ impl StartScreen {
     }
 
     /// The project the New project page created, now that it opens: its
-    /// name and brief. The page goes back home behind it.
+    /// name. The page goes back home behind it.
     pub(crate) fn take_created(&mut self) -> Option<Created> {
         let StartPage::NewProject(draft) = std::mem::take(&mut self.page) else {
             return None;
         };
-        let brief = draft.brief.trim();
         Some(Created {
             name: draft.name.trim().to_string(),
-            brief: (!brief.is_empty()).then(|| brief.to_string()),
         })
     }
 }
