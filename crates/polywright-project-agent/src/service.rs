@@ -117,6 +117,10 @@ pub(crate) struct State {
     /// session, by id: their name and why, which panels' `agent_status`
     /// sources show.
     pub(crate) failed_agents: BTreeMap<String, (String, String)>,
+    /// The agents the user accepted with a structure, by id: each is saved
+    /// when its design is done, with no second question
+    /// ([`crate::first_step`]).
+    pub(crate) accepted_agents: std::collections::BTreeSet<String>,
     /// How many times each design went back to the agent creator with its
     /// problems, by its call and agent ([`crate::designing`]).
     pub(crate) design_rounds: BTreeMap<String, u32>,

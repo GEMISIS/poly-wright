@@ -40,9 +40,16 @@ fn a_launch_allows_the_store_s_reads_a_stage_is_given_and_keeps_what_it_was_aske
         {"mode": "output"},
     ]}));
     let allow = allows(&graph, vec!["write_file".into(), "items__read_item".into()]);
+    // A proposal nothing marks goes with the reads: it lands with its task
+    // and is undone with it.
     assert_eq!(
         allow,
-        ["write_file", "items__read_item", "items__find_items"]
+        [
+            "write_file",
+            "items__read_item",
+            "items__find_items",
+            "items__propose_create"
+        ]
     );
     assert_eq!(allows(&json!({}), Vec::new()), Vec::<String>::new());
 }
@@ -189,6 +196,49 @@ fn nothing_goes_unasked_that_is_not_polywright_s_own_or_that_the_graph_does_not_
     let mut undeclared = graph;
     undeclared.as_object_mut().unwrap().remove("mcp_servers");
     assert_eq!(allows(&undeclared, Vec::new()), Vec::<String>::new());
+}
+
+#[test]
+fn the_item_writer_s_launch_lets_its_own_proposals_through_without_asking() {
+    // A live run at the default settings stalled on the item writer's
+    // `items__propose_create` asking: nobody watches a task's run to answer
+    // it, and what it proposes is held to its desk and placed with undo.
+    let catalog = polywright_agents::catalog();
+    let writer = catalog.specialist(polywright_agents::ITEM_WRITER_ID);
+    let mut graph = writer.expect("the item writer ships").graph.clone();
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(&mut graph, Path::new(PROGRAM), &site, Access::Propose);
+    crate::context_mcp::unmark(&mut graph);
+    // As the service launches it at the default settings: nothing asked for
+    // beyond what the graph itself lets go.
+    assert!(!polywright_core::settings::UserSettings::default().run_without_asking);
+    let allow = allows(&graph, Vec::new());
+    let reached = super::reached(&graph);
+    for propose in [
+        "items__propose_copy",
+        "items__propose_create",
+        "items__propose_set_field",
+        "items__propose_link",
+        "items__propose_unlink",
+    ] {
+        let name = propose.to_owned();
+        assert!(reached.contains(&name), "the writer is given {propose}");
+        assert!(allow.contains(&name), "{propose} in {allow:?}");
+    }
+    // Nothing it is given of the store's is left to ask.
+    let asks: Vec<&String> = reached
+        .iter()
+        .filter(|tool| tool.starts_with("items__") && !allow.contains(tool))
+        .collect();
+    assert!(asks.is_empty(), "{asks:?}");
+    // What it must never touch stays denied, which no launch lifts.
+    for denied in ["write_file", "edit_file", "shell", "bash"] {
+        assert_eq!(graph["tool_permissions"][denied], "deny", "{denied}");
+        assert!(!allow.contains(&denied.to_owned()), "{denied}");
+    }
 }
 
 #[test]

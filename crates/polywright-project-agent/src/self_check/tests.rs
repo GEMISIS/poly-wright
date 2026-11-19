@@ -145,3 +145,84 @@ fn a_report_held_before_the_verdict_s_scope_was_said_gets_it_once() {
     assert!(VERDICT_RULE.contains("`fail` when a check of it failed"));
     assert!(!OLDER_RULE.contains("a check of it failed"));
 }
+
+#[test]
+fn a_report_held_under_the_older_scope_is_moved_on_to_the_scope_never_given_two() {
+    // A saved agent's report stage kept the scope that failed a usable
+    // take over a missed detail: it gets the scope that passes one and
+    // lists the misses, in the older one's place, its own sections kept.
+    let lead = format!("{VERDICT_RULE} {VERDICT_SCOPE}");
+    assert_ne!(OLDER_SCOPE, VERDICT_SCOPE);
+    assert!(OLDER_SCOPE.contains("Three things never fail it"));
+    assert!(VERDICT_SCOPE.contains("Four things never fail it"));
+    let older = format!("{VERDICT_RULE} {OLDER_SCOPE} Sections: Made; Checks.");
+    let moved = held_instructions(&older);
+    assert_eq!(moved, format!("{lead} Sections: Made; Checks."));
+    assert!(!moved.contains("Three things never fail it"), "{moved}");
+    assert_eq!(
+        held_instructions(&format!("{VERDICT_RULE} {OLDER_SCOPE}")),
+        lead
+    );
+    // Under the rule's older words too.
+    let oldest = format!("{OLDER_RULE} {OLDER_SCOPE} Sections: Made; Checks.");
+    assert_eq!(
+        held_instructions(&oldest),
+        format!("{lead} Sections: Made; Checks.")
+    );
+    // Moved on once, it is left as it is.
+    assert_eq!(held_instructions(&moved), moved);
+}
+
+/// A usable picture was thrown away because its agent's own check found a
+/// detail off: a part that landed holding its contract is kept, and what
+/// the check found leads the summary.
+#[test]
+fn a_part_that_landed_holding_its_contract_is_kept_with_what_its_check_found() {
+    let failed = || {
+        let mut result = TaskResult {
+            summary: answer(
+                "fail",
+                &[(
+                    "frame's picture",
+                    "The wave is beside the path.",
+                    "Draw it over.",
+                )],
+            ),
+            ..TaskResult::default()
+        };
+        read(&mut result);
+        result
+    };
+    // Nothing landed that holds: the verdict stands.
+    let mut stands = failed();
+    keep_held(&mut stands, false);
+    assert!(failure(&stands).is_some());
+    assert_eq!(stands.summary, "## Made\nThe sheet.");
+    // It landed and holds: kept, a pass, its findings said first.
+    let mut kept = failed();
+    keep_held(&mut kept, true);
+    assert_eq!(failure(&kept), None);
+    assert_eq!(
+        kept.summary,
+        format!(
+            "{KEPT_TO_JUDGE}\nThe agent's own check of its work failed: frame's picture: The wave \
+             is beside the path (fix: Draw it over).\n\n\
+             ## Made\nThe sheet."
+        )
+    );
+    // A pass is left as it is, and so is an answer with no verdict.
+    let mut passed = TaskResult {
+        summary: answer("pass", &[]),
+        ..TaskResult::default()
+    };
+    read(&mut passed);
+    keep_held(&mut passed, true);
+    assert_eq!(passed.summary, "## Made\nThe sheet.");
+    let mut prose = TaskResult {
+        summary: "All good.".to_string(),
+        ..TaskResult::default()
+    };
+    keep_held(&mut prose, true);
+    assert_eq!(prose.summary, "All good.");
+    assert_eq!(failure(&prose).as_deref(), Some(NO_VERDICT));
+}

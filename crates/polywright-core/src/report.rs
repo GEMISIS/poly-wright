@@ -36,11 +36,17 @@ pub const WHOLE_IN_CONTENT: &str = "Submit one JSON object, written whole as the
 /// not have, code that could not read the map yet, and a parser no stage
 /// ran.
 pub const VERDICT_SCOPE: &str = "The verdict judges the part the task asked for, against the \
-    request and the part's stated contract; a part that breaks either fails. Three things never \
+    request and the part's stated contract; a part that breaks either fails. Four things never \
     fail it by themselves: a link the item does not have (make the part without it and say so \
     in the report); something outside the task's focus, such as code that does not read the \
-    part's format yet or another item's state (say it in the report, never as a finding); and a \
-    check that could not be run (say it was not run).";
+    part's format yet or another item's state (say it in the report, never as a finding); a \
+    check that could not be run (say it was not run); and details of the request that a \
+    picture, sound or clip misses (a gesture, a prop, the light): when what was made is the \
+    thing asked for and usable, pass and list each miss in `findings`, so the user gets it to \
+    judge, since a take thrown away costs them the run and leaves the part empty. Only a take \
+    that is unusable, or of something else, fails. A part items__check_made says holds, holds \
+    its contract as it will land: its size, format or channels as its model made it are never \
+    a finding.";
 
 /// What a task's run reported, in fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

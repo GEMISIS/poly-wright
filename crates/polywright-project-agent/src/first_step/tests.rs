@@ -308,6 +308,7 @@ fn a_proposal_is_checked_before_it_is_put_to_the_user() {
     let wrong = ProposeStructureArgs {
         summary: "s".into(),
         kinds: Vec::new(),
+        agents: Vec::new(),
         items: vec![
             item("ghost", "a"),
             item("character", "Bad Id"),
@@ -377,6 +378,7 @@ fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does
         args: ProposeStructureArgs {
             summary: " A platformer with slimes. ".into(),
             kinds: Vec::new(),
+            agents: Vec::new(),
             items: vec![
                 ProposedItem {
                     name: Some("Slime".into()),
@@ -783,4 +785,157 @@ fn accepting_kinds_makes_each_with_its_panel_whatever_order_they_link_in() {
     ] {
         assert!(result.contains(phrase), "{phrase:?} in {result}");
     }
+}
+
+/// A proposed agent that makes `kind`'s piece `slot`.
+fn agent(
+    (id, name): (&str, &str),
+    kind: &str,
+    slot: Option<&str>,
+) -> polywright_backend::tools::ProposedAgent {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "name": name,
+        "purpose": " Draws it from its notes. ",
+        "why": "it draws",
+        "produces": [{"kind": kind, "slot": slot}],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn proposed_agents_are_checked_for_their_ids_and_the_pieces_they_make() {
+    // A piece nobody makes stays empty, so a structure brings its agents;
+    // one that could not be saved, or that makes a piece no kind will have,
+    // goes back to the Project Agent before the user is asked.
+    let unit = setting_up(CreatorMode::NewProject);
+    let artist = crate::tests::kinds::artist();
+    unit.rig.store.inner.save_specialist(&artist).unwrap();
+    let frame = Some("frame");
+    let wrong = ProposeStructureArgs {
+        summary: "s".into(),
+        agents: vec![
+            agent(("Bad Id", "Painter"), "shot", frame),
+            agent(("coder", "Stand-in"), "shot", frame),
+            agent(("painter", "Painter"), "shot", frame),
+            agent(("painter", "Painter"), "shot", frame),
+            agent((&artist.id, "Artist"), "shot", frame),
+            agent(("ghost-maker", "Ghost maker"), "ghost", None),
+            agent(("clipper", "Clipper"), "shot", Some("clip")),
+        ],
+        ..ProposeStructureArgs::default()
+    };
+    let problems = unit.service.structure_problems(&wrong);
+    assert_eq!(
+        problems,
+        [
+            "the agent \"Painter\": its id \"Bad Id\" is not kebab-case of at most 40 characters.",
+            "the agent \"Stand-in\": its id \"coder\" is a built-in specialist's.",
+            "the agent painter is proposed twice",
+            "the agent storyboard-artist exists already; propose only agents the project lacks",
+            "the agent ghost-maker: It names ghost, which this project's kinds don't have.",
+            "the agent clipper: It names shot.clip, which this project's kinds don't have.",
+        ]
+    );
+    // An agent may make a piece of a kind proposed beside it, and agents
+    // alone are something to propose.
+    let mut film = movie();
+    film.agents = vec![agent(
+        ("frame-artist", "Frame artist"),
+        "frame",
+        Some("image"),
+    )];
+    assert_eq!(unit.service.structure_problems(&film), Vec::<String>::new());
+    let alone = ProposeStructureArgs {
+        summary: "s".into(),
+        agents: vec![agent(("painter", "Painter"), "shot", frame)],
+        ..ProposeStructureArgs::default()
+    };
+    assert_eq!(
+        unit.service.structure_problems(&alone),
+        Vec::<String>::new()
+    );
+    assert!(EMPTY_STRUCTURE.contains("agent"));
+}
+
+#[test]
+fn the_question_lists_the_agents_and_says_accepting_has_them_designed() {
+    let mut args = movie();
+    args.agents = vec![agent(
+        ("frame-artist", "Frame artist"),
+        "frame",
+        Some("image"),
+    )];
+    let question = structure_question(&StructureProposal { args: args.clone() }, "Film");
+    assert!(
+        question.prompt.contains(
+            "\n- shot: notes\n\nAgents:\n- Frame artist: Draws it from its notes.\n\nItems:\n- \
+             beat/the-date: The date\n\n"
+        ),
+        "{}",
+        question.prompt
+    );
+    // Accepting is the one question: it says each agent is designed at
+    // once and saved, so it never says nothing runs.
+    assert!(
+        question.prompt.ends_with(
+            "Accepting makes the kinds, each with a panel of its own, has each agent designed \
+             now and saved (an agent makes nothing until you ask it to) and saves the items \
+             (empty, for you and the agents to fill). Nothing else runs until you ask."
+        ),
+        "{}",
+        question.prompt
+    );
+    assert_eq!(
+        question.options[0].description,
+        "Make the kinds, design the agents and save the items."
+    );
+    args.kinds.clear();
+    args.items.clear();
+    assert_eq!(create_it(&args), "Design the agents.");
+}
+
+#[test]
+fn accepting_a_structure_has_its_agents_designed_as_ones_the_user_accepted() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let proposal = StructureProposal {
+        args: ProposeStructureArgs {
+            summary: "Shots, drawn.".into(),
+            agents: vec![agent(("painter", "Painter"), "shot", Some("frame"))],
+            ..ProposeStructureArgs::default()
+        },
+    };
+    let question = structure_question(&proposal, "Story");
+    unit.service
+        .structure_accepted(&home(), "s", &question, proposal, "Create it");
+    // The agent creator designs it, on a task of its own.
+    let started = unit.rig.backend.wait_started(1);
+    assert_eq!(started[0].title, "Design the Painter agent");
+    assert_eq!(started[0].specialist, unit.service.catalog.agent_creator.id);
+    // Accepting the structure accepted it: its design is saved with no
+    // second question, whatever the user's autonomy would ask.
+    assert!(unit.service.state().accepted_agents.contains("painter"));
+    unit.events();
+    let result = crate::context::history(&unit.rig.store.transcript(&home()))
+        .into_iter()
+        .find_map(|item| match item {
+            polywright_backend::TurnItem::ToolResult { id, output, .. } if id == "s" => {
+                Some(output)
+            }
+            _ => None,
+        })
+        .expect("the call's result");
+    assert!(
+        result.starts_with("The agents painter are being designed now, each on a task of its own."),
+        "{result}"
+    );
+    // One still being designed can't run yet, and the model is told so.
+    assert!(
+        result.contains("dispatch none of them in this turn"),
+        "{result}"
+    );
+    assert!(
+        result.ends_with("Nothing else was created or started."),
+        "{result}"
+    );
 }

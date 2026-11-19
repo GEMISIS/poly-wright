@@ -282,3 +282,136 @@ fn the_creator_hears_what_setting_the_project_up_settled() {
                 - Compose music: level -> sound, by the agent composer";
     assert_eq!(unit.service.setup_digest(), flow);
 }
+
+/// The text of the panel `id`, as `unit`'s project keeps it.
+fn panel_text(unit: &crate::tests::support::Unit, id: &str) -> String {
+    use polywright_core::panel::{PanelStorage, panel_path};
+    let path = panel_path(&unit.rig.project.root, PanelStorage::Committed, id);
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// A design the agent creator handed back for the agent `id`, one of a
+/// structure's, which draws shots' frames: who asked, and the design.
+fn drawn_by(home: &ConversationId, id: &str) -> (crate::tasks::Caller, ProjectSpecialist) {
+    let agent: polywright_backend::tools::ProposedAgent =
+        serde_json::from_value(json!({"id": id, "name": "Painter", "purpose": "p", "why": "w"}))
+            .unwrap();
+    let caller = crate::tasks::Caller {
+        conversation: home.clone(),
+        call: "s".to_string(),
+        after: crate::tasks::After::Starting(Box::new(agent)),
+    };
+    let design = ProjectSpecialist {
+        id: id.to_string(),
+        name: "Painter".to_string(),
+        ..crate::tests::kinds::artist()
+    };
+    (caller, design)
+}
+
+#[test]
+fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_button_shows() {
+    use crate::tests::support::Rig;
+    use panel_spec::arrange::{Area, Arrangement};
+    use polywright_core::panel_versions::ChangedBy;
+    // At the default settings an agent that changes things is proposed to
+    // the user; one they accepted with its structure is theirs already.
+    let rig = Rig::new(Vec::new());
+    crate::tests::kinds::with_story(&rig);
+    let unit = rig.unit();
+    let home = unit.service.open_conversation();
+    let shots = Arrangement {
+        id: "shots".to_owned(),
+        title: "Shots".to_owned(),
+        description: None,
+        layout: "columns".to_owned(),
+        areas: vec![Area::list("shot"), Area::item("shot")],
+    };
+    unit.service
+        .save_arrangement(&shots, ChangedBy::Agent, "made")
+        .unwrap();
+    assert!(!panel_text(&unit, "shots").contains("painter"));
+    unit.events();
+
+    unit.service
+        .state()
+        .accepted_agents
+        .insert("painter".to_string());
+    let (caller, design) = drawn_by(&home, "painter");
+    assert!(
+        !design.read_only,
+        "it changes things, so autonomy would ask"
+    );
+    unit.service.propose(&caller, design.clone(), String::new());
+    let events = unit.events();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::SpecialistProposed { .. })),
+        "no second question"
+    );
+    assert!(unit.service.project_specialist("painter").is_some());
+    let why: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::DecisionRecorded(record) => Some(record.rationale.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(why, [ACCEPTED_WITH_STRUCTURE]);
+    // The panel that shows the kind it makes was compiled again: its
+    // button is there, though no kind changed.
+    assert!(
+        panel_text(&unit, "shots").contains("painter"),
+        "{}",
+        panel_text(&unit, "shots")
+    );
+
+    // The acceptance is for that one design: the next agent, which no
+    // structure brought, is asked about as the settings say.
+    assert!(unit.service.state().accepted_agents.is_empty());
+    let (caller, second) = drawn_by(&home, "inker");
+    unit.service.propose(&caller, second, String::new());
+    let proposal = unit
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::SpecialistProposed { proposal, .. } => Some(proposal),
+            _ => None,
+        })
+        .expect("the inker is proposed");
+    assert!(unit.service.project_specialist("inker").is_none());
+    assert!(!panel_text(&unit, "shots").contains("inker"));
+    // Accepted, its button shows too; removed, it is gone again.
+    unit.service.accept_specialist(&proposal);
+    unit.events();
+    assert!(panel_text(&unit, "shots").contains("inker"));
+    unit.service.remove("inker");
+    unit.events();
+    let panel = panel_text(&unit, "shots");
+    assert!(
+        !panel.contains("inker") && panel.contains("painter"),
+        "{panel}"
+    );
+}
+
+#[test]
+fn an_agent_accepted_with_a_structure_that_cannot_be_saved_says_so() {
+    use crate::tests::support::Rig;
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    unit.service
+        .state()
+        .accepted_agents
+        .insert("painter".to_string());
+    unit.rig.store.fail.set("save_specialist");
+    let (caller, design) = drawn_by(&home, "painter");
+    unit.service.propose(&caller, design, String::new());
+    let said = crate::tests::support::notices(&unit.events());
+    assert!(
+        said.iter()
+            .any(|notice| notice.contains("Could not save the new specialist")),
+        "{said:?}"
+    );
+    assert!(unit.service.project_specialist("painter").is_none());
+}

@@ -206,6 +206,17 @@ impl Service {
 }
 
 impl Service {
+    /// The agent `agent` was saved or removed: compile again the panels that
+    /// show a kind it makes, so its button is there, or gone.
+    pub(crate) fn agent_panels(&self, agent: &polywright_core::specialist::ProjectSpecialist) {
+        let left: Vec<String> = agent
+            .produces
+            .iter()
+            .flat_map(|made| self.rearrange(made.kind.as_str()))
+            .collect();
+        tracing::debug!(agent = %agent.id, ?left, "the panels of an agent's kinds were compiled again");
+    }
+
     /// set_panel: compile the arrangement `args` gives and keep it as the
     /// panel of its id, and say what was made or changed, or what in it
     /// doesn't fit the project.

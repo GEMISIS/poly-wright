@@ -568,7 +568,7 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     assert!(
         text.starts_with(
             "- sprite's frame is kept as a picture of 64x64 pixels, pixel art, transparent \
-             background.\nDraw each picture as one subject"
+             background.\nA picture with a transparent background is one subject"
         ),
         "{text}"
     );
@@ -662,6 +662,13 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
         text.contains("covers its whole picture edge to edge"),
         "{text}"
     );
+    // A set's guide is the exception to the subject's, which it follows:
+    // its pieces are never taken for whole scenes, opaque as they are.
+    assert!(
+        text.ends_with(&format!("{CUTOUT_GUIDE} {ONE_PICTURE}{PIECES_GUIDE}")),
+        "{text}"
+    );
+    assert!(!text.contains(SCENE_GUIDE), "{text}");
     // The set's pieces are named with their looks.
     assert!(
         text.contains(
@@ -825,5 +832,92 @@ fn a_kind_line_says_a_kept_field_sets_nothing_when_the_spec_gives_no_such_value(
         text,
         "- song (Song); slot music takes audio/* (audio@1: loop true; each item sets loop by its \
          field `loop`); its field `length` sets nothing: the music part's spec gives no seconds\n"
+    );
+}
+
+/// A storyboard frame, held to the cut-out guide, came back as a child
+/// alone on flat magenta: a picture with no transparent background is a
+/// whole scene.
+#[test]
+fn a_picture_with_no_transparent_background_is_drawn_as_a_whole_scene() {
+    let rig = rig();
+    rig.store
+        .inner
+        .save_kind(
+            &toml::from_str(
+                "id = \"frame\"\nname = \"Frame\"\n[[parts]]\nname = \"picture\"\n\
+                 accepts = [\"image/*\"]\n\
+                 contract = \"image@1\"\nspec = { width = 1280, height = 720 }\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let unit = rig.unit();
+    let frames = KindRef {
+        kind: kind("frame"),
+        slot: None,
+    };
+    let text = unit
+        .service
+        .drawing_guide(vec![&frames], (None, None), &Map::new())
+        .unwrap();
+    assert!(
+        text.starts_with(
+            "- frame's picture is kept as a picture of 1280x720 pixels.\nA picture whose line \
+             names no transparent background is a whole scene"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("flat single-color background"), "{text}");
+    assert!(
+        text.ends_with("so don't draw it small or ask for the size."),
+        "{text}"
+    );
+}
+
+/// An agent that makes a scene and a cut-out is told how each is drawn,
+/// the scene first, and what holds for every picture once.
+#[test]
+fn an_agent_that_makes_a_scene_and_a_cut_out_is_told_how_to_draw_each() {
+    let rig = rig();
+    rig.store
+        .inner
+        .save_kind(
+            &toml::from_str(
+                "id = \"frame\"\nname = \"Frame\"\n[[parts]]\nname = \"picture\"\n\
+                 accepts = [\"image/*\"]\n\
+                 contract = \"image@1\"\nspec = { width = 1280, height = 720 }\n\
+                 [[parts]]\nname = \"prop\"\naccepts = [\"image/*\"]\n\
+                 contract = \"image@1\"\nspec = { width = 64, height = 64, alpha = true }\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let unit = rig.unit();
+    let frames = KindRef {
+        kind: kind("frame"),
+        slot: None,
+    };
+    let text = unit
+        .service
+        .drawing_guide(vec![&frames], (None, None), &Map::new())
+        .unwrap();
+    let scene = text.find(SCENE_GUIDE).expect("the scene guide");
+    let cutout = text.find(CUTOUT_GUIDE).expect("the cut-out guide");
+    assert!(scene < cutout, "{text}");
+    assert!(
+        text.ends_with(&format!("{SCENE_GUIDE} {CUTOUT_GUIDE} {ONE_PICTURE}")),
+        "{text}"
+    );
+    assert_eq!(text.matches(ONE_PICTURE).count(), 1, "{text}");
+    // Aimed at the cut-out alone, nothing is said of scenes.
+    let text = unit
+        .service
+        .drawing_guide(vec![&frames], (Some("prop"), None), &Map::new())
+        .unwrap();
+    assert!(!text.contains(SCENE_GUIDE), "{text}");
+    assert!(
+        text.ends_with(&format!("{CUTOUT_GUIDE} {ONE_PICTURE}")),
+        "{text}"
     );
 }

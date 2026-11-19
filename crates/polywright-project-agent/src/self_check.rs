@@ -42,6 +42,17 @@ const OLDER_RULE: &str = "Submit one JSON object, written whole as the text of \
     wrong; `report` is the report, in the sections below; `beyond_focus` lists each file \
     changed outside the focus and why.";
 
+/// The scope report stages were held to before [`VERDICT_SCOPE`] let a take
+/// that holds its contract pass with its misses listed: a stage saved under
+/// it is moved on to the scope, never given a second one
+/// ([`held_instructions`]).
+const OLDER_SCOPE: &str = "The verdict judges the part the task asked for, against the \
+    request and the part's stated contract; a part that breaks either fails. Three things never \
+    fail it by themselves: a link the item does not have (make the part without it and say so \
+    in the report); something outside the task's focus, such as code that does not read the \
+    part's format yet or another item's state (say it in the report, never as a finding); and a \
+    check that could not be run (say it was not run).";
+
 /// What a task comes to when its report gives no verdict.
 pub(crate) const NO_VERDICT: &str = "The agent's report gave no verdict on its own work, so \
     PolyWright can't tell whether it did the job.";
@@ -59,6 +70,7 @@ fn held_instructions(said: &str) -> String {
             let rest = said.strip_prefix(VERDICT_RULE);
             let rest = rest.or_else(|| said.strip_prefix(OLDER_RULE));
             let rest = rest.unwrap_or(said).trim_start();
+            let rest = rest.strip_prefix(OLDER_SCOPE).unwrap_or(rest).trim_start();
             match rest.is_empty() {
                 true => lead,
                 false => format!("{lead} {rest}"),
@@ -123,6 +135,27 @@ pub(crate) fn failure(result: &TaskResult) -> Option<String> {
         Some(TaskReport::Checked(report)) => report.failure(),
         _ if !result.artifacts.is_empty() => None,
         _ => Some(NO_VERDICT.to_string()),
+    }
+}
+
+/// What leads the summary of a task whose part was kept over its agent's
+/// own failing check.
+pub(crate) const KEPT_TO_JUDGE: &str = "Kept for you to judge, since it landed and holds its \
+    contract.";
+
+/// A project agent's failing verdict on a part that landed holding its
+/// contract (`held`) never throws the part away: the verdict becomes a
+/// pass, and the summary leads with what its check found, so the user sees
+/// the part and judges it. Live, a storyboard artist made a full, usable
+/// picture of a frame and failed it because a wave broke beside a path
+/// rather than over it; the run was paid for and the frame stayed empty.
+pub(crate) fn keep_held(result: &mut TaskResult, held: bool) {
+    let Some(found) = failure(result).filter(|_| held) else {
+        return;
+    };
+    if let Some(TaskReport::Checked(report)) = &mut result.report {
+        report.verdict = polywright_core::report::Verdict::Pass;
+        result.summary = format!("{KEPT_TO_JUDGE}\n{found}\n\n{}", result.summary);
     }
 }
 

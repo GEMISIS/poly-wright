@@ -560,6 +560,37 @@ fn check_capability_says_whether_its_own_model_handles_it_and_who_else_can() {
 }
 
 #[test]
+fn check_capability_holds_each_need_alone_and_answers_a_line_for_each() {
+    // Live, the Project Agent asked for a storyboard's pictures and its
+    // clips in one call and was told no model could make both: they are two
+    // agents' work, and no one model has to.
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let unit = rig.unit();
+    let conversation = ConversationId("conv_1".to_string());
+    let check = |needs: Vec<ContentNeed>| {
+        unit.service
+            .check_capability(&conversation, CheckCapabilityArgs { needs })
+            .unwrap()
+    };
+    let sees = ContentNeed {
+        purpose: None,
+        mime: "image/png".to_string(),
+        direction: Direction::Read,
+        why: String::new(),
+    };
+    let (seen, drawn) = (check(vec![sees.clone()]), check(vec![draws()]));
+    let both = check(vec![sees, draws()]);
+    assert_eq!(both, format!("{seen}\n{drawn}"));
+    // Neither line speaks for the other: Muse reads the picture and the
+    // brush draws one, though no model does both.
+    assert!(seen.contains("can read image/png"), "{seen}");
+    assert!(drawn.contains("can't write image/png"), "{drawn}");
+    assert!(!drawn.contains("can read image/png"), "{drawn}");
+}
+
+#[test]
 fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     let args = json!({
         "purpose": "Draw shots' frames in the project's style",

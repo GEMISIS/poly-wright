@@ -964,7 +964,7 @@ pub(crate) fn made_needs(
 }
 
 /// `agent` as a project specialist, enough to say what its kinds need.
-fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
+pub(crate) fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
     ProjectSpecialist {
         schema: SPECIALIST_SCHEMA,
         id: agent.id.clone(),

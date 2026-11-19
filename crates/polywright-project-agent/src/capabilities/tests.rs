@@ -1,6 +1,8 @@
 //! The pure parts of capability requests: statuses in words, offers made
 //! from the scout's findings, and the catalog as the scout reads it.
 
+use polywright_backend::tools::CheckCapabilityArgs;
+
 use super::*;
 
 fn need(mime: &str, direction: Direction) -> ContentNeed {

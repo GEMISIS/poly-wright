@@ -283,8 +283,12 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     assert!(!error, "{checked}");
     assert_eq!(checked["holds"], true);
     assert_eq!(checked["errors"], json!([]));
-    assert_eq!(checked["is"], "a 32x32 picture with an alpha channel");
+    // Its part keeps no transparency, so it is measured as it lands,
+    // without the channel its model drew it with.
+    assert_eq!(checked["is"], "a 32x32 picture without an alpha channel");
     assert_eq!(checked["unmeasured"], Value::Null);
+    // Only a picture is fitted: a sound is held as it was made.
+    assert_eq!(near["fits"], Value::Null);
     // A map is held to the tile set its level links to.
     let map = &wrong_files()[3];
     answered(&f, "one-map.json", Some(&map.bytes), None);
@@ -299,6 +303,58 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     std::fs::write(f.workspace.path().join(path), png_of(16, 16)).unwrap();
     let args = json!({"item": "tileset/meadow", "slot": "tiles", "path": path});
     assert_eq!(f.refused("propose_set_asset", args), "OutOfScope");
+}
+
+#[test]
+fn a_picture_made_at_another_size_is_held_as_landing_will_fit_it() {
+    // Live, a storyboard picture of 1360x768 was refused three times over
+    // for a 1280x720 part it would have landed in: the run's own check
+    // held it at the size its model drew it, which landing scales away.
+    use crate::tests::wrong_files::png_of;
+    let f = hop();
+    answered(&f, "frog.png", Some(&png_of(48, 48)), None);
+    let args = json!({"made": "frog.png", "item": "portrait/frog", "slot": "picture"});
+    let (checked, error) = f.call("check_made", args);
+    assert!(!error, "{checked}");
+    assert_eq!(checked["holds"], true, "{checked}");
+    assert_eq!(checked["errors"], json!([]));
+    assert_eq!(checked["mime"], "image/png");
+    // What it is, is the fitted picture; what it was made as is said, with
+    // why that is no finding.
+    assert_eq!(checked["is"], "a 32x32 picture without an alpha channel");
+    let fits = checked["fits"].as_str().unwrap();
+    assert!(
+        fits.starts_with(
+            "It was made as a 48x48 picture with an alpha channel. PolyWright has fitted it to \
+             its part's size, exactly as it does when the picture lands"
+        ),
+        "{fits}"
+    );
+    assert!(
+        fits.ends_with("the size it was made at is not a finding and needs no retry."),
+        "{fits}"
+    );
+}
+
+#[test]
+fn a_picture_that_cannot_be_fitted_does_not_hold_and_says_why() {
+    // Landing would not keep it, so the check never says it holds: what
+    // could not be fitted is said in `fits`, as landing says it.
+    let f = hop();
+    // A PNG cut off after its header: a picture by its type, and none
+    // that can be read.
+    let torn = &crate::tests::wrong_files::png_of(32, 32)[..24];
+    answered(&f, "torn.png", Some(torn), None);
+    let args = json!({"made": "torn.png", "item": "portrait/frog", "slot": "picture"});
+    let (checked, error) = f.call("check_made", args);
+    assert!(!error, "{checked}");
+    assert_eq!(checked["mime"], "image/png");
+    assert_eq!(checked["holds"], false, "{checked}");
+    let fits = checked["fits"].as_str().unwrap();
+    assert!(
+        fits.starts_with("PolyWright couldn't make it image/png"),
+        "{fits}"
+    );
 }
 
 #[test]

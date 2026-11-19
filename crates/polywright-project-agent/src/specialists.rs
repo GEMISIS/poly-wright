@@ -99,6 +99,16 @@ pub(crate) const RESOLVED_MODELS: &str = "resolved_models";
 /// ([`Service::setup_digest`]).
 pub(crate) const SETUP: &str = "setup";
 
+/// Why an agent was saved without asking, when the user's autonomy allows it.
+const ALLOWED_BY_AUTONOMY: &str = "The user's autonomy setting lets the Project Agent add \
+    it: it works in its own copy of the project, its changes land with undo, and it can be \
+    removed.";
+
+/// Why an agent was saved without asking, when its structure was accepted.
+const ACCEPTED_WITH_STRUCTURE: &str = "The user accepted it with the project's structure: \
+    it works in its own copy of the project, its changes land with undo, and it can be \
+    removed.";
+
 impl Service {
     /// create_specialist: run the agent creator as a task. Its design comes
     /// back to [`Service::designed`], and the call waits until it is saved
@@ -210,7 +220,9 @@ impl Service {
     ) {
         let id = &self.design_home(&self.state(), caller);
         let changes = !specialist.read_only;
-        if policy::accept_specialist(&self.preferences(), changes) {
+        // One the user accepted with a structure is theirs already.
+        let accepted = self.state().accepted_agents.remove(&specialist.id);
+        if accepted || policy::accept_specialist(&self.preferences(), changes) {
             if let Err(error) = self.store.save_specialist(&specialist) {
                 let problem = format!("Could not save the new specialist: {error}");
                 return self.answer_design(caller, problem, true);
@@ -227,20 +239,23 @@ impl Service {
                     id,
                     format!("Added the specialist \"{name}\""),
                     format!("Save the {kind}specialist \"{name}\" for this project"),
-                    "The user's autonomy setting lets the Project Agent add it: it works in its \
-                     own copy of the project, its changes land with undo, and it can be removed."
-                        .to_string(),
+                    match accepted {
+                        true => ACCEPTED_WITH_STRUCTURE,
+                        false => ALLOWED_BY_AUTONOMY,
+                    }
+                    .to_string(),
                     (DecisionCategory::Code, impact),
                     REMOVE_IT.to_string(),
                 ),
             );
             self.emit(Event::Agents(self.agent_summaries()));
+            self.agent_panels(&specialist);
             self.offer_panel_update();
-            let output = saved(
-                &specialist,
-                &routing,
-                "Saved it as an assumption, as the user's autonomy setting allows",
-            );
+            let how = match accepted {
+                true => "Saved it: the user accepted it with the structure",
+                false => "Saved it as an assumption, as the user's autonomy setting allows",
+            };
+            let output = saved(&specialist, &routing, how);
             return self.answer_design(caller, output, false);
         }
         let proposal = SpecialistProposalId::generate();
@@ -314,6 +329,7 @@ impl Service {
             proposal: proposal.clone(),
         });
         self.emit(Event::Agents(self.agent_summaries()));
+        self.agent_panels(&specialist);
         self.offer_panel_update();
         let output = saved(&specialist, &proposed.routing, "The user accepted it");
         self.answer_proposal(&proposed.caller, output);
@@ -408,6 +424,7 @@ impl Service {
         );
         self.record_decision(&mut self.state(), record);
         self.emit(Event::Agents(self.agent_summaries()));
+        self.agent_panels(&specialist);
     }
 
     /// The built-in specialists, then the project's own, each with the model
