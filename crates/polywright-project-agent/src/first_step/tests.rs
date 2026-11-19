@@ -307,6 +307,7 @@ fn a_proposal_is_checked_before_it_is_put_to_the_user() {
     );
     let wrong = ProposeStructureArgs {
         summary: "s".into(),
+        kinds: Vec::new(),
         items: vec![
             item("ghost", "a"),
             item("character", "Bad Id"),
@@ -375,6 +376,7 @@ fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does
     let proposal = StructureProposal {
         args: ProposeStructureArgs {
             summary: " A platformer with slimes. ".into(),
+            kinds: Vec::new(),
             items: vec![
                 ProposedItem {
                     name: Some("Slime".into()),
@@ -592,4 +594,193 @@ fn the_question_names_the_project_by_its_folder_before_it_has_a_manifest() {
         "{}",
         asked[0].prompt
     );
+}
+
+fn piece_arg(
+    name: &str,
+    holds: polywright_backend::tools::PieceType,
+) -> polywright_backend::tools::PieceArg {
+    polywright_backend::tools::PieceArg {
+        name: name.into(),
+        holds,
+        ..Default::default()
+    }
+}
+
+fn kind_arg(
+    id: &str,
+    name: &str,
+    pieces: Vec<polywright_backend::tools::PieceArg>,
+) -> polywright_backend::tools::SetKindArgs {
+    polywright_backend::tools::SetKindArgs {
+        kind: id.into(),
+        name: Some(name.into()),
+        pieces,
+        ..Default::default()
+    }
+}
+
+fn movie() -> ProposeStructureArgs {
+    use polywright_backend::tools::{PieceArg, PieceType};
+    ProposeStructureArgs {
+        summary: "A short film.".into(),
+        // The frame is listed before the beat it links to.
+        kinds: vec![
+            kind_arg(
+                "frame",
+                "Frame",
+                vec![
+                    piece_arg("name", PieceType::ShortText),
+                    PieceArg {
+                        kind: Some("beat".into()),
+                        ..piece_arg("beat", PieceType::Link)
+                    },
+                    PieceArg {
+                        accepts: vec!["image/*".into()],
+                        ..piece_arg("image", PieceType::File)
+                    },
+                ],
+            ),
+            kind_arg(
+                "beat",
+                "Beat",
+                vec![
+                    piece_arg("name", PieceType::ShortText),
+                    piece_arg("screenplay", PieceType::LongText),
+                ],
+            ),
+            polywright_backend::tools::SetKindArgs {
+                kind: "shot".into(),
+                pieces: vec![piece_arg("notes", PieceType::LongText)],
+                ..Default::default()
+            },
+        ],
+        items: vec![ProposedItem {
+            name: Some("The date".into()),
+            ..item("beat", "the-date")
+        }],
+        ..ProposeStructureArgs::default()
+    }
+}
+
+#[test]
+fn proposed_kinds_are_checked_together_and_shown_with_their_pieces() {
+    use polywright_backend::tools::{PieceArg, PieceType};
+    let unit = setting_up(CreatorMode::NewProject);
+    assert!(
+        unit.service.structure_problems(&movie()).is_empty(),
+        "{:?}",
+        unit.service.structure_problems(&movie())
+    );
+    let question = structure_question(&StructureProposal { args: movie() }, "Film");
+    assert!(
+        question.prompt.contains(
+            "\n\nKinds:\n- Frame: name, beat, image\n- Beat: name, screenplay\n- shot: notes"
+        ),
+        "{}",
+        question.prompt
+    );
+    assert!(
+        question.prompt.contains(
+            "Accepting makes the kinds, each with a panel of its own and saves the items"
+        ),
+        "{}",
+        question.prompt
+    );
+
+    let mut wrong = movie();
+    wrong.kinds = vec![
+        kind_arg(
+            "scene",
+            "Scene",
+            vec![piece_arg("Bad Name", PieceType::ShortText)],
+        ),
+        kind_arg(
+            "prop",
+            "Prop",
+            vec![PieceArg {
+                kind: Some("nowhere".into()),
+                ..piece_arg("place", PieceType::Link)
+            }],
+        ),
+        kind_arg("empty", "Empty", Vec::new()),
+        kind_arg("task", "Task", Vec::new()),
+    ];
+    wrong.items = vec![item("empty", "one")];
+    let said = unit.service.structure_problems(&wrong).join("\n");
+    assert!(
+        said.contains("the kind \"scene\": a piece's name is"),
+        "{said}"
+    );
+    assert!(said.contains("nowhere"), "{said}");
+    assert!(!said.contains("empty/one"), "{said}");
+    assert!(
+        said.contains("the kind \"task\": task is one of PolyWright's own kinds"),
+        "{said}"
+    );
+    let question = structure_question(&StructureProposal { args: wrong }, "Film");
+    assert!(
+        question.prompt.contains("\n- Empty\n"),
+        "{}",
+        question.prompt
+    );
+}
+
+#[test]
+fn accepting_kinds_makes_each_with_its_panel_whatever_order_they_link_in() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let mut args = movie();
+    args.kinds.push(kind_arg(
+        "ghost",
+        "Ghost",
+        vec![polywright_backend::tools::PieceArg {
+            kind: Some("nowhere".into()),
+            ..piece_arg("haunts", polywright_backend::tools::PieceType::Link)
+        }],
+    ));
+    let proposal = StructureProposal { args };
+    let question = structure_question(&proposal, "Film");
+    unit.service
+        .structure_accepted(&home(), "s", &question, proposal, "Create it");
+    let kinds: Vec<String> = unit
+        .rig
+        .store
+        .inner
+        .load_kinds()
+        .unwrap()
+        .into_iter()
+        .map(|kind| kind.id.to_string())
+        .collect();
+    for made in ["beat", "frame"] {
+        assert!(kinds.contains(&made.to_string()), "{made} in {kinds:?}");
+    }
+    assert!(!kinds.contains(&"ghost".to_string()));
+    let key = ItemKey::parse("beat/the-date").unwrap();
+    let date = unit
+        .rig
+        .store
+        .inner
+        .load_item(&key)
+        .unwrap()
+        .expect("the date");
+    assert_eq!(date.fields["name"], "The date");
+    let result = crate::context::history(&unit.rig.store.transcript(&home()))
+        .into_iter()
+        .find_map(|item| match item {
+            polywright_backend::TurnItem::ToolResult { id, output, .. } if id == "s" => {
+                Some(output)
+            }
+            _ => None,
+        })
+        .expect("the call's result");
+    for phrase in [
+        "Made the kind Beat. Its pieces: name (short text), screenplay (long text). It has a panel of its own, \"beat\".",
+        "Made the kind Frame.",
+        "Changed the kind Shot.",
+        "The kind ghost was not made: ",
+        "write it with set_panel in this turn",
+        "Items saved: beat/the-date.",
+    ] {
+        assert!(result.contains(phrase), "{phrase:?} in {result}");
+    }
 }

@@ -2,7 +2,7 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::SET_KIND;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::kinds::CONTRACTS;
 use super::spec;
@@ -36,8 +36,6 @@ fn component_help() -> String {
 
 /// The `set_kind` tool.
 pub(crate) fn set_kind() -> ToolSpec {
-    let text = |description: &str| json!({"type": "string", "description": description});
-    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
     spec(
         SET_KIND,
         "Make a kind, or change one the project has. A kind is a type of thing the project \
@@ -53,7 +51,16 @@ pub(crate) fn set_kind() -> ToolSpec {
          something in loses that, so it is refused until the user has agreed and you pass \
          `drop_values`. The result lists the kind's pieces as they now are, or says why \
          nothing changed.",
-        json!({
+        parameters(),
+    )
+}
+
+/// What a kind is made or changed from: `set_kind`'s parameters, which a
+/// proposed structure's kinds are written as too.
+pub(crate) fn parameters() -> Value {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    json!({
             "type": "object",
             "properties": {
                 "kind": text("The kind's id: lowercase letters, digits, - and _, starting with a letter, such as \"frame\". One the project has is changed; a new id makes a kind."),
@@ -94,6 +101,5 @@ pub(crate) fn set_kind() -> ToolSpec {
             },
             "required": ["kind"],
             "additionalProperties": false
-        }),
-    )
+    })
 }

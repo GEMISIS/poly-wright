@@ -13,8 +13,9 @@ pub(super) fn propose_structure() -> ToolSpec {
     spec(
         PROPOSE_STRUCTURE,
         "When the user describes what they are making rather than asking for one thing: propose \
-         its structure from their description, as the items to make first, the panels to build \
-         and the first tasks. The user approves first: accepting saves the items empty, opens one proposal for the \
+         its structure from their description, as the kinds it keeps, the items to make \
+         first, the panels to build and the first tasks. The user approves first: accepting \
+         makes the kinds, each with a working panel of its own, saves the items empty, opens one proposal for the \
          panels proposed (the Panel Proposer drafts each with the user, who builds them from its \
          window), and lists the tasks for the user to start one \
          by one; nothing else is created or run. Call it once per proposal, as the last call of your turn; if the user \
@@ -26,9 +27,14 @@ pub(super) fn propose_structure() -> ToolSpec {
                     "type": "string",
                     "description": "What is being made, in a sentence or two the user reads before approving."
                 },
+                "kinds": {
+                    "type": "array",
+                    "description": "What the project keeps, when it has no place for it yet: each kind to make, or pieces to add to one it has, written exactly as set_kind takes it (a beat with its name, summary and screenplay; a frame with its beat, its picture and its shot notes). List a kind before the kinds that link to it. Each new kind gets a working panel of its own when the user accepts, so propose no panel for it.",
+                    "items": super::set_kind::parameters()
+                },
                 "items": {
                     "type": "array",
-                    "description": "The items to make first, in order: the few the user named or the work needs to start, each of one of the project's kinds, with no parts (the agents and editors fill those later).",
+                    "description": "The items to make first, in order: the few the user named or the work needs to start, each of one of the project's kinds or of the kinds proposed here, with no parts (the agents and editors fill those later).",
                     "items": {
                         "type": "object",
                         "properties": {

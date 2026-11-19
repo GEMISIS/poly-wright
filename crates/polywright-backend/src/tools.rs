@@ -73,6 +73,10 @@ pub const PROPOSE_STRUCTURE: &str = "propose_structure";
 pub struct ProposeStructureArgs {
     /// What is being made, in a sentence or two the user reads first.
     pub summary: String,
+    /// The kinds to make, or to add pieces to, each as [`SetKindArgs`]
+    /// has it: what the project keeps, before any item of it.
+    #[serde(default)]
+    pub kinds: Vec<SetKindArgs>,
     /// The items to make first, in order.
     #[serde(default)]
     pub items: Vec<ProposedItem>,

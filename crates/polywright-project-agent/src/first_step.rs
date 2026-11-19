@@ -53,7 +53,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use polywright_backend::tools::{ProposeStructureArgs, SaveItemArgs};
+use polywright_backend::tools::{ProposeStructureArgs, SaveItemArgs, SetKindArgs};
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
@@ -118,7 +118,7 @@ pub(crate) const FIRST_TASKS: &str = "First tasks, when you're ready:";
 pub(crate) const START_ONE: &str = "Ask for one by name to start it.";
 
 /// Why a structure with nothing in it is refused.
-pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one item, panel or task";
+pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one kind, item, panel or task";
 
 /// The structure the Project Agent proposed, as the user was asked to
 /// confirm it.
@@ -229,16 +229,39 @@ impl Service {
     /// specialist nobody knows, or nothing at all.
     pub(crate) fn structure_problems(&self, args: &ProposeStructureArgs) -> Vec<String> {
         let mut problems = Vec::new();
-        if args.items.is_empty() && args.panels.is_empty() && args.tasks.is_empty() {
+        let nothing = args.kinds.is_empty()
+            && args.items.is_empty()
+            && args.panels.is_empty()
+            && args.tasks.is_empty();
+        if nothing {
             problems.push(EMPTY_STRUCTURE.to_string());
         }
-        let kinds: BTreeSet<String> = self
-            .store
-            .load_kinds()
-            .unwrap_or_default()
-            .iter()
-            .map(|kind| kind.id.to_string())
-            .collect();
+        // The kinds as they would be: the project's, with each proposed
+        // one planned on top, all checked together so they may link to
+        // each other.
+        let had = self.store.load_kinds().unwrap_or_default();
+        let mut would = had.clone();
+        for kind in &args.kinds {
+            let before = would
+                .iter()
+                .position(|known| known.id.as_str() == kind.kind);
+            match crate::kind_tools::planned(before.map(|at| &would[at]), kind) {
+                Ok(planned) => match before {
+                    Some(at) => would[at] = planned,
+                    None => would.push(planned),
+                },
+                Err(why) => problems.push(format!("the kind \"{}\": {why}", kind.kind)),
+            }
+        }
+        let (_, known) = KindCatalog::with_project(had);
+        let (_, found) = KindCatalog::with_project(would.clone());
+        problems.extend(
+            found
+                .iter()
+                .filter(|problem| !known.contains(problem))
+                .map(ToString::to_string),
+        );
+        let kinds: BTreeSet<String> = would.iter().map(|kind| kind.id.to_string()).collect();
         let mut seen = BTreeSet::new();
         for item in &args.items {
             let key = format!("{}/{}", item.kind, item.item);
@@ -322,6 +345,30 @@ impl Service {
     ) {
         self.decided(id, question, choice, DecisionStatus::Accepted);
         let args = proposal.args;
+        let mut lines = Vec::new();
+        // The kinds first, in the order given; one that links to a kind
+        // listed after it is tried once more when the rest are made.
+        let mut waiting: Vec<&SetKindArgs> = Vec::new();
+        for kind in &args.kinds {
+            match self.set_kind(kind) {
+                Ok(said) => lines.push(said),
+                Err(_) => waiting.push(kind),
+            }
+        }
+        for kind in waiting {
+            match self.set_kind(kind) {
+                Ok(said) => lines.push(said),
+                Err(why) => lines.push(format!("The kind {} was not made: {why}", kind.kind)),
+            }
+        }
+        if !args.kinds.is_empty() {
+            lines.push(
+                "Each new kind's panel works now. To show kinds together in one panel (a beat \
+                 with its frames), write it with set_panel in this turn, then say in a sentence \
+                 or two what the user can do."
+                    .to_string(),
+            );
+        }
         let (mut made, mut failed) = (Vec::new(), Vec::new());
         let kinds = self.store.load_kinds().unwrap_or_default();
         for item in &args.items {
@@ -360,7 +407,6 @@ impl Service {
                 Err(why) => failed.push(format!("{key}: {why}")),
             }
         }
-        let mut lines = Vec::new();
         if !made.is_empty() {
             lines.push(format!("Items saved: {}.", made.join(", ")));
         }
@@ -490,6 +536,25 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
         "Create this structure for {name}?\n\n{}",
         args.summary.trim()
     );
+    if !args.kinds.is_empty() {
+        let kinds: Vec<String> = args
+            .kinds
+            .iter()
+            .map(|kind| {
+                let called = kind.name.as_deref().unwrap_or(&kind.kind).trim();
+                let pieces: Vec<&str> = kind
+                    .pieces
+                    .iter()
+                    .map(|piece| piece.name.as_str())
+                    .collect();
+                match pieces.is_empty() {
+                    true => format!("- {called}"),
+                    false => format!("- {called}: {}", pieces.join(", ")),
+                }
+            })
+            .collect();
+        text.push_str(&format!("\n\nKinds:\n{}", kinds.join("\n")));
+    }
     if !args.items.is_empty() {
         let items: Vec<String> = args
             .items
@@ -572,6 +637,7 @@ pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
     let does = proposed(
         args,
         [
+            "makes the kinds, each with a panel of its own",
             "saves the items (empty, for you and the agents to fill)",
             "drafts the panels for you to look at before any is built",
             "lists the tasks for you to start one by one",
@@ -584,7 +650,12 @@ pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
 pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
     let does = joined(&proposed(
         args,
-        ["save the items", "draft the panels", "list the tasks"],
+        [
+            "make the kinds",
+            "save the items",
+            "draft the panels",
+            "list the tasks",
+        ],
     ));
     let mut chars = does.chars();
     let first: String = chars
@@ -595,9 +666,10 @@ pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
     format!("{first}{}.", chars.as_str())
 }
 
-/// Of `[items, panels, tasks]`, what `args` proposes.
-fn proposed(args: &ProposeStructureArgs, said: [&'static str; 3]) -> Vec<&'static str> {
+/// Of `[kinds, items, panels, tasks]`, what `args` proposes.
+fn proposed(args: &ProposeStructureArgs, said: [&'static str; 4]) -> Vec<&'static str> {
     let has = [
+        !args.kinds.is_empty(),
         !args.items.is_empty(),
         !args.panels.is_empty(),
         !args.tasks.is_empty(),
