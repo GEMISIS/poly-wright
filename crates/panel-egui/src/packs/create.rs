@@ -119,9 +119,10 @@ enum Linking {
 /// schema says it (a list of refs).
 fn takes_many(cx: &PackCx<'_>, kind: &str, link: &str) -> bool {
     let schema = cx.host.kind_schema(kind);
-    let property = schema.as_ref().and_then(|schema| schema.get("properties"));
-    let said = property.and_then(|properties| properties.get(link)?.get("type")?.as_str());
-    said == Some("array")
+    let properties = schema.as_ref().and_then(|schema| schema.get("properties"));
+    let property = properties.and_then(|properties| properties.get(link));
+    let said = property.and_then(|property| property.get("type"));
+    said.and_then(Value::as_str) == Some("array")
 }
 
 /// What the button `cx` attaches works on, with the picks in `state`.

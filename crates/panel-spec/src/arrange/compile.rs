@@ -806,7 +806,8 @@ impl<'a> Build<'a> {
             Takes::File => bind.asset = Some(piece.name.clone()),
             Takes::NamedFile => {
                 bind.asset = Some(piece.name.clone());
-                props.insert("label".to_owned(), json!(piece.label));
+                let label = props.entry("label".to_owned());
+                label.or_insert(json!(piece.label));
             }
             Takes::MapFile => {
                 props.insert("part".to_owned(), name);

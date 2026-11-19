@@ -25,6 +25,7 @@ fn text_is_told_by_its_type_whatever_its_case_or_parameters() {
         "application/yaml",
         "application/x-yaml",
         "application/toml",
+        "application/csv",
     ] {
         assert!(is_text(mime), "{mime}");
     }

@@ -723,6 +723,10 @@ fn a_link_to_many_keeps_its_button_once_the_picked_item_links_to_something() {
     assert!(harness.query_by_label("Add frames").is_none());
     click_row(&mut harness, "Ending");
     assert!(harness.query_by_label("Add frames").is_some());
+    // With no beat picked there is nothing to link a frame from.
+    let unpicked = HELD.replace("default: first", "default: none");
+    let harness = panel_harness(view_of(&unpicked, None), board(true), size);
+    assert!(harness.query_by_label("New frame").is_none());
 }
 
 /// A list of beats, and the frames that point at the picked one by their

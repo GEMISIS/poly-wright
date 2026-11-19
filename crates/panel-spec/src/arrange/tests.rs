@@ -1469,6 +1469,21 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
         json!({})
     );
     assert!(shown::options(&doc(), "view.text_doc", &catalog).is_empty());
+    // A file is called what its piece is, unless its component is told
+    // another name.
+    let mut model = odd();
+    let label = |model: &ArrangeModel| {
+        let spec = compiled(&automatic(&model.kinds[1], model), model);
+        part(&spec, "sound_effect_pack").props["label"].clone()
+    };
+    assert_eq!(label(&model), json!("Pack"));
+    let told = shown_by(
+        model.kinds[1].pieces[0].clone(),
+        "file",
+        json!({"label": "Sample pack", "size": 3}),
+    );
+    model.kinds[1].pieces[0] = told;
+    assert_eq!(label(&model), json!("Sample pack"));
 }
 
 #[test]

@@ -37,7 +37,8 @@ pub fn is_inline_json(mime: &str, size: u64) -> bool {
 pub const TEXT_HEAD: usize = 8 * 1024;
 
 /// Whether a part of media type `mime` is text whose start a slice
-/// carries: `text/*` (a CSV among them), JSON, YAML or TOML, in any case.
+/// carries: `text/*`, or JSON, YAML, TOML or CSV by its subtype, in any
+/// case.
 pub fn is_text(mime: &str) -> bool {
     let mime = mime.to_ascii_lowercase();
     let essence = mime.split(';').next().unwrap_or_default().trim();
@@ -45,7 +46,7 @@ pub fn is_text(mime: &str) -> bool {
         return false;
     };
     let format = subtype.rsplit(['+', '-', '.']).next().unwrap_or_default();
-    family == "text" || matches!(format, "json" | "yaml" | "toml")
+    family == "text" || matches!(format, "json" | "yaml" | "toml" | "csv")
 }
 
 /// What is known of one part of an item, in the item's part order: enough

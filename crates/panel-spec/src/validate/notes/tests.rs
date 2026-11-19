@@ -473,7 +473,7 @@ fn a_create_button_s_own_links_point_at_one_picked_item_of_the_link_s_kind() {
             .link("level", Some("level"))
             .link("source", None),
     );
-    let checked = |links: &str| -> Vec<crate::PanelError> {
+    let button = |params: &str| -> Vec<crate::PanelError> {
         let yaml = panel(SPLIT, CHANGE_BOTH)
             .replace(
                 "bind: {items: [tile]}",
@@ -482,8 +482,8 @@ fn a_create_button_s_own_links_point_at_one_picked_item_of_the_link_s_kind() {
             .replace(
                 "controllers: [{pack: ctl.select, into: tile}]",
                 &format!(
-                    "controllers: [{{pack: ctl.select, into: tile}}, {{pack: ctl.create, kind: \
-                     tile, links: {links}}}]"
+                    "controllers: [{{pack: ctl.select, into: tile}}, {{pack: ctl.create, \
+                     {params}}}]"
                 ),
             )
             .replace(
@@ -493,6 +493,7 @@ fn a_create_button_s_own_links_point_at_one_picked_item_of_the_link_s_kind() {
         let spec = parse_panel(&yaml).unwrap();
         crate::validate::validate(&spec, &Catalog::builtin(), &model)
     };
+    let checked = |links: &str| button(&format!("kind: tile, links: {links}"));
     let found = |links: &str| -> Vec<String> {
         let all = checked(links).into_iter();
         all.map(|problem| problem.message).collect()
@@ -526,6 +527,11 @@ fn a_create_button_s_own_links_point_at_one_picked_item_of_the_link_s_kind() {
         found("{level: $tile}"),
         ["links: tile's link \"level\" points at a level, and $tile is a tile"]
     );
+    // A button that names no kind is told that, and nothing of links no
+    // kind can be asked about.
+    let kindless = button("links: {nope: $level}");
+    assert_eq!(kindless.len(), 1, "{kindless:#?}");
+    assert!(kindless[0].message.contains("\"kind\""), "{kindless:#?}");
 }
 
 #[test]
