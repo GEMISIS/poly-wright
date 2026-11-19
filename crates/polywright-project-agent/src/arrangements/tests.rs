@@ -1,0 +1,221 @@
+//! Arrangements compiled against the project and kept as its panels.
+
+use panel_spec::arrange::{Area, Arrangement};
+use polywright_backend::tools::{PieceArg, PieceType, SetKindArgs};
+use polywright_core::panel_versions::ChangedBy;
+use polywright_core::store::StateStore;
+
+use crate::tests::kinds::*;
+use crate::tests::support::*;
+
+fn story() -> Unit {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.unit()
+}
+
+fn arrangement(id: &str, areas: Vec<Area>) -> Arrangement {
+    Arrangement {
+        id: id.to_owned(),
+        title: "Shots".to_owned(),
+        description: None,
+        layout: "columns".to_owned(),
+        areas,
+    }
+}
+
+fn shots() -> Arrangement {
+    arrangement("shots", vec![Area::list("shot"), Area::item("shot")])
+}
+
+fn listed(unit: &Unit) -> Vec<(String, bool)> {
+    unit.service
+        .store
+        .load_workspace()
+        .unwrap()
+        .views
+        .into_iter()
+        .map(|view| (view.id, view.accepted))
+        .collect()
+}
+
+fn making(kind: &str, name: &str) -> SetKindArgs {
+    SetKindArgs {
+        kind: kind.to_owned(),
+        name: Some(name.to_owned()),
+        pieces: vec![PieceArg {
+            name: "name".to_owned(),
+            holds: PieceType::ShortText,
+            ..PieceArg::default()
+        }],
+        ..SetKindArgs::default()
+    }
+}
+
+#[test]
+fn the_project_is_its_kinds_as_pieces_its_agents_and_its_commands() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    let mut command = item("command/build");
+    command
+        .fields
+        .insert("title".to_owned(), serde_json::json!("Build"));
+    {
+        use polywright_context::testing::Seed;
+        rig.store.inner.save_item(&command).unwrap();
+    }
+    let unit = rig.unit();
+    let model = unit.service.arrange_model().unwrap();
+    let kinds: Vec<&str> = model.kinds.iter().map(|kind| kind.id.as_str()).collect();
+    assert_eq!(kinds, ["character", "location", "shot"]);
+    let shot = model.kind("shot").unwrap();
+    let pieces: Vec<&str> = shot
+        .pieces
+        .iter()
+        .map(|piece| piece.name.as_str())
+        .collect();
+    assert_eq!(
+        pieces,
+        ["title", "characters", "location", "frame", "boards"]
+    );
+    assert_eq!(model.agents.len(), 1);
+    assert_eq!(model.agents[0].id, artist().id);
+    assert!(
+        model.agents[0]
+            .makes
+            .contains(&("shot".to_owned(), "frame".to_owned())),
+        "{:?}",
+        model.agents[0].makes
+    );
+    assert_eq!(model.commands, ["build"]);
+
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.arrange_model().is_err());
+}
+
+#[test]
+fn an_arrangement_is_compiled_kept_and_listed_accepted() {
+    let unit = story();
+    unit.service
+        .save_arrangement(&shots(), ChangedBy::Agent, "made")
+        .unwrap();
+    assert_eq!(listed(&unit), [("shots".to_owned(), true)]);
+    assert_eq!(unit.service.arrangements(), [shots()]);
+    assert!(unit.service.panel_state("shots").is_some());
+
+    // Saved again, it replaces the panel it made.
+    let mut retitled = shots();
+    retitled.title = "Every shot".to_owned();
+    unit.service
+        .save_arrangement(&retitled, ChangedBy::Agent, "retitled")
+        .unwrap();
+    assert_eq!(listed(&unit).len(), 1);
+    assert_eq!(unit.service.arrangements()[0].title, "Every shot");
+}
+
+#[test]
+fn an_arrangement_that_does_not_compile_says_why_and_keeps_nothing() {
+    let unit = story();
+    let bad = arrangement("scenes", vec![Area::list("scene")]);
+    let why = unit
+        .service
+        .save_arrangement(&bad, ChangedBy::Agent, "made")
+        .unwrap_err();
+    assert!(why.contains("scene"), "{why}");
+    assert!(listed(&unit).is_empty());
+    assert!(unit.service.arrangements().is_empty());
+
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .save_arrangement(&shots(), ChangedBy::Agent, "made")
+            .is_err()
+    );
+}
+
+#[test]
+fn a_new_kind_gets_a_panel_of_its_own_and_a_changed_one_s_panels_follow() {
+    let unit = story();
+    let said = unit.service.set_kind(&making("beat", "Beat")).unwrap();
+    assert_eq!(
+        said,
+        "Made the kind Beat. Its pieces: name (short text). It has a panel of its own, \"beat\"."
+    );
+    assert_eq!(listed(&unit), [("beat".to_owned(), true)]);
+    let before = unit.service.panel_hash("beat").unwrap();
+
+    let said = unit
+        .service
+        .set_kind(&SetKindArgs {
+            name: None,
+            pieces: vec![PieceArg {
+                name: "screenplay".to_owned(),
+                holds: PieceType::LongText,
+                ..PieceArg::default()
+            }],
+            ..making("beat", "Beat")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Changed the kind Beat. Its pieces: name (short text), screenplay (long text)."
+    );
+    assert_eq!(listed(&unit).len(), 1);
+    assert_ne!(
+        unit.service.panel_hash("beat").unwrap(),
+        before,
+        "its panel shows the new piece"
+    );
+}
+
+#[test]
+fn a_kind_a_panel_already_shows_or_whose_panel_id_is_taken_gets_none() {
+    let unit = story();
+    unit.service
+        .save_arrangement(&shots(), ChangedBy::Agent, "made")
+        .unwrap();
+    assert_eq!(unit.service.automatic_panel("shot"), Ok(None));
+    assert_eq!(unit.service.automatic_panel("nothing"), Ok(None));
+    assert_eq!(
+        unit.service.automatic_panel("location"),
+        Ok(Some("location".to_owned()))
+    );
+    // A panel of that id made some other way is left alone.
+    std::fs::remove_dir_all(unit.rig.project.root.join(".polywright/arrangements")).unwrap();
+    assert_eq!(unit.service.automatic_panel("location"), Ok(None));
+}
+
+#[test]
+fn an_arrangement_a_change_breaks_keeps_its_panel_and_is_named() {
+    let unit = story();
+    let mut picked = shots();
+    picked.areas[1].show = Some(vec!["title".to_owned()]);
+    unit.service
+        .save_arrangement(&picked, ChangedBy::Agent, "made")
+        .unwrap();
+    let said = unit
+        .service
+        .set_kind(&SetKindArgs {
+            remove: vec!["title".to_owned()],
+            drop_values: true,
+            ..SetKindArgs {
+                kind: "shot".to_owned(),
+                ..SetKindArgs::default()
+            }
+        })
+        .unwrap();
+    assert!(
+        said.contains("The panel \"shots\" was left as it was: "),
+        "{said}"
+    );
+    assert!(unit.service.rearrange("character").is_empty());
+}
+
+#[test]
+fn a_new_kind_whose_panel_cannot_be_made_is_still_made() {
+    let unit = story();
+    unit.rig.store.fail.set("save_workspace");
+    let said = unit.service.set_kind(&making("beat", "Beat")).unwrap();
+    assert!(said.starts_with("Made the kind Beat."), "{said}");
+}

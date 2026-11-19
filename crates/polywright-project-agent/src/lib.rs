@@ -46,6 +46,7 @@ mod animate;
 mod answered;
 mod apply_buttons;
 mod approvals;
+mod arrangements;
 mod attachments;
 mod backend_problem;
 mod bare_names;

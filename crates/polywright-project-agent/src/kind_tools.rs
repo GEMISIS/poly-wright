@@ -113,12 +113,26 @@ impl Service {
         self.model()
             .apply(Envelope::new(register, project_agent(), Origin::System))
             .map_err(|refusal| format!("Nothing was changed: {}", refusal.panel_error().message))?;
-        let verb = match before {
-            Some(_) => "Changed",
-            None => "Made",
+        // Its panels follow: a new kind gets one of its own, and a changed
+        // kind's are compiled again. Neither is in the way of the kind.
+        let (verb, panels) = match before {
+            Some(_) => ("Changed", self.rearrange(id.as_str())),
+            None => {
+                let made = match self.automatic_panel(id.as_str()) {
+                    Ok(Some(panel)) => format!("It has a panel of its own, \"{panel}\"."),
+                    Ok(None) => String::new(),
+                    Err(why) => format!("It has no panel yet: {why}"),
+                };
+                ("Made", vec![made])
+            }
         };
+        let panels: String = panels
+            .iter()
+            .filter(|line| !line.is_empty())
+            .map(|line| format!(" {line}"))
+            .collect();
         Ok(format!(
-            "{verb} the kind {}. {}",
+            "{verb} the kind {}. {}{panels}",
             kind.name,
             pieces_line(&kind)
         ))

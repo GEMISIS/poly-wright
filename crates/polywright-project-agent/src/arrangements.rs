@@ -1,0 +1,213 @@
+//! Panels kept as arrangements ([`panel_spec::arrange`]): the small form a
+//! person or an agent writes, compiled here into the panel the workspace
+//! shows.
+//!
+//! An arrangement names kinds and pieces, never components or bindings, so
+//! it is compiled against the project as it is: its kinds as lists of
+//! pieces, the agents that make them and its commands
+//! ([`Service::arrange_model`]). Its source is kept in
+//! `.polywright/arrangements/<id>.yaml`, beside the panel compiled from it,
+//! and compiled again whenever a kind it shows changes
+//! ([`Service::rearrange`]): a piece added to a kind turns up in every
+//! panel that shows the kind whole.
+//!
+//! A kind made here gets a panel at once ([`Service::automatic_panel`]): a
+//! list of its items beside the selected one, with no agent run.
+
+use std::path::PathBuf;
+
+use panel_spec::arrange::{self, Area, ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement};
+use polywright_core::kind::{COMMAND, KindCatalog, KindId};
+use polywright_core::panel::PanelStorage;
+use polywright_core::panel_versions::ChangedBy;
+use polywright_core::project::MARKER_DIR;
+use polywright_core::worker::Event;
+use polywright_core::workspace::ViewSpec;
+
+use crate::service::Service;
+
+/// The folder, under `.polywright/`, arrangements are kept in.
+pub(crate) const ARRANGEMENTS_DIR: &str = "arrangements";
+
+impl Service {
+    /// The project as an arrangement is compiled against: its own kinds,
+    /// each a list of pieces, the project's agents with the pieces each
+    /// makes, and its commands.
+    pub(crate) fn arrange_model(&self) -> Result<ArrangeModel, String> {
+        let kinds = self
+            .store
+            .load_kinds()
+            .map_err(|error| format!("PolyWright couldn't read this project's kinds: {error}"))?;
+        let (catalog, _) = KindCatalog::with_project(kinds);
+        let kinds: Vec<ArrangeKind> = catalog
+            .kinds()
+            .into_iter()
+            .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
+            .map(|kind| ArrangeKind {
+                id: kind.id.to_string(),
+                name: kind.name.clone(),
+                pieces: kind.pieces(),
+            })
+            .collect();
+        let agents = self
+            .project_specialists()
+            .into_iter()
+            .map(|agent| ArrangeAgent {
+                makes: agent
+                    .produces
+                    .iter()
+                    .flat_map(|made| {
+                        made.slots(&catalog)
+                            .into_iter()
+                            .map(|slot| (made.kind.to_string(), slot.name.clone()))
+                    })
+                    .collect(),
+                id: agent.id,
+                name: agent.name,
+            })
+            .collect();
+        let commands = KindId::new(COMMAND)
+            .ok()
+            .and_then(|kind| self.store.load_items(&kind).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| item.id.0)
+            .collect();
+        Ok(ArrangeModel {
+            kinds,
+            agents,
+            commands,
+        })
+    }
+
+    /// Where the arrangement `id` is kept.
+    fn arrangement_path(&self, id: &str) -> PathBuf {
+        self.project
+            .root
+            .join(MARKER_DIR)
+            .join(ARRANGEMENTS_DIR)
+            .join(format!("{id}.yaml"))
+    }
+
+    /// Every arrangement the project keeps that reads, by id.
+    pub(crate) fn arrangements(&self) -> Vec<Arrangement> {
+        let dir = self.project.root.join(MARKER_DIR).join(ARRANGEMENTS_DIR);
+        let mut found: Vec<Arrangement> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+            .filter_map(|text| panel_spec::yaml::from_yaml(&text).ok())
+            .collect();
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        found
+    }
+
+    /// Compile `arrangement` against the project and keep it: its source,
+    /// and the panel it makes as a new version of the panel of its id,
+    /// listed in the workspace and accepted. What kept it, in the
+    /// arrangement's own words, when it doesn't compile.
+    pub(crate) fn save_arrangement(
+        &self,
+        arrangement: &Arrangement,
+        by: ChangedBy,
+        summary: &str,
+    ) -> Result<(), String> {
+        let model = self.arrange_model()?;
+        let spec = arrange::compile(arrangement, &model).map_err(|problems| {
+            problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        let id = &arrangement.id;
+        let storage = self
+            .panel_state(id)
+            .map_or(PanelStorage::Committed, |state| state.storage);
+        let doc = serde_json::to_value(&spec).unwrap_or_default();
+        self.save_doc(id, storage, doc, by, summary)
+            .map_err(|kept| kept.said(id))?;
+        let path = self.arrangement_path(id);
+        let written = std::fs::create_dir_all(path.parent().unwrap_or(&self.project.root))
+            .and_then(|()| std::fs::write(&path, panel_spec::yaml::to_yaml(arrangement)));
+        if let Err(error) = written {
+            tracing::warn!(%error, panel = %id, "an arrangement's source could not be kept");
+        }
+        self.list_panel(id, storage);
+        Ok(())
+    }
+
+    /// Have the workspace list the panel `id` as it now is on disk,
+    /// accepted, and tell the UI.
+    fn list_panel(&self, id: &str, storage: PanelStorage) {
+        let Some(file) = self
+            .panel_state(id)
+            .and_then(|state| polywright_core::panel::from_text(&state.panel).ok())
+        else {
+            return;
+        };
+        let Ok(mut workspace) = self.store.load_workspace() else {
+            return;
+        };
+        let view = ViewSpec::from_panel(file, storage, true);
+        match workspace.views.iter_mut().find(|listed| listed.id == id) {
+            Some(listed) => *listed = view,
+            None => workspace.views.push(view),
+        }
+        match self.store.save_workspace(&workspace) {
+            Ok(()) => self.emit(Event::Workspace(workspace)),
+            Err(error) => self.warn(format!("Could not save the workspace: {error}")),
+        }
+    }
+
+    /// Give the kind `kind` a panel of its own, unless a panel kept as an
+    /// arrangement already shows it: its items in a list beside the
+    /// selected one. The panel's id, when one was made.
+    pub(crate) fn automatic_panel(&self, kind: &str) -> Result<Option<String>, String> {
+        if self
+            .arrangements()
+            .iter()
+            .any(|kept| shows(&kept.areas, kind))
+        {
+            return Ok(None);
+        }
+        let model = self.arrange_model()?;
+        let Some(found) = model.kind(kind) else {
+            return Ok(None);
+        };
+        let made = arrange::automatic(found, &model);
+        if self.panel_state(&made.id).is_some() {
+            return Ok(None);
+        }
+        self.save_arrangement(&made, ChangedBy::Agent, "made with its kind")?;
+        Ok(Some(made.id))
+    }
+
+    /// Compile again every arrangement that shows the kind `kind`, so its
+    /// panels follow a change to the kind's pieces. One that no longer
+    /// compiles keeps the panel it had, and is named in what comes back.
+    pub(crate) fn rearrange(&self, kind: &str) -> Vec<String> {
+        self.arrangements()
+            .into_iter()
+            .filter(|kept| shows(&kept.areas, kind))
+            .filter_map(|kept| {
+                self.save_arrangement(&kept, ChangedBy::Agent, "its kind changed")
+                    .err()
+                    .map(|why| format!("The panel \"{}\" was left as it was: {why}", kept.id))
+            })
+            .collect()
+    }
+}
+
+/// Whether any of `areas`, or of the areas nested in them, shows `kind`.
+fn shows(areas: &[Area], kind: &str) -> bool {
+    areas.iter().any(|area| {
+        area.list.as_deref() == Some(kind)
+            || area.item.as_deref() == Some(kind)
+            || shows(&area.areas, kind)
+    })
+}
+
+#[cfg(test)]
+mod tests;
