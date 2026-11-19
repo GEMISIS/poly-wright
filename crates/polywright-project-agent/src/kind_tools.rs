@@ -8,7 +8,7 @@
 //! items hold something in is taken out only when the caller says the user
 //! agreed.
 
-use panel_spec::piece::{DataType, Piece, PieceSource};
+use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use panel_spec::slice::{Mutation, Origin};
 use polywright_backend::tools::{PieceArg, PieceType, SetKindArgs};
 use polywright_context::store::Envelope;
@@ -22,35 +22,12 @@ impl Service {
     /// set_kind: make or change the kind `args` names, and say what its
     /// pieces now are, or why nothing changed.
     pub(crate) fn set_kind(&self, args: &SetKindArgs) -> Result<String, String> {
-        let id = KindId::new(&args.kind)?;
-        if KindCatalog::is_core(id.as_str()) {
-            return Err(format!(
-                "{} is one of PolyWright's own kinds, which a project can't change; pick \
-                 another id.",
-                args.kind
-            ));
-        }
+        let id = kind_id(args)?;
         let kinds = self
             .store
             .load_kinds()
             .map_err(|error| format!("PolyWright couldn't read this project's kinds: {error}"))?;
         let before = kinds.into_iter().find(|kind| kind.id == id);
-        let mut kind = match (&before, &args.name) {
-            (Some(kind), _) => kind.clone(),
-            (None, Some(name)) => KindDef::new(id.clone(), name),
-            (None, None) => {
-                return Err(format!(
-                    "There is no kind {:?} yet: give a new kind its name.",
-                    args.kind
-                ));
-            }
-        };
-        if let Some(name) = &args.name {
-            name.clone_into(&mut kind.name);
-        }
-        if let Some(description) = &args.description {
-            description.clone_into(&mut kind.description);
-        }
         let held = match (args.remove.is_empty() || args.drop_values, &before) {
             (false, Some(_)) => self.held_values(&id, &args.remove)?,
             _ => Vec::new(),
@@ -62,43 +39,7 @@ impl Service {
                 held.join("; ")
             ));
         }
-        let was: Vec<String> = kind.pieces().into_iter().map(|piece| piece.name).collect();
-        for name in &args.remove {
-            kind = kind.without_piece(name)?;
-        }
-        for arg in &args.pieces {
-            let mut piece = piece_of(arg);
-            if let Some(kept) = kind.piece(&arg.name) {
-                piece.hint = piece.hint.or(kept.hint);
-                piece.shown = kept.shown;
-            }
-            kind = kind.with_piece(&piece)?;
-        }
-        // Pieces stay where they were put: the ones the kind had, then the
-        // new ones as given, unless the call orders them itself.
-        let mut order = args.order.clone();
-        if order.is_empty() && !args.pieces.is_empty() {
-            order = was
-                .into_iter()
-                .filter(|name| !args.remove.contains(name))
-                .collect();
-            for arg in &args.pieces {
-                if !order.contains(&arg.name) {
-                    order.push(arg.name.clone());
-                }
-            }
-        }
-        if !order.is_empty() {
-            kind = kind.with_order(&order)?;
-        }
-        match (&args.folder, &mut kind.layout, kind.parts.is_empty()) {
-            (Some(folder), Some(layout), _) => folder.clone_into(&mut layout.folder),
-            (Some(folder), None, _) => kind.layout = Some(Layout::new(folder, DEFAULT_LAYOUT_FILE)),
-            (None, None, false) => {
-                kind.layout = Some(Layout::new(id.as_str(), DEFAULT_LAYOUT_FILE));
-            }
-            _ => {}
-        }
+        let kind = planned(before.as_ref(), args)?;
         if before.as_ref() == Some(&kind) {
             return Ok(format!(
                 "{} is already like that. {}",
@@ -159,6 +100,89 @@ impl Service {
     }
 }
 
+/// The id of the kind `args` names: one a project may have, never one of
+/// PolyWright's own.
+pub(crate) fn kind_id(args: &SetKindArgs) -> Result<KindId, String> {
+    let id = KindId::new(&args.kind)?;
+    match KindCatalog::is_core(id.as_str()) {
+        true => Err(format!(
+            "{} is one of PolyWright's own kinds, which a project can't change; pick another \
+             id.",
+            args.kind
+        )),
+        false => Ok(id),
+    }
+}
+
+/// The kind `args` asks for: `before` with its pieces added, changed,
+/// ordered and taken out, or a new kind when there is none. Nothing is
+/// read or written; what its items hold is the caller's to ask.
+pub(crate) fn planned(before: Option<&KindDef>, args: &SetKindArgs) -> Result<KindDef, String> {
+    let id = kind_id(args)?;
+    let mut kind = match (before, &args.name) {
+        (Some(kind), _) => kind.clone(),
+        (None, Some(name)) => KindDef::new(id.clone(), name),
+        (None, None) => {
+            return Err(format!(
+                "There is no kind {:?} yet: give a new kind its name.",
+                args.kind
+            ));
+        }
+    };
+    if let Some(name) = &args.name {
+        name.clone_into(&mut kind.name);
+    }
+    if let Some(description) = &args.description {
+        description.clone_into(&mut kind.description);
+    }
+    let was: Vec<String> = kind.pieces().into_iter().map(|piece| piece.name).collect();
+    for name in &args.remove {
+        kind = kind.without_piece(name)?;
+    }
+    for arg in &args.pieces {
+        let mut piece = piece_of(arg);
+        if let Some(kept) = kind.piece(&arg.name) {
+            piece.hint = piece.hint.or(kept.hint);
+            // The component it had is kept while it still shows what
+            // the piece now holds.
+            piece.shown = piece.shown.or(kept
+                .shown
+                .filter(|shown| panel_spec::arrange::check(&piece.data, shown).is_ok()));
+        }
+        if let Some(shown) = &piece.shown {
+            panel_spec::arrange::check(&piece.data, shown)
+                .map_err(|why| format!("Nothing was changed: {}'s component: {why}", arg.name))?;
+        }
+        kind = kind.with_piece(&piece)?;
+    }
+    // Pieces stay where they were put: the ones the kind had, then the
+    // new ones as given, unless the call orders them itself.
+    let mut order = args.order.clone();
+    if order.is_empty() && !args.pieces.is_empty() {
+        order = was
+            .into_iter()
+            .filter(|name| !args.remove.contains(name))
+            .collect();
+        for arg in &args.pieces {
+            if !order.contains(&arg.name) {
+                order.push(arg.name.clone());
+            }
+        }
+    }
+    if !order.is_empty() {
+        kind = kind.with_order(&order)?;
+    }
+    match (&args.folder, &mut kind.layout, kind.parts.is_empty()) {
+        (Some(folder), Some(layout), _) => folder.clone_into(&mut layout.folder),
+        (Some(folder), None, _) => kind.layout = Some(Layout::new(folder, DEFAULT_LAYOUT_FILE)),
+        (None, None, false) => {
+            kind.layout = Some(Layout::new(id.as_str(), DEFAULT_LAYOUT_FILE));
+        }
+        _ => {}
+    }
+    Ok(kind)
+}
+
 /// Whether `item` holds something in its piece `name`: a field that isn't
 /// null, a link, or a file.
 fn holds(item: &ItemRecord, name: &str) -> bool {
@@ -206,6 +230,10 @@ fn piece_of(arg: &PieceArg) -> Piece {
         description.clone_into(&mut piece.description);
     }
     piece.hint.clone_from(&arg.hint);
+    piece.shown = arg.component.as_ref().map(|component| Shown {
+        component: component.clone(),
+        options: arg.component_options.clone(),
+    });
     piece
 }
 
@@ -215,7 +243,15 @@ fn pieces_line(kind: &KindDef) -> String {
     let pieces: Vec<String> = kind
         .pieces()
         .iter()
-        .map(|piece| format!("{} ({})", piece.name, piece.data.said()))
+        .map(|piece| match &piece.shown {
+            Some(shown) => format!(
+                "{} ({}, shown as {})",
+                piece.name,
+                piece.data.said(),
+                shown.component
+            ),
+            None => format!("{} ({})", piece.name, piece.data.said()),
+        })
         .collect();
     match pieces.is_empty() {
         true => "It has no pieces yet.".to_owned(),

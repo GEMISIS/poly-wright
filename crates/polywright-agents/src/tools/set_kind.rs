@@ -2,7 +2,7 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::SET_KIND;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::kinds::CONTRACTS;
 use super::spec;
@@ -23,10 +23,19 @@ const PIECE_TYPES: [&str; 12] = [
     "file",
 ];
 
+/// What `component` is for and which there are, from the one catalog of
+/// described components.
+fn component_help() -> String {
+    format!(
+        "How the piece is shown and edited in panels. Leave it out when only one component \
+         shows its data (a number, a choice, a link) or to keep the one it has. Choose by what \
+         the piece holds, never by what the project is about:\n{}",
+        panel_spec::arrange::choices_text()
+    )
+}
+
 /// The `set_kind` tool.
 pub(crate) fn set_kind() -> ToolSpec {
-    let text = |description: &str| json!({"type": "string", "description": description});
-    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
     spec(
         SET_KIND,
         "Make a kind, or change one the project has. A kind is a type of thing the project \
@@ -42,7 +51,16 @@ pub(crate) fn set_kind() -> ToolSpec {
          something in loses that, so it is refused until the user has agreed and you pass \
          `drop_values`. The result lists the kind's pieces as they now are, or says why \
          nothing changed.",
-        json!({
+        parameters(),
+    )
+}
+
+/// What a kind is made or changed from: `set_kind`'s parameters, which a
+/// proposed structure's kinds are written as too.
+pub(crate) fn parameters() -> Value {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let names = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    json!({
             "type": "object",
             "properties": {
                 "kind": text("The kind's id: lowercase letters, digits, - and _, starting with a letter, such as \"frame\". One the project has is changed; a new id makes a kind."),
@@ -68,7 +86,9 @@ pub(crate) fn set_kind() -> ToolSpec {
                             "many": {"type": "boolean", "description": "For a link or a file: true when it holds any number rather than one."},
                             "accepts": names("For a file: the mime patterns it takes, such as \"image/*\", \"audio/*\", \"video/mp4\", \"application/pdf\" or \"*/*\"."),
                             "contract": {"type": "string", "enum": CONTRACTS, "description": "For a file an agent will make: what the file holds to. image@1 (a still picture; its spec needs width and height in pixels), audio@1, video@1 (its spec needs width and height), model3d@1, text@1, code@1, tile_sheet@1, sprite_animation@1, tile_map@1, data@1. Leave it out for a file people only attach."},
-                            "spec": {"type": "object", "description": "For a file with a contract: the values every item shares, such as {\"width\": 1280, \"height\": 720} for a storyboard picture."}
+                            "spec": {"type": "object", "description": "For a file with a contract: the values every item shares, such as {\"width\": 1280, \"height\": 720} for a storyboard picture."},
+                            "component": text(&component_help()),
+                            "component_options": {"type": "object", "description": "The chosen component's options, by name, such as {\"format\": \"screenplay\"} for a text.doc that holds a script."}
                         },
                         "required": ["name", "type"],
                         "additionalProperties": false
@@ -81,6 +101,5 @@ pub(crate) fn set_kind() -> ToolSpec {
             },
             "required": ["kind"],
             "additionalProperties": false
-        }),
-    )
+    })
 }

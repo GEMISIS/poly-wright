@@ -75,6 +75,7 @@
 //! compiles to something that can be opened.
 
 mod compile;
+mod described;
 mod shown;
 
 use std::fmt;
@@ -87,6 +88,10 @@ use crate::piece::Piece;
 use crate::schema::{humanize, plural};
 
 pub use compile::compile;
+pub use described::{
+    ComponentInfo, DESCRIBED, OptionInfo, candidates, candidates_text, check, choices_text,
+    component,
+};
 
 /// The layouts an arrangement, or an area that nests, may have.
 pub const LAYOUTS: [&str; 3] = ["columns", "rows", "tabs"];

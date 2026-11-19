@@ -332,3 +332,74 @@ fn set_kind_is_a_tool_the_project_agent_calls() {
         "{said}"
     );
 }
+
+#[test]
+fn a_piece_is_shown_by_the_component_chosen_for_it_when_that_can_show_it() {
+    let unit = story();
+    let script = |component: Option<&str>, options: serde_json::Value, holds| SetKindArgs {
+        pieces: vec![PieceArg {
+            component: component.map(str::to_owned),
+            component_options: options.as_object().cloned().unwrap_or_default(),
+            ..piece("script", holds)
+        }],
+        ..on("shot")
+    };
+    let said = unit
+        .service
+        .set_kind(&script(
+            Some("text.doc"),
+            json!({"format": "screenplay"}),
+            PieceType::LongText,
+        ))
+        .unwrap();
+    assert!(
+        said.contains("script (long text, shown as text.doc)"),
+        "{said}"
+    );
+    let shown = kind_of(&unit, "shot")
+        .piece("script")
+        .unwrap()
+        .shown
+        .unwrap();
+    assert_eq!(shown.options["format"], "screenplay");
+
+    // Given again without one, it keeps the component it had.
+    let mut again = script(None, json!({}), PieceType::LongText);
+    again.pieces[0].description = Some("The shot's script.".to_owned());
+    unit.service.set_kind(&again).unwrap();
+    let kept = kind_of(&unit, "shot")
+        .piece("script")
+        .unwrap()
+        .shown
+        .unwrap();
+    assert_eq!(kept.component, "text.doc");
+
+    // One that can't show the data, or an option it doesn't take, changes
+    // nothing and says what would do.
+    let wrong = unit
+        .service
+        .set_kind(&script(Some("image"), json!({}), PieceType::LongText))
+        .unwrap_err();
+    assert!(
+        wrong.starts_with(
+            "Nothing was changed: script's component: \"image\" can't show a long text"
+        ),
+        "{wrong}"
+    );
+    let bad_option = unit
+        .service
+        .set_kind(&script(
+            Some("text.doc"),
+            json!({"format": "opera"}),
+            PieceType::LongText,
+        ))
+        .unwrap_err();
+    assert!(bad_option.contains("format is one of"), "{bad_option}");
+
+    // What it holds changed to something its component can't show: the
+    // component is let go.
+    unit.service
+        .set_kind(&script(None, json!({}), PieceType::ShortText))
+        .unwrap();
+    assert_eq!(kind_of(&unit, "shot").piece("script").unwrap().shown, None);
+}
