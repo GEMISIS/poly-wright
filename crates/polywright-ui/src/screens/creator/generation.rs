@@ -229,6 +229,9 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             egui::ScrollArea::vertical()
                 .id_salt("polywright-setting-up-rows")
                 .max_height(MAX_HEIGHT)
+                // The panel is as tall as what it held last frame, so a
+                // card that only ever shrank to fit would never grow.
+                .min_scrolled_height(MAX_HEIGHT)
                 .show(ui, |ui| contents(ui, ctx));
         });
 }

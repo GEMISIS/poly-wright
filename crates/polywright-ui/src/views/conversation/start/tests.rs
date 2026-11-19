@@ -190,3 +190,21 @@ fn asking_to_look_deeper_shows_reading_at_once() {
     sent(&mut nothing, &Command::LookDeeper);
     assert_eq!(nothing, None);
 }
+
+#[test]
+fn before_anything_was_found_there_is_no_card() {
+    use egui_kittest::kittest::Queryable;
+    let draw = |ui: &mut Ui, parts: &mut crate::tests::fixtures::Parts| {
+        let mut out = Out {
+            outbox: &mut parts.outbox,
+        };
+        found(ui, &parts.model, &mut parts.ui_state, &mut out);
+    };
+    let mut harness = crate::tests::themed(draw, Default::default());
+    harness.run();
+    assert!(harness.query_by_label("What PolyWright found").is_none());
+    harness.state_mut().model.found = Some(game());
+    harness.run();
+    assert!(harness.query_by_label("What PolyWright found").is_some());
+    assert!(harness.state().outbox.is_empty());
+}
