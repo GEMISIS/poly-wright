@@ -1,4 +1,4 @@
-# leviath-rev: c3d6b1067ecd342ce4ef5c5c31936ad198895b74
+# leviath-rev: 1586995cf0b26cc7ff64fa171be65be2ab3bc240
 "The run started or stopped taking messages."
 type AcceptsMessagesChangeOutput {
 	"Whether it takes them now."
