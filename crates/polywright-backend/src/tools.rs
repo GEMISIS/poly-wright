@@ -12,7 +12,9 @@ use polywright_core::kind::KindRef;
 use polywright_core::specialist::RegionChoice;
 use serde::{Deserialize, Serialize};
 
+mod kind;
 mod proposal;
+pub use kind::*;
 pub use proposal::*;
 
 /// Read a file inside the project.
@@ -856,24 +858,6 @@ pub struct FindItemsArgs {
     /// At most this many.
     #[serde(default)]
     pub limit: Option<usize>,
-}
-
-/// One ref's links, in [`SaveItemArgs`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemLinks {
-    /// The kind's ref, such as `cast`.
-    pub name: String,
-    /// The items it links to, as `kind/id`; empty clears it.
-    pub items: Vec<String>,
-}
-
-/// A text part, in [`SaveItemArgs`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemText {
-    /// The kind's part it fills, such as `script`.
-    pub slot: String,
-    /// The whole text.
-    pub content: String,
 }
 
 /// Arguments of [`CHECK_CAPABILITY`].

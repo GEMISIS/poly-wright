@@ -24,6 +24,7 @@ mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
 mod proposal;
+mod set_kind;
 pub(crate) use proposal::panel_proposer;
 mod stages;
 
@@ -126,6 +127,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         keep_attachment(),
         save_item(),
         copy_item(),
+        set_kind::set_kind(),
         find_items(),
         merge_items(),
         place_output(),

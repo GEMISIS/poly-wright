@@ -384,6 +384,56 @@ fn every_project_agent_tool_matches_its_argument_type() {
         polywright_backend::tools::COPY_ITEM,
         json!({"from": "enemy/red-slime", "onto": "enemy/blue-slime"}),
     );
+    let piece = json!({
+        "name": "image",
+        "type": "file",
+        "label": "Picture",
+        "description": "The drawn frame.",
+        "hint": "Draw the shot.",
+        "options": [],
+        "kind": "beat",
+        "many": false,
+        "accepts": ["image/*"],
+        "contract": "image@1",
+        "spec": {"width": 1280, "height": 720}
+    });
+    holds::<polywright_backend::tools::SetKindArgs>(
+        &tools,
+        polywright_backend::tools::SET_KIND,
+        json!({
+            "kind": "frame",
+            "name": "Frame",
+            "description": "One storyboard frame.",
+            "folder": "art/frames",
+            "pieces": [piece.clone()],
+            "remove": ["sketch"],
+            "order": ["image"],
+            "drop_values": false
+        }),
+    );
+    let set_kind = &tool(&tools, polywright_backend::tools::SET_KIND).parameters;
+    holds_item::<polywright_backend::tools::PieceArg>(
+        &set_kind["properties"]["pieces"]["items"],
+        piece,
+    );
+    let types = names(&[
+        polywright_backend::tools::PieceType::ShortText,
+        polywright_backend::tools::PieceType::LongText,
+        polywright_backend::tools::PieceType::Number,
+        polywright_backend::tools::PieceType::WholeNumber,
+        polywright_backend::tools::PieceType::Toggle,
+        polywright_backend::tools::PieceType::Choice,
+        polywright_backend::tools::PieceType::Tags,
+        polywright_backend::tools::PieceType::List,
+        polywright_backend::tools::PieceType::Rows,
+        polywright_backend::tools::PieceType::Data,
+        polywright_backend::tools::PieceType::Link,
+        polywright_backend::tools::PieceType::File,
+    ]);
+    assert_eq!(
+        set_kind["properties"]["pieces"]["items"]["properties"]["type"]["enum"],
+        Value::Array(types)
+    );
     holds::<SaveItemArgs>(
         &tools,
         SAVE_ITEM,
@@ -825,6 +875,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             KEEP_ATTACHMENT,
             SAVE_ITEM,
             polywright_backend::tools::COPY_ITEM,
+            polywright_backend::tools::SET_KIND,
             FIND_ITEMS,
             MERGE_ITEMS,
             PLACE_OUTPUT,
@@ -1157,11 +1208,17 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
          one (\"each item sets seconds by its field `seconds`\"), so save that field with \
          save_item, then have the part made again with `target` and `slot`.",
         "When the kind has no such field for the value, the value is the kind's, the same for \
-         every item: say so, and that changing a kind after setup is not something PolyWright \
-         does yet.",
-        "Nothing in PolyWright changes an existing kind yet: when one is at fault, tell the user \
-         what is wrong with it, and that they can undo a change to it in History. Never send \
-         the user to edit anything under `.polywright/` by hand.",
+         every item: change it on the kind with set_kind, giving the piece again with its new \
+         spec.",
+        // The movie demo (#407): a storyboard frame had no place for a
+        // picture, and the Project Agent could only say that was missing.
+        "Change a kind yourself with set_kind: when the project needs to keep something it has \
+         no place for (a picture on a storyboard frame, a status on a task, a new kind of \
+         thing altogether), add the piece or make the kind, then say what was added.",
+        "A kind that holds a file an agent should make needs an agent that makes it: when the \
+         project has none, say so and offer to create one.",
+        "Taking a piece out loses what items hold in it, so ask the user first. Never send the \
+         user to edit anything under `.polywright/` by hand.",
         "When a report or a refusal lists what can be done, offer the user only those answers, \
          each one you carry out from their reply.",
     ] {
@@ -1171,6 +1228,7 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
     assert!(!text.contains("A target that does not exist yet is made with that id"));
     assert!(!text.contains("Never dispatch a specialist to change a kind or an item"));
     assert!(!text.contains("can't be changed here"));
+    assert!(!text.contains("Nothing in PolyWright changes an existing kind"));
     assert!(!text.contains("through the agent that makes them"));
     let order = |phrase: &str| text.find(phrase).expect(phrase);
     assert!(order("Never dispatch a specialist to edit a kind") < order("# When no specialist"));

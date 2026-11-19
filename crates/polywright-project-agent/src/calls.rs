@@ -19,7 +19,7 @@ use polywright_backend::tools::{
     RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
-use polywright_backend::tools::{COPY_ITEM, CopyItemArgs};
+use polywright_backend::tools::{COPY_ITEM, CopyItemArgs, SET_KIND, SetKindArgs};
 use polywright_backend::tools::{
     DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL, DescribeCatalogArgs, DraftPanelArgs, DropPanelArgs,
     PROPOSE_PANEL, ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
@@ -161,6 +161,9 @@ impl Service {
                 .map(Some),
             COPY_ITEM => tools::parse(name, args, schema)
                 .and_then(|args: CopyItemArgs| self.copy_item(&args))
+                .map(Some),
+            SET_KIND => tools::parse(name, args, schema)
+                .and_then(|args: SetKindArgs| self.set_kind(&args))
                 .map(Some),
             FIND_ITEMS => tools::parse(name, args, schema)
                 .and_then(|args: FindItemsArgs| self.find_items_call(&args))
