@@ -35,6 +35,7 @@ use polywright_core::panel_versions::ChangedBy;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
+use polywright_core::suggestion::Reading;
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
 use polywright_core::worker::{
@@ -615,6 +616,8 @@ impl Service {
             Command::ContinueSetup => {
                 self.spawn(Box::new(|service| service.continue_setup()));
             }
+            Command::LoadSuggestions => self.say_found(Reading::NotAsked),
+            Command::LookDeeper => self.look_deeper(),
             Command::ConnectProvider { request, how, key } => {
                 self.connect_provider(request, how, key);
             }

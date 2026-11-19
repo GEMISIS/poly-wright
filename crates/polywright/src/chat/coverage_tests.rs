@@ -188,6 +188,7 @@ fn event_role(event: &Event) -> Role {
         | Event::AttachmentPicture { .. }
         | Event::Browse(_)
         | Event::AgentPage(_)
+        | Event::Found(_)
         | Event::Timeline(_) => Role::Not(WINDOW_PAGES),
     }
 }
@@ -287,6 +288,8 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadFileMedia { .. }
         | Command::AskAboutFile { .. }
         | Command::LoadTimeline
+        | Command::LoadSuggestions
+        | Command::LookDeeper
         | Command::UndoEntry { .. }
         | Command::Browse(_)
         | Command::AgentPage(_) => Role::Not(

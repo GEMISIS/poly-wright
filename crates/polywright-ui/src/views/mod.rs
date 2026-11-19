@@ -191,11 +191,13 @@ pub(crate) struct UiState {
     pub(crate) composer: String,
     /// Messages written before a conversation opened, sent once one does.
     pub(crate) unsent: Vec<Unsent>,
-    /// Whether the user said Not now to keeping state in `.polywright/`.
-    pub(crate) consent_dismissed: bool,
-    /// Whether the user skipped the set-up interview, so the workspace
-    /// opens once the basic configuration is saved.
-    pub(crate) skip_setup: bool,
+    /// What the project's start keeps: the suggestions settled, the offer
+    /// to plan it declined.
+    pub(crate) start: conversation::start::StartUi,
+    /// What to change about the plan, while the user writes it.
+    pub(crate) plan_change: Option<String>,
+    /// Whether the user put the setting-up card away once it was over.
+    pub(crate) setup_seen: bool,
     /// The project configuration being edited in Settings.
     pub(crate) config_draft: Option<ConfigDraft>,
     /// Free-text answers being written, by question.

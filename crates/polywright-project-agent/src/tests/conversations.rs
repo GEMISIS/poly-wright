@@ -295,6 +295,40 @@ fn the_creator_is_refused_once_the_project_is_set_up() {
 }
 
 #[test]
+fn a_new_project_with_its_state_can_be_planned_once() {
+    // A project made a moment ago has its `.polywright/` from the start.
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service.start_creator(CreatorMode::NewProject);
+    let opened = |events: &[Event]| -> Vec<ConversationKind> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::ConversationOpened { kind, .. } => Some(*kind),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        opened(&unit.events()),
+        [ConversationKind::Creator(CreatorMode::NewProject)]
+    );
+    // Once it was planned, it is set up: the Project Agent's it is.
+    let record = super::resume::record(CreatorMode::NewProject, &[]);
+    unit.service.begin_record(record);
+    unit.service.start_creator(CreatorMode::NewProject);
+    let events = unit.events();
+    assert_eq!(
+        opened(&events).last(),
+        Some(&ConversationKind::Creator(CreatorMode::NewProject))
+    );
+    assert!(
+        events.iter().any(
+            |event| matches!(event, Event::Refused { message, .. } if message == ALREADY_SET_UP)
+        )
+    );
+}
+
+#[test]
 fn changing_an_assumption_supersedes_it_and_tells_the_agent() {
     let rig = Rig::new(vec![reply("Switching to vitest.")]);
     rig.store

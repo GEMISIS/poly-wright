@@ -3,11 +3,7 @@
 //! ```text
 //! Screen
 //!   Start(StartScreen)               no project: the start page
-//!   Project(Box<ProjectScreen>)      one project's window
-//!     mode: ProjectMode
-//!       Creating(CreatorFlow)        a new project's interview and generation
-//!       SettingUp(CreatorFlow)       an existing folder without .polywright/
-//!       Workspace                    the normal project window
+//!   Project(Box<ProjectScreen>)      one project's window: its workspace
 //! ```
 
 pub(crate) mod about;

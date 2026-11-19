@@ -4,7 +4,7 @@
 //! Only what the shell owns lives here. Settings the worker keeps, such as
 //! the autonomy level and the model, come from its setup report.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -40,6 +40,12 @@ pub(crate) struct ProjectPrefs {
     /// User-chosen sidebar symbols for generated panels, by panel id.
     #[serde(default)]
     pub(crate) panel_icons: BTreeMap<String, String>,
+    /// The suggestions for the project the user added or set aside, by id.
+    #[serde(default)]
+    pub(crate) settled_suggestions: BTreeSet<String>,
+    /// Whether the user declined the offer to plan the project.
+    #[serde(default)]
+    pub(crate) plan_declined: bool,
 }
 
 impl Default for ProjectPrefs {
@@ -51,6 +57,8 @@ impl Default for ProjectPrefs {
             last_page: None,
             web_origins: BTreeMap::new(),
             panel_icons: BTreeMap::new(),
+            settled_suggestions: BTreeSet::new(),
+            plan_declined: false,
         }
     }
 }

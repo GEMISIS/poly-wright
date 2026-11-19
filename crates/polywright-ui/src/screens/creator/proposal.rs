@@ -1,6 +1,7 @@
-//! The Project Creator's proposal: the one-way door question that ends the
-//! interview, read back out of the question and shown as a summary card
-//! with `Create <Name>` and `Change something`.
+//! The Project Creator's plan: the one-way door question that ends the
+//! interview, read back out of the question and shown in the chat as a
+//! summary card with `Create <Name>` and `Change something`
+//! ([`in_chat`]). Once it is answered it folds down like any question.
 //!
 //! The Project Creator asks it as an ordinary question whose prompt reads
 //!
@@ -22,7 +23,7 @@
 //! before tools had their name said `Stack:`, which still reads.
 
 use eframe::egui::{self, Align, Layout, Ui};
-use polywright_core::conversation::{Answer, MessageContent, Question};
+use polywright_core::conversation::{Answer, Question};
 use polywright_core::decision::Door;
 use polywright_core::{Command, ConversationId};
 
@@ -117,28 +118,7 @@ pub(crate) fn parse(question: &Question) -> Option<Proposal> {
     })
 }
 
-/// The latest question in `conversation`, if it is a proposal that is
-/// still open: not answered, and not on its way back to the interview.
-/// Accepting it keeps it on show until setting up starts.
-pub(crate) fn open(conversation: &Conversation) -> Option<(&ConversationId, &Question, Proposal)> {
-    let id = conversation.id.as_ref()?;
-    let question =
-        conversation
-            .messages
-            .iter()
-            .rev()
-            .find_map(|message| match &message.content {
-                MessageContent::Question(question) => Some(question),
-                _ => None,
-            })?;
-    let proposal = parse(question)?;
-    match conversation.answer_to(&question.id) {
-        None | Some((Answer::Option(0), true)) => Some((id, question, proposal)),
-        Some(_) => None,
-    }
-}
-
-/// What the proposal card reads and changes.
+/// What the plan's card reads and changes.
 pub(crate) struct Review<'a> {
     /// The conversation it is in.
     pub(crate) conversation: &'a Conversation,
@@ -148,10 +128,26 @@ pub(crate) struct Review<'a> {
     pub(crate) change: &'a mut Option<String>,
     /// Commands for the project's service.
     pub(crate) outbox: &'a mut Vec<Command>,
-    /// Whether to offer "Skip the interview", when setting a folder up.
-    pub(crate) skip: bool,
-    /// Whether the basic configuration is being saved.
-    pub(crate) skipping: bool,
+}
+
+/// Draw `question` as the plan's card, with its actions under it, when it
+/// is a plan still open: not answered, or accepted and on its way.
+/// Returns whether it was drawn; anything else is an ordinary question.
+pub(crate) fn in_chat(ui: &mut Ui, question: &Question, review: Review<'_>) -> bool {
+    let Some(proposal) = parse(question) else {
+        return false;
+    };
+    let open = matches!(
+        review.conversation.answer_to(&question.id),
+        None | Some((Answer::Option(0), true))
+    );
+    if !open {
+        return false;
+    }
+    show(ui, question, &proposal, review.conversation);
+    ui.add_space(space::S12);
+    actions(ui, question, &proposal, review);
+    true
 }
 
 /// Where the card remembers to bring the change field into view.
@@ -159,24 +155,11 @@ fn scroll_id() -> egui::Id {
     egui::Id::unique("polywright-proposal-change")
 }
 
-/// What the user chose on the card, beyond answering it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Choice {
-    /// Skip the interview: save a basic configuration.
-    Skip,
-}
-
-/// Draw the proposal as a summary card. Its buttons are [`actions`], which
-/// the page pins under the card.
-pub(crate) fn show(
-    ui: &mut Ui,
-    question: &Question,
-    proposal: &Proposal,
-    conversation: &Conversation,
-) {
+/// Draw the plan as a summary card. Its buttons are [`actions`].
+fn show(ui: &mut Ui, question: &Question, proposal: &Proposal, conversation: &Conversation) {
     let name = format!("Proposal: {}", proposal.name);
     let opts = CardOpts {
-        padding: space::S24,
+        padding: space::S16,
         name: &name,
         ..CardOpts::default()
     };
@@ -213,7 +196,7 @@ fn summary(ui: &mut Ui, proposal: &Proposal) {
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            tag(ui, "one-way door", Tone::Warning);
+            tag(ui, "hard to change later", Tone::Warning);
         });
     });
     if !proposal.description.is_empty() {
@@ -240,23 +223,15 @@ fn summary(ui: &mut Ui, proposal: &Proposal) {
 }
 
 /// The card's buttons, or the field for what to change.
-pub(crate) fn actions(
-    ui: &mut Ui,
-    question: &Question,
-    proposal: &Proposal,
-    review: Review<'_>,
-) -> Option<Choice> {
+fn actions(ui: &mut Ui, question: &Question, proposal: &Proposal, review: Review<'_>) {
     let Review {
         conversation,
         id,
         change,
         outbox,
-        skip,
-        skipping,
     } = review;
     let accepting = conversation.answer_to(&question.id).is_some();
     let mut answer = None;
-    let mut choice = None;
     let mut cancel = false;
     if let Some(text) = change.as_mut() {
         ui.horizontal(|ui| {
@@ -293,29 +268,19 @@ pub(crate) fn actions(
                 Action::SetUp => "Set up",
             };
             let accept = Button::primary(format!("{verb} {}", proposal.name))
-                .size(Size::Large)
+                .size(Size::Regular)
                 .loading(accepting)
                 .show(ui);
             if accept.clicked() {
                 answer = Some(Answer::Option(0));
             }
             let other = Button::secondary(CHANGE)
-                .size(Size::Large)
+                .size(Size::Regular)
                 .enabled(!accepting)
                 .show(ui);
             if other.clicked() {
                 *change = Some(String::new());
                 ui.data_mut(|data| data.insert_temp(scroll_id(), true));
-            }
-            if skip {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let button = Button::ghost("Skip the interview")
-                        .loading(skipping)
-                        .enabled(!accepting);
-                    if button.show(ui).clicked() {
-                        choice = Some(Choice::Skip);
-                    }
-                });
             }
         });
     }
@@ -326,7 +291,6 @@ pub(crate) fn actions(
             answer,
         });
     }
-    choice
 }
 
 #[cfg(test)]

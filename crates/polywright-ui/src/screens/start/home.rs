@@ -33,12 +33,12 @@ pub(crate) const MAX_RECENTS: usize = 12;
 const GAP: f32 = space::S16;
 
 /// What the New project card says.
-pub(crate) const NEW_BODY: &str = "Describe the project in plain language. The creator asks \
-    what you want to make, how you work and the tools you use, then sets up a workspace for it.";
+pub(crate) const NEW_BODY: &str = "Name it and you’re in. Say what you’re making, and the \
+    Project Agent suggests panels and agents as you go, or plans the whole workspace with you.";
 
 /// What the Open a folder card says.
-pub(crate) const OPEN_BODY: &str = "Set up PolyWright in a project you already have. Nothing \
-    in your project changes until you say so.";
+pub(crate) const OPEN_BODY: &str = "Open a project you already have. PolyWright looks through \
+    it and suggests panels; nothing in your project changes until you say so.";
 
 /// The note at the foot of the page.
 pub(crate) const FOOT: &str = "One project per window. The panels inside each window come from \

@@ -1,6 +1,7 @@
-//! A project being set up keeps going while the window shows something
-//! else; it comes back as it is, Recent says how it stands, and the user
-//! hears when it is ready, or when a task needs them.
+//! A project being planned or set up keeps going while the window shows
+//! something else; it comes back as it is, Recent says how it stands, and
+//! the user hears when it is ready, or when a task needs them. Its
+//! progress is a card at the top of the Project Agent's chat.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -21,14 +22,14 @@ use crate::app::{SETUP_CONTINUES, SETUP_PAUSED, TOAST_SECS};
 use crate::detail::AgentView;
 use crate::notify::NotificationTarget;
 use crate::screens::Screen;
-use crate::screens::creator::{LEAVE_BODY, LEAVE_TITLE, generation};
-use crate::screens::project::{ProjectMode, drawer, setup_strip};
+use crate::screens::creator::generation;
+use crate::screens::project::{drawer, setup_strip};
 use crate::tests::fixtures::{conv, ready_report, task, text};
 use crate::views::DrawerTab;
 use crate::views::setup_text::paused_rest;
 
-/// A window on a new project's Project Creator, with `setup`'s choices,
-/// its interview begun.
+/// A window on a new project, with `setup`'s choices, the interview that
+/// plans it begun in its chat.
 fn interviewing(setup: Setup) -> Rig {
     let mut rig = Setup {
         config: LaunchConfig {
@@ -110,8 +111,7 @@ fn leaving_while_setting_up_keeps_it_going_and_says_so() {
     let _trace = tracing_guard();
     let mut rig = setting_up(Setup::default());
     rig.back();
-    assert!(!rig.has_label(LEAVE_TITLE), "nothing to confirm");
-    assert!(rig.on_start_page());
+    assert!(rig.on_start_page(), "nothing to confirm");
     assert_eq!(rig.kept(), 1);
     assert!(rig.has_label(SETUP_CONTINUES));
     // Its service still runs: the link was not dropped.
@@ -135,12 +135,8 @@ fn leaving_while_setting_up_keeps_it_going_and_says_so() {
     });
     assert_eq!(rig.kept(), 0);
     assert_eq!(rig.opened.lock().expect("opened").len(), 1);
-    assert!(matches!(
-        rig.project_screen().mode,
-        ProjectMode::Creating(_)
-    ));
-    assert!(rig.has_label("Building todo-web’s workspace"));
-    rig.click(crate::screens::creator::generation::DETAILS);
+    assert!(rig.has_label("Setting up todo-web"));
+    rig.reveal_and_click(crate::screens::creator::generation::DETAILS);
     assert!(rig.has_label("Generate the workspace panels: running"));
 }
 
@@ -234,32 +230,42 @@ fn notifications_off_or_impossible_become_a_word_in_the_window() {
 }
 
 #[test]
-fn leaving_an_interview_asks_and_keeps_it_for_later() {
+fn leaving_a_project_being_planned_keeps_its_interview_for_later() {
     let _trace = tracing_guard();
     let mut rig = interviewing(Setup::default());
     rig.back();
-    assert!(rig.has_label(LEAVE_TITLE));
-    assert!(rig.has_label(LEAVE_BODY));
-    rig.click("Leave");
-    rig.harness.run();
-    assert!(rig.on_start_page());
+    assert!(rig.on_start_page(), "nothing to confirm");
     assert_eq!(rig.kept(), 1);
     assert!(!rig.has_label(SETUP_CONTINUES), "nothing is being set up");
     rig.with_card();
-    assert!(rig.has_label("Setting up · Interview"));
+    assert!(rig.has_label("Setting up · Planning"));
     rig.reply(LauncherEvent::ProjectOpened {
         project: project(),
         new: false,
     });
+    assert_eq!(rig.kept(), 0);
+    assert_eq!(rig.opened.lock().expect("opened").len(), 1, "same service");
     assert!(rig.has_label("A planning app."), "the interview as it was");
-    assert!(matches!(
-        rig.project_screen().mode,
-        ProjectMode::Creating(_)
-    ));
 }
 
 #[test]
-fn a_project_whose_setup_finished_while_away_opens_on_the_project() {
+fn a_planning_chat_nobody_wrote_in_closes_with_its_project() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.emit(Event::ConversationOpened {
+        conversation: conv(),
+        messages: Vec::new(),
+        kind: ConversationKind::Creator(CreatorMode::NewProject),
+    });
+    rig.harness.run();
+    rig.back();
+    assert!(rig.on_start_page());
+    assert_eq!(rig.kept(), 0, "nothing to keep going");
+}
+
+#[test]
+fn a_project_whose_setup_finished_while_away_says_so_until_it_is_dismissed() {
     let _trace = tracing_guard();
     let mut rig = setting_up(Setup::default());
     rig.back();
@@ -277,7 +283,12 @@ fn a_project_whose_setup_finished_while_away_opens_on_the_project() {
         project: project(),
         new: false,
     });
-    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(rig.has_label("todo-web’s workspace is ready"));
+    assert!(rig.has_label(generation::WORKSPACE_READY));
+    rig.click(generation::DISMISS);
+    rig.harness.run();
+    assert!(!rig.has_label("todo-web’s workspace is ready"));
+    assert!(rig.project_screen().ui_state.setup_seen);
 }
 
 #[test]
@@ -312,7 +323,10 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
         let mut rig = Rig::new();
         rig.answer_startup(ready_report(), Vec::new());
         rig.harness.run();
-        assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+        // Wherever the drawer was left, its chat comes forward.
+        let ui_state = &mut rig.project_screen_mut().ui_state;
+        ui_state.drawer_open = false;
+        ui_state.drawer_tab = DrawerTab::Tasks;
         let done = |step| CreationProgress::new(step, StepState::Done, None);
         let spent = |step, micros, running| StepSpend {
             step,
@@ -348,14 +362,10 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
         rig.harness.run();
         assert!(rig.has_label("Setup so far: $1.83"));
         let screen = rig.project_screen();
-        match mode {
-            CreatorMode::NewProject => assert!(matches!(screen.mode, ProjectMode::Creating(_))),
-            CreatorMode::ExistingProject => {
-                assert!(matches!(screen.mode, ProjectMode::SettingUp(_)));
-            }
-        }
-        assert!(rig.has_label("Building todo-web’s workspace"));
-        rig.click(crate::screens::creator::generation::DETAILS);
+        assert!(screen.ui_state.drawer_open);
+        assert_eq!(screen.ui_state.drawer_tab, DrawerTab::Chat);
+        assert!(rig.has_label("Setting up todo-web"));
+        rig.reveal_and_click(crate::screens::creator::generation::DETAILS);
         assert!(rig.has_label("Save project configuration: done"));
         let row = rig.harness.get_by_label("Project Agent: done");
         assert_eq!(row.value().as_deref(), Some("3 calls · $0.42"));
@@ -464,17 +474,15 @@ fn a_setup_picked_back_up_paused_starts_nothing_until_the_user_continues() {
         (Panels, StepState::Pending),
         (GapReview, StepState::Pending),
     ]);
-    assert!(matches!(
-        rig.project_screen().mode,
-        ProjectMode::Creating(_)
-    ));
-    // The card says it is paused, how far it came, and has the one action.
+    // The chat's card says it is paused, how far it came, and has the one
+    // action; the strip under the toolbar says it too.
+    assert!(rig.project_screen().ui_state.drawer_open);
     assert!(rig.has_label("Setting up todo-web is paused"));
     assert!(rig.has_label(&generation::paused_note(SetupPause::ReadBack, false)));
     assert!(rig.has_label("2 of 5 steps done"));
     assert!(rig.has_label(generation::PAUSED), "its tag");
-    assert!(rig.has_label("Project Creator · paused"), "the bar");
-    assert!(!rig.has_label("Building todo-web’s workspace"));
+    assert!(rig.has_label(setup_strip::TITLE));
+    assert!(!rig.has_label("Setting up todo-web"));
     assert!(!continued(&rig), "showing it asks for nothing");
     rig.click(generation::CONTINUE);
     rig.harness.run();
@@ -482,7 +490,7 @@ fn a_setup_picked_back_up_paused_starts_nothing_until_the_user_continues() {
     // From there it is a setup like any other.
     assert!(!rig.project_screen().model.creation.paused);
     assert!(!rig.has_label(generation::CONTINUE));
-    assert!(rig.has_label("Building todo-web’s workspace"));
+    assert!(rig.has_label("Setting up todo-web"));
     assert!(!continued(&rig), "asked once");
 }
 
@@ -501,8 +509,6 @@ fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
     ]);
     assert!(rig.has_label(&generation::paused_note(SetupPause::ReadBack, true)));
     assert!(rig.has_label("3 of 5 steps done"));
-    // The way past the card waits: Continue setting up is only here.
-    assert!(!rig.has_label(generation::OPEN_EARLY));
     // An agent that waits for the user comes before the pause, in a word;
     // the action stays.
     let designer = TaskId("t_panels".to_string());
@@ -517,31 +523,29 @@ fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
     rig.harness.run();
     rig.click(crate::screens::project::permission::CLOSE);
     assert!(rig.has_label("waiting for you"));
-    assert!(rig.has_label("Project Creator · waiting for you"));
     assert!(!rig.has_label(generation::PAUSED));
     assert!(rig.has_label(generation::CONTINUE));
     rig.click(generation::CONTINUE);
     rig.harness.run();
     assert!(continued(&rig));
-    assert!(rig.has_label(generation::OPEN_EARLY));
 }
 
 #[test]
-fn a_pause_that_comes_once_the_project_is_open_is_continued_from_the_workspace() {
+fn a_pause_that_comes_with_the_chat_closed_is_continued_from_the_strip() {
     let _trace = tracing_guard();
     // Nothing was withheld as it opened: its designer is followed, and
-    // the user goes on to the project.
+    // the user closes the chat and goes on in the project.
     let mut rig = designing();
-    rig.click(generation::OPEN_EARLY);
+    rig.click(drawer::CLOSE);
     rig.harness.run();
-    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(!rig.project_screen().ui_state.drawer_open);
     assert!(!rig.has_label(setup_strip::TITLE));
     assert!(!rig.has_label(generation::CONTINUE));
 
-    // The designer ends, and the review waits: the user is past the card,
-    // so the workspace says it, with the same action.
+    // The designer ends, and the review waits: the card is out of sight,
+    // so the strip under the toolbar says it, with the same action.
     pause_after_the_panels(&mut rig);
-    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert_eq!(rig.label_count(generation::CONTINUE), 1, "the strip's");
     assert!(rig.has_label(setup_strip::TITLE));
     assert!(rig.has_label(&paused_rest(SetupPause::ReadBack, false)));
     assert!(rig.notes.shown().is_empty(), "the user is here");
@@ -563,8 +567,6 @@ fn the_drawer_floating_in_a_narrow_window_leaves_the_pause_its_action() {
         ..Setup::default()
     };
     let mut rig = designing_in(narrow.build());
-    rig.click(generation::OPEN_EARLY);
-    rig.harness.run();
     pause_after_the_panels(&mut rig);
     // The drawer is open over the content's right side, where the action
     // is: it starts under the strip, as it does under the toolbar.
@@ -671,7 +673,7 @@ fn a_set_up_project_whose_live_view_coder_still_runs_reopens_on_its_workspace() 
         spend: SetupSpend::default(),
     });
     rig.harness.run();
-    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(rig.has_label("todo-web’s workspace is ready"));
     let creation = &rig.project_screen().model.creation;
     assert!(creation.finished);
     assert_eq!(creation.steps.len(), 1, "the row is kept for the card");
@@ -885,14 +887,14 @@ fn progress_rows_say_as_much_as_the_user_watches() {
             },
         });
         rig.harness.run();
-        rig.click(crate::screens::creator::generation::DETAILS);
+        rig.reveal_and_click(crate::screens::creator::generation::DETAILS);
         let row = rig.harness.get_by_label("Set up the project: running");
         assert_eq!(row.value().as_deref(), Some(words), "{view:?}");
     }
 }
 
 #[test]
-fn leaving_an_existing_folder_s_interview_keeps_it_for_later_too() {
+fn leaving_an_existing_folder_being_planned_keeps_its_interview_too() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
     rig.commands();
@@ -906,14 +908,7 @@ fn leaving_an_existing_folder_s_interview_keeps_it_for_later_too() {
         kind: ConversationKind::Creator(CreatorMode::ExistingProject),
     });
     rig.harness.run();
-    assert!(matches!(
-        rig.project_screen().mode,
-        ProjectMode::SettingUp(_)
-    ));
     rig.back();
-    assert!(rig.has_label(LEAVE_TITLE));
-    rig.click("Leave");
-    rig.harness.run();
     assert!(rig.on_start_page());
     assert_eq!(rig.kept(), 1, "the interview waits in the background");
 }
@@ -963,12 +958,10 @@ fn a_setup_paused_for_its_starting_setup_says_what_happened_not_that_polywright_
 }
 
 #[test]
-fn a_pause_for_the_starting_setup_in_the_workspace_and_out_of_sight_keeps_why() {
+fn a_pause_for_the_starting_setup_out_of_sight_keeps_why() {
     let _trace = tracing_guard();
     let why = SetupPause::StartingSetup;
     let mut rig = designing();
-    rig.click(generation::OPEN_EARLY);
-    rig.harness.run();
     rig.set_focused(false);
     rig.emit(Event::CreationPaused(why));
     rig.harness.run();

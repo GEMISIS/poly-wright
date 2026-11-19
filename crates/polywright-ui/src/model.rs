@@ -66,6 +66,8 @@ pub(crate) struct Model {
     pub(crate) setup: SetupState,
     /// The open conversation.
     pub(crate) conversation: Conversation,
+    /// What a look through the project found, once it was said.
+    pub(crate) found: Option<polywright_core::suggestion::Found>,
     /// Specialist tasks.
     pub(crate) tasks: Tasks,
     /// The decision ledger.
@@ -121,6 +123,7 @@ impl Default for Model {
             activities: Activities::default(),
             setup: SetupState::default(),
             conversation: Conversation::default(),
+            found: None,
             tasks: Tasks::default(),
             ledger: Ledger::default(),
             workspace: Workspace::default(),
@@ -187,6 +190,7 @@ impl Model {
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
             Event::Setup(report) => self.setup.loaded(report),
+            Event::Found(found) => self.found = Some(found),
             Event::MediaLimits {
                 limits,
                 web_research,
@@ -485,6 +489,7 @@ impl Model {
         self.pending(command);
         self.agents.retrying(command);
         self.agents.pending(command);
+        crate::views::conversation::start::sent(&mut self.found, command);
     }
 
     /// Drop the refusal about what `command` is about: the user is trying
@@ -551,6 +556,8 @@ impl Model {
             | Command::DeclineSpecialist(_)
             | Command::RetrySetupAgent(_)
             | Command::ContinueSetup
+            | Command::LoadSuggestions
+            | Command::LookDeeper
             | Command::RemoveSpecialist(_)
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
@@ -680,7 +687,9 @@ impl Model {
             Command::RetrySetupAgent(agent) => self.creation.retrying(agent),
             Command::ContinueSetup => self.creation.continuing(),
             // The agents' own pending states are in `Agents::pending`.
-            Command::LoadProjectConfig
+            Command::LoadSuggestions
+            | Command::LookDeeper
+            | Command::LoadProjectConfig
             | Command::LoadAgents
             | Command::AcceptSpecialist(_)
             | Command::DeclineSpecialist(_)

@@ -1,10 +1,12 @@
-//! The Project Creator's flows: a new project, and setting up an existing
-//! folder.
+//! How a project starts and is set up, in the Project Agent's chat: what
+//! a blank project is asked, what a look through a folder found, the
+//! Project Creator's interview and plan, and how setting up goes.
 
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
 };
 use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::suggestion::{Found, Reading, Suggestion};
 use polywright_core::worker::{CreationProgress, CreationStep, SetupPause, StepState};
 use polywright_core::{Event, QuestionId, TurnId};
 
@@ -41,7 +43,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
         Scene::app("setting-up-no-key", Launch::Project, no_key),
         Scene::app("creator-byline", Launch::Project, byline),
-        Scene::app("creator-leave-dialog", Launch::Creator, leave_dialog),
+        Scene::app("start-welcome", Launch::Creator, welcome),
+        Scene::app("start-plan-offer", Launch::Creator, plan_offer),
+        Scene::app("start-found", Launch::Project, found),
+        Scene::app("start-reading", Launch::Project, found_reading),
     ]
 }
 
@@ -61,11 +66,98 @@ fn byline(stage: &mut Stage) {
     stage.settle();
 }
 
-/// Going back from an interview: it stays open while PolyWright runs, and
-/// quitting ends it.
-fn leave_dialog(stage: &mut Stage) {
-    question(stage);
-    stage.click("Back to projects");
+/// The Project Agent's conversation, open and empty.
+fn agent_chat(stage: &mut Stage, messages: Vec<polywright_core::conversation::Message>) {
+    stage.emit(Event::ConversationOpened {
+        conversation: fixtures::conv(),
+        messages,
+        kind: ConversationKind::ProjectAgent,
+    });
+}
+
+/// A project made a moment ago: the chat asks what it is.
+fn welcome(stage: &mut Stage) {
+    stage.drain_commands();
+    stage.emit(Event::Setup(fixtures::ready_report()));
+    stage.emit(Event::Found(Found::default()));
+    agent_chat(stage, Vec::new());
+    stage.settle();
+}
+
+/// A blank project the user has begun to describe: the offer to plan it
+/// follows the conversation.
+fn plan_offer(stage: &mut Stage) {
+    stage.drain_commands();
+    stage.emit(Event::Setup(fixtures::ready_report()));
+    stage.emit(Event::Found(Found::default()));
+    agent_chat(
+        stage,
+        vec![
+            text(Role::User, BRIEF, 4),
+            text(
+                Role::Agent,
+                "A planning app that works offline: a board for the roadmap and a list of \
+                 plans would be a good start. Want either?",
+                3,
+            ),
+        ],
+    );
+    stage.settle();
+}
+
+/// What a look through a game's folder found.
+fn looked(reading: Reading) -> Found {
+    let panel = |id: &str, title: &str, why: &str| Suggestion {
+        id: id.to_string(),
+        title: title.to_string(),
+        why: why.to_string(),
+        request: format!("Add a panel for this project: {title}. {why}"),
+    };
+    Found {
+        headline: "This looks like a game project.".to_string(),
+        facts: vec![
+            "214 files in 31 folders".to_string(),
+            "Uses git, Godot".to_string(),
+            "12 Levels".to_string(),
+        ],
+        suggestions: vec![
+            panel(
+                "game/level-editor",
+                "Level editor",
+                "Lay out and edit the game's levels or maps.",
+            ),
+            panel(
+                "game/sprite-and-asset-board",
+                "Sprite and asset board",
+                "Every sprite and asset, side by side.",
+            ),
+            panel(
+                "game/run-and-build-buttons",
+                "Run and build buttons",
+                "A button for each of the game's build and run commands.",
+            ),
+        ],
+        reading,
+    }
+}
+
+/// A folder PolyWright never saw: what it found, and the panels worth
+/// adding.
+fn found(stage: &mut Stage) {
+    stage.drain_commands();
+    stage.emit(Event::Setup(fixtures::fresh_report()));
+    stage.emit(Event::Found(looked(Reading::NotAsked)));
+    agent_chat(stage, Vec::new());
+    stage.settle();
+}
+
+/// The same folder while the explorer reads it.
+fn found_reading(stage: &mut Stage) {
+    stage.drain_commands();
+    stage.emit(Event::Setup(fixtures::fresh_report()));
+    stage.emit(Event::Found(looked(Reading::Reading)));
+    agent_chat(stage, Vec::new());
+    stage.settle();
 }
 
 /// The brief, as the user wrote it on the start page.

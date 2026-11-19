@@ -45,7 +45,7 @@ The aim is for these pieces to fit together without making users learn the machi
 - **Generated panels.**
   - The Project Agent can propose project-specific panels: small YAML specs whose native views are bound to the project's items, with controller packs that turn input into typed changes and, where nothing native fits, web surfaces.
   - You accept or remove them. Under Autonomous they are accepted, and the assumption is recorded.
-- **Project Creator.** `polywright new <dir>` asks about the product, the outcome and the work to be done, then proposes a starting setup for you to review. For an existing project it reads first and uses what is already there. It avoids asking for technical choices that are not relevant to your work, then has the scaffolder create the accepted starting structure.
+- **Start in the workspace.** A project opens on its workspace at once. A new one is asked "What are you making?" in the Project Agent's chat; an existing folder is looked through (no model reads it) and the chat suggests panels worth adding. **Plan it with me** runs the Project Creator's interview in that chat: it asks about the product, the outcome and the work to be done, proposes a plan for you to review, then has the scaffolder create the accepted starting structure. `polywright new <dir> --cli` runs the same interview in the terminal.
 - **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
 
 ## Install
@@ -90,7 +90,7 @@ cargo run -p polywright -- open /path/it/printed  # or: chat /path/it/printed
 Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes. Started with no terminal, from Finder, the Start Menu or a desktop entry, PolyWright opens its window in the same process and logs to its log file.
 
 Then:
-1. Set the folder up when PolyWright offers to. The Project Creator reads the code and saves PolyWright's configuration with it (or choose Skip the interview).
+1. The project opens on its workspace. The Project Agent's chat says what it found in the folder and suggests panels: add the ones you want, or choose Look deeper to have the project read first. PolyWright's configuration is saved with the project the first time you add something or send a message.
 2. If the toolbar says Needs setup, open Settings (⌘, on a Mac, Ctrl+, elsewhere) and follow Setup.
 3. Ask for something vague on purpose, such as "Let people clean up their list". Watch it ask, dispatch the `coder`, count the agents in the toolbar, and report the diff in Changes.
 
@@ -122,7 +122,7 @@ One binary, `polywright`, is both the GUI and the CLI.
 |---|---|
 | `polywright` | Open the start page: create a project, open a folder, or pick a recent one |
 | `polywright open [DIR]` | Open a project in a window (the current directory by default) |
-| `polywright new <DIR>` | Create `DIR` if needed and open the Project Creator's interview |
+| `polywright new <DIR>` | Create `DIR` if needed and open it as a new project, on its workspace |
 | `polywright new <DIR> --cli` | Run the same new-project interview in the terminal and print its questions and messages |
 | `polywright … --foreground` | Any of the three above, holding the terminal until the window closes (alias `--wait`) |
 | `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve` (once, or `step`, `task` or `all`), `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |

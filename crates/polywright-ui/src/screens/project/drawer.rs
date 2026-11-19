@@ -161,6 +161,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     match ctx.ui_state.drawer_tab {
         DrawerTab::Chat => {
             filed(ui, ctx);
+            crate::screens::creator::generation::show(ui, ctx);
             let mut out = Out { outbox: ctx.outbox };
             conversation::show(
                 ui,

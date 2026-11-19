@@ -1,14 +1,16 @@
-//! The last step, "Generate workspace": two phases (design, workspace),
-//! one bar and one line saying what is happening now, driven
-//! by `CreationProgress`; then the way into the project. Every step still
-//! has its row behind "All steps", and a step that failed or waits for the
-//! user's OK shows its row at once.
+//! How setting a project up goes, as a card at the top of the Project
+//! Agent's chat: two phases (design, workspace), one bar and one line
+//! saying what is happening now, driven by `CreationProgress`. Every step
+//! still has its row behind "All steps", and a step that failed or waits
+//! for the user's OK shows its row at once. The workspace is usable the
+//! whole time: the card only says how far it came, and goes away with
+//! Dismiss once setting up is over.
 //!
 //! A failed row says what happened in plain words, keeps the technical
 //! detail behind "Details", and offers Retry where trying again can help:
-//! saving the configuration goes back to the interview, and a scaffold or
-//! panels that didn't come together are asked of the Project Agent once the
-//! project opens. The agents step lists each agent that could not be made
+//! a scaffold or panels that didn't come together are asked of the Project
+//! Agent. (A configuration that could not be saved is the interview's to
+//! say: it goes on, and proposes again.) The agents step lists each agent that could not be made
 //! with its own Try again, which has the agent creator design it again
 //! from the proposal's brief (the live setup run of 2026-11-10 lost three
 //! agents, and the card said nothing of them).
@@ -28,8 +30,7 @@ use polywright_core::Command;
 use polywright_core::spend::{CallSpend, cost_words};
 use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
 
-use super::frame::{self, Heading};
-use super::{FlowKind, FlowOutcome, row_state};
+use super::row_state;
 use polywright_core::TaskId;
 
 use crate::doing::step_words;
@@ -38,28 +39,24 @@ use crate::model::tasks::Tasks;
 use crate::screens::project::Ctx;
 use crate::screens::project::permission::PermissionUi;
 use crate::theme::{Text, Tone, colors, space};
+use crate::widgets::tag;
 use crate::widgets::{
     Button, CardOpts, ProgressRow, ProgressState, Size, card, disclosure, divider, progress_bar,
     progress_row,
 };
 
-/// What the subtitle says while a new project is set up.
-pub(crate) const NEW_BUILDING: &str = "The creator is turning the interview into a project model, \
-    a starting setup, and a focused set of editable panels.";
-
-/// What the subtitle says while an existing folder is set up.
-pub(crate) const SETUP_BUILDING: &str = "The creator is saving what it learned about your project \
-    and making a focused set of editable panels for it.";
-
-/// What the subtitle says once the workspace is ready.
-pub(crate) const READY: &str = "Everything the interview settled is saved with the project. \
-    Open it to start working with the Project Agent.";
-
-/// What the subtitle says when some steps failed or while setting up is
+/// What the card says when some steps failed or while setting up is
 /// paused, and the tags once it is over: shared with `polywright chat`.
 pub(crate) use crate::views::setup_text::{
     READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY, paused_note,
 };
+
+/// What puts the card away once setting up is over.
+pub(crate) const DISMISS: &str = "Dismiss";
+
+/// The most of the drawer's height the card takes, so the conversation
+/// under it always has room.
+pub(crate) const MAX_HEIGHT: f32 = 320.0;
 
 /// The tag, and the bar's status, while setting up is paused.
 pub(crate) const PAUSED: &str = "paused";
@@ -89,38 +86,6 @@ fn phase_row_state(state: PhaseState) -> ProgressState {
     }
 }
 
-/// What the way into the project says while its panels are still coming.
-pub(crate) const OPEN_EARLY: &str = "Open the project";
-
-/// What is said beside it.
-pub(crate) const EARLY_NOTE: &str =
-    "The panels keep arriving as they're built; the toolbar counts them down.";
-
-/// Whether the project can be opened before setting it up is over: its
-/// scaffold has landed (or it had none), and another step is running: its
-/// agents, panels or jobs, whose questions are answered in the project's
-/// conversation. Not while setting up is paused: the card then has one
-/// action, Continue setting up, and the way past it comes back once that
-/// was pressed. (A pause that comes after the project was opened is
-/// continued from the workspace: [`crate::screens::project::setup_strip`].)
-pub(crate) fn open_early(creation: &Creation) -> bool {
-    let state = |step: CreationStep| {
-        let known = creation.steps.iter().find(|known| known.step == step);
-        known.map(|known| known.state.clone())
-    };
-    let scaffolded = matches!(
-        state(CreationStep::Scaffold),
-        Some(StepState::Done | StepState::Skipped)
-    );
-    // Any step but the scaffold: the agents run beside it, before it in
-    // order, and are as much a reason to open early as the panels.
-    let later = creation
-        .steps
-        .iter()
-        .any(|known| known.step != CreationStep::Scaffold && known.state == StepState::Running);
-    !creation.finished && !creation.paused && scaffolded && later
-}
-
 /// What the Project Agent is asked when the user retries the live view's
 /// client.
 pub(crate) const RETRY_LIVE_VIEW: &str = "Add the live view client as we planned.";
@@ -128,11 +93,11 @@ pub(crate) const RETRY_LIVE_VIEW: &str = "Add the live view client as we planned
 /// What the Project Agent is asked when the user retries the panels.
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
 
-/// The steps a flow shows, in order: every setup's three, and the steps a
-/// jobs-first setup reports; an existing folder has nothing to scaffold. Version control is never one of them:
-/// the Project Creator asks about it in the interview, and only when the
+/// The steps the card shows, in order: every setup's three, and the steps
+/// a jobs-first setup reports. Version control is never one of them: the
+/// Project Creator asks about it in the interview, and only when the
 /// project needs it.
-fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
+fn steps(creation: &Creation) -> Vec<CreationProgress> {
     creation
         .shown()
         .into_iter()
@@ -149,7 +114,6 @@ fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
                     retries: Vec::new(),
                 })
         })
-        .filter(|progress| kind == FlowKind::NewProject || progress.step != CreationStep::Scaffold)
         .collect()
 }
 
@@ -212,9 +176,7 @@ pub(crate) fn spend_line(spend: &SetupSpend, finished: bool) -> Option<String> {
 /// How the user can try a failed step again, if they can.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Retry {
-    /// Go back to the interview, which can propose again.
-    Interview,
-    /// Open the project and ask the Project Agent for this.
+    /// Ask the Project Agent for this.
     Ask(CreationStep),
     /// Have the agent creator design this agent, which setting up could
     /// not make, again: its Try again.
@@ -234,7 +196,6 @@ pub(crate) const TRY_AGAIN: &str = "Try again";
 /// is over.
 fn retry(step: CreationStep, finished: bool) -> Option<Retry> {
     match step {
-        CreationStep::SaveConfig => Some(Retry::Interview),
         CreationStep::Scaffold | CreationStep::Panels if finished => Some(Retry::Ask(step)),
         // The live view's client runs past "is set up": asking for it again
         // never waits for setting up to end.
@@ -243,14 +204,43 @@ fn retry(step: CreationStep, finished: bool) -> Option<Retry> {
     }
 }
 
-/// Draw the step, and return how it ends. Once it is over, the way into
-/// the project comes first, above how each step went.
-pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<FlowOutcome> {
+/// Whether the card shows: setting up has begun, and the user has not put
+/// it away since it ended.
+pub(crate) fn shows(ctx: &Ctx<'_>) -> bool {
+    let creation = &ctx.model.creation;
+    let begun = !creation.steps.is_empty() || creation.finished;
+    begun && !(creation.finished && ctx.ui_state.setup_seen)
+}
+
+/// Draw the card at the top of the chat, while it [`shows`].
+pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    if !shows(ctx) {
+        return;
+    }
+    egui::Panel::top("polywright-setting-up")
+        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: space::S12 as i8,
+        }))
+        .show_separator_line(false)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("polywright-setting-up-rows")
+                .max_height(MAX_HEIGHT)
+                .show(ui, |ui| contents(ui, ctx));
+        });
+}
+
+/// The card's contents: how it stands, the way on when it is paused, and
+/// how each step went.
+fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let name = super::project_name(ctx);
     let creation = &ctx.model.creation;
     let (finished, failed) = (creation.finished, creation.failed());
     let (paused, running) = (creation.paused && !finished, creation.running());
-    let (tag, tone, title) = match (finished, failed) {
+    let (word, tone, title) = match (finished, failed) {
         (true, false) => (
             WORKSPACE_READY,
             Tone::Success,
@@ -266,86 +256,58 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
             Tone::Warning,
             format!("Setting up {name} is paused"),
         ),
-        (false, _) => (
-            "generating",
-            Tone::Accent,
-            format!("Building {name}’s workspace"),
-        ),
+        (false, _) => ("setting up", Tone::Accent, format!("Setting up {name}")),
     };
     // Paused while an agent waits for the user's OK.
-    let (tag, tone) = if !finished && !ctx.model.tasks.needs_input.is_empty() {
+    let (word, tone) = if !finished && !ctx.model.tasks.needs_input.is_empty() {
         ("waiting for you", Tone::Warning)
     } else {
-        (tag, tone)
+        (word, tone)
     };
-    let note = paused_note(creation.pause, running);
-    let subtitle = match (finished, failed, kind) {
-        (true, true, _) => SOME_FAILED,
-        (true, false, _) => READY,
-        (false, _, _) if paused => note.as_str(),
-        (false, _, FlowKind::NewProject) => NEW_BUILDING,
-        (false, _, FlowKind::ExistingFolder) => SETUP_BUILDING,
+    let note = match (finished, failed) {
+        (true, true) => Some(SOME_FAILED.to_string()),
+        (false, _) if paused => Some(paused_note(creation.pause, running)),
+        _ => None,
     };
-    frame::heading(
-        ui,
-        &Heading {
-            tag,
-            tone,
-            title: &title,
-            subtitle,
-        },
-    );
-    let mut outcome = None;
+    let p = colors(ui);
+    let mut dismiss = false;
+    ui.horizontal(|ui| {
+        ui.label(Text::BodyStrong.color(&title, p.text));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if finished {
+                dismiss = Button::ghost(DISMISS).size(Size::Small).show(ui).clicked();
+            }
+            tag(ui, word, tone);
+        });
+    });
+    if let Some(note) = note {
+        ui.add_space(space::S4);
+        ui.add(egui::Label::new(Text::Callout.color(note, p.text_secondary)).wrap());
+    }
+    ui.add_space(space::S8);
+    if dismiss {
+        ctx.ui_state.setup_seen = true;
+    }
     if paused {
-        let p = colors(ui);
-        let came = steps_done(&steps(kind, &ctx.model.creation));
+        let came = steps_done(&steps(&ctx.model.creation));
         let mut go = false;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S16;
+            ui.spacing_mut().item_spacing.x = space::S12;
             let carry_on = Button::primary(CONTINUE)
                 .trailing_icon(crate::icons::Icon::ArrowRight)
-                .size(Size::Large);
+                .size(Size::Small);
             go = carry_on.show(ui).clicked();
             ui.label(Text::Callout.color(came, p.text_secondary));
         });
-        ui.add_space(space::S24);
+        ui.add_space(space::S12);
         if go {
             ctx.outbox.push(Command::ContinueSetup);
         }
     }
-    if open_early(&ctx.model.creation) {
-        let p = colors(ui);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S16;
-            let open = Button::secondary(OPEN_EARLY)
-                .trailing_icon(crate::icons::Icon::ArrowRight)
-                .size(Size::Large);
-            if open.show(ui).clicked() {
-                outcome = Some(FlowOutcome::OpenWorkspace);
-            }
-            ui.label(Text::Callout.color(EARLY_NOTE, p.text_secondary));
-        });
-        ui.add_space(space::S24);
-    }
-    if finished {
-        let p = colors(ui);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S16;
-            let open = Button::primary(format!("Open {name}"))
-                .trailing_icon(crate::icons::Icon::ArrowRight)
-                .size(Size::Large);
-            if open.show(ui).clicked() {
-                outcome = Some(FlowOutcome::OpenWorkspace);
-            }
-            let ready = format!("{name} is ready in its own project window.");
-            ui.label(Text::Callout.color(ready, p.text_secondary));
-        });
-        ui.add_space(space::S24);
-    }
-    let rows = steps(kind, &ctx.model.creation);
+    let rows = steps(&ctx.model.creation);
     let mut chosen = None;
     let opts = CardOpts {
-        padding: space::S20,
+        padding: space::S12,
         ..CardOpts::default()
     };
     let tasks = &ctx.model.tasks;
@@ -432,19 +394,11 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         }
     });
     match chosen {
-        Some(Retry::Interview) => ctx.model.creation = Creation::default(),
-        Some(Retry::Ask(step)) => {
-            ask(ctx, step, &name);
-            outcome = Some(FlowOutcome::OpenWorkspace);
-        }
+        Some(Retry::Ask(step)) => ask(ctx, step, &name),
         Some(Retry::Agent(id)) => ctx.outbox.push(Command::RetrySetupAgent(id)),
-        Some(Retry::Proposal) => {
-            ctx.ui_state.ask_agent(None);
-            outcome = Some(FlowOutcome::OpenWorkspace);
-        }
+        Some(Retry::Proposal) => ctx.ui_state.ask_agent(None),
         None => {}
     }
-    outcome
 }
 
 /// The request a running step waits on the user for, by interaction id:

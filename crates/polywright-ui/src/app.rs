@@ -32,7 +32,7 @@ use crate::launch::{BudgetStep, FrameBudget};
 use crate::menu::NativeMenu;
 use crate::notify::{Notification, NotificationTarget, Notifier};
 use crate::prefs::Prefs;
-use crate::screens::project::{ProjectMode, ProjectScreen};
+use crate::screens::project::ProjectScreen;
 use crate::screens::settings::SettingsSection;
 use crate::screens::start::{self, Created, StartScreen};
 use crate::screens::{Screen, ShellCtx, ShellRequest};
@@ -216,11 +216,10 @@ impl PolyWrightApp {
         app
     }
 
-    /// Open `project` in this window, in place of whatever it showed: on the
-    /// Project Creator when it was just created (`new`), otherwise on its
-    /// workspace, or on setting it up when it has no `.polywright/` yet. A
-    /// project still being set up in the background comes back as it is:
-    /// on its progress while that runs, on the project once it is over.
+    /// Open `project` in this window, in place of whatever it showed: always
+    /// on its workspace. One just created (`new`) gets its `.polywright/`
+    /// as it opens, and its chat asks what it is. A project still being
+    /// planned or set up in the background comes back as it is.
     pub fn open_project(&mut self, project: Project, new: bool) {
         // The recents change as a project opens, and File > Open Recent
         // lists them in a project window too.
@@ -230,11 +229,7 @@ impl PolyWrightApp {
             .iter()
             .position(|kept| kept.project.root == project.root);
         let screen = match kept {
-            Some(index) => {
-                let mut kept = self.background.remove(index);
-                kept.reopened();
-                Box::new(kept)
-            }
+            Some(index) => Box::new(self.background.remove(index)),
             None => {
                 let link = (self.services.open_project)(project.clone());
                 Box::new(ProjectScreen::new(project, link, new, &mut self.prefs))
@@ -265,21 +260,12 @@ impl PolyWrightApp {
     }
 
     /// Open `project`, which the start page's New project page may have
-    /// just `created`: under the name the user gave it, with their brief
-    /// waiting to start the interview.
+    /// just `created`: under the name the user gave it.
     fn open_created(&mut self, mut project: Project, new: bool, created: Option<Created>) {
-        let brief = created.and_then(|created| {
-            if !created.name.is_empty() {
-                project.name = created.name;
-            }
-            created.brief
-        });
-        self.open_project(project, new);
-        if let Screen::Project(screen) = &mut self.screen
-            && let ProjectMode::Creating(flow) = &mut screen.mode
-        {
-            flow.brief = brief;
+        if let Some(created) = created.filter(|created| !created.name.is_empty()) {
+            project.name = created.name;
         }
+        self.open_project(project, new);
     }
 
     /// Show the start page in place of the project. Its service stops,

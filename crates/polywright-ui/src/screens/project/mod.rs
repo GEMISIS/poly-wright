@@ -15,6 +15,12 @@
 //! [`shell::DOCK_DRAWER_FROM`] wide, and floats over it in a narrower one.
 //! While a setup read back is paused, a strip under the toolbar says so
 //! and carries it on ([`setup_strip::show`]).
+//!
+//! The window is the workspace from its first frame, for a project made a
+//! moment ago and for a folder PolyWright never saw alike: nothing stands
+//! between opening a project and working in it. Planning a project and
+//! setting it up happen in the Project Agent's chat, when the user asks
+//! for them there ([`crate::views::conversation::start`]).
 
 pub(crate) mod drawer;
 pub(crate) mod files;
@@ -33,10 +39,9 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Ui};
 use polywright_audio::Cue;
-use polywright_core::conversation::CreatorMode;
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Project, TaskId, WorkerLink};
 
-use super::creator::{self, CreatorFlow, FlowOutcome};
 use super::start::Busy;
 use super::{ShellCtx, ShellRequest};
 use crate::model::Model;
@@ -52,17 +57,6 @@ pub(crate) const SETTING_UP: &str = "Setting up";
 /// How a paused setup stands, as its Recent card says it after that.
 pub(crate) const PAUSED: &str = "Paused";
 
-/// Which part of its life the project window is in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ProjectMode {
-    /// A new project's interview and generation.
-    Creating(CreatorFlow),
-    /// Setting up a folder that has no `.polywright/` yet.
-    SettingUp(CreatorFlow),
-    /// The normal project window.
-    Workspace,
-}
-
 /// One open project: its service link, what the shell knows, and what the
 /// window remembers.
 pub(crate) struct ProjectScreen {
@@ -70,8 +64,9 @@ pub(crate) struct ProjectScreen {
     pub(crate) project: Project,
     /// The link to the project's service. Dropping it stops the service.
     worker: WorkerLink,
-    /// Which part of its life the window is in.
-    pub(crate) mode: ProjectMode,
+    /// Whether the project was made a moment ago, so its `.polywright/`
+    /// is written as it opens: the user asked for a PolyWright project.
+    new: bool,
     /// What the shell knows.
     pub(crate) model: Model,
     /// What the window remembers.
@@ -82,9 +77,6 @@ pub(crate) struct ProjectScreen {
     pub(crate) panels: panels::PanelViews,
     /// Whether the first frame's requests were sent.
     started: bool,
-    /// Whether the first setup report was checked for a missing
-    /// `.polywright/`.
-    setup_checked: bool,
 }
 
 /// Everything a region of the project window reads and changes this frame.
@@ -117,18 +109,16 @@ impl Ctx<'_> {
 }
 
 /// What the first frame asks for after the summary: setup, the project's
-/// configuration, the conversation (the Project Creator's interview for a
-/// new project), tasks and what they landed, History's timeline, the
-/// outputs inbox, the ledger, the generated workspace and the agents.
-pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 10] {
-    let conversation = match creator {
-        Some(mode) => Command::StartCreator(mode),
-        None => Command::OpenConversation,
-    };
+/// configuration, the conversation, what a look through the folder found
+/// (no model reads it), tasks and what they landed, History's timeline,
+/// the outputs inbox, the ledger, the generated workspace and the agents.
+/// None of it starts work: opening a project is no gesture.
+pub(crate) fn first_commands() -> [Command; 11] {
     [
         Command::LoadSetup,
         Command::LoadProjectConfig,
-        conversation,
+        Command::OpenConversation,
+        Command::LoadSuggestions,
         Command::LoadTasks,
         Command::LoadHistory,
         Command::LoadTimeline,
@@ -140,8 +130,9 @@ pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 10] {
 }
 
 impl ProjectScreen {
-    /// A window on `project` through `worker`, starting on the Project
-    /// Creator when it is `new`, and restoring how it was left from `prefs`.
+    /// A window on `project` through `worker`, restoring how it was left
+    /// from `prefs`. A `new` project opens with the Project Agent's chat
+    /// showing, where it is asked what it is.
     pub(crate) fn new(project: Project, worker: WorkerLink, new: bool, prefs: &mut Prefs) -> Self {
         let key = project.root.display().to_string();
         let remembered = prefs.project(&key).clone();
@@ -151,26 +142,24 @@ impl ProjectScreen {
                 .as_deref()
                 .map(Page::from_key)
                 .unwrap_or_default(),
-            drawer_open: remembered.drawer_open,
+            drawer_open: remembered.drawer_open || new,
             nav_compact: remembered.nav_compact,
+            start: conversation::start::StartUi {
+                settled: remembered.settled_suggestions.clone(),
+                plan_declined: remembered.plan_declined,
+            },
             ..UiState::default()
         };
         ui_state.chat.show_reasoning = prefs.detail().reasoning_open();
-        let mode = if new {
-            ProjectMode::Creating(CreatorFlow::new_project())
-        } else {
-            ProjectMode::Workspace
-        };
         Self {
             project,
             worker,
-            mode,
+            new,
             model: Model::default(),
             ui_state,
             outbox: Vec::new(),
             panels: panels::PanelViews::default(),
             started: false,
-            setup_checked: false,
         }
     }
 
@@ -195,30 +184,28 @@ impl ProjectScreen {
         conversation::return_refused(&mut self.model.conversation, &mut self.ui_state);
         if !self.started {
             self.started = true;
-            let creator =
-                matches!(self.mode, ProjectMode::Creating(_)).then_some(CreatorMode::NewProject);
             tracing::info!(project = %self.project.name, "opening the project");
+            if self.new {
+                // Creating the project asked for it: its `.polywright/`,
+                // under the name the user gave it.
+                self.outbox.push(Command::InitProjectState);
+                let named = ProjectManifest::named(&self.project.name);
+                self.outbox.push(Command::SaveProjectConfig(named));
+            }
             self.outbox.push(Command::LoadSummary);
-            self.outbox.extend(first_commands(creator));
+            self.outbox.extend(first_commands());
         }
         self.model.activities.prune(now);
-        self.check_setup();
         self.check_resumed();
     }
 
     /// Setting the project up was under way when PolyWright last closed,
-    /// and its service picked it back up: show its progress, in the flow
-    /// that started it.
+    /// and its service picked it back up: show its progress, which is in
+    /// the Project Agent's chat.
     fn check_resumed(&mut self) {
-        if let Some(mode) = self.model.creation.resumed.take()
-            && self.mode == ProjectMode::Workspace
-        {
-            self.mode = match mode {
-                CreatorMode::NewProject => ProjectMode::Creating(CreatorFlow::new_project()),
-                CreatorMode::ExistingProject => {
-                    ProjectMode::SettingUp(CreatorFlow::existing_folder())
-                }
-            };
+        if self.model.creation.resumed.take().is_some() {
+            self.ui_state.drawer_open = true;
+            self.ui_state.drawer_tab = DrawerTab::Chat;
         }
     }
 
@@ -233,16 +220,19 @@ impl ProjectScreen {
 
     /// Whether the window may show something else while this project's
     /// service goes on in the background: its setting up is under way, or
-    /// its interview has begun and not ended. Anything else closes, which
+    /// planning it has begun and not ended. Anything else closes, which
     /// stops its service.
     pub(crate) fn keeps_running(&self) -> bool {
         let creation = &self.model.creation;
-        match &self.mode {
-            ProjectMode::Creating(flow) | ProjectMode::SettingUp(flow) => {
-                !creation.finished && (creation.under_way() || creator::begun(flow, &self.model))
-            }
-            ProjectMode::Workspace => creation.under_way(),
-        }
+        creation.under_way() || (!creation.finished && self.planning())
+    }
+
+    /// Whether the user is planning the project with the Project Creator,
+    /// and the interview has something in it.
+    fn planning(&self) -> bool {
+        let conversation = &self.model.conversation;
+        conversation.kind.is_creator()
+            && !(conversation.messages.is_empty() && conversation.outgoing.is_empty())
     }
 
     /// Whether a project kept in the background is done: setting it up is
@@ -251,14 +241,6 @@ impl ProjectScreen {
         !self.keeps_running()
             && self.model.conversation.turn.is_none()
             && self.model.activities.agents_running() == 0
-    }
-
-    /// The window shows the project again, after it ran in the background:
-    /// its progress while setting up runs, the project once it is over.
-    pub(crate) fn reopened(&mut self) {
-        if self.model.creation.finished {
-            self.mode = ProjectMode::Workspace;
-        }
     }
 
     /// How setting the project up stands, as its Recent card says it while
@@ -270,7 +252,7 @@ impl ProjectScreen {
             _ if creation.paused => PAUSED,
             Some(step) => step_now(step),
             None if creation.under_way() || creation.finished => "Finishing",
-            None => "Interview",
+            None => "Planning",
         };
         Busy {
             text: format!("{SETTING_UP} · {now}"),
@@ -317,29 +299,6 @@ impl ProjectScreen {
         arrived && !unattended
     }
 
-    /// Move between modes as setup reports come in: a folder without
-    /// `.polywright/` is set up first, once, with the Project Creator
-    /// reading the existing code; skipping the interview opens the workspace
-    /// as soon as the basic configuration is saved.
-    fn check_setup(&mut self) {
-        let Some(report) = &self.model.setup.report else {
-            return;
-        };
-        let state = report.project_state;
-        if !self.setup_checked {
-            self.setup_checked = true;
-            if !state && self.mode == ProjectMode::Workspace {
-                self.mode = ProjectMode::SettingUp(CreatorFlow::existing_folder());
-                self.outbox
-                    .push(Command::StartCreator(CreatorMode::ExistingProject));
-            }
-        }
-        let skipped = self.ui_state.skip_setup;
-        if state && skipped && matches!(self.mode, ProjectMode::SettingUp(_)) {
-            self.mode = ProjectMode::Workspace;
-        }
-    }
-
     /// Draw the window.
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
         self.ui_state.watch = shell.prefs.agents;
@@ -357,17 +316,9 @@ impl ProjectScreen {
             now: shell.now,
             wall: shell.wall,
         };
-        let outcome = match &mut self.mode {
-            ProjectMode::Creating(flow) | ProjectMode::SettingUp(flow) => {
-                creator::show(ui, flow, &mut ctx)
-            }
-            ProjectMode::Workspace => {
-                workspace(ui, &mut ctx);
-                None
-            }
-        };
-        // An agent's request for the user's OK, over whichever mode; and a
-        // file only the user can decide how to land.
+        workspace(ui, &mut ctx);
+        // An agent's request for the user's OK; and a file only the user
+        // can decide how to land.
         permission::show(ui, &mut ctx);
         // A panel proposal's window, over the workspace.
         proposal::show(ui, &mut ctx);
@@ -385,15 +336,13 @@ impl ProjectScreen {
             *shell.settings = Some(section);
         }
         remember(&mut ctx);
-        if outcome == Some(FlowOutcome::OpenWorkspace) {
-            self.mode = ProjectMode::Workspace;
-        }
     }
 
     /// Send the frame's commands, showing their pending state at once, or
     /// undoing it if the worker has stopped.
     pub(crate) fn finish_frame(&mut self) {
         conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
+        conversation::start::keep_state(&self.model, &mut self.outbox);
         for provider in std::mem::take(&mut self.ui_state.stop_waiting) {
             self.model.setup.stop_waiting(&provider);
         }
@@ -462,7 +411,10 @@ fn remember(ctx: &mut Ctx<'_>) {
     let page = ctx.ui_state.page.key();
     let open = ctx.ui_state.drawer_open;
     let nav_compact = ctx.ui_state.nav_compact;
+    let start = ctx.ui_state.start.clone();
     let remembered = ctx.prefs.project(&key);
+    remembered.settled_suggestions = start.settled;
+    remembered.plan_declined = start.plan_declined;
     remembered.last_page = Some(page);
     remembered.drawer_open = open;
     remembered.nav_compact = nav_compact;

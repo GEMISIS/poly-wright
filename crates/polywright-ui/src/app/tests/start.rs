@@ -9,21 +9,20 @@ use std::time::{Duration, SystemTime};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};
-use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::launcher::{
     CardStatus, LauncherCommand, LauncherEvent, LauncherSubject, PickPurpose, ProjectCard,
     WindowRequest,
 };
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
 
-use super::{LaunchConfig, MenuAction, Rig, Setup, config, project};
+use super::{LaunchConfig, MenuAction, Rig, Setup, config, project, startup_commands};
 use crate::screens::Screen;
-use crate::screens::creator::FlowKind;
-use crate::screens::project::ProjectMode;
-use crate::screens::start::new_project::{FINDING, NEXT};
+use crate::screens::start::new_project::{FINDING, NEW_NOTE, NEW_TITLE, NEXT};
 use crate::screens::start::{LOADING, NO_RECENTS, StartPage, StartScreen, TITLE};
-use crate::tests::fixtures::{conv, ready_report};
+use crate::tests::fixtures::ready_report;
+use crate::views::conversation::start::WELCOME_TITLE;
 
 /// A window on the start page, `new_project` asking for the New project
 /// page, in a window `width` wide.
@@ -434,18 +433,49 @@ fn an_opened_project_replaces_the_start_page() {
 }
 
 #[test]
-fn a_new_project_from_elsewhere_opens_on_the_creator() {
+fn a_new_project_from_elsewhere_opens_on_its_workspace_with_its_state_written() {
     let _trace = tracing_guard();
     let mut rig = start(false);
     rig.answer_launcher(LauncherEvent::ProjectOpened {
         project: project(),
         new: true,
     });
-    assert!(rig.has_label("Create a project with an agent"));
-    match &rig.project_screen().mode {
-        ProjectMode::Creating(flow) => assert_eq!(flow.brief, None),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(rig.commands(), startup_commands(true));
+    assert!(rig.project_screen().ui_state.drawer_open, "its chat shows");
+    assert!(rig.has_label("Back to projects"), "the workspace");
+}
+
+#[test]
+fn a_folder_polywright_never_saw_opens_on_its_workspace_and_is_left_as_it_is() {
+    let _trace = tracing_guard();
+    let mut rig = start(false);
+    rig.answer_launcher(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert_eq!(rig.commands(), startup_commands(false));
+    // It has no `.polywright/`, and gets none for being opened.
+    rig.answer_startup(
+        polywright_core::setup::SetupReport {
+            project_state: false,
+            ..ready_report()
+        },
+        Vec::new(),
+    );
+    rig.emit(Event::Found(polywright_core::suggestion::Found {
+        headline: "This looks like a web project.".to_string(),
+        ..Default::default()
+    }));
+    rig.harness.run();
+    assert!(rig.has_label("Back to projects"), "the workspace");
+    let sent = rig.commands();
+    let starts = |command: &Command| {
+        matches!(
+            command,
+            Command::StartCreator(_) | Command::InitProjectState | Command::LookDeeper
+        )
+    };
+    assert!(!sent.iter().any(starts), "{sent:?}");
 }
 
 #[test]
@@ -507,7 +537,9 @@ fn the_new_project_page_names_the_project_and_creates_its_folder() {
     rig.harness.run();
     assert!(rig.has_label(FINDING));
     assert!(rig.control("Continue").accesskit_node().is_disabled());
-    assert!(rig.has_label("Step 1: Describe the project (current)"));
+    assert!(rig.has_label(NEW_TITLE));
+    assert!(rig.has_label(NEW_NOTE));
+    assert!(!NEW_NOTE.contains("  "), "one sentence, evenly spaced");
     rig.answer_launcher(LauncherEvent::Defaults {
         projects_folder: PathBuf::from("/Users/sam/Projects"),
     });
@@ -516,11 +548,6 @@ fn the_new_project_page_names_the_project_and_creates_its_folder() {
     // The location is the platform's own join: a backslash on Windows.
     let location = PathBuf::from("/Users/sam/Projects").join("lumen-planner");
     assert!(rig.has_label(&location.display().to_string()));
-    rig.type_into(
-        Role::MultilineTextInput,
-        "Project brief",
-        "A planning app for small teams.",
-    );
     rig.click("Continue");
     assert_eq!(
         rig.launcher_commands(),
@@ -628,15 +655,10 @@ fn the_new_project_can_go_somewhere_else() {
 }
 
 #[test]
-fn a_created_project_opens_on_the_interview_with_its_brief() {
+fn a_created_project_opens_on_its_workspace_under_the_name_typed() {
     let _trace = tracing_guard();
     let mut rig = new_project_page();
     rig.type_into(Role::TextInput, "Project name", "Lumen Planner");
-    rig.type_into(
-        Role::MultilineTextInput,
-        "Project brief",
-        "  A planning app for small teams.  ",
-    );
     rig.click("Continue");
     rig.answer_launcher(LauncherEvent::ProjectOpened {
         project: project(),
@@ -644,34 +666,28 @@ fn a_created_project_opens_on_the_interview_with_its_brief() {
     });
     assert_eq!(rig.app().title(), "Lumen Planner — PolyWright");
     assert_eq!(rig.project_screen().project.root, project().root);
-    match &rig.project_screen().mode {
-        ProjectMode::Creating(flow) => {
-            assert_eq!(flow.kind, FlowKind::NewProject);
-            assert_eq!(
-                flow.brief.as_deref(),
-                Some("A planning app for small teams.")
-            );
-        }
-        other => panic!("{other:?}"),
-    }
-    rig.commands();
-    rig.emit(Event::Setup(ready_report()));
-    rig.emit(Event::ConversationOpened {
-        conversation: conv(),
-        messages: Vec::new(),
-        kind: ConversationKind::Creator(CreatorMode::NewProject),
-    });
-    rig.harness.run();
+    // Its `.polywright/` is written under that name before anything loads.
+    let sent = rig.commands();
+    let named = ProjectManifest::named("Lumen Planner");
     assert_eq!(
-        rig.commands(),
-        [Command::SendMessage {
-            conversation: conv(),
-            text: "A planning app for small teams.".to_string(),
-            panel: None,
-            attachments: Vec::new(),
-        }]
+        sent[..3],
+        [
+            Command::InitProjectState,
+            Command::SaveProjectConfig(named),
+            Command::LoadSummary,
+        ]
     );
-    assert!(rig.has_label("A planning app for small teams."));
+    assert_eq!(sent[3..], startup_commands(false)[1..]);
+    // Nothing in it yet: the chat is open, and asks what it is.
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.emit(Event::Found(polywright_core::suggestion::Found::default()));
+    rig.harness.run();
+    assert!(rig.project_screen().ui_state.drawer_open);
+    assert!(rig.has_label(WELCOME_TITLE));
+    assert!(
+        rig.commands().is_empty(),
+        "no model runs until the user asks"
+    );
 }
 
 #[test]
@@ -683,17 +699,14 @@ fn a_project_opened_while_the_page_is_empty_keeps_its_folder_s_name() {
         new: true,
     });
     assert_eq!(rig.app().title(), "todo-web — PolyWright");
-    match &rig.project_screen().mode {
-        ProjectMode::Creating(flow) => assert_eq!(flow.brief, None),
-        other => panic!("{other:?}"),
-    }
+    assert_eq!(rig.commands(), startup_commands(true));
 }
 
 #[test]
 fn the_new_project_page_can_open_at_launch_and_go_back() {
     let _trace = tracing_guard();
     let mut rig = start(true);
-    assert!(rig.has_label("Project brief"));
+    assert!(rig.has_label(NEW_TITLE));
     assert!(matches!(rig.start_screen().page, StartPage::NewProject(_)));
     rig.click("Projects");
     rig.harness.run();

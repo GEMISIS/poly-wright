@@ -421,9 +421,11 @@ impl Service {
         id
     }
 
-    /// StartCreator: the interview for a folder without project state. Once
-    /// the project is set up it is refused, and the Project Agent's
-    /// conversation opens instead. For a codebase that already exists, the
+    /// StartCreator: the interview that plans a project, asked for from the
+    /// Project Agent's chat. Once the project is set up it is refused, and
+    /// the Project Agent's conversation opens instead: an existing project
+    /// as soon as it has its `.polywright/`, a new one (which has it from
+    /// the start) once it was planned. For a codebase that already exists, the
     /// explorer maps it first ([`crate::explore`]), then the creator starts
     /// by reading the map: its first turn is asked for with
     /// [`READ_FIRST`](crate::creator::READ_FIRST),
@@ -431,7 +433,10 @@ impl Service {
     /// first sight of the interview is the summary. A new project's folder
     /// that already has files is mapped too, while the interview goes on.
     pub(crate) fn start_creator(self: &Arc<Self>, mode: CreatorMode) {
-        if self.store.exists() {
+        // A project made a moment ago has its `.polywright/` already, and
+        // may still be planned once: until it was, nothing is set up.
+        let planned = mode == CreatorMode::ExistingProject || self.creation_record().is_some();
+        if self.store.exists() && planned {
             let id = self.open_conversation();
             return self.refuse(Subject::Conversation(id), ALREADY_SET_UP.to_string());
         }

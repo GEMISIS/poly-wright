@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use polywright_backend::{InteractionAnswer, TaskEvent, TaskRequest, TaskSink};
 use polywright_core::project_map::{self, ProjectMap};
+use polywright_core::suggestion::{self, Reading};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::worker::Event;
 use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, TaskId};
@@ -162,6 +163,38 @@ impl Service {
                 service.resume(&creator, next);
             }
         }));
+    }
+
+    /// LoadSuggestions: what a look through the project shows, and the
+    /// panels worth adding, from the map as it stands: the one the explorer
+    /// read when there is one, else the scan's. No model is asked.
+    pub(crate) fn say_found(&self, reading: Reading) {
+        let map = self.project_map();
+        let reading = match map.explored {
+            true => Reading::Read,
+            false => reading,
+        };
+        self.emit(Event::Found(suggestion::found(&map, reading)));
+    }
+
+    /// LookDeeper: the user asked for the project to be read. The explorer
+    /// maps it on a job of its own, the map is kept, and what it shows is
+    /// said again; an explorer that could not run leaves the scan's.
+    pub(crate) fn look_deeper(self: &Arc<Self>) {
+        self.say_found(Reading::Reading);
+        self.spawn(Box::new(|service| {
+            let asked = service.open_conversation_id();
+            let map = service.explored_map(&asked);
+            service.keep_project_map(map);
+            service.say_found(Reading::NotAsked);
+        }));
+    }
+
+    /// The open conversation's id, or a new id when none is open: what the
+    /// explorer's run is filed under.
+    fn open_conversation_id(&self) -> ConversationId {
+        let current = self.state().current.clone();
+        current.unwrap_or_else(ConversationId::generate)
     }
 
     /// Keep `map` for this session, and with the project once it has its

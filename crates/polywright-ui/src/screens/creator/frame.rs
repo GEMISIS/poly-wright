@@ -1,59 +1,30 @@
-//! The Project Creator's frame, shared by every step from the New project
-//! brief on the start page to the generated workspace, so moving between
-//! them feels like one continuous flow:
+//! The frame of a page that asks for something before the workspace: the
+//! New project page, and the pieces onboarding borrows.
 //!
 //! ```text
 //! ┌ bar ──────────────────────────────────────────────────────────────┐
-//! │ ‹  Projects / New project              ● Project Creator · interview │
-//! ├ rail 240 ───────┬ content ─────────────────────────────────────────┤
-//! │ PROJECT CREATOR │        tag                                       │
-//! │ ① Describe…     │        Title                                     │
-//! │ ② Shape…        │        Subtitle                                  │
-//! │ ③ Generate…     │        the step, in a centered reading column    │
-//! └─────────────────┴──────────────────────────────────────────────────┘
+//! │ ‹  Projects / New project                                          │
+//! ├ content ───────────────────────────────────────────────────────────┤
+//! │        tag                                                         │
+//! │        Title                                                       │
+//! │        Subtitle                                                    │
+//! │        the page, in a centered reading column                      │
+//! └────────────────────────────────────────────────────────────────────┘
 //! ```
 
-use eframe::egui::{self, Align, Layout, Margin, Rect, Response, Ui, UiBuilder, pos2};
+use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, UiBuilder, pos2};
 
 use crate::icons::{self, Icon};
 use crate::theme::{Text, Tone, colors, shell, space};
-use crate::widgets::{
-    Button, IconButton, Size, breadcrumb, section_label, status_dot, step_list, tag,
-};
-
-/// The rail's width.
-pub(crate) const RAIL_WIDTH: f32 = 240.0;
+use crate::widgets::{IconButton, breadcrumb, tag};
 
 /// What the back button is called.
 pub(crate) const BACK: &str = "Back to projects";
 
-/// The bar across the top: back, where the user is, and how the Project
-/// Creator is doing.
-pub(crate) struct Bar<'a> {
-    /// The last crumb, after "Projects".
-    pub(crate) here: &'a str,
-    /// What the Project Creator is doing, after its name.
-    pub(crate) status: &'a str,
-    /// The status dot's tone.
-    pub(crate) tone: Tone,
-    /// Whether the dot pulses, while the Project Creator works.
-    pub(crate) working: bool,
-    /// A quiet way out on the right, such as "Not now".
-    pub(crate) aside: Option<&'a str>,
-}
-
-/// What the user did in the bar.
-pub(crate) struct BarOut {
-    /// The back button, to anchor a confirmation to.
-    pub(crate) back: Response,
-    /// Whether the back button or the "Projects" crumb was clicked.
-    pub(crate) back_clicked: bool,
-    /// Whether the way out on the right was clicked.
-    pub(crate) aside: bool,
-}
-
-/// Draw the bar.
-pub(crate) fn bar(ui: &mut Ui, bar: &Bar<'_>) -> BarOut {
+/// Draw the bar across the top: back, and where the user is (`here`, the
+/// last crumb after "Projects"). Returns whether the back button or the
+/// "Projects" crumb was clicked.
+pub(crate) fn bar(ui: &mut Ui, here: &str) -> bool {
     let p = colors(ui);
     let frame = egui::Frame::NONE
         .fill(p.toolbar)
@@ -65,46 +36,12 @@ pub(crate) fn bar(ui: &mut Ui, bar: &Bar<'_>) -> BarOut {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
                 let back = IconButton::new(Icon::ArrowLeft, BACK).show(ui);
-                let crumb = breadcrumb(ui, &["Projects", bar.here]);
-                let mut aside = false;
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(label) = bar.aside {
-                        aside = Button::ghost(label).size(Size::Small).show(ui).clicked();
-                        ui.add_space(space::S4);
-                    }
-                    let status = format!("Project Creator · {}", bar.status);
-                    ui.label(Text::Mono.color(status, p.text_secondary));
-                    status_dot(ui, bar.tone, bar.working);
-                });
-                BarOut {
-                    back_clicked: back.clicked() || crumb == Some(0),
-                    back,
-                    aside,
-                }
+                let crumb = breadcrumb(ui, &["Projects", here]);
+                back.clicked() || crumb == Some(0)
             })
             .inner
         })
         .inner
-}
-
-/// Draw the rail: the Project Creator's steps, `current` highlighted.
-pub(crate) fn rail(ui: &mut Ui, steps: &[&str], current: usize) {
-    let p = colors(ui);
-    let frame = egui::Frame::NONE.fill(p.sidebar).inner_margin(Margin {
-        left: space::S24 as i8,
-        right: space::S20 as i8,
-        top: space::S32 as i8,
-        bottom: space::S24 as i8,
-    });
-    egui::Panel::left("polywright-creator-rail")
-        .frame(frame)
-        .resizable(false)
-        .exact_size(RAIL_WIDTH)
-        .show(ui, |ui| {
-            section_label(ui, "Project Creator");
-            ui.add_space(space::S16);
-            step_list(ui, steps, current);
-        });
 }
 
 /// Which part of a step `add` is asked to draw.
@@ -117,28 +54,23 @@ pub(crate) enum Part {
     Footer,
 }
 
-/// Draw the content area, with `add` in a centered reading column. A step
-/// that holds its own scrolling list, such as the conversation, asks for
-/// no `scroll`, and gets the full height. A step with actions asks for them
-/// `pinned`: `add` is then asked for the [`Part::Footer`] first, which sits
-/// under the column with a line above it, and for the [`Part::Body`] in
-/// what is left.
-pub(crate) fn content(ui: &mut Ui, scroll: bool, pinned: bool, add: &mut dyn FnMut(&mut Ui, Part)) {
+/// Draw the content area, with `add` in a centered reading column that
+/// scrolls. `add` is asked for the [`Part::Footer`] first, which sits
+/// pinned under the column, and for the [`Part::Body`] in what is left.
+pub(crate) fn content(ui: &mut Ui, add: &mut dyn FnMut(&mut Ui, Part)) {
     let p = colors(ui);
-    if pinned {
-        let frame = egui::Frame::NONE.fill(p.base).inner_margin(Margin {
-            left: space::S40 as i8,
-            right: space::S40 as i8,
-            top: space::S16 as i8,
-            bottom: space::S16 as i8,
+    let frame = egui::Frame::NONE.fill(p.base).inner_margin(Margin {
+        left: space::S40 as i8,
+        right: space::S40 as i8,
+        top: space::S16 as i8,
+        bottom: space::S16 as i8,
+    });
+    egui::Panel::bottom("polywright-creator-footer")
+        .frame(frame)
+        .resizable(false)
+        .show(ui, |ui| {
+            column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Footer));
         });
-        egui::Panel::bottom("polywright-creator-footer")
-            .frame(frame)
-            .resizable(false)
-            .show(ui, |ui| {
-                column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Footer));
-            });
-    }
     let frame = egui::Frame::NONE.fill(p.base).inner_margin(Margin {
         left: space::S40 as i8,
         right: space::S40 as i8,
@@ -146,17 +78,13 @@ pub(crate) fn content(ui: &mut Ui, scroll: bool, pinned: bool, add: &mut dyn FnM
         bottom: space::S24 as i8,
     });
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-        if scroll {
-            egui::ScrollArea::vertical()
-                .id_salt("polywright-creator-content")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Body));
-                    ui.add_space(space::S24);
-                });
-        } else {
-            column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Body));
-        }
+        egui::ScrollArea::vertical()
+            .id_salt("polywright-creator-content")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Body));
+                ui.add_space(space::S24);
+            });
     });
 }
 
@@ -181,7 +109,7 @@ pub(crate) struct Heading<'a> {
     pub(crate) tone: Tone,
     /// The title.
     pub(crate) title: &'a str,
-    /// The line under it; none when empty, for a step that needs the room.
+    /// The line under it.
     pub(crate) subtitle: &'a str,
 }
 
@@ -191,12 +119,6 @@ pub(crate) fn heading(ui: &mut Ui, heading: &Heading<'_>) {
     tag(ui, heading.tag, heading.tone);
     ui.add_space(space::S12);
     ui.add(egui::Label::new(Text::Title.color(heading.title, p.text)).wrap());
-    // What follows (the Project Creator's byline, most often) gets room to
-    // read as its own line, not the heading's.
-    if heading.subtitle.is_empty() {
-        ui.add_space(space::S24);
-        return;
-    }
     ui.add_space(space::S8);
     ui.add(egui::Label::new(Text::Body.color(heading.subtitle, p.text_secondary)).wrap());
     ui.add_space(space::S32);

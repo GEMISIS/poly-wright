@@ -1,8 +1,8 @@
-//! The New project page: the Project Creator's first step, "Describe the
-//! project", before the project exists. It asks for a name, shows where the
-//! project goes (the projects folder by default, or a folder the user
-//! picks), and takes a brief. Continue creates the folder through the
-//! launcher; once the project opens, the brief starts the interview.
+//! The New project page: a name, and where the project goes (the projects
+//! folder by default, or a folder the user picks). Continue creates the
+//! folder through the launcher, and the project opens on its workspace at
+//! once, where the Project Agent's chat asks what it is. Nothing here
+//! waits on a model.
 //!
 //! The name is checked as it is typed, the way the launcher checks it, so a
 //! name it would refuse never leaves the page. A folder that is already
@@ -11,39 +11,25 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Align, Key, Layout, Ui};
+use eframe::egui::{Align, Key, Layout, Ui};
 use polywright_core::launcher::{LauncherCommand, LauncherSubject, PickPurpose};
 
 use super::StartScreen;
 use crate::format::truncate_middle;
 use crate::icons::{self, Icon};
-use crate::screens::creator::frame::{self, Bar, Heading, Part};
-use crate::screens::creator::{NEW_NOTE, NEW_STEPS, NEW_TITLE};
+use crate::screens::creator::frame::{self, Heading, Part};
 use crate::theme::{Text, Tone, colors, space};
-use crate::widgets::{Button, CardOpts, Size, TextArea, card, text_field};
+use crate::widgets::{Button, CardOpts, Size, card, text_field};
 
-/// What the brief's field says while it is empty: one of these, a
-/// different kind of project for each window (see [`brief_hint`]).
-pub(crate) const BRIEF_HINTS: [&str; 6] = [
-    "A weekly podcast about urban gardening, with show notes and a clip for each episode…",
-    "A mystery novel set in 1920s Lisbon, drafted chapter by chapter with a cast list…",
-    "A study of sleep and screen time in teenagers, from survey data to a written report…",
-    "A small pixel-art puzzle game for the web, with hand-made levels and sprites…",
-    "A ten-track instrumental album, from demos to mixed and mastered songs…",
-    "A local-first planning app for small product teams, with a roadmap they can edit offline…",
-];
+/// The page's title.
+pub(crate) const NEW_TITLE: &str = "Start a project";
 
-/// The brief's example for `example`, which the window picks when it opens.
-pub(crate) fn brief_hint(example: usize) -> &'static str {
-    BRIEF_HINTS[example % BRIEF_HINTS.len()]
-}
-
-/// The line under the brief.
-pub(crate) const BRIEF_HELP: &str =
-    "What it is, who it’s for, and anything you already know. Plain words are best.";
+/// What it says under that.
+pub(crate) const NEW_NOTE: &str = "Give it a name and a place. It opens right away, and the \
+    Project Agent helps you shape it from there.";
 
 /// What the footer says about the next step.
-pub(crate) const NEXT: &str = "The creator will ask focused follow-ups next.";
+pub(crate) const NEXT: &str = "Your project opens next, ready to use.";
 
 /// What the location says before the launcher has said where projects go.
 pub(crate) const FINDING: &str = "Finding your projects folder…";
@@ -60,10 +46,6 @@ const FORBIDDEN: &str = "/\\:*?\"<>|";
 pub(crate) struct NewProjectDraft {
     /// The project's name.
     pub(crate) name: String,
-    /// What the project is, in the user's words.
-    pub(crate) brief: String,
-    /// Which of [`BRIEF_HINTS`] the empty brief shows.
-    pub(crate) example: usize,
     /// The folder the user picked to hold the project, instead of the
     /// projects folder.
     pub(crate) parent: Option<PathBuf>,
@@ -145,31 +127,20 @@ fn location(parent: &Path, name: &str) -> PathBuf {
     }
 }
 
-/// Draw the page in the Project Creator's frame, holding `draft`. Returns
-/// whether the page stays: going back leaves it.
+/// Draw the page, holding `draft`. Returns whether the page stays: going
+/// back leaves it.
 pub(crate) fn show(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft) -> bool {
-    let out = frame::bar(
-        ui,
-        &Bar {
-            here: "New project",
-            status: "brief",
-            tone: Tone::Success,
-            working: false,
-            aside: None,
-        },
-    );
-    if out.back_clicked {
+    if frame::bar(ui, "New project") {
         return false;
     }
-    frame::rail(ui, &NEW_STEPS, 0);
     let mut submit = false;
-    frame::content(ui, true, true, &mut |ui, part| match part {
+    frame::content(ui, &mut |ui, part| match part {
         Part::Footer => submit = footer(ui, screen, draft),
         Part::Body => {
             frame::heading(
                 ui,
                 &Heading {
-                    tag: "baked into PolyWright",
+                    tag: "new project",
                     tone: Tone::Accent,
                     title: NEW_TITLE,
                     subtitle: NEW_NOTE,
@@ -192,7 +163,7 @@ enum Action {
     Locate,
 }
 
-/// The brief card: name, location and brief, then Continue.
+/// The card: name and location, then Continue.
 fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft, mut submit: bool) {
     let parent_default = screen.projects_folder.clone();
     let mut action = None;
@@ -207,15 +178,6 @@ fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft, mut 
         if let Some(chosen) = location_row(ui, draft, parent.as_deref()) {
             action = Some(chosen);
         }
-        ui.add_space(space::S20);
-        frame::field_label(ui, "Project brief");
-        let p = colors(ui);
-        TextArea::new(&mut draft.brief, "Project brief")
-            .placeholder(brief_hint(draft.example))
-            .rows(4, 8)
-            .show(ui);
-        ui.add_space(space::S8);
-        ui.add(egui::Label::new(Text::Caption.color(BRIEF_HELP, p.text_tertiary)).wrap());
         if submit && !screen.opening {
             draft.attempted = true;
             if let (None, Some(parent)) = (name_problem(&draft.name), parent) {

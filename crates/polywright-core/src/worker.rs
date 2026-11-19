@@ -367,6 +367,13 @@ pub enum Command {
     /// and the ones after it as they would have; their news follows as
     /// [`Event::CreationProgress`]. Nothing when setting up is not paused.
     ContinueSetup,
+    /// Say what a look through the project found, and the panels worth
+    /// adding, without a model: answered with [`Event::Found`].
+    LoadSuggestions,
+    /// The user asked for the project to be read with a model: the
+    /// explorer maps it, and what it found is said again
+    /// ([`Event::Found`]). Only ever sent from the user's own click.
+    LookDeeper,
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
     /// Find a model for some content, from Settings: opens a capability
@@ -644,6 +651,10 @@ pub enum Event {
     ///   before working out the project's commands: from the files alone
     ///   or after landing a kept copy, only the user can say.
     CreationPaused(SetupPause),
+    /// What a look through the project found, and the panels worth
+    /// adding: after [`Command::LoadSuggestions`], and as reading it with
+    /// a model starts and ends ([`Command::LookDeeper`]).
+    Found(crate::suggestion::Found),
     /// What setting the project up has cost so far changed: one of its
     /// tasks started or ended, or a turn of its conversation was taken.
     SetupSpent(SetupSpend),

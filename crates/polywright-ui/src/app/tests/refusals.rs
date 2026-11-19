@@ -17,8 +17,7 @@ use polywright_testkit::tracing_guard;
 use super::{Rig, startup_commands, summary};
 use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{
-    TODO_VIEW, conv, land_record, landed_task, message, missing_report, question, ready_report,
-    task, text, view,
+    TODO_VIEW, conv, land_record, landed_task, message, question, ready_report, task, text, view,
 };
 use crate::views::diff_view::DIFF_FAILED;
 use crate::views::landing::{UNDO, UNDO_BUTTON};
@@ -434,17 +433,6 @@ fn a_refused_cancel_of_an_activity_shows_it_running_again() {
     rig.reveal_and_click("Cancel Project Agent: thinking");
     assert_eq!(rig.commands(), [Command::Cancel(ActivityId(7))]);
     assert!(!rig.has_label("It can no longer be cancelled."));
-}
-
-#[test]
-fn a_refused_quick_set_up_says_why_in_the_set_up_flow() {
-    let _trace = tracing_guard();
-    let mut rig = rig_with(missing_report(), Vec::new());
-    rig.click("Skip the interview");
-    rig.commands();
-    refuse(&mut rig, Subject::Settings, "The folder is read-only.");
-    assert!(rig.has_label("The folder is read-only."));
-    assert!(rig.has_label("Skip the interview"));
 }
 
 #[test]

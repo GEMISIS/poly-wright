@@ -63,21 +63,13 @@ fn a_draft_remembers_where_it_goes_and_why_it_was_refused() {
 }
 
 #[test]
-fn each_window_shows_one_example_brief_of_many_kinds() {
-    let all: std::collections::BTreeSet<&str> = BRIEF_HINTS.into_iter().collect();
-    assert_eq!(all.len(), BRIEF_HINTS.len(), "no example twice");
-    for kind in ["podcast", "novel", "study", "game", "album", "app"] {
-        assert!(BRIEF_HINTS.iter().any(|hint| hint.contains(kind)), "{kind}");
-    }
-    assert_eq!(brief_hint(0), BRIEF_HINTS[0]);
-    assert_eq!(brief_hint(BRIEF_HINTS.len() + 2), BRIEF_HINTS[2]);
-    // A window keeps its example for every open of the page.
+fn the_page_opens_from_home_or_at_launch_with_an_empty_draft() {
     let mut screen = StartScreen::new();
-    screen.example = 3;
     screen.new_project();
-    let StartPage::NewProject(draft) = &screen.page else {
-        unreachable!("the New project page")
-    };
-    assert_eq!(brief_hint(draft.example), BRIEF_HINTS[3]);
+    assert_eq!(
+        screen.page,
+        StartPage::NewProject(Box::default()),
+        "nothing typed yet"
+    );
     assert!(StartScreen::opened(true).page != StartPage::Home);
 }

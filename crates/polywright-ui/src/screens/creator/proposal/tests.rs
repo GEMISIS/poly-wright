@@ -1,5 +1,5 @@
 use polywright_core::QuestionId;
-use polywright_core::conversation::{QuestionOption, Role};
+use polywright_core::conversation::{MessageContent, QuestionOption, Role};
 
 use super::*;
 use crate::tests::fixtures::{conv, message, question};
@@ -94,33 +94,71 @@ fn other_questions_are_not_proposals() {
     }
 }
 
-#[test]
-fn a_proposal_is_open_until_it_is_answered_or_sent_back() {
-    let mut conversation = Conversation::default();
-    assert!(open(&conversation).is_none(), "no conversation");
-    conversation.opened(conv(), Vec::new(), Default::default());
-    assert!(open(&conversation).is_none(), "no question");
+/// What drawing a question in a conversation needs, and what came of it.
+struct Chat {
+    conversation: Conversation,
+    question: Question,
+    change: Option<String>,
+    outbox: Vec<Command>,
+    drew: bool,
+}
+
+/// A conversation the plan was asked in, answered as `answer` says:
+/// nothing, an answer on its way (`true`), or one given.
+fn asked_in(answer: Option<(Answer, bool)>) -> Conversation {
     let asked = proposal_question(NEW);
+    let mut conversation = Conversation::default();
+    conversation.opened(conv(), Vec::new(), Default::default());
     conversation.added(
         &conv(),
         message(Role::Agent, MessageContent::Question(asked.clone())),
     );
-    assert_eq!(
-        open(&conversation).map(|(_, q, _)| q.id.clone()),
-        Some(asked.id.clone())
-    );
+    match answer {
+        Some((answer, true)) => conversation.answering.insert(asked.id, answer),
+        Some((answer, false)) => conversation.answers.insert(asked.id, answer),
+        None => None,
+    };
     conversation
-        .answering
-        .insert(asked.id.clone(), Answer::Option(0));
-    assert!(open(&conversation).is_some(), "accepting keeps it on show");
-    conversation
-        .answering
-        .insert(asked.id.clone(), Answer::Text("smaller".to_string()));
-    assert!(open(&conversation).is_none(), "sent back to the interview");
-    conversation.answering.clear();
-    conversation.added(
-        &conv(),
-        message(Role::Agent, MessageContent::Question(question("later"))),
+}
+
+/// Whether `question` draws as the plan's card in `conversation`.
+fn drawn(question: Question, conversation: Conversation) -> bool {
+    let chat = Chat {
+        conversation,
+        question,
+        change: None,
+        outbox: Vec::new(),
+        drew: false,
+    };
+    let mut harness = crate::tests::themed(
+        |ui, chat: &mut Chat| {
+            let review = Review {
+                conversation: &chat.conversation,
+                id: &conv(),
+                change: &mut chat.change,
+                outbox: &mut chat.outbox,
+            };
+            chat.drew = in_chat(ui, &chat.question, review);
+        },
+        chat,
     );
-    assert!(open(&conversation).is_none(), "a later question is not one");
+    harness.run();
+    assert_eq!(harness.state().outbox, [], "drawing it sends nothing");
+    harness.state().drew
+}
+
+#[test]
+fn a_plan_is_a_card_until_it_is_answered_or_sent_back() {
+    let plan = || proposal_question(NEW);
+    assert!(drawn(plan(), asked_in(None)));
+    assert!(
+        !drawn(question("later"), asked_in(None)),
+        "any other question is an ordinary one"
+    );
+    let accepting = Some((Answer::Option(0), true));
+    assert!(drawn(plan(), asked_in(accepting)), "it stays on show");
+    let changing = Some((Answer::Text("smaller".to_string()), true));
+    assert!(!drawn(plan(), asked_in(changing)), "back to the interview");
+    let accepted = Some((Answer::Option(0), false));
+    assert!(!drawn(plan(), asked_in(accepted)), "it folds down");
 }

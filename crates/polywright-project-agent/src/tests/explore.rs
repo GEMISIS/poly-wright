@@ -18,6 +18,7 @@ use polywright_core::kind::KindId;
 use polywright_core::project_map::{self, PROJECT_MAP_FILE, ProjectMap};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::suggestion::{Found, Reading};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{ActivityOutcome, Command, Event, MARKER_DIR, TaskId};
 use polywright_testkit::projects::{film_folder, rust_workspace};
@@ -551,4 +552,59 @@ fn an_explorer_the_backend_loses_track_of_is_abandoned() {
     assert!(failure(&events).ends_with(LOST), "{events:?}");
     // The scan's map stands.
     assert!(!unit.service.project_map().explored);
+}
+
+/// What a look through the project found, as the service says it next.
+fn found(h: &mut Harness) -> Found {
+    match h.next("what was found", &|e| matches!(e, Event::Found(_))) {
+        Event::Found(found) => found,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_look_through_a_folder_says_what_it_found_without_a_model() {
+    let rig = folder(film_folder, vec![stalled()], Vec::new());
+    let mut h = rig.start();
+    h.send(Command::LoadSuggestions);
+    let found = found(&mut h);
+    assert_eq!(found.headline, "This looks like a film and video project.");
+    assert_eq!(found.suggestions[0].title, "Footage library");
+    assert_eq!(found.reading, Reading::NotAsked);
+    // Nothing read it: no run, no turn, and nothing written.
+    assert!(h.rig.backend.started().is_empty());
+    assert!(h.requests(0).is_empty());
+    assert!(!h.rig.project.root.join(MARKER_DIR).exists());
+}
+
+#[test]
+fn looking_deeper_reads_the_project_and_says_what_it_found_again() {
+    let script = FakeTaskScript::Events(vec![finished(&workspace_report().to_string())]);
+    let rig = folder(rust_workspace, vec![script], Vec::new());
+    let mut h = rig.start();
+    h.send(Command::LookDeeper);
+    let first = found(&mut h);
+    assert_eq!(first.reading, Reading::Reading);
+    assert_eq!(first.headline, "This looks like a software project.");
+    let read = found(&mut h);
+    assert_eq!(read.reading, Reading::Read);
+    assert_eq!(read.headline, "Gears, a Rust workspace of two crates.");
+    assert_eq!(read.suggestions[0].title, "Crate");
+    // Asked again, the map the explorer read still speaks.
+    h.send(Command::LoadSuggestions);
+    assert_eq!(found(&mut h), read);
+}
+
+#[test]
+fn a_deeper_look_that_fails_leaves_what_the_scan_found() {
+    let refused = FakeTaskScript::Refuse(BackendError::Rejected("bad graph".to_string()));
+    let rig = folder(film_folder, vec![refused], Vec::new());
+    let mut h = rig.start();
+    // With a conversation open, the explorer's run is filed under it.
+    h.open();
+    h.send(Command::LookDeeper);
+    assert_eq!(found(&mut h).reading, Reading::Reading);
+    let after = found(&mut h);
+    assert_eq!(after.reading, Reading::NotAsked);
+    assert_eq!(after.headline, "This looks like a film and video project.");
 }

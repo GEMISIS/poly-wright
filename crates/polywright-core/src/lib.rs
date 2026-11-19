@@ -56,6 +56,7 @@ pub mod setup;
 pub mod specialist;
 pub mod spend;
 pub mod store;
+pub mod suggestion;
 pub mod task;
 pub mod timeline;
 pub mod vcs;
