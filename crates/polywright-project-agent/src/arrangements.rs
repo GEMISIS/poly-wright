@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 use panel_spec::arrange::{self, Area, ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement};
 use polywright_core::kind::{COMMAND, KindCatalog, KindId};
-use polywright_core::panel::PanelStorage;
+use polywright_core::panel::{PanelFile, PanelStorage};
 use polywright_core::panel_versions::ChangedBy;
 use polywright_core::project::MARKER_DIR;
 use polywright_core::worker::Event;
@@ -126,7 +126,7 @@ impl Service {
             .panel_state(id)
             .map_or(PanelStorage::Committed, |state| state.storage);
         let doc = serde_json::to_value(&spec).unwrap_or_default();
-        self.save_doc(id, storage, doc, by, summary)
+        self.save_doc(id, storage, doc.clone(), by, summary)
             .map_err(|kept| kept.said(id))?;
         let path = self.arrangement_path(id);
         let written = std::fs::create_dir_all(path.parent().unwrap_or(&self.project.root))
@@ -134,31 +134,35 @@ impl Service {
         if let Err(error) = written {
             tracing::warn!(%error, panel = %id, "an arrangement's source could not be kept");
         }
-        self.list_panel(id, storage);
-        Ok(())
+        let file = PanelFile {
+            id: id.clone(),
+            title: arrangement.title.clone(),
+            description: arrangement.description.clone().unwrap_or_default(),
+            doc,
+        };
+        self.list_panel(ViewSpec::from_panel(file, storage, true))
     }
 
-    /// Have the workspace list the panel `id` as it now is on disk,
-    /// accepted, and tell the UI.
-    fn list_panel(&self, id: &str, storage: PanelStorage) {
-        let Some(file) = self
-            .panel_state(id)
-            .and_then(|state| polywright_core::panel::from_text(&state.panel).ok())
-        else {
-            return;
-        };
-        let Ok(mut workspace) = self.store.load_workspace() else {
-            return;
-        };
-        let view = ViewSpec::from_panel(file, storage, true);
-        match workspace.views.iter_mut().find(|listed| listed.id == id) {
+    /// Have the workspace list the panel `view`, in place of the one of
+    /// its id, and tell the UI.
+    fn list_panel(&self, view: ViewSpec) -> Result<(), String> {
+        let mut workspace = self
+            .store
+            .load_workspace()
+            .map_err(|error| format!("PolyWright couldn't read the workspace: {error}"))?;
+        match workspace
+            .views
+            .iter_mut()
+            .find(|listed| listed.id == view.id)
+        {
             Some(listed) => *listed = view,
             None => workspace.views.push(view),
         }
-        match self.store.save_workspace(&workspace) {
-            Ok(()) => self.emit(Event::Workspace(workspace)),
-            Err(error) => self.warn(format!("Could not save the workspace: {error}")),
-        }
+        self.store
+            .save_workspace(&workspace)
+            .map_err(|error| format!("PolyWright couldn't save the workspace: {error}"))?;
+        self.emit(Event::Workspace(workspace));
+        Ok(())
     }
 
     /// Give the kind `kind` a panel of its own, unless a panel kept as an

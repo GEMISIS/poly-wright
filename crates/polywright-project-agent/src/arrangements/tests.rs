@@ -217,5 +217,62 @@ fn a_new_kind_whose_panel_cannot_be_made_is_still_made() {
     let unit = story();
     unit.rig.store.fail.set("save_workspace");
     let said = unit.service.set_kind(&making("beat", "Beat")).unwrap();
-    assert!(said.starts_with("Made the kind Beat."), "{said}");
+    assert!(
+        said.starts_with("Made the kind Beat.")
+            && said.contains("It has no panel yet: PolyWright couldn't save the workspace"),
+        "{said}"
+    );
+    unit.rig.store.fail.clear("save_workspace");
+    unit.rig.store.fail.set("load_workspace");
+    let why = unit.service.automatic_panel("location").unwrap_err();
+    assert!(why.contains("couldn't read the workspace"), "{why}");
+    unit.rig.store.fail.clear("load_workspace");
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.automatic_panel("character").is_err());
+}
+
+#[test]
+fn files_that_are_not_arrangements_are_passed_over_and_a_source_that_cannot_be_kept_is_not_in_the_way()
+ {
+    let unit = story();
+    let dir = unit.rig.project.root.join(".polywright/arrangements");
+    std::fs::create_dir_all(dir.join("folder.yaml")).unwrap();
+    std::fs::write(dir.join("broken.yaml"), "areas: [").unwrap();
+    assert!(unit.service.arrangements().is_empty());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "in the way").unwrap();
+    unit.service
+        .save_arrangement(&shots(), ChangedBy::Agent, "made")
+        .unwrap();
+    assert_eq!(listed(&unit), [("shots".to_owned(), true)]);
+    assert!(unit.service.arrangements().is_empty());
+}
+
+#[test]
+fn a_panel_that_cannot_be_written_says_so() {
+    let unit = story();
+    let panels = unit.rig.project.root.join(".polywright/panels");
+    let _ = std::fs::remove_dir_all(&panels);
+    std::fs::create_dir_all(panels.parent().unwrap()).unwrap();
+    std::fs::write(&panels, "in the way").unwrap();
+    let why = unit
+        .service
+        .save_arrangement(&shots(), ChangedBy::Agent, "made")
+        .unwrap_err();
+    assert!(
+        why.starts_with("PolyWright couldn't save the panel \"shots\""),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_new_kind_whose_panel_id_is_taken_is_made_without_one() {
+    let unit = story();
+    let taken = arrangement("beat", vec![Area::list("shot"), Area::item("shot")]);
+    unit.service
+        .save_arrangement(&taken, ChangedBy::Agent, "made")
+        .unwrap();
+    let said = unit.service.set_kind(&making("beat", "Beat")).unwrap();
+    assert_eq!(said, "Made the kind Beat. Its pieces: name (short text).");
 }
