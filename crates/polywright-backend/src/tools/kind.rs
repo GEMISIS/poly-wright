@@ -105,6 +105,13 @@ pub struct PieceArg {
     /// and height.
     #[serde(default)]
     pub spec: serde_json::Map<String, serde_json::Value>,
+    /// The component that shows it, such as `text.doc`; left out, the one
+    /// its data gets by default, or the one it had.
+    #[serde(default)]
+    pub component: Option<String>,
+    /// The component's options, such as `{"format": "screenplay"}`.
+    #[serde(default)]
+    pub component_options: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One ref's links, in [`super::SaveItemArgs`].

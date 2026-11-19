@@ -8,7 +8,7 @@
 //! items hold something in is taken out only when the caller says the user
 //! agreed.
 
-use panel_spec::piece::{DataType, Piece, PieceSource};
+use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use panel_spec::slice::{Mutation, Origin};
 use polywright_backend::tools::{PieceArg, PieceType, SetKindArgs};
 use polywright_context::store::Envelope;
@@ -70,7 +70,16 @@ impl Service {
             let mut piece = piece_of(arg);
             if let Some(kept) = kind.piece(&arg.name) {
                 piece.hint = piece.hint.or(kept.hint);
-                piece.shown = kept.shown;
+                // The component it had is kept while it still shows what
+                // the piece now holds.
+                piece.shown = piece.shown.or(kept
+                    .shown
+                    .filter(|shown| panel_spec::arrange::check(&piece.data, shown).is_ok()));
+            }
+            if let Some(shown) = &piece.shown {
+                panel_spec::arrange::check(&piece.data, shown).map_err(|why| {
+                    format!("Nothing was changed: {}'s component: {why}", arg.name)
+                })?;
             }
             kind = kind.with_piece(&piece)?;
         }
@@ -206,6 +215,10 @@ fn piece_of(arg: &PieceArg) -> Piece {
         description.clone_into(&mut piece.description);
     }
     piece.hint.clone_from(&arg.hint);
+    piece.shown = arg.component.as_ref().map(|component| Shown {
+        component: component.clone(),
+        options: arg.component_options.clone(),
+    });
     piece
 }
 
@@ -215,7 +228,15 @@ fn pieces_line(kind: &KindDef) -> String {
     let pieces: Vec<String> = kind
         .pieces()
         .iter()
-        .map(|piece| format!("{} ({})", piece.name, piece.data.said()))
+        .map(|piece| match &piece.shown {
+            Some(shown) => format!(
+                "{} ({}, shown as {})",
+                piece.name,
+                piece.data.said(),
+                shown.component
+            ),
+            None => format!("{} ({})", piece.name, piece.data.said()),
+        })
         .collect();
     match pieces.is_empty() {
         true => "It has no pieces yet.".to_owned(),

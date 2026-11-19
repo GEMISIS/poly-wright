@@ -395,7 +395,9 @@ fn every_project_agent_tool_matches_its_argument_type() {
         "many": false,
         "accepts": ["image/*"],
         "contract": "image@1",
-        "spec": {"width": 1280, "height": 720}
+        "spec": {"width": 1280, "height": 720},
+        "component": "image",
+        "component_options": {}
     });
     holds::<polywright_backend::tools::SetKindArgs>(
         &tools,
