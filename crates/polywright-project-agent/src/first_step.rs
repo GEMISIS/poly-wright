@@ -118,7 +118,7 @@ pub(crate) const FIRST_TASKS: &str = "First tasks, when you're ready:";
 pub(crate) const START_ONE: &str = "Ask for one by name to start it.";
 
 /// Why a structure with nothing in it is refused.
-pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one kind, item, panel or task";
+pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one kind, agent, item, panel or task";
 
 /// The structure the Project Agent proposed, as the user was asked to
 /// confirm it.
@@ -230,6 +230,7 @@ impl Service {
     pub(crate) fn structure_problems(&self, args: &ProposeStructureArgs) -> Vec<String> {
         let mut problems = Vec::new();
         let nothing = args.kinds.is_empty()
+            && args.agents.is_empty()
             && args.items.is_empty()
             && args.panels.is_empty()
             && args.tasks.is_empty();
@@ -254,13 +255,32 @@ impl Service {
             }
         }
         let (_, known) = KindCatalog::with_project(had);
-        let (_, found) = KindCatalog::with_project(would.clone());
+        let (planned, found) = KindCatalog::with_project(would.clone());
         problems.extend(
             found
                 .iter()
                 .filter(|problem| !known.contains(problem))
                 .map(ToString::to_string),
         );
+        let mut agents = BTreeSet::new();
+        for agent in &args.agents {
+            let id = agent.id.as_str();
+            if let Some(problem) = self.id_problem(id) {
+                problems.push(format!("the agent \"{}\": {problem}", agent.name));
+            } else if !agents.insert(id) {
+                problems.push(format!("the agent {id} is proposed twice"));
+            } else if self.project_specialist(id).is_some() {
+                problems.push(format!(
+                    "the agent {id} exists already; propose only agents the project lacks"
+                ));
+            }
+            let issues = crate::specialists::kind_issues(&crate::starting::probe(agent), &planned);
+            problems.extend(
+                issues
+                    .into_iter()
+                    .map(|issue| format!("the agent {id}: {issue}")),
+            );
+        }
         let kinds: BTreeSet<String> = would.iter().map(|kind| kind.id.to_string()).collect();
         let mut seen = BTreeSet::new();
         for item in &args.items {
@@ -368,6 +388,20 @@ impl Service {
                  or two what the user can do."
                     .to_string(),
             );
+        }
+        if !args.agents.is_empty() {
+            let ids = args.agents.iter().map(|agent| agent.id.clone());
+            self.state().accepted_agents.extend(ids);
+            self.start_agents(id, call, &args.agents);
+            let names: Vec<&str> = args.agents.iter().map(|agent| agent.id.as_str()).collect();
+            lines.push(format!(
+                "The agents {} are being designed now, each on a task of its own. The user \
+                 accepted them with the structure, so each is saved when its design is done, \
+                 and its button shows in its kind's panel then. Say they are on their way, \
+                 and dispatch none of them in this turn: one that is still being designed \
+                 can't run yet.",
+                names.join(", ")
+            ));
         }
         let (mut made, mut failed) = (Vec::new(), Vec::new());
         let kinds = self.store.load_kinds().unwrap_or_default();
@@ -555,6 +589,14 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
             .collect();
         text.push_str(&format!("\n\nKinds:\n{}", kinds.join("\n")));
     }
+    if !args.agents.is_empty() {
+        let agents: Vec<String> = args
+            .agents
+            .iter()
+            .map(|agent| format!("- {}: {}", agent.name.trim(), agent.purpose.trim()))
+            .collect();
+        text.push_str(&format!("\n\nAgents:\n{}", agents.join("\n")));
+    }
     if !args.items.is_empty() {
         let items: Vec<String> = args
             .items
@@ -630,6 +672,9 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
 /// How what accepting a structure does ends.
 pub(crate) const NOTHING_RUNS: &str = "Nothing runs until you ask.";
 
+/// How it ends when accepting has agents designed.
+pub(crate) const NOTHING_ELSE_RUNS: &str = "Nothing else runs until you ask.";
+
 /// What accepting the structure `args` does, from what it proposes: a
 /// structure with no panel never mentions panels. A proposal
 /// always has something in it ([`EMPTY_STRUCTURE`]).
@@ -638,12 +683,18 @@ pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
         args,
         [
             "makes the kinds, each with a panel of its own",
+            "has each agent designed now and saved (an agent makes nothing until you ask it to)",
             "saves the items (empty, for you and the agents to fill)",
             "drafts the panels for you to look at before any is built",
             "lists the tasks for you to start one by one",
         ],
     );
-    format!("Accepting {}. {NOTHING_RUNS}", joined(&does))
+    // Designing the agents starts at once, so only the rest waits.
+    let ends = match args.agents.is_empty() {
+        true => NOTHING_RUNS,
+        false => NOTHING_ELSE_RUNS,
+    };
+    format!("Accepting {}. {ends}", joined(&does))
 }
 
 /// What the "Create it" option of the structure `args` says it does.
@@ -652,6 +703,7 @@ pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
         args,
         [
             "make the kinds",
+            "design the agents",
             "save the items",
             "draft the panels",
             "list the tasks",
@@ -666,10 +718,11 @@ pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
     format!("{first}{}.", chars.as_str())
 }
 
-/// Of `[kinds, items, panels, tasks]`, what `args` proposes.
-fn proposed(args: &ProposeStructureArgs, said: [&'static str; 4]) -> Vec<&'static str> {
+/// Of `[kinds, agents, items, panels, tasks]`, what `args` proposes.
+fn proposed(args: &ProposeStructureArgs, said: [&'static str; 5]) -> Vec<&'static str> {
     let has = [
         !args.kinds.is_empty(),
+        !args.agents.is_empty(),
         !args.items.is_empty(),
         !args.panels.is_empty(),
         !args.tasks.is_empty(),

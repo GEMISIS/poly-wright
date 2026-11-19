@@ -57,6 +57,27 @@ const PIECES_GUIDE: &str = " A part of several pieces is the exception: a piece 
      its whole picture edge to edge and tiles seamlessly, with no frame, border, outline or \
      margin; a piece they call a subject is drawn as above.";
 
+/// How a picture with no transparent background is drawn: the whole scene
+/// its words describe. Live, a storyboard frame held to the cut-out guide
+/// came back as a child alone on flat magenta, with no sea, fog or
+/// lighthouse.
+const SCENE_GUIDE: &str = "A picture whose line names no transparent background is a whole \
+     scene: draw everything its words describe (the place, the light, who and what is in it), \
+     filling the picture edge to edge in the proportions of the size its line gives, with no \
+     border, margin, caption or text unless its words ask for one.";
+
+/// How a cut-out is drawn: one subject on a flat background PolyWright
+/// removes.
+const CUTOUT_GUIDE: &str = "A picture with a transparent background is one subject, centered and \
+     filling most of the frame, in the proportions of the size its line gives, on a plain flat \
+     single-color background that the subject does not use: no checkerboard or transparency \
+     pattern, gradient, shadow, ground, border or text, since PolyWright removes the background.";
+
+/// What holds for every picture.
+const ONE_PICTURE: &str = "Never a sheet, grid or set of several in one picture, even when asked \
+     for several things: draw the one that matters most, and say which others are left to draw. \
+     PolyWright scales each picture to its size, so don't draw it small or ask for the size.";
+
 /// The most files a dispatch attaches, its items' and the items they link
 /// to, so one dispatch can't flood its model with pictures.
 pub(crate) const MAX_ATTACHED: usize = 16;
@@ -426,6 +447,9 @@ impl Service {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
         let mut pieces = false;
+        // Whether any picture is a cut-out (a transparent background),
+        // and whether any is a whole scene.
+        let (mut cutouts, mut scenes) = (false, false);
         for named in produces {
             let slots = named.slots(&catalog).into_iter();
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
@@ -445,7 +469,11 @@ impl Service {
                     .and_then(|spec| spec.picture_rules())
                     .or_else(|| slot.image());
                 let Some(image) = still else { continue };
-                pieces |= crate::pieces::many_stills(slot);
+                // A set of pieces has a guide of its own (a fill, a subject).
+                let set = crate::pieces::many_stills(slot);
+                pieces |= set;
+                cutouts |= !set && image.alpha;
+                scenes |= !set && !image.alpha;
                 // A sheet packed from its tiles is drawn a tile at a time:
                 // live run 12's brief asked for the 128x128 sheet itself.
                 let packed = sheet.filter(|job| job.kind == named.kind && job.slot == slot.name);
@@ -492,21 +520,20 @@ impl Service {
             }
         }
         (!text.is_empty()).then(|| {
-            format!(
-                "{text}Draw each picture as one subject, centered and filling most of the frame, \
-                 in the proportions of the size its line gives, on a plain flat single-color \
-                 background that the subject does not use. \
-                 Never a sheet, grid or set of several in one picture, even when asked for \
-                 several things: draw the one that matters most, and say which others are left \
-                 to draw. \
-                 No checkerboard or transparency pattern, gradient, shadow, ground, border or \
-                 text. PolyWright removes the background and scales the picture to its size, so \
-                 don't draw it small or ask for the size.{}",
-                match pieces {
-                    true => PIECES_GUIDE,
-                    false => "",
-                }
-            )
+            let said = [
+                (scenes, SCENE_GUIDE),
+                (cutouts || pieces, CUTOUT_GUIDE),
+                (true, ONE_PICTURE),
+            ];
+            let said: Vec<&str> = said
+                .into_iter()
+                .filter_map(|(holds, guide)| holds.then_some(guide))
+                .collect();
+            let pieces = match pieces {
+                true => PIECES_GUIDE,
+                false => "",
+            };
+            format!("{text}{}{pieces}", said.join(" "))
         })
     }
 

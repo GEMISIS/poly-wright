@@ -435,7 +435,8 @@ fn a_request_s_door_follows_what_its_tool_would_do() {
     // What reaches out, writes the store, or can't be told stays one-way.
     assert_eq!(door("shell: git push"), Door::OneWay);
     assert_eq!(door("items__write_panel_spec"), Door::OneWay);
-    assert_eq!(door("items__propose_create: {}"), Door::OneWay);
+    // A proposal lands with its task and is undone with it.
+    assert_eq!(door("items__propose_create: {}"), Door::TwoWay);
     assert_eq!(door("write_file: a.txt"), Door::OneWay);
     assert_eq!(door("find_items"), Door::OneWay);
     assert_eq!(shell_category(Some("read_file: a"), w), None);

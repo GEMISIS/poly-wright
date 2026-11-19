@@ -662,9 +662,12 @@ fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
         .composite(&item, &slot)
         .map_err(|refusal| refusal.panel_error())?;
     let png = polywright_context::working::encode(&picture, &[]);
+    // Shown smaller when it is too large for one answer ([`seen`]).
+    let (png, shown) = seen::fitting(png, seen::MOST);
+    let shown = seen::said(shown);
     let data = base64::engine::general_purpose::STANDARD.encode(png);
     Ok(json!({"content": [
-        {"type": "text", "text": format!("{item}'s {slot}, {}x{}", picture.width, picture.height)},
+        {"type": "text", "text": format!("{item}'s {slot}, {}x{}{shown}", picture.width, picture.height)},
         {"type": "image", "data": data, "mimeType": "image/png"}
     ], "isError": false}))
 }
@@ -1059,13 +1062,14 @@ mod look;
 mod model;
 mod parts;
 mod propose;
+mod seen;
 mod specs;
 mod written;
 pub(crate) use docs::{DOC_TOOL, READ_SPEC_TOOL};
 pub(crate) use join::{JOIN_TOOL, JOINED};
 use look::{look_panel, with_look};
 use propose::mutation;
-pub use specs::{is_read_tool, is_two_way_tool};
+pub use specs::{is_proposal_tool, is_read_tool, is_two_way_tool};
 pub use written::{NoPlan, PlannedMain, left_out_of, mains_of, no_plan_of, was_written};
 
 #[cfg(test)]

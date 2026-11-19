@@ -56,6 +56,12 @@ pub(super) fn made_to_fit(
 ) -> Result<Vec<u8>, String> {
     let fitted = cutout::fit(&load(bytes, to)?, spec)
         .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
+    // A picture whose part keeps no transparency is kept without the
+    // channel: a run that measured one on a scene took it for a fault.
+    let fitted = match spec.alpha {
+        true => fitted,
+        false => image::DynamicImage::ImageRgb8(fitted.to_rgb8()),
+    };
     draw(fitted, to)
 }
 

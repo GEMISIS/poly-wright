@@ -191,6 +191,22 @@ fn holds(item: &ItemRecord, name: &str) -> bool {
         || item.parts.iter().any(|part| part.slot == name)
 }
 
+/// The mime pattern a file piece takes for `mime`, as `arg` gives it: a
+/// picture, sound or clip a model makes (the piece names a contract) takes
+/// its whole family, since each model picks its own format. Live, a level's
+/// music was declared `audio/wav`, its composer's model made an MP3, and
+/// the track was paid for and never kept.
+fn taken(mime: &str, arg: &PieceArg) -> String {
+    let family = mime
+        .split_once('/')
+        .map(|(family, _)| family)
+        .filter(|family| ["image", "audio", "video"].contains(family));
+    match (family, &arg.contract) {
+        (Some(family), Some(_)) => format!("{family}/*"),
+        _ => mime.to_owned(),
+    }
+}
+
 /// The piece a tool call describes.
 fn piece_of(arg: &PieceArg) -> Piece {
     let data = match arg.holds {
@@ -215,7 +231,7 @@ fn piece_of(arg: &PieceArg) -> Piece {
         PieceType::File => DataType::File {
             accepts: match arg.accepts.is_empty() {
                 true => vec!["*/*".to_owned()],
-                false => arg.accepts.clone(),
+                false => arg.accepts.iter().map(|mime| taken(mime, arg)).collect(),
             },
             many: arg.many,
             contract: arg.contract.clone(),

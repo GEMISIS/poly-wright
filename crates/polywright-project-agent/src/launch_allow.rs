@@ -30,7 +30,7 @@ use std::sync::LazyLock;
 use polywright_agents::model_tools::{MODEL_SERVER, MODEL_TOOLS};
 use serde_json::Value;
 
-use crate::context_mcp::{Access, SERVER, is_read_tool, tool_names};
+use crate::context_mcp::{Access, SERVER, is_proposal_tool, is_read_tool, tool_names};
 use crate::specialists::stages;
 
 /// Every tool the store serves, under any access.
@@ -128,7 +128,18 @@ fn goes_unasked(graph: &Value, tool: &str) -> bool {
     if is_read_tool(tool) {
         return true;
     }
-    let mark = |owner: &Value| owner["tool_permissions"][tool] == "allow";
+    // A proposal no mark speaks of goes too: it is held to the scope of
+    // the run's desk, placed only when the task lands, and undone with it
+    // in History, and the task was started as the user's autonomy says.
+    // Live, an item writer and a level's map maker each stopped a task
+    // the user had just approved to ask about `items__propose_create` and
+    // `items__propose_set_asset`, as doors "hard to undo". A graph that
+    // marks one to ask is still asked.
+    let unmarked_goes = is_proposal_tool(tool);
+    let mark = |owner: &Value| match owner["tool_permissions"].get(tool) {
+        Some(marked) => marked == "allow",
+        None => unmarked_goes,
+    };
     let seeded = seeds(graph).any(|seed| seed == tool);
     let mut deciding = stages(graph)
         .iter()

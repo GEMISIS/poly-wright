@@ -13,9 +13,11 @@ pub(super) fn propose_structure() -> ToolSpec {
     spec(
         PROPOSE_STRUCTURE,
         "When the user describes what they are making rather than asking for one thing: propose \
-         its structure from their description, as the kinds it keeps, the items to make \
-         first, the panels to build and the first tasks. The user approves first: accepting \
-         makes the kinds, each with a working panel of its own, saves the items empty, opens one proposal for the \
+         its structure from their description, as the kinds it keeps, the agents that make \
+         what a model makes, the items to make first, the panels to build and the first \
+         tasks. The user approves first: accepting makes the kinds, each with a working \
+         panel of its own, has each agent designed and saved with no second question (its \
+         button shows in its kind's panel once it is), saves the items empty, opens one proposal for the \
          panels proposed (the Panel Proposer drafts each with the user, who builds them from its \
          window), and lists the tasks for the user to start one \
          by one; nothing else is created or run. Call it once per proposal, as the last call of your turn; if the user \
@@ -31,6 +33,11 @@ pub(super) fn propose_structure() -> ToolSpec {
                     "type": "array",
                     "description": "What the project keeps, when it has no place for it yet: each kind to make, or pieces to add to one it has, written exactly as set_kind takes it (a beat with its name, summary and screenplay; a frame with its beat, its picture and its shot notes). List a kind before the kinds that link to it. Each new kind gets a working panel of its own when the user accepts, so propose no panel for it.",
                     "items": super::set_kind::parameters()
+                },
+                "agents": {
+                    "type": "array",
+                    "description": "One agent for each file piece a model should make: a frame's picture, a shot's clip, a track's audio, a creature's sprite, a level's map. Each produces the kind that holds the piece, with `slot` the piece's name, and consumes the kinds it works from (the linked items its picture must agree with). Without one, nothing can fill that piece but the user's own files. Call check_capability first for the types they make. Text the user or you write needs none.",
+                    "items": super::proposed_agent()
                 },
                 "items": {
                     "type": "array",

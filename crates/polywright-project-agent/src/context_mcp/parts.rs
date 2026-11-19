@@ -119,10 +119,34 @@ pub(super) fn check_made(
         .map_err(|why| PanelError::new(ErrorCode::AssetUnavailable, why))?;
     let mime = detect_mime(&bytes, &made, &registry(run));
     let load = |key: &ItemKey| lookup(run, key);
-    let file = (bytes.as_slice(), mime.as_str());
     // What the file is, whether or not it holds: the agent sees the length
     // it made beside the length asked for.
     let facts = measure::facts(bytes.as_slice(), mime.as_str()).ok();
+    // A picture is held as landing keeps it, cut out and scaled to its
+    // part's size first, so the size its model drew it at is never what
+    // fails it. Live, a storyboard picture of 1360x768 was refused three
+    // times over for a 1280x720 part it would have landed in.
+    let rules = spec.picture_rules().filter(|_| mime.kind() == "image");
+    let landed = rules.map(|rules| crate::outputs::as_landed(&bytes, &rules, &mime));
+    let fits = landed.as_ref().map(|landed| match landed {
+        Ok(_) => format!(
+            "It was made as {}. PolyWright has fitted it to its part's size, exactly as it \
+             does when the picture lands: `is`, `holds` and `errors` are of that fitted \
+             picture, so the size it was made at is not a finding and needs no retry.",
+            facts.as_ref().map(FileFacts::describe).unwrap_or_default()
+        ),
+        Err(why) => why.clone(),
+    });
+    let unfit = matches!(landed, Some(Err(_)));
+    let (bytes, mime) = match landed {
+        Some(Ok(kept)) => kept,
+        _ => (bytes, mime),
+    };
+    let facts = match unfit {
+        true => facts,
+        false => measure::facts(bytes.as_slice(), mime.as_str()).ok(),
+    };
+    let file = (bytes.as_slice(), mime.as_str());
     let errors = match files::check_file(&catalog, &record, &slot, file, None, &load) {
         Some(Err(errors)) => errors,
         _ => Vec::new(),
@@ -143,7 +167,8 @@ pub(super) fn check_made(
         "contract": spec.contract.to_string(),
         "mime": mime.as_str(),
         "is": facts.as_ref().map(FileFacts::describe),
-        "holds": errors.is_empty(),
+        "fits": fits,
+        "holds": errors.is_empty() && !unfit,
         "errors": errors,
         "set_by": set_by,
         "unmeasured": unmeasured,

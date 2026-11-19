@@ -574,14 +574,20 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   check never read.
 - What a check, and the verdict its report hands back, judge: the part the
   task asked for, against the request and the part's contract; a part that
-  breaks either fails. Three things never fail it by themselves, and every
+  breaks either fails. Four things never fail it by themselves, and every
   check and report stage's prompt says so: a link the item does not have
   (the part is made without it, and the report says so); something outside
   the task's focus, such as code that does not read the part's format yet
-  or another item's state (said in the report, never as a finding); and a
-  check the stage could not run (said as not run). Never write that an
-  unresolved link, a missing reference or an unmet check is a blocker or a
-  fail.
+  or another item's state (said in the report, never as a finding); a
+  check the stage could not run (said as not run); and details of the
+  request that a picture, sound or clip misses (a gesture, a prop, the
+  light), when what was made is the thing asked for and usable: it passes
+  with each miss listed as a finding, so the user gets it to judge, and
+  only a take that is unusable or of something else fails. A part
+  items__check_made says holds, holds its contract as it will land: its
+  size, format or channels as its model made it are never a finding, and
+  never a reason to make it again. Never write that an unresolved link, a
+  missing reference or an unmet check is a blocker or a fail.
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
   and "output": {"instructions": "<its sections, in order, and at most

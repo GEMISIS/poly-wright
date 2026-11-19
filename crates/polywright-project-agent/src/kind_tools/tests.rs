@@ -403,3 +403,33 @@ fn a_piece_is_shown_by_the_component_chosen_for_it_when_that_can_show_it() {
         .unwrap();
     assert_eq!(kind_of(&unit, "shot").piece("script").unwrap().shown, None);
 }
+
+/// A level's music declared `audio/wav` lost the MP3 its model made: a
+/// picture, sound or clip a model makes takes its whole family, and a file
+/// people attach, or of another type, keeps what it was given.
+#[test]
+fn a_file_a_model_makes_takes_its_whole_family() {
+    let file = |accepts: &[&str], contract: Option<&str>| PieceArg {
+        accepts: accepts.iter().map(|mime| (*mime).to_owned()).collect(),
+        contract: contract.map(str::to_owned),
+        ..piece("made", PieceType::File)
+    };
+    let accepts = |arg: &PieceArg| match super::piece_of(arg).data {
+        panel_spec::piece::DataType::File { accepts, .. } => accepts,
+        other => panic!("a file: {other:?}"),
+    };
+    assert_eq!(
+        accepts(&file(
+            &["audio/wav", "image/png", "video/mp4"],
+            Some("audio@1")
+        )),
+        ["audio/*", "image/*", "video/*"]
+    );
+    // Not a media family, or no contract: as given.
+    assert_eq!(
+        accepts(&file(&["application/json", "odd"], Some("data@1"))),
+        ["application/json", "odd"]
+    );
+    assert_eq!(accepts(&file(&["audio/wav"], None)), ["audio/wav"]);
+    assert_eq!(accepts(&file(&[], None)), ["*/*"]);
+}
