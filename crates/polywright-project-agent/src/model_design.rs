@@ -108,7 +108,7 @@ impl Service {
         let proposal = &pending.proposal.args;
         let sketch = serde_json::to_string_pretty(&proposal.kinds).unwrap_or_default();
         let mut request = starting_request(proposal);
-        let workflow = crate::starting::workflow_words(proposal);
+        let workflow = crate::starting::workflow_words(proposal, &pending.proposal.left_out);
         request.push_str(&workflow.map(|w| format!("\n\n{w}")).unwrap_or_default());
         // The contracts, with the most the models connected were seen to
         // make of a sound or clip, so the designer asks for no more.

@@ -17,6 +17,8 @@
 //! question waits. The user can accept it without some of them
 //! ([`Service::accept_plan`]): they are taken out of the proposal, and the
 //! question is then answered with its first option, as it would be whole.
+//! A plan asked before PolyWright restarted waits again once its interview
+//! is read back ([`restore`]).
 
 use std::sync::Arc;
 
@@ -28,7 +30,12 @@ use polywright_core::{ConversationId, QuestionId};
 use crate::conversation::{Conversation, Purpose};
 use crate::creator::Proposal;
 use crate::service::{Service, State};
+use crate::turn::conversation;
 use crate::waiting::news_home;
+
+mod restore;
+
+pub(crate) use restore::waiting_plan;
 
 /// Why the planning conversation can't be shown when no interview is
 /// under way.
@@ -69,10 +76,21 @@ pub(crate) fn plan_parts(question: &Question, proposal: &Proposal) -> PlanParts 
     }
 }
 
-/// Take what the user `left` out of `proposal`.
+/// Take what the user `left` out of `proposal`. Its workflow keeps the
+/// steps an agent left out was to do, so it still reads whole, and the
+/// proposal remembers which agents those are: everything that reads the
+/// accepted work is told they are not wanted
+/// ([`crate::starting`]), where it would otherwise look for an agent that
+/// was never set up.
 pub(crate) fn leave_out(proposal: &mut Proposal, left: &LeftOut) {
     let args = &mut proposal.args;
-    args.agents.retain(|agent| !left.agents.contains(&agent.id));
+    let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut args.agents)
+        .into_iter()
+        .partition(|agent| !left.agents.contains(&agent.id));
+    args.agents = kept;
+    proposal
+        .left_out
+        .extend(gone.into_iter().map(|agent| agent.id));
     if left.starting_files {
         args.starting_setup.clear();
     }
@@ -115,8 +133,9 @@ impl Service {
     /// [`Service::answer_question`] does. With nothing left out it is that
     /// answer; a conversation or question that is not there is refused as
     /// that answer is. A question that is there but is no plan still
-    /// waiting (it was answered, or asked before PolyWright restarted) is
-    /// refused, since what was left out could not be honoured.
+    /// waiting (it was answered, or it was asked before PolyWright
+    /// restarted and could not be read back: [`restore`]) is refused,
+    /// since what was left out could not be honoured.
     pub(crate) fn accept_plan(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -242,6 +261,34 @@ impl Service {
         let fresh = self.fresh(&id, ConversationKind::ProjectAgent);
         state.conversations.insert(id.clone(), fresh);
         id
+    }
+
+    /// The Project Agent's conversation shown beside the interview
+    /// `interview`, taken out of `state` for the interview's end to carry
+    /// on in, when there is one and nothing is under way in it: no turn
+    /// runs, no call waits for the user or a task, and nothing is queued.
+    /// A busy one is left as it is, since the notice, the user's carried
+    /// words and the workspace generation would land in the middle of its
+    /// turn, or answer a question it was not asked: `None`, and the
+    /// interview ends on a fresh conversation. The caller puts the one it
+    /// takes back.
+    pub(crate) fn take_beside(
+        &self,
+        state: &mut State,
+        interview: &ConversationId,
+    ) -> Option<(ConversationId, Conversation)> {
+        let planning = state.planning.as_ref()?;
+        let beside = planning
+            .beside
+            .clone()
+            .filter(|_| planning.interview == *interview)?;
+        let known = conversation(state, &beside);
+        let idle =
+            known.running.is_none() && known.outstanding.is_empty() && known.queue.is_empty();
+        let taken = idle
+            .then(|| state.conversations.remove(&beside))
+            .flatten()?;
+        Some((beside, taken))
     }
 
     /// Whether the interview `id` is the one the project is being planned

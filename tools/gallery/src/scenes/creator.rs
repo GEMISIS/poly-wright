@@ -9,7 +9,7 @@ use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::plan::{PlanAgent, PlanParts};
 use polywright_core::suggestion::{Found, Reading, Suggestion};
 use polywright_core::worker::{CreationProgress, CreationStep, SetupPause, StepState};
-use polywright_core::{Event, QuestionId, TurnId};
+use polywright_core::{Event, QuestionId};
 
 use super::common::{self, Startup};
 use super::{Launch, Scene};
@@ -19,18 +19,18 @@ use crate::stage::Stage;
 /// The creator's scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
-        Scene::app("creator-question", Launch::Creator, question),
-        Scene::app("creator-proposal", Launch::Creator, proposal),
-        Scene::app("creator-change", Launch::Creator, change),
-        Scene::app("creator-generating", Launch::Creator, generating),
-        Scene::app("creator-permission", Launch::Creator, permission),
-        Scene::app("creator-waiting", Launch::Creator, waiting),
-        Scene::app("creator-failed", Launch::Creator, failed),
-        Scene::app("creator-finished", Launch::Creator, finished),
-        Scene::app("creator-paused", Launch::Project, paused),
+        Scene::app("planning-question", Launch::Creator, question),
+        Scene::app("planning-plan", Launch::Creator, proposal),
+        Scene::app("planning-change", Launch::Creator, change),
+        Scene::app("setup-running", Launch::Creator, generating),
+        Scene::app("setup-permission", Launch::Creator, permission),
+        Scene::app("setup-waiting", Launch::Creator, waiting),
+        Scene::app("setup-failed", Launch::Creator, failed),
+        Scene::app("setup-finished", Launch::Creator, finished),
+        Scene::app("setup-paused", Launch::Project, paused),
         Scene::app("workspace-paused", Launch::Project, workspace_paused),
         Scene::app(
-            "creator-paused-starting-setup",
+            "setup-paused-starting-setup",
             Launch::Creator,
             paused_for_starting_setup,
         ),
@@ -39,33 +39,14 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             workspace_paused_for_starting_setup,
         ),
-        Scene::app("creation-panels", Launch::Creator, creation_panels),
-        Scene::app("setting-up-reading", Launch::Project, reading),
-        Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
-        Scene::app("setting-up-no-key", Launch::Project, no_key),
-        Scene::app("creator-byline", Launch::Project, byline),
-        Scene::app("start-plan-parts", Launch::Creator, plan_parts),
+        Scene::app("setup-panels", Launch::Creator, creation_panels),
+        Scene::app("start-no-model", Launch::Project, no_key),
+        Scene::app("planning-plan-parts", Launch::Creator, plan_parts),
         Scene::app("start-welcome", Launch::Creator, welcome),
         Scene::app("start-plan-offer", Launch::Creator, plan_offer),
         Scene::app("start-found", Launch::Project, found),
         Scene::app("start-reading", Launch::Project, found_reading),
     ]
-}
-
-/// An existing folder's interview, whose first message is the Project
-/// Creator's: its byline under the page's heading.
-fn byline(stage: &mut Stage) {
-    setting_up(stage, fixtures::fresh_report());
-    interview(stage, CreatorMode::ExistingProject);
-    stage.emit(Event::MessageAdded {
-        conversation: fixtures::conv(),
-        message: message(
-            Role::Agent,
-            MessageContent::Question(fixtures::stack_question()),
-            1,
-        ),
-    });
-    stage.settle();
 }
 
 /// The Project Agent's conversation, open and empty.
@@ -612,7 +593,7 @@ fn resumed(stage: &mut Stage, panels: StepState) {
     stage.settle();
 }
 
-/// A folder without a configuration, the Project Creator reading it.
+/// A folder without a configuration.
 fn setting_up(stage: &mut Stage, report: polywright_core::setup::SetupReport) {
     common::answer(
         stage,
@@ -624,43 +605,15 @@ fn setting_up(stage: &mut Stage, report: polywright_core::setup::SetupReport) {
     );
 }
 
-fn reading(stage: &mut Stage) {
-    setting_up(stage, fixtures::fresh_report());
-    stage.emit(Event::ConversationOpened {
-        conversation: fixtures::conv(),
-        messages: Vec::new(),
-        kind: ConversationKind::Creator(CreatorMode::ExistingProject),
-    });
-    let turn = TurnId("turn_reading".to_string());
-    stage.emit(Event::TurnStarted {
-        conversation: fixtures::conv(),
-        turn: turn.clone(),
-    });
-    stage.emit(Event::ThinkingDelta {
-        conversation: fixtures::conv(),
-        turn: turn.clone(),
-        text: "Reading package.json and the Tauri configuration".to_string(),
-    });
-    stage.emit(Event::ReplyDelta {
-        conversation: fixtures::conv(),
-        turn,
-        text: "Northstar is a Tauri desktop app with a TypeScript front end. Plans live in \
-               `src/plans`, and sync is stubbed out so far."
-            .to_string(),
-    });
-    stage.settle();
-}
-
-fn setup_proposal(stage: &mut Stage) {
-    setting_up(stage, fixtures::fresh_report());
-    interview(stage, CreatorMode::ExistingProject);
-    propose(stage, false);
-}
-
+/// A folder PolyWright never saw, with no model connected: what it found
+/// shows all the same, without the way to read it deeper.
 fn no_key(stage: &mut Stage) {
     let report = polywright_core::setup::SetupReport {
         project_state: false,
         ..fixtures::missing_report()
     };
     setting_up(stage, report);
+    stage.emit(Event::Found(looked(Reading::NotAsked)));
+    agent_chat(stage, Vec::new());
+    stage.settle();
 }

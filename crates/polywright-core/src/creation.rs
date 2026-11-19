@@ -186,6 +186,13 @@ pub struct AcceptedWork {
     pub steps: Vec<serde_json::Value>,
     /// The ids of the agents it sets up, in the proposal's order.
     pub agents: Vec<String>,
+    /// The ids of the agents the proposal named and the user left out of
+    /// the plan as they accepted it. Its steps still name them, so the
+    /// workflow reads whole; nothing is set up for them, and they are no
+    /// step of setting up ([`CreationRecord::agents`] has none of them).
+    /// None in a record written before 2026-11-18.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// What one task of setting up cost, as the record keeps it, so the setup
@@ -927,8 +934,10 @@ mod tests {
         record.accepted = Some(AcceptedWork {
             steps: vec![serde_json::json!({"step": "draw", "by": "user"})],
             agents: vec!["artist".to_string()],
+            left_out: Vec::new(),
         });
         let json = serde_json::to_string(&record).unwrap();
+        assert!(!json.contains("left_out"), "none left out: {json}");
         let back: CreationRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(back.accepted, record.accepted);
         let partial: CreationRecord =
@@ -936,6 +945,12 @@ mod tests {
         let work = partial.accepted.unwrap();
         assert!(work.steps.is_empty());
         assert_eq!(work.agents, ["artist"]);
+        assert!(work.left_out.is_empty(), "written before plans had parts");
+        // The agents the user left out of the plan read back too.
+        record.accepted.as_mut().unwrap().left_out = vec!["writer".to_string()];
+        let json = serde_json::to_string(&record).unwrap();
+        let back: CreationRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.accepted.unwrap().left_out, ["writer"]);
         // A record a version before 2026-11 wrote, mid-slice: its slice
         // fields are ignored, its slice steps still read, and `slice_first`
         // still says the jobs flow.

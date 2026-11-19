@@ -54,6 +54,7 @@ mod out_of_date;
 mod panel_files;
 mod panels;
 mod pieces;
+mod plan_kept;
 mod planning;
 mod provider_commands;
 pub(crate) mod records;

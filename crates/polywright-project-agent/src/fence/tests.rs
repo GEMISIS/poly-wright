@@ -299,8 +299,8 @@ fn a_designer_while_setting_up_hears_how_each_agent_stands_now() {
         &ConversationId("c".to_string()),
         "p",
     );
-    record.workflow = crate::starting::workflow_words(&args);
-    record.accepted = Some(crate::starting::accepted_work(&args));
+    record.workflow = crate::starting::workflow_words(&args, &[]);
+    record.accepted = Some(crate::starting::accepted_work(&args, &[]));
     let failed = SetupAgent {
         name: "Composer".to_string(),
         proposal: serde_json::to_value(&args.agents[0]).unwrap(),

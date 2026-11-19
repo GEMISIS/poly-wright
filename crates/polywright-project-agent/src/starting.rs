@@ -28,7 +28,8 @@
 //!   workflow ([`Service::kinds_input`], [`Service::workflow_input`]), the
 //!   workflow built when it is read, with each agent as it stands then: made,
 //!   still being set up, or not in the project, with why (its setup failed,
-//!   its design was declined, or it was removed). One not in the project
+//!   its design was declined, the user left it out of the plan, or it was
+//!   removed). One not in the project
 //!   gets no button and no status view, and the designer reports it as
 //!   left out. Tried again and made after the panels were planned, it brings
 //!   the offer to update the panels ([`crate::gaps`]).
@@ -66,7 +67,7 @@ use crate::tasks::{After, Caller};
 mod standing;
 
 pub(crate) use standing::accepted_work;
-use standing::{Standing, workflow_now};
+use standing::{Standing, left_out_standing, workflow_now};
 
 /// What the creator is told when its proposal can't be set up as it is.
 pub(crate) const FIX_PROPOSAL: &str =
@@ -1070,10 +1071,14 @@ fn steps_standing(steps: &[WorkflowStep], standing: &dyn Fn(&str) -> Standing) -
 
 /// The workflow the user accepted, with the agents it sets up, each still
 /// being set up, as the record keeps it in words; `None` when it has
-/// neither. The panel designer's `workflow` input says how each stands when
-/// it is read ([`standing::workflow_now`]).
-pub(crate) fn workflow_words(args: &ProposeProjectArgs) -> Option<String> {
-    work_words(&args.workflow, &args.agents, &|_| Standing::SettingUp)
+/// neither. A step by an agent the user left out of the plan (`left_out`,
+/// by id) says it is not wanted. The panel designer's `workflow` input says
+/// how each stands when it is read ([`standing::workflow_now`]).
+pub(crate) fn workflow_words(args: &ProposeProjectArgs, left_out: &[String]) -> Option<String> {
+    // Nothing is saved yet: an agent left out is not in the project.
+    let left_out = left_out_standing(left_out, &|_| false);
+    let standing = |id: &str| left_out(id).unwrap_or(Standing::SettingUp);
+    work_words(&args.workflow, &args.agents, &standing)
 }
 
 /// `steps` and `agents` in words, each agent as `standing` says, by its id:

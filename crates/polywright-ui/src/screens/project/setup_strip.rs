@@ -2,12 +2,12 @@
 //! action that carries it on.
 //!
 //! A setup read back when its project opens starts no step by itself: it
-//! pauses where one would start, and the setup card in the chat says so,
-//! with Continue setting up ([`crate::screens::creator::generation`]).
-//! The chat's drawer may be closed, though, and a pause must never wait
-//! unseen. This strip, under the toolbar, says it wherever the user is
-//! and has the same action; it goes once setting up is continued, or
-//! over. It is part of the window's frame, like the
+//! pauses where one would start. The setup card in the chat says so and
+//! how far it came ([`crate::screens::creator::generation`]), but the
+//! chat's drawer may be closed, and a pause must never wait unseen. This
+//! strip, under the toolbar, says it wherever the user is and has the
+//! one action that carries it on; it goes once setting up is continued,
+//! or over. It is part of the window's frame, like the
 //! toolbar: the drawer that floats over the content in a narrow window
 //! starts under it, so the action is never covered.
 

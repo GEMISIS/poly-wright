@@ -4,7 +4,7 @@
 //! | File | Area | Owner |
 //! |---|---|---|
 //! | `start.rs` | the start page | U1 |
-//! | `creator.rs` | the new project and set-up flows | U1 |
+//! | `creator.rs` | how a project starts, is planned and is set up, in the chat | U1 |
 //! | `project.rs` | the project window: toolbar, nav, pages, status bar | U2 |
 //! | `drawer.rs` | the Project Agent drawer | U3 |
 //! | `landing.rs` | task cards once changes land, the conflict sheet, error banners | landing |

@@ -30,6 +30,11 @@ pub(crate) const DECLINED_NOTE: &str = "not wanted: its design was declined";
 /// has.
 pub(crate) const GONE: &str = "not available: it is no longer in the project";
 
+/// What it says of an agent the user left out of the plan as they accepted
+/// it, and of a step it was to do: the step is still part of how the work
+/// flows, and no agent does it.
+pub(crate) const LEFT_OUT: &str = "not wanted: left out of the plan";
+
 /// How an agent the accepted proposal names stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
@@ -38,7 +43,7 @@ pub(crate) enum Standing {
     /// It is still being designed, or waits for the user's OK.
     SettingUp,
     /// It is not in the project, for the reason this says in words
-    /// ([`SETUP_FAILED`], [`DECLINED_NOTE`] or [`GONE`]).
+    /// ([`SETUP_FAILED`], [`DECLINED_NOTE`], [`LEFT_OUT`] or [`GONE`]).
     Absent(&'static str),
 }
 
@@ -59,17 +64,37 @@ impl Standing {
 
 /// The work `args` sets out, for the record to keep: its steps, and its
 /// agents by id, each one's brief being kept in the record's agents
-/// ([`crate::Service::agents_starting`]).
-pub(crate) fn accepted_work(args: &ProposeProjectArgs) -> AcceptedWork {
+/// ([`crate::Service::agents_starting`]); and the agents the user took out
+/// of it, `left_out`, which its steps still name.
+pub(crate) fn accepted_work(args: &ProposeProjectArgs, left_out: &[String]) -> AcceptedWork {
     AcceptedWork {
         steps: args.workflow.iter().map(kept_brief).collect(),
         agents: args.agents.iter().map(|agent| agent.id.clone()).collect(),
+        left_out: left_out.to_vec(),
+    }
+}
+
+/// How the agents the user left out of a plan (`left_out`, by id) stand:
+/// not wanted ([`LEFT_OUT`]), unless the project has one all the same (as
+/// `saved` says), made since on the user's own request. `None` for any
+/// other agent.
+pub(crate) fn left_out_standing<'a>(
+    left_out: &'a [String],
+    saved: &'a dyn Fn(&str) -> bool,
+) -> impl Fn(&str) -> Option<Standing> + 'a {
+    move |id| {
+        let left = left_out.iter().any(|left| left == id);
+        left.then(|| match saved(id) {
+            true => Standing::Made,
+            false => Standing::Absent(LEFT_OUT),
+        })
     }
 }
 
 /// The workflow `record` keeps, each agent as its outcome and `saved` (by
 /// its id, whether the project has it) say now; `None` when the work names
-/// no step and no agent.
+/// no step and no agent. A step by an agent the user left out of the plan
+/// says it is not wanted ([`LEFT_OUT`]).
 ///
 /// A record written before 2026-11-11 keeps no accepted work, only the
 /// words the proposal was accepted with ([`CreationRecord::workflow`]),
@@ -86,16 +111,22 @@ pub(crate) fn workflow_now(
     let read = record
         .accepted
         .as_ref()
-        .and_then(|work| read_work(record, work));
-    let Some((steps, agents)) = read else {
+        .and_then(|work| Some((work, read_work(record, work)?)));
+    let Some((work, (steps, agents))) = read else {
         return record.workflow.clone();
     };
+    let left_out = left_out_standing(&work.left_out, saved);
     let standing: BTreeMap<&str, Standing> = agents
         .iter()
         .map(|(agent, outcome)| (agent.id.as_str(), Standing::of(outcome, saved(&agent.id))))
         .collect();
     let agents: Vec<ProposedAgent> = agents.iter().map(|(agent, _)| agent.clone()).collect();
-    let standing = |id: &str| standing.get(id).copied().unwrap_or(Standing::SettingUp);
+    // A step by an agent the user left out says so: nothing is set up for
+    // it, so it is in no other list.
+    let standing = |id: &str| {
+        let known = standing.get(id).copied().or_else(|| left_out(id));
+        known.unwrap_or(Standing::SettingUp)
+    };
     super::work_words(&steps, &agents, &standing)
 }
 

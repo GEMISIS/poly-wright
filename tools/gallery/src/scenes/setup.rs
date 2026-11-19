@@ -44,7 +44,7 @@ pub fn scenes() -> Vec<Scene> {
         ),
         Scene::app("recent-setting-up", Launch::Creator, recent),
         Scene::app("toast-setup-continues", Launch::Creator, toast),
-        Scene::app("creator-vcs-question", Launch::Creator, vcs_question),
+        Scene::app("planning-vcs-question", Launch::Creator, vcs_question),
         Scene::app("settings-notifications", Launch::Start, notifications),
     ]
 }
