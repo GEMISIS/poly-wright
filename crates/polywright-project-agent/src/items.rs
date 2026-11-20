@@ -258,14 +258,36 @@ impl Service {
         if let Some(why) = self.change_refusal(args) {
             return Err(why);
         }
-        let Some(target) = &args.target else {
-            return Ok(());
-        };
-        let key = ItemKey::parse(target)?;
         let produces = self
             .project_specialist(&args.specialist)
             .map(|specialist| specialist.produces)
             .unwrap_or_default();
+        let Some(target) = &args.target else {
+            // Several items of a kind it makes and none named to fill: a
+            // run fills one item, so it would make one file and land it on
+            // a new item beside the ones meant.
+            let own: Vec<&str> = args
+                .items
+                .iter()
+                .filter(|text| {
+                    ItemKey::parse(text)
+                        .is_ok_and(|key| produces.iter().any(|kind| kind.kind == key.kind))
+                })
+                .map(String::as_str)
+                .collect();
+            if own.len() > 1 {
+                return Err(format!(
+                    "A task of the {} specialist fills one item, and this one hands it {} \
+                     it makes ({}) with no target. Dispatch once for each item, naming it \
+                     as target; the others can stay in items for it to look at.",
+                    args.specialist,
+                    own.len(),
+                    own.join(", ")
+                ));
+            }
+            return Ok(());
+        };
+        let key = ItemKey::parse(target)?;
         if !produces.iter().any(|kind| kind.kind == key.kind) {
             return Err(format!(
                 "The {} specialist doesn't make {} items, so its output can't fill {key}. \

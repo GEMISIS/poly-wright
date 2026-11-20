@@ -1997,7 +1997,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=c3d6b1067ecd342ce4ef5c5c31936ad198895b74#c3d6b1067ecd342ce4ef5c5c31936ad198895b74"
+source = "git+https://github.com/GEMISIS/leviath?rev=1586995cf0b26cc7ff64fa171be65be2ab3bc240#1586995cf0b26cc7ff64fa171be65be2ab3bc240"
 dependencies = [
  "base64",
  "dirs",
