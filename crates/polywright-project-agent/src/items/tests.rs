@@ -366,11 +366,30 @@ fn items_that_cannot_be_handed_say_why() {
             plain
         })
         .unwrap();
+    rig.store.inner.save_item(&item("shot/second")).unwrap();
     let unit = rig.unit();
     let problem = |items: &[&str], target: Option<&str>, specialist: &str| {
         unit.service
             .items_problem(&handing(specialist, items, target))
     };
+    // Several items of a kind it makes need one named to fill; a name, one
+    // item, or items of kinds it doesn't make are fine.
+    let both = ["shot/opening", "shot/second", "character/mira"];
+    assert_eq!(
+        problem(&both, None, "storyboard-artist"),
+        Some(
+            "A task of the storyboard-artist specialist fills one item, and this one hands \
+             it 2 it makes (shot/opening, shot/second) with no target. Dispatch once for \
+             each item, naming it as target; the others can stay in items for it to look at."
+                .to_string()
+        )
+    );
+    assert_eq!(
+        problem(&both, Some("shot/second"), "storyboard-artist"),
+        None
+    );
+    assert_eq!(problem(&both[1..], None, "storyboard-artist"), None);
+    assert_eq!(problem(&both, None, "plain"), None);
     assert_eq!(
         problem(&["shot/opening"], Some("shot/new"), "storyboard-artist"),
         None
