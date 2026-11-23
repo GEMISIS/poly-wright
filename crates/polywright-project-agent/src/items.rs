@@ -278,8 +278,8 @@ impl Service {
             if own.len() > 1 {
                 return Err(format!(
                     "A task of the {} specialist fills one item, and this one hands it {} \
-                     it makes ({}) with no target. Dispatch once for each item, naming it \
-                     as target; the others can stay in items for it to look at.",
+                     it makes ({}) with no target. Name the ones to fill in targets, and \
+                     one task starts for each; the others can stay in items for it to look at.",
                     args.specialist,
                     own.len(),
                     own.join(", ")

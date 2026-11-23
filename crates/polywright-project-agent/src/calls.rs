@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
-    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, EditPanelArgs, FIND_ITEMS,
-    FOLLOW_UP_TASK, FindItemsArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, MERGE_ITEMS,
-    MESSAGE_TASK, MergeItemsArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
-    PROPOSE_VERSION_CONTROL, PanelIdArgs, PlaceOutputArgs, READ_FILE, READ_PANEL,
+    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, DispatchCall, EDIT_PANEL,
+    EditPanelArgs, FIND_ITEMS, FOLLOW_UP_TASK, FindItemsArgs, KEEP_ATTACHMENT, KeepAttachmentArgs,
+    LIST_DIR, MERGE_ITEMS, MESSAGE_TASK, MergeItemsArgs, PANEL_VERSIONS, PLACE_OUTPUT,
+    PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs, PlaceOutputArgs, READ_FILE, READ_PANEL,
     RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
@@ -125,14 +125,14 @@ impl Service {
                 .and_then(|args| self.assume(id, args))
                 .map(Some),
             DISPATCH_SPECIALIST => {
-                tools::parse(name, args, schema).and_then(|args: DispatchArgs| {
+                tools::parse(name, args, schema).and_then(|asked: DispatchCall| {
                     // What marks a task as a repair is PolyWright's own:
                     // a model's call never sets it.
                     let args = DispatchArgs {
                         repairing: None,
-                        ..args
+                        ..asked.args
                     };
-                    self.dispatch(id, &call.id, args)
+                    self.dispatch_call(id, &call.id, DispatchCall { args, ..asked })
                 })
             }
             FOLLOW_UP_TASK => {

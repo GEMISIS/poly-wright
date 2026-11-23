@@ -47,6 +47,8 @@ pub(crate) enum Purpose {
     Ask,
     /// Guide me's confirmation before a dispatch.
     Dispatch(Box<DispatchArgs>),
+    /// The same confirmation before one dispatch for each of several items.
+    Batch(Vec<DispatchArgs>),
     /// The Project Creator's proposal.
     Create(Proposal),
     /// The Project Creator's question whether to make the folder a git

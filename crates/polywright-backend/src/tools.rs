@@ -12,8 +12,10 @@ use polywright_core::kind::KindRef;
 use polywright_core::specialist::RegionChoice;
 use serde::{Deserialize, Serialize};
 
+mod batch;
 mod kind;
 mod proposal;
+pub use batch::*;
 pub use kind::*;
 pub use proposal::*;
 
