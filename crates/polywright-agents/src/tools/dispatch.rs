@@ -60,6 +60,11 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "type": "string",
                     "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. Save a new item first with save_item, then name it here. Left out, each new item is named after the file the run hands back, else after its kind."
                 },
+                "targets": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "In place of target, when the same task fills several items (a picture for each of four frames): each item as kind/id. One task starts for each, with that item as its target, and the user is asked once for them all. They run side by side, so none sees what another makes: when each must follow the one before, dispatch them one at a time with target instead."
+                },
                 "slot": {
                     "type": "string",
                     "description": "With target: the one part of it the task fills, by its slot name, such as \"icon\". Its output lands there alone, and only that part is drawn or animated. Leave it out to fill whichever of the target's parts its output's type fits."

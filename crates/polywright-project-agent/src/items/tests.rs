@@ -379,8 +379,9 @@ fn items_that_cannot_be_handed_say_why() {
         problem(&both, None, "storyboard-artist"),
         Some(
             "A task of the storyboard-artist specialist fills one item, and this one hands \
-             it 2 it makes (shot/opening, shot/second) with no target. Dispatch once for \
-             each item, naming it as target; the others can stay in items for it to look at."
+             it 2 it makes (shot/opening, shot/second) with no target. Name the ones to fill \
+             in targets, and one task starts for each; the others can stay in items for it \
+             to look at."
                 .to_string()
         )
     );

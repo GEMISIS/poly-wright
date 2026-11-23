@@ -6,15 +6,16 @@ use std::collections::BTreeSet;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
-    DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK, FieldType,
-    FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MERGE_ITEMS,
-    MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PANEL, PROPOSE_PROJECT,
-    PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposePanelArgs, ProposeProjectArgs,
-    ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
-    ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
-    RUN_JOB, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, RunJobArgs,
-    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs,
-    SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS, TaskStatusArgs, WorkflowStep,
+    DISPATCH_SPECIALIST, DispatchArgs, DispatchCall, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK,
+    FieldType, FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs,
+    MERGE_ITEMS, MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PANEL,
+    PROPOSE_PROJECT, PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposePanelArgs,
+    ProposeProjectArgs, ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent,
+    ProposedField, ProposedKind, ProposedRef, ProposedSlot, READ_FILE, READ_PANEL,
+    RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RUN_JOB, ReadFileArgs, RecordAssumptionArgs,
+    ReportBugArgs, RestorePanelArgs, RunJobArgs, SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs,
+    ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS,
+    TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::roles::{Role, StageRole};
@@ -266,7 +267,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "revert": "Undo the task from History"
         }),
     );
-    holds::<DispatchArgs>(
+    holds::<DispatchCall>(
         &tools,
         DISPATCH_SPECIALIST,
         json!({
@@ -279,6 +280,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "items": ["shot/opening", "character/mira"],
             "copy": ["enemy/red-slime"],
             "target": "shot/opening",
+            "targets": ["shot/opening", "shot/second"],
             "new_panels": [],
             "focus": "the todo list's UI",
             "ambiguous": true,

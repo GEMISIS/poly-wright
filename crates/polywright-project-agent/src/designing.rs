@@ -548,6 +548,7 @@ impl Service {
             produces,
         };
         issues.extend(kind_issues(&specialist, &kinds));
+        issues.extend(unfilled::unfilled(&specialist.graph, &kinds));
         issues.extend(self.segment_issues(&specialist, &kinds));
         Ok(Design {
             routing:
@@ -917,6 +918,8 @@ fn expanded(
     }
     Ok((stage_roles, inferred))
 }
+
+mod unfilled;
 
 #[cfg(test)]
 mod roles_tests;

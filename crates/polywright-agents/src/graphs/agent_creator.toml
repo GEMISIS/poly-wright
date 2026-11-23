@@ -661,6 +661,10 @@ same. Build it as Leviath runs media:
   stage that draws sees the references that keep the look consistent: a
   character's sheet, a location's plate, the level it is for. What each item
   says (its fields and links) arrives in `task`.
+  A stage's tools write text, never a file: no stage can move a picture
+  into another region, so never declare a region of files for a planning
+  stage to fill (a "selected images" region). The stage that draws or
+  films reads the kind regions themselves: leave them out of its "hide".
 - A planning stage (model_role open: planning for an open ask) first: it reads `task`, the
   references and `findings`, and writes the prompt for the file to a
   "pinned" region such as "brief" (context_write), naming what must stay

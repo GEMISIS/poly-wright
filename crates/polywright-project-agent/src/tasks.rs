@@ -222,17 +222,7 @@ impl Service {
         call: &str,
         args: DispatchArgs,
     ) -> Result<Option<String>, String> {
-        let args = self.routed(args)?;
-        let problem = self.dispatch_problem(&args.specialist);
-        let problem = problem.or_else(|| self.inputs_problem(&args));
-        if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
-            return Err(problem);
-        }
-        // Checking can take a while (the probe may start Leviath): a stop
-        // that came meanwhile means nothing starts.
-        if self.stopped(id) {
-            return Err(STOPPED.to_string());
-        }
+        let args = self.runnable(id, args)?;
         // The media editor resolves its file and models once, then asks.
         if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
             return self.dispatch_edit((id, call), args);
@@ -245,6 +235,27 @@ impl Service {
         let title = args.title.clone();
         let began = self.begin_task(id, call, args, None)?;
         Ok(Some(began.words(&title)))
+    }
+
+    /// `args` as it will run, once it can: routed, with a specialist that
+    /// can run now and inputs and items it can be handed.
+    pub(crate) fn runnable(
+        &self,
+        id: &ConversationId,
+        args: DispatchArgs,
+    ) -> Result<DispatchArgs, String> {
+        let args = self.routed(args)?;
+        let problem = self.dispatch_problem(&args.specialist);
+        let problem = problem.or_else(|| self.inputs_problem(&args));
+        if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
+            return Err(problem);
+        }
+        // Checking can take a while (the probe may start Leviath): a stop
+        // that came meanwhile means nothing starts.
+        if self.stopped(id) {
+            return Err(STOPPED.to_string());
+        }
+        Ok(args)
     }
 
     /// Whether the turn running in `id` was asked to stop.
@@ -1182,6 +1193,7 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
     }
 }
 
+mod batch;
 mod begin;
 mod call;
 mod question;
