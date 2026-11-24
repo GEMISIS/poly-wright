@@ -665,6 +665,15 @@ same. Build it as Leviath runs media:
   into another region, so never declare a region of files for a planning
   stage to fill (a "selected images" region). The stage that draws or
   films reads the kind regions themselves: leave them out of its "hide".
+  A stage that makes video from frames (a storyboard, keyframes) is the
+  exception: its model opens the clip on the first picture it is sent and
+  can close on the last, so it reads the frames' region only and hides
+  every reference region (a character's or a location's picture), or the
+  clip closes on a reference. Its planning stage puts what the references
+  show into the brief in words. Leviath sends those pictures itself, from
+  what the stage reads: no stage sees the request or can check it, so
+  never have a stage verify which picture was sent as which frame, or
+  stop for want of proof.
 - A planning stage (model_role open: planning for an open ask) first: it reads `task`, the
   references and `findings`, and writes the prompt for the file to a
   "pinned" region such as "brief" (context_write), naming what must stay
