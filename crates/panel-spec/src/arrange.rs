@@ -35,7 +35,7 @@
 //! Each area has one of these, and reads the keys listed with it; any other
 //! key it carries is left unread.
 //!
-//! - `list: <kind>`: the kind's items. `as` is how ([`LIST_WAYS`]; a
+//! - `list: <kind>`: the kind's items. `as` is how ([`list_ways`]; a
 //!   gallery when the kind has a picture, else a table). `show` names the
 //!   pieces a table has as columns (a file's column says whether it is
 //!   made), the first of which captions a gallery's cards and gives a tree
@@ -47,7 +47,7 @@
 //!   of the two kinds has it, when there is more than one.
 //! - `item: <kind>`: the selected item of the kind. `show` names its
 //!   pieces, in order (all of them when left out); `as` is `form` or
-//!   `card` ([`ITEM_WAYS`]), the component its plain values share.
+//!   `card` ([`item_ways`]), the component its plain values share.
 //! - `action: <id>`: a button above the panel, for an agent or a command.
 //! - `live: true` (or the word `live`): the running project.
 //! - `web: <path>`: a web page the project has.
@@ -98,18 +98,26 @@ use crate::schema::{humanize, plural};
 
 pub use compile::compile;
 pub use described::{
-    ComponentInfo, DESCRIBED, OptionInfo, candidates, candidates_text, check, choices_text,
-    component,
+    BUILDER_GROUPS, ComponentInfo, Group, OptionInfo, OptionKind, Takes, candidates,
+    candidates_text, check, choices_text, component, components_text, described, drawn, grouped,
 };
 
 /// The layouts an arrangement, or an area that nests, may have.
 pub const LAYOUTS: [&str; 3] = ["columns", "rows", "tabs"];
 
-/// The ways a list may be shown (`as`).
-pub const LIST_WAYS: [&str; 5] = ["table", "gallery", "tree", "timeline", "graph"];
+/// The ways a list may be shown (`as`): the described components of
+/// [`Group::Many`], by id.
+pub fn list_ways() -> Vec<&'static str> {
+    let ways = grouped(Group::Many);
+    ways.into_iter().map(|info| info.id).collect()
+}
 
-/// The ways an item's plain values may be shown (`as`).
-pub const ITEM_WAYS: [&str; 2] = ["form", "card"];
+/// The ways an item's plain values may be shown (`as`): the described
+/// components of [`Group::One`], by id.
+pub fn item_ways() -> Vec<&'static str> {
+    let ways = grouped(Group::One);
+    ways.into_iter().map(|info| info.id).collect()
+}
 
 /// How many levels down an area may be: an area of the arrangement may
 /// hold areas, and those may hold areas, which hold none.
@@ -183,8 +191,8 @@ pub struct Area {
     /// A list `of` a kind: the link piece that joins the two, on either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
-    /// How a list (one of [`LIST_WAYS`]) or an item (one of
-    /// [`ITEM_WAYS`]) is shown.
+    /// How a list (one of [`list_ways`]) or an item (one of
+    /// [`item_ways`]) is shown.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
     pub shown_as: Option<String>,
     /// The pieces it shows, in order.
@@ -406,6 +414,7 @@ pub fn schema() -> Value {
 /// The schema of one area that may hold areas `levels` levels down: none
 /// of its own when that is 0.
 fn area_schema(levels: usize) -> Value {
+    let ways = [list_ways(), item_ways()].concat();
     let mut properties = json!({
         "list": {
             "type": "string",
@@ -433,7 +442,7 @@ fn area_schema(levels: usize) -> Value {
             "description": "This area shows what changed, newest first."
         },
         "as": {
-            "enum": LIST_WAYS.iter().chain(&ITEM_WAYS).collect::<Vec<_>>(),
+            "enum": ways,
             "description": "How it is shown. A list: table, gallery, tree, timeline or graph \
                             (a gallery when the kind has a picture, else a table). An item: \
                             form or card (form)."

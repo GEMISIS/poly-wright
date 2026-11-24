@@ -1631,12 +1631,12 @@ fn the_schema_takes_every_example_and_refuses_what_compiling_would() {
         .iter()
         .map(|(way, _)| *way)
         .collect();
-    assert_eq!(listed, LIST_WAYS);
+    assert_eq!(listed, list_ways());
     let listed: Vec<&str> = super::compile::ITEM_VIEWS
         .iter()
         .map(|(way, _)| *way)
         .collect();
-    assert_eq!(listed, ITEM_WAYS);
+    assert_eq!(listed, item_ways());
 }
 
 #[test]

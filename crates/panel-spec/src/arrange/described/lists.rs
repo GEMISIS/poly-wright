@@ -1,0 +1,101 @@
+//! The ways a list shows many items of a kind: the words of a list area's
+//! `as`.
+
+use super::{ComponentInfo, Group, OptionInfo, OptionKind};
+
+/// What a list shows while its kind has no items.
+const NO_ITEMS: &str = "A line saying the kind has no items yet (\"No notes yet\"), under its \
+                        New button.";
+
+/// The ways a list is shown, in the order an arrangement's schema lists
+/// them.
+pub(super) const ENTRIES: [ComponentInfo; 5] = [
+    ComponentInfo {
+        id: "table",
+        group: Group::Many,
+        shows: "Items as rows, their pieces as columns.",
+        takes: &[],
+        use_for: "Many items told apart and compared by a few short pieces: a name, a status, a \
+                  number, a link. What a kind with no picture gets when `as` is left out.",
+        not_for: "Items best recognised by a picture (gallery), or filed under paths (tree).",
+        empty: NO_ITEMS,
+        options: &[OptionInfo {
+            name: "show",
+            about: "The pieces shown as columns, in order. A file piece's column says whether \
+                    the file is made. The piece that names the items leads the row when it is \
+                    not among them.",
+            kind: OptionKind::Pieces,
+            choices: &[],
+            default: "the first four short pieces",
+        }],
+        edits: false,
+        draws: "view.table",
+    },
+    ComponentInfo {
+        id: "gallery",
+        group: Group::Many,
+        shows: "Items as thumbnails with a caption.",
+        takes: &[],
+        use_for: "A kind with an image file piece, picked by eye. What a kind with a picture \
+                  gets when `as` is left out.",
+        not_for: "A kind with no picture, or items compared by several values (table).",
+        empty: NO_ITEMS,
+        options: &[OptionInfo {
+            name: "show",
+            about: "The first image file piece named is the thumbnail, and the first piece \
+                    named that is no file is the caption.",
+            kind: OptionKind::Pieces,
+            choices: &[],
+            default: "the kind's first image file piece, captioned by the piece that names its \
+                      items",
+        }],
+        edits: false,
+        draws: "view.gallery",
+    },
+    ComponentInfo {
+        id: "tree",
+        group: Group::Many,
+        shows: "Items nested in folders that fold, by a path.",
+        takes: &[],
+        use_for: "Items filed under slash-separated paths, such as docs/guide/intro: files, \
+                  sections of an outline, anything kept in folders.",
+        not_for: "Items with no path, which would all sit at the top (table).",
+        empty: NO_ITEMS,
+        options: &[OptionInfo {
+            name: "show",
+            about: "The first text piece named holds each item's path.",
+            kind: OptionKind::Pieces,
+            choices: &[],
+            default: "each item's id",
+        }],
+        edits: false,
+        draws: "view.tree",
+    },
+    ComponentInfo {
+        id: "timeline",
+        group: Group::Many,
+        shows: "Items as clips on named lanes over a time ruler.",
+        takes: &[],
+        use_for: "Items placed in time, where the kind has the pieces `lane` (text), `start_ms` \
+                  and `duration_ms` (numbers): clips, sections, scheduled things.",
+        not_for: "A kind without those three pieces, whose items would all sit at the start of \
+                  one lane (table).",
+        empty: NO_ITEMS,
+        options: &[],
+        edits: false,
+        draws: "view.lanes",
+    },
+    ComponentInfo {
+        id: "graph",
+        group: Group::Many,
+        shows: "Items as nodes, the links between them as labelled edges.",
+        takes: &[],
+        use_for: "A kind whose items link to each other, where what matters is how they \
+                  connect: steps that lead to steps, sources that cite sources.",
+        not_for: "Items with no links among themselves, which would be loose nodes (table).",
+        empty: NO_ITEMS,
+        options: &[],
+        edits: false,
+        draws: "view.graph",
+    },
+];

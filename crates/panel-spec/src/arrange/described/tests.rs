@@ -31,16 +31,20 @@ fn shown(component: &str, options: serde_json::Value) -> Shown {
 #[test]
 fn every_component_that_is_drawn_is_described_once_and_in_full() {
     let drawn: Vec<&str> = COMPONENTS.iter().map(|(id, _)| *id).collect();
-    let described: Vec<&str> = DESCRIBED.iter().map(|info| info.id).collect();
+    let pieces: Vec<&str> = grouped(Group::Piece).iter().map(|info| info.id).collect();
     for id in &drawn {
         assert_eq!(
-            described.iter().filter(|known| known == &id).count(),
+            pieces.iter().filter(|known| known == &id).count(),
             1,
             "{id} is described once"
         );
     }
-    assert_eq!(drawn.len(), described.len());
-    for info in &DESCRIBED {
+    assert_eq!(drawn.len(), pieces.len());
+    let all: Vec<&ComponentInfo> = described().collect();
+    assert_eq!(all.len(), 34);
+    for info in &all {
+        let same = all.iter().filter(|other| other.id == info.id).count();
+        assert_eq!(same, 1, "{} is described once", info.id);
         for (what, text) in [
             ("shows", info.shows),
             ("use_for", info.use_for),
@@ -48,6 +52,7 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
             ("empty", info.empty),
         ] {
             assert!(text.len() > 6, "{} says its {what}", info.id);
+            assert!(text.ends_with(['.', '"']), "{}'s {what} ends", info.id);
         }
         for option in info.options {
             assert!(
@@ -56,10 +61,51 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
                 info.id,
                 option.name
             );
+            // Only an option that is one of a set has the set.
+            assert_eq!(
+                option.kind == OptionKind::Choice,
+                !option.choices.is_empty(),
+                "{}'s {}",
+                info.id,
+                option.name
+            );
         }
+        // A piece's component says what data it shows; nothing else does.
+        assert_eq!(
+            info.group == Group::Piece,
+            !info.takes.is_empty(),
+            "{}",
+            info.id
+        );
     }
     assert_eq!(component("text.doc").unwrap().options[0].name, "format");
+    assert_eq!(
+        component("text.doc").unwrap().options[0].default,
+        "markdown"
+    );
+    assert_eq!(component("table").unwrap().group, Group::Many);
+    assert!(component("form").unwrap().edits && !component("image").unwrap().edits);
     assert_eq!(component("nothing"), None);
+}
+
+#[test]
+fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
+    let ids = |group| -> Vec<&str> { grouped(group).iter().map(|info| info.id).collect() };
+    assert_eq!(
+        ids(Group::Many),
+        ["table", "gallery", "tree", "timeline", "graph"]
+    );
+    assert_eq!(ids(Group::Many), crate::arrange::list_ways());
+    assert_eq!(ids(Group::One), ["form", "card"]);
+    assert_eq!(ids(Group::One), crate::arrange::item_ways());
+    assert_eq!(ids(Group::Action), ["make", "command", "new"]);
+    assert_eq!(ids(Group::Project), ["live", "web", "history"]);
+    assert_eq!(ids(Group::Piece).len(), 21);
+    // What draws them, each once.
+    let drawn = drawn();
+    assert_eq!(drawn.len(), 22);
+    assert!(drawn.windows(2).all(|pair| pair[0] < pair[1]), "{drawn:?}");
+    assert!(drawn.contains(&"view.field_grid") && drawn.contains(&"ctl.create"));
 }
 
 #[test]
@@ -104,6 +150,32 @@ fn every_shape_of_data_has_a_component_and_the_default_comes_first() {
     assert_eq!(ids(&file(&["application/x-new-thing"], None)), ["file"]);
     assert_eq!(ids(&file(&["*/*"], None)), ["file"]);
     assert_eq!(ids(&file(&[], None)), ["file"]);
+    // A contract a component takes decides alone, whatever type the slot
+    // says, with or without its version.
+    assert_eq!(
+        ids(&file(&["application/json"], Some("sprite_animation@1"))),
+        ["image.frames", "image", "file"]
+    );
+    assert_eq!(
+        ids(&file(&[], Some("tile_sheet"))),
+        ["image.tiles", "image", "file"]
+    );
+    assert_eq!(
+        ids(&file(&["image/*"], Some("tile_map@2"))),
+        ["grid", "file"]
+    );
+    // Any other contract leaves it to the type.
+    assert_eq!(
+        ids(&file(&["image/png"], Some("values@1"))),
+        ["image", "file"]
+    );
+    assert_eq!(ids(&file(&["text/csv"], Some("values@1"))), ["file"]);
+    let links = DataType::Link {
+        kind: Some("note".to_owned()),
+        many: true,
+    };
+    assert_eq!(ids(&links), ["link"]);
+    assert_eq!(ids(&DataType::Number { whole: false }), ["number"]);
 }
 
 #[test]
@@ -167,4 +239,40 @@ fn the_candidates_read_as_lines_a_model_can_choose_from() {
     assert!(all.contains("A image file held to tile_sheet@1 is shown by one of:\n- image.tiles"));
     assert!(all.contains("A video file is shown by one of:\n- video"));
     assert!(!all.ends_with('\n'));
+}
+
+#[test]
+fn the_components_of_a_group_read_under_what_the_group_is() {
+    let text = components_text(&BUILDER_GROUPS);
+    assert!(
+        text.starts_with(
+            "Many items, a list's `as`:\n- table: Items as rows, their pieces as columns. Use for: "
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\n  Option show: The pieces shown as columns, in order."));
+    for heading in [
+        "\nOne item's plain values, an item's `as`:\n- form: ",
+        "\nButtons:\n- make: ",
+        "\nThe project itself, each an area of its own:\n- live: ",
+    ] {
+        assert!(text.contains(heading), "{heading} in {text}");
+    }
+    // A piece's components are no choice of an arrangement's.
+    assert!(!text.contains("- text.doc") && !text.ends_with('\n'));
+    assert_eq!(
+        text.lines().filter(|line| line.starts_with("- ")).count(),
+        13
+    );
+    let pieces = components_text(&[Group::Piece]);
+    assert!(
+        pieces.starts_with(
+            "A piece is shown by one of (already chosen for each piece):\n- text.line: "
+        )
+    );
+    assert_eq!(
+        pieces.lines().filter(|line| line.starts_with("- ")).count(),
+        21
+    );
+    assert_eq!(components_text(&[]), "");
 }
