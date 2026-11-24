@@ -239,6 +239,7 @@ impl PanelViews {
             if let Some(page) = self.pages.get_mut(&panel) {
                 let at = (asked.item.as_str(), asked.slot.as_str());
                 let at = (at.0, at.1, asked.sha256.as_deref());
+                page.pictures.told(at.0, at.1, page.cache.item(at.0));
                 page.pictures.arrived(egui, at, picture);
             }
         }

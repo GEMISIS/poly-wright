@@ -138,7 +138,7 @@ fn card_head(ui: &mut Ui, cx: &ViewCx<'_>, item: &SliceItem) {
         // An item with no picture has no placeholder for one: its
         // title says what it is (live run 10's level card drew a "P").
         if picture_part(item, "").is_some() {
-            thumbnail(ui, cx, item, "", 72.0);
+            thumbnail(ui, cx, item, "", vec2(72.0, 72.0));
         }
         ui.vertical(|ui| {
             ui.label(

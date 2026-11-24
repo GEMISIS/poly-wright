@@ -227,6 +227,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             default: None,
             lead: false,
             own: false,
+            said: BTreeMap::new(),
         },
         Column {
             spec: "t".into(),
@@ -238,6 +239,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             default: None,
             lead: false,
             own: false,
+            said: BTreeMap::new(),
         },
     ];
     assert_eq!(sorted(&rows, &columns, None, false), [0, 1, 2]);
@@ -547,6 +549,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         default: None,
         lead: false,
         own: false,
+        said: BTreeMap::new(),
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -707,6 +710,7 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             default: None,
             lead: false,
             own: false,
+            said: BTreeMap::new(),
         })
         .collect()
 }
@@ -743,6 +747,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 default: None,
                 lead: false,
                 own: false,
+                said: BTreeMap::new(),
             })
             .to_vec(),
         Some(&schema),
@@ -1356,4 +1361,103 @@ fn a_table_told_what_leads_it_puts_no_title_in_front_and_a_kinds_own_field_wins(
     );
     assert!(!built_in[0].own);
     assert_eq!(shown(&asset, &built_in[0]), "brand_asset/a");
+}
+
+/// Levels that link to a tile set and their music, as a list sees them.
+fn levels() -> (ViewBench, Vec<SliceItem>) {
+    let mut first = item("level", "first", json!({"name": "First Level"}));
+    first.refs.insert(
+        "tileset".into(),
+        vec!["tileset/moonlit".into(), "tileset/gone".into()],
+    );
+    first.refs.insert("music".into(), vec!["loose".into()]);
+    // A field of the link's name is what the row says itself.
+    let mut second = item(
+        "level",
+        "second",
+        json!({"name": "Second", "tileset": "Mine"}),
+    );
+    second
+        .refs
+        .insert("tileset".into(), vec!["tileset/moonlit".into()]);
+    let third = item("level", "third", json!({"name": "Third"}));
+    let items = vec![first, second, third];
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: items.clone(),
+    })
+    .props(json!({"columns": ["name", "tileset", "music", "part_length:audio"]}));
+    let set = item("tileset", "moonlit", json!({"name": "Moonlit Forest"}));
+    bench.host.items.insert(set.key.clone(), set);
+    bench.host.durations.insert("level/first".into(), 30_640);
+    (bench, items)
+}
+
+#[test]
+fn a_link_s_column_says_the_linked_items_names_and_a_length_column_how_long() {
+    // Live: a level's Tileset and Music columns were blank though the
+    // level linked to both, and a list of tracks said nothing of how long
+    // each runs.
+    assert_eq!(length_text(30_640), "0:31");
+    assert_eq!(length_text(725_000), "12:05");
+    assert_eq!(length_text(3_723_400), "1:02:03");
+    assert_eq!(length_text(0), "0:00");
+
+    let (bench, items) = levels();
+    let harness = view_harness(Table, bench, size());
+    let state = harness.state();
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &state.host,
+        id: egui::Id::unique("t"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        screen: None,
+        kind: None,
+    };
+    let columns = columns_for(
+        &props(json!({"columns": ["name", "tileset", "music", "part_length:audio"]})),
+        &cx,
+        &items,
+    );
+    let headers: Vec<&str> = columns.iter().map(|c| c.header.as_str()).collect();
+    assert_eq!(headers, ["Name", "Tileset", "Music", "Length"]);
+    let row = |at: usize| -> Vec<String> {
+        columns
+            .iter()
+            .map(|column| shown(&items[at], column))
+            .collect()
+    };
+    // A linked item by what it is called; one that is gone, or whose key
+    // names no kind, by its id.
+    assert_eq!(
+        row(0),
+        ["First Level", "Moonlit Forest, gone", "loose", "0:31"]
+    );
+    assert_eq!(row(1), ["Second", "Mine", "", ""]);
+    assert_eq!(row(2), ["Third", "", "", ""]);
+    // A length is narrow, as a number is.
+    assert!(columns[3].numeric && !columns[1].numeric);
+    // The table says them.
+    let painted: Vec<String> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(painted.iter().any(|text| text == "0:31"), "{painted:?}");
+    assert!(
+        painted.iter().any(|text| text.starts_with("Moonlit")),
+        "{painted:?}"
+    );
 }

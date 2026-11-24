@@ -162,6 +162,25 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         height: 1,
         rgba: Arc::from(vec![1u8, 2, 3, 4]),
     };
+    // Told what its part's spec says before it arrives: pixel art keeps
+    // its hard edges, and anything else is left to its size.
+    let mut drawn = pictured("a", "1");
+    drawn.specs.insert(
+        "content".to_owned(),
+        panel_spec::slice::SliceSpec {
+            contract: panel_spec::contract::ContractRef::current(
+                panel_spec::contract::Contract::Image,
+            ),
+            spec: json!({"width": 256, "height": 256, "pixel_art": true}),
+            problems: Vec::new(),
+            unmet: Vec::new(),
+        },
+    );
+    pictures.told("art/a", "content", None);
+    pictures.told("art/a", "content", Some(&pictured("a", "1")));
+    assert!(pictures.pixel_art.is_empty());
+    pictures.told("art/a", "content", Some(&drawn));
+    assert_eq!(pictures.pixel_art.len(), 1);
     pictures.arrived(&egui, ("art/a", "content", Some("1")), Ok(image.clone()));
     // One never asked for is passed over.
     pictures.arrived(&egui, ("art/z", "content", Some("1")), Ok(image));

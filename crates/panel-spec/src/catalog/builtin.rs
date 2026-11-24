@@ -181,15 +181,17 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.table",
-            "Items (or a grid) as rows; columns may show part_status:<slot>; extensions keeps \
-             only files of those types (the code's own); caption is a constant note shown \
-             under the table",
+            "Items (or a grid) as rows; columns may show part_status:<slot>, \
+             part_length:<slot> (a sound's or clip's length) and a link's items by name; \
+             extensions keeps only files of those types (the code's own); caption is a \
+             constant note shown under the table",
             one_of(vec![records(), Shape::Grid]),
             object(
                 json!({
                     "columns": named_list(
                         "column",
-                        "The bound kind's fields, key, kind, title or part_status:<slot>"
+                        "The bound kind's fields and links, key, kind, title, \
+                         part_status:<slot> or part_length:<slot>"
                     ),
                     LEAD_COLUMN: named(
                         "column",
@@ -226,7 +228,14 @@ pub fn components() -> Vec<ComponentSpec> {
                     "asset": named(
                         "part",
                         "The slot whose pictures are shown, of items; one item's is its binding's"
-                    )
+                    ),
+                    super::GALLERY_CARDS: {
+                        "enum": super::GALLERY_CARD_WAYS,
+                        "description": "Bound to items: items is one card an item, its \
+                                        picture over its name (a list); pictures (the default) \
+                                        one for each picture or tile of each item's slot (a \
+                                        palette)"
+                    }
                 }),
                 &[],
             ),

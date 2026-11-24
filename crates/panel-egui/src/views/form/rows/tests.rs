@@ -224,10 +224,16 @@ fn columns_share_the_room_and_scroll_when_there_is_too_little() {
     want[5] += 100.0;
     let (widths, _) = column_widths(&columns, &want, used + 140.0);
     assert_eq!(widths[5], 120.0 + 100.0 + 40.0 * 3.0 / 7.0);
-    // Wanting more than is over, the first and last share it by want.
+    // Both wanting more than half of what is over, the first and last
+    // share it evenly.
     want[0] += 300.0;
     let (widths, _) = column_widths(&columns, &want, used + 140.0);
-    assert_eq!([widths[0], widths[1], widths[5]], [225.0, 110.0, 155.0]);
+    assert_eq!([widths[0], widths[1], widths[5]], [190.0, 110.0, 190.0]);
+    // One wanting little gets all of it, and the other what is left: a
+    // tile's name reads whole beside a look that is cut either way.
+    want[5] = least[5] + 30.0;
+    let (widths, _) = column_widths(&columns, &want, used + 140.0);
+    assert_eq!([widths[0], widths[1], widths[5]], [230.0, 110.0, 150.0]);
     // Numbers alone keep their least.
     let (widths, _) = column_widths(&columns[2..3], &least[2..3], 1000.0);
     assert_eq!(widths, [80.0]);
@@ -753,4 +759,96 @@ fn a_cell_the_list_s_rules_refuse_says_so_and_holds_the_list_unsaved() {
     );
     assert!(harness.query_by_label_contains("does not match").is_none());
     assert!(edits(&harness).is_empty());
+}
+
+/// A sprite whose states take its `fps` while they give none
+/// (`x-inherits`), the sprite's own being `own` and its kind's 8.
+fn inheriting(own: Value) -> ViewBench {
+    let item = crate::tests::item(
+        "sprite",
+        "hero",
+        json!({"fps": own, "states": [{"name": "idle"}, {"name": "run", "fps": 12}]}),
+    );
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "sprite".into(),
+        json!({"type": "object", "properties": {
+            "fps": {"type": "integer", "minimum": 1, "default": 8},
+            "states": {"type": "array", "items": {
+                "type": "object",
+                "x-order": ["name", "fps", "speed"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "fps": {"type": "integer", "minimum": 1, "x-inherits": "fps"},
+                    "speed": {"type": "integer", "x-inherits": "nothing"}
+                }
+            }}
+        }}),
+    );
+    bench
+}
+
+/// The text painted alone, dimmed, in the middle of the spin button `name`.
+fn placeholder_of(
+    harness: &egui_kittest::Harness<'static, ViewBench>,
+    name: &str,
+) -> Option<String> {
+    let cell = harness.get_by_role_and_label(Role::SpinButton, name).rect();
+    let weak = harness.ctx.global_style().visuals.weak_text_color();
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text)
+                if text.fallback_color == weak
+                    && cell.contains(text.visual_bounding_rect().center()) =>
+            {
+                Some(text.galley.text().to_owned())
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn an_empty_cell_says_what_it_takes_from_the_item() {
+    // Live: a sprite's per-state Fps boxes were blank, with nothing to say
+    // each state plays at the sprite's 8.
+    let harness = view_harness(FieldGrid, inheriting(Value::Null), size());
+    assert_eq!(spin(&harness, "Fps 1").as_deref(), Some(""));
+    assert_eq!(placeholder_of(&harness, "Fps 1").as_deref(), Some("8"));
+    // A state with its own shows its own, and a column that inherits
+    // from a field the item lacks shows nothing.
+    assert_eq!(spin(&harness, "Fps 2").as_deref(), Some("12"));
+    assert_eq!(placeholder_of(&harness, "Fps 2"), None);
+    assert_eq!(placeholder_of(&harness, "Speed 1"), None);
+    // The item's own value is what its states take.
+    let mut harness = view_harness(FieldGrid, inheriting(json!(24)), size());
+    assert_eq!(placeholder_of(&harness, "Fps 1").as_deref(), Some("24"));
+    // While it is typed in, the cell shows what is typed alone, and left
+    // empty it commits nothing.
+    harness
+        .get_by_role_and_label(Role::SpinButton, "Fps 1")
+        .click();
+    harness.run_ok();
+    assert_eq!(placeholder_of_focused(&harness), None);
+    assert!(edits(&harness).is_empty(), "{:?}", edits(&harness));
+}
+
+/// The dimmed text painted while a cell is being typed in: none.
+fn placeholder_of_focused(harness: &egui_kittest::Harness<'static, ViewBench>) -> Option<String> {
+    let weak = harness.ctx.global_style().visuals.weak_text_color();
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text)
+                if text.fallback_color == weak && text.galley.text() == "24" =>
+            {
+                Some(text.galley.text().to_owned())
+            }
+            _ => None,
+        })
 }

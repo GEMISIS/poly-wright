@@ -176,7 +176,7 @@ pub enum Names {
     /// `field:<sort>` says one.
     Field(Option<FieldSort>),
     /// A table column (`format: column`): a field, one of
-    /// [`BUILT_IN_COLUMNS`], or `part_status:<slot>`.
+    /// [`BUILT_IN_COLUMNS`], `part_status:<slot>` or `part_length:<slot>`.
     Column,
     /// One of the kind's part slots (`format: part`).
     Part,
@@ -265,6 +265,17 @@ pub const SECTIONED: [&str; 12] = [
     "view.file",
 ];
 
+/// The gallery prop saying what a card of a gallery bound to items is.
+pub const GALLERY_CARDS: &str = "cards";
+
+/// What [`GALLERY_CARDS`] may say: one card for each item (a list of
+/// items), or one for each picture or tile of each item's slot (a
+/// palette), which is what a gallery told neither shows.
+pub const GALLERY_CARD_WAYS: [&str; 2] = [CARDS_ITEMS, "pictures"];
+
+/// The [`GALLERY_CARDS`] of a list of items: one card each.
+pub const CARDS_ITEMS: &str = "items";
+
 /// The table prop naming the column that says which item a row is, when
 /// it is none of the built-in ones.
 pub const LEAD_COLUMN: &str = "lead";
@@ -274,6 +285,10 @@ pub const BUILT_IN_COLUMNS: [&str; 3] = ["key", "kind", "title"];
 
 /// The prefix of a column showing whether a part's file is made.
 pub const PART_STATUS_COLUMN: &str = "part_status:";
+
+/// The prefix of a column showing how long a part's sound or clip runs,
+/// once its file is measured.
+pub const PART_LENGTH_COLUMN: &str = "part_length:";
 
 impl Names {
     /// What the property schema `property` names, when its `format` (or
