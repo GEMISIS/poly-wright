@@ -15,7 +15,7 @@ description = "Builds small PolyWright projects of several types (a movie, a gam
 polywright-core = { path = "../../crates/polywright-core" }
 polywright-context = { path = "../../crates/polywright-context" }
 panel-spec = { path = "../../crates/panel-spec" }
-leviath-core = { git = "https://github.com/GEMISIS/leviath", rev = "1586995cf0b26cc7ff64fa171be65be2ab3bc240" }
+leviath-core = { git = "https://github.com/GEMISIS/leviath", rev = "d1cac0c32930c92b57d0defcdb7e60fa69445990" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = "1"
 anyhow = "1"

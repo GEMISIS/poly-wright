@@ -569,6 +569,8 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         labelled(FailureKind::NotFound),
         labelled(FailureKind::ServerError),
         labelled(FailureKind::ModelUnavailable),
+        // A prompt refused under a provider's content policy is an answer.
+        labelled(FailureKind::ContentFiltered),
         // OpenRouter's refusal of an images-only model on chat, as Leviath
         // raises it: an HTTP 404 answer of kind `wrong-endpoint`.
         ProviderError::from_http(reqwest::StatusCode::NOT_FOUND, WRONG_ENDPOINT, None),
