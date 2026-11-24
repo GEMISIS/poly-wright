@@ -56,6 +56,7 @@ mod budget;
 mod bugs;
 mod calls;
 mod capabilities;
+mod chains;
 mod code_reads;
 mod code_rules;
 mod command_runs;

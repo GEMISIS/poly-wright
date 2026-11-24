@@ -84,6 +84,9 @@ pub(crate) struct Tasks {
     pub(crate) records: Vec<TaskRecord>,
     /// Whether the records were asked for and have not arrived.
     pub(crate) loading: bool,
+    /// The plans of tasks in order under way, whose waiting steps have no
+    /// record yet.
+    pub(crate) chains: Vec<polywright_core::chain::ChainView>,
     /// Requests for the user, by task.
     pub(crate) needs_input: BTreeMap<TaskId, NeedsInput>,
     /// Tasks whose request the user answered, until the worker moves on.

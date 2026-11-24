@@ -28,6 +28,7 @@ pub mod inbox;
 pub mod item;
 pub mod jobs;
 pub use polywright_context::kind;
+pub mod chain;
 pub mod landing;
 pub mod launcher;
 pub mod manifest;

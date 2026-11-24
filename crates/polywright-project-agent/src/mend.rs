@@ -250,6 +250,14 @@ impl Repairs {
         self.lock().get(&ledger_key(item, slot)).cloned()
     }
 
+    /// Whether repairing stopped on a part `task` was the last to fail.
+    pub(crate) fn gave_up(&self, task: &TaskId) -> bool {
+        self.lock().values().any(|repair| {
+            let last = repair.failures.last();
+            repair.exhausted && last.is_some_and(|failure| failure.task == *task)
+        })
+    }
+
     /// Every entry of `item`, by slot.
     pub(crate) fn of_item(&self, item: &ItemKey) -> Vec<Repair> {
         let prefix = format!("{item}#");
@@ -821,6 +829,8 @@ impl Service {
         }
         match self.start_repair(record, &repair) {
             Ok(task) => {
+                // A plan in order whose step made the part waits on it.
+                self.chain_follows(&record.id, &task);
                 repair.repairs.push(task);
                 repair.running = true;
                 let item = repair.item.clone();

@@ -747,6 +747,9 @@ pub enum Event {
     TaskUpdated(Box<TaskRecord>),
     /// Every task record.
     Tasks(Vec<TaskRecord>),
+    /// The plans of tasks in order that are under way, whole, whenever one
+    /// changes: their waiting steps have no task record to show yet.
+    Chains(Vec<crate::chain::ChainView>),
     /// A task's agents as they stand: its runs, their sub-agents and
     /// theirs. Sent whole, at most four times a second while they change.
     TaskAgents {

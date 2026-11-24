@@ -214,6 +214,8 @@ impl Service {
         if let Some(panel) = self.panels.actions.follow_on(from, to) {
             self.keep_calls(panel);
         }
+        // And a plan in order whose step it is waits on `to`.
+        self.chain_follows(from, to);
     }
 
     /// Planning `pending`'s part stopped, the plan `record` its last (`why`

@@ -232,6 +232,8 @@ pub struct ChatState {
     live: BTreeSet<TaskId>,
     /// Tasks whose agent was said, once.
     ran_as: BTreeSet<TaskId>,
+    /// The waiting steps of plans in order, as last said.
+    queued: String,
     turn_running: bool,
     awaiting_turn: bool,
     awaiting: Option<Reply>,
@@ -324,6 +326,7 @@ impl ChatState {
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
+            Event::Chains(chains) => self.chains_changed(&chains),
             Event::TaskMessaged {
                 task,
                 text,
@@ -814,6 +817,16 @@ impl ChatState {
             conflicts.insert_str(0, &render::tasks(&listed));
         }
         self.block(conflicts)
+    }
+
+    /// The steps waiting in plans of tasks in order, said when they change.
+    fn chains_changed(&mut self, chains: &[polywright_core::chain::ChainView]) -> String {
+        let text = render::queued(chains);
+        if text == self.queued {
+            return String::new();
+        }
+        self.queued.clone_from(&text);
+        self.block(text)
     }
 
     fn decisions_listed(&mut self, records: &[DecisionRecord]) -> String {

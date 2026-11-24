@@ -1115,6 +1115,31 @@ fn land_discard_and_undo_pick_the_task_they_apply_to() {
 }
 
 #[test]
+fn the_steps_that_wait_in_a_plan_are_said_when_they_change() {
+    use polywright_core::chain::{ChainStepState, ChainStepView, ChainView};
+    let mut state = open();
+    let step = |label: &str, state| ChainStepView {
+        label: label.to_string(),
+        state,
+    };
+    let chains = vec![ChainView {
+        id: "chain_1".to_string(),
+        conversation: conversation(),
+        steps: vec![
+            step("coder: Make the tiles", ChainStepState::Running),
+            step("coder: Lay out the level", ChainStepState::Queued),
+        ],
+    }];
+    assert_eq!(
+        state.apply(Event::Chains(chains.clone())),
+        "  coder: Lay out the level: Queued, after coder: Make the tiles\n"
+    );
+    // Shown again unchanged, it is not said twice; over, it says nothing.
+    assert_eq!(state.apply(Event::Chains(chains)), "");
+    assert_eq!(state.apply(Event::Chains(Vec::new())), "");
+}
+
+#[test]
 fn decisions_print_when_asked_for() {
     let mut state = open();
     let record = DecisionRecord {

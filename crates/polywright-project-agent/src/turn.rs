@@ -294,7 +294,14 @@ impl Service {
                     service.batch_confirmed(&id, &call, all);
                 }));
             }
-            Purpose::Dispatch(_) | Purpose::Batch(_) => {
+            Purpose::Chain(plan) if first => {
+                self.decided(id, &question, &choice, DecisionStatus::Accepted);
+                let (id, call) = (id.clone(), call.to_string());
+                self.spawn(Box::new(move |service| {
+                    service.chain_confirmed(&id, &call, *plan);
+                }));
+            }
+            Purpose::Dispatch(_) | Purpose::Batch(_) | Purpose::Chain(_) => {
                 self.decided(id, &question, &choice, DecisionStatus::Rejected);
                 self.complete(
                     id,

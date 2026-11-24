@@ -8,6 +8,13 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **One request can carry through several tasks in order.** "Generate the tile set, then lay out the level" used to make the tile set and tell you to ask again. The Project Agent's dispatch now takes the later steps with it (`then`, four steps in all at most):
+  - Every step is checked before anything starts, so a step that can't run stops the whole plan before any of it is paid for.
+  - You are asked once for the whole plan, wherever a single dispatch would be asked about, with the steps listed in order.
+  - Each step starts by itself when the one before has landed. A step that fails, is stopped or can't start drops the steps after it, and the chat says which steps landed, which did not and why; the Project Agent says so in one reply and starts nothing again.
+  - The steps still waiting show in the Tasks tab under Queued ("Queued, after ...") and in `polywright chat`. They are not tasks yet, so they cost nothing and count nowhere.
+  - A plan under way carries on when the project is reopened, as its running task is followed again. Nothing starts a plan from opening or refreshing a project.
+
 - **A project opens on its workspace, at once.** Starting a project used to mean the Project Creator's flow first: an interview, a proposal and a long "Generate workspace" step filled the window, and nothing else could be done until they were over. That flow is gone. The window is the workspace from its first frame, and setting a project up happens in the Project Agent's chat, when you ask for it:
   - **New project** asks for a name and a place, nothing more. The project gets its `.polywright/` as it opens, and the chat asks "What are you making?". Describe it and the Project Agent suggests as you go, or choose **Plan it with me** for the interview that plans the whole workspace (structure, agents, panels), in the same chat, while the rest of the window stays usable. Once you have written something the offer follows the conversation until you take it or choose "Just suggest as I go".
   - **Open a folder** shows what a look through it found (the kind of work it is, its size, its tools) and a panel worth adding on each row, with Add and Not now. This costs nothing: it is a scan no model reads. Add opens that panel's proposal. **Look deeper** has the project read with a model for suggestions that fit it better, and only ever starts from that click. Nothing is written into the folder until you add something or send a message.
