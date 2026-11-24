@@ -711,10 +711,13 @@ fn a_turn_begun_by_the_user_s_words_or_answer_may_start_one() {
     let conversation = state.conversations.get_mut(&id).unwrap();
     conversation.asked_by_user = false;
     drop(state);
+    // A one-way door: asked whatever the autonomy.
+    let mut one_way = crate::tests::support::ask_args("Which one?");
+    one_way["door"] = serde_json::json!("one_way");
     unit.rig.reasoner.push(calls(vec![call(
         "ask",
         polywright_backend::tools::ASK_USER,
-        crate::tests::support::ask_args("Which one?"),
+        one_way,
     )]));
     unit.rig.reasoner.push(reply("Fine."));
     unit.service.tell_later("News.".to_owned());

@@ -454,3 +454,158 @@ fn a_ledger_entry_that_cannot_be_saved_is_reported() {
     decision(&mut h);
     h.stop();
 }
+
+fn premise(call_id: &str, door: &str, category: &str, impact: &str, recommended: bool) -> Step {
+    let mut args = json!({
+        "question": "May I use this premise?",
+        "options": [
+            {"label": "Use it", "description": "A lighthouse keeper finds a map."},
+            {"label": "Another"}
+        ],
+        "door": door,
+        "category": category,
+        "impact": impact,
+    });
+    if recommended {
+        args["recommended"] = json!(0);
+    }
+    calls(vec![call(
+        call_id,
+        polywright_backend::tools::ASK_USER,
+        args,
+    )])
+}
+
+#[test]
+fn balanced_does_not_pose_a_low_impact_question_that_recommends_an_answer() {
+    let mut h = Rig::new(vec![
+        premise("q", "two_way", "product", "low", true),
+        reply("I used the lighthouse premise."),
+    ])
+    .start();
+    let conversation = h.open();
+    h.say(
+        &conversation,
+        "Write it. The details are decided: don't ask.",
+    );
+    let shown = h.message("the assumption", &|c| {
+        matches!(c, MessageContent::Assumption { .. })
+    });
+    let record = decision(&mut h);
+    assert_eq!(
+        shown.content,
+        MessageContent::Assumption {
+            decision: record.id.clone(),
+            text: "Use it (in place of asking: May I use this premise?)".to_string(),
+        }
+    );
+    assert_eq!(
+        (
+            record.summary.as_str(),
+            record.rationale.as_str(),
+            record.decided_by,
+            record.status,
+            record.door,
+            record.category,
+            record.impact,
+            record.revert.as_deref(),
+        ),
+        (
+            "May I use this premise?",
+            crate::calls::NOT_ASKED_WHY,
+            DecidedBy::Agent,
+            DecisionStatus::Accepted,
+            Door::TwoWay,
+            DecisionCategory::Product,
+            Impact::Low,
+            Some(crate::calls::DEFAULT_REVERT),
+        )
+    );
+    h.turn_finished();
+    assert_eq!(
+        result_of(&h.requests(2)[1], "q"),
+        (
+            "Not asked: at the user's autonomy setting this choice is yours to make. Go on with \
+             the option you recommended, \"Use it\". It is recorded as an assumption; say in your \
+             reply what you assumed, in a sentence, so the user can correct it. Don't ask this \
+             again."
+                .to_string(),
+            false
+        )
+    );
+    assert_eq!(h.count(&|e| question_of(e).is_some()), 0);
+    h.stop();
+}
+
+#[test]
+fn balanced_still_poses_what_matters_and_what_recommends_nothing() {
+    for (door, category, impact, recommended) in [
+        // High impact: the user would want a say.
+        ("two_way", "product", "high", true),
+        // Nothing recommended: there is nothing to go on with.
+        ("two_way", "product", "low", false),
+        // A one-way door, claimed or by its category.
+        ("one_way", "product", "low", true),
+        ("two_way", "spending", "low", true),
+    ] {
+        let mut h = Rig::new(vec![premise("q", door, category, impact, recommended)]).start();
+        let conversation = h.open();
+        h.say(&conversation, "Write it");
+        let question = h.question();
+        assert_eq!(
+            (question.prompt.as_str(), question.recommended),
+            ("May I use this premise?", recommended.then_some(0)),
+            "{door} {category} {impact}"
+        );
+        h.stop();
+    }
+}
+
+#[test]
+fn guide_me_poses_every_question_and_autonomous_only_one_way_doors() {
+    let mut h = Rig::new(vec![premise("q", "two_way", "product", "low", true)])
+        .settings(settings(AutonomyLevel::GuideMe))
+        .start();
+    let conversation = h.open();
+    h.say(&conversation, "Write it");
+    assert_eq!(h.question().recommended, Some(0));
+    h.stop();
+
+    let mut h = Rig::new(vec![
+        premise("q", "two_way", "product", "high", true),
+        premise("one", "one_way", "product", "low", true),
+    ])
+    .settings(settings(AutonomyLevel::Autonomous))
+    .start();
+    let conversation = h.open();
+    h.say(&conversation, "Write it");
+    decision(&mut h);
+    let question = h.question();
+    assert_eq!(question.door, Door::OneWay);
+    assert!(
+        result_of(&h.requests(2)[1], "q")
+            .0
+            .starts_with("Not asked: ")
+    );
+    h.stop();
+}
+
+#[test]
+fn a_category_the_user_always_wants_asked_is_posed() {
+    let mut categories = BTreeMap::new();
+    categories.insert(DecisionCategory::Product, CategoryRule::AlwaysAsk);
+    let manifest = ProjectManifest {
+        preferences: Preferences {
+            autonomy: Some(AutonomyLevel::Autonomous),
+            categories,
+        },
+        ..ProjectManifest::named("demo")
+    };
+    let mut h = Rig::new(vec![premise("q", "two_way", "product", "low", true)])
+        .manifest(manifest)
+        .start();
+    let conversation = h.open();
+    h.say(&conversation, "Write it");
+    assert_eq!(h.question().category, DecisionCategory::Product);
+    h.stop();
+}

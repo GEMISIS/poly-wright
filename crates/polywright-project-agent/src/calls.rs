@@ -52,6 +52,20 @@ pub(crate) const NO_STATE: &str = "PolyWright has no project state here yet. Ask
 /// How an assumption is undone when the agent does not say.
 pub(crate) const DEFAULT_REVERT: &str = "Tell the Project Agent to change it.";
 
+/// Why a question that was not asked was decided as it was, for the ledger.
+pub(crate) const NOT_ASKED_WHY: &str = "The Project Agent recommended it, and your autonomy \
+    setting leaves a choice like this, which is easy to undo, to the agent.";
+
+/// What ask_user answers for a question that was not put to the user: go on
+/// with the recommended option, `label`, and say so.
+pub(crate) fn not_asked(label: &str) -> String {
+    format!(
+        "Not asked: at the user's autonomy setting this choice is yours to make. Go on with the \
+         option you recommended, \"{label}\". It is recorded as an assumption; say in your reply \
+         what you assumed, in a sentence, so the user can correct it. Don't ask this again."
+    )
+}
+
 /// A tool call from the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Call {
@@ -222,7 +236,10 @@ impl Service {
         }
     }
 
-    /// ask_user: show the question; its result is the user's answer.
+    /// ask_user: show the question; its result is the user's answer. A
+    /// question the user's autonomy does not call for
+    /// ([`policy::pose_question`]) is not shown: its recommended option is
+    /// recorded as an assumption, and the result says to go on with it.
     fn ask(&self, id: &ConversationId, call: &str, args: AskUserArgs) -> Option<String> {
         let options: Vec<QuestionOption> = args
             .options
@@ -232,10 +249,35 @@ impl Service {
                 description: option.description,
             })
             .collect();
+        let recommended = args.recommended.filter(|index| *index < options.len());
+        let label = recommended
+            .and_then(|index| options.get(index))
+            .map(|option| option.label.clone());
+        let posed = policy::pose_question(
+            &self.preferences(),
+            args.category,
+            args.door,
+            args.impact,
+            label.is_some(),
+        );
+        if let Some(label) = label.filter(|_| !posed) {
+            self.note_assumption(
+                id,
+                agent_decision(
+                    id,
+                    args.question.clone(),
+                    format!("{label} (in place of asking: {})", args.question),
+                    NOT_ASKED_WHY.to_string(),
+                    (args.category, args.impact),
+                    DEFAULT_REVERT.to_string(),
+                ),
+            );
+            return Some(not_asked(&label));
+        }
         let question = Question {
             id: QuestionId::generate(),
             prompt: args.question,
-            recommended: args.recommended.filter(|index| *index < options.len()),
+            recommended,
             allow_free_text: args.allow_free_text || options.is_empty(),
             long_answer: args.long_answer,
             door: policy::door(args.category, args.door),

@@ -266,7 +266,10 @@ fn ask_user() -> ToolSpec {
          result. Every one-way door goes through here. Offer 2-4 options unless the answer is \
          open, such as a name. Recommend one only when the user's own evidence (what they said, \
          their files, check_environment) points to it, never out of habit. Call it on its own, \
-         as the last call of your turn, and don't repeat the question in your reply.",
+         as the last call of your turn, and don't repeat the question in your reply. A two-way \
+         door with a recommended option is put to the user only when their autonomy calls for \
+         it: otherwise the result says it was not asked, and you go on with that option and say \
+         what you assumed.",
         json!({
             "type": "object",
             "properties": {
@@ -297,7 +300,7 @@ fn ask_user() -> ToolSpec {
                 "recommended": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "The index in options, starting at 0, of the one the user's evidence points to. Leave it out when nothing they said or have points to one."
+                    "description": "The index in options, starting at 0, of the one the user's evidence points to. Leave it out when nothing they said or have points to one: a question without it is always put to the user."
                 },
                 "allow_free_text": {
                     "type": "boolean",

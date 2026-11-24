@@ -472,3 +472,43 @@ fn a_file_read_is_two_way_inside_the_workspace_and_one_way_past_it() {
     // Only a file reader is read by its paths.
     assert!(!reads_outside("write_file: /etc/x", w));
 }
+
+#[test]
+fn a_question_is_posed_unless_it_recommends_what_the_agent_may_assume() {
+    for category in CATEGORIES {
+        for door in DOORS {
+            for impact in IMPACTS {
+                for level in LEVELS {
+                    for rule in RULES {
+                        let preferences = preferences(level, category, rule);
+                        let asks = oracle(category, door, impact, level, rule) != Verdict::Proceed;
+                        let case = format!("{category:?} {door:?} {impact:?} {level:?} {rule:?}");
+                        // Nothing recommended: nothing to go on with, so ask.
+                        assert!(
+                            pose_question(&preferences, category, door, impact, false),
+                            "{case}"
+                        );
+                        assert_eq!(
+                            pose_question(&preferences, category, door, impact, true),
+                            asks,
+                            "{case}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let at = |level, door, impact| {
+        let preferences = preferences(level, DecisionCategory::Product, None);
+        pose_question(&preferences, DecisionCategory::Product, door, impact, true)
+    };
+    // Guide me asks everything; Balanced only what matters; Autonomous only
+    // one-way doors, which every level asks.
+    assert!(at(AutonomyLevel::GuideMe, Door::TwoWay, Impact::Low));
+    assert!(!at(AutonomyLevel::Balanced, Door::TwoWay, Impact::Low));
+    assert!(at(AutonomyLevel::Balanced, Door::TwoWay, Impact::High));
+    assert!(!at(AutonomyLevel::Autonomous, Door::TwoWay, Impact::High));
+    for level in LEVELS {
+        assert!(at(level, Door::OneWay, Impact::Low), "{level:?}");
+    }
+}

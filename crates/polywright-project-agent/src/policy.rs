@@ -145,6 +145,23 @@ pub fn assumption(
     }
 }
 
+/// Whether a question the Project Agent wants to put to the user is shown,
+/// under `preferences`. A question that recommends no option is always
+/// shown: there is nothing to go on with in its place. One that does is a
+/// decision the agent is ready to make, so it is shown exactly when the agent
+/// may not assume it ([`assumption`]): a one-way door at every level, every
+/// question under Guide me, a high-impact one under Balanced, and whatever a
+/// category rule says.
+pub fn pose_question(
+    preferences: &EffectivePreferences,
+    category: DecisionCategory,
+    claimed: Door,
+    impact: Impact,
+    recommends: bool,
+) -> bool {
+    !recommends || assumption(preferences, category, claimed, impact) != Verdict::Proceed
+}
+
 /// Whether a panel's command in `category` may run without asking, under
 /// `preferences`, when the user has (`remembered`) or hasn't always allowed
 /// it in that panel.
