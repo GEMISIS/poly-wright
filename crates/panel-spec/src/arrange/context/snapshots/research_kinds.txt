@@ -1,0 +1,21 @@
+source (1 item): Something read: a paper, a page, a book.
+  title: short text -> text.line
+  address: short text -> text.line. Where it is found.
+  paper: application file -> file
+  tags: tags (method, result) -> tags
+  cites: links to source -> link
+  about: link to any kind -> link
+  read: yes or no -> toggle
+  quotes: list of lines -> text.list
+finding
+  claim: short text -> text.line. What was found, in a line.
+  argument: long text -> text.doc. Why it holds.
+  flow: long text -> text.diagram
+  weight: number -> number
+  evidence: rows -> rows
+  extra: data -> data
+dataset (0 items): Numbers a finding rests on.
+  tables: text files held to values@1 -> file
+  plot: image file held to sprite_animation@1 -> image.frames
+topic
+  (no pieces)

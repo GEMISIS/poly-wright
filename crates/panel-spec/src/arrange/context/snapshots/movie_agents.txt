@@ -1,0 +1,5 @@
+frame-artist: an agent, makes frame.image from frame.shot, beat.
+screenwriter: an agent, makes beat.screenplay.
+continuity: an agent, reads beat, frame, makes no piece of a kind.
+helper: an agent, makes no piece of a kind.
+export: a command.

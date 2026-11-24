@@ -1,0 +1,3 @@
+storyboard: Storyboard. Pick a beat, write it, board its shots. Shows beat, frame, history.
+preview: Preview. Shows live, web.
+tools: Tools.

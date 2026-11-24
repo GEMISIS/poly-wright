@@ -1,0 +1,12 @@
+beat (3 items): One story beat of the movie.
+  name: short text -> text.line
+  act: choice (setup, confrontation, resolution) -> choice
+  status: choice (idea, outlined, drafted, final) -> choice
+  summary: long text -> text.area. One or two sentences on what happens.
+  screenplay: long text -> text.doc (format: screenplay). The beat's scene in script format. Made by screenwriter.
+  order: whole number -> number
+frame (12 items): One storyboard frame of a beat.
+  beat: link to beat -> link
+  shot: long text -> text.area. Camera and action notes.
+  image: image file -> image. The drawn frame. Made by frame-artist.
+  order: whole number -> number

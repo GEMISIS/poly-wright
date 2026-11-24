@@ -1,0 +1,44 @@
+A panel is: id, title, description (optional), layout, areas.
+id: lowercase letters, digits and dashes. title: what its tab says.
+layout: columns | rows | tabs. How the areas share the panel.
+areas: what the panel shows, in order. An area is exactly one of:
+  list: <kind>      Many items of the kind.
+                    as: table | gallery | tree | timeline | graph. Left out: gallery when the kind has an image file piece, else table.
+                    show: [<piece>, ...]. What the way reads of them, see `components`.
+                    of: <kind>. Only the items linked with the picked item of that kind: the ones that link to it, or else the ones it links to. A new one is linked the same way.
+                    via: <piece>. With `of`, the link piece that joins the two kinds, when there is more than one.
+  item: <kind>      The picked item of the kind.
+                    show: [<piece>, ...]. The pieces shown, in order. Left out: all of them.
+                    as: form | card. Left out: form.
+  action: <id>      A button above the panel for an agent or a command, by its id.
+  live | web | history
+                    The project itself, see `components`.
+  layout + areas    Areas inside this one, laid out its own way. Areas nest at most 2 levels down.
+title: on any area, what its tab says under a tabs layout.
+Picking an item in a list shows it in every item area of that kind, and keeps every list `of` that kind to the items linked with it.
+Every piece is drawn by the component its kind chose for it (see `kinds`); an arrangement only says which pieces are shown and where.
+
+Example, a list beside its item:
+id: notes
+title: Notes
+layout: columns
+areas:
+  - list: note
+    as: table
+    show: [title, status]
+  - item: note
+    show: [title, status, body]
+
+Example, a list of another kind's picked item:
+id: folders
+title: Folders
+layout: columns
+areas:
+  - list: folder
+  - layout: rows
+    areas:
+      - list: note
+        of: folder
+        show: [title, status]
+      - item: note
+      - history

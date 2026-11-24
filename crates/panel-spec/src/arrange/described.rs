@@ -1,13 +1,31 @@
-//! The components a piece may be shown by, described once for whoever
-//! chooses one: a person in a picker, the Project Agent in a tool call, a
-//! small model asked to decide.
+//! Every component a panel is made of, described once for whoever chooses
+//! one: a person in a picker, the Project Agent in a tool call, the panel
+//! builder, a small model asked to decide.
 //!
-//! [`DESCRIBED`] has one entry per id of the table that draws them
-//! ([`super::shown::COMPONENTS`]): what it shows, what it is for and what
-//! it is not for, what it shows while its piece is empty, and its options.
-//! [`candidates`] says which of them can show a piece's data, the one it
-//! gets by default first, keyed to the shape of the data and never to what
-//! a project is about; [`check`] holds a choice to that list.
+//! An entry ([`ComponentInfo`]) says what a component shows, which data it
+//! takes, what it is for and what it is not for, what it shows while there
+//! is nothing in it, its options, whether a person edits in it, and which
+//! view or pack of the renderer's catalog draws it. There is one for each
+//! component a piece may be shown by ([`Group::Piece`]), and one for each
+//! word an arrangement arranges with: the ways a list is shown
+//! ([`Group::Many`]), the ways an item is ([`Group::One`]), its buttons
+//! ([`Group::Action`]) and the areas that show the project itself
+//! ([`Group::Project`]). The entries are kept by family, one file each, and
+//! read together through [`described`].
+//!
+//! [`candidates`] says which components can show a piece's data, worked out
+//! from what each entry takes, keyed to the shape of the data and never to
+//! what a project is about; [`check`] holds a choice to that list.
+//! [`candidates_text`], [`choices_text`] and [`components_text`] are the
+//! entries as a model reads them, so no description is written twice.
+
+mod actions;
+mod files;
+mod lists;
+mod one_item;
+mod project;
+mod text;
+mod values;
 
 use std::fmt::Write as _;
 
@@ -15,289 +33,220 @@ use serde_json::Value;
 
 use crate::piece::{DataType, Shown};
 
+/// What a component is chosen as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// It shows one piece of an item; a piece names it (`shown.component`).
+    Piece,
+    /// A way to show many items: a list's `as`.
+    Many,
+    /// A way to show one item's plain values: an item's `as`.
+    One,
+    /// A button.
+    Action,
+    /// An area that shows the project itself, not a kind's items.
+    Project,
+}
+
+/// Data a component can show: a pattern over [`DataType`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// A line of text.
+    ShortText,
+    /// Text of any length.
+    LongText,
+    /// A number, whole or not.
+    Number,
+    /// True or false.
+    Toggle,
+    /// One of a fixed set of values.
+    Choice,
+    /// Any number of a fixed set of values.
+    Tags,
+    /// A list of short lines.
+    TextList,
+    /// Items of another kind, one or many.
+    Link,
+    /// A list of small records.
+    Rows,
+    /// Any other structured value.
+    Data,
+    /// A file held to the contract of this id (`tile_sheet`, whatever its
+    /// version). A file held to a contract some component takes is matched
+    /// by that contract alone, whatever type its slot says.
+    Contract(&'static str),
+    /// A file whose slot says a type of this family first (`image`), held
+    /// to no contract a component takes.
+    Family(&'static str),
+    /// Any file at all.
+    AnyFile,
+}
+
+/// What an option's value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionKind {
+    /// One of the option's `choices`.
+    Choice,
+    /// Any text.
+    Text,
+    /// The name of one piece of the kind.
+    Piece,
+    /// The names of pieces of the kind, in order.
+    Pieces,
+    /// A least and a most.
+    Range,
+    /// On or off.
+    Flag,
+}
+
 /// One option a component takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptionInfo {
-    /// Its name, as `shown.options` has it.
+    /// Its name: as `shown.options` has it for a piece's component, as the
+    /// area's key for an arrangement's.
     pub name: &'static str,
     /// What it changes.
     pub about: &'static str,
+    /// What its value is.
+    pub kind: OptionKind,
     /// The values it takes, when they are a fixed set.
     pub choices: &'static [&'static str],
+    /// What it is when left out, in words; empty when that is nothing.
+    pub default: &'static str,
 }
 
 /// One component, as it is described to whoever chooses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComponentInfo {
-    /// Its id, as a piece names it.
+    /// Its id: as a piece names it, or the word an arrangement uses.
     pub id: &'static str,
+    /// What it is chosen as.
+    pub group: Group,
     /// What it shows, in a few words.
     pub shows: &'static str,
+    /// The data it can show. Empty for anything but a piece's component,
+    /// which shows items or the project, whatever their pieces hold.
+    pub takes: &'static [Takes],
     /// What to use it for.
     pub use_for: &'static str,
     /// What to use another component for, and which.
     pub not_for: &'static str,
-    /// What it shows while its piece holds nothing.
+    /// What it shows while there is nothing in it.
     pub empty: &'static str,
     /// Its options.
     pub options: &'static [OptionInfo],
+    /// Whether a person changes what it shows in place.
+    pub edits: bool,
+    /// The view or pack of the renderer's catalog that draws it
+    /// ([`crate::catalog::Catalog`]): `view.table`, `ctl.invoke`. A piece
+    /// shown as a field of its item's form is drawn by the form's view.
+    pub draws: &'static str,
 }
-
-/// How a long text is laid out when read.
-const FORMAT: OptionInfo = OptionInfo {
-    name: "format",
-    about: "How the text is laid out when read.",
-    choices: &crate::catalog::TEXT_FORMATS,
-};
-
-/// The language of a piece of code.
-const LANGUAGE: OptionInfo = OptionInfo {
-    name: "language",
-    about: "The language it is written in, such as rust, json or gdscript.",
-    choices: &[],
-};
 
 /// What a form's field shows while empty.
 const FIELD_EMPTY: &str = "An empty field with the piece's hint in it.";
 /// What a file's surface shows while empty.
 const FILE_EMPTY: &str = "Its label and a line saying it isn't made (\"No picture yet\"), with a \
                           button for the agent that makes the piece when there is one.";
+/// The view that draws a piece shown as a field of its item's form.
+const FORM: &str = "view.field_grid";
 
-/// Shorthand for an entry: its id, what it shows, what it is for and not
-/// for, what it shows while empty, and its options.
-macro_rules! info {
-    ($id:expr, $shows:expr, $use_for:expr, $not_for:expr, $empty:expr, $options:expr $(,)?) => {
-        ComponentInfo {
-            id: $id,
-            shows: $shows,
-            use_for: $use_for,
-            not_for: $not_for,
-            empty: $empty,
-            options: $options,
-        }
-    };
-}
-
-/// Every component, described.
-pub const DESCRIBED: [ComponentInfo; 21] = [
-    info!(
-        "text.line",
-        "One line of text.",
-        "A name, a title, a short label.",
-        "Anything longer than a line (text.area).",
-        FIELD_EMPTY,
-        &[],
-    ),
-    info!(
-        "text.area",
-        "A few lines of plain text, in the item's form.",
-        "Short notes, a summary, a description of a few sentences.",
-        "Text someone writes at length and rereads (text.doc), or text a program reads (text.code).",
-        FIELD_EMPTY,
-        &[],
-    ),
-    info!(
-        "text.doc",
-        "A document with a place of its own to write and to read.",
-        "Prose written at length: a scene, a chapter, lyrics, an argument, a spec.",
-        "A sentence or two (text.area).",
-        "Its label, the piece's hint where the text goes, and \"Nothing written yet\" when read.",
-        &[FORMAT],
-    ),
-    info!(
-        "text.code",
-        "Source text in a fixed-width face.",
-        "Text a program reads: code, a config, a query, a shader.",
-        "Prose (text.doc).",
-        "Its label and the piece's hint where the text goes.",
-        &[LANGUAGE],
-    ),
-    info!(
-        "text.diagram",
-        "A flowchart drawn from Mermaid text.",
-        "A text piece that holds a Mermaid diagram.",
-        "Any text that is not a Mermaid diagram.",
-        "\"Nothing to draw yet\".",
-        &[],
-    ),
-    info!(
-        "image",
-        "One picture, with zoom.",
-        "Any still picture: a drawing, a photo, a frame, a cover, a texture.",
-        "A picture cut into frames (image.frames) or into tiles (image.tiles).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "image.frames",
-        "A picture cut into frames, played.",
-        "A picture that moves: a sprite sheet, an animation's frames.",
-        "A single still picture (image).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "image.tiles",
-        "A picture cut into named tiles, one card each.",
-        "A sheet of separate small pictures picked one at a time: a tile set, an icon set.",
-        "A single picture (image).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "grid",
-        "A grid of cells drawn from a tile sheet.",
-        "A map laid out in cells: a level, a board, a floor plan in tiles.",
-        "A picture (image).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "audio",
-        "A sound as a waveform, with play, step and scrub.",
-        "Any sound: music, speech, an effect, a recording.",
-        "A file that is not a sound (file).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "video",
-        "A clip with play and scrub.",
-        "Any moving picture: footage, a render, a screen recording.",
-        "A file that is not a video (file).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "model3d",
-        "A 3D model in a viewer.",
-        "A mesh or a scene.",
-        "A file that is not a 3D model (file).",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "file",
-        "Any file: its name, type and size, and its first lines when it is text.",
-        "A file no other component shows: a document, a data file, an archive.",
-        "A picture, a sound, a video or a model, which have components of their own.",
-        FILE_EMPTY,
-        &[],
-    ),
-    info!(
-        "choice",
-        "One of a fixed set of values, as a dropdown.",
-        "A status, a category, a type.",
-        "Several values at once (tags).",
-        FIELD_EMPTY,
-        &[],
-    ),
-    info!(
-        "tags",
-        "Any number of a fixed set of values, as chips.",
-        "Labels, moods, abilities, topics.",
-        "Exactly one value (choice).",
-        FIELD_EMPTY,
-        &[],
-    ),
-    info!(
-        "number",
-        "A number in a box.",
-        "A count, a size, a place in an order, a duration.",
-        "A yes or no (toggle).",
-        FIELD_EMPTY,
-        &[],
-    ),
-    info!(
-        "toggle",
-        "A yes or no switch.",
-        "Something that is on or off.",
-        "One of several values (choice).",
-        "The switch, off.",
-        &[],
-    ),
-    info!(
-        "link",
-        "The items of another kind this one points at, picked from that kind's items.",
-        "What an item belongs to or uses: a frame's beat, a level's creatures.",
-        "A value typed in (text.line).",
-        "\"None yet\", with a way to pick.",
-        &[],
-    ),
-    info!(
-        "rows",
-        "A small table of records, a row each.",
-        "A short list of things with the same few values each: steps, ingredients, tiles.",
-        "Items the project keeps for themselves, which are a kind of their own (link).",
-        "An empty table with a way to add a row.",
-        &[],
-    ),
-    info!(
-        "text.list",
-        "A list of short lines.",
-        "Checkpoints, aliases, bullet points.",
-        "Prose (text.area).",
-        "An empty list with a way to add a line.",
-        &[],
-    ),
-    info!(
-        "data",
-        "A structured value, shown as it is.",
-        "A value no other component edits.",
-        "Anything a person edits by hand.",
-        "Nothing.",
-        &[],
-    ),
+/// The entries, a family each.
+const FAMILIES: [&[ComponentInfo]; 7] = [
+    &text::ENTRIES,
+    &values::ENTRIES,
+    &files::ENTRIES,
+    &lists::ENTRIES,
+    &one_item::ENTRIES,
+    &actions::ENTRIES,
+    &project::ENTRIES,
 ];
+
+/// Every component, described: the families one after another, each in
+/// its own order. Where several components fit the same data as well as
+/// each other, the earlier one is what the data gets when nobody chooses.
+pub fn described() -> impl Iterator<Item = &'static ComponentInfo> {
+    FAMILIES.into_iter().flatten()
+}
 
 /// The component `id`, described.
 pub fn component(id: &str) -> Option<&'static ComponentInfo> {
-    DESCRIBED.iter().find(|info| info.id == id)
+    described().find(|info| info.id == id)
 }
 
-/// The ids of the components that can show `data`, the one it gets when
-/// none is chosen first.
-fn candidate_ids(data: &DataType) -> &'static [&'static str] {
-    match data {
-        DataType::ShortText => &["text.line"],
-        DataType::LongText => &["text.area", "text.doc", "text.code", "text.diagram"],
-        DataType::Number { .. } => &["number"],
-        DataType::Toggle => &["toggle"],
-        DataType::Choice { .. } => &["choice"],
-        DataType::Tags { .. } => &["tags"],
-        DataType::TextList => &["text.list"],
-        DataType::Link { .. } => &["link"],
-        DataType::Rows => &["rows"],
-        DataType::Data => &["data"],
+/// The components chosen as `group`, in order.
+pub fn grouped(group: Group) -> Vec<&'static ComponentInfo> {
+    described().filter(|info| info.group == group).collect()
+}
+
+/// Every view and pack of the renderer's catalog a described component is
+/// drawn by, each once, in order. A renderer for anything else is drawn by
+/// no component an arrangement can ask for.
+pub fn drawn() -> Vec<&'static str> {
+    let mut ids: Vec<&str> = described().map(|info| info.draws).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// A contract's id without its version: the `tile_sheet` of
+/// `tile_sheet@1`, nothing for no contract.
+fn contract_id(contract: Option<&str>) -> &str {
+    let contract = contract.unwrap_or_default();
+    contract.split('@').next().unwrap_or_default()
+}
+
+/// How closely `pattern` fits `data`, the closest 0; `None` when it doesn't.
+/// `held` says whether `data` is a file held to a contract some component
+/// takes, which its contract alone then matches.
+fn fit(pattern: Takes, data: &DataType, held: bool) -> Option<usize> {
+    let own = match data {
+        DataType::ShortText => Takes::ShortText,
+        DataType::LongText => Takes::LongText,
+        DataType::Number { .. } => Takes::Number,
+        DataType::Toggle => Takes::Toggle,
+        DataType::Choice { .. } => Takes::Choice,
+        DataType::Tags { .. } => Takes::Tags,
+        DataType::TextList => Takes::TextList,
+        DataType::Link { .. } => Takes::Link,
+        DataType::Rows => Takes::Rows,
+        DataType::Data => Takes::Data,
         DataType::File {
             accepts, contract, ..
         } => {
-            let contract = contract.as_deref().unwrap_or_default();
-            let family = accepts
-                .first()
-                .and_then(|pattern| pattern.split('/').next())
-                .unwrap_or_default();
-            match (contract.split('@').next().unwrap_or_default(), family) {
-                ("sprite_animation", _) => &["image.frames", "image", "file"],
-                ("tile_sheet", _) => &["image.tiles", "image", "file"],
-                ("tile_map", _) => &["grid", "file"],
-                (_, "image") => &["image", "file"],
-                (_, "audio") => &["audio", "file"],
-                (_, "video") => &["video", "file"],
-                (_, "model") => &["model3d", "file"],
-                _ => &["file"],
-            }
+            let first = accepts.first().map(String::as_str).unwrap_or_default();
+            let family = first.split('/').next().unwrap_or_default();
+            return match pattern {
+                Takes::Contract(id) => (id == contract_id(contract.as_deref())).then_some(0),
+                Takes::Family(name) => (!held && name == family).then_some(1),
+                Takes::AnyFile => Some(2),
+                _ => None,
+            };
         }
-    }
+    };
+    (pattern == own).then_some(1)
 }
 
 /// The components that can show `data`, the one it gets when none is
-/// chosen first.
+/// chosen first: the closest fit first (a file's contract, then its type's
+/// family or the value's own shape, then what shows any file), and among
+/// equals the order they are described in.
 pub fn candidates(data: &DataType) -> Vec<&'static ComponentInfo> {
-    candidate_ids(data)
-        .iter()
-        .filter_map(|id| component(id))
-        .collect()
+    // Only a contract's own pattern fits that closely.
+    let held = described()
+        .flat_map(|info| info.takes)
+        .any(|takes| fit(*takes, data, false) == Some(0));
+    let mut found: Vec<(usize, &ComponentInfo)> = described()
+        .filter_map(|info| {
+            let fits = info
+                .takes
+                .iter()
+                .filter_map(|takes| fit(*takes, data, held));
+            Some((fits.min()?, info))
+        })
+        .collect();
+    found.sort_by_key(|(fit, _)| *fit);
+    found.into_iter().map(|(_, info)| info).collect()
 }
 
 /// What is wrong with `shown` as the component of a piece holding `data`:
@@ -341,8 +290,8 @@ pub fn check(data: &DataType, shown: &Shown) -> Result<(), String> {
     Ok(())
 }
 
-/// One component in two lines, as a model reads it: what it shows and is
-/// for, then its options.
+/// One component as a model reads it: what it shows and is for on a line,
+/// then a line for each option.
 fn lines(info: &ComponentInfo) -> String {
     let mut text = format!(
         "- {}: {} Use for: {} Not for: {}",
@@ -358,15 +307,17 @@ fn lines(info: &ComponentInfo) -> String {
 }
 
 /// The components that can show `data`, as a model reads them: one entry
-/// each, the default first.
+/// each, the default first. It is the candidate list of the question a
+/// decision model is asked about a piece
+/// ([`super::context::decision_text`]).
 pub fn candidates_text(data: &DataType) -> String {
     let entries: Vec<String> = candidates(data).into_iter().map(lines).collect();
     entries.join("\n")
 }
 
-/// Every choice there is to make, as a model reads it: for each shape of
-/// data more than one component can show, its candidates, the default
-/// first. Shapes only one component shows are left out.
+/// Every choice there is to make about a piece, as a model reads it: for
+/// each shape of data more than one component can show, its candidates,
+/// the default first. Shapes only one component shows are left out.
 pub fn choices_text() -> String {
     let file = |accepts: &str, contract: Option<&str>| DataType::File {
         accepts: vec![accepts.to_owned()],
@@ -395,6 +346,44 @@ pub fn choices_text() -> String {
     }
     text.trim_end().to_owned()
 }
+
+/// What each group is headed by in [`components_text`].
+const HEADINGS: [(Group, &str); 5] = [
+    (
+        Group::Piece,
+        "A piece is shown by one of (already chosen for each piece):",
+    ),
+    (Group::Many, "Many items, a list's `as`:"),
+    (Group::One, "One item's plain values, an item's `as`:"),
+    (Group::Action, "Buttons:"),
+    (
+        Group::Project,
+        "The project itself, each an area of its own:",
+    ),
+];
+
+/// The components of `groups` as a model reads them: each group under a
+/// line saying what it is, one entry per component with its options, in
+/// the order they are described. The panel builder's `components` region
+/// is this for [`BUILDER_GROUPS`]; its other regions are made in
+/// [`super::context`].
+pub fn components_text(groups: &[Group]) -> String {
+    let mut text = String::new();
+    for (group, heading) in HEADINGS {
+        if !groups.contains(&group) {
+            continue;
+        }
+        let _ = writeln!(text, "{heading}");
+        for info in grouped(group) {
+            let _ = writeln!(text, "{}", lines(info));
+        }
+    }
+    text.trim_end().to_owned()
+}
+
+/// The groups a panel builder chooses between: every one but a piece's
+/// component, which is chosen already when a panel is arranged.
+pub const BUILDER_GROUPS: [Group; 4] = [Group::Many, Group::One, Group::Action, Group::Project];
 
 #[cfg(test)]
 mod tests;

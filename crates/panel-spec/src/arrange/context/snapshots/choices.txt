@@ -1,0 +1,24 @@
+A long text is shown by one of:
+- text.area: A few lines of plain text, in the item's form. Use for: Short notes, a summary, a description of a few sentences. Not for: Text someone writes at length and rereads (text.doc), or text a program reads (text.code).
+- text.doc: A document with a place of its own to write and to read. Use for: Prose written at length: a scene, a chapter, lyrics, an argument, a spec. Not for: A sentence or two (text.area).
+  Option format: How the text is laid out when read. One of: markdown, plain, screenplay.
+- text.code: Source text in a fixed-width face. Use for: Text a program reads: code, a config, a query, a shader. Not for: Prose (text.doc).
+  Option language: The language it is written in, such as rust, json or gdscript.
+- text.diagram: A flowchart drawn from Mermaid text. Use for: A text piece that holds a Mermaid diagram. Not for: Any text that is not a Mermaid diagram.
+A image file is shown by one of:
+- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
+A image file held to sprite_animation@1 is shown by one of:
+- image.frames: A picture cut into frames, played. Use for: A picture that moves: a sprite sheet, an animation's frames. Not for: A single still picture (image).
+- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
+A image file held to tile_sheet@1 is shown by one of:
+- image.tiles: A picture cut into named tiles, one card each. Use for: A sheet of separate small pictures picked one at a time: a tile set, an icon set. Not for: A single picture (image).
+- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
+A audio file is shown by one of:
+- audio: A sound as a waveform, with play, step and scrub. Use for: Any sound: music, speech, an effect, a recording. Not for: A file that is not a sound (file).
+- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
+A video file is shown by one of:
+- video: A clip with play and scrub. Use for: Any moving picture: footage, a render, a screen recording. Not for: A file that is not a video (file).
+- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.

@@ -66,6 +66,7 @@ fn kind(id: &str, name: &str, pieces: Vec<Piece>) -> ArrangeKind {
         id: id.to_owned(),
         name: name.to_owned(),
         pieces,
+        ..ArrangeKind::default()
     }
 }
 
@@ -78,6 +79,7 @@ fn agent(id: &str, name: &str, makes: &[(&str, &str)]) -> ArrangeAgent {
             .iter()
             .map(|(kind, piece)| ((*kind).to_owned(), (*piece).to_owned()))
             .collect(),
+        ..ArrangeAgent::default()
     }
 }
 
@@ -1631,12 +1633,12 @@ fn the_schema_takes_every_example_and_refuses_what_compiling_would() {
         .iter()
         .map(|(way, _)| *way)
         .collect();
-    assert_eq!(listed, LIST_WAYS);
+    assert_eq!(listed, list_ways());
     let listed: Vec<&str> = super::compile::ITEM_VIEWS
         .iter()
         .map(|(way, _)| *way)
         .collect();
-    assert_eq!(listed, ITEM_WAYS);
+    assert_eq!(listed, item_ways());
 }
 
 #[test]

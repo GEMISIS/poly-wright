@@ -1,6 +1,43 @@
+use panel_spec::arrange::{self, Group};
+use serde_json::{Value, json};
+
 use super::*;
+use crate::fields::{self, FieldKind};
 use crate::packs::Select;
 use crate::views::Table;
+
+/// The views this crate still draws that no described component is drawn
+/// by: an old panel file may name them, and an arrangement can't ask for
+/// them. A view leaves this list when a component is described for it.
+const KEPT_FOR_OLD_FILES: [&str; 4] = [
+    "view.agent_status",
+    "view.chart",
+    "view.command",
+    "view.sprite_sheet",
+];
+
+/// The packs a described component carries as part of how it behaves
+/// (picking, panning, playing, editing in place): compiling attaches them,
+/// and nobody chooses them.
+const BEHAVIOURS: [&str; 5] = [
+    "ctl.field_edit",
+    "ctl.navigate",
+    "ctl.select",
+    "ctl.text_edit",
+    "ctl.transport",
+];
+
+/// The packs this crate still has that no arrangement compiles to: an old
+/// panel file may name them. A pack leaves this list when a component is
+/// described for it, or carries it.
+const PACKS_FOR_OLD_FILES: [&str; 6] = [
+    "ctl.annotate",
+    "ctl.arrange",
+    "ctl.copy",
+    "ctl.pixel_edit",
+    "ctl.select_region",
+    "ctl.tile_paint",
+];
 
 #[test]
 fn an_empty_registry_draws_nothing_and_a_builtin_one_draws_this_crates_views_and_packs() {
@@ -35,4 +72,89 @@ fn a_missing_id_falls_back_to_something_that_does_nothing() {
     let builtin = Registry::builtin();
     assert_eq!(builtin.view_or_none("view.table").id(), "view.table");
     assert_eq!(builtin.pack_or_none("ctl.select").id(), "ctl.select");
+}
+
+#[test]
+fn every_renderer_has_a_described_component_and_every_component_a_renderer() {
+    let builtin = Registry::builtin();
+    let (views, packs) = (builtin.view_ids(), builtin.pack_ids());
+    let drawn = arrange::drawn();
+    // What a described component is drawn by is drawn here.
+    for id in &drawn {
+        assert!(
+            views.contains(id) || packs.contains(id),
+            "{id} draws a described component and has no renderer"
+        );
+    }
+    // A view drawn here is what some described component is drawn by, or
+    // one kept for old panel files, never both.
+    for view in &views {
+        let described = drawn.contains(view);
+        let kept = KEPT_FOR_OLD_FILES.contains(view);
+        assert!(
+            described != kept,
+            "{view}: described {described}, kept for old files {kept}; describe a component \
+             for it in panel-spec's arrange/described, or list it once"
+        );
+    }
+    for kept in KEPT_FOR_OLD_FILES {
+        assert!(views.contains(&kept), "{kept} is no view any more");
+    }
+    // A pack is a described button, a behaviour compiling attaches, or
+    // one kept for old panel files: exactly one of the three.
+    for pack in &packs {
+        let places = [
+            drawn.contains(pack),
+            BEHAVIOURS.contains(pack),
+            PACKS_FOR_OLD_FILES.contains(pack),
+        ];
+        let listed = places.iter().filter(|listed| **listed).count();
+        assert_eq!(listed, 1, "{pack}: {places:?}");
+    }
+    for listed in BEHAVIOURS.iter().chain(&PACKS_FOR_OLD_FILES) {
+        assert!(packs.contains(listed), "{listed} is no pack any more");
+    }
+}
+
+/// A schema property a piece shown by the component `id` is kept as,
+/// where the component is a field of the item's form.
+fn property(id: &str) -> Value {
+    match id {
+        "text.line" => json!({"type": "string"}),
+        "text.area" => json!({"type": "string", "format": "textarea"}),
+        "text.list" => json!({"type": "array", "items": {"type": "string"}}),
+        "choice" => json!({"enum": ["draft", "final"]}),
+        "tags" => json!({"type": "array", "items": {"enum": ["new", "old"]}}),
+        "number" => json!({"type": "number"}),
+        "toggle" => json!({"type": "boolean"}),
+        "link" => json!({"type": "string", "format": "ref:note"}),
+        "rows" => json!({
+            "type": "array",
+            "items": {"type": "object", "properties": {"name": {"type": "string"}}}
+        }),
+        "data" => json!({}),
+        other => panic!("{other} is drawn in the form: give it a sample property here"),
+    }
+}
+
+#[test]
+fn every_component_drawn_in_the_form_has_a_widget_there() {
+    let form = "view.field_grid";
+    let pieces = arrange::grouped(Group::Piece);
+    let in_form: Vec<_> = pieces.iter().filter(|info| info.draws == form).collect();
+    assert_eq!(in_form.len(), 10);
+    for info in in_form {
+        let property = property(info.id);
+        // The property is data the component is the first to show.
+        let data = panel_spec::piece::data_type(&property);
+        assert_eq!(arrange::candidates(&data)[0].id, info.id);
+        let schema = json!({"type": "object", "properties": {"piece": property}});
+        let fields = fields::from_schema(&schema);
+        assert_eq!(fields.len(), 1, "{}", info.id);
+        // Only `data` is shown as it is; every other has a widget of its
+        // own, and the two long and short texts differ.
+        let plain = fields[0].kind == FieldKind::Unsupported;
+        assert_eq!(plain, info.id == "data", "{}", info.id);
+        assert_eq!(fields[0].multiline, info.id == "text.area", "{}", info.id);
+    }
 }

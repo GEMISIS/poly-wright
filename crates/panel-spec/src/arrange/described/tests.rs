@@ -2,8 +2,12 @@
 
 use serde_json::{Map, json};
 
-use super::super::shown::COMPONENTS;
+use super::super::compile::{ITEM_VIEWS, LIST_VIEWS};
+use super::super::shown::{COMPONENTS, Draw};
+use super::super::{ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement, compile};
 use super::*;
+use crate::catalog::Catalog;
+use crate::piece::{Piece, PieceSource};
 
 fn file(accepts: &[&str], contract: Option<&str>) -> DataType {
     DataType::File {
@@ -31,16 +35,20 @@ fn shown(component: &str, options: serde_json::Value) -> Shown {
 #[test]
 fn every_component_that_is_drawn_is_described_once_and_in_full() {
     let drawn: Vec<&str> = COMPONENTS.iter().map(|(id, _)| *id).collect();
-    let described: Vec<&str> = DESCRIBED.iter().map(|info| info.id).collect();
+    let pieces: Vec<&str> = grouped(Group::Piece).iter().map(|info| info.id).collect();
     for id in &drawn {
         assert_eq!(
-            described.iter().filter(|known| known == &id).count(),
+            pieces.iter().filter(|known| known == &id).count(),
             1,
             "{id} is described once"
         );
     }
-    assert_eq!(drawn.len(), described.len());
-    for info in &DESCRIBED {
+    assert_eq!(drawn.len(), pieces.len());
+    let all: Vec<&ComponentInfo> = described().collect();
+    assert_eq!(all.len(), 34);
+    for info in &all {
+        let same = all.iter().filter(|other| other.id == info.id).count();
+        assert_eq!(same, 1, "{} is described once", info.id);
         for (what, text) in [
             ("shows", info.shows),
             ("use_for", info.use_for),
@@ -48,6 +56,7 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
             ("empty", info.empty),
         ] {
             assert!(text.len() > 6, "{} says its {what}", info.id);
+            assert!(text.ends_with(['.', '"']), "{}'s {what} ends", info.id);
         }
         for option in info.options {
             assert!(
@@ -56,10 +65,51 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
                 info.id,
                 option.name
             );
+            // Only an option that is one of a set has the set.
+            assert_eq!(
+                option.kind == OptionKind::Choice,
+                !option.choices.is_empty(),
+                "{}'s {}",
+                info.id,
+                option.name
+            );
         }
+        // A piece's component says what data it shows; nothing else does.
+        assert_eq!(
+            info.group == Group::Piece,
+            !info.takes.is_empty(),
+            "{}",
+            info.id
+        );
     }
     assert_eq!(component("text.doc").unwrap().options[0].name, "format");
+    assert_eq!(
+        component("text.doc").unwrap().options[0].default,
+        "markdown"
+    );
+    assert_eq!(component("table").unwrap().group, Group::Many);
+    assert!(component("form").unwrap().edits && !component("image").unwrap().edits);
     assert_eq!(component("nothing"), None);
+}
+
+#[test]
+fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
+    let ids = |group| -> Vec<&str> { grouped(group).iter().map(|info| info.id).collect() };
+    assert_eq!(
+        ids(Group::Many),
+        ["table", "gallery", "tree", "timeline", "graph"]
+    );
+    assert_eq!(ids(Group::Many), crate::arrange::list_ways());
+    assert_eq!(ids(Group::One), ["form", "card"]);
+    assert_eq!(ids(Group::One), crate::arrange::item_ways());
+    assert_eq!(ids(Group::Action), ["make", "command", "new"]);
+    assert_eq!(ids(Group::Project), ["live", "web", "history"]);
+    assert_eq!(ids(Group::Piece).len(), 21);
+    // What draws them, each once.
+    let drawn = drawn();
+    assert_eq!(drawn.len(), 22);
+    assert!(drawn.windows(2).all(|pair| pair[0] < pair[1]), "{drawn:?}");
+    assert!(drawn.contains(&"view.field_grid") && drawn.contains(&"ctl.create"));
 }
 
 #[test]
@@ -104,6 +154,32 @@ fn every_shape_of_data_has_a_component_and_the_default_comes_first() {
     assert_eq!(ids(&file(&["application/x-new-thing"], None)), ["file"]);
     assert_eq!(ids(&file(&["*/*"], None)), ["file"]);
     assert_eq!(ids(&file(&[], None)), ["file"]);
+    // A contract a component takes decides alone, whatever type the slot
+    // says, with or without its version.
+    assert_eq!(
+        ids(&file(&["application/json"], Some("sprite_animation@1"))),
+        ["image.frames", "image", "file"]
+    );
+    assert_eq!(
+        ids(&file(&[], Some("tile_sheet"))),
+        ["image.tiles", "image", "file"]
+    );
+    assert_eq!(
+        ids(&file(&["image/*"], Some("tile_map@2"))),
+        ["grid", "file"]
+    );
+    // Any other contract leaves it to the type.
+    assert_eq!(
+        ids(&file(&["image/png"], Some("values@1"))),
+        ["image", "file"]
+    );
+    assert_eq!(ids(&file(&["text/csv"], Some("values@1"))), ["file"]);
+    let links = DataType::Link {
+        kind: Some("note".to_owned()),
+        many: true,
+    };
+    assert_eq!(ids(&links), ["link"]);
+    assert_eq!(ids(&DataType::Number { whole: false }), ["number"]);
 }
 
 #[test]
@@ -167,4 +243,218 @@ fn the_candidates_read_as_lines_a_model_can_choose_from() {
     assert!(all.contains("A image file held to tile_sheet@1 is shown by one of:\n- image.tiles"));
     assert!(all.contains("A video file is shown by one of:\n- video"));
     assert!(!all.ends_with('\n'));
+}
+
+#[test]
+fn the_components_of_a_group_read_under_what_the_group_is() {
+    let text = components_text(&BUILDER_GROUPS);
+    assert!(
+        text.starts_with(
+            "Many items, a list's `as`:\n- table: Items as rows, their pieces as columns. Use for: "
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\n  Option show: The pieces shown as columns, in order."));
+    for heading in [
+        "\nOne item's plain values, an item's `as`:\n- form: ",
+        "\nButtons:\n- make: ",
+        "\nThe project itself, each an area of its own:\n- live: ",
+    ] {
+        assert!(text.contains(heading), "{heading} in {text}");
+    }
+    // A piece's components are no choice of an arrangement's.
+    assert!(!text.contains("- text.doc") && !text.ends_with('\n'));
+    assert_eq!(
+        text.lines().filter(|line| line.starts_with("- ")).count(),
+        13
+    );
+    let pieces = components_text(&[Group::Piece]);
+    assert!(
+        pieces.starts_with(
+            "A piece is shown by one of (already chosen for each piece):\n- text.line: "
+        )
+    );
+    assert_eq!(
+        pieces.lines().filter(|line| line.starts_with("- ")).count(),
+        21
+    );
+    assert_eq!(components_text(&[]), "");
+}
+
+/// Data an entry that takes `takes` shows, and where a kind keeps it.
+fn sample(takes: Takes) -> (DataType, PieceSource) {
+    let part =
+        |accepts: &str, contract: Option<&str>| (file(&[accepts], contract), PieceSource::Part);
+    let field = |data| (data, PieceSource::Field);
+    match takes {
+        Takes::ShortText => field(DataType::ShortText),
+        Takes::LongText => field(DataType::LongText),
+        Takes::Number => field(DataType::Number { whole: false }),
+        Takes::Toggle => field(DataType::Toggle),
+        Takes::Choice => field(DataType::Choice { values: vec![] }),
+        Takes::Tags => field(DataType::Tags { values: vec![] }),
+        Takes::TextList => field(DataType::TextList),
+        Takes::Rows => field(DataType::Rows),
+        Takes::Data => field(DataType::Data),
+        Takes::Link => {
+            let link = DataType::Link {
+                kind: Some("thing".to_owned()),
+                many: false,
+            };
+            (link, PieceSource::Link)
+        }
+        Takes::Contract("tile_map") => part("application/json", Some("tile_map@1")),
+        Takes::Contract(id) => part("image/*", Some(&format!("{id}@1"))),
+        Takes::Family(family) => part(&format!("{family}/*"), None),
+        Takes::AnyFile => part("*/*", None),
+    }
+}
+
+/// A project with one kind, `thing`, holding `pieces`, an agent and a
+/// command.
+fn project(pieces: Vec<Piece>) -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![ArrangeKind {
+            id: "thing".to_owned(),
+            name: "Thing".to_owned(),
+            pieces,
+            ..ArrangeKind::default()
+        }],
+        agents: vec![ArrangeAgent {
+            id: "helper".to_owned(),
+            name: "Helper".to_owned(),
+            ..ArrangeAgent::default()
+        }],
+        commands: vec!["export".to_owned()],
+    }
+}
+
+/// Every view and pack the panel `areas` compiles to over `model` uses.
+fn compiled(areas: serde_json::Value, model: &ArrangeModel) -> Vec<String> {
+    let arrangement: Arrangement =
+        serde_json::from_value(json!({"id": "gate", "title": "Gate", "areas": areas})).unwrap();
+    let spec = compile(&arrangement, model).unwrap();
+    let parts = spec.header.iter().chain(&spec.components);
+    parts
+        .flat_map(|part| {
+            let packs = part.controllers.iter().map(|pack| pack.id.clone());
+            part.component.clone().into_iter().chain(packs)
+        })
+        .collect()
+}
+
+#[test]
+fn every_entry_names_what_draws_it_and_the_old_catalog_knows_it() {
+    let catalog = Catalog::builtin();
+    for info in described() {
+        let known = catalog.component(info.draws).is_some() || catalog.pack(info.draws).is_some();
+        assert!(
+            known,
+            "{} is drawn by {}, which the catalog lacks",
+            info.id, info.draws
+        );
+    }
+    // A piece's component is drawn by what the table that draws them says.
+    for (id, draw) in COMPONENTS {
+        let view = match draw {
+            Draw::Form => ITEM_VIEWS[0].1,
+            Draw::Surface(surface) => surface.view,
+        };
+        let info = component(id).unwrap();
+        assert_eq!((info.group, info.draws), (Group::Piece, view), "{id}");
+    }
+    // A list's and an item's ways are the ones compiling knows, each
+    // drawn by the view it compiles to.
+    let entries = |group| -> Vec<(&str, &str)> {
+        let entries = grouped(group);
+        entries.iter().map(|info| (info.id, info.draws)).collect()
+    };
+    let lists: Vec<(&str, &str)> = LIST_VIEWS
+        .iter()
+        .map(|(way, (_, view))| (*way, *view))
+        .collect();
+    assert_eq!(entries(Group::Many), lists);
+    assert_eq!(entries(Group::One), ITEM_VIEWS);
+}
+
+#[test]
+fn every_word_an_area_may_be_has_an_entry() {
+    // What an area may be is what the schema of one says, less the keys
+    // that only say how: every other is a project area's entry, and the
+    // ways `as` lists are the entries of lists and items.
+    let schema = crate::arrange::schema();
+    let area = schema["properties"]["areas"]["items"]["properties"]
+        .as_object()
+        .unwrap();
+    let how = [
+        "list", "item", "action", "as", "show", "of", "via", "title", "layout", "areas",
+    ];
+    let mut words: Vec<&str> = area.keys().map(String::as_str).collect();
+    words.retain(|word| !how.contains(word));
+    let mut project: Vec<&str> = grouped(Group::Project).iter().map(|info| info.id).collect();
+    project.sort_unstable();
+    assert_eq!(words, project);
+    let ways: Vec<&str> = [grouped(Group::Many), grouped(Group::One)]
+        .concat()
+        .iter()
+        .map(|info| info.id)
+        .collect();
+    assert_eq!(area["as"]["enum"], json!(ways));
+    // Each key a component's option names is one an area reads.
+    for info in described().filter(|info| info.group != Group::Piece) {
+        for option in info.options {
+            assert!(
+                area.contains_key(option.name),
+                "{} {}",
+                info.id,
+                option.name
+            );
+        }
+    }
+}
+
+#[test]
+fn every_entry_is_drawn_when_an_arrangement_asks_for_it() {
+    // A panel that uses every word of the language once.
+    let title = Piece::new("title", DataType::ShortText, PieceSource::Field);
+    let model = project(vec![title]);
+    let mut areas = vec![json!({"action": "helper"}), json!({"action": "export"})];
+    for way in grouped(Group::Many) {
+        areas.push(json!({"list": "thing", "as": way.id}));
+    }
+    for way in grouped(Group::One) {
+        areas.push(json!({"item": "thing", "as": way.id}));
+    }
+    areas.extend([
+        json!("live"),
+        json!({"web": "web/index.html"}),
+        json!("history"),
+    ]);
+    let used = compiled(json!([{"layout": "tabs", "areas": areas}]), &model);
+    for info in described().filter(|info| info.group != Group::Piece) {
+        assert!(
+            used.iter().any(|id| id == info.draws),
+            "{} compiles to {}: {used:?}",
+            info.id,
+            info.draws
+        );
+    }
+    // A piece that chose a component is drawn by what the entry says, for
+    // data of each shape the entry takes, and may choose it.
+    for info in grouped(Group::Piece) {
+        for takes in info.takes {
+            let (data, source) = sample(*takes);
+            let chosen = shown(info.id, json!({}));
+            assert_eq!(check(&data, &chosen), Ok(()), "{} {takes:?}", info.id);
+            let mut piece = Piece::new("piece", data, source);
+            piece.shown = Some(chosen);
+            let used = compiled(json!([{"item": "thing"}]), &project(vec![piece]));
+            assert!(
+                used.iter().any(|id| id == info.draws),
+                "{} showing {takes:?} compiles to {}: {used:?}",
+                info.id,
+                info.draws
+            );
+        }
+    }
 }
