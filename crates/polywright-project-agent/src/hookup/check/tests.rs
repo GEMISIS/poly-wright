@@ -1,0 +1,227 @@
+use polywright_core::hookup::InputValue;
+
+use super::*;
+use crate::hookup::tests::{artifact, file, frame_artist, input, kind_id, list, make_image, movie};
+use crate::hookup::{InputDecl, InputKind};
+
+fn problems(hookup: &Hookup, shape: &BlueprintShape) -> Vec<String> {
+    check(hookup, shape, &movie(), &MimeRegistry::builtin())
+}
+
+#[test]
+fn a_sound_hookup_has_no_problems() {
+    assert_eq!(
+        problems(&frame_artist(), &make_image()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_hookup_for_a_kind_the_project_lacks_says_only_that() {
+    let mut hookup = frame_artist();
+    hookup.for_kind = kind_id("shot");
+    assert_eq!(
+        problems(&hookup, &make_image()),
+        ["this project has no kind `shot`; its kinds are beat, character, frame, location"]
+    );
+}
+
+#[test]
+fn every_wrong_input_is_said_with_what_is_valid() {
+    let mut hookup = frame_artist();
+    let wire = |text: &str| -> PieceRef { text.parse().unwrap() };
+    hookup.inputs = [
+        ("prompt".to_owned(), wire("frame.shot")),
+        ("task".to_owned(), wire("frame.image")),
+        ("context".to_owned(), wire("frame.beat")),
+        ("references".to_owned(), wire("frame.shot")),
+        ("note".to_owned(), wire("frame.characters.name")),
+        ("instructions".to_owned(), wire("frame.title")),
+    ]
+    .into();
+    hookup.with.insert("style".to_owned(), InputValue::Int(3));
+    hookup.with.insert("model".to_owned(), InputValue::Int(3));
+    assert_eq!(
+        problems(&hookup, &make_image()),
+        [
+            "`frame.beat` is a link to other items, not a value for `context`: name a piece of \
+             the linked items, as `frame.beat.<piece>`",
+            "the input `note` takes text, and `frame.characters.name` is a list, the short text \
+             of each linked item",
+            "`polywright-make-image` takes no input `prompt`; it takes task, instructions, \
+             context, spec, note, references, reference_paths, model",
+            "the input `references` takes a list, each a file (image/*), and `frame.shot` is \
+             long text",
+            "`frame` has no piece `image`; it has height, notes, order, seconds, shot, title, width, beat, \
+             characters, location, related, picture, caption",
+            "the input `instructions` is filled twice, from `frame.title` and in [with]: keep \
+             one",
+            "the input `model` takes a model's name, and [with] sets it to a whole number",
+            "`polywright-make-image` takes no input `style`, which [with] sets; it takes task, \
+             instructions, context, spec, note, references, reference_paths, model",
+        ]
+    );
+}
+
+#[test]
+fn a_required_input_must_be_filled_unless_polywright_fills_it() {
+    let mut shape = make_image();
+    shape.inputs.push(input("criteria", InputKind::Text, true));
+    shape.inputs.push(input("made", file(&["image/*"]), true));
+    shape.inputs.push(input("seconds", InputKind::Float, true));
+    shape.inputs.push(input("extra", InputKind::Text, false));
+    let mut hookup = frame_artist();
+    // `task` is conventional: PolyWright fills it from the request.
+    hookup.inputs.remove("task");
+    hookup
+        .inputs
+        .insert("made".to_owned(), "frame.picture".parse().unwrap());
+    hookup.with.insert("seconds".to_owned(), InputValue::Int(8));
+    assert_eq!(
+        problems(&hookup, &shape),
+        [
+            "the required input `criteria` (text) is not filled: name a piece for it in [inputs], \
+          or set it in [with]"
+        ]
+    );
+    let none = BlueprintShape {
+        name: "bare".to_owned(),
+        ..BlueprintShape::default()
+    };
+    let mut hookup = Hookup::new("a", "A", "bare", kind_id("frame"));
+    hookup
+        .inputs
+        .insert("task".to_owned(), "frame.shot".parse().unwrap());
+    hookup
+        .with
+        .insert("note".to_owned(), InputValue::Bool(true));
+    assert_eq!(
+        problems(&hookup, &none),
+        [
+            "`bare` takes no input `task`; it takes none",
+            "`bare` takes no input `note`, which [with] sets; it takes none",
+        ]
+    );
+}
+
+#[test]
+fn every_wrong_output_is_said_with_what_is_valid() {
+    let mut shape = make_image();
+    shape.artifacts.push(artifact("clip", "video/mp4", true));
+    shape
+        .artifacts
+        .push(artifact("document", "text/markdown", false));
+    let wire = |text: &str| -> PieceRef { text.parse().unwrap() };
+    let mut hookup = frame_artist();
+    hookup.outputs = [
+        ("image".to_owned(), wire("frame.shot")),
+        ("summary".to_owned(), wire("frame.picture")),
+        ("answer".to_owned(), wire("frame.beat")),
+        ("document".to_owned(), wire("frame.beat.screenplay")),
+        ("thumbnail".to_owned(), wire("frame.picture")),
+        ("clip".to_owned(), wire("frame.clip")),
+    ]
+    .into();
+    assert_eq!(
+        problems(&hookup, &shape),
+        [
+            "`answer` is text or data from the answer, and `frame.beat` is link: land it on a \
+             text or data piece, or a text file",
+            "`frame` has no piece `clip`; it has height, notes, order, seconds, shot, title, width, beat, \
+             characters, location, related, picture, caption",
+            "the output `document` can't land on `frame.beat.screenplay`: an output lands on a \
+             piece of the picked item, written `frame.<piece>`",
+            "the artifact `image` is image/png, and `frame.shot` is long text: land it on a \
+             file piece that accepts its type",
+            "`summary` is text or data from the answer, and `frame.picture` is image file: \
+             land it on a text or data piece, or a text file",
+            "`polywright-make-image` hands back no `thumbnail`; its artifacts are image, clip, \
+             document, its answer's fields are summary, and `answer` is its whole answer",
+        ]
+    );
+    // Two outputs on one piece, and required artifacts that land nowhere.
+    hookup.outputs = [
+        ("answer".to_owned(), wire("frame.caption")),
+        ("summary".to_owned(), wire("frame.caption")),
+    ]
+    .into();
+    assert_eq!(
+        problems(&hookup, &shape),
+        [
+            "the outputs `answer` and `summary` both land on `frame.caption`: a piece takes one \
+             output",
+            "the artifact `image` (image/png) lands on no piece: name a file piece of `frame` \
+             for it in [outputs]",
+            "the artifact `clip` (video/mp4) lands on no piece: name a file piece of `frame` \
+             for it in [outputs]",
+        ]
+    );
+    let silent = BlueprintShape {
+        name: "silent".to_owned(),
+        ..BlueprintShape::default()
+    };
+    hookup.inputs.clear();
+    hookup.with.clear();
+    hookup.outputs = [("image".to_owned(), wire("frame.picture"))].into();
+    assert_eq!(
+        problems(&hookup, &silent),
+        [
+            "`silent` hands back no `image`; its artifacts are none, its answer's fields are none, \
+          and `answer` is its whole answer"
+        ]
+    );
+}
+
+#[test]
+fn an_answer_lands_on_a_field_or_a_text_file_and_an_artifact_on_a_file_that_takes_it() {
+    let shape = BlueprintShape {
+        name: "writer".to_owned(),
+        inputs: vec![InputDecl {
+            region: None,
+            ..input("references", list(file(&[])), false)
+        }],
+        artifacts: vec![
+            artifact("document", "text/markdown", false),
+            artifact("sound", "audio/*", false),
+        ],
+        answer_fields: vec!["title".to_owned(), "cues".to_owned()],
+    };
+    let wire = |text: &str| -> PieceRef { text.parse().unwrap() };
+    let mut hookup = Hookup::new("writer", "Writer", "writer", kind_id("beat"));
+    hookup.outputs = [
+        ("answer".to_owned(), wire("beat.summary")),
+        ("title".to_owned(), wire("beat.title")),
+        ("cues".to_owned(), wire("beat.cues")),
+        ("document".to_owned(), wire("beat.screenplay")),
+    ]
+    .into();
+    assert_eq!(problems(&hookup, &shape), Vec::<String>::new());
+    hookup.outputs = [
+        ("answer".to_owned(), wire("beat.screenplay")),
+        ("document".to_owned(), wire("beat.clip")),
+        ("sound".to_owned(), wire("beat.summary")),
+    ]
+    .into();
+    assert_eq!(
+        problems(&hookup, &shape),
+        [
+            "the artifact `document` is text/markdown, and `beat.clip` is video file: land it \
+             on a file piece that accepts its type",
+            "the artifact `sound` is audio/*, and `beat.summary` is long text: land it on a \
+             file piece that accepts its type",
+        ]
+    );
+    let mut character = Hookup::new("voice", "Voice", "writer", kind_id("character"));
+    character.outputs = [
+        ("sound".to_owned(), wire("character.voice")),
+        ("answer".to_owned(), wire("character.poses")),
+    ]
+    .into();
+    assert_eq!(
+        problems(&character, &shape),
+        [
+            "`answer` is text or data from the answer, and `character.poses` is image files: land \
+          it on a text or data piece, or a text file"
+        ]
+    );
+}

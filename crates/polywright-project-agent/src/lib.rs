@@ -84,6 +84,7 @@ mod first_step;
 mod focus;
 mod gaps;
 mod generate;
+pub mod hookup;
 mod inputs;
 mod installed;
 mod item_tools;
