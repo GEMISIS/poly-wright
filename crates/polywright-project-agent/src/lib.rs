@@ -91,6 +91,7 @@ mod item_writer;
 mod items;
 mod job_graph;
 mod json_error;
+mod key_color;
 mod kind_tools;
 mod known_agents;
 mod laid_out;

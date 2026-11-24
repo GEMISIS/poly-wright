@@ -542,9 +542,17 @@ impl Service {
             }
         }
         (!text.is_empty()).then(|| {
+            // The background a cut-out is drawn on is not the model's to
+            // pick: the key the item's own words rule out least.
+            let words = Value::Object(fields.clone()).to_string();
+            let key = crate::key_color::choose(&[], &words).said();
+            let cutout = format!(
+                "{CUTOUT_GUIDE} Draw that background in {key}, with nothing around the subject: \
+                 no outline, glow or halo."
+            );
             let said = [
                 (scenes, SCENE_GUIDE),
-                (cutouts || pieces, CUTOUT_GUIDE),
+                (cutouts || pieces, cutout.as_str()),
                 (true, ONE_PICTURE),
             ];
             let said: Vec<&str> = said

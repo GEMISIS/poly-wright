@@ -143,6 +143,11 @@ pub struct PiecesJob {
     /// picture ([`PiecesJob::packed`]); its file is the one in `files`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<Sheet>,
+    /// The color a subject's background is drawn in, as a model is told
+    /// it (`magenta (#FF00FF)`): one the set doesn't use, chosen by
+    /// PolyWright, which removes it. Empty when none was chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub backdrop: String,
 }
 
 impl PiecesJob {
@@ -180,6 +185,7 @@ impl PiecesJob {
             files: vec![path.to_owned()],
             rules: String::new(),
             sheet: Some(sheet),
+            backdrop: String::new(),
         }
     }
 
@@ -228,6 +234,7 @@ impl PiecesJob {
             files,
             rules: String::new(),
             sheet: None,
+            backdrop: String::new(),
         })
     }
 
@@ -278,13 +285,17 @@ impl PiecesJob {
                 PieceShape::Subject.word()
             ),
         };
+        let behind = match self.backdrop.is_empty() {
+            true => "background of one colour it doesn't use".to_owned(),
+            false => format!("{} background, a colour no part of it uses", self.backdrop),
+        };
         format!(
             "Draw exactly one picture of {what}, and none of the set's other pieces: never a \
              sheet, a grid, a row or a set of several pieces. {told}A {FILL} (ground, dirt, stone, water, sky: a surface \
              the set repeats side by side) covers the whole picture edge to edge and tiles \
              seamlessly, with no frame, border, outline or margin around it. A {SUBJECT} (a \
              leaf, a sign, a platform: a thing placed on a surface) is drawn alone on a plain \
-             flat background of one colour it doesn't use, with no frame, border, square or \
+             flat {behind}, with no frame, border, square or \
              second colour behind it.",
             FILL = PieceShape::Fill.word(),
             SUBJECT = PieceShape::Subject.word(),

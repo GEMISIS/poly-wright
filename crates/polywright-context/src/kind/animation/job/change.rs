@@ -110,6 +110,7 @@ pub(super) fn plan(
         redraw: ask.redraw.clone(),
         change: true,
         enlarged: BTreeMap::new(),
+        backdrop: String::new(),
     })
 }
 

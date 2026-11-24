@@ -19,7 +19,6 @@
 //! how far its key channels stand above the others, and that much is taken
 //! out of its color and its opacity.
 
-use image::imageops::FilterType;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -102,6 +101,7 @@ fn fit_around(
         if cut.pockets {
             clear_pockets(&mut pixels, &around);
         }
+        edge::unmix(&mut pixels, &around);
         pixels = trim(&pixels).ok_or(place::NOTHING_LEFT)?;
     } else if let Some((tile, (left, top, width, height))) = (cut.framing)(&pixels) {
         // Pixel art reads the tile's own colors at its corners; a smooth
@@ -1106,7 +1106,7 @@ fn scale(pixels: &RgbaImage, size: (u32, u32), spec: &ImageSpec) -> RgbaImage {
     };
     let resized = match spec.pixel_art {
         true => majority(pixels, (fit_width, fit_height), !spec.alpha),
-        false => image::imageops::resize(pixels, fit_width, fit_height, FilterType::Lanczos3),
+        false => edge::smooth(pixels, (fit_width, fit_height)),
     };
     let mut canvas = RgbaImage::new(width, height);
     image::imageops::overlay(
@@ -1118,6 +1118,7 @@ fn scale(pixels: &RgbaImage, size: (u32, u32), spec: &ImageSpec) -> RgbaImage {
     canvas
 }
 
+mod edge;
 mod place;
 
 pub(crate) use place::{CutOut, Member, cut, seat};

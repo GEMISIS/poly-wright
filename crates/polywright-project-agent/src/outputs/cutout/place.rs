@@ -35,11 +35,11 @@
 //!   ([`shed_islands`]): what stands apart from the subject's main body by
 //!   more than a small gap.
 
-use image::imageops::FilterType;
 use image::{DynamicImage, Rgba, RgbaImage};
 use polywright_core::kind::ImageSpec;
 
-use super::{bounds, clear_background, majority};
+use super::edge::{smooth, unmix};
+use super::{background_colors, bounds, clear_background, majority};
 
 /// Why a picture with nothing drawn on its background can't be kept.
 pub(super) const NOTHING_LEFT: &str =
@@ -108,11 +108,14 @@ impl CutOut {
     }
 }
 
-/// The subject of `picture`, cut out of its background, its detached parts
-/// removed; `Err` says why there is none.
+/// The subject of `picture`, cut out of its background, its edge unmixed
+/// from it ([`unmix`]) and its detached parts removed; `Err` says why
+/// there is none.
 pub(crate) fn cut(picture: &DynamicImage) -> Result<CutOut, String> {
     let mut pixels = picture.to_rgba8();
+    let around = background_colors(&pixels);
     clear_background(&mut pixels, &[]);
+    unmix(&mut pixels, &around);
     let shed = shed_islands(&mut pixels);
     CutOut::of(&pixels, shed).ok_or_else(|| NOTHING_LEFT.to_owned())
 }
@@ -297,11 +300,6 @@ pub(crate) fn seat(members: &[Member<'_>], kept: Option<&CutOut>, spec: &ImageSp
             }
         })
         .collect()
-}
-
-/// `pixels` scaled smoothly to `size`.
-pub(super) fn smooth(pixels: &RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
-    image::imageops::resize(pixels, width, height, FilterType::Lanczos3)
 }
 
 #[cfg(test)]

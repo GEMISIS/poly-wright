@@ -283,3 +283,18 @@ fn a_piece_its_spec_gives_a_look_is_described_and_a_blank_look_is_none() {
         "{alone}"
     );
 }
+
+#[test]
+fn a_subject_s_background_is_the_color_chosen_for_the_set() {
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "tiles");
+    let mut job = PiecesJob::named(part, ("pond", &layout, "png"), &deck_pieces(), None).unwrap();
+    job.backdrop = "green (#00FF00)".to_owned();
+    let alone = job.alone(&job.pieces[0]);
+    assert!(
+        alone.contains(
+            "drawn alone on a plain flat green (#00FF00) background, a colour no part of it uses"
+        ),
+        "{alone}"
+    );
+}

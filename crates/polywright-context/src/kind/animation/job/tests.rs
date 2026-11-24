@@ -463,3 +463,22 @@ fn frames_named_to_draw_again_are_drawn_alone_keeping_the_key_pose_and_the_rest(
         "every state asked for already has all its frames"
     );
 }
+
+#[test]
+fn a_job_whose_background_was_chosen_names_it_in_its_brief() {
+    let mut job = plan(&AnimationAsk::default(), None).unwrap();
+    assert!(
+        job.brief()
+            .contains("on the same plain background, the subject the same size and place")
+    );
+    job.backdrop = "magenta (#FF00FF)".to_owned();
+    assert!(
+        job.brief().contains(
+            "on the same plain flat magenta (#FF00FF) background (no part of the subject uses \
+             that color, and nothing is drawn around the subject: no outline, glow, halo or \
+             shadow), the subject the same size and place"
+        ),
+        "{}",
+        job.brief()
+    );
+}

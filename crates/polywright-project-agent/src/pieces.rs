@@ -158,8 +158,12 @@ pub(crate) fn prepare(
     let layout = catalog.get(kind).and_then(|def| def.layout.clone());
     let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
     let target = target.filter(|record| record.key() == *aim);
+    // The background a subject is drawn on is not the model's to pick.
+    let backdrop = crate::key_color::for_item(root, target, &args.task);
     if slot.holds(Contract::TileSheet) {
-        return packed((aim, slot), (catalog, target), &layout).map(Some);
+        let mut job = packed((aim, slot), (catalog, target), &layout)?;
+        job.backdrop = backdrop;
+        return Ok(Some(job));
     }
     if !many_stills(slot) {
         return Ok(None);
@@ -184,6 +188,7 @@ pub(crate) fn prepare(
     let part = (&aim.kind, slot.name.as_str());
     let mut job = PiecesJob::named(part, (&aim.id.0, &layout, ext), &named, have)?;
     job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
+    job.backdrop = backdrop;
     Ok(Some(job))
 }
 

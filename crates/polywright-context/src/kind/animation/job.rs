@@ -181,6 +181,11 @@ pub struct AnimationJob {
     /// alone; a file staged as it is, or not written, is not here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub enlarged: BTreeMap<String, u32>,
+    /// The color its pictures' background is drawn in, as a model is told
+    /// it (`magenta (#FF00FF)`): one the subject doesn't use, chosen by
+    /// PolyWright, which removes it. Empty when none was chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub backdrop: String,
 }
 
 /// A picture to put in the run's staging folder before it starts: the
@@ -451,6 +456,7 @@ impl AnimationJob {
             redraw: ask.redraw.clone(),
             change: false,
             enlarged: BTreeMap::new(),
+            backdrop: String::new(),
         })
     }
 
@@ -565,6 +571,19 @@ impl AnimationJob {
         seeds
     }
 
+    /// The background every picture is drawn on, in words: its key color,
+    /// when one was chosen.
+    fn background(&self) -> String {
+        match self.backdrop.is_empty() {
+            true => "plain background".to_owned(),
+            false => format!(
+                "plain flat {} background (no part of the subject uses that color, and nothing \
+                 is drawn around the subject: no outline, glow, halo or shadow)",
+                self.backdrop
+            ),
+        }
+    }
+
     /// The brief's first line: the part, and every frame's size and rules.
     fn head(&self) -> String {
         let rules = &self.rules;
@@ -645,10 +664,12 @@ impl AnimationJob {
                 );
             }
         }
-        text.push_str(
-            "Draw each frame from the key pose and the frame before it, on the same plain \
-             background, the subject the same size and place, so the frames play as one \
-             motion. Never a sheet or several frames in one picture.",
+        let _ = write!(
+            text,
+            "Draw each frame from the key pose and the frame before it, on the same {}, the \
+             subject the same size and place, so the frames play as one motion. Never a sheet \
+             or several frames in one picture.",
+            self.background()
         );
         text
     }
