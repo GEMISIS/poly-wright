@@ -140,6 +140,38 @@ fn a_file_piece_put_in_again_keeps_what_its_slot_knew() {
 }
 
 #[test]
+fn a_file_piece_keeps_its_spec_in_the_form_its_contract_takes() {
+    let map = Piece::new(
+        "map",
+        DataType::File {
+            accepts: vec!["application/json".to_owned()],
+            many: false,
+            contract: Some("tile_map@1".to_owned()),
+            spec: serde_json::from_value(json!({
+                "width": 8, "height": 4, "tileset": "tileset", "entities": ["start", "goal"],
+            }))
+            .unwrap(),
+        },
+        PieceSource::Part,
+    );
+    let level = beat().with_piece(&map).unwrap();
+    assert_eq!(
+        level.parts[0].spec["entities"],
+        json!([{"name": "start"}, {"name": "goal"}])
+    );
+    // A file with no contract keeps what it was given.
+    let mut loose = map.clone();
+    loose.data = DataType::File {
+        accepts: vec!["application/json".to_owned()],
+        many: false,
+        contract: None,
+        spec: serde_json::from_value(json!({"entities": ["start"]})).unwrap(),
+    };
+    let level = beat().with_piece(&loose).unwrap();
+    assert_eq!(level.parts[0].spec["entities"], json!(["start"]));
+}
+
+#[test]
 fn a_file_piece_names_a_contract_there_is() {
     let mut bad = image("picture");
     bad.data = DataType::File {

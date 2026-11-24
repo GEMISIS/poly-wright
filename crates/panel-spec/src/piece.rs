@@ -185,6 +185,11 @@ pub struct Piece {
     /// The component chosen to show it; `None` until one is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<Shown>,
+    /// The file piece whose spec it sets, when it is one of a part's spec
+    /// values ([`crate::schema::SPEC_MARK`]): a character's `frame_size`
+    /// tunes its `sprite`. It is shown with that piece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tunes: Option<String>,
 }
 
 impl Piece {
@@ -198,6 +203,7 @@ impl Piece {
             source,
             hint: None,
             shown: None,
+            tunes: None,
         }
     }
 
@@ -306,6 +312,10 @@ pub fn field_pieces(schema: Option<&Value>) -> Vec<Piece> {
             if let Some(description) = property.get("description").and_then(Value::as_str) {
                 description.clone_into(&mut piece.description);
             }
+            let tunes = property
+                .get(crate::schema::SPEC_MARK)
+                .and_then(Value::as_str);
+            piece.tunes = tunes.map(str::to_owned);
             piece
         })
         .collect()

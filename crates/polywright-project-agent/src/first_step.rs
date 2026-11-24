@@ -254,6 +254,7 @@ impl Service {
                 Err(why) => problems.push(format!("the kind \"{}\": {why}", kind.kind)),
             }
         }
+        problems.extend(crate::kind_tools::new_maps_as_data(&had, &would));
         let (_, known) = KindCatalog::with_project(had);
         let (planned, found) = KindCatalog::with_project(would.clone());
         problems.extend(

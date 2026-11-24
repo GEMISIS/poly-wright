@@ -538,3 +538,72 @@ fn a_list_a_contract_names_once_is_held_to_it_when_an_item_is_saved() {
     ]});
     assert_eq!(catalog.field_errors("tileset", &once), Vec::new());
 }
+
+#[test]
+fn a_spec_field_says_whose_spec_it_sets_and_what_its_rows_inherit() {
+    use panel_spec::schema::{INHERITS_MARK, SPEC_MARK};
+    // Live: a character's Width and Height stood under its sprite, and
+    // were its reference picture's; a state's empty Fps said nothing of
+    // the sprite's it plays at.
+    let character = KindDef {
+        fields: Some(json!({"type": "object", "properties": {
+            "name": {"type": "string"},
+            "frame_size": {"type": "string"},
+            "width": true,
+        }})),
+        parts: vec![
+            slot(
+                "reference",
+                "image/*",
+                Contract::Image,
+                json!({"width": 256, "height": 256}),
+            ),
+            slot(
+                "sprite",
+                "image/*",
+                Contract::SpriteAnimation,
+                json!({"frame_size": "16x16", "fps": 8, "states": [{"name": "idle", "frames": 4}]}),
+            ),
+        ],
+        ..KindDef::new(KindId::new("character").unwrap(), "Character")
+    };
+    let fields = with_spec_fields(character).fields.unwrap();
+    let properties = &fields["properties"];
+    assert_eq!(properties["height"][SPEC_MARK], "reference");
+    assert_eq!(properties["fps"][SPEC_MARK], "sprite");
+    assert_eq!(properties["states"][SPEC_MARK], "sprite");
+    // One the kind declares itself is marked too; one that is no schema
+    // object is left as it is, and a field of the kind's own is no part's.
+    assert_eq!(properties["frame_size"][SPEC_MARK], "sprite");
+    assert_eq!(properties["frame_size"]["default"], "16x16");
+    assert_eq!(properties["width"], json!(true));
+    assert_eq!(properties["name"].get(SPEC_MARK), None);
+    // A state's own frame rate, left empty, is the sprite's: its field.
+    let state = &properties["states"]["items"]["properties"];
+    assert_eq!(state["fps"][INHERITS_MARK], "fps");
+    assert_eq!(state["name"].get(INHERITS_MARK), None);
+
+    // Where two parts share a parameter's name, each field is its part's
+    // own, and what inherits follows it there.
+    let twice = KindDef {
+        parts: vec![
+            slot(
+                "walk",
+                "image/*",
+                Contract::SpriteAnimation,
+                json!({"frame_size": "16x16", "fps": 8, "states": [{"name": "a", "frames": 1}]}),
+            ),
+            slot(
+                "swim",
+                "image/*",
+                Contract::SpriteAnimation,
+                json!({"frame_size": "16x16", "fps": 6, "states": [{"name": "b", "frames": 1}]}),
+            ),
+        ],
+        ..KindDef::new(KindId::new("fish").unwrap(), "Fish")
+    };
+    let fields = with_spec_fields(twice).fields.unwrap();
+    let state = &fields["properties"]["swim_states"]["items"]["properties"];
+    assert_eq!(state["fps"][INHERITS_MARK], "swim_fps");
+    assert_eq!(fields["properties"]["swim_fps"][SPEC_MARK], "swim");
+}

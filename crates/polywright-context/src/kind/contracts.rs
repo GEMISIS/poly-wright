@@ -28,6 +28,7 @@
 //! ([`over_segments`]); whether the agent that makes it has the join is
 //! its own design's check ([`over_limit`]).
 
+use panel_spec::schema::{INHERITS_MARK, SPEC_MARK};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -255,6 +256,16 @@ pub fn with_spec_fields(mut def: KindDef) -> KindDef {
             if let Some(value) = slot.spec.get(&param) {
                 property["default"] = value.clone();
             }
+            // Whose spec it sets, so a panel shows it with that part.
+            property[SPEC_MARK] = json!(slot.name);
+            // A column that takes one of the spec's values while a row
+            // leaves it empty takes it from the field that holds it.
+            let columns = property["items"]["properties"].as_object_mut();
+            for column in columns.into_iter().flatten().map(|(_, column)| column) {
+                if let Some(from) = column.get(INHERITS_MARK).and_then(Value::as_str) {
+                    column[INHERITS_MARK] = json!(spec_field(&def, &slot.name, from));
+                }
+            }
             added.insert(spec_field(&def, &slot.name, &param), property);
         }
     }
@@ -270,9 +281,13 @@ pub fn with_spec_fields(mut def: KindDef) -> KindDef {
     if let Some(properties) = fields["properties"].as_object_mut() {
         for (name, property) in added {
             let default = property.get("default").cloned();
+            let slot = property[SPEC_MARK].clone();
             let declared = properties.entry(name).or_insert(property);
-            if let (Some(own), Some(default)) = (declared.as_object_mut(), default) {
-                own.entry("default").or_insert(default);
+            if let Some(own) = declared.as_object_mut() {
+                own.entry(SPEC_MARK).or_insert(slot);
+                if let Some(default) = default {
+                    own.entry("default").or_insert(default);
+                }
             }
         }
     }
@@ -664,6 +679,7 @@ pub mod feeds;
 pub mod files;
 pub mod findings;
 pub mod held;
+pub mod maps;
 
 #[cfg(test)]
 mod tests;

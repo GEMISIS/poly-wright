@@ -241,6 +241,10 @@ fn the_candidates_read_as_lines_a_model_can_choose_from() {
     let all = choices_text();
     assert!(all.starts_with("A long text is shown by one of:\n- text.area"));
     assert!(all.contains("A image file held to tile_sheet@1 is shown by one of:\n- image.tiles"));
+    assert!(
+        all.contains("A application file held to tile_map@1 is shown by one of:\n- grid"),
+        "{all}"
+    );
     assert!(all.contains("A video file is shown by one of:\n- video"));
     assert!(!all.ends_with('\n'));
 }

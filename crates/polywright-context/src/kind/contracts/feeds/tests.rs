@@ -404,7 +404,10 @@ fn a_declared_field_the_spec_reads_starts_at_the_kind_s_value() {
     let fields = with_spec_fields(def).fields.unwrap();
     assert_eq!(
         fields["properties"]["seconds"],
-        json!({"type": "number", "description": "How long it runs.", "default": 60})
+        json!({
+            "type": "number", "description": "How long it runs.", "default": 60,
+            "x-spec": "music",
+        })
     );
     // Its own default is kept (the design check holds it to the kind's).
     let own = song_with(

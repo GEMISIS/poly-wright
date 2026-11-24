@@ -1,6 +1,8 @@
 //! set_kind: kinds made and changed piece by piece.
 
+use panel_spec::slice::{Mutation, Origin};
 use polywright_backend::tools::{PieceArg, PieceType, SetKindArgs};
+use polywright_context::store::Envelope;
 use polywright_context::testing::Seed;
 use polywright_core::kind::KindDef;
 use serde_json::json;
@@ -402,6 +404,131 @@ fn a_piece_is_shown_by_the_component_chosen_for_it_when_that_can_show_it() {
         .set_kind(&script(None, json!({}), PieceType::ShortText))
         .unwrap();
     assert_eq!(kind_of(&unit, "shot").piece("script").unwrap().shown, None);
+}
+
+fn file(name: &str, accepts: &str, contract: &str, spec: serde_json::Value) -> PieceArg {
+    PieceArg {
+        accepts: vec![accepts.to_owned()],
+        contract: Some(contract.to_owned()),
+        spec: spec.as_object().cloned().unwrap_or_default(),
+        ..piece(name, PieceType::File)
+    }
+}
+
+fn level(map: PieceArg) -> SetKindArgs {
+    SetKindArgs {
+        name: Some("Level".to_owned()),
+        pieces: vec![
+            piece("name", PieceType::ShortText),
+            PieceArg {
+                kind: Some("tileset".to_owned()),
+                ..piece("tileset", PieceType::Link)
+            },
+            map,
+        ],
+        ..on("level")
+    }
+}
+
+/// The map live run 2026-11-24's level kept: any JSON with a size.
+fn map_as_data() -> PieceArg {
+    file(
+        "map",
+        "application/json",
+        "data@1",
+        json!({"schema": {"type": "object", "properties": {
+            "width": {"type": "integer"}, "height": {"type": "integer"},
+            "tiles": {"type": "array", "items": {"type": "object"}},
+        }}}),
+    )
+}
+
+fn map_as_tiles() -> PieceArg {
+    file(
+        "map",
+        "application/json",
+        "tile_map@1",
+        json!({"width": 96, "height": 15, "tileset": "tileset",
+               "entities": ["start", "goal", "enemy", "star"]}),
+    )
+}
+
+fn with_tileset(unit: &Unit) {
+    // A tile's size written as the frame size is, and read as its side.
+    let sheet = file(
+        "sheet",
+        "image/*",
+        "tile_sheet@1",
+        json!({"tile_size": "16x16"}),
+    );
+    unit.service
+        .set_kind(&SetKindArgs {
+            name: Some("Tile set".to_owned()),
+            pieces: vec![piece("name", PieceType::ShortText), sheet],
+            ..on("tileset")
+        })
+        .unwrap();
+    assert_eq!(kind_of(unit, "tileset").parts[0].spec["tile_size"], 16);
+}
+
+/// Live, a level's map was proposed as a tile map with its entities as
+/// bare names (as this tool's description shows them), refused, and then
+/// kept as free-form data, which its panel prints as text.
+#[test]
+fn a_level_s_map_is_a_tile_map_however_its_entities_are_written() {
+    let unit = story();
+    with_tileset(&unit);
+    let error = unit.service.set_kind(&level(map_as_data())).unwrap_err();
+    assert!(
+        error.starts_with("Nothing was changed: The kind \"level\""),
+        "{error}"
+    );
+    assert!(error.contains("\"contract\": \"tile_map@1\""), "{error}");
+    assert!(error.contains("\"tileset\": \"tileset\""), "{error}");
+
+    let said = unit.service.set_kind(&level(map_as_tiles())).unwrap();
+    assert!(said.starts_with("Made the kind Level."), "{said}");
+    let map = &kind_of(&unit, "level").parts[0];
+    assert_eq!(map.contract.unwrap().to_string(), "tile_map@1");
+    assert_eq!(map.spec["entities"][3], json!({"name": "star"}));
+    let panel = unit.service.panel_state("level").unwrap().panel;
+    assert!(panel.contains("view.tile_grid"), "{panel}");
+}
+
+/// A level a project already keeps as data is left as it is by any other
+/// change, and becomes a tile map when its piece is given the contract:
+/// its panel then draws the grid.
+#[test]
+fn a_map_kept_as_data_is_changed_to_a_tile_map_in_place() {
+    let unit = story();
+    with_tileset(&unit);
+    let kept = super::planned(None, &level(map_as_data())).unwrap();
+    let register = Mutation::RegisterType {
+        kind: "level".to_owned(),
+        definition: serde_json::to_value(&kept).unwrap(),
+    };
+    let envelope = Envelope::new(register, crate::item_tools::project_agent(), Origin::System);
+    unit.service.model().apply(envelope).unwrap();
+    unit.service.automatic_panel("level").unwrap();
+    let panel = unit.service.panel_state("level").unwrap().panel;
+    assert!(panel.contains("view.file"), "{panel}");
+
+    let noted = SetKindArgs {
+        pieces: vec![piece("notes", PieceType::LongText)],
+        ..on("level")
+    };
+    let said = unit.service.set_kind(&noted).unwrap();
+    assert!(said.starts_with("Changed the kind Level."), "{said}");
+
+    let changed = SetKindArgs {
+        pieces: vec![map_as_tiles()],
+        ..on("level")
+    };
+    let said = unit.service.set_kind(&changed).unwrap();
+    assert!(said.contains("map (application file)"), "{said}");
+    let panel = unit.service.panel_state("level").unwrap().panel;
+    assert!(panel.contains("view.tile_grid"), "{panel}");
+    assert!(!panel.contains("view.file"), "{panel}");
 }
 
 /// A level's music declared `audio/wav` lost the MP3 its model made: a

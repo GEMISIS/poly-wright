@@ -462,6 +462,33 @@ impl Contract {
         }
     }
 
+    /// Every parameter of its spec, in the order a person reads them: its
+    /// size first (a width beside its height), then how it is made, and
+    /// its lists last. A schema's properties have no order of their own,
+    /// so a form over them follows this one.
+    pub const fn params(self) -> &'static [&'static str] {
+        match self {
+            Self::Image => &["width", "height", "alpha", "pixel_art", "pieces"],
+            Self::TileSheet => &["tile_size", "columns", "alpha", "pixel_art", "tiles"],
+            Self::SpriteAnimation => &[
+                "frame_size",
+                "fps",
+                "facing",
+                "alpha",
+                "pixel_art",
+                "storage",
+                "states",
+            ],
+            Self::TileMap => &["width", "height", "tileset", "entities"],
+            Self::Values | Self::Model3d => &[],
+            Self::Data => &["schema"],
+            Self::Audio => &["seconds", "loop"],
+            Self::Video => &["width", "height", "seconds"],
+            Self::Text => &["format"],
+            Self::Code => &["language"],
+        }
+    }
+
     /// The parameters only a kind gives, never an item: what links the
     /// part to others (a map's `tileset` names one of the kind's refs).
     pub const fn kind_only(self) -> &'static [&'static str] {
@@ -533,8 +560,8 @@ pub fn schemas() -> Value {
 /// `layers` (contract-wide first, then a kind's values, then an item's)
 /// merged into one spec for `contract`, unchecked: each parameter the last
 /// layer's that gives it (a null gives nothing), with the schema's
-/// defaults for the rest. What [`resolve`] checks, and what a part is held
-/// to.
+/// defaults for the rest, each value in the form the schema takes
+/// ([`tidied`]). What [`resolve`] checks, and what a part is held to.
 pub fn layered(contract: Contract, layers: &[&Map<String, Value>]) -> Map<String, Value> {
     let schema = contract.spec_schema();
     let mut spec = Map::new();
@@ -546,11 +573,56 @@ pub fn layered(contract: Contract, layers: &[&Map<String, Value>]) -> Map<String
     for layer in layers {
         for (name, value) in *layer {
             if !value.is_null() {
-                spec.insert(name.clone(), value.clone());
+                spec.insert(name.clone(), tidy(&schema["properties"][name], value));
             }
         }
     }
     spec
+}
+
+/// `spec`'s values for `contract`, each in the form its schema takes where
+/// what was written means one thing only: a list of named things given as
+/// bare names (a map's `entities` as `["start", "goal"]`) is each as
+/// `{"name": ..}`, and a whole number given as text (`"16"`, or a square
+/// size, `"16x16"`) is the number. Anything else is left for the schema to
+/// refuse. A kind keeps its spec tidied, so every reader sees one form.
+///
+/// Live, a level's map was proposed as a `tile_map@1` with its entities as
+/// bare names, the form the tool's own description showed; it was refused,
+/// and the proposal came back as free-form `data@1`, drawn as text.
+pub fn tidied(contract: Contract, spec: &Map<String, Value>) -> Map<String, Value> {
+    let schema = contract.spec_schema();
+    spec.iter()
+        .map(|(name, value)| (name.clone(), tidy(&schema["properties"][name], value)))
+        .collect()
+}
+
+/// `value` in the form `property` (a spec parameter's schema) takes. See
+/// [`tidied`].
+fn tidy(property: &Value, value: &Value) -> Value {
+    let named = property["items"]["required"] == json!(["name"]);
+    match (property["type"].as_str(), value) {
+        (Some("array"), Value::Array(elements)) if named => elements
+            .iter()
+            .map(|element| match element {
+                Value::String(name) => json!({"name": name}),
+                other => other.clone(),
+            })
+            .collect(),
+        (Some("integer"), Value::String(text)) => match whole_of(text) {
+            Some(number) => Value::from(number),
+            None => value.clone(),
+        },
+        _ => value.clone(),
+    }
+}
+
+/// The whole number `text` says: its digits, or the side of a square size
+/// (`16x16`).
+fn whole_of(text: &str) -> Option<u64> {
+    let (width, height) = text.split_once('x').unwrap_or((text, text));
+    let side = width.trim().parse::<u64>().ok()?;
+    (height.trim().parse::<u64>().ok()? == side).then_some(side)
 }
 
 /// [`layered`], then checked for `need`: the schema, the parameters
