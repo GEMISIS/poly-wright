@@ -38,8 +38,26 @@ pub fn check(
     catalog: &KindCatalog,
     registry: &MimeRegistry,
 ) -> Vec<String> {
+    resolve(hookup, shape, catalog, registry).1
+}
+
+/// The piece behind each input a hookup fills from one, by the input's
+/// name: those nothing is wrong with.
+#[derive(Debug, Default)]
+pub(crate) struct Wired {
+    pub(crate) inputs: BTreeMap<String, Found>,
+}
+
+/// [`check`], with the pieces it resolved on the way.
+pub(crate) fn resolve(
+    hookup: &Hookup,
+    shape: &BlueprintShape,
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> (Wired, Vec<String>) {
+    let mut wired = Wired::default();
     if let Err(problem) = picked(catalog, &hookup.for_kind) {
-        return vec![problem];
+        return (wired, vec![problem]);
     }
     let mut problems = Vec::new();
     let blueprint = &shape.name;
@@ -69,7 +87,9 @@ pub fn check(
                 input.kind.said(),
                 found.said()
             )),
-            Ok(_) => {}
+            Ok(found) => {
+                wired.inputs.insert(name.clone(), found);
+            }
         }
     }
     for (name, value) in &hookup.with {
@@ -107,7 +127,7 @@ pub fn check(
         }
     }
     check_outputs(hookup, shape, catalog, registry, &mut problems);
-    problems
+    (wired, problems)
 }
 
 /// The part of [`check`] about outputs, added to `problems`.

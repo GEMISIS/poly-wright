@@ -14,6 +14,15 @@ fn a_sound_hookup_has_no_problems() {
         problems(&frame_artist(), &make_image()),
         Vec::<String>::new()
     );
+    let (wired, _) = resolve(
+        &frame_artist(),
+        &make_image(),
+        &movie(),
+        &MimeRegistry::builtin(),
+    );
+    let names: Vec<&String> = wired.inputs.keys().collect();
+    assert_eq!(names, ["context", "references", "task"]);
+    assert!(format!("{wired:?}").contains("references"));
 }
 
 #[test]

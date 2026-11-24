@@ -2,13 +2,15 @@
 //! an item's pieces give a run.
 //!
 //! A [`Hookup`](polywright_core::hookup::Hookup) wires an installed
-//! blueprint to a project's kinds. Two things are done with one, each a
+//! blueprint to a project's kinds. Three things are done with one, each a
 //! plain function over values, with no service and no Leviath client:
 //!
 //! - [`check()`] says everything that is wrong with it against the
 //!   project's kinds and what the blueprint declares ([`BlueprintShape`]).
 //!   It never rewrites.
 //! - [`derive()`] and [`complete()`] wire what names and types settle.
+//! - [`fill()`] reads a picked item's pieces into typed input values and
+//!   the files that go with them ([`Filled`]).
 //!
 //! # Which piece an input takes
 //!
@@ -38,9 +40,14 @@ use polywright_core::kind::{KindCatalog, KindDef, KindId};
 
 pub mod check;
 pub mod derive;
+pub mod fill;
 
 pub use check::check;
 pub use derive::{complete, derive};
+pub use fill::{
+    Asked, FileContent, Filled, FilledFile, FilledInput, LeftOut, MAX_BYTES, MAX_FILES, Project,
+    fill,
+};
 
 /// What a blueprint declares, as far as a hookup cares: its typed inputs,
 /// its artifacts and the fields of its answer.
