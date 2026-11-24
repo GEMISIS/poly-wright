@@ -82,8 +82,17 @@
 //! size, and its first lines when it is text. An item's area told to show
 //! nothing is the item's form with every field, so an arrangement always
 //! compiles to something that can be opened.
+//!
+//! # What a model is told
+//!
+//! Every word above is a described component (the `described` submodule,
+//! read through [`described()`], [`grouped`] and [`component`]): what it
+//! shows, what it is for and what draws it. [`context`] makes the texts a
+//! panel builder and a decision model read from those entries and from an
+//! [`ArrangeModel`].
 
 mod compile;
+pub mod context;
 mod described;
 mod shown;
 
@@ -282,6 +291,15 @@ pub struct ArrangeKind {
     pub id: String,
     /// The name a person sees, in the singular.
     pub name: String,
+    /// What it is, in a sentence; empty when nobody said. Compiling reads
+    /// none of it: it is for whoever is told about the kind
+    /// ([`context::kinds_text`]).
+    pub description: String,
+    /// How many items of it the project has, when somebody counted.
+    /// Compiling reads none of it, and a model of the project made to
+    /// compile against leaves it `None`: whoever tells a model about the
+    /// kinds ([`context::kinds_text`]) counts them first.
+    pub items: Option<usize>,
     /// Its pieces, in the order they are shown.
     pub pieces: Vec<Piece>,
 }
@@ -310,6 +328,10 @@ pub struct ArrangeAgent {
     pub name: String,
     /// The pieces it makes, each as its kind's id and the piece's name.
     pub makes: Vec<(String, String)>,
+    /// What it takes in to make them, each as a kind's id and the name of
+    /// one piece of it, or `None` for the kind's items as a whole.
+    /// Compiling reads none of it ([`context::agents_text`] does).
+    pub reads: Vec<(String, Option<String>)>,
 }
 
 /// One thing wrong with an arrangement, in the arrangement's own words,

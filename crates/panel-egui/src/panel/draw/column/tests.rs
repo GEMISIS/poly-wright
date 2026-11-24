@@ -35,11 +35,13 @@ fn model() -> ArrangeModel {
                 Piece::new("content", picture, PieceSource::Part),
                 field("rights_notes", DataType::LongText),
             ],
+            ..ArrangeKind::default()
         }],
         agents: vec![ArrangeAgent {
             id: "brand-asset-maker".to_owned(),
             name: "Brand Asset Maker".to_owned(),
             makes: vec![("brand_asset".to_owned(), "content".to_owned())],
+            ..ArrangeAgent::default()
         }],
         commands: Vec::new(),
     }

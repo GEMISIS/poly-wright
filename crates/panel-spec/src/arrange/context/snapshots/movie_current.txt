@@ -1,0 +1,25 @@
+id: storyboard
+title: Storyboard
+description: Pick a beat, write it, board its shots
+layout: columns
+areas:
+  - list: beat
+    as: table
+    show:
+      - name
+      - act
+      - status
+  - item: beat
+    show:
+      - summary
+      - screenplay
+  - layout: rows
+    areas:
+      - list: frame
+        of: beat
+        as: gallery
+      - item: frame
+        show:
+          - image
+          - shot
+      - history: true

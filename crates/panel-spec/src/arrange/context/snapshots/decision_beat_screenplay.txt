@@ -1,0 +1,13 @@
+project: movie-demo. A little sci-fi movie about AI.
+kind: beat. One story beat of the movie.
+piece: screenplay (long text). The beat's scene in script format.
+sample values: (none yet)
+sibling pieces: name, act, status, summary, order
+
+candidates:
+- text.area: A few lines of plain text, in the item's form. Use for: Short notes, a summary, a description of a few sentences. Not for: Text someone writes at length and rereads (text.doc), or text a program reads (text.code).
+- text.doc: A document with a place of its own to write and to read. Use for: Prose written at length: a scene, a chapter, lyrics, an argument, a spec. Not for: A sentence or two (text.area).
+  Option format: How the text is laid out when read. One of: markdown, plain, screenplay.
+- text.code: Source text in a fixed-width face. Use for: Text a program reads: code, a config, a query, a shader. Not for: Prose (text.doc).
+  Option language: The language it is written in, such as rust, json or gdscript.
+- text.diagram: A flowchart drawn from Mermaid text. Use for: A text piece that holds a Mermaid diagram. Not for: Any text that is not a Mermaid diagram.

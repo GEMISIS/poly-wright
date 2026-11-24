@@ -318,11 +318,12 @@ fn project(pieces: Vec<Piece>) -> ArrangeModel {
             id: "thing".to_owned(),
             name: "Thing".to_owned(),
             pieces,
+            ..ArrangeKind::default()
         }],
         agents: vec![ArrangeAgent {
             id: "helper".to_owned(),
             name: "Helper".to_owned(),
-            makes: Vec::new(),
+            ..ArrangeAgent::default()
         }],
         commands: vec!["export".to_owned()],
     }

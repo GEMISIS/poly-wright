@@ -308,7 +308,8 @@ fn lines(info: &ComponentInfo) -> String {
 
 /// The components that can show `data`, as a model reads them: one entry
 /// each, the default first. It is the candidate list of the question a
-/// decision model is asked about a piece.
+/// decision model is asked about a piece
+/// ([`super::context::decision_text`]).
 pub fn candidates_text(data: &DataType) -> String {
     let entries: Vec<String> = candidates(data).into_iter().map(lines).collect();
     entries.join("\n")
@@ -364,7 +365,8 @@ const HEADINGS: [(Group, &str); 5] = [
 /// The components of `groups` as a model reads them: each group under a
 /// line saying what it is, one entry per component with its options, in
 /// the order they are described. The panel builder's `components` region
-/// is this for [`BUILDER_GROUPS`].
+/// is this for [`BUILDER_GROUPS`]; its other regions are made in
+/// [`super::context`].
 pub fn components_text(groups: &[Group]) -> String {
     let mut text = String::new();
     for (group, heading) in HEADINGS {

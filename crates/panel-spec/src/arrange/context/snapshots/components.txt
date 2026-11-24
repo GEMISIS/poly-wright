@@ -1,0 +1,25 @@
+Many items, a list's `as`:
+- table: Items as rows, their pieces as columns. Use for: Many items told apart and compared by a few short pieces: a name, a status, a number, a link. What a kind with no picture gets when `as` is left out. Not for: Items best recognised by a picture (gallery), or filed under paths (tree).
+  Option show: The pieces shown as columns, in order. A file piece's column says whether the file is made. The piece that names the items leads the row when it is not among them.
+- gallery: Items as thumbnails with a caption. Use for: A kind with an image file piece, picked by eye. What a kind with a picture gets when `as` is left out. Not for: A kind with no picture, or items compared by several values (table).
+  Option show: The first image file piece named is the thumbnail, and the first piece named that is no file is the caption.
+- tree: Items nested in folders that fold, by a path. Use for: Items filed under slash-separated paths, such as docs/guide/intro: files, sections of an outline, anything kept in folders. Not for: Items with no path, which would all sit at the top (table).
+  Option show: The first text piece named holds each item's path.
+- timeline: Items as clips on named lanes over a time ruler. Use for: Items placed in time, where the kind has the pieces `lane` (text), `start_ms` and `duration_ms` (numbers): clips, sections, scheduled things. Not for: A kind without those three pieces, whose items would all sit at the start of one lane (table).
+- graph: Items as nodes, the links between them as labelled edges. Use for: A kind whose items link to each other, where what matters is how they connect: steps that lead to steps, sources that cite sources. Not for: Items with no links among themselves, which would be loose nodes (table).
+One item's plain values, an item's `as`:
+- form: The picked item's plain values as a form, a labelled field each. Use for: Reading and editing an item, piece by piece. What an item gets when `as` is left out. Not for: A glance at an item that is mostly its picture and its name (card).
+  Option show: The pieces shown, in order. Each is drawn by the component its piece has: plain values together, and a piece with a surface of its own (a document, a picture, a sound) on that surface under them.
+- card: The picked item as a card: its picture when it has one, its name, then its plain values. Use for: An item recognised by its picture and name, with a few values under them. Not for: An item with many values to fill in, which read better as a form (form).
+  Option show: The pieces shown, in order. Each is drawn by the component its piece has: plain values together, and a piece with a surface of its own (a document, a picture, a sound) on that surface under them.
+Buttons:
+- make: A button that starts an agent, written `action: <agent id>`. It sits above the panel, says the agent's name, and works on the picked item of a kind the agent makes a piece of. Use for: An agent whose work is not one shown piece: one that works on a whole item, or on the project. Not for: An agent that makes a piece an item area shows. That piece already has its own button, added without being asked for.
+  Option action: The id of the agent, as the project's agents list it.
+- command: A button that runs one of the project's commands, written `action: <command id>`. It sits above the panel, says "Run" and the command's name, and shows how the run went. Use for: Something the project runs: a build, a test, an export. Not for: Work an agent does (make).
+  Option action: The id of the command, as the project's commands list it.
+- new: A button that makes a new item of a list's kind ("New note") and picks it. Every list has one without it being written; on a list `of` another kind the new item is linked to the picked item of that kind. Use for: Nothing to write: it comes with each list area. Not for: Making an item's content, which is an agent's work (make).
+The project itself, each an area of its own:
+- live: The project running, as it is now. Written as the word `live`. Use for: A project that runs and can be watched: an app, a site, a simulation. Not for: One item's file (an item area shows it), or a page the project keeps (web).
+- web: A web page the project already has, written `web: <path>`. Use for: Something no other component shows, which the project has a page for: a report, a custom viewer, a dashboard. Not for: Anything a list or an item area can show. No page is made for it: the path must be a page that is there.
+  Option web: The path of the page in the project, such as web/index.html.
+- history: What changed in the project, newest first: when, who and what. Written as the word `history`. Use for: Following what people and agents did, beside the work itself. Not for: The items themselves (a list).

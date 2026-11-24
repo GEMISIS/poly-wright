@@ -88,6 +88,12 @@ fn the_project_is_its_kinds_as_pieces_its_agents_and_its_commands() {
         "{:?}",
         model.agents[0].makes
     );
+    // What an agent takes in is told too, a kind as a whole when it
+    // names no slot of it; nobody counts items to compile.
+    assert_eq!(model.agents[0].reads, [("character".to_owned(), None)]);
+    let described = model.kinds.iter().find(|kind| !kind.description.is_empty());
+    assert!(described.is_some(), "{:?}", model.kinds);
+    assert!(model.kinds.iter().all(|kind| kind.items.is_none()));
     assert_eq!(model.commands, ["build"]);
 
     unit.rig.store.fail.set("load_kinds");

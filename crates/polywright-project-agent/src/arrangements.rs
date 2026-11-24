@@ -47,6 +47,10 @@ impl Service {
             .map(|kind| ArrangeKind {
                 id: kind.id.to_string(),
                 name: kind.name.clone(),
+                description: kind.description.clone(),
+                // Nothing a panel compiles to depends on how many items
+                // there are, so compiling doesn't pay to count them.
+                items: None,
                 pieces: kind.pieces(),
             })
             .collect();
@@ -62,6 +66,11 @@ impl Service {
                             .into_iter()
                             .map(|slot| (made.kind.to_string(), slot.name.clone()))
                     })
+                    .collect(),
+                reads: agent
+                    .consumes
+                    .iter()
+                    .map(|read| (read.kind.to_string(), read.slot.clone()))
                     .collect(),
                 id: agent.id,
                 name: agent.name,
