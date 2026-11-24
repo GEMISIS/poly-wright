@@ -12,10 +12,11 @@ use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, Provide
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
-    Backend, BackendError, BlueprintAgent, BoxFuture, CredentialError, CredentialProvider,
-    InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
-    RunFile, RunPart, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent,
-    TurnFailure, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    Backend, BackendError, BlueprintAgent, BoxFuture, ChildOutputs, CredentialError,
+    CredentialProvider, InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers,
+    Reasoner, ReasonerError, RunFile, RunOutputs, RunPart, RunStanding, StageTime, TaskAttachment,
+    TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnFailure, TurnOutcome, TurnRequest, TurnSink,
+    WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -34,7 +35,7 @@ pub enum FakeBackendCall {
     /// `probe`.
     Probe,
     /// `start`, with its request.
-    Start(TaskRequest),
+    Start(Box<TaskRequest>),
     /// `follow`.
     Follow {
         /// The task.
@@ -150,6 +151,10 @@ pub enum FakeBackendCall {
     },
     /// `run_parts`, with the run.
     RunParts(String),
+    /// `run_outputs`, with the run.
+    RunOutputs(String),
+    /// `child_outputs`, with the run it read below.
+    ChildOutputs(String),
     /// `agent_detail`, with the run.
     AgentDetail(String),
     /// `blueprints`, with the names asked about.
@@ -224,6 +229,10 @@ pub type WithdrawalReply = Result<bool, BackendError>;
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
 /// What `run_parts` answers.
 pub type RunPartsReply = Result<Vec<RunPart>, BackendError>;
+/// What `run_outputs` answers.
+pub type RunOutputsReply = Result<RunOutputs, BackendError>;
+/// What `child_outputs` answers.
+pub type ChildOutputsReply = Result<Vec<ChildOutputs>, BackendError>;
 /// What `blueprints` answers.
 pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
 /// What `installed_agents` answers.
@@ -265,6 +274,8 @@ struct Replies {
     progress: VecDeque<ProgressReply>,
     files: VecDeque<RunFileReply>,
     parts: VecDeque<RunPartsReply>,
+    outputs: VecDeque<RunOutputsReply>,
+    children: VecDeque<ChildOutputsReply>,
     blueprints: VecDeque<BlueprintsReply>,
     install_blueprint: VecDeque<DoneReply>,
     update_blueprint: VecDeque<DoneReply>,
@@ -498,6 +509,20 @@ impl FakeBackend {
         self
     }
 
+    /// Queue an answer for `run_outputs`; none queued, a run is finished
+    /// and handed back nothing.
+    pub fn on_run_outputs(&self, reply: RunOutputsReply) -> &Self {
+        self.replies().outputs.push_back(reply);
+        self
+    }
+
+    /// Queue an answer for `child_outputs`; none queued, a run has no runs
+    /// below it.
+    pub fn on_child_outputs(&self, reply: ChildOutputsReply) -> &Self {
+        self.replies().children.push_back(reply);
+        self
+    }
+
     fn store(&self) -> std::sync::MutexGuard<'_, blueprints::Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -602,7 +627,7 @@ impl Backend for FakeBackend {
         request: TaskRequest,
         sink: TaskSink,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        self.record(FakeBackendCall::Start(request.clone()));
+        self.record(FakeBackendCall::Start(Box::new(request.clone())));
         let script = self
             .scripts
             .lock()
@@ -819,6 +844,26 @@ impl Backend for FakeBackend {
     fn run_parts(&self, run_id: String) -> BoxFuture<'_, RunPartsReply> {
         self.record(FakeBackendCall::RunParts(run_id));
         let reply = next(&mut self.replies().parts, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn run_outputs(&self, run_id: String) -> BoxFuture<'_, RunOutputsReply> {
+        let nothing = Ok(RunOutputs {
+            run_id: run_id.clone(),
+            standing: RunStanding::Done,
+            answer: None,
+            artifacts: Vec::new(),
+            segment: 1,
+            segment_artifacts: Vec::new(),
+        });
+        self.record(FakeBackendCall::RunOutputs(run_id));
+        let reply = next(&mut self.replies().outputs, nothing);
+        Box::pin(async move { reply })
+    }
+
+    fn child_outputs(&self, run_id: String) -> BoxFuture<'_, ChildOutputsReply> {
+        self.record(FakeBackendCall::ChildOutputs(run_id));
+        let reply = next(&mut self.replies().children, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 

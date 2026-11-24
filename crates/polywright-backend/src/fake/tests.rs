@@ -31,6 +31,7 @@ fn ready() -> BackendStatus {
 
 fn request(task: &str) -> TaskRequest {
     TaskRequest {
+        inputs: Vec::new(),
         task: TaskId(task.to_string()),
         specialist: "coder".to_string(),
         title: "Add a button".to_string(),
@@ -143,7 +144,7 @@ async fn a_scripted_task_plays_its_events_before_start_resolves() {
     assert_eq!(seen.take(), events);
     assert_eq!(
         backend.calls(),
-        vec![FakeBackendCall::Start(request("task_1"))]
+        vec![FakeBackendCall::Start(Box::new(request("task_1")))]
     );
 
     // Later events go to the sink the task started with.
@@ -205,7 +206,7 @@ async fn a_refusing_script_fails_the_start_and_keeps_no_sink() {
     assert!(seen.is_empty());
     assert_eq!(
         backend.calls(),
-        vec![FakeBackendCall::Start(request("task_1"))]
+        vec![FakeBackendCall::Start(Box::new(request("task_1")))]
     );
 }
 
@@ -1094,4 +1095,66 @@ async fn the_model_a_stage_failed_on_is_none_until_queued_then_plays_in_order() 
         stage: "compose".to_string(),
     };
     assert_eq!(backend.calls(), vec![asked; 3]);
+}
+
+#[tokio::test]
+async fn a_run_s_outputs_and_the_outputs_below_it_are_scripted() {
+    let backend = FakeBackend::new(ready(), Vec::new());
+    // Nothing queued: a finished run that handed back nothing, with none
+    // below it.
+    let nothing = RunOutputs {
+        run_id: "run_1".to_string(),
+        standing: RunStanding::Done,
+        answer: None,
+        artifacts: Vec::new(),
+        segment: 1,
+        segment_artifacts: Vec::new(),
+    };
+    assert_eq!(
+        backend.run_outputs("run_1".to_string()).await,
+        Ok(nothing.clone())
+    );
+    assert_eq!(backend.child_outputs("run_1".to_string()).await, Ok(vec![]));
+    let image = crate::RunArtifact {
+        name: "image".to_string(),
+        mime_type: "image/png".to_string(),
+        path: "out/image.png".to_string(),
+        sha256: None,
+        size: Some(9),
+    };
+    let drawn = RunOutputs {
+        artifacts: vec![image],
+        segment_artifacts: vec!["image".to_string()],
+        ..nothing
+    };
+    let worker = ChildOutputs {
+        parent_id: "run_1".to_string(),
+        work_item: Some("walk_1".to_string()),
+        blueprint: "polywright-make-sprite".to_string(),
+        outputs: RunOutputs {
+            run_id: "run_a".to_string(),
+            ..drawn.clone()
+        },
+    };
+    let down = BackendError::Transport("reset".to_string());
+    backend
+        .on_run_outputs(Ok(drawn.clone()))
+        .on_child_outputs(Err(down.clone()))
+        .on_child_outputs(Ok(vec![worker.clone()]));
+    assert_eq!(backend.run_outputs("run_1".to_string()).await, Ok(drawn));
+    assert_eq!(backend.child_outputs("run_1".to_string()).await, Err(down));
+    assert_eq!(
+        backend.child_outputs("run_1".to_string()).await,
+        Ok(vec![worker])
+    );
+    assert_eq!(
+        backend.calls(),
+        vec![
+            FakeBackendCall::RunOutputs("run_1".to_string()),
+            FakeBackendCall::ChildOutputs("run_1".to_string()),
+            FakeBackendCall::RunOutputs("run_1".to_string()),
+            FakeBackendCall::ChildOutputs("run_1".to_string()),
+            FakeBackendCall::ChildOutputs("run_1".to_string()),
+        ]
+    );
 }

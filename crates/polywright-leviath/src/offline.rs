@@ -275,6 +275,30 @@ impl ResolveEnv for OfflineEnv {
     }
 }
 
+/// `written`, one `InputValueWrite` of the daemon's request, as Leviath's
+/// GraphQL door reads it into a raw value: the one member it carries, a
+/// list item by item and a record field by field.
+fn raw_input(written: &Value) -> RawInput {
+    let entries = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    if let Some(flag) = written["bool"].as_bool() {
+        RawInput::Bool(flag)
+    } else if let Some(number) = written["int"].as_i64() {
+        RawInput::Int(number)
+    } else if let Some(number) = written["float"].as_f64() {
+        RawInput::Float(number)
+    } else if written["list"].is_array() {
+        RawInput::List(entries(&written["list"]).iter().map(raw_input).collect())
+    } else if written["record"].is_array() {
+        let fields = entries(&written["record"]).into_iter().map(|field| {
+            let name = field["name"].as_str().unwrap_or_default().to_string();
+            (name, raw_input(&field["value"]))
+        });
+        RawInput::Record(fields.collect())
+    } else {
+        RawInput::Text(written["text"].as_str().unwrap_or_default().to_string())
+    }
+}
+
 /// `request`, launching `graph`, as Leviath's resolver takes it: the
 /// variables `spawn_request` would send under `window` and `key`, read
 /// into Leviath's own request type. Refused, before anything is resolved,
@@ -301,9 +325,8 @@ pub fn offline_request(
     let mut out = SpawnRequest::new(SpawnSource::Raw(Box::new(graph)));
     for input in spawn["inputs"].as_array().into_iter().flatten() {
         let name = input["name"].as_str().unwrap_or_default();
-        let text = input["value"]["text"].as_str().unwrap_or_default();
         out.inputs
-            .insert(name.to_string(), RawInput::Text(text.to_string()));
+            .insert(name.to_string(), raw_input(&input["value"]));
     }
     out.workdir = Some(request.workdir.clone());
     out.launch.unattended = match spawn["launch"]["unattended"]["all"] == true {

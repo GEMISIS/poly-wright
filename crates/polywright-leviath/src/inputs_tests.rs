@@ -23,6 +23,7 @@ pub fn coder() -> Value {
 
 pub fn request(graph: Value) -> TaskRequest {
     TaskRequest {
+        inputs: Vec::new(),
         task: TaskId("task_1".into()),
         specialist: "coder".into(),
         title: "Add a clear-done button".into(),
@@ -596,5 +597,244 @@ fn spawn_requests_match_leviath_s_schema() {
         bad["request"]["launch"] = launch;
         let error = check_spawn_variables(&bad).expect_err("refused");
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// A graph that declares one input of each type a hooked agent is given,
+/// as an installed blueprint reads back.
+pub fn typed_graph() -> Value {
+    json!({
+        "title": "frame-artist",
+        "inputs": [
+            { "name": "task", "type": { "kind": "text" } },
+            { "name": "style", "type": { "kind": "choice", "options": ["flat", "ink"] } },
+            { "name": "spec", "type": { "kind": "record", "fields": [
+                { "name": "width", "type": { "kind": "int" } },
+                { "name": "scale", "type": { "kind": "float" } },
+                { "name": "tile", "type": { "kind": "bool" } },
+            ] } },
+            { "name": "tags", "type": { "kind": "list", "item": { "kind": "text" } } },
+            { "name": "key_pose", "type": { "kind": "file", "accepts": ["image/*"] } },
+            { "name": "references",
+              "type": { "kind": "list", "item": { "kind": "file" } } },
+            { "name": "sheet", "type": { "kind": "path", "names": "file" } },
+            { "name": "project", "type": { "kind": "text" } },
+        ],
+    })
+}
+
+/// A file in the task's workspace, attached under `name`.
+pub fn attached(name: &str, region: Option<&str>) -> TaskAttachment {
+    TaskAttachment {
+        name: name.to_string(),
+        content: AttachmentContent::Path(format!("art/{name}")),
+        mime: "image/png".to_string(),
+        sha256: None,
+        region: region.map(str::to_string),
+        caption: None,
+    }
+}
+
+/// A start of [`typed_graph`], installed, with a value of every type.
+pub fn typed_request() -> TaskRequest {
+    let mut req = request(typed_graph());
+    req.constraints.clear();
+    req.acceptance.clear();
+    req.context = vec![("project".into(), "A storyboard.".into())];
+    req.blueprint = Some(polywright_backend::BlueprintRef {
+        name: "frame-artist".into(),
+        digest: "d1".into(),
+    });
+    req.attachments = vec![
+        attached("key.png", None),
+        attached("mira.png", Some("references")),
+        attached("tor.png", Some("references")),
+    ];
+    req.inputs = vec![
+        TaskInput::new("style", InputValue::Choice("ink".into())),
+        TaskInput::new(
+            "spec",
+            InputValue::record(&[
+                ("width", InputValue::Int(1920)),
+                ("scale", InputValue::float(0.5)),
+                ("tile", InputValue::Bool(false)),
+            ]),
+        ),
+        TaskInput::new(
+            "tags",
+            InputValue::List(vec![InputValue::text("night"), InputValue::text("rain")]),
+        ),
+        TaskInput::new("key_pose", InputValue::File("key.png".into())),
+        TaskInput::new("references", InputValue::files(&["mira.png", "tor.png"])),
+        TaskInput::new("sheet", InputValue::Path("art/sheet.png".into())),
+    ];
+    req
+}
+
+#[test]
+fn a_typed_value_is_written_as_its_one_member() {
+    let text = json!({ "text": "ink" });
+    for same in [
+        InputValue::text("ink"),
+        InputValue::Choice("ink".into()),
+        InputValue::File("ink".into()),
+        InputValue::Path("ink".into()),
+    ] {
+        assert_eq!(input_value(&same), Ok(text.clone()), "{same:?}");
+    }
+    assert_eq!(
+        input_value(&InputValue::Bool(true)),
+        Ok(json!({ "bool": true }))
+    );
+    assert_eq!(input_value(&InputValue::Int(-3)), Ok(json!({ "int": -3 })));
+    assert_eq!(
+        input_value(&InputValue::float(0.25)),
+        Ok(json!({ "float": 0.25 }))
+    );
+    let nested = InputValue::List(vec![InputValue::record(&[
+        ("id", InputValue::text("walk_1")),
+        ("index", InputValue::Int(1)),
+    ])]);
+    assert_eq!(
+        input_value(&nested),
+        Ok(json!({ "list": [{ "record": [
+            { "name": "id", "value": { "text": "walk_1" } },
+            { "name": "index", "value": { "int": 1 } },
+        ] }] }))
+    );
+    // JSON has no way to say it, at any depth.
+    let not_one = InputValue::float(f64::NAN);
+    assert_eq!(
+        input_value(&not_one),
+        Err("NaN is not a number".to_string())
+    );
+    for holding in [
+        InputValue::List(vec![not_one.clone()]),
+        InputValue::record(&[("scale", not_one)]),
+    ] {
+        assert!(input_value(&holding).is_err(), "{holding:?}");
+    }
+}
+
+#[test]
+fn typed_inputs_follow_the_text_ones_and_fit_leviath_s_schema() {
+    let req = typed_request();
+    let inputs = spawn_inputs(&req).unwrap();
+    assert_eq!(
+        inputs,
+        vec![
+            json!({ "name": "task", "value": { "text": "Add a clear-done button\n\nAdd a button that removes finished todos." } }),
+            json!({ "name": "project", "value": { "text": "A storyboard." } }),
+            json!({ "name": "style", "value": { "text": "ink" } }),
+            json!({ "name": "spec", "value": { "record": [
+                { "name": "scale", "value": { "float": 0.5 } },
+                { "name": "tile", "value": { "bool": false } },
+                { "name": "width", "value": { "int": 1920 } },
+            ] } }),
+            json!({ "name": "tags", "value": { "list": [{ "text": "night" }, { "text": "rain" }] } }),
+            json!({ "name": "key_pose", "value": { "text": "key.png" } }),
+            json!({ "name": "references", "value": { "list": [{ "text": "mira.png" }, { "text": "tor.png" }] } }),
+            json!({ "name": "sheet", "value": { "text": "art/sheet.png" } }),
+        ]
+    );
+    let variables = json!({ "request": spawn_request(&req, "w1", "k1").unwrap() });
+    assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    let sent = &variables["request"];
+    assert_eq!(
+        sent["source"],
+        json!({ "blueprint": { "name": "frame-artist", "digest": "d1" } })
+    );
+    assert_eq!(sent["inputs"], json!(inputs));
+    // Each file a value names rides as an attachment; one named in a list
+    // says its own region, which Leviath does not take from the input.
+    assert_eq!(
+        sent["attachments"],
+        json!([
+            { "name": "key.png", "mimeType": "image/png", "content": { "path": "art/key.png" } },
+            { "name": "mira.png", "mimeType": "image/png", "region": { "name": "references" },
+              "content": { "path": "art/mira.png" } },
+            { "name": "tor.png", "mimeType": "image/png", "region": { "name": "references" },
+              "content": { "path": "art/tor.png" } },
+        ])
+    );
+}
+
+#[test]
+fn a_typed_task_takes_the_place_of_the_title_and_instructions() {
+    let mut req = typed_request();
+    req.context.clear();
+    req.attachments.clear();
+    req.inputs = vec![TaskInput::new(
+        "task",
+        InputValue::text("Frame 12: the pier."),
+    )];
+    assert_eq!(
+        spawn_inputs(&req).unwrap(),
+        vec![json!({ "name": "task", "value": { "text": "Frame 12: the pier." } })]
+    );
+    // A graph that declares no inputs at all takes a task as text, and no
+    // typed one.
+    req.graph = json!({ "title": "Bare" });
+    let error = spawn_inputs(&req).unwrap_err();
+    assert_eq!(
+        error,
+        "The \"Bare\" graph declares no input named \"task\", so it cannot be given a value \
+         for it."
+    );
+}
+
+#[test]
+fn a_typed_input_the_request_cannot_carry_is_refused_before_it_is_sent() {
+    let undeclared = {
+        let mut req = typed_request();
+        req.inputs
+            .push(TaskInput::new("mood", InputValue::text("calm")));
+        req
+    };
+    let twice = {
+        let mut req = typed_request();
+        req.inputs
+            .push(TaskInput::new("style", InputValue::Choice("flat".into())));
+        req
+    };
+    let as_context_too = {
+        let mut req = typed_request();
+        req.inputs
+            .push(TaskInput::new("project", InputValue::text("Another.")));
+        req
+    };
+    let unattached = {
+        let mut req = typed_request();
+        req.attachments.remove(2);
+        req
+    };
+    let not_a_number = {
+        let mut req = typed_request();
+        req.inputs[1].value = InputValue::record(&[("scale", InputValue::float(f64::INFINITY))]);
+        req
+    };
+    for (req, refusal) in [
+        (
+            undeclared,
+            "The \"frame-artist\" graph declares no input named \"mood\", so it cannot be given \
+             a value for it.",
+        ),
+        (twice, "The input \"style\" is given twice."),
+        (
+            as_context_too,
+            "The input \"project\" is given twice: as context, and as a typed value.",
+        ),
+        (
+            unattached,
+            "The input \"references\" names the file \"tor.png\", which is not attached to the \
+             request.",
+        ),
+        (
+            not_a_number,
+            "The input \"spec\" cannot be sent: inf is not a number.",
+        ),
+    ] {
+        assert_eq!(spawn_inputs(&req), Err(refusal.to_string()));
+        assert_eq!(spawn_request(&req, "w", "k"), Err(refusal.to_string()));
     }
 }

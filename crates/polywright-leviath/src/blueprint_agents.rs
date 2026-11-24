@@ -7,6 +7,16 @@
 //! check what a start names. The graph is never sent: an installed agent
 //! starts by its name, exactly as installed, so PolyWright never changes
 //! its models or providers.
+//!
+//! What a blueprint asks for and hands back is read in full: each input's
+//! type with its detail (a choice's options, the mime types a file input
+//! accepts, what a path names, a list's item type, a record's fields),
+//! the places its value goes, and the files each output declares. They are
+//! written into the graph as Leviath's manifest writes them, where
+//! [`polywright_core::graph_inputs`] reads them back typed. A type is read
+//! four levels deep (the type, what it holds, what those hold, and a list's
+//! item below that), which holds a list of records of lists; anything
+//! nested deeper reads as its type's word alone.
 
 use std::time::Duration;
 
@@ -23,14 +33,53 @@ pub const AGENTS: &str = "query PolywrightInstalledAgents($after: Cursor) {
     cursor
     results {
       name digest version description entryStageName
-      inputs { name required description type { __typename } }
+      inputs {
+        name required description
+        binds { kind region template stage }
+        type {
+          ...PolywrightInputType
+          ... on ListInputTypeOutput {
+            item {
+              ...PolywrightInputType
+              ... on ListInputTypeOutput { item { ...PolywrightInputType } }
+              ... on RecordInputTypeOutput {
+                fields {
+                  name required description
+                  type {
+                    ...PolywrightInputType
+                    ... on ListInputTypeOutput { item { ...PolywrightInputType } }
+                  }
+                }
+              }
+            }
+          }
+          ... on RecordInputTypeOutput {
+            fields {
+              name required description
+              type {
+                ...PolywrightInputType
+                ... on ListInputTypeOutput { item { ...PolywrightInputType } }
+              }
+            }
+          }
+        }
+      }
+      output { artifacts { name mimeType required description } }
       stages {
         name mode description availableTools maxIterations
         model { models { model } effort }
         transitions { targetName condition }
+        output { artifacts { name mimeType required description } }
       }
     }
   }
+}
+
+fragment PolywrightInputType on InputType {
+  __typename
+  ... on ChoiceInputTypeOutput { options }
+  ... on FileInputTypeOutput { accepts }
+  ... on PathInputTypeOutput { names: kind mustExist }
 }";
 
 /// Remove an installed blueprint, pinned to the revision the user saw.
@@ -55,8 +104,33 @@ pub struct Agent {
     pub entry_stage_name: Option<String>,
     /// The inputs it declares.
     pub inputs: Vec<Input>,
+    /// The shape of its answer, unless a stage narrows it; `None` from an
+    /// answer without it, or a blueprint that declares none.
+    #[serde(default)]
+    pub output: Option<Output>,
     /// Its stages, in order.
     pub stages: Vec<Stage>,
+}
+
+/// The shape of an answer, as far as PolyWright reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Output {
+    /// The files the answer is expected to carry.
+    pub artifacts: Vec<DeclaredFile>,
+}
+
+/// One file an output declares.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeclaredFile {
+    /// The name the run hands it back under.
+    pub name: String,
+    /// The mime type or pattern it must be.
+    pub mime_type: String,
+    /// Whether the output is incomplete without it.
+    pub required: bool,
+    /// What it should contain.
+    pub description: Option<String>,
 }
 
 /// One input a blueprint declares.
@@ -71,14 +145,50 @@ pub struct Input {
     /// Its type, by the member of Leviath's `InputType` union.
     #[serde(rename = "type")]
     pub kind: Typename,
+    /// Where its value goes; none from an answer without them, and none
+    /// for a record's field, which is placed with its record.
+    #[serde(default)]
+    pub binds: Vec<Slot>,
 }
 
-/// A union member, by its name.
+/// A union member, by its name, with the detail its type carries.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Typename {
     /// Such as `TextInputTypeOutput`.
     #[serde(rename = "__typename")]
     pub typename: String,
+    /// A choice's options, in order.
+    #[serde(default)]
+    pub options: Option<Vec<String>>,
+    /// The mime types a file input accepts; empty accepts any.
+    #[serde(default)]
+    pub accepts: Option<Vec<String>>,
+    /// What a path input must name: `FILE`, `DIR` or `ANY`.
+    #[serde(default)]
+    pub names: Option<String>,
+    /// Whether a path input's path must exist when the run starts.
+    #[serde(default)]
+    pub must_exist: Option<bool>,
+    /// The type of a list's every item, where the read went that deep.
+    #[serde(default)]
+    pub item: Option<Box<Typename>>,
+    /// A record's fields, where the read went that deep.
+    #[serde(default)]
+    pub fields: Option<Vec<Input>>,
+}
+
+/// One place an input's value goes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Slot {
+    /// What the value sets, such as `REGION` or `STAGE_MODEL`.
+    pub kind: String,
+    /// The region a `REGION` slot fills.
+    pub region: Option<String>,
+    /// The text a `REGION` slot seeds, when it is not the value alone.
+    pub template: Option<String>,
+    /// The stage a stage slot sets.
+    pub stage: Option<String>,
 }
 
 /// One stage of a blueprint.
@@ -99,6 +209,10 @@ pub struct Stage {
     pub model: StageModel,
     /// Where it goes next.
     pub transitions: Vec<Transition>,
+    /// The shape of its answer, over the blueprint's; `None` from an
+    /// answer without it, or a stage that declares none.
+    #[serde(default)]
+    pub output: Option<Output>,
 }
 
 /// A stage's models.
@@ -167,6 +281,90 @@ fn type_word(typename: &str) -> String {
         .to_lowercase()
 }
 
+/// `kind` as a manifest writes a type: a table with its word under `kind`
+/// and, for the types that carry some, their detail (`options`, `accepts`,
+/// `names` and `must_exist`, `item`, `fields`).
+fn written_type(kind: &Typename) -> Value {
+    let mut written = Map::new();
+    written.insert("kind".into(), json!(type_word(&kind.typename)));
+    if let Some(options) = &kind.options {
+        written.insert("options".into(), json!(options));
+    }
+    if let Some(accepts) = &kind.accepts {
+        written.insert("accepts".into(), json!(accepts));
+    }
+    if let Some(names) = &kind.names {
+        written.insert("names".into(), json!(names.to_lowercase()));
+    }
+    if let Some(must_exist) = kind.must_exist {
+        written.insert("must_exist".into(), json!(must_exist));
+    }
+    if let Some(item) = &kind.item {
+        written.insert("item".into(), written_type(item));
+    }
+    if let Some(fields) = &kind.fields {
+        let fields: Vec<Value> = fields.iter().map(written_input).collect();
+        written.insert("fields".into(), json!(fields));
+    }
+    Value::Object(written)
+}
+
+/// `slot` as a manifest writes a bind: a table naming the region (and its
+/// template) or the stage setting it fills, or the bare word of a slot
+/// that names neither, such as `output_format`.
+fn written_bind(slot: &Slot) -> Value {
+    let word = slot.kind.to_lowercase();
+    match (&slot.region, &slot.stage) {
+        (Some(region), _) => {
+            let mut bind = Map::new();
+            bind.insert("region".into(), json!(region));
+            if let Some(template) = &slot.template {
+                bind.insert("template".into(), json!(template));
+            }
+            Value::Object(bind)
+        }
+        (None, Some(stage)) => json!({ word: stage }),
+        (None, None) => json!(word),
+    }
+}
+
+/// `input` as a manifest declares it. Its `binds` are written only when
+/// it has some.
+fn written_input(input: &Input) -> Value {
+    let mut written = json!({
+        "name": input.name,
+        "required": input.required,
+        "description": input.description.clone().unwrap_or_default(),
+        "type": written_type(&input.kind),
+    });
+    if !input.binds.is_empty() {
+        let binds: Vec<Value> = input.binds.iter().map(written_bind).collect();
+        written["binds"] = json!(binds);
+    }
+    written
+}
+
+/// `output` as a manifest writes it, the files it declares alone; `None`
+/// when it declares none.
+fn written_output(output: Option<&Output>) -> Option<Value> {
+    let artifacts = &output?.artifacts;
+    let files: Vec<Value> = artifacts
+        .iter()
+        .map(|file| {
+            let mut written = json!({
+                "name": file.name,
+                "mime_type": file.mime_type,
+                "required": file.required,
+            });
+            if let Some(description) = &file.description {
+                written["description"] = json!(description);
+            }
+            written
+        })
+        .collect();
+    (!files.is_empty()).then(|| json!({ "artifacts": files }))
+}
+
 /// `agent`'s graph, in the form PolyWright writes graphs in.
 pub fn graph(agent: &Agent) -> Value {
     let mut stages = Vec::new();
@@ -194,6 +392,9 @@ pub fn graph(agent: &Agent) -> Value {
         if let Some(turns) = stage.max_iterations {
             written.insert("max_iterations".into(), json!(turns));
         }
+        if let Some(output) = written_output(stage.output.as_ref()) {
+            written.insert("output".into(), output);
+        }
         stages.push(Value::Object(written));
         edges.extend(stage.transitions.iter().map(|edge| {
             json!({
@@ -203,18 +404,7 @@ pub fn graph(agent: &Agent) -> Value {
             })
         }));
     }
-    let inputs: Vec<Value> = agent
-        .inputs
-        .iter()
-        .map(|input| {
-            json!({
-                "name": input.name,
-                "required": input.required,
-                "description": input.description.clone().unwrap_or_default(),
-                "type": { "kind": type_word(&input.kind.typename) },
-            })
-        })
-        .collect();
+    let inputs: Vec<Value> = agent.inputs.iter().map(written_input).collect();
     let mut graph = json!({
         "title": agent.name,
         "stages": stages,
@@ -223,6 +413,9 @@ pub fn graph(agent: &Agent) -> Value {
     });
     if let Some(entry) = &agent.entry_stage_name {
         graph["entry"] = json!(entry);
+    }
+    if let Some(output) = written_output(agent.output.as_ref()) {
+        graph["output"] = output;
     }
     graph
 }

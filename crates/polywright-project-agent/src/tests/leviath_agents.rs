@@ -552,6 +552,7 @@ fn an_installed_agent_leviath_refuses_to_start_fails_and_never_goes_inline() {
     let (rig, _, _) = rig();
     let unit = rig.unit();
     let request = polywright_backend::TaskRequest {
+        inputs: Vec::new(),
         task: polywright_core::TaskId::generate(),
         specialist: "lint".to_string(),
         title: "Lint".to_string(),

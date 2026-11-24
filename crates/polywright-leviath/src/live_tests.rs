@@ -134,6 +134,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         serde_json::from_str(include_str!("../tests/fixtures/coder-graph.json")).expect("graph");
     let task = TaskId("task_live".into());
     let request = polywright_backend::TaskRequest {
+        inputs: Vec::new(),
         task: task.clone(),
         specialist: "coder".into(),
         title: "Add a clear-done button".into(),

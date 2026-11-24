@@ -5,7 +5,9 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use polywright_backend::{AttachmentContent, InteractionAnswer, TaskAttachment, TaskRequest};
+use polywright_backend::{
+    AttachmentContent, InputValue, InteractionAnswer, TaskAttachment, TaskInput, TaskRequest,
+};
 use polywright_core::{TaskId, graph_inputs};
 use serde_json::{Map, Value, json};
 
@@ -37,6 +39,54 @@ fn lines(items: &[String]) -> String {
         .join("\n")
 }
 
+/// One `InputValueWrite`: `value` as Leviath's `@oneOf` takes it, exactly
+/// one member. The declared type of the input decides how Leviath reads
+/// it, so a choice, a file's attachment name and a path all go as `text`,
+/// and a record goes as its fields by name.
+///
+/// A number that is not finite is refused: JSON cannot carry one.
+pub fn input_value(value: &InputValue) -> Result<Value, String> {
+    Ok(match value {
+        InputValue::Text(text)
+        | InputValue::Choice(text)
+        | InputValue::File(text)
+        | InputValue::Path(text) => json!({ "text": text }),
+        InputValue::Bool(flag) => json!({ "bool": flag }),
+        InputValue::Int(number) => json!({ "int": number }),
+        InputValue::Float(number) if number.0.is_finite() => json!({ "float": number.0 }),
+        InputValue::Float(number) => return Err(format!("{} is not a number", number.0)),
+        InputValue::List(items) => {
+            let items: Result<Vec<Value>, String> = items.iter().map(input_value).collect();
+            json!({ "list": items? })
+        }
+        InputValue::Record(fields) => {
+            let mut entries = Vec::new();
+            for (name, value) in fields {
+                entries.push(json!({ "name": name, "value": input_value(value)? }));
+            }
+            json!({ "record": entries })
+        }
+    })
+}
+
+/// The entry for the typed input `input` of `request`, refused when the
+/// request cannot carry it: a file it names is not among the request's
+/// attachments (Leviath would refuse it, after the request was sent), or
+/// a number in it is not one.
+fn typed_input(request: &TaskRequest, input: &TaskInput) -> Result<Value, String> {
+    let attached = |name: &&str| request.attachments.iter().any(|file| file.name == *name);
+    if let Some(missing) = input.value.attachments().into_iter().find(|n| !attached(n)) {
+        return Err(format!(
+            "The input \"{}\" names the file \"{missing}\", which is not attached to the \
+             request.",
+            input.name
+        ));
+    }
+    let value = input_value(&input.value)
+        .map_err(|error| format!("The input \"{}\" cannot be sent: {error}.", input.name))?;
+    Ok(json!({ "name": input.name, "value": value }))
+}
+
 /// The `inputs` of a spawn.
 ///
 /// `task` holds the title and the instructions, for a graph that declares
@@ -47,8 +97,15 @@ fn lines(items: &[String]) -> String {
 /// into the task text. Leviath refuses an input a graph does not declare,
 /// and so does this, before anything starts, naming the graph and the input.
 /// Empty values are left out, declared or not.
+///
+/// The request's typed inputs ([`TaskRequest::inputs`]) follow, each as
+/// its type is written ([`input_value`]), held to the same rule: the graph
+/// declares it. A typed `task` is the task's input, in place of the title
+/// and instructions. A name given twice, as a typed input and a context
+/// block or as two typed inputs, is refused.
 pub fn spawn_inputs(request: &TaskRequest) -> Result<Vec<Value>, String> {
     let declared = graph_inputs::names(&request.graph);
+    let typed = |name: &str| request.inputs.iter().any(|input| input.name == name);
     let task: Vec<String> = [&request.title, &request.instructions]
         .iter()
         .map(|part| part.trim().to_string())
@@ -66,21 +123,44 @@ pub fn spawn_inputs(request: &TaskRequest) -> Result<Vec<Value>, String> {
     );
     // The task goes in `task`, unless the graph declares inputs and that
     // is not one of them: an installed agent that takes its work otherwise.
-    let mut inputs = match graph_inputs::takes_task(&request.graph) {
+    let mut inputs = match graph_inputs::takes_task(&request.graph) && !typed("task") {
         true => vec![text_input("task", &task.join("\n\n"))],
         false => Vec::new(),
     };
+    let graph = request.graph["title"]
+        .as_str()
+        .unwrap_or(&request.specialist);
     for (name, text) in parts.into_iter().filter(|(_, text)| !text.is_empty()) {
         if name == "task" || !declared.contains(&name) {
-            let graph = request.graph["title"]
-                .as_str()
-                .unwrap_or(&request.specialist);
             return Err(format!(
                 "The \"{graph}\" graph declares no input named \"{name}\", so it cannot be \
                  given that context. Declare the input (with a region it binds to) in the graph."
             ));
         }
+        if typed(&name) {
+            return Err(format!(
+                "The input \"{name}\" is given twice: as context, and as a typed value."
+            ));
+        }
         inputs.push(text_input(&name, &text));
+    }
+    for (index, input) in request.inputs.iter().enumerate() {
+        if !declared.contains(&input.name) {
+            return Err(format!(
+                "The \"{graph}\" graph declares no input named \"{}\", so it cannot be given \
+                 a value for it.",
+                input.name
+            ));
+        }
+        if request
+            .inputs
+            .iter()
+            .take(index)
+            .any(|earlier| earlier.name == input.name)
+        {
+            return Err(format!("The input \"{}\" is given twice.", input.name));
+        }
+        inputs.push(typed_input(request, input)?);
     }
     Ok(inputs)
 }
@@ -287,4 +367,4 @@ pub fn answer_write(answer: &InteractionAnswer, options: &[String]) -> Result<Va
 
 #[cfg(test)]
 #[path = "inputs_tests.rs"]
-mod tests;
+pub(crate) mod tests;
