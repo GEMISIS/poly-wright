@@ -9,12 +9,15 @@ A image file is shown by one of:
 - image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
 - file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
 A image file held to sprite_animation@1 is shown by one of:
-- image.frames: A picture cut into frames, played. Use for: A picture that moves: a sprite sheet, an animation's frames. Not for: A single still picture (image).
+- image.frames: A picture cut into frames: its sheet as it is, over the frames played. Use for: A picture that moves: a sprite sheet, an animation's frames. Not for: A single still picture (image).
 - image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
 - file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
 A image file held to tile_sheet@1 is shown by one of:
 - image.tiles: A picture cut into named tiles, one card each. Use for: A sheet of separate small pictures picked one at a time: a tile set, an icon set. Not for: A single picture (image).
 - image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
+A application file held to tile_map@1 is shown by one of:
+- grid: A grid of cells drawn from a tile sheet. Use for: A map laid out in cells: a level, a board, a floor plan in tiles. Not for: A picture (image).
 - file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
 A audio file is shown by one of:
 - audio: A sound as a waveform, with play, step and scrub. Use for: Any sound: music, speech, an effect, a recording. Not for: A file that is not a sound (file).
