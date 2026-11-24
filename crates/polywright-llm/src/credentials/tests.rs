@@ -122,7 +122,10 @@ fn listed(secrets: &ProviderSecrets) -> Vec<(String, Option<String>)> {
 
 #[test]
 fn leviaths_file_wins_and_polywrights_own_fills_the_gaps() {
-    let home = home(Some("openrouter_api_key = \"or-file\"\n"), None);
+    // The order names the hidden provider: the user chose it.
+    let config = "openrouter_api_key = \"or-file\"\n[providers]\n\
+                  provider_order = [\"openrouter\", \"meta\"]\n";
+    let home = home(Some(config), None);
     let store = store();
     put(&store, "openrouter", "or-own");
     put(&store, "meta", "  meta-own\n");
@@ -157,6 +160,50 @@ fn leviaths_file_wins_and_polywrights_own_fills_the_gaps() {
         secrets.capability_cache,
         Some(home.path().join("model_capabilities.json"))
     );
+    assert_eq!(secrets.routing.provider_order, ["openrouter", "meta"]);
+    // Leviath's key for OpenRouter serves: PolyWright's own was never read.
+    let keys: Vec<String> = creds
+        .all_keys()
+        .iter()
+        .map(|key| key.expose().to_string())
+        .collect();
+    assert_eq!(keys, ["or-file", "meta-own"]);
+}
+
+/// Credentials over `home` and `store` that count each time the store is
+/// opened, which every read of one of PolyWright's own items does once.
+fn counting(
+    home: &tempfile::TempDir,
+    store: &Arc<CredentialStore>,
+    vars: &[(&str, &str)],
+) -> (LayeredCredentials, Arc<AtomicUsize>) {
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    let held = Arc::clone(store);
+    let creds = LayeredCredentials::new(
+        scope(home, true),
+        Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&held))
+        }),
+        env(vars),
+        None,
+    );
+    (creds, opens)
+}
+
+#[test]
+fn a_provider_leviath_serves_leaves_polywrights_own_items_unread() {
+    let home = home(Some("openrouter_api_key = \"or-file\"\n"), None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    put(&store, "meta", "meta-own");
+    let (creds, opens) = counting(&home, &store, &[]);
+    let secrets = creds.secrets().unwrap();
+    assert_eq!(
+        listed(&secrets),
+        [("openrouter".to_string(), Some("or-file".to_string()))]
+    );
     assert!(
         secrets.routing.provider_order.is_empty(),
         "no provider is assumed when the config names none"
@@ -166,7 +213,185 @@ fn leviaths_file_wins_and_polywrights_own_fills_the_gaps() {
         .iter()
         .map(|key| key.expose().to_string())
         .collect();
-    assert_eq!(keys, ["or-file", "or-own", "meta-own"]);
+    assert_eq!(keys, ["or-file"]);
+    // The hidden provider nobody chose is not read for a report either.
+    assert_eq!(
+        creds.provider_status("meta"),
+        ProviderCredential::Missing {
+            detail: "No Meta key found: none in Leviath's settings, META_AI_API_KEY is not set, \
+                     and none saved in PolyWright."
+                .to_string()
+        }
+    );
+    assert_eq!(
+        opens.load(Ordering::SeqCst),
+        0,
+        "the store was never opened"
+    );
+    // Asked for by name, its key is read.
+    assert_eq!(creds.provider_key("meta").unwrap().expose(), "meta-own");
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_shown_provider_leviath_lacks_is_read_only_when_the_order_names_it() {
+    // Leviath serves from another provider's key, and names no order.
+    let vars = [("META_AI_API_KEY", "meta-env")];
+    let home_plain = home(None, None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    let (creds, opens) = counting(&home_plain, &store, &vars);
+    assert_eq!(
+        listed(&creds.secrets().unwrap()),
+        [("meta".to_string(), Some("meta-env".to_string()))]
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 0);
+
+    // The order names it: it can serve the turn, so its own key is read.
+    let ordered = home(
+        Some("[providers]\nprovider_order = [\"openrouter\"]\n"),
+        None,
+    );
+    let (creds, opens) = counting(&ordered, &store, &vars);
+    assert_eq!(
+        listed(&creds.secrets().unwrap()),
+        [
+            ("meta".to_string(), Some("meta-env".to_string())),
+            ("openrouter".to_string(), Some("or-own".to_string())),
+        ]
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_read_the_store_refused_is_kept_until_refreshed() {
+    let home = home(None, None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    lock(&store, "openrouter");
+    let (creds, opens) = counting(&home, &store, &[]);
+    for _ in 0..2 {
+        assert!(matches!(
+            creds.provider_status("openrouter"),
+            ProviderCredential::StoreUnavailable { detail } if detail.contains("the keychain is locked")
+        ));
+        assert!(creds.secrets().is_err());
+    }
+    assert_eq!(opens.load(Ordering::SeqCst), 1, "asked once");
+    // The user's own Check again reads it afresh.
+    creds.refresh();
+    assert_eq!(creds.provider_key("openrouter").unwrap().expose(), "or-own");
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+}
+
+/// Credentials whose first read of the store waits until the sender it
+/// comes with is sent to, as a consent prompt nobody answers would; reads
+/// after it answer at once. Reads are given up on after 10 ms.
+fn stuck(
+    home: &tempfile::TempDir,
+    store: &Arc<CredentialStore>,
+) -> (
+    LayeredCredentials,
+    Arc<AtomicUsize>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    let held = Arc::clone(store);
+    let creds = LayeredCredentials::new(
+        scope(home, false),
+        Box::new(move || {
+            if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                let _ = released.lock().unwrap().recv();
+            }
+            Ok(Arc::clone(&held))
+        }),
+        env(&[]),
+        None,
+    )
+    .giving_up_after(Duration::from_millis(10))
+    .slow_after(Duration::from_millis(1), "macos");
+    (creds, opens, release)
+}
+
+/// Wait until the thread of a read that was given up on has ended: it
+/// holds the only other handle on what is kept.
+fn read_ended(creds: &LayeredCredentials) {
+    polywright_testkit::wait_until("the read's thread to end", &mut || {
+        Arc::strong_count(&creds.own) == 1
+    });
+}
+
+#[test]
+fn a_read_that_does_not_return_is_given_up_on_and_said_once() {
+    let _t = polywright_testkit::tracing_guard();
+    let home = home(None, None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    let (creds, opens, release) = stuck(&home, &store);
+    let (heard, announce) = listener();
+    creds.announce_slow_reads(announce);
+    let gave_up = gave_up_text(&format!("{OWN}, provider/openrouter"), "macos");
+    // The turn is not held: with nothing else to run on, it is told why.
+    for _ in 0..2 {
+        assert_eq!(
+            creds.secrets(),
+            Err(CredentialError::StoreUnavailable(format!(
+                "the read of {OWN}, provider/openrouter was not answered within 0 seconds"
+            )))
+        );
+    }
+    let said = |heard: &Arc<Mutex<Vec<String>>>| {
+        let heard = heard.lock().unwrap();
+        heard.iter().filter(|text| **text == gave_up).count()
+    };
+    assert_eq!(said(&heard), 1, "said once, and not waited for again");
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    // The prompt is answered at last: what it read serves the next turn.
+    release.send(()).unwrap();
+    read_ended(&creds);
+    assert_eq!(creds.provider_key("openrouter").unwrap().expose(), "or-own");
+    assert_eq!(opens.load(Ordering::SeqCst), 1, "not read again");
+    assert_eq!(said(&heard), 1);
+}
+
+#[test]
+fn a_late_answer_does_not_undo_a_refresh() {
+    let _t = polywright_testkit::tracing_guard();
+    let home = home(None, None);
+    let store = store();
+    put(&store, "openrouter", "or-old");
+    let (creds, opens, release) = stuck(&home, &store);
+    // Nobody listens: giving up is still an answer.
+    assert!(matches!(
+        creds.provider_key("openrouter"),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    creds.refresh();
+    release.send(()).unwrap();
+    read_ended(&creds);
+    assert!(creds.own_kept().kept.is_empty(), "what it read is not kept");
+    put(&store, "openrouter", "or-new");
+    assert_eq!(creds.provider_key("openrouter").unwrap().expose(), "or-new");
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn giving_up_is_said_in_the_words_for_the_system() {
+    assert_eq!(
+        gave_up_text("dev.polywright.app, provider/openrouter", "macos"),
+        "The keychain did not answer for a model provider's key (dev.polywright.app, \
+         provider/openrouter), so PolyWright is going on without it. To use that key, approve \
+         the macOS prompt; your next message picks it up."
+    );
+    assert_eq!(
+        gave_up_text("item", "linux"),
+        "The OS credential store did not answer for a model provider's key (item), so \
+         PolyWright is going on without it. To use that key, approve the system prompt; your \
+         next message picks it up."
+    );
 }
 
 #[test]
@@ -467,7 +692,8 @@ fn storing_writes_polywrights_own_item_and_forgetting_removes_it() {
 
 #[test]
 fn every_key_and_token_is_listed_for_scrubbing() {
-    let config = "openrouter_api_key = \"or-file\"\n[providers]\ncodex_enabled = true\n";
+    let config = "openrouter_api_key = \"or-file\"\n[providers]\ncodex_enabled = true\n\
+                  provider_order = [\"meta\"]\n";
     let home = home(
         Some(config),
         Some(&format!("{{\"providers\":{{\"codex\":{}}}}}", grant(None))),
@@ -718,7 +944,7 @@ fn polywrights_own_keys_are_read_from_the_store_once_until_refreshed() {
     );
     let first = creds.secrets().unwrap();
     let reads = opens.load(Ordering::SeqCst);
-    assert_eq!(reads, 2, "openrouter and meta, once each");
+    assert_eq!(reads, 1, "openrouter once, and the hidden provider never");
     assert_eq!(creds.secrets().unwrap(), first);
     assert_eq!(opens.load(Ordering::SeqCst), reads, "nothing read again");
     // Changed elsewhere: unseen until refreshed.

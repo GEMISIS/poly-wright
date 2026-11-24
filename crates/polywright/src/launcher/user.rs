@@ -176,8 +176,11 @@ impl Launcher {
 
     /// The user's own Check again: check the task runner, give a Leviath
     /// that can serve every key only PolyWright's own item keeps, checking
-    /// it again when it took one, and report.
+    /// it again when it took one, and report. What the credential store
+    /// answered before is dropped first: a read it refused is kept, and
+    /// this is how the user has it asked again.
     pub(super) fn check_again(&self) -> Vec<LauncherEvent> {
+        self.parts.credentials.refresh();
         self.recheck();
         commands::offer_and_recheck(&LauncherOps(self), None);
         self.reread();

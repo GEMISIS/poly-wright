@@ -102,7 +102,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     );
     assert_eq!(
         (question.door, question.category, question.impact),
-        (Door::TwoWay, DecisionCategory::Design, Impact::Low)
+        (Door::TwoWay, DecisionCategory::Design, Impact::High)
     );
     h.turn_finished();
     h.next("the thinking activity to finish", &|e| {

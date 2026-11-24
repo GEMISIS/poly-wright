@@ -27,13 +27,26 @@
 //! ([`CredentialProvider::announce_slow_reads`]), a read still waiting after
 //! [`SLOW_READ`] is announced, in words that say to approve the prompt.
 //!
+//! So a prompt nobody answers never holds a turn, PolyWright's own items
+//! are read sparingly:
+//! - only for a provider that can serve: one Leviath's settings do not
+//!   already hold, and, once those settings give a turn a provider it can
+//!   run on, only one Leviath's provider order names (`read_for_turn`);
+//! - never for a hidden provider, unless the user chose it: Leviath's
+//!   provider order names it, or its key is asked for by name;
+//! - once: what a read answered is kept, a refusal included, until
+//!   [`CredentialProvider::refresh`];
+//! - within [`READ_LIMIT`]: a read still out by then is given up on, said
+//!   once, and the turn goes on without that provider. What it answers
+//!   later is kept for the next turn.
+//!
 //! Every store, the environment and Leviath's keychain are injected, so tests
 //! drive this module against keyring-core's mock store, Leviath's memory
 //! store, a temporary Leviath home and a fake environment.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use keyring_core::CredentialStore;
@@ -55,8 +68,8 @@ use crate::POLYWRIGHT_SERVICE;
 
 mod stores;
 
-pub use stores::slow_read_text;
 use stores::{Watch, WatchedStore, delete_password, get_password, set_password};
+pub use stores::{gave_up_text, slow_read_text};
 
 /// Reads one environment variable: its value, or `None` when it is unset.
 pub type EnvReader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -75,6 +88,25 @@ pub type LeviathKeychain =
 /// announced as possibly waiting on a prompt. A read the OS lets through
 /// takes milliseconds; a prompt waits on a person.
 pub const SLOW_READ: Duration = Duration::from_millis(300);
+
+/// How long a read of one of PolyWright's own items may take before it is
+/// given up on: long enough to answer a prompt one is looking at, short
+/// enough that a turn nobody is watching still runs.
+pub const READ_LIMIT: Duration = Duration::from_secs(20);
+
+/// What a read of one of PolyWright's own items answered: the key, `None`
+/// for no item, or why the store could not be read.
+type OwnRead = Result<Option<Secret>, String>;
+
+/// PolyWright's own keys as last read.
+#[derive(Default)]
+struct Own {
+    /// What each provider's read answered, a refusal included.
+    kept: BTreeMap<String, OwnRead>,
+    /// Bumped whenever what is kept is dropped, so a read begun before
+    /// then does not put back what it found.
+    epoch: u64,
+}
 
 /// The providers that sign in through a browser rather than take a key.
 const SIGN_INS: [&str; 2] = [
@@ -136,16 +168,21 @@ impl CredsScope {
 /// the OS credential store.
 pub struct LayeredCredentials {
     scope: CredsScope,
-    open: StoreOpener,
+    /// Shared with each read's own thread, which may outlive a read that
+    /// was given up on.
+    open: Arc<StoreOpener>,
     env: EnvReader,
     leviath_keychain: Option<LeviathKeychain>,
     /// Who hears of a slow read, once someone asked to.
     announce: Mutex<Option<SlowRead>>,
-    /// PolyWright's own keys as last read, by provider: `None` for one known
-    /// to have none.
-    own: Mutex<BTreeMap<String, Option<Secret>>>,
+    /// PolyWright's own keys as last read, by provider; shared with each
+    /// read's own thread.
+    own: Arc<Mutex<Own>>,
     /// How long a read takes before it is announced.
     slow_after: Duration,
+    /// How long a read of PolyWright's own item takes before it is given
+    /// up on.
+    read_limit: Duration,
     /// The operating system, as [`std::env::consts::OS`] names it, for what
     /// an announcement calls the store.
     os: &'static str,
@@ -181,13 +218,23 @@ impl LayeredCredentials {
     ) -> Self {
         Self {
             scope,
-            open,
+            open: Arc::new(open),
             env,
             leviath_keychain,
             announce: Mutex::new(None),
-            own: Mutex::new(BTreeMap::new()),
+            own: Arc::new(Mutex::new(Own::default())),
             slow_after: SLOW_READ,
+            read_limit: READ_LIMIT,
             os: std::env::consts::OS,
+        }
+    }
+
+    /// These credentials, giving up on a read of PolyWright's own item
+    /// that takes longer than `limit`; for tests.
+    pub fn giving_up_after(self, limit: Duration) -> Self {
+        Self {
+            read_limit: limit,
+            ..self
         }
     }
 
@@ -278,32 +325,119 @@ impl LayeredCredentials {
 
     /// PolyWright's own key for `provider`, `None` when there is none, or
     /// why the store could not be read. Read from the OS store once and kept
-    /// until [`CredentialProvider::refresh`]; a store or forget through these
-    /// credentials keeps the kept copy right. A failed read is not kept.
-    fn own(&self, provider: &str) -> Result<Option<Secret>, String> {
-        if let Some(kept) = self.own_kept().get(provider) {
-            return Ok(kept.clone());
-        }
-        let service = self.scope.own_service();
+    /// until [`CredentialProvider::refresh`], a failed read too, so a store
+    /// that refuses is asked once; a store or forget through these
+    /// credentials keeps the kept copy right.
+    ///
+    /// The read runs on a thread of its own and is waited for at most
+    /// [`READ_LIMIT`]. One still out by then is given
+    /// up on: that is kept as the answer and announced, so it is said once.
+    /// When the read does return (the user answered the prompt), what it
+    /// found replaces it, for the next turn.
+    fn own(&self, provider: &str) -> OwnRead {
+        let epoch = {
+            let own = self.own_kept();
+            if let Some(kept) = own.kept.get(provider) {
+                return kept.clone();
+            }
+            own.epoch
+        };
+        let service = self.scope.own_service().to_string();
         let account = provider_account(provider);
         let what = format!("{service}, {account}");
-        let read = self.watch().read(&what, &|| {
-            let store = (self.open)()?;
-            get_password(store.as_ref(), service, &account)
+        let (send, done) = mpsc::channel::<OwnRead>();
+        let (open, own) = (Arc::clone(&self.open), Arc::clone(&self.own));
+        let name = provider.to_string();
+        std::thread::spawn(move || {
+            let read = open().and_then(|store| get_password(store.as_ref(), &service, &account));
+            {
+                let mut own = own.lock().unwrap_or_else(PoisonError::into_inner);
+                if own.epoch == epoch {
+                    own.kept.insert(name, read.clone());
+                }
+            }
+            // Nobody waits any more once the read was given up on.
+            let _ = send.send(read);
         });
-        if let Ok(found) = &read {
-            self.own_kept().insert(provider.to_string(), found.clone());
+        let watch = self.watch();
+        let limit = self.read_limit;
+        watch.read(&what, &|| {
+            done.recv_timeout(limit)
+                .unwrap_or_else(|_| self.gave_up(provider, &what, &watch))
+        })
+    }
+
+    /// Give up on the read of `provider`'s own item, `what`: say so, and
+    /// keep that as its answer unless the read came back just now.
+    fn gave_up(&self, provider: &str, what: &str, watch: &Watch) -> OwnRead {
+        let limit = self.read_limit.as_secs();
+        tracing::warn!(
+            what,
+            limit,
+            "a read from the OS credential store was given up on"
+        );
+        if let Some(announce) = &watch.announce {
+            announce(gave_up_text(what, watch.os));
         }
-        read
+        let unanswered = Err(format!(
+            "the read of {what} was not answered within {limit} seconds"
+        ));
+        self.own_kept()
+            .kept
+            .entry(provider.to_string())
+            .or_insert(unanswered)
+            .clone()
     }
 
     /// PolyWright's own keys as last read, locked.
-    fn own_kept(&self) -> MutexGuard<'_, BTreeMap<String, Option<Secret>>> {
+    fn own_kept(&self) -> MutexGuard<'_, Own> {
         self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What is set up for `provider`, given layer A as `a`.
+    /// Drop what is kept for `provider`, or for every provider, so the
+    /// next read asks the store, and no read under way puts its answer back.
+    fn drop_kept(&self, provider: Option<&str>) {
+        let mut own = self.own_kept();
+        own.epoch += 1;
+        match provider {
+            Some(provider) => {
+                own.kept.remove(provider);
+            }
+            None => own.kept.clear(),
+        }
+    }
+
+    /// Layer A's providers as a turn lists them: a sign-in only while
+    /// signed in, by `grants`.
+    fn entries(a: &UserCreds, grants: Option<&ProviderAuthStore>) -> Vec<ProviderSecret> {
+        a.creds
+            .iter()
+            .filter(|creds| {
+                !signs_in(&creds.name) || grants.is_some_and(|g| g.get(&creds.name).is_some())
+            })
+            .map(|creds| ProviderSecret {
+                provider: creds.name.clone(),
+                api_key: stores::usable(creds.api_key.clone()),
+                base_url: creds.base_url.clone(),
+                options: creds.options.clone().into_iter().collect(),
+            })
+            .collect()
+    }
+
+    /// Layer A's sign-ins, read only when it has a provider that signs in.
+    fn grants_if_any(&self, a: &UserCreds) -> Option<ProviderAuthStore> {
+        a.creds
+            .iter()
+            .any(|creds| signs_in(&creds.name))
+            .then(|| self.grants(a))
+    }
+
+    /// What is set up for `provider`, given layer A as `a`. A hidden
+    /// provider the user did not choose (Leviath's provider order does not
+    /// name it) is whatever layer A says: its own item is not read for a
+    /// report.
     fn status_in(&self, a: &LayerA, provider: &str) -> ProviderCredential {
+        let mut chosen = false;
         if let Ok(a) = a {
             if let Some(origin) = a.origins.get(provider) {
                 return ProviderCredential::Key {
@@ -313,6 +447,12 @@ impl LayeredCredentials {
             if signs_in(provider) {
                 return self.sign_in_status(a, provider);
             }
+            chosen = a.defaults.provider_order.iter().any(|n| n == provider);
+        }
+        if providers::is_hidden(provider) && !chosen {
+            return ProviderCredential::Missing {
+                detail: self.missing(a, provider),
+            };
         }
         match self.own(provider) {
             Ok(Some(_)) => ProviderCredential::Key {
@@ -410,7 +550,7 @@ impl CredentialProvider for LayeredCredentials {
         let saved =
             (self.open)().and_then(|store| set_password(store.as_ref(), service, &account, value));
         // Whatever happened, the next read asks the store what it now holds.
-        self.own_kept().remove(provider);
+        self.drop_kept(Some(provider));
         saved.map(|()| KeyOrigin::PolyWrightKeychain).map_err(|error| {
             CredentialError::StoreUnavailable(format!(
                 "could not save the key in the OS credential store ({service}, {account}): {error}"
@@ -424,7 +564,7 @@ impl CredentialProvider for LayeredCredentials {
         let account = provider_account(provider);
         let deleted =
             (self.open)().and_then(|store| delete_password(store.as_ref(), service, &account));
-        self.own_kept().remove(provider);
+        self.drop_kept(Some(provider));
         deleted.map_err(|error| {
             CredentialError::StoreUnavailable(format!(
                 "could not delete the key in the OS credential store ({service}, {account}): \
@@ -435,11 +575,12 @@ impl CredentialProvider for LayeredCredentials {
 
     /// Read PolyWright's own keys from the OS store again on the next read.
     fn refresh(&self) {
-        self.own_kept().clear();
+        self.drop_kept(None);
     }
 
     /// Layer A's providers (a sign-in only while signed in), with
-    /// PolyWright's own keys filling the gaps, and Leviath's routing.
+    /// PolyWright's own keys filling the gaps a turn needs filled
+    /// (`read_for_turn`), and Leviath's routing.
     fn secrets(&self) -> Result<ProviderSecrets, CredentialError> {
         let a = self.layer_a();
         let mut secrets = ProviderSecrets {
@@ -448,27 +589,7 @@ impl CredentialProvider for LayeredCredentials {
         };
         match &a {
             Ok(a) => {
-                let grants = a
-                    .creds
-                    .iter()
-                    .any(|creds| signs_in(&creds.name))
-                    .then(|| self.grants(a));
-                secrets.entries = a
-                    .creds
-                    .iter()
-                    .filter(|creds| {
-                        !signs_in(&creds.name)
-                            || grants
-                                .as_ref()
-                                .is_some_and(|g| g.get(&creds.name).is_some())
-                    })
-                    .map(|creds| ProviderSecret {
-                        provider: creds.name.clone(),
-                        api_key: stores::usable(creds.api_key.clone()),
-                        base_url: creds.base_url.clone(),
-                        options: creds.options.clone().into_iter().collect(),
-                    })
-                    .collect();
+                secrets.entries = Self::entries(a, self.grants_if_any(a).as_ref());
                 secrets.routing = routing(a);
                 secrets.reread_cheaply = a.credential_store == CredentialStoreKind::File;
                 secrets.capability_cache = Some(a.capability_cache.clone());
@@ -476,14 +597,7 @@ impl CredentialProvider for LayeredCredentials {
             Err(error) => tracing::warn!(%error, "Leviath's settings could not be read"),
         }
         let mut unreadable = None;
-        for provider in own_providers() {
-            if secrets
-                .entries
-                .iter()
-                .any(|entry| entry.provider == provider)
-            {
-                continue;
-            }
+        for provider in read_for_turn(&secrets.entries, &secrets.routing.provider_order) {
             match self.own(provider) {
                 Ok(Some(key)) => secrets.entries.push(ProviderSecret {
                     provider: provider.to_string(),
@@ -501,28 +615,37 @@ impl CredentialProvider for LayeredCredentials {
         }
     }
 
-    /// Every key in either layer and every sign-in's tokens, hidden
-    /// providers included.
+    /// Every key Leviath's settings hold, every sign-in's tokens, and each
+    /// of PolyWright's own keys that was read or that a turn reads
+    /// (`read_for_turn`). An own key never read is not read for this: it
+    /// was never in memory, so it is in nothing there is to scrub.
     fn all_keys(&self) -> Vec<Secret> {
         let a = self.layer_a();
         let mut keys: Vec<Secret> = Vec::new();
+        let mut entries = Vec::new();
+        let mut order: &[String] = &[];
         if let Ok(a) = &a {
             keys.extend(
                 a.creds
                     .iter()
                     .filter_map(|creds| stores::usable(creds.api_key.clone())),
             );
-            if a.creds.iter().any(|creds| signs_in(&creds.name)) {
-                for (_, grant) in self.grants(a).entries() {
-                    let tokens = [grant.access_token, grant.refresh_token, grant.id_token];
-                    keys.extend(tokens.into_iter().filter_map(|t| stores::usable(Some(t))));
-                }
+            let grants = self.grants_if_any(a);
+            for (_, grant) in grants.iter().flat_map(ProviderAuthStore::entries) {
+                let tokens = [grant.access_token, grant.refresh_token, grant.id_token];
+                keys.extend(tokens.into_iter().filter_map(|t| stores::usable(Some(t))));
             }
+            entries = Self::entries(a, grants.as_ref());
+            order = &a.defaults.provider_order;
         }
+        for provider in read_for_turn(&entries, order) {
+            let _ = self.own(provider);
+        }
+        let own = self.own_kept();
         keys.extend(
-            own_providers()
-                .into_iter()
-                .filter_map(|provider| self.own(provider).ok().flatten()),
+            own.kept
+                .values()
+                .filter_map(|read| read.clone().ok().flatten()),
         );
         keys
     }
@@ -539,6 +662,26 @@ fn own_providers() -> Vec<&'static str> {
         .iter()
         .filter(|entry| entry.auth == ProviderAuth::ApiKey)
         .map(|entry| entry.id)
+        .collect()
+}
+
+/// The providers whose own item a turn reads, given the `entries` Leviath's
+/// settings list and its provider `order`. Never one Leviath already lists.
+/// One the order names is read, hidden or not: naming it there is the
+/// user's choice. Of the rest, none while the settings already give the
+/// turn a provider to run on (a key, or a sign-in), and otherwise every
+/// shown one; a hidden provider nobody chose is never read.
+fn read_for_turn(entries: &[ProviderSecret], order: &[String]) -> Vec<&'static str> {
+    let served = entries
+        .iter()
+        .any(|entry| entry.api_key.is_some() || signs_in(&entry.provider));
+    own_providers()
+        .into_iter()
+        .filter(|provider| !entries.iter().any(|entry| entry.provider == *provider))
+        .filter(|provider| {
+            order.iter().any(|named| named == provider)
+                || (!served && !providers::is_hidden(provider))
+        })
         .collect()
 }
 

@@ -53,6 +53,23 @@ pub fn slow_read_text(what: &str, os: &str) -> String {
     }
 }
 
+/// What giving up on a read of the item `what` names is announced with, in
+/// the words for `os`.
+pub fn gave_up_text(what: &str, os: &str) -> String {
+    match os {
+        "macos" => format!(
+            "The keychain did not answer for a model provider's key ({what}), so PolyWright is \
+             going on without it. To use that key, approve the macOS prompt; your next message \
+             picks it up."
+        ),
+        _ => format!(
+            "The OS credential store did not answer for a model provider's key ({what}), so \
+             PolyWright is going on without it. To use that key, approve the system prompt; \
+             your next message picks it up."
+        ),
+    }
+}
+
 /// Run `read`, calling `announce` (on a thread of its own) if it is still
 /// running after `after`.
 pub(crate) fn watched<T>(

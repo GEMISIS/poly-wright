@@ -1236,7 +1236,7 @@ pub(crate) fn ask_args(question: &str) -> Value {
         "recommended": 0,
         "door": "two_way",
         "category": "design",
-        "impact": "low"
+        "impact": "high"
     })
 }
 

@@ -49,9 +49,14 @@ impl Service {
     /// providers, and report again, then say whether it has a GitHub MCP
     /// server. With `gesture` (CheckSetup, the user's own Check again), a
     /// Leviath that can serve is first given every key only PolyWright's own
-    /// item keeps, and probed again when it took one.
+    /// item keeps, and probed again when it took one. The gesture also drops
+    /// what the credential store answered before: a read it refused is
+    /// kept, and this is how the user has it asked again.
     pub(crate) fn load_setup(self: &Arc<Self>, gesture: bool) {
         self.spawn(Box::new(move |service| {
+            if gesture {
+                service.credentials.refresh();
+            }
             service.emit(Event::Setup(service.setup_report(BackendStatus::Unknown)));
             service.probe_backend();
             if gesture && service.offer_own_keys() {
