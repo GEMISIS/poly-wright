@@ -160,6 +160,9 @@ pub(crate) struct Handed {
     /// task's record: for the media editor, what the picture it is handed
     /// is, when that is an enlarged copy ([`crate::media_edit`]).
     pub(crate) constraints: Vec<String>,
+    /// Whether the task films: its video stages are handed their frames
+    /// in a region of their own ([`crate::video_frames`]).
+    pub(crate) filming: bool,
 }
 
 impl Handed {
@@ -325,10 +328,11 @@ impl Service {
         if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
             return self.hand_edit(args, graph, copy).map_err(Unmade::from);
         }
-        let plan = self
-            .project_specialist(&args.specialist)
+        let agent = self.project_specialist(&args.specialist);
+        let plan = agent
+            .as_ref()
             .filter(|specialist| !specialist.produces.is_empty())
-            .map(|specialist| self.item_plan(&specialist, args, (graph, copy)))
+            .map(|specialist| self.item_plan(specialist, args, (graph, copy)))
             .transpose()?;
         let guide = plan
             .as_ref()
@@ -360,25 +364,38 @@ impl Service {
             let target = plan.as_ref().and_then(|plan| plan.target.clone());
             (target, job.slot.clone())
         });
-        if args.items.is_empty() {
+        let named = args
+            .items
+            .iter()
+            .map(|text| ItemKey::parse(text))
+            .collect::<Result<Vec<_>, _>>()?;
+        // A task that films is handed the item its clip is for and the
+        // items that link to it, whoever names them
+        // ([`crate::video_frames`]).
+        let filming = self.filming(agent.as_ref(), plan.as_ref(), graph);
+        let mut keys = named.clone();
+        for key in filming.iter().flat_map(|filming| filming.items()) {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        if keys.is_empty() {
             return Ok(Handed {
                 plan,
                 guide,
                 animation,
                 pieces,
+                filming: filming.is_some(),
                 ..Handed::default()
             });
         }
-        let keys = args
-            .items
-            .iter()
-            .map(|text| ItemKey::parse(text))
-            .collect::<Result<Vec<_>, _>>()?;
         let mut seen: BTreeSet<ItemKey> = keys.iter().cloned().collect();
         let mut text = String::new();
         // The items it names go first, then the ones they link to: what was
         // asked for is attached before its references.
         let (mut files, mut linked) = (Vec::new(), Vec::new());
+        // What the items handed link to: references, never frames.
+        let mut shown: Vec<ItemKey> = Vec::new();
         // A link its kind has and it leaves empty is said too: an empty
         // link is known, not an input that went missing.
         let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
@@ -388,6 +405,7 @@ impl Service {
             };
             for link in &item.refs {
                 let to = link.key();
+                shown.push(to.clone());
                 if seen.insert(to.clone()) {
                     let lead = format!("  - through {}: ", link.name);
                     self.gather(&to, &lead, &mut text, &mut linked);
@@ -401,7 +419,13 @@ impl Service {
         if let Some((target, slot)) = redrawn {
             files.retain(|(key, part)| Some(key) != target.as_ref() || part.slot != slot);
         }
-        let attached = self.attach(&files, graph, copy);
+        // A filming task's frames lead, and go in their own region.
+        let (files, frames) = match &filming {
+            Some(filming) => filming.arrange(files, &named, &shown),
+            None => (files, Vec::new()),
+        };
+        let mut attached = self.attach(&files, graph, copy);
+        crate::video_frames::place(&mut attached.files, &frames);
         attached.say_rest(&mut text);
         let attachments = attached.files;
         Ok(Handed {
@@ -413,6 +437,7 @@ impl Service {
             pieces,
             edit: None,
             constraints: Vec::new(),
+            filming: filming.is_some(),
         })
     }
 

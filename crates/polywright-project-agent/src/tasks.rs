@@ -616,6 +616,10 @@ impl Service {
             self.give_context(&task, what, &workdir, &mut context, &mut graph);
             crate::declared::declare_context(&mut graph, &context);
             crate::declared::declare_brief(&mut graph, &args.constraints, &args.acceptance);
+            // A stage that makes video sees its frames and no other picture.
+            if handed.filming {
+                crate::video_frames::hand_frames(&mut graph, &handed.attachments);
+            }
         }
         // However its context tools went, Leviath is sent no mark of
         // PolyWright's own.
