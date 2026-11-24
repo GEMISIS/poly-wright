@@ -14,7 +14,7 @@
 //! A kind made here gets a panel at once ([`Service::automatic_panel`]): a
 //! list of its items beside the selected one, with no agent run.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use panel_spec::arrange::{self, Area, ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement};
 use polywright_backend::tools::SetPanelArgs;
@@ -22,6 +22,8 @@ use polywright_core::kind::{COMMAND, KindCatalog, KindId};
 use polywright_core::panel::{PanelFile, PanelStorage};
 use polywright_core::panel_versions::ChangedBy;
 use polywright_core::project::MARKER_DIR;
+use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::store::StateStore;
 use polywright_core::worker::Event;
 use polywright_core::workspace::ViewSpec;
 
@@ -30,64 +32,100 @@ use crate::service::Service;
 /// The folder, under `.polywright/`, arrangements are kept in.
 pub(crate) const ARRANGEMENTS_DIR: &str = "arrangements";
 
-impl Service {
-    /// The project as an arrangement is compiled against: its own kinds,
-    /// each a list of pieces, the project's agents with the pieces each
-    /// makes, and its commands.
-    pub(crate) fn arrange_model(&self) -> Result<ArrangeModel, String> {
-        let kinds = self
-            .store
-            .load_kinds()
-            .map_err(|error| format!("PolyWright couldn't read this project's kinds: {error}"))?;
-        let (catalog, _) = KindCatalog::with_project(kinds);
-        let kinds: Vec<ArrangeKind> = catalog
-            .kinds()
-            .into_iter()
-            .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
-            .map(|kind| ArrangeKind {
-                id: kind.id.to_string(),
-                name: kind.name.clone(),
-                description: kind.description.clone(),
-                // Nothing a panel compiles to depends on how many items
-                // there are, so compiling doesn't pay to count them.
-                items: None,
-                pieces: kind.pieces(),
-            })
-            .collect();
-        let agents = self
-            .project_specialists()
-            .into_iter()
-            .map(|agent| ArrangeAgent {
-                makes: agent
-                    .produces
-                    .iter()
-                    .flat_map(|made| {
-                        made.slots(&catalog)
-                            .into_iter()
-                            .map(|slot| (made.kind.to_string(), slot.name.clone()))
-                    })
-                    .collect(),
-                reads: agent
-                    .consumes
-                    .iter()
-                    .map(|read| (read.kind.to_string(), read.slot.clone()))
-                    .collect(),
-                id: agent.id,
-                name: agent.name,
-            })
-            .collect();
-        let commands = KindId::new(COMMAND)
-            .ok()
-            .and_then(|kind| self.store.load_items(&kind).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|item| item.id.0)
-            .collect();
-        Ok(ArrangeModel {
-            kinds,
-            agents,
-            commands,
+/// The project in `store` as an arrangement is compiled against: its own
+/// kinds, each a list of pieces, its agents (`specialists`) with the
+/// pieces each makes, and its commands.
+pub fn arrange_model(
+    store: &dyn StateStore,
+    specialists: Vec<ProjectSpecialist>,
+) -> Result<ArrangeModel, String> {
+    let kinds = store
+        .load_kinds()
+        .map_err(|error| format!("PolyWright couldn't read this project's kinds: {error}"))?;
+    let (catalog, _) = KindCatalog::with_project(kinds);
+    let kinds: Vec<ArrangeKind> = catalog
+        .kinds()
+        .into_iter()
+        .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
+        .map(|kind| ArrangeKind {
+            id: kind.id.to_string(),
+            name: kind.name.clone(),
+            description: kind.description.clone(),
+            // Nothing a panel compiles to depends on how many items
+            // there are, so compiling doesn't pay to count them.
+            items: None,
+            pieces: kind.pieces(),
         })
+        .collect();
+    let agents = specialists
+        .into_iter()
+        .map(|agent| ArrangeAgent {
+            makes: agent
+                .produces
+                .iter()
+                .flat_map(|made| {
+                    made.slots(&catalog)
+                        .into_iter()
+                        .map(|slot| (made.kind.to_string(), slot.name.clone()))
+                })
+                .collect(),
+            reads: agent
+                .consumes
+                .iter()
+                .map(|read| (read.kind.to_string(), read.slot.clone()))
+                .collect(),
+            id: agent.id,
+            name: agent.name,
+        })
+        .collect();
+    let commands = KindId::new(COMMAND)
+        .ok()
+        .and_then(|kind| store.load_items(&kind).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| item.id.0)
+        .collect();
+    Ok(ArrangeModel {
+        kinds,
+        agents,
+        commands,
+    })
+}
+
+/// The panel the arrangement `id` of the project at `root` compiles to
+/// now, against the project as `store` has it: `None` when the project
+/// keeps no arrangement of that id (a panel written by hand), else the
+/// panel, or why its source doesn't read or compile. Nothing is saved: it
+/// is what an audit draws to see a panel as this build would make it,
+/// whatever the build that saved it made.
+pub fn arranged_panel(
+    root: &Path,
+    store: &dyn StateStore,
+    id: &str,
+) -> Option<Result<panel_spec::PanelSpec, String>> {
+    let path = root
+        .join(MARKER_DIR)
+        .join(ARRANGEMENTS_DIR)
+        .join(format!("{id}.yaml"));
+    let text = std::fs::read_to_string(path).ok()?;
+    let compiled = panel_spec::yaml::from_yaml::<Arrangement>(&text)
+        .map_err(|error| error.to_string())
+        .and_then(|arrangement| {
+            let specialists = store.load_specialists().unwrap_or_default();
+            let model = arrange_model(store, specialists)?;
+            arrange::compile(&arrangement, &model).map_err(|problems| {
+                let lines: Vec<String> = problems.iter().map(ToString::to_string).collect();
+                lines.join("\n")
+            })
+        });
+    Some(compiled)
+}
+
+impl Service {
+    /// The project as an arrangement is compiled against
+    /// ([`arrange_model`]), with its agents.
+    pub(crate) fn arrange_model(&self) -> Result<ArrangeModel, String> {
+        arrange_model(self.store.as_ref(), self.project_specialists())
     }
 
     /// Where the arrangement `id` is kept.

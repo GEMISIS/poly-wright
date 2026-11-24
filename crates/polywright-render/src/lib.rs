@@ -8,6 +8,19 @@
 //! ([`polywright_project_agent::StoreMedia`]), and what it shows read back
 //! through accesskit ([`listing`]).
 //!
+//! The project is only looked at: nothing is written into it, not even
+//! what measuring its sounds and clips would keep
+//! ([`Kept::only_in_memory`]), so an audit leaves a live run's project as
+//! the run left it.
+//!
+//! A panel is drawn as its file says, or, asked to ([`Project::arranged`]),
+//! as its arrangement compiles now: a panel kept as an arrangement is
+//! compiled again only when its kind changes, so its file may be what an
+//! older build made of it. An item can be picked for the lists that pick
+//! one of its kind ([`Bench::pick`]), and every tab that isn't open is
+//! there to be opened ([`unopened_tabs`]): a document's Write beside its
+//! Read, a sprite's states, a panel's own tabs.
+//!
 //! Headless here: the harness is built by the caller
 //! ([`Project::harness`] takes its builder), so `tools/render`, outside
 //! the workspace with egui_kittest's `wgpu` feature, renders the same
@@ -24,11 +37,12 @@ use panel_egui::{FrameOutput, PanelView, Registry, Theme};
 use panel_spec::Catalog;
 use panel_spec::presets::PresetLayers;
 use polywright_context::Store;
+use polywright_context::measure::kept::Kept;
 use polywright_context::transforms::Transforms;
 use polywright_core::item::projected::WithCore;
 use polywright_core::store::{FsStateStore, StateStore};
 use polywright_core::worker::ModelSnapshot;
-use polywright_project_agent::model_snapshot;
+use polywright_project_agent::{arranged_panel, model_snapshot};
 use polywright_ui::theme::{self, Appearance};
 
 mod host;
@@ -53,6 +67,11 @@ pub const SCROLL_STEPS: usize = 12;
 pub struct Project {
     /// The project folder.
     root: PathBuf,
+    /// What it keeps on disk, read as the worker reads it.
+    state: Arc<dyn StateStore>,
+    /// Whether a panel kept as an arrangement is drawn as that compiles
+    /// now, rather than as its file says.
+    arranged: bool,
     /// Its model store, as the worker opens it.
     store: Arc<Store>,
     /// What views need of the model besides slices.
@@ -72,11 +91,18 @@ impl Project {
                 root.display()
             ));
         }
+        // Only looked at: what is measured of it stays in memory.
+        Kept::only_in_memory(root);
         let state: Arc<dyn StateStore> = Arc::new(FsStateStore::new(root));
-        let store = Store::new(Arc::new(WithCore::new(state, MimeRegistry::builtin())));
+        let store = Store::new(Arc::new(WithCore::new(
+            Arc::clone(&state),
+            MimeRegistry::builtin(),
+        )));
         let model = model_snapshot(&store);
         Ok(Self {
             root: root.to_path_buf(),
+            state,
+            arranged: false,
             store: Arc::new(store),
             model: Arc::new(model),
             transforms: Arc::new(Transforms::new(Catalog::builtin())),
@@ -86,6 +112,14 @@ impl Project {
     /// The project folder.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The project, drawing each panel it keeps as an arrangement as that
+    /// compiles now (`arranged`), or every panel as its file says.
+    #[must_use]
+    pub fn arranged(mut self, arranged: bool) -> Self {
+        self.arranged = arranged;
+        self
     }
 
     /// The ids of its panels (`<id>.yaml` under [`PANELS_DIR`]), sorted.
@@ -104,8 +138,17 @@ impl Project {
         Ok(ids)
     }
 
-    /// The panel `id`, parsed from its file.
+    /// The panel `id`: compiled from its arrangement, when the project
+    /// keeps one and is drawn [`Project::arranged`]; else parsed from its
+    /// file.
     pub fn panel(&self, id: &str) -> Result<panel_spec::PanelSpec, String> {
+        let compiled = self
+            .arranged
+            .then(|| arranged_panel(&self.root, self.state.as_ref(), id))
+            .flatten();
+        if let Some(compiled) = compiled {
+            return compiled.map_err(|why| format!("{id}: its arrangement: {why}"));
+        }
         let path = self.root.join(PANELS_DIR).join(format!("{id}.yaml"));
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("can't read {}: {error}", path.display()))?;
@@ -116,6 +159,11 @@ impl Project {
     /// and its host over this project.
     pub fn bench(&self, id: &str) -> Result<Bench, String> {
         let spec = self.panel(id)?;
+        let picks: Vec<(String, String)> = spec
+            .selections
+            .iter()
+            .filter_map(|(name, decl)| Some((name.clone(), decl.kind.clone()?)))
+            .collect();
         let host = ProjectHost::new(
             &self.root,
             Arc::clone(&self.store),
@@ -139,6 +187,7 @@ impl Project {
             view,
             host,
             frames: Vec::new(),
+            picks,
         })
     }
 
@@ -182,6 +231,23 @@ pub struct Bench {
     pub host: ProjectHost,
     /// What the frames asked of the host, in order.
     pub frames: Vec<FrameOutput>,
+    /// The panel's selections that pick an item of a kind, each with the
+    /// kind.
+    picks: Vec<(String, String)>,
+}
+
+impl Bench {
+    /// Pick the item `key` (`<kind>/<id>`) wherever the panel picks one of
+    /// its kind, in place of the first: what its item areas then show.
+    /// Whether the panel picks one of that kind at all.
+    pub fn pick(&mut self, key: &str) -> bool {
+        let kind = key.split_once('/').map_or(key, |(kind, _)| kind);
+        let mut picked = false;
+        for (name, _) in self.picks.iter().filter(|(_, of)| of == kind) {
+            picked |= self.view.seed_selection(name, vec![key.to_owned()]);
+        }
+        picked
+    }
 }
 
 /// Run `harness` until it settles (or [`MAX_STEPS`] frames pass: a
@@ -201,6 +267,32 @@ pub fn tabs(harness: &Harness<'static, Bench>) -> Vec<(String, egui::Rect)> {
             )
         })
         .collect()
+}
+
+/// The tabs the panel shows now that aren't open, by title, in order: a
+/// panel's other tabs, a sprite's other states, and whichever of a
+/// document's Write and Read it isn't showing (the first of a set is not
+/// always the open one: a document opens on Read).
+pub fn unopened_tabs(harness: &Harness<'static, Bench>) -> Vec<String> {
+    harness
+        .query_all_by_role(Role::Tab)
+        .filter(|node| node.accesskit_node().toggled() != Some(egui::accesskit::Toggled::True))
+        .map(|node| node.accesskit_node().label().unwrap_or_default())
+        .collect()
+}
+
+/// Open the first tab titled `title` that isn't open, where it is now,
+/// and settle. Whether there was one.
+pub fn open_tab_titled(harness: &mut Harness<'static, Bench>, title: &str) -> bool {
+    let at = harness
+        .query_all_by_role(Role::Tab)
+        .filter(|node| node.accesskit_node().toggled() != Some(egui::accesskit::Toggled::True))
+        .find(|node| node.accesskit_node().label().as_deref() == Some(title))
+        .map(|node| node.rect().center());
+    if let Some(at) = at {
+        open_tab(harness, at);
+    }
+    at.is_some()
 }
 
 /// Open the tab at `at` (its rect's centre) and settle.

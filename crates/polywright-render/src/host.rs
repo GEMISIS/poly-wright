@@ -1,15 +1,20 @@
 //! The host a drawn panel asks: its model (each kind's schema, policy and
 //! items), its bindings resolved by the project's store, and its items'
-//! files read as its views ask for them, pictures uploaded to the drawing
-//! context the first time and kept for the frames after.
+//! files read as its views ask for them, pictures and a video's frames
+//! uploaded to the drawing context the first time and kept for the frames
+//! after. A picture is sampled as the app samples it
+//! ([`panel_egui::texture::sampling`]): pixel art with hard edges,
+//! anything else smoothed.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use egui::TextureId;
-use panel_egui::{PanelHost, ViewHost};
+use panel_egui::{FrameRequest, PanelHost, SurfaceKind, ViewHost, texture};
+use panel_spec::binding::{ItemRef, Source};
 use panel_spec::raster::Raster;
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, EditPolicy};
@@ -41,6 +46,8 @@ pub struct ProjectHost {
     pictures: RefCell<BTreeMap<(String, String), Shown>>,
     /// Each sound's timeline asked for, by item and slot.
     tracks: RefCell<BTreeMap<(String, String), Option<TrackInfo>>>,
+    /// Each video frame asked for, by item, slot and time.
+    frames: RefCell<BTreeMap<(String, String, u64), Shown>>,
 }
 
 impl ProjectHost {
@@ -62,6 +69,7 @@ impl ProjectHost {
             ctx: RefCell::new(None),
             pictures: RefCell::default(),
             tracks: RefCell::default(),
+            frames: RefCell::default(),
         }
     }
 
@@ -75,6 +83,60 @@ impl ProjectHost {
         }
         *known = Some(ctx.clone());
         self.pictures.borrow_mut().clear();
+        self.frames.borrow_mut().clear();
+    }
+
+    /// Whether the picture in `slot` of `item` is pixel art by its part's
+    /// spec, as the store resolves the item.
+    pub(crate) fn pixel_art(&self, item: &str, slot: &str) -> bool {
+        let binding = Binding::new(Source::Item(ItemRef::Key(item.to_owned())));
+        match self.resolve(&binding, &ViewState::default()) {
+            ModelSlice::Item { item } => texture::pixel_art(&item, slot),
+            _ => false,
+        }
+    }
+
+    /// `raster` uploaded to `ctx` as the texture `name`, sampled as
+    /// `pixel_art` and its size say, with its pixels.
+    fn upload(
+        ctx: &egui::Context,
+        name: String,
+        raster: Raster,
+        pixel_art: bool,
+    ) -> (egui::TextureHandle, Arc<Raster>) {
+        let size = [raster.width as usize, raster.height as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &raster.rgba());
+        let options = texture::sampling([raster.width, raster.height], pixel_art);
+        (texture::load(ctx, name, image, options), Arc::new(raster))
+    }
+
+    /// The frame `request` asks for, decoded by `decode` (the item, its
+    /// slot, the time) and uploaded now if it hasn't been: a video's, at
+    /// its playhead. A preview, a model and a page have nothing to show
+    /// headless, and neither has a video before there is a context to
+    /// upload to, or one whose frame doesn't decode.
+    pub(crate) fn frame_by(
+        &self,
+        request: &FrameRequest<'_>,
+        decode: &dyn Fn(&str, &str, u64) -> Option<Raster>,
+    ) -> Option<TextureId> {
+        let slot = request
+            .slot
+            .filter(|_| request.kind == SurfaceKind::Video)?;
+        let ctx = self.ctx.borrow().clone()?;
+        let (source, at) = (request.source, request.position_ms);
+        let key = (source.to_owned(), slot.to_owned(), at);
+        let mut frames = self.frames.borrow_mut();
+        let known = match frames.entry(key) {
+            Entry::Occupied(kept) => kept.into_mut(),
+            Entry::Vacant(room) => {
+                let name = format!("{source}#{slot}@{at}");
+                let decoded = decode(source, slot, at);
+                room.insert(decoded.map(|frame| Self::upload(&ctx, name, frame, false)))
+            }
+        };
+        let (texture, _) = known.as_ref()?;
+        Some(texture.id())
     }
 
     /// The items' files, read as asked for.
@@ -90,14 +152,13 @@ impl ProjectHost {
         let mut pictures = self.pictures.borrow_mut();
         let known = pictures.entry(key).or_insert_with(|| {
             let raster = self.media().picture(item, slot)?;
-            let size = [raster.width as usize, raster.height as usize];
-            let image = egui::ColorImage::from_rgba_unmultiplied(size, &raster.rgba());
-            let texture = ctx.load_texture(
+            let pixel_art = self.pixel_art(item, slot);
+            Some(Self::upload(
+                &ctx,
                 format!("{item}#{slot}"),
-                image,
-                egui::TextureOptions::NEAREST,
-            );
-            Some((texture, Arc::new(raster)))
+                raster,
+                pixel_art,
+            ))
         });
         known.clone()
     }
@@ -166,6 +227,14 @@ impl ViewHost for ProjectHost {
 
     fn duration_ms(&self, item: &str, slot: &str) -> Option<u64> {
         self.track(item, slot)?.duration_ms
+    }
+
+    /// A video's frame at its playhead, decoded from its file; nothing
+    /// else has a frame to show headless.
+    fn frame(&self, request: &FrameRequest<'_>) -> Option<TextureId> {
+        self.frame_by(request, &|item, slot, at| {
+            self.media().frame(item, slot, at)
+        })
     }
 }
 

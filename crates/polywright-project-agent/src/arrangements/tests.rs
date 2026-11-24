@@ -345,3 +345,35 @@ fn set_panel_is_a_tool_the_project_agent_calls() {
     let (said, failed) = result_of(&h.requests(2)[1], "c");
     assert!(!failed && said.starts_with("Made the panel"), "{said}");
 }
+
+#[test]
+fn a_kept_arrangement_is_compiled_as_this_build_would_with_nothing_saved() {
+    let unit = story();
+    let root = unit.service.project.root.clone();
+    let store = unit.service.store.as_ref();
+    let panel = |id: &str| super::arranged_panel(&root, store, id);
+    // A panel written by hand keeps no arrangement.
+    assert!(panel("shots").is_none());
+    unit.service
+        .save_arrangement(&shots(), ChangedBy::Agent, "made")
+        .unwrap();
+    let before = unit.service.panel_hash("shots");
+    let spec = panel("shots").unwrap().unwrap();
+    assert_eq!(spec.panel_id, "shots");
+    assert!(spec.component_in("shot_list").is_some());
+    assert_eq!(unit.service.panel_hash("shots"), before, "nothing is saved");
+
+    // A source that doesn't read, and one that doesn't fit the project.
+    let dir = root.join(".polywright").join(super::ARRANGEMENTS_DIR);
+    std::fs::write(dir.join("broken.yaml"), "id: [").unwrap();
+    assert!(panel("broken").unwrap().is_err());
+    let scenes = arrangement("scenes", vec![Area::list("scene"), Area::item("scene")]);
+    std::fs::write(dir.join("scenes.yaml"), panel_spec::yaml::to_yaml(&scenes)).unwrap();
+    let why = panel("scenes").unwrap().unwrap_err();
+    assert_eq!(why.lines().count(), 2, "{why}");
+    assert!(why.contains("no kind `scene`"), "{why}");
+
+    // The project's kinds can't be read.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(panel("shots").unwrap().unwrap_err().contains("kinds"));
+}
