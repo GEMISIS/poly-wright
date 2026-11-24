@@ -96,7 +96,8 @@ fn chain(titles: &[&str], at: usize, task: &str) -> Chain {
     Chain {
         id: "chain_1".to_owned(),
         conversation: ConversationId("conv_main".to_owned()),
-        call: "d".to_owned(),
+        call: Some("d".to_owned()),
+        press: None,
         steps,
         at,
     }

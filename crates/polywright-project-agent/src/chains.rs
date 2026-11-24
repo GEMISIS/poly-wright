@@ -32,21 +32,25 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use panel_spec::ActionKey;
 use polywright_backend::tools::{DispatchArgs, DispatchCall, MAX_STEPS};
 use polywright_core::chain::{ChainStepState, ChainStepView, ChainView};
 use polywright_core::worker::Event;
-use polywright_core::{ConversationId, TaskId};
+use polywright_core::{ConversationId, QuestionId, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::Purpose;
 use crate::ledger::Ledger;
+use crate::panel_host::lock;
 use crate::policy;
+use crate::prereqs::{Made, made_by};
 use crate::service::Service;
 use crate::tasks::{each, task_label};
 
 pub(crate) mod ended;
+pub(crate) mod press;
 mod question;
 
 pub(crate) use question::chain_question;
@@ -145,6 +149,18 @@ pub(crate) struct ChainPlan {
     pub(crate) steps: Vec<Vec<DispatchArgs>>,
 }
 
+/// The panel button a plan was pressed from: its last step is the press's
+/// own dispatch, started as the press starts it ([`press`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Press {
+    /// The panel.
+    pub(crate) panel: String,
+    /// The button's work, which stays claimed while the plan runs.
+    pub(crate) key: ActionKey,
+    /// The inputs the press gives its own dispatch.
+    pub(crate) context: Vec<(String, String)>,
+}
+
 /// A plan under way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Chain {
@@ -153,8 +169,12 @@ pub(crate) struct Chain {
     /// The conversation it was approved in, where its tasks' cards go.
     pub(crate) conversation: ConversationId,
     /// The Project Agent's call that asked for it, which each step's
-    /// tasks are started for.
-    pub(crate) call: String,
+    /// tasks are started for; none for a plan a panel's button started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) call: Option<String>,
+    /// The panel button it was pressed from, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) press: Option<Press>,
     /// Its steps, in order.
     pub(crate) steps: Vec<Step>,
     /// The step running now.
@@ -206,11 +226,15 @@ pub(crate) enum Marked {
     Done,
 }
 
-/// The plans under way, kept in [`CHAINS_FILE`].
+/// The plans under way, kept in [`CHAINS_FILE`], and the plans a panel
+/// button's press asked the user about, in memory: a question left
+/// unanswered at a close starts nothing.
 #[derive(Debug)]
 pub(crate) struct Chains {
     /// The plans, by id.
     ledger: Ledger<BTreeMap<String, Chain>>,
+    /// The plans asked about from a press, by their question.
+    asked: Mutex<BTreeMap<QuestionId, (ChainPlan, Press)>>,
 }
 
 impl Chains {
@@ -219,6 +243,7 @@ impl Chains {
     pub(crate) fn new(root: &Path) -> Self {
         Self {
             ledger: Ledger::new(root, CHAINS_FILE, "the plans of tasks in order"),
+            asked: Mutex::default(),
         }
     }
 
@@ -311,6 +336,27 @@ impl Chains {
             Some(Marked::Done)
         })
     }
+
+    /// Keep the plan `plan` a press of `press` asks about with `question`.
+    pub(crate) fn ask(&self, question: &QuestionId, plan: ChainPlan, press: Press) {
+        lock(&self.asked).insert(question.clone(), (plan, press));
+    }
+
+    /// Whether `question` asks about a press's plan.
+    pub(crate) fn asks(&self, question: &QuestionId) -> bool {
+        lock(&self.asked).contains_key(question)
+    }
+
+    /// Whether a question about a plan for the button `key` waits.
+    pub(crate) fn asking(&self, key: &ActionKey) -> bool {
+        let asked = lock(&self.asked);
+        asked.values().any(|(_, press)| press.key == *key)
+    }
+
+    /// The plan `question` asked about, taken.
+    pub(crate) fn answered(&self, question: &QuestionId) -> Option<(ChainPlan, Press)> {
+        lock(&self.asked).remove(question)
+    }
 }
 
 /// What a plan's call is told once its first step started: the steps that
@@ -386,6 +432,8 @@ impl Service {
         }
         let later = then.into_iter().map(|step| (step.args, step.targets));
         let mut steps = Vec::new();
+        // What the steps so far make, which a later step may be made from.
+        let mut made: Vec<Made> = Vec::new();
         for (args, targets) in std::iter::once((args, targets)).chain(later) {
             if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
                 return Err(NO_EDITOR.to_owned());
@@ -406,8 +454,9 @@ impl Service {
             .map_err(refused)?;
             let mut checked = Vec::new();
             for args in all {
-                checked.push(self.runnable(id, args).map_err(refused)?);
+                checked.push(self.runnable_after(id, args, &made).map_err(refused)?);
             }
+            made.extend(checked.iter().filter_map(made_by));
             steps.push(checked);
         }
         let plan = ChainPlan { steps };
@@ -416,7 +465,7 @@ impl Service {
             self.pose(id, call, question, Purpose::Chain(Box::new(plan)));
             return Ok(None);
         }
-        match self.begin_chain(id, call, plan) {
+        match self.begin_chain(id, Some(call), plan, None) {
             (said, false) => Ok(Some(said)),
             (said, true) => Err(said),
         }
@@ -439,23 +488,26 @@ impl Service {
         call: &str,
         plan: ChainPlan,
     ) {
-        let (said, failed) = self.begin_chain(id, call, plan);
+        let (said, failed) = self.begin_chain(id, Some(call), plan, None);
         self.complete(id, call, said, failed);
     }
 
     /// Keep `plan` as a plan under way in `id`, for the Project Agent's
-    /// `call`, and start its first step: what its call is told, and
-    /// whether the plan was dropped because that step did not start whole.
+    /// `call` or a panel button's `press`, and start its first step: what
+    /// its call is told, and whether the plan was dropped because that
+    /// step did not start whole.
     pub(crate) fn begin_chain(
         self: &Arc<Self>,
         id: &ConversationId,
-        call: &str,
+        call: Option<&str>,
         plan: ChainPlan,
+        press: Option<Press>,
     ) -> (String, bool) {
         let chain = Chain {
             id: TaskId::generate().0.replacen("task", "chain", 1),
             conversation: id.clone(),
-            call: call.to_owned(),
+            call: call.map(str::to_owned),
+            press,
             steps: plan.steps.into_iter().map(Step::new).collect(),
             at: 0,
         };

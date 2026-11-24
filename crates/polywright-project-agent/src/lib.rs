@@ -131,6 +131,7 @@ mod pieces;
 mod place;
 mod planning;
 pub mod policy;
+mod prereqs;
 mod proposals;
 mod provider_setup;
 mod readers;

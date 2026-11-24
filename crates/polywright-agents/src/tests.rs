@@ -1182,6 +1182,9 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
         "You get no turn of your own when a task ends",
         "never promise to report back once a task lands",
         "The steps you queued in `then` start by themselves",
+        // What must exist first is code's to know, and is chained.
+        "a dispatch made from a piece that is still empty is refused",
+        "put the refused dispatch in their `then`",
         // Questions about tasks are answered from their status.
         "Answer questions about tasks",
         "from their status in the `tasks` context",

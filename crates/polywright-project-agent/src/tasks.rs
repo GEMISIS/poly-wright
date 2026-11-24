@@ -40,6 +40,7 @@ use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::mend::Checked;
 use crate::policy;
+use crate::prereqs::Made;
 use crate::resolve::Resolving;
 use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
@@ -247,7 +248,18 @@ impl Service {
         id: &ConversationId,
         args: DispatchArgs,
     ) -> Result<DispatchArgs, String> {
-        let args = self.fit_to_run(args)?;
+        self.runnable_after(id, args, &[])
+    }
+
+    /// [`Service::runnable`] for a step of a plan, the pieces `made` by
+    /// the steps before it counted as there ([`crate::prereqs`]).
+    pub(crate) fn runnable_after(
+        &self,
+        id: &ConversationId,
+        args: DispatchArgs,
+        made: &[Made],
+    ) -> Result<DispatchArgs, String> {
+        let args = self.fit_after(args, made)?;
         // Checking can take a while (the probe may start Leviath): a stop
         // that came meanwhile means nothing starts.
         if self.stopped(id) {
@@ -256,14 +268,20 @@ impl Service {
         Ok(args)
     }
 
-    /// `args` routed, once its specialist can run now and its inputs and
-    /// items can be handed: what a dispatch is held to whenever it starts,
-    /// a plan's later step too ([`crate::chains`]).
-    pub(crate) fn fit_to_run(&self, args: DispatchArgs) -> Result<DispatchArgs, String> {
+    /// `args` routed, once its specialist can run now, its inputs and
+    /// items can be handed and every piece it is made from is there or
+    /// `made` by an earlier step of its plan: what a dispatch is held to
+    /// whenever it starts, a plan's later step too ([`crate::chains`]).
+    pub(crate) fn fit_after(
+        &self,
+        args: DispatchArgs,
+        made: &[Made],
+    ) -> Result<DispatchArgs, String> {
         let args = self.routed(args)?;
         let problem = self.dispatch_problem(&args.specialist);
         let problem = problem.or_else(|| self.inputs_problem(&args));
-        match problem.or_else(|| self.items_problem(&args)) {
+        let problem = problem.or_else(|| self.items_problem(&args));
+        match problem.or_else(|| self.prerequisite_problem(&args, made)) {
             Some(problem) => Err(problem),
             None => Ok(args),
         }

@@ -661,7 +661,10 @@ impl Service {
 
 /// The plan for `specialist`'s task on `args`: the kinds it produces, the
 /// items it was handed, and the item its output fills.
-fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan, String> {
+pub(crate) fn plan(
+    specialist: &ProjectSpecialist,
+    args: &DispatchArgs,
+) -> Result<ItemPlan, String> {
     let from = args
         .items
         .iter()

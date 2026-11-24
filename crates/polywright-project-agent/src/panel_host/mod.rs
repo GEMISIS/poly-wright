@@ -818,6 +818,14 @@ impl Service {
         let title = self.panel_title(panel);
         match self.invoke_once(panel, &title, ask) {
             Ok(Dispatched::Started(..)) => {}
+            Ok(Dispatched::Planned(text)) => self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text,
+            }),
+            Ok(Dispatched::Asked) => self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text: crate::chains::press::ASKED.to_owned(),
+            }),
             Ok(Dispatched::Going(title)) => self.emit(Event::Notice {
                 level: NoticeLevel::Info,
                 text: format!("“{title}” is already working on this."),

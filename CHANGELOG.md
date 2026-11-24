@@ -8,6 +8,10 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **A piece that must exist first is made first.** Frames drawn side by side kept a character the same only when her reference picture existed first, and only a sentence to the Project Agent said so: nothing stopped four frames being drawn while the reference was still empty. PolyWright now reads what must exist first from the project itself: what each agent works from, what the item a task fills links to, and what links to it. A frame waits for the reference pictures of its character and its place; a beat's clip waits for the pictures of its frames; a level waits for its tile set's sheet. A piece no agent makes blocks nothing: it is yours to supply.
+  - In the chat, a dispatch made from a piece that is still empty is refused before anything is asked or spent, naming each piece and the agent that makes it. The Project Agent then sends one plan with the makers first, asked about once.
+  - A panel's make button puts the makers in front itself: one plan, asked about once in the open conversation where a dispatch that spends is asked about, with the pressed task last. The button stays busy until the plan is over, and a plan that stops says why in the conversation.
+  - There is no "draw it anyway". To make a picture without its reference, clear the link or fill the piece yourself.
 - **One request can carry through several tasks in order.** "Generate the tile set, then lay out the level" used to make the tile set and tell you to ask again. The Project Agent's dispatch now takes the later steps with it (`then`, four steps in all at most):
   - Every step is checked before anything starts, so a step that can't run stops the whole plan before any of it is paid for.
   - You are asked once for the whole plan, wherever a single dispatch would be asked about, with the steps listed in order.

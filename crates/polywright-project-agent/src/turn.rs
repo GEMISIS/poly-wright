@@ -210,6 +210,7 @@ impl Service {
         // Setting up waits on these, with no tool call behind them.
         let offer = self.offers_panels(question);
         let duplicate = self.duplicates().asks(question);
+        let pressed = self.chains().asks(question);
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
@@ -236,6 +237,12 @@ impl Service {
         if offer {
             drop(state);
             return self.panel_offer_answered(id, &asked, answer, &choice);
+        }
+        // A panel button's plan was asked about with no call behind it.
+        if pressed {
+            drop(state);
+            let yes = *answer == Answer::Option(0);
+            return self.press_answered(id, &asked, yes, &choice);
         }
         // A duplicate's card is placement's, with no tool call behind it.
         if let (true, Answer::Option(index)) = (duplicate, answer) {
