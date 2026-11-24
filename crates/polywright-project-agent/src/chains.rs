@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex};
 use panel_spec::ActionKey;
 use polywright_backend::tools::{DispatchArgs, DispatchCall, MAX_STEPS};
 use polywright_core::chain::{ChainStepState, ChainStepView, ChainView};
+use polywright_core::task::TaskRecord;
 use polywright_core::worker::Event;
 use polywright_core::{ConversationId, QuestionId, TaskId};
 use serde::{Deserialize, Serialize};
@@ -226,6 +227,19 @@ pub(crate) enum Marked {
     Done,
 }
 
+/// The task ends seen while a step was starting. A task is noted on its
+/// step only once its start returns, and may have ended by then (one the
+/// backend refused ends at once, on its own thread): its end, which found
+/// no plan, is kept here for the step to look at once it has noted its
+/// tasks ([`Service::step_opened`]).
+#[derive(Debug, Default)]
+struct Opening {
+    /// How many steps are starting now.
+    steps: usize,
+    /// The ends that found no plan meanwhile, as they stood.
+    missed: Vec<TaskRecord>,
+}
+
 /// The plans under way, kept in [`CHAINS_FILE`], and the plans a panel
 /// button's press asked the user about, in memory: a question left
 /// unanswered at a close starts nothing.
@@ -235,6 +249,9 @@ pub(crate) struct Chains {
     ledger: Ledger<BTreeMap<String, Chain>>,
     /// The plans asked about from a press, by their question.
     asked: Mutex<BTreeMap<QuestionId, (ChainPlan, Press)>>,
+    /// The steps starting now. Locked before the ledger wherever both
+    /// are, so a task's end and its noting never pass each other.
+    opening: Mutex<Opening>,
 }
 
 impl Chains {
@@ -244,6 +261,7 @@ impl Chains {
         Self {
             ledger: Ledger::new(root, CHAINS_FILE, "the plans of tasks in order"),
             asked: Mutex::default(),
+            opening: Mutex::default(),
         }
     }
 
@@ -287,8 +305,34 @@ impl Chains {
         found.cloned()
     }
 
+    /// The plan whose running step holds the ended `record`'s task as
+    /// running. When none does and a step is starting, the end is kept for
+    /// that step, which may be the one that started it.
+    pub(crate) fn of_ended(&self, record: &TaskRecord) -> Option<Chain> {
+        let mut opening = lock(&self.opening);
+        let found = self.of_task(&record.id, StepState::Running);
+        if found.is_none() && opening.steps > 0 {
+            opening.missed.push(record.clone());
+        }
+        found
+    }
+
+    /// A step begins to start its tasks.
+    pub(crate) fn open_step(&self) {
+        lock(&self.opening).steps += 1;
+    }
+
+    /// A step has noted the tasks it started: the ends that found no plan
+    /// meanwhile, to look at again.
+    pub(crate) fn step_open(&self) -> Vec<TaskRecord> {
+        let mut opening = lock(&self.opening);
+        opening.steps -= 1;
+        std::mem::take(&mut opening.missed)
+    }
+
     /// Note that the running step of the plan `id` started `task`.
     pub(crate) fn started(&self, id: &str, task: StepTask) {
+        let _opening = lock(&self.opening);
         self.change(|held| {
             if let Some(chain) = held.get_mut(id) {
                 chain.steps[chain.at].tasks.push(task);
@@ -520,7 +564,6 @@ impl Service {
             said.push('\n');
             said.push_str(&queued_words(&chain.steps));
             self.show_chains();
-            self.settle_chain(&chain.id);
         } else {
             self.drop_chain(&chain.id);
             said.push('\n');

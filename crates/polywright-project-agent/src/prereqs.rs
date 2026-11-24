@@ -43,7 +43,7 @@ use polywright_core::specialist::ProjectSpecialist;
 use crate::service::Service;
 
 /// A piece a dispatch is made from that is empty, and who makes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Missing {
     /// The item.
     pub(crate) item: ItemKey,

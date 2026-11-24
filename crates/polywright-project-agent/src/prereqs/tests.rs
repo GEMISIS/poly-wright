@@ -225,6 +225,19 @@ fn a_sprite_needs_its_own_item_s_reference_and_a_level_its_tile_set_s_sheet() {
         game.lacks("sprite-animator", "character/wizard", None, &[])
             .is_empty()
     );
+    // Two agents that each work from what the other makes of one item
+    // wait on neither, whichever piece is asked for; one that works from
+    // another piece is no such loop.
+    let loops = |reads: &str, slot: Option<&str>| {
+        let mut game = self::game();
+        game.agents[0] = agent("character-artist", &[reads], &["character.reference"]);
+        game.lacks("sprite-animator", "character/wizard", slot, &[])
+            .len()
+    };
+    assert_eq!(loops("character.sprite", Some("sprite")), 0);
+    assert_eq!(loops("character.sprite", None), 0);
+    assert_eq!(loops("character", Some("sprite")), 0);
+    assert_eq!(loops("character.portrait", Some("sprite")), 1);
     // Nor does a piece nobody makes: it is the user's to supply.
     game.agents.retain(|agent| agent.id != "tile-artist");
     assert!(
@@ -253,6 +266,17 @@ fn a_frame_needs_its_references_and_a_clip_its_frames_never_the_reverse() {
             "frame/01-01's picture by storyboard-artist",
             "frame/01-02's picture by storyboard-artist"
         ]
+    );
+    // A piece reached through two of the kinds an agent names is one
+    // piece.
+    movie.agents[2] = agent(
+        "storyboard-artist",
+        &["character", "character.reference"],
+        &["frame.picture"],
+    );
+    assert_eq!(
+        movie.lacks("storyboard-artist", "frame/01-01", None, &[]),
+        ["character/nia's reference by character-reference-artist"]
     );
     // An agent that makes what it works from is no prerequisite of itself.
     movie.agents[2] = agent("storyboard-artist", &["frame"], &["frame"]);
@@ -322,6 +346,16 @@ fn story(steps: Vec<Step>, autonomy: AutonomyLevel) -> Rig {
     store.save_item(&item("character/zed")).unwrap();
     let second = item_with("shot/second", &[], &[("characters", "character/zed")]);
     store.save_item(&second).unwrap();
+    store.save_item(&item("character/yan")).unwrap();
+    let third = item_with(
+        "shot/third",
+        &[],
+        &[
+            ("characters", "character/zed"),
+            ("characters", "character/yan"),
+        ],
+    );
+    store.save_item(&third).unwrap();
     store.save_specialist(&artist()).unwrap();
     store.save_specialist(&sheet_artist()).unwrap();
     rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
@@ -522,6 +556,28 @@ fn a_press_missing_a_piece_puts_its_maker_in_front_and_asks_once() {
         question.prompt
     );
     assert!(unit.rig.backend.started().is_empty());
+    // A press that lacks several pieces says so, and makes them in one
+    // step.
+    let third = InvokeAsk {
+        items: vec!["shot/third".to_owned()],
+        ..press()
+    };
+    assert!(matches!(
+        service.invoke_once("shots", "Shots", &third),
+        Ok(Dispatched::Planned(_))
+    ));
+    let several = question_in(&unit);
+    assert!(
+        several.prompt.starts_with(
+            "“storyboard-artist on shot/third” is made from character/zed's sheet and \
+             character/yan's sheet, which are empty, so those are made first.\n\nRun these 2 \
+             steps in order?\n\n1. character-artist: Make character/zed's sheet\n   \
+             character-artist: Make character/yan's sheet\n2. storyboard-artist: \
+             storyboard-artist on shot/third\n"
+        ),
+        "{}",
+        several.prompt
+    );
     // A second press meanwhile asks nothing new.
     assert_eq!(
         service.invoke_once("shots", "Shots", &press()),
@@ -631,6 +687,19 @@ fn a_press_s_plan_whose_first_step_cannot_start_is_refused_on_the_panel() {
         refused.said
     );
     assert!(Chains::new(&unit.rig.project.root).all().is_empty());
+    // Nor does it start when its maker waits for a model: the request
+    // for one is raised, and the press is told.
+    let unit = pressed(AutonomyLevel::Autonomous);
+    unit.rig.backend.inner.on_models(Ok(vec![muse()]));
+    let refused = unit
+        .service
+        .invoke_once("shots", "Shots", &press())
+        .unwrap_err();
+    assert!(
+        refused.said.contains("No model you set up handles what"),
+        "{}",
+        refused.said
+    );
 }
 
 #[test]

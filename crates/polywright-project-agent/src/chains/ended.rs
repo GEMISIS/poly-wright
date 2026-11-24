@@ -149,10 +149,11 @@ pub(crate) fn stopped_text(chain: &Chain, cause: &Cause) -> String {
 impl Service {
     /// Start every dispatch of `chain`'s running step, noting the task
     /// each became; each is started as the Project Agent's own dispatch
-    /// is, for the plan's call.
+    /// is, for the plan's call, or as a press starts one.
     pub(crate) fn start_step(self: &Arc<Self>, chain: &Chain) -> Started {
         let mut whole = true;
         let mut lines = Vec::new();
+        self.chains().open_step();
         for args in &chain.steps[chain.at].dispatches {
             let title = args.title.clone();
             match self.start_one(chain, args) {
@@ -173,7 +174,16 @@ impl Service {
                 }
             }
         }
+        self.step_opened();
         Started { lines, whole }
+    }
+
+    /// A step has noted the tasks it started: a task that ended before it
+    /// was noted found no plan then, and moves its plan now.
+    pub(crate) fn step_opened(self: &Arc<Self>) {
+        for record in self.chains().step_open() {
+            self.chain_task_ended(&record, None);
+        }
     }
 
     /// Start `args`, a dispatch of `chain`: its task and what its start
@@ -245,7 +255,10 @@ impl Service {
     /// waits; otherwise the plan stops, and what the Project Agent is told
     /// of that is returned.
     fn chain_moved(self: &Arc<Self>, record: &TaskRecord, from: StepState) -> Option<Failure> {
-        let chain = self.chains().of_task(&record.id, from)?;
+        let chain = match from {
+            StepState::Running => self.chains().of_ended(record)?,
+            _ => self.chains().of_task(&record.id, from)?,
+        };
         let held = chain.steps[chain.at]
             .tasks
             .iter()
@@ -322,8 +335,7 @@ impl Service {
             },
         };
         if started.whole {
-            self.show_chains();
-            return self.settle_chain(&chain.id);
+            return self.show_chains();
         }
         // What it did start goes on as tasks of their own.
         let chain = self.chains().get(id).unwrap_or(chain);
@@ -370,9 +382,10 @@ impl Service {
         })
     }
 
-    /// Look again at each task of the plan `id`'s running step that is
-    /// not being followed: one that ended already (before the plan noted
-    /// it, or while PolyWright was closed) moves the plan now.
+    /// Reopening, look at each task of the plan `id`'s running step that
+    /// is not followed again: one that ended while PolyWright was closing
+    /// moves the plan now. Only then: a task whose end is being handled
+    /// reads as ended before its changes have landed.
     pub(crate) fn settle_chain(self: &Arc<Self>, id: &str) {
         let chain = self.chains().get(id);
         let tasks = chain.iter().flat_map(|chain| &chain.steps[chain.at].tasks);

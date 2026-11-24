@@ -96,12 +96,11 @@ impl Service {
             }
             let step: Vec<DispatchArgs> = frontier.iter().map(maker_dispatch).collect();
             made.extend(step.iter().filter_map(made_by));
-            let mut next: Vec<Missing> = Vec::new();
-            for piece in step.iter().flat_map(|args| self.missing_for(args, &made)) {
-                if !next.contains(&piece) {
-                    next.push(piece);
-                }
-            }
+            // What two makers of a step both lack is made once.
+            let lacked = step.iter().flat_map(|args| self.missing_for(args, &made));
+            let mut next: Vec<Missing> = lacked.collect();
+            next.sort();
+            next.dedup();
             levels.push(step);
             frontier = next;
         }
@@ -163,7 +162,7 @@ impl Service {
         };
         let key = press.key.clone();
         let going = &self.panels.going;
-        if let Err(title) = going.claim(&key, &|task| self.press_live(task)) {
+        if let Err(title) = self.claim_press(&key) {
             return self.emit(Event::Notice {
                 level: NoticeLevel::Info,
                 text: format!("\u{201c}{title}\u{201d} is already working on this."),

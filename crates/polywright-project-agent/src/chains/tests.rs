@@ -671,6 +671,35 @@ fn a_task_that_ends_without_landing_stops_its_plan_each_way_it_can() {
     }
     // A task of no plan changes nothing, and its news stays as it is.
     let unit = unit_with(&kept_chain, false);
+    // A task that ends before its step has noted it finds no plan; the
+    // step looks at it again once it has, and the plan moves then.
+    let quick = ended("task_q", TaskStatus::Succeeded, TaskDisposition::Landed);
+    let chains = unit.service.chains();
+    chains.open_step();
+    assert_eq!(unit.service.chain_task_ended(&quick, None), None);
+    assert_eq!(chains.all(), std::slice::from_ref(&kept_chain));
+    let (a, q) = (TaskId("task_a".to_owned()), TaskId("task_q".to_owned()));
+    chains.follow_on(&a, &q, false);
+    unit.service.step_opened();
+    assert_eq!(chains.all()[0].at, 1);
+    // With no step starting, an end that finds no plan is kept nowhere.
+    assert_eq!(unit.service.chain_task_ended(&quick, None), None);
+    chains.open_step();
+    assert!(chains.step_open().is_empty());
+    drop(unit);
+    let unit = unit_with(&kept_chain, false);
+    // Nor does looking again at a task that has not ended, whether or
+    // not it is followed.
+    let going = TaskRecord {
+        status: TaskStatus::Running { stage: None },
+        ..ended("task_a", TaskStatus::Succeeded, TaskDisposition::Pending)
+    };
+    unit.rig.store.inner.save_task(&going).unwrap();
+    unit.service.settle_chain("chain_1");
+    assert_eq!(
+        unit.service.chains().all(),
+        std::slice::from_ref(&kept_chain)
+    );
     let other = ended("task_z", failed("no"), TaskDisposition::Pending);
     assert_eq!(unit.service.chain_task_ended(&other, None), None);
     assert_eq!(unit.service.chains().all(), [kept_chain]);

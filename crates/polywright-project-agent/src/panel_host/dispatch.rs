@@ -231,7 +231,7 @@ impl Service {
             return Ok(Dispatched::Asked);
         }
         let going = &self.panels.going;
-        if let Err(title) = going.claim(&key, &|task| self.press_live(task)) {
+        if let Err(title) = self.claim_press(&key) {
             return Ok(Dispatched::Going(title));
         }
         let pressed = self
@@ -253,15 +253,19 @@ impl Service {
         }
     }
 
-    /// Whether the task `task` a press started still holds its button: it
-    /// is going, or it is a plan of the item's values whose end isn't
-    /// handled yet, which goes on into the task it stood in for
-    /// ([`crate::spec_first`]).
-    pub(crate) fn press_live(&self, task: &TaskId) -> bool {
-        let state = self.state();
-        let record = state.tasks.get(task).map(|live| &live.record);
-        let going = record.is_some_and(|record| !record.status.is_terminal());
-        going | self.spec_plans().holds(task)
+    /// Claim the button `key` for a press, unless its work is starting or
+    /// going: then the title of what is. A task a press started holds its
+    /// button while it is going, and while it is a plan of the item's
+    /// values whose end isn't handled yet, which goes on into the task it
+    /// stood in for ([`crate::spec_first`]).
+    pub(crate) fn claim_press(&self, key: &ActionKey) -> Result<(), String> {
+        let live = |task: &TaskId| {
+            let state = self.state();
+            let record = state.tasks.get(task).map(|live| &live.record);
+            let going = record.is_some_and(|record| !record.status.is_terminal());
+            going | self.spec_plans().holds(task)
+        };
+        self.panels.going.claim(key, &live)
     }
 
     /// How many files the item `item` keeps in its `slot`: none when it
