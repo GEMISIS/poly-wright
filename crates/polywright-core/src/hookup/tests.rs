@@ -1,0 +1,244 @@
+use super::*;
+use crate::clock::Timestamp;
+use crate::specialist::SPECIALIST_SCHEMA;
+
+const FRAME_ARTIST: &str = r#"schema = 2
+id = "frame-artist"
+name = "Frame artist"
+description = "Draws one storyboard frame from its shot notes."
+blueprint = "polywright-make-image"
+for = "frame"
+
+[inputs]
+context = "frame.beat.summary"
+task = "frame.shot"
+
+[with]
+instructions = "Wide cinematic frames, muted palette."
+
+[outputs]
+image = "frame.image"
+"#;
+
+fn kind(id: &str) -> KindId {
+    KindId::new(id).unwrap()
+}
+
+fn frame_artist() -> Hookup {
+    let frame = kind("frame");
+    let mut hookup = Hookup::new(
+        "frame-artist",
+        "Frame artist",
+        "polywright-make-image",
+        frame.clone(),
+    );
+    hookup.description = "Draws one storyboard frame from its shot notes.".to_owned();
+    hookup.inputs = [
+        ("task".to_owned(), PieceRef::own(&frame, "shot")),
+        (
+            "context".to_owned(),
+            PieceRef::linked(&frame, "beat", "summary"),
+        ),
+    ]
+    .into();
+    hookup.with = [(
+        "instructions".to_owned(),
+        InputValue::Text("Wide cinematic frames, muted palette.".to_owned()),
+    )]
+    .into();
+    hookup.outputs = [("image".to_owned(), PieceRef::own(&frame, "image"))].into();
+    hookup
+}
+
+#[test]
+fn a_hookup_is_written_and_read_as_its_file() {
+    let hookup = frame_artist();
+    assert_eq!(hookup.to_toml(), FRAME_ARTIST);
+    assert_eq!(
+        SavedAgent::parse(FRAME_ARTIST),
+        Ok(SavedAgent::Hooked(hookup))
+    );
+}
+
+#[test]
+fn a_bare_hookup_leaves_its_empty_tables_out() {
+    let hookup = Hookup::new("writer", "Writer", "polywright-make-text", kind("beat"));
+    let text = hookup.to_toml();
+    assert_eq!(
+        text,
+        "schema = 2\nid = \"writer\"\nname = \"Writer\"\nblueprint = \"polywright-make-text\"\n\
+         for = \"beat\"\n"
+    );
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
+}
+
+#[test]
+fn fixed_inputs_keep_their_types() {
+    let mut hookup = frame_artist();
+    let extra = InputValue::Record(
+        [
+            ("seconds".to_owned(), InputValue::Int(8)),
+            ("ratio".to_owned(), InputValue::Float(1.5)),
+            ("loop".to_owned(), InputValue::Bool(true)),
+            (
+                "tags".to_owned(),
+                InputValue::List(vec![
+                    InputValue::Text("a".to_owned()),
+                    InputValue::Text("b".to_owned()),
+                ]),
+            ),
+        ]
+        .into(),
+    );
+    hookup.with.insert("extra".to_owned(), extra);
+    let text = hookup.to_toml();
+    assert!(
+        text.contains("[with.extra]\nloop = true\nratio = 1.5\nseconds = 8\n"),
+        "{text}"
+    );
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
+}
+
+#[test]
+fn a_hookup_that_does_not_fit_says_why() {
+    let unknown = format!("{FRAME_ARTIST}\n[extra]\na = 1\n");
+    let error = SavedAgent::parse(&unknown).unwrap_err();
+    assert!(error.contains("unknown field `extra`"), "{error}");
+    let no_kind = FRAME_ARTIST.replace("for = \"frame\"\n", "");
+    let error = SavedAgent::parse(&no_kind).unwrap_err();
+    assert!(error.contains("missing field `for`"), "{error}");
+    let deep = FRAME_ARTIST.replace("frame.beat.summary", "frame.beat.act.summary");
+    let error = SavedAgent::parse(&deep).unwrap_err();
+    assert!(
+        error.contains("`frame.beat.act.summary` doesn't name a piece: write kind.piece"),
+        "{error}"
+    );
+}
+
+#[test]
+fn any_other_schema_is_the_whole_graph_format() {
+    let old = "schema = 1\nid = \"x\"\nname = \"X\"\ndescription = \"Old\"\ngraph = \"null\"\n\
+               created_at = \"2026-10-18T09:00:00Z\"\n";
+    let agent = SavedAgent::parse(old).unwrap();
+    let specialist: ProjectSpecialist = toml::from_str(old).unwrap();
+    assert_eq!(specialist.schema, SPECIALIST_SCHEMA);
+    assert_eq!(
+        specialist.created_at,
+        Timestamp::from_unix(1_792_314_000, 0).unwrap()
+    );
+    assert_eq!(agent, SavedAgent::Graph(Box::new(specialist)));
+    assert_eq!(
+        (agent.id(), agent.name(), agent.description()),
+        ("x", "X", "Old")
+    );
+    let hooked = SavedAgent::Hooked(frame_artist());
+    assert_eq!(
+        (hooked.id(), hooked.name(), hooked.description()),
+        (
+            "frame-artist",
+            "Frame artist",
+            "Draws one storyboard frame from its shot notes."
+        )
+    );
+    // A file with no schema, one that is not TOML, or one of a version this
+    // PolyWright has not heard of is refused as the old format refuses it.
+    for text in ["id = \"x\"\n", "schema = ", "schema = 3\nid = \"x\"\n"] {
+        let expected = toml::from_str::<ProjectSpecialist>(text)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(SavedAgent::parse(text), Err(expected));
+    }
+}
+
+#[test]
+fn a_piece_is_named_by_its_kind_and_at_most_one_link() {
+    let frame = kind("frame");
+    let own: PieceRef = "frame.shot".parse().unwrap();
+    assert_eq!(own, PieceRef::own(&frame, "shot"));
+    assert_eq!(own.to_string(), "frame.shot");
+    let linked: PieceRef = "frame.beat.summary".parse().unwrap();
+    assert_eq!(linked, PieceRef::linked(&frame, "beat", "summary"));
+    assert_eq!(String::from(linked), "frame.beat.summary");
+    for bad in [
+        "",
+        "frame",
+        "frame.",
+        ".shot",
+        "frame..shot",
+        "frame. shot",
+        "Frame.shot",
+        "a.b.c.d",
+    ] {
+        let error = bad.parse::<PieceRef>().unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "`{bad}` doesn't name a piece: write kind.piece, such as frame.shot, or \
+                 kind.link.piece for a piece one link away, such as frame.beat.summary"
+            )
+        );
+    }
+    assert!(PieceRef::try_from("nope".to_owned()).is_err());
+}
+
+#[test]
+fn a_json_value_becomes_an_input_value_without_its_nulls() {
+    use serde_json::json;
+    let value = json!({"n": 3, "x": 0.5, "on": false, "list": ["a", {"b": 1}]});
+    let expected = InputValue::Record(
+        [
+            ("n".to_owned(), InputValue::Int(3)),
+            ("x".to_owned(), InputValue::Float(0.5)),
+            ("on".to_owned(), InputValue::Bool(false)),
+            (
+                "list".to_owned(),
+                InputValue::List(vec![
+                    InputValue::Text("a".to_owned()),
+                    InputValue::Record([("b".to_owned(), InputValue::Int(1))].into()),
+                ]),
+            ),
+        ]
+        .into(),
+    );
+    assert_eq!(InputValue::from_json(&value), Some(expected));
+    assert_eq!(InputValue::from_json(&json!(null)), None);
+    assert_eq!(
+        InputValue::from_json(&json!([1, null])),
+        Some(InputValue::List(vec![InputValue::Int(1)]))
+    );
+    assert_eq!(
+        InputValue::from_json(&json!({"a": null})),
+        Some(InputValue::Record(BTreeMap::new()))
+    );
+    // A whole number past what an input carries goes as a number.
+    assert_eq!(
+        InputValue::from_json(&json!(u64::MAX)),
+        Some(InputValue::Float(u64::MAX as f64))
+    );
+}
+
+#[test]
+fn each_value_says_what_it_is() {
+    let said: Vec<&str> = [
+        InputValue::Bool(true),
+        InputValue::Int(1),
+        InputValue::Float(1.5),
+        InputValue::Text(String::new()),
+        InputValue::List(Vec::new()),
+        InputValue::Record(BTreeMap::new()),
+    ]
+    .iter()
+    .map(InputValue::said)
+    .collect();
+    assert_eq!(
+        said,
+        [
+            "true or false",
+            "a whole number",
+            "a number",
+            "text",
+            "a list",
+            "a record"
+        ]
+    );
+}

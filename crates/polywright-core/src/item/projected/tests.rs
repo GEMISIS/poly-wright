@@ -559,6 +559,12 @@ impl StateStore for Failing {
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
         self.inner.remove_specialist(id)
     }
+    fn load_hookups(&self) -> Result<Vec<crate::hookup::Hookup>, StoreError> {
+        self.inner.load_hookups()
+    }
+    fn save_hookup(&self, hookup: &crate::hookup::Hookup) -> Result<(), StoreError> {
+        self.inner.save_hookup(hookup)
+    }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
         self.inner.load_creation()
     }

@@ -22,6 +22,7 @@ pub mod decision;
 pub mod diagnostics;
 pub mod evidence;
 pub mod graph_inputs;
+pub mod hookup;
 pub use polywright_context::files;
 pub mod ids;
 pub mod inbox;

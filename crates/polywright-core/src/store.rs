@@ -6,7 +6,8 @@
 //!   workspace.yaml        the panels' order, and which are accepted (commit it)
 //!   panels/               one YAML spec per panel (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
-//!   agents/               one TOML file per project specialist (commit it)
+//!   agents/               one TOML file per project agent: a whole graph
+//!                         (crate::specialist) or a hookup (crate::hookup; commit it)
 //!   kinds/                one YAML file per project kind (commit it)
 //!   items/<kind>/         one YAML record per item of that kind (commit it)
 //!   mime_types.toml       the project's own mime rows, `[mime_types]` (commit it)
@@ -49,6 +50,7 @@ use crate::conversation::{ConversationKind, CreatorMode, Message};
 use crate::creation::{CREATION_FILE, CreationRecord};
 use crate::decision::DecisionRecord;
 use crate::files;
+use crate::hookup::{Hookup, SavedAgent};
 use crate::item::{ItemKey, ItemRecord};
 use crate::jobs::{JOBS_FILE, Jobs};
 use crate::kind::{KindDef, KindId};
@@ -183,9 +185,17 @@ pub trait StateStore: ItemStore + Send + Sync {
     fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError>;
     /// Write or replace a project specialist, keyed by its id.
     fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError>;
-    /// Remove the project specialist with `id`. Removing one that is not
-    /// there is not an error.
+    /// Remove the project agent with `id`, a specialist or a hookup: both
+    /// are the file named after it. Removing one that is not there is not
+    /// an error.
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError>;
+    /// The project's hookups ([`crate::hookup`]), by id; none before any is
+    /// saved. They are kept beside the specialists, one file per agent, so
+    /// an id names one or the other.
+    fn load_hookups(&self) -> Result<Vec<Hookup>, StoreError>;
+    /// Write or replace a hookup, keyed by its id. It takes the place of a
+    /// specialist with the same id.
+    fn save_hookup(&self, hookup: &Hookup) -> Result<(), StoreError>;
     /// Setting the project up, as far as it came, or `None` when it was
     /// never recorded (a project set up before records were kept).
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError>;
@@ -261,6 +271,23 @@ impl FsStateStore {
         } else {
             Err(StoreError::NotInitialized)
         }
+    }
+
+    /// Every file of `agents/` that holds an agent, in either format. A file
+    /// that does not parse is skipped with a warning.
+    fn saved_agents(&self) -> Result<Vec<SavedAgent>, StoreError> {
+        let mut agents = Vec::new();
+        for path in list_files(&self.file(AGENTS_DIR), SPECIALIST_EXTENSION)? {
+            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
+            match SavedAgent::parse(&text) {
+                Ok(agent) => agents.push(agent),
+                Err(error) => {
+                    let file = path.display();
+                    tracing::warn!(%file, %error, "skipped a specialist that does not parse");
+                }
+            }
+        }
+        Ok(agents)
     }
 
     /// The file for record `id` in the directory `kind`, refusing an id that
@@ -421,21 +448,34 @@ impl StateStore for FsStateStore {
     }
 
     /// Every project specialist, sorted by id. A file that does not parse is
-    /// skipped with a warning.
+    /// skipped with a warning; a hookup is left to [`Self::load_hookups`].
     fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
         let mut specialists = Vec::new();
-        for path in list_files(&self.file(AGENTS_DIR), SPECIALIST_EXTENSION)? {
-            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
-            match toml::from_str::<ProjectSpecialist>(&text) {
-                Ok(specialist) => specialists.push(specialist),
-                Err(error) => {
-                    let file = path.display();
-                    tracing::warn!(%file, %error, "skipped a specialist that does not parse");
-                }
+        for agent in self.saved_agents()? {
+            if let SavedAgent::Graph(specialist) = agent {
+                specialists.push(*specialist);
             }
         }
         specialists.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(specialists)
+    }
+
+    /// Every hookup, sorted by id.
+    fn load_hookups(&self) -> Result<Vec<Hookup>, StoreError> {
+        let mut hookups = Vec::new();
+        for agent in self.saved_agents()? {
+            if let SavedAgent::Hooked(hookup) = agent {
+                hookups.push(hookup);
+            }
+        }
+        hookups.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(hookups)
+    }
+
+    fn save_hookup(&self, hookup: &Hookup) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.record_path(AGENTS_DIR, &hookup.id, SPECIALIST_EXTENSION)?;
+        files::write_atomic(&path, hookup.to_toml().as_bytes()).map_err(io(&path))
     }
 
     fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
@@ -553,6 +593,7 @@ struct Memory {
     tasks: Vec<TaskRecord>,
     workspace: WorkspaceManifest,
     specialists: BTreeMap<String, ProjectSpecialist>,
+    hookups: BTreeMap<String, Hookup>,
     creation: Option<CreationRecord>,
     jobs: Option<Jobs>,
     reads: CodeReads,
@@ -647,13 +688,27 @@ impl StateStore for MemoryStateStore {
     }
     fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
         self.with(|m| {
+            m.hookups.remove(&specialist.id);
             m.specialists
                 .insert(specialist.id.clone(), specialist.clone())
         });
         Ok(())
     }
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
-        self.with(|m| m.specialists.remove(id));
+        self.with(|m| {
+            m.specialists.remove(id);
+            m.hookups.remove(id);
+        });
+        Ok(())
+    }
+    fn load_hookups(&self) -> Result<Vec<Hookup>, StoreError> {
+        Ok(self.with(|m| m.hookups.values().cloned().collect()))
+    }
+    fn save_hookup(&self, hookup: &Hookup) -> Result<(), StoreError> {
+        self.with(|m| {
+            m.specialists.remove(&hookup.id);
+            m.hookups.insert(hookup.id.clone(), hookup.clone())
+        });
         Ok(())
     }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
