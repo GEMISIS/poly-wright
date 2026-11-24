@@ -350,7 +350,8 @@ fn may_have_billed(error: &ProviderError) -> bool {
                 | FailureKind::NotFound
                 | FailureKind::ServerError
                 | FailureKind::ModelUnavailable
-                | FailureKind::WrongEndpoint,
+                | FailureKind::WrongEndpoint
+                | FailureKind::ContentFiltered,
             ) => false,
             Some(
                 FailureKind::DnsFailure
