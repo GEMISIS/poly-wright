@@ -61,9 +61,10 @@ impl Service {
         record: &TaskRecord,
         (item, slot): (&ItemKey, &str),
         (spec, index): (&AnimationSpec, Option<&Index>),
+        redo: bool,
     ) -> &'static str {
-        let short = Self::sprite_ask(spec, index).missing;
-        match short || !self.came_from_change(record, item, slot) {
+        let short = Self::sprite_ask(spec, index, Vec::new()).missing;
+        match short || redo || !self.came_from_change(record, item, slot) {
             true => REPAIRING,
             false => NOT_REPAIRING,
         }
@@ -71,14 +72,17 @@ impl Service {
 
     /// The ask of the repair of `repair`'s part after `record`'s task
     /// landed it, `ask` being what a remake's repair asks: after a change,
-    /// only the frames short states lack, or no repair ([`NO_REPAIR`]).
+    /// only the frames short states lack or the frames named to draw again
+    /// alone ([`AnimationAsk::redo`]), or no repair ([`NO_REPAIR`]).
     pub(crate) fn repair_ask(
         &self,
         record: &TaskRecord,
         repair: &Repair,
         ask: Option<AnimationAsk>,
     ) -> Result<Option<AnimationAsk>, String> {
-        let whole = ask.as_ref().is_some_and(|ask| !ask.missing);
+        let whole = ask
+            .as_ref()
+            .is_some_and(|ask| !ask.missing && ask.redo.is_empty());
         match whole && self.came_from_change(record, &repair.item, &repair.slot) {
             true => Err(NO_REPAIR.to_owned()),
             false => Ok(ask),

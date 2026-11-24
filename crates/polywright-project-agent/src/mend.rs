@@ -204,7 +204,7 @@ impl Repair {
     }
 
     /// The problems its last failure found.
-    fn last_diffs(&self) -> Vec<RepairDiff> {
+    pub(crate) fn last_diffs(&self) -> Vec<RepairDiff> {
         self.failures
             .last()
             .map(|failure| failure.diffs.clone())
@@ -881,10 +881,14 @@ impl Service {
 
     /// What a sprite's repair asks of its frames: the states missing from
     /// its index or short of frames, for the frames they lack; with none,
-    /// the whole part again.
+    /// the frames its findings name (`redo`), drawn again alone
+    /// ([`crate::outputs::pixels`]); with none of those either, the whole
+    /// part again. Frames named while states are short are found again by
+    /// the landing that completes them, and redrawn then.
     pub(crate) fn sprite_ask(
         spec: &AnimationSpec,
         index: Option<&animation::Index>,
+        redo: Vec<(String, u32)>,
     ) -> AnimationAsk {
         let owed: Vec<String> = spec
             .states
@@ -898,7 +902,10 @@ impl Service {
             .map(|state| state.name.clone())
             .collect();
         match owed.is_empty() {
-            true => AnimationAsk::default(),
+            true => AnimationAsk {
+                redo,
+                ..AnimationAsk::default()
+            },
             false => AnimationAsk {
                 states: owed,
                 missing: true,
@@ -979,7 +986,11 @@ impl Service {
         args.repairing = Some(repair.asked.clone());
         args.file = file;
         // After a change, never the whole part again ([`crate::animate`]).
-        let ask = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
+        let redo: Vec<(String, u32)> = diffs
+            .iter()
+            .filter_map(|diff| crate::outputs::pixels::frame_at(&diff.check))
+            .collect();
+        let ask = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref(), redo));
         args.animation = self.repair_ask(record, repair, ask)?;
         let conversation: ConversationId = record
             .conversation

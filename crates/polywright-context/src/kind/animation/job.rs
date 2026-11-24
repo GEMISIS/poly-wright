@@ -87,6 +87,12 @@ pub struct AnimationAsk {
     /// another task's run left out, drawn again once.
     #[serde(skip)]
     pub redraw: Option<Redraw>,
+    /// Set by PolyWright alone, never by a dispatch: only these frames, by
+    /// state and number from 1, drawn again, keeping the key pose and
+    /// every other frame. It is what the repair of frames landing measured
+    /// as wrong asks for; a frame the state doesn't have is passed over.
+    #[serde(skip)]
+    pub redo: Vec<(String, u32)>,
 }
 
 /// A state another task's run handed back no frame of, drawn again on its
@@ -310,9 +316,20 @@ impl AnimationJob {
                 .and_then(|index| index.states.iter().find(|state| state.name == name))
                 .map(|state| state.frames.len() as u32)
         };
-        let asked: Vec<String> = match &ask.state {
-            Some(name) => vec![name.clone()],
-            None => ask.states.clone(),
+        // The frames to draw again alone, by state, in the order asked.
+        let mut redo: Vec<(String, Vec<u32>)> = Vec::new();
+        for (state, n) in &ask.redo {
+            let at = redo.iter().position(|(name, _)| name == state);
+            let at = at.unwrap_or_else(|| {
+                redo.push((state.clone(), Vec::new()));
+                redo.len() - 1
+            });
+            redo[at].1.push(*n);
+        }
+        let asked: Vec<String> = match (&ask.state, redo.is_empty()) {
+            (Some(name), _) => vec![name.clone()],
+            (None, true) => ask.states.clone(),
+            (None, false) => redo.iter().map(|(name, _)| name.clone()).collect(),
         };
         let unknown = asked
             .iter()
@@ -358,6 +375,29 @@ impl AnimationJob {
             if first > count && ask.frame.is_none() {
                 continue;
             }
+            // Frames drawn again alone: those of them the state has.
+            let again = redo.iter().find(|(state, _)| *state == name);
+            let again = again.filter(|_| ask.frame.is_none()).map(|(_, frames)| {
+                let has = had(&name).unwrap_or(count).max(1);
+                let mut frames: Vec<u32> = frames.clone();
+                frames.retain(|n| (1..=has).contains(n));
+                frames.sort_unstable();
+                frames.dedup();
+                (frames, has)
+            });
+            if let Some((frames, has)) = again {
+                if frames.is_empty() {
+                    continue;
+                }
+                let poses = frames.iter().map_while(|n| pose(&name, *n, has)).collect();
+                states.push(StatePlan {
+                    name,
+                    frames,
+                    count: has,
+                    poses,
+                });
+                continue;
+            }
             let frames = match ask.frame {
                 None => (first..=count).collect(),
                 Some(frame) => {
@@ -391,7 +431,8 @@ impl AnimationJob {
             return Err("every state asked for already has all its frames".to_owned());
         }
         // A part drawn in part keeps the key pose its other frames keep to.
-        let narrowed = ask.state.is_some() || !ask.states.is_empty() || ask.missing;
+        let named = ask.state.is_some() || !ask.states.is_empty() || !redo.is_empty();
+        let narrowed = named || ask.missing;
         let kept = existing.is_some_and(|index| index.key.is_some());
         let key = match (narrowed, kept) {
             (true, true) => KeyPose::Keep,

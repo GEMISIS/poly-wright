@@ -47,7 +47,9 @@ use polywright_core::kind::contracts::files::unlinked;
 use polywright_core::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, ImageSpec, Layout};
 use polywright_core::task::RunOutput;
 
-use super::{Landing, cutout, item_key, record};
+use panel_spec::contract::ContractError;
+
+use super::{Landing, cutout, item_key, pixels, record};
 use crate::mend::{Checked, Finding};
 
 /// The picture rules a frame is made to fit: the frame size, and the
@@ -90,20 +92,60 @@ fn staged(dir: &Path) -> Vec<(String, std::io::Result<Vec<u8>>)> {
 }
 
 /// What a run drew for a job: its key pose, when it drew one, and each
-/// planned frame, by state and number.
+/// planned frame, by state and number; and what measuring them found
+/// ([`pixels`]).
 #[derive(Default)]
 struct Drawn {
     key: Option<RgbaImage>,
     frames: BTreeMap<(String, u32), RgbaImage>,
+    findings: Vec<ContractError>,
 }
+
+impl Drawn {
+    /// Keep `picture` as `frame`, or as the key pose when it is none.
+    fn put(&mut self, frame: Option<(String, u32)>, picture: RgbaImage) {
+        match frame {
+            Some(frame) => drop(self.frames.insert(frame, picture)),
+            None => self.key = Some(picture),
+        }
+    }
+}
+
+/// A staged picture, read: fitted on its own already, or cut out to be
+/// seated with the others.
+enum Read {
+    Fitted(RgbaImage),
+    Cut(cutout::CutOut),
+}
+
+/// A staged picture cut out of its background: its path, the frame it is
+/// (`None` for the key pose), and its subject.
+type Staged = (String, Option<(String, u32)>, cutout::CutOut);
+
+/// What a job's pictures are fitted to: the part's picture rules at its
+/// frame size, its spec, and the animation it has, whose key pose a run
+/// that keeps it drew its frames beside and whose frames those replace.
+type Fitting<'a> = (&'a ImageSpec, &'a AnimationSpec, &'a Animation);
 
 /// The pictures staged in the copy at `dir` that `job` planned, fitted to
 /// `rules`; what else is there, or failed, is said on `notes`. A frame
 /// whose file is the same picture as an earlier frame of its state is no
 /// new frame (a keep step that saved the last picture again when no new
 /// one was drawn), so it is left out and said.
-fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<String>) -> Drawn {
+///
+/// Pictures cut out of their background are seated together
+/// ([`cutout::seat`]): one scale for them all, each on its cell's bottom
+/// edge. A frame of a state that plays over and over drawn too large to
+/// fit at that scale is a finding its repair redraws; of a state that
+/// plays once (an explosion grows), it is only said.
+fn drawn(
+    dir: &Path,
+    job: &AnimationJob,
+    (rules, spec, had): Fitting<'_>,
+    notes: &mut Vec<String>,
+) -> Drawn {
     let mut found = Drawn::default();
+    let mut cuts: Vec<Staged> = Vec::new();
     let mut staged = staged(dir);
     // Frames in their order, so the first of two alike is the one kept.
     staged.sort_by_key(|(name, _)| {
@@ -146,20 +188,60 @@ fn drawn(dir: &Path, job: &AnimationJob, rules: &ImageSpec, notes: &mut Vec<Stri
         let fitted = read
             .map_err(|error| error.to_string())
             .and_then(|bytes| image::load_from_memory(&bytes).map_err(|e| e.to_string()))
-            .and_then(|picture| cutout::fit(&picture, rules));
-        let picture = match fitted {
-            Ok(picture) => picture.to_rgba8(),
-            Err(problem) => {
-                notes.push(format!("{path} wasn't kept: {problem}"));
-                continue;
-            }
-        };
-        match AnimationJob::unstage(&path).flatten() {
-            Some(frame) => {
-                found.frames.insert(frame, picture);
-            }
-            None => found.key = Some(picture),
+            .and_then(|picture| match rules.alpha {
+                true => cutout::cut(&picture).map(Read::Cut),
+                false => cutout::fit(&picture, rules).map(|fit| Read::Fitted(fit.to_rgba8())),
+            });
+        let frame = AnimationJob::unstage(&path).flatten();
+        match fitted {
+            Ok(Read::Cut(cut)) => cuts.push((path, frame, cut)),
+            Ok(Read::Fitted(picture)) => found.put(frame, picture),
+            Err(problem) => notes.push(format!("{path} wasn't kept: {problem}")),
         }
+    }
+    let plan_of = |state: &str| job.states.iter().position(|plan| plan.name == state);
+    // How tall what is drawn in the frame a new one replaces is.
+    let was = |(state, n): &(String, u32)| {
+        let strip = had.states.iter().find(|strip| strip.name == *state)?;
+        let old = strip.frames.get(*n as usize - 1)?;
+        cutout::CutOut::of(old, false).map(|old| old.height())
+    };
+    let members: Vec<cutout::Member<'_>> = cuts
+        .iter()
+        .map(|(_, frame, cut)| {
+            let state = frame.as_ref().and_then(|(state, _)| plan_of(state));
+            cutout::Member {
+                cut,
+                state,
+                alone: state.is_some_and(|at| !job.states[at].whole()),
+                was: frame.as_ref().and_then(was),
+            }
+        })
+        .collect();
+    let kept = had
+        .key
+        .as_ref()
+        .filter(|_| job.key == KeyPose::Keep)
+        .and_then(|key| cutout::CutOut::of(key, false));
+    let seated = cutout::seat(&members, kept.as_ref(), rules);
+    let looping = |state: &str| spec.state(state).is_none_or(|state| state.looping);
+    for ((path, frame, cut), seated) in cuts.iter().zip(seated) {
+        if cut.shed {
+            notes.push(format!(
+                "{path} had a part standing apart from its subject, which was removed."
+            ));
+        }
+        match (seated.over, frame) {
+            (Some(over), Some((state, n))) if looping(state) => {
+                found.findings.push(pixels::oversized(state, *n, over));
+            }
+            (Some(over), _) => notes.push(format!(
+                "{path} was drawn {over:.1} times too large for its cell at the size the others \
+                 keep, so it was scaled down on its own."
+            )),
+            (None, _) => {}
+        }
+        found.put(frame.clone(), seated.picture);
     }
     found
 }
@@ -343,7 +425,8 @@ impl crate::service::Service {
             return None;
         };
         let spec = &spec;
-        let drawn = drawn(dir, job, &rules, notes);
+        let mut animation = files::read(dir, &item, &slot.name, spec);
+        let mut drawn = drawn(dir, job, (&rules, spec, &animation), notes);
         clear(dir);
         if drawn.key.is_none() && drawn.frames.is_empty() {
             notes.push(format!(
@@ -352,7 +435,12 @@ impl crate::service::Service {
             ));
             return None;
         }
-        let mut animation = files::read(dir, &item, &slot.name, spec);
+        let measured = std::mem::take(&mut drawn.findings);
+        let redrawn: Vec<String> = drawn
+            .frames
+            .keys()
+            .map(|(state, n)| pixels::frame_pointer(state, *n))
+            .collect();
         // A change keeps what the run didn't redraw as it was, and says so.
         let (unchanged, key_drawn) = (not_redrawn(job, &drawn), drawn.key.is_some());
         let placed = place(&mut animation, (job, spec), drawn, notes);
@@ -378,7 +466,20 @@ impl crate::service::Service {
         // on it, and the part reads as being made until it holds.
         let (catalog, only) = (&landing.catalog, Some(slot.name.as_str()));
         let found = crate::data_parts::findings_of(dir, catalog, &item, only, &unlinked);
-        let errors: Vec<_> = found.into_iter().flat_map(|(_, errors)| errors).collect();
+        let mut errors: Vec<_> = found.into_iter().flat_map(|(_, errors)| errors).collect();
+        errors.extend(measured);
+        // A repair that didn't draw again a frame the last attempt was
+        // found wrong in leaves it as it was: still a finding.
+        if landing.plan.repairing.is_some() {
+            let last = self.repairs().get(&key, &slot.name);
+            let last = last.map(|repair| repair.last_diffs()).unwrap_or_default();
+            errors.extend(pixels::carried(&last, &|pointer| {
+                redrawn.iter().any(|drawn| drawn == pointer)
+            }));
+        }
+        let redo = errors
+            .iter()
+            .any(|error| pixels::frame_at(&error.pointer).is_some());
         let repairing = match errors.is_empty() {
             true => {
                 checked.sound.push((key.clone(), slot.name.clone()));
@@ -405,7 +506,7 @@ impl crate::service::Service {
                 // again never starts ([`crate::animate`]).
                 let index = files::load_index(dir, &item, &slot.name).map(|(_, index)| index);
                 let part = (&key, slot.name.as_str());
-                self.repairing_words(landing.record, part, (spec, index.as_ref()))
+                self.repairing_words(landing.record, part, (spec, index.as_ref()), redo)
             }
         };
         let planned: usize = job.states.iter().map(|plan| plan.frames.len()).sum();

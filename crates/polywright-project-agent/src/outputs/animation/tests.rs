@@ -862,3 +862,5 @@ fn a_kept_key_pose_is_staged_enlarged_and_lands_byte_for_byte_as_it_was() {
     // copy shrunk back, nor the run's own.
     assert_eq!(std::fs::read(&key_file).unwrap(), art[&key_file]);
 }
+
+mod seated;

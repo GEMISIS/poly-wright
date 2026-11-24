@@ -102,8 +102,7 @@ fn fit_around(
         if cut.pockets {
             clear_pockets(&mut pixels, &around);
         }
-        pixels =
-            trim(&pixels).ok_or("nothing is left of the picture once its background is removed")?;
+        pixels = trim(&pixels).ok_or(place::NOTHING_LEFT)?;
     } else if let Some((tile, (left, top, width, height))) = (cut.framing)(&pixels) {
         // Pixel art reads the tile's own colors at its corners; a smooth
         // scale blends what is there, so it keeps the margin's few pixels.
@@ -1118,6 +1117,10 @@ fn scale(pixels: &RgbaImage, size: (u32, u32), spec: &ImageSpec) -> RgbaImage {
     );
     canvas
 }
+
+mod place;
+
+pub(crate) use place::{CutOut, Member, cut, seat};
 
 #[cfg(test)]
 mod tests;

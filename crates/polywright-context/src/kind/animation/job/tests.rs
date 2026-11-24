@@ -412,3 +412,54 @@ fn only_the_frames_a_state_lacks_are_drawn_keeping_the_rest() {
     let plain = serde_json::to_string(&AnimationAsk::default()).unwrap();
     assert!(!plain.contains("states") && !plain.contains("missing"));
 }
+
+#[test]
+fn frames_named_to_draw_again_are_drawn_alone_keeping_the_key_pose_and_the_rest() {
+    let mut had = index(3, true);
+    had.states.push(IndexState {
+        name: "idle".to_owned(),
+        fps: None,
+        looping: true,
+        frames: vec![Frame::Cell { x: 0, y: 32 }; 4],
+    });
+    let frame = |state: &str, n: u32| (state.to_owned(), n);
+    let ask = AnimationAsk {
+        // In any order, one named twice, and two no state has.
+        redo: vec![
+            frame("walk", 3),
+            frame("idle", 2),
+            frame("walk", 1),
+            frame("walk", 3),
+            frame("walk", 9),
+            frame("wave", 4),
+        ],
+        ..AnimationAsk::default()
+    };
+    let job = plan(&ask, Some(&had)).unwrap();
+    assert_eq!(job.key, KeyPose::Keep);
+    let planned: Vec<(&str, &[u32], u32)> = job
+        .states
+        .iter()
+        .map(|state| (state.name.as_str(), state.frames.as_slice(), state.count))
+        .collect();
+    // Each state keeps the frames it has: idle its four, not its spec's six.
+    assert_eq!(planned, [("walk", &[1, 3][..], 3), ("idle", &[2][..], 4)]);
+    assert!(job.states.iter().all(|state| !state.whole()));
+    assert!(job.states[0].poses[1].starts_with("passing"));
+    // One state and frame named by a dispatch is still that alone.
+    let one = AnimationAsk {
+        state: Some("walk".to_owned()),
+        frame: Some(2),
+        ..ask.clone()
+    };
+    assert_eq!(plan(&one, Some(&had)).unwrap().states[0].frames, [2]);
+    // Naming only frames no state has plans nothing.
+    let none = AnimationAsk {
+        redo: vec![frame("walk", 9)],
+        ..AnimationAsk::default()
+    };
+    assert_eq!(
+        plan(&none, Some(&had)).unwrap_err(),
+        "every state asked for already has all its frames"
+    );
+}

@@ -90,6 +90,7 @@ mod joined;
 mod naming;
 mod pictures;
 mod pieces;
+pub(crate) mod pixels;
 
 pub(crate) use contract::packed;
 use file_edit::Held;
