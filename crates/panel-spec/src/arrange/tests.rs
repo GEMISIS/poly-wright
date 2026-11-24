@@ -308,8 +308,9 @@ header:
       - pack: ctl.invoke
         agent: frame-artist
         item: $frame
-        label: Frame artist
+        label: Generate picture
         prompt: "Work on {{item.id}}."
+        tip: Frame artist
 components:
   - slot: beat_list
     component: view.table
@@ -367,6 +368,7 @@ components:
     props:
       asset: image
       caption: shot
+      cards: items
     controllers:
       - pack: ctl.select
         into: frame
@@ -641,7 +643,9 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
     assert_eq!(sprites.component.as_deref(), Some("view.gallery"));
     assert_eq!(
         sprites.props,
-        *json!({"asset": "sheet"}).as_object().unwrap()
+        *json!({"asset": "sheet", "cards": "items"})
+            .as_object()
+            .unwrap()
     );
 
     // The pieces in order: a form, the animation, the rest in a form.
@@ -653,6 +657,29 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         json!({"item": "$sprite", "asset": "sheet"})
     );
     assert_eq!(packs(sheet), ["ctl.transport", "ctl.invoke"]);
+    // An animated picture is two things to look at: the sheet as it is,
+    // under what the piece is called, over its frames played. The button
+    // that makes it is under both.
+    let raw = part(&spec, "sprite_sheet_sheet");
+    assert_eq!(raw.component.as_deref(), Some("view.image_canvas"));
+    assert_eq!(raw.bind, sheet.bind);
+    assert_eq!(packs(raw), ["ctl.navigate"]);
+    assert_eq!(
+        raw.props,
+        *json!({"section": "next", "section_label": "Sheet"})
+            .as_object()
+            .unwrap()
+    );
+    assert_eq!(
+        sheet.props,
+        *json!({"section": "next"}).as_object().unwrap()
+    );
+    let slots = spec.layout.slots();
+    let at = |slot: &str| slots.iter().position(|known| *known == slot);
+    assert_eq!(
+        at("sprite_sheet_sheet").map(|at| at + 1),
+        at("sprite_sheet")
+    );
     assert_eq!(
         sheet.controllers[1].params,
         *json!({
@@ -660,7 +687,7 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
             "item": "$sprite",
             "slot": "sheet",
             "prompt": "Make {{item.name}}'s sheet.",
-            "label": "Generate picture",
+            "label": "Generate sprite sheet",
             "tip": "Sprite Artist",
         })
         .as_object()
@@ -687,7 +714,7 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
             .as_object()
             .unwrap()
     );
-    assert_eq!(map.controllers[0].param_str("label"), Some("Make map"));
+    assert_eq!(map.controllers[0].param_str("label"), Some("Generate map"));
     assert_eq!(
         part(&spec, "level_form_2").props["fields"],
         json!(["tileset", "hard"])
@@ -724,7 +751,8 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
                 "agent": "level-designer",
                 "item": "$level",
                 "prompt": "Work on {{item.title}}.",
-                "label": "Level designer",
+                "label": "Generate map",
+                "tip": "Level designer",
             }),
         ]
     );
@@ -975,7 +1003,7 @@ fn tabs_are_titled_by_what_they_show_unless_told() {
         ["Beats", "Beat", "Live", "Changes", "Web", "Live"]
     );
     assert_eq!(
-        spec.layout.slots()[4..],
+        spec.layout.slots()[3..],
         ["live", "history", "web", "live_2"]
     );
 }
@@ -1026,13 +1054,16 @@ fn a_list_shows_what_it_is_told_to() {
     // and shows the kind's picture whether or not it is named.
     assert_eq!(
         props("{list: frame, show: [image, shot]}"),
-        json!({"asset": "image", "caption": "shot"})
+        json!({"asset": "image", "caption": "shot", "cards": "items"})
     );
     assert_eq!(
         props("{list: frame, show: [order]}"),
-        json!({"asset": "image", "caption": "order"})
+        json!({"asset": "image", "caption": "order", "cards": "items"})
     );
-    assert_eq!(props("{list: beat, as: gallery}"), json!({}));
+    assert_eq!(
+        props("{list: beat, as: gallery}"),
+        json!({"cards": "items"})
+    );
     // A tree's paths are a text field's.
     assert_eq!(props("{list: beat, as: tree, show: [act]}"), json!({}));
     assert_eq!(props("{list: beat, as: tree}"), json!({}));
@@ -1298,7 +1329,8 @@ fn an_agent_gets_one_button_for_each_piece_it_makes() {
                 "agent": "director",
                 "item": "$frame",
                 "prompt": "Work on {{item.id}}.",
-                "label": "Director",
+                "label": "Generate picture",
+                "tip": "Director",
             }),
             json!({
                 "pack": "ctl.invoke",
@@ -1738,7 +1770,9 @@ fn the_parts_of_an_items_area_say_so_and_the_item_is_named_once() {
             .collect()
     };
     // A form that shows what names the item starts its area unnamed; each
-    // part after it carries the area on.
+    // part after it carries the area on. Told no order, the beat's plain
+    // values are one form, and its screenplay, as long as what is written
+    // in it, comes last.
     let model = storyboard();
     let beat = compiled(
         &arrangement("{id: a, title: A, areas: [{item: beat}]}"),
@@ -1755,8 +1789,11 @@ fn the_parts_of_an_items_area_say_so_and_the_item_is_named_once() {
                     "section": "next"
                 })
             ),
-            ("beat_form_2".to_owned(), json!({"section": "next"})),
         ]
+    );
+    assert_eq!(
+        part(&beat, "beat_form").props["fields"],
+        json!(["name", "act", "status", "summary", "frames"])
     );
     // A form that leaves the name out is under it, as a surface is; a
     // surface is told what its piece is called.
@@ -1852,7 +1889,7 @@ fn a_table_is_led_by_what_names_its_items() {
     // A gallery's cards are called by it too.
     assert_eq!(
         props("{list: finding}"),
-        json!({"asset": "chart", "caption": "claim"})
+        json!({"asset": "chart", "caption": "claim", "cards": "items"})
     );
 }
 
@@ -1906,4 +1943,185 @@ fn a_make_button_says_what_it_does_and_who_does_it_on_hover() {
         said("beat_screenplay"),
         [(text("Write screenplay"), text("Screenwriter"))]
     );
+}
+
+/// A character as live run 2026-11-24's game kept it: a reference picture
+/// and an animated sprite, each with the values of its spec among the
+/// kind's fields, in the order a schema keeps them (by name).
+fn character() -> ArrangeKind {
+    let tuning = |name: &str, data: DataType, file: &str| {
+        let mut piece = field(name, data);
+        piece.tunes = Some(file.to_owned());
+        piece
+    };
+    let whole = DataType::Number { whole: true };
+    kind(
+        "character",
+        "Character",
+        vec![
+            text("name"),
+            field("notes", DataType::LongText),
+            file("reference", &["image/*"], "image@1"),
+            file(
+                "sprite",
+                &["image/*", "application/json"],
+                "sprite_animation@1",
+            ),
+            tuning("alpha", DataType::Toggle, "reference"),
+            tuning("facing", DataType::ShortText, "sprite"),
+            tuning("fps", whole.clone(), "sprite"),
+            tuning("frame_size", DataType::ShortText, "sprite"),
+            tuning("height", whole.clone(), "reference"),
+            tuning("pixel_art", DataType::Toggle, "reference"),
+            tuning("sprite_extra", DataType::ShortText, "sprite"),
+            tuning("states", DataType::Rows, "sprite"),
+            tuning("width", whole.clone(), "reference"),
+            // A value of a file the kind lacks, or of what is no file, is
+            // a field as any other.
+            tuning("gone_width", whole.clone(), "gone"),
+            tuning("named", whole, "name"),
+        ],
+    )
+}
+
+#[test]
+fn a_file_s_spec_values_follow_it_in_its_contract_s_order() {
+    // Live: Width 256 and Height 256 stood, apart, under a 16 x 16
+    // sprite; they were its reference picture's. Told no order, each
+    // file's values are a form right under it, a width beside its height.
+    let model = ArrangeModel {
+        kinds: vec![character()],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: character}, {item: character}]}"),
+        &model,
+    );
+    let slots: Vec<&str> = spec.layout.slots()[1..].to_vec();
+    assert_eq!(
+        slots,
+        [
+            "character_form",
+            "character_reference",
+            "character_form_2",
+            "character_sprite_sheet",
+            "character_sprite",
+            "character_form_3"
+        ]
+    );
+    let fields = |slot: &str| part(&spec, slot).props["fields"].clone();
+    assert_eq!(fields("character_form"), json!(["name", "notes"]));
+    assert_eq!(
+        fields("character_form_2"),
+        json!(["width", "height", "alpha", "pixel_art"])
+    );
+    // What its contract doesn't name comes after what it does; the fields
+    // that follow in the kind's own order share the form.
+    assert_eq!(
+        fields("character_form_3"),
+        json!([
+            "frame_size",
+            "fps",
+            "facing",
+            "states",
+            "sprite_extra",
+            "gone_width",
+            "named"
+        ])
+    );
+    // A value of a file's spec is never a column of the kind's list.
+    let listed = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: character, as: table}]}"),
+        &model,
+    );
+    let columns = &part(&listed, "character_list").props["columns"];
+    assert_eq!(*columns, json!(["name"]));
+    // Told what to show, an area shows it as listed.
+    let told = compiled(
+        &arrangement("{id: a, title: A, areas: [{item: character, show: [width, sprite, name]}]}"),
+        &model,
+    );
+    assert_eq!(
+        told.layout.slots(),
+        [
+            "character_form",
+            "character_sprite_sheet",
+            "character_sprite",
+            "character_form_2"
+        ]
+    );
+}
+
+#[test]
+fn text_written_at_length_comes_after_the_pictures_and_clips() {
+    // Live: a beat's clip stood 900 points down, under its screenplay,
+    // with the clip's Height and Width as columns of the beats' list.
+    let tuning = |name: &str| {
+        let mut piece = field(name, DataType::Number { whole: true });
+        piece.tunes = Some("clip".to_owned());
+        piece
+    };
+    let screenplay = shown_by(
+        field("screenplay", DataType::LongText),
+        "text.doc",
+        json!({}),
+    );
+    let model = ArrangeModel {
+        kinds: vec![kind(
+            "beat",
+            "Story beat",
+            vec![
+                text("title"),
+                field("order", DataType::Number { whole: true }),
+                screenplay,
+                link("characters", "beat", true),
+                file("clip", &["video/*"], "video@1"),
+                tuning("height"),
+                tuning("width"),
+            ],
+        )],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: beat}, {item: beat}]}"),
+        &model,
+    );
+    assert_eq!(
+        spec.layout.slots(),
+        [
+            "beat_list",
+            "beat_form",
+            "beat_clip",
+            "beat_form_2",
+            "beat_screenplay"
+        ]
+    );
+    assert_eq!(
+        part(&spec, "beat_form").props["fields"],
+        json!(["title", "order", "characters"])
+    );
+    assert_eq!(
+        part(&spec, "beat_form_2").props["fields"],
+        json!(["width", "height"])
+    );
+    // Its list says how long each clip runs, and nothing of its size.
+    assert_eq!(
+        part(&spec, "beat_list").props["columns"],
+        json!(["title", "order", "part_length:clip"])
+    );
+}
+
+#[test]
+fn a_make_button_says_what_its_file_is_by_its_contract() {
+    let label =
+        |accepts: &[&str], contract: &str| compile::make_label(&file("made", accepts, contract));
+    assert_eq!(
+        label(&["image/*", "application/json"], "sprite_animation@1"),
+        "Generate sprite sheet"
+    );
+    assert_eq!(label(&["image/*"], "tile_sheet@1"), "Generate tile set");
+    assert_eq!(label(&["application/json"], "tile_map@1"), "Generate map");
+    assert_eq!(label(&["image/*"], "image@1"), "Generate picture");
+    assert_eq!(label(&["application/json"], "data@1"), "Make made");
+    assert_eq!(label(&["application/json"], "nothing@1"), "Make made");
 }

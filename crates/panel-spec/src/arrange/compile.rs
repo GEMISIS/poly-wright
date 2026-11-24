@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::shown;
 use super::{Area, ArrangeKind, ArrangeModel, ArrangeProblem, Arrangement, LAYOUTS, NESTING};
 use crate::binding::{Binding, ItemRef, LogFilter, Source};
-use crate::catalog::{Catalog, LEAD_COLUMN};
+use crate::catalog::{CARDS_ITEMS, Catalog, GALLERY_CARDS, LEAD_COLUMN, PART_LENGTH_COLUMN};
 use crate::path;
 use crate::piece::{DataType, Piece, PieceSource};
 use crate::schema::{humanize, plural};
@@ -290,7 +290,10 @@ fn called_by(kind: &ArrangeKind) -> &'static str {
 }
 
 /// The columns of a table of `kind`'s items: `shown`, or when it shows
-/// none the first few short pieces. A row always says which item it is:
+/// none the first few short pieces (never a value of a file's spec, such
+/// as a clip's width: those belong to the file, and are shown with it),
+/// then how long its sound or clip runs, when it has one. A row always
+/// says which item it is:
 /// when no column is one of its title fields ([`TITLES`]; every column is
 /// a piece, so none is the built-in key), the piece that names the kind's
 /// items
@@ -301,19 +304,18 @@ fn table_columns<'a>(kind: &'a ArrangeKind, shown: &[&Piece]) -> (Vec<String>, O
         true => kind
             .pieces
             .iter()
-            .filter(|piece| is_short(piece))
+            .filter(|piece| is_short(piece) && piece.tunes.is_none())
             .take(COLUMNS)
             .map(column)
             .collect(),
         false => shown.iter().map(|piece| column(piece)).collect(),
     };
-    if columns
+    let titled = columns
         .iter()
-        .any(|column| TITLES.contains(&column.as_str()))
-    {
-        return (columns, None);
-    }
-    let lead = named_by(kind).map(|piece| piece.name.as_str());
+        .any(|column| TITLES.contains(&column.as_str()));
+    let lead = named_by(kind)
+        .map(|piece| piece.name.as_str())
+        .filter(|_| !titled);
     if let Some(lead) = lead
         && !columns.iter().any(|column| column == lead)
     {
@@ -323,6 +325,11 @@ fn table_columns<'a>(kind: &'a ArrangeKind, shown: &[&Piece]) -> (Vec<String>, O
             true => COLUMNS,
             false => columns.len(),
         });
+    }
+    // Told none, a list of sounds or clips says how long each runs.
+    let timed = kind.pieces.iter().find(|piece| shown::is_timed(piece));
+    if let Some(timed) = timed.filter(|_| shown.is_empty()) {
+        columns.push(format!("{PART_LENGTH_COLUMN}{}", timed.name));
     }
     (columns, lead)
 }
@@ -736,6 +743,9 @@ impl<'a> Build<'a> {
                     .or(names);
                 set("asset", picture.map(|piece| json!(piece.name)));
                 set("caption", caption.map(|piece| json!(piece.name)));
+                // A card for each item, whatever its picture's slot
+                // holds (a tile sheet's tiles, an animated part's files).
+                set(GALLERY_CARDS, Some(json!(CARDS_ITEMS)));
             }
             ListWay::Tree => {
                 let path = shown.iter().find(|piece| shown::is_text_field(piece));
@@ -781,17 +791,25 @@ impl<'a> Build<'a> {
             let command = id.strip_prefix("command/").unwrap_or(&id);
             let runs = |known: &String| known.strip_prefix("command/").unwrap_or(known) == command;
             let button = if let Some(agent) = model.agents.iter().find(|agent| agent.id == id) {
-                let on = agent.makes.iter().find_map(|(kind, _)| {
+                let on = agent.makes.iter().find_map(|(kind, piece)| {
                     let selection = self.picked.get(kind)?;
-                    Some((model.kind(kind).map_or("id", called_by), selection))
+                    let made = model.kind(kind).and_then(|kind| kind.piece(piece));
+                    Some((model.kind(kind).map_or("id", called_by), selection, made))
                 });
                 let prompt = match on {
-                    Some((name, _)) => format!("Work on {{{{item.{name}}}}}."),
+                    Some((name, _, _)) => format!("Work on {{{{item.{name}}}}}."),
                     None => "Start your work on this project.".to_owned(),
                 };
-                let label = match agent.name.trim().is_empty() {
+                let name = match agent.name.trim().is_empty() {
                     true => humanize(&agent.id),
                     false => agent.name.clone(),
+                };
+                // Over a panel, an agent's name alone doesn't say what
+                // its button makes: it says that, and who on hover.
+                let made = on.and_then(|(_, _, made)| made).map(item::make_label);
+                let (label, tip) = match made {
+                    Some(made) => (made, Some(json!(name))),
+                    None => (name, None),
                 };
                 pack(
                     "ctl.invoke",
@@ -799,10 +817,11 @@ impl<'a> Build<'a> {
                         ("agent", Some(json!(agent.id))),
                         (
                             "item",
-                            on.map(|(_, selection)| json!(format!("${selection}"))),
+                            on.map(|(_, selection, _)| json!(format!("${selection}"))),
                         ),
                         ("prompt", Some(json!(prompt))),
                         ("label", Some(json!(label))),
+                        ("tip", tip),
                     ],
                 )
             } else if model.commands.iter().any(runs) {
