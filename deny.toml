@@ -52,6 +52,15 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained (merged into zbus 6), no vulnerability; Linux-only via accesskit_unix on zbus 5 (checked 2026-10-18)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained (merged into zbus 6), no vulnerability; Linux-only via accesskit_unix on zbus 5 (checked 2026-10-18)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained (merged into zbus 6), no vulnerability; Linux-only via accesskit_unix on zbus 5 (checked 2026-10-18)" },
+    # bincode 1 is unmaintained (informational; no vulnerability). Checked
+    # 2026-11-24: it ships in the app through syntect (panel-egui's code
+    # highlighting), which uses it for one thing: decoding the grammars
+    # syntect bundles into the binary at build time (`default-syntaxes`).
+    # It never reads a file, the network or anything a project holds, so
+    # there is no untrusted input for it. syntect 5.3 has no release without
+    # it, and its other way to load grammars (`yaml-load`) brings yaml-rust,
+    # unmaintained too. Revisit when syntect moves its dump off bincode.
+    { id = "RUSTSEC-2025-0141", reason = "bincode: unmaintained, no vulnerability; only decodes syntect's own build-time grammar dump, never untrusted input; no syntect release without it (checked 2026-11-24)" },
 ]
 
 [licenses]

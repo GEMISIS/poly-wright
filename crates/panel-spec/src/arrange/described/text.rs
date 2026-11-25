@@ -24,10 +24,10 @@ const ROWS: OptionInfo = OptionInfo {
 /// The language of a piece of code.
 const LANGUAGE: OptionInfo = OptionInfo {
     name: "language",
-    about: "The language it is written in, such as rust, json or gdscript.",
-    kind: OptionKind::Text,
-    choices: &[],
-    default: "",
+    about: "The language it is written in, which it is colored by; text for none of these.",
+    kind: OptionKind::Choice,
+    choices: &crate::catalog::CODE_LANGUAGES,
+    default: "text",
 };
 
 /// The text components. A long text with none chosen gets the first that
@@ -74,7 +74,7 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
     ComponentInfo {
         id: "text.code",
         group: Group::Piece,
-        shows: "Source text in a fixed-width face.",
+        shows: "Source text in a fixed-width face, colored by its language.",
         takes: &[Takes::LongText],
         use_for: "Text a program reads: code, a config, a query, a shader.",
         not_for: "Prose (text.doc).",

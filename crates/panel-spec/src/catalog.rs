@@ -9,7 +9,7 @@
 mod builtin;
 mod packs;
 
-pub use builtin::{FIELDS_SHOWN, TEXT_FORMATS};
+pub use builtin::{CODE_LANGUAGES, FIELDS_SHOWN, TEXT_FORMATS};
 
 use std::collections::BTreeMap;
 

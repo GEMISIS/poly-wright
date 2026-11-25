@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{Margin, Rect, Stroke, Ui, vec2};
+use panel_spec::arrange::NO_LANGUAGE;
 use panel_spec::catalog::SECTION;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem, SlicePart};
 use serde_json::{Value, json};
@@ -107,18 +108,23 @@ fn file_sha(item: &SliceItem) -> Option<String> {
 /// The extensions of files that are prose, shown as Markdown.
 pub const PROSE: [&str; 7] = ["md", "markdown", "mdx", "txt", "text", "rst", "adoc"];
 
-/// Whether `slice` is a project file of code (or data): one read as an
-/// item (`file/<path>`) whose name has an extension, not prose's
-/// ([`PROSE`]).
-fn is_code_file(slice: &ModelSlice) -> bool {
-    let Some(path) = file_path(slice) else {
-        return false;
-    };
+/// The extension of the project file of code (or data) `slice` is: one
+/// read as an item (`file/<path>`) whose name has an extension, not
+/// prose's ([`PROSE`]). `None` for anything else.
+fn code_extension(slice: &ModelSlice) -> Option<String> {
+    let path = file_path(slice)?;
     let name = path.rsplit('/').next().unwrap_or(path);
-    let ext = name
-        .rsplit_once('.')
-        .map(|(stem, ext)| (stem, ext.to_ascii_lowercase()));
-    ext.is_some_and(|(stem, ext)| !stem.is_empty() && !PROSE.contains(&ext.as_str()))
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    (!stem.is_empty() && !PROSE.contains(&ext.as_str())).then_some(ext)
+}
+
+/// The language `slice`'s text is code in, which it is colored by
+/// ([`crate::highlight`]): what its `language` prop says, else the
+/// extension of a file of code. `None` for text that is no code.
+fn language_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
+    let said = props.str("language").map(str::to_owned);
+    said.or_else(|| code_extension(slice))
 }
 
 /// How a document reads: as code, or in the format its `format` prop
@@ -137,7 +143,7 @@ impl Format {
     /// How `slice` reads with `props`: code with a `language` or for a
     /// file of code, else as `format` says.
     fn of(slice: &ModelSlice, props: &Props<'_>) -> Self {
-        if props.str("language").is_some() || is_code_file(slice) {
+        if language_of(slice, props).is_some() {
             return Self::Code;
         }
         Self::Text(formats::of(props.str("format")))
@@ -330,6 +336,7 @@ impl ViewComponent for TextDoc {
         // so once saved. Code, and a document a panel places by itself,
         // open where they are written.
         let format = Format::of(slice, props);
+        let language = language_of(slice, props);
         let piece = props.str(SECTION).is_some() && !format.is_code();
         let writing = state.get(WRITING).is_some() || !piece;
         let mode = chosen.unwrap_or(open_mode(&source.text, writing));
@@ -361,6 +368,7 @@ impl ViewComponent for TextDoc {
                 mono: format.mono(),
                 placeholder: hint.unwrap_or(WRITE_HERE),
                 rows: Rows::of(props.value("rows")),
+                language: language.as_deref(),
             };
             return edit(ui, cx, &source, target, look, state);
         }
@@ -369,7 +377,10 @@ impl ViewComponent for TextDoc {
             return ViewResponse::default();
         }
         let read = |ui: &mut Ui| match format {
-            Format::Code => code_block(ui, cx.theme, &source.text),
+            Format::Code => {
+                let language = language.as_deref().unwrap_or(NO_LANGUAGE);
+                code_in(ui, cx.theme, &source.text, language);
+            }
             Format::Text(format) => (format.draw)(ui, cx, &source.text),
         };
         // Filling its pane, a document grows: it needs a few lines and
@@ -415,6 +426,7 @@ fn edit(
         mono,
         placeholder,
         rows,
+        language,
     } = look;
     let mut out = ViewResponse::default();
     let id = cx.id.with("edit");
@@ -443,10 +455,21 @@ fn edit(
     if mono {
         ui.style_mut().override_font_id = Some(cx.theme.mono());
     }
-    // In a slot of its own, the editor is the slot's height.
-    let response = match cx.fill {
-        true => controls::text_area_filling(ui, id, placeholder, &mut text),
-        false => controls::text_area(ui, id, ("", placeholder), rows, &mut text),
+    // In a slot of its own, the editor is the slot's height. Code is
+    // colored as it is typed, as it is where it is read.
+    let response = match (language, cx.fill) {
+        (Some(language), fill) => {
+            let theme = cx.theme;
+            let mut painter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+                let laid = crate::highlight::layout(ui.ctx(), text.as_str(), language, theme);
+                let mut job = (*laid).clone();
+                job.wrap.max_width = width;
+                ui.fonts_mut(|fonts| fonts.layout_job(job))
+            };
+            controls::code_area(ui, id, placeholder, (rows, fill), &mut text, &mut painter)
+        }
+        (None, true) => controls::text_area_filling(ui, id, placeholder, &mut text),
+        (None, false) => controls::text_area(ui, id, ("", placeholder), rows, &mut text),
     };
     if response.changed() {
         if state.get("draft").is_none() {
@@ -484,10 +507,18 @@ struct Look<'a> {
     placeholder: &'a str,
     /// How tall it is, where it has no pane of its own to fill.
     rows: Rows,
+    /// The language it is colored by as it is typed, when it is code.
+    language: Option<&'a str>,
 }
 
 /// Source in mono, on the inset background, wrapped to the room.
 pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
+    code_in(ui, theme, code, NO_LANGUAGE);
+}
+
+/// Source in `language`, in mono on the inset background, each part in
+/// the color of what it is ([`crate::highlight`]), wrapped to the room.
+pub fn code_in(ui: &mut Ui, theme: &Theme, code: &str, language: &str) {
     egui::Frame::NONE
         .fill(theme.inset)
         .stroke(Stroke::new(1.0, theme.hairline))
@@ -495,10 +526,8 @@ pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let text = egui::RichText::new(code)
-                .font(theme.mono())
-                .color(theme.text);
-            ui.add(egui::Label::new(text).wrap());
+            let laid = crate::highlight::layout(ui.ctx(), code, language, theme);
+            ui.add(egui::Label::new(laid).wrap());
         });
 }
 

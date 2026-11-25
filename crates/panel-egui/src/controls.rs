@@ -261,7 +261,7 @@ pub fn text_field(
     text: &mut String,
 ) -> Response {
     let rows = multiline.then_some(Rows::DEFAULT);
-    field(ui, id, (label, placeholder), rows, text, false)
+    field(ui, id, (label, placeholder), rows, text, false, None)
 }
 
 /// A box of several lines of text, `rows` tall; `changed` on every edit,
@@ -273,18 +273,53 @@ pub fn text_area(
     rows: Rows,
     text: &mut String,
 ) -> Response {
-    field(ui, id, (label, placeholder), Some(rows), text, false)
+    field(ui, id, (label, placeholder), Some(rows), text, false, None)
+}
+
+/// What lays out the text of a box in its own colors: given the text and
+/// the width to wrap it to.
+pub type Painter<'a> =
+    dyn FnMut(&Ui, &dyn egui::TextBuffer, f32) -> std::sync::Arc<egui::Galley> + 'a;
+
+/// A box of code, unlabelled, laid out by `painter` (its colors): `rows`
+/// tall, or with `fill` the height left in `ui`. Empty, it says
+/// `placeholder`.
+pub fn code_area(
+    ui: &mut Ui,
+    id: Id,
+    placeholder: &str,
+    (rows, fill): (Rows, bool),
+    text: &mut String,
+    painter: &mut Painter<'_>,
+) -> Response {
+    field(
+        ui,
+        id,
+        ("", placeholder),
+        Some(rows),
+        text,
+        fill,
+        Some(painter),
+    )
 }
 
 /// A text area, unlabelled, that fills the height left in `ui` (a code
 /// editor in its pane), scrolling past it; [`text_field`]'s cap where
 /// that is less. Empty, it says `placeholder`.
 pub fn text_area_filling(ui: &mut Ui, id: Id, placeholder: &str, text: &mut String) -> Response {
-    field(ui, id, ("", placeholder), Some(Rows::DEFAULT), text, true)
+    field(
+        ui,
+        id,
+        ("", placeholder),
+        Some(Rows::DEFAULT),
+        text,
+        true,
+        None,
+    )
 }
 
-/// [`text_field`], several lines when it has `rows`, and filling the
-/// height left in `ui` when `fill`.
+/// [`text_field`], several lines when it has `rows`, filling the height
+/// left in `ui` when `fill`, and laid out by `painter` when it has one.
 fn field(
     ui: &mut Ui,
     id: Id,
@@ -292,6 +327,7 @@ fn field(
     rows: Option<Rows>,
     text: &mut String,
     fill: bool,
+    painter: Option<&mut Painter<'_>>,
 ) -> Response {
     let multiline = rows.is_some();
     let rows = rows.unwrap_or(Rows::DEFAULT);
@@ -300,6 +336,10 @@ fn field(
         let edit = match multiline {
             true => egui::TextEdit::multiline(text).desired_rows(rows.min),
             false => egui::TextEdit::singleline(text),
+        };
+        let edit = match painter {
+            Some(painter) => edit.layouter(painter),
+            None => edit,
         };
         let row = ui.text_style_height(&egui::TextStyle::Body);
         let cap = row * rows.max as f32;

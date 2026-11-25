@@ -130,6 +130,11 @@ crossbeam-channel = "0.5"
 # and HTTP machinery a panel never uses.
 regex = "1"
 toml = "1"
+# panel-egui's code highlighting: Sublime Text grammars read in pure Rust.
+# No default features: `regex-fancy` in place of the Oniguruma C library,
+# the bundled grammars (`default-syntaxes`), and none of its themes, HTML
+# output or loaders: colors come from the panel's own theme. MIT.
+syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 # YAML for panel specs, kinds and items: the maintained fork of serde_yaml
 # (MIT/Apache-2.0), with anchors, aliases and `<<` merge keys through
 # `Value::apply_merge`.

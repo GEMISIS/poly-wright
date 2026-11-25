@@ -16,6 +16,8 @@ egui = { workspace = true }
 serde_json = { workspace = true }
 # Pictures larger than the GPU takes, scaled down before they are uploaded.
 image = { workspace = true }
+# What each part of a text of code is, for `text.code`'s colors.
+syntect = { workspace = true }
 
 [dev-dependencies]
 # egui_kittest's eframe feature needs eframe with a renderer, which the

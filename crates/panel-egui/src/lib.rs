@@ -40,6 +40,7 @@ pub mod cutoff;
 pub mod enforce;
 pub mod fields;
 pub mod fit;
+pub mod highlight;
 pub mod host;
 pub mod mdparse;
 pub mod media;

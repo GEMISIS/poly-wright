@@ -4,8 +4,8 @@ A long text is shown by one of:
 - text.doc: A document with a place of its own to write and to read. Use for: Prose written at length: a scene, a chapter, lyrics, an argument, a spec. Not for: A sentence or two (text.area).
   Option format: How the text is laid out when read. One of: markdown, plain, screenplay.
   Option rows: How many lines tall its box is, written {"min": 3, "max": 12}: it starts at the least and grows with the text to the most, then scrolls.
-- text.code: Source text in a fixed-width face. Use for: Text a program reads: code, a config, a query, a shader. Not for: Prose (text.doc).
-  Option language: The language it is written in, such as rust, json or gdscript.
+- text.code: Source text in a fixed-width face, colored by its language. Use for: Text a program reads: code, a config, a query, a shader. Not for: Prose (text.doc).
+  Option language: The language it is written in, which it is colored by; text for none of these. One of: text, bash, c, cpp, csharp, css, diff, gdscript, go, haskell, html, java, javascript, json, lua, makefile, markdown, php, python, ruby, rust, sql, xml, yaml.
 - text.diagram: A flowchart drawn from Mermaid text. Use for: A text piece that holds a Mermaid diagram. Not for: Any text that is not a Mermaid diagram.
 A image file is shown by one of:
 - image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).

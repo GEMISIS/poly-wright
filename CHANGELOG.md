@@ -8,6 +8,10 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Code is colored by its language.** `text.code` showed source in one color. It now colors each part by what it is (comments, text in quotes, the language's own words, numbers, the names of functions and types, marks), where code is read and in the box it is written in, as you type. The colors are the panel's own, so code follows the app's look in light and dark.
+  - A piece of code says its language with the component's `language` option, one of `text`, `bash`, `c`, `cpp`, `csharp`, `css`, `diff`, `gdscript`, `go`, `haskell`, `html`, `java`, `javascript`, `json`, `lua`, `makefile`, `markdown`, `php`, `python`, `ruby`, `rust`, `sql`, `xml`, `yaml`. `set_kind` refuses any other and lists these. `text`, and a piece that names none, is plain code in the one color.
+  - A project file of code is colored by its extension (`scripts/player.gd`, `src/main.rs`); one whose language is not known is plain, as before.
+  - A long file is read once while it is shown unchanged, not on every frame.
 - **A choice shows its values, a box of text has a height, and a structured value opens as a tree.** Four changes to how a piece of an item reads in a panel made from an arrangement:
   - A choice with up to four values is a row of segments, all in view and one press each; with more it is the dropdown it was. Its component's `as` option (`segmented` or `dropdown`) says which, whatever the count. In a table's cell, and in a panel file written by hand, it is still a dropdown.
   - `text.area` and `text.doc` take a `rows` option, `{"min": 3, "max": 12}`: the box starts at the least lines and grows with the text to the most, then scrolls. Left out, it is 4 to 14 as before. `set_kind` refuses a `rows` that is not a least and a most, and says how it is written.

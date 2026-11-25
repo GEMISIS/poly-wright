@@ -522,3 +522,24 @@ fn every_entry_is_drawn_when_an_arrangement_asks_for_it() {
         }
     }
 }
+
+#[test]
+fn code_names_a_language_the_renderer_colors_or_none() {
+    let long = DataType::LongText;
+    let languages = crate::catalog::CODE_LANGUAGES;
+    // No language comes first, and is what code that names none gets.
+    assert_eq!(languages[0], crate::arrange::NO_LANGUAGE);
+    for language in languages {
+        assert_eq!(
+            check(&long, &shown("text.code", json!({"language": language}))),
+            Ok(())
+        );
+    }
+    let refused = check(&long, &shown("text.code", json!({"language": "klingon"})));
+    assert_eq!(
+        refused.unwrap_err(),
+        format!("text.code's language is one of: {}", languages.join(", "))
+    );
+    let option = component("text.code").unwrap().options[0];
+    assert_eq!((option.name, option.default), ("language", "text"));
+}

@@ -744,3 +744,83 @@ fn a_piece_of_an_items_area_opens_read_with_something_in_it_and_write_when_empty
     assert!(!writes(&harness));
     assert!(harness.query_by_label(NOTHING_WRITTEN).is_some());
 }
+
+/// Whether `slice` is a project file of code.
+fn is_code_file(slice: &ModelSlice) -> bool {
+    code_extension(slice).is_some()
+}
+
+/// The color the stretch `text` of the code a harness painted is in, in
+/// the text that holds it.
+fn code_color(
+    harness: &egui_kittest::Harness<'static, ViewBench>,
+    text: &str,
+) -> Option<egui::Color32> {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) => {
+                let at = shape.galley.job.text.find(text)?;
+                let section = shape
+                    .galley
+                    .job
+                    .sections
+                    .iter()
+                    .find(|section| section.byte_range.contains(&egui::text::ByteIndex(at)))?;
+                Some(section.format.color)
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn code_is_colored_by_its_language_where_it_is_read_and_where_it_is_written() {
+    let theme = Theme::default();
+    let code = "// Adds one.\nfn add_one(n: u32) -> u32 { n + 1 }\n";
+    // Read: each part in the color of what it is.
+    let bench = ViewBench::new(doc(json!({"body": code}))).props(json!({"language": "rust"}));
+    let harness = view_harness(TextDoc, bench, size());
+    assert_eq!(code_color(&harness, "Adds one"), Some(theme.text_tertiary));
+    assert_eq!(code_color(&harness, "fn add_one"), Some(theme.accent));
+    assert_eq!(code_color(&harness, "add_one"), Some(theme.pending));
+    // Written: the same colors in the box it is typed in, which still
+    // commits what is typed.
+    let bench = editable(doc(json!({"body": code}))).props(json!({"language": "rust"}));
+    let mut harness = view_harness(TextDoc, bench, size());
+    assert_eq!(code_color(&harness, "Adds one"), Some(theme.text_tertiary));
+    assert_eq!(code_color(&harness, "fn add_one"), Some(theme.accent));
+    type_into(&mut harness, code, "// end");
+    assert_eq!(edits(&harness)[0].value, json!(format!("{code}// end")));
+    // In a pane of its own the box fills it, colored the same.
+    let mut bench = editable(doc(json!({"body": code}))).props(json!({"language": "rust"}));
+    bench.fill = true;
+    let harness = view_harness(TextDoc, bench, size());
+    assert_eq!(code_color(&harness, "fn add_one"), Some(theme.accent));
+
+    // No language, and one nothing reads, is plain: one color, never read
+    // as prose.
+    for language in ["text", "klingon"] {
+        let bench = ViewBench::new(doc(json!({"body": "# not a heading\nfn x() {}"})))
+            .props(json!({"language": language}));
+        let harness = view_harness(TextDoc, bench, size());
+        assert_eq!(
+            code_color(&harness, "# not"),
+            Some(theme.text),
+            "{language}"
+        );
+        assert_eq!(code_color(&harness, "fn x"), Some(theme.text), "{language}");
+    }
+    // A project file of code is colored by its extension.
+    let file = ModelSlice::Item {
+        item: item(
+            "file",
+            "scripts/player.gd",
+            json!({"text": "# Moves.\nfunc _ready():\n\tpass\n"}),
+        ),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(file), size());
+    assert_eq!(code_color(&harness, "# Moves."), Some(theme.text_tertiary));
+    assert_eq!(code_color(&harness, "func"), Some(theme.accent));
+}

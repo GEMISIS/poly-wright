@@ -149,6 +149,37 @@ pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
     }
 }
 
+/// The languages a piece of code may say it is written in, each one the
+/// renderer colors but the first, which is no language: plain text in the
+/// fixed-width face. (A project file is read by its extension, whatever
+/// that is.)
+pub const CODE_LANGUAGES: [&str; 24] = [
+    "text",
+    "bash",
+    "c",
+    "cpp",
+    "csharp",
+    "css",
+    "diff",
+    "gdscript",
+    "go",
+    "haskell",
+    "html",
+    "java",
+    "javascript",
+    "json",
+    "lua",
+    "makefile",
+    "markdown",
+    "php",
+    "python",
+    "ruby",
+    "rust",
+    "sql",
+    "xml",
+    "yaml",
+];
+
 /// The prop of a form (`view.field_grid`, `view.item_card`) that says which
 /// component each of its fields' pieces chose.
 pub const FIELDS_SHOWN: &str = "shown";
