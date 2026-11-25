@@ -104,16 +104,19 @@ pub(super) enum ListWay {
     Plain,
     /// Cards in columns, by a choice piece.
     Board,
+    /// Number pieces plotted across the items.
+    Chart,
 }
 
 /// The ways a list may be shown, each with its view.
-pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 6] = [
+pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 7] = [
     ("table", (ListWay::Table, "view.table")),
     ("gallery", (ListWay::Gallery, "view.gallery")),
     ("tree", (ListWay::Tree, "view.tree")),
     ("timeline", (ListWay::Plain, "view.lanes")),
     ("graph", (ListWay::Plain, "view.graph")),
     ("board", (ListWay::Board, "view.board")),
+    ("chart", (ListWay::Chart, "view.chart")),
 ];
 
 /// The ways an item's plain values may be shown, each with its view.
@@ -743,6 +746,19 @@ impl<'a> Build<'a> {
             },
             _ => None,
         };
+        // A chart plots number pieces.
+        let chart = match way {
+            Some((ListWay::Chart, _)) => match many::chart_props(kind, area) {
+                Ok(props) => props,
+                Err(whys) => {
+                    for why in whys {
+                        self.problem(at, why);
+                    }
+                    Map::new()
+                }
+            },
+            _ => Map::new(),
+        };
         if self.problems.len() > before {
             return None;
         }
@@ -810,6 +826,7 @@ impl<'a> Build<'a> {
                 set("path", path.map(|piece| json!(piece.name)));
             }
             ListWay::Plain => {}
+            ListWay::Chart => props.extend(chart),
             ListWay::Board => {
                 props.extend(
                     by.into_iter()
@@ -858,8 +875,8 @@ impl<'a> Build<'a> {
         Some(Node {
             layout: Layout::Single(slot),
             title: plural(&kind.called()),
-            // A board is as wide as what it stands beside.
-            list: way != ListWay::Board,
+            // A board or a chart is as wide as what it stands beside.
+            list: !matches!(way, ListWay::Board | ListWay::Chart),
         })
     }
 

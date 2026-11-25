@@ -1355,7 +1355,7 @@ areas:
             "`layout: grid` is not a layout; use columns, rows or tabs",
             "areas[0]: no kind `scene`; the project has beat, frame",
             "areas[0]: `as: wall` is not a way to show a list; use table, gallery, tree, \
-             timeline, graph or board",
+             timeline, graph, board or chart",
             "areas[1]: no kind `scene`; the project has beat, frame",
             "areas[1]: `frame` has no piece `picture`; it has beat, shot, image, order",
             "areas[2]: `as: wall` is not a way to show an item; use form or card",
@@ -2508,6 +2508,144 @@ fn a_board_with_no_choice_piece_to_go_by_says_which_there_are() {
             "areas[0]: `as: board` needs `by:` naming the choice piece its columns are the values \
           of; `page`'s choice pieces are none: give it one (a status, a stage), or show it `as: \
           table`"
+        ]
+    );
+}
+
+/// A review's findings, each with the year it was made and what it
+/// measured, and its sources, which measure nothing.
+fn measures() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "finding",
+                "Finding",
+                vec![
+                    text("claim"),
+                    field("year", DataType::Number { whole: true }),
+                    field("effect", DataType::Number { whole: false }),
+                    field("cost", DataType::Number { whole: false }),
+                    choice("confidence", &["low", "high"]),
+                    field("argument", DataType::LongText),
+                    link("sources", "source", true),
+                ],
+            ),
+            kind("source", "Source", vec![text("title"), text("authors")]),
+            kind(
+                "sample",
+                "Sample",
+                vec![field("weight", DataType::Number { whole: false })],
+            ),
+        ],
+        ..ArrangeModel::default()
+    }
+}
+
+#[test]
+fn a_chart_plots_number_pieces_across_the_items() {
+    let chart = arrangement(
+        "{id: effects, title: Effects, areas: [{list: finding, as: chart, x: year, \
+         y: [effect, cost], kind: scatter}, {item: finding}]}",
+    );
+    let spec = compiled(&chart, &measures());
+    let list = part(&spec, "finding_list");
+    assert_eq!(list.component.as_deref(), Some("view.chart"));
+    assert_eq!(
+        Value::Object(list.props.clone()),
+        json!({"kind": "scatter", "x": "year", "y": ["effect", "cost"]})
+    );
+    // A click on a mark picks its item, and a chart is no narrow list.
+    assert_eq!(packs(list), ["ctl.select", "ctl.create"]);
+    assert_eq!(spec.layout.to_value()["split"]["ratio"], json!(0.5));
+
+    // Told nothing: each item by what names it, the kind's first number.
+    let bare = arrangement("{id: effects, title: Effects, areas: [{list: finding, as: chart}]}");
+    let spec = compiled(&bare, &measures());
+    assert_eq!(
+        Value::Object(part(&spec, "finding_list").props.clone()),
+        json!({"x": "claim", "y": ["year"]})
+    );
+    // Along a number, the first other number is plotted; an empty `y`
+    // is as none.
+    let along = arrangement(
+        "{id: effects, title: Effects, areas: [{list: finding, as: chart, x: year, y: [], \
+         kind: bar}]}",
+    );
+    let spec = compiled(&along, &measures());
+    assert_eq!(
+        Value::Object(part(&spec, "finding_list").props.clone()),
+        json!({"kind": "bar", "x": "year", "y": ["effect"]})
+    );
+    // A kind nothing names has no x: each item is called by its id.
+    let unnamed = arrangement("{id: weights, title: Weights, areas: [{list: sample, as: chart}]}");
+    let spec = compiled(&unnamed, &measures());
+    assert_eq!(
+        Value::Object(part(&spec, "sample_list").props.clone()),
+        json!({"y": ["weight"]})
+    );
+    // The keys are left unread by any other list.
+    let table = arrangement(
+        "{id: effects, title: Effects, areas: [{list: finding, x: no, y: [no], kind: no}]}",
+    );
+    let spec = compiled(&table, &measures());
+    assert_eq!(
+        part(&spec, "finding_list").component.as_deref(),
+        Some("view.table")
+    );
+    assert_eq!(CHART_KINDS, ["line", "bar", "scatter"]);
+    assert_eq!(
+        component("chart").unwrap().options[2].choices,
+        CHART_KINDS.as_slice()
+    );
+}
+
+#[test]
+fn a_chart_with_nothing_to_plot_says_which_pieces_would_do() {
+    let wrong = |area: &str| {
+        let yaml = format!("{{id: c, title: C, areas: [{area}]}}");
+        problems(&arrangement(&yaml), &measures())
+    };
+    assert_eq!(
+        wrong("{list: finding, as: chart, x: argument, y: [claim, efect], kind: pie}"),
+        [
+            "areas[0]: `kind: pie` is not a way to draw a chart; use line, bar or scatter",
+            "areas[0]: `x: argument` is a long text, and a chart's x axis is a short piece (a \
+             line of text, a number, a choice); `finding` has claim, year, effect, cost, \
+             confidence",
+            "areas[0]: `y: claim` is a short text, and a chart plots number pieces; `finding`'s \
+             number pieces are year, effect, cost",
+            "areas[0]: `finding` has no piece `efect`; `finding`'s number pieces are year, \
+             effect, cost",
+        ]
+    );
+    assert_eq!(
+        wrong("{list: finding, as: chart, x: when}"),
+        [
+            "areas[0]: `finding` has no piece `when` for a chart's x axis; its short pieces are \
+          claim, year, effect, cost, confidence"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: source, as: chart}"),
+        [
+            "areas[0]: `as: chart` needs a number piece to plot (`y:`); `source`'s number pieces \
+          are none: give it one, or show it `as: table`"
+        ]
+    );
+    // Its only number is its x: nothing is left to plot.
+    assert_eq!(
+        wrong("{list: sample, as: chart, x: weight}"),
+        [
+            "areas[0]: `as: chart` needs a number piece to plot (`y:`); `sample`'s number pieces \
+          are weight"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: sample, as: chart, x: when, y: [what]}"),
+        [
+            "areas[0]: `sample` has no piece `when` for a chart's x axis; its short pieces are \
+             weight",
+            "areas[0]: `sample` has no piece `what`; `sample`'s number pieces are weight",
         ]
     );
 }

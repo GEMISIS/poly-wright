@@ -9,7 +9,7 @@ const NO_ITEMS: &str = "A line saying the kind has no items yet (\"No notes yet\
 
 /// The ways a list is shown, in the order an arrangement's schema lists
 /// them.
-pub(super) const ENTRIES: [ComponentInfo; 6] = [
+pub(super) const ENTRIES: [ComponentInfo; 7] = [
     ComponentInfo {
         id: "table",
         group: Group::Many,
@@ -130,5 +130,43 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
         ],
         edits: true,
         draws: "view.board",
+    },
+    ComponentInfo {
+        id: "chart",
+        group: Group::Many,
+        shows: "Number pieces plotted across the items, as a line, bars or marks.",
+        takes: &[],
+        use_for: "Seeing how a number changes from item to item, where the kind has a number \
+                  piece: a measure over the years, a score for each run, a cost for each option.",
+        not_for: "A kind with no number piece, or reading each item's exact values (table).",
+        empty: "A line saying there is nothing to chart yet and what is missing (\"Nothing to \
+                chart yet: no run has a score\").",
+        options: &[
+            OptionInfo {
+                name: "x",
+                about: "The piece along the x axis, each item labelled by its value. Items \
+                        are plotted in its order when it is a number.",
+                kind: OptionKind::Piece,
+                choices: &[],
+                default: "what names the items",
+            },
+            OptionInfo {
+                name: "y",
+                about: "The number pieces plotted, a series each.",
+                kind: OptionKind::Pieces,
+                choices: &[],
+                default: "the kind's first number piece",
+            },
+            OptionInfo {
+                name: "kind",
+                about: "How it is drawn. A scatter chart places each mark at its x along the \
+                        axis when x is a number.",
+                kind: OptionKind::Choice,
+                choices: &["line", "bar", "scatter"],
+                default: "line",
+            },
+        ],
+        edits: false,
+        draws: "view.chart",
     },
 ];

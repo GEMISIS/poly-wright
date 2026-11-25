@@ -1,12 +1,14 @@
 //! The ways to show many items that need a piece of a particular shape:
-//! a board, whose columns are the values of a choice piece.
+//! a board, whose columns are the values of a choice piece, and a chart,
+//! which plots number pieces.
 //!
 //! Each says what is wrong in the arrangement's words when the kind has
 //! no piece that fits, with the pieces that would.
 
 use serde_json::{Map, Value, json};
 
-use super::{ArrangeKind, is_short, listed, named_by};
+use super::{Area, ArrangeKind, either, is_short, listed, named_by};
+use crate::arrange::CHART_KINDS;
 use crate::piece::{DataType, Piece, PieceSource};
 
 /// The number piece a kind's items are kept in order by, when it has one.
@@ -93,4 +95,101 @@ pub(super) fn board_props(kind: &ArrangeKind, by: &Piece, shown: &[&Piece]) -> M
     }
     props.extend(ordered.map(|piece| ("order".to_owned(), json!(piece.name))));
     props
+}
+
+/// Whether `piece` is one of its kind's fields holding a number.
+fn is_number(piece: &&Piece) -> bool {
+    matches!(
+        (piece.source, &piece.data),
+        (PieceSource::Field, DataType::Number { .. })
+    )
+}
+
+/// Whether `piece` can label a chart's x axis: one of its kind's fields,
+/// short enough to say under a mark.
+fn is_label(piece: &&Piece) -> bool {
+    piece.source == PieceSource::Field && is_short(piece)
+}
+
+/// The props of a chart of `kind`'s items as `area` asks: how it is drawn
+/// (`kind`), the piece along its x axis (`x`, or what names the kind's
+/// items) and the number pieces plotted (`y`, or the kind's first number
+/// piece that is not its x). Else everything that is wrong, each with the
+/// pieces that would do.
+pub(super) fn chart_props(
+    kind: &ArrangeKind,
+    area: &Area,
+) -> Result<Map<String, Value>, Vec<String>> {
+    let id = &kind.id;
+    let names = |fits: fn(&&Piece) -> bool| -> Vec<&str> {
+        let fitting = kind.pieces.iter().filter(fits);
+        fitting.map(|piece| piece.name.as_str()).collect()
+    };
+    let numbers = names(is_number);
+    let numbers_are = format!(
+        "`{id}`'s number pieces are {}",
+        listed(&numbers, "none: give it one, or show it `as: table`")
+    );
+    let mut wrong = Vec::new();
+    let mut props = Map::new();
+    if let Some(way) = &area.kind {
+        if CHART_KINDS.contains(&way.as_str()) {
+            props.insert("kind".to_owned(), json!(way));
+        } else {
+            wrong.push(format!(
+                "`kind: {way}` is not a way to draw a chart; use {}",
+                either(&CHART_KINDS)
+            ));
+        }
+    }
+    let x = match &area.x {
+        Some(x) => match (kind.piece(x).filter(is_label), kind.piece(x)) {
+            (Some(piece), _) => Some(piece),
+            (None, Some(other)) => {
+                wrong.push(format!(
+                    "`x: {x}` is a {}, and a chart's x axis is a short piece (a line of text, \
+                     a number, a choice); `{id}` has {}",
+                    other.data.said(),
+                    listed(&names(is_label), "none")
+                ));
+                None
+            }
+            (None, None) => {
+                wrong.push(format!(
+                    "`{id}` has no piece `{x}` for a chart's x axis; its short pieces are {}",
+                    listed(&names(is_label), "none")
+                ));
+                None
+            }
+        },
+        None => named_by(kind),
+    };
+    let mut y = Vec::new();
+    for name in area.y.iter().flatten() {
+        match (kind.piece(name).filter(is_number), kind.piece(name)) {
+            (Some(piece), _) => y.push(piece.name.as_str()),
+            (None, Some(other)) => wrong.push(format!(
+                "`y: {name}` is a {}, and a chart plots number pieces; {numbers_are}",
+                other.data.said()
+            )),
+            (None, None) => wrong.push(format!("`{id}` has no piece `{name}`; {numbers_are}")),
+        }
+    }
+    if area.y.as_ref().is_none_or(Vec::is_empty) {
+        let first = numbers
+            .iter()
+            .find(|name| x.is_none_or(|x| x.name != **name));
+        match first {
+            Some(first) => y.push(*first),
+            None => wrong.push(format!(
+                "`as: chart` needs a number piece to plot (`y:`); {numbers_are}"
+            )),
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(wrong);
+    }
+    props.extend(x.map(|piece| ("x".to_owned(), json!(piece.name))));
+    props.insert("y".to_owned(), json!(y));
+    Ok(props)
 }

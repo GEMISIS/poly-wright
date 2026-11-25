@@ -76,8 +76,9 @@ fn selecting_region(mut pack: PackSpec) -> PackSpec {
 }
 
 /// The components whose items can be clicked to select them.
-const BROWSE: [&str; 9] = [
+const BROWSE: [&str; 10] = [
     "view.board",
+    "view.chart",
     "view.table",
     "view.gallery",
     "view.tree",

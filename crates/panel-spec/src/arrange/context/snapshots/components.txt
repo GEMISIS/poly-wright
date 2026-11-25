@@ -10,6 +10,10 @@ Many items, a list's `as`:
 - board: Items as cards in columns, one column for each value of a choice piece. Use for: Items that move through a fixed set of stages or sorts, where the kind has a choice piece: a status, a phase, a priority. Dragging a card to another column sets the piece. Not for: A kind with no choice piece, or items compared by several values (table).
   Option by: The choice piece whose values are the columns, in the order the kind lists them. Items with no value yet sit in a last column.
   Option show: The first two short pieces named are shown on each card, under what names the item.
+- chart: Number pieces plotted across the items, as a line, bars or marks. Use for: Seeing how a number changes from item to item, where the kind has a number piece: a measure over the years, a score for each run, a cost for each option. Not for: A kind with no number piece, or reading each item's exact values (table).
+  Option x: The piece along the x axis, each item labelled by its value. Items are plotted in its order when it is a number.
+  Option y: The number pieces plotted, a series each.
+  Option kind: How it is drawn. A scatter chart places each mark at its x along the axis when x is a number. One of: line, bar, scatter.
 One item's plain values, an item's `as`:
 - form: The picked item's plain values as a form, a labelled field each. Use for: Reading and editing an item, piece by piece. What an item gets when `as` is left out. Not for: A glance at an item that is mostly its picture and its name (card).
   Option show: The pieces shown, in order. Each is drawn by the component its piece has: plain values together, and a piece with a surface of its own (a document, a picture, a sound) on that surface under them.

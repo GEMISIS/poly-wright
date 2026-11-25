@@ -440,13 +440,20 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.chart",
-            "A line, bar or scatter chart",
-            one_of(vec![Shape::Series, records(), Shape::Grid]),
+            "A line, bar, scatter or area chart of items' number fields, in x's order when \
+             that is a number",
+            one_of(vec![Shape::Series, records()]),
             object(
                 json!({
-                    "kind": {"enum": ["line", "bar", "scatter"]},
-                    "x": named("field", "The field along the x axis"),
-                    "y": named_list("field:number", "The number fields plotted")
+                    "kind": {"enum": ["line", "bar", "scatter", "area"]},
+                    "x": named(
+                        "field",
+                        "The field along the x axis (default: what each item is called)"
+                    ),
+                    "y": named_list(
+                        "field:number",
+                        "The number fields plotted, a series each (default: the first there is)"
+                    )
                 }),
                 &[],
             ),

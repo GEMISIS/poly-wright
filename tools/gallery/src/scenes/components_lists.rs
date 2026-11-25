@@ -5,6 +5,8 @@
 //! |---|---|---|
 //! | `component-board` | `board` (`view.board`) | tasks in columns by their stage, a stage nothing is in, a task with no stage yet, one picked |
 //! | `component-board-empty` | `board` | a kind with no items yet |
+//! | `component-chart` | `chart` (`view.chart`) | findings' effects over the years as marks placed by their year, and as bars with two series |
+//! | `component-chart-empty` | `chart` | findings with nothing measured yet: what is missing |
 
 use serde_json::json;
 
@@ -67,7 +69,57 @@ fn board_empty() -> Scene {
     })
 }
 
+/// What a review found, and how large.
+const FINDING: &str = r#"
+id: finding
+name: Finding
+identity: [claim]
+fields:
+  type: object
+  properties:
+    claim: { type: string }
+    year: { type: integer }
+    effect: { type: number }
+    cost: { type: number }
+"#;
+
+/// The findings' effects by year as a scatter chart over their effects
+/// and costs as bars, as `{list: finding, as: chart, x: year, y: [effect],
+/// kind: scatter}` and its `kind: bar` twin compile.
+fn chart_panel() -> String {
+    "panel_id: effects\ntitle: \"Effects\"\nlayout: { split: { direction: vertical, a: marks, b: bars } }\nselections:\n  finding: { kind: finding, default: first }\ncomponents:\n  - slot: marks\n    component: view.chart\n    bind: { items: [finding] }\n    props: { kind: scatter, x: year, y: [effect] }\n    controllers: [{ pack: ctl.select, into: finding }]\n  - slot: bars\n    component: view.chart\n    bind: { items: [finding] }\n    props: { kind: bar, x: year, y: [effect, cost] }\n".to_owned()
+}
+
+/// Five findings made out of order, two of them years apart from the
+/// rest.
+fn chart() -> Scene {
+    Scene::script("component-chart", |stage| {
+        let model = Model::new(&[FINDING]);
+        for (id, claim, year, effect, cost) in [
+            ("cold", "Units keep working in the cold", 2021, 0.42, 0.3),
+            ("noise", "Outdoor units are quieter", 2023, 0.18, 0.1),
+            ("cost", "Upfront cost stops adoption", 2014, 0.61, 0.8),
+            ("grid", "Peak load rises", 2022, 0.33, 0.5),
+            ("early", "Early units lost heat", 2009, 0.12, 0.9),
+        ] {
+            let fields = json!({"claim": claim, "year": year, "effect": effect, "cost": cost});
+            model.create("finding", id, fields);
+        }
+        kit::open(stage, model, &[&chart_panel()]);
+    })
+}
+
+/// The same panel while no finding says how large its effect is.
+fn chart_empty() -> Scene {
+    Scene::script("component-chart-empty", |stage| {
+        let model = Model::new(&[FINDING]);
+        model.create("finding", "cold", json!({"claim": "Units keep working in the cold"}));
+        model.create("finding", "noise", json!({"claim": "Outdoor units are quieter"}));
+        kit::open(stage, model, &[&chart_panel()]);
+    })
+}
+
 /// The scenes of the components that show many items.
 pub fn scenes() -> Vec<Scene> {
-    vec![board(), board_empty()]
+    vec![board(), board_empty(), chart(), chart_empty()]
 }

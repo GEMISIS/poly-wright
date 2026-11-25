@@ -292,7 +292,8 @@ fn the_examples_of_the_format_compile() {
     }
     // Its words are the ones compiling takes.
     assert!(text.contains("layout: columns | rows | tabs."));
-    assert!(text.contains("as: table | gallery | tree | timeline | graph | board."));
+    assert!(text.contains("as: table | gallery | tree | timeline | graph | board | chart."));
+    assert!(text.contains("kind: line | bar | scatter."));
     assert!(text.contains("as: form | card. Left out: form."));
     assert!(text.contains("\n  live | web | history\n"));
     assert!(text.contains("at most 2 levels down"));

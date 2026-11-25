@@ -45,7 +45,7 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
     }
     assert_eq!(drawn.len(), pieces.len());
     let all: Vec<&ComponentInfo> = described().collect();
-    assert_eq!(all.len(), 39);
+    assert_eq!(all.len(), 40);
     for info in &all {
         let same = all.iter().filter(|other| other.id == info.id).count();
         assert_eq!(same, 1, "{} is described once", info.id);
@@ -97,7 +97,9 @@ fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
     let ids = |group| -> Vec<&str> { grouped(group).iter().map(|info| info.id).collect() };
     assert_eq!(
         ids(Group::Many),
-        ["table", "gallery", "tree", "timeline", "graph", "board"]
+        [
+            "table", "gallery", "tree", "timeline", "graph", "board", "chart"
+        ]
     );
     assert_eq!(ids(Group::Many), crate::arrange::list_ways());
     assert_eq!(ids(Group::One), ["form", "card"]);
@@ -107,7 +109,7 @@ fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
     assert_eq!(ids(Group::Piece).len(), 24);
     // What draws them, each once.
     let drawn = drawn();
-    assert_eq!(drawn.len(), 25);
+    assert_eq!(drawn.len(), 26);
     assert!(drawn.windows(2).all(|pair| pair[0] < pair[1]), "{drawn:?}");
     assert!(drawn.contains(&"view.field_grid") && drawn.contains(&"ctl.create"));
 }
@@ -329,7 +331,7 @@ fn the_components_of_a_group_read_under_what_the_group_is() {
     assert!(!text.contains("- text.doc") && !text.ends_with('\n'));
     assert_eq!(
         text.lines().filter(|line| line.starts_with("- ")).count(),
-        15
+        16
     );
     let pieces = components_text(&[Group::Piece]);
     assert!(
@@ -453,7 +455,8 @@ fn every_word_an_area_may_be_has_an_entry() {
         .as_object()
         .unwrap();
     let how = [
-        "list", "item", "action", "as", "show", "of", "via", "by", "title", "layout", "areas",
+        "list", "item", "action", "as", "show", "of", "via", "by", "x", "y", "kind", "title",
+        "layout", "areas",
     ];
     let mut words: Vec<&str> = area.keys().map(String::as_str).collect();
     words.retain(|word| !how.contains(word));
@@ -488,7 +491,13 @@ fn every_entry_is_drawn_when_an_arrangement_asks_for_it() {
         values: vec!["todo".to_owned(), "done".to_owned()],
     };
     let stage = Piece::new("stage", stages, PieceSource::Field);
-    let model = project(vec![title, stage]);
+    // A chart plots its number piece.
+    let size = Piece::new(
+        "size",
+        DataType::Number { whole: false },
+        PieceSource::Field,
+    );
+    let model = project(vec![title, stage, size]);
     let mut areas = vec![json!({"action": "helper"}), json!({"action": "export"})];
     for way in grouped(Group::Many) {
         areas.push(json!({"list": "thing", "as": way.id}));

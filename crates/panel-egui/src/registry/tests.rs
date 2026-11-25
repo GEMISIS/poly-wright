@@ -9,12 +9,7 @@ use crate::views::Table;
 /// The views this crate still draws that no described component is drawn
 /// by: an old panel file may name them, and an arrangement can't ask for
 /// them. A view leaves this list when a component is described for it.
-const KEPT_FOR_OLD_FILES: [&str; 4] = [
-    "view.agent_status",
-    "view.chart",
-    "view.command",
-    "view.sprite_sheet",
-];
+const KEPT_FOR_OLD_FILES: [&str; 3] = ["view.agent_status", "view.command", "view.sprite_sheet"];
 
 /// The packs a described component carries as part of how it behaves
 /// (picking, dragging into order, panning, playing, editing in place): compiling attaches them,

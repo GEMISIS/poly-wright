@@ -521,6 +521,8 @@ fn research(out: &Path) -> Result<()> {
         vec![
             short("claim", "The finding, in a sentence."),
             choice("confidence", "How sure you are.", &["low", "medium", "high"]),
+            number("year", "When it was first shown.", true),
+            number("effect", "How large the effect is, from 0 to 1.", false),
             link("sources", "What backs it.", "source", true),
             doc("argument", "Why it holds.", "Lay out the evidence and its limits.", "markdown"),
         ],
@@ -530,11 +532,22 @@ fn research(out: &Path) -> Result<()> {
     demo.item("source", "nordic-field", json!({"title": "Field performance in Nordic homes", "authors": "Lund, Aho", "year": 2021, "url": "https://example.org/nordic", "status": "skimmed", "topics": ["cold climate", "efficiency"], "notes": ""}), &[])?;
     demo.item("source", "noise-survey", json!({"title": "Outdoor unit noise: a survey", "authors": "Okafor et al.", "year": 2023, "url": "", "status": "to read", "topics": ["noise"], "notes": ""}), &[])?;
     demo.file("source/iea-2022", "copy", "sources/iea-2022-copy.txt", b"The Future of Heat Pumps\n\nExecutive summary\nHeat pumps are the central technology in the global transition to secure and sustainable heating.\n")?;
-    demo.item("finding", "cold-works", json!({"claim": "Modern units keep a seasonal COP above 2.5 in cold climates.", "confidence": "medium",
+    demo.item("finding", "cold-works", json!({"claim": "Modern units keep a seasonal COP above 2.5 in cold climates.", "confidence": "medium", "year": 2021, "effect": 0.42,
         "argument": "## Evidence\n\n- Field data from **Nordic homes** over three winters.\n- Lab ratings overstate by about 15%.\n\n## Limits\n\nSmall sample; mostly new builds."}), &[("sources", "source/nordic-field"), ("sources", "source/iea-2022")])?;
-    demo.item("finding", "cost-barrier", json!({"claim": "Upfront cost, not running cost, is what stops adoption.", "confidence": "high", "argument": ""}), &[("sources", "source/iea-2022")])?;
+    demo.item("finding", "cost-barrier", json!({"claim": "Upfront cost, not running cost, is what stops adoption.", "confidence": "high", "year": 2014, "effect": 0.61, "argument": ""}), &[("sources", "source/iea-2022")])?;
+    demo.item("finding", "quieter", json!({"claim": "Outdoor units have become quieter.", "confidence": "low", "year": 2023, "effect": 0.18, "argument": ""}), &[("sources", "source/noise-survey")])?;
     demo.automatic("source")?;
     demo.automatic("finding")?;
+    demo.panel(&arrangement(
+        "effects",
+        "Effects",
+        "How large each finding's effect is, by the year it was shown.",
+        "columns",
+        vec![
+            area(json!({"list": "finding", "as": "chart", "x": "year", "y": ["effect"], "kind": "scatter"})),
+            area(json!({"item": "finding", "show": ["claim", "confidence", "year", "effect"]})),
+        ],
+    ))?;
     demo.finish()
 }
 
