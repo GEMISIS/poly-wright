@@ -1,5 +1,6 @@
 //! One dispatch for several items: the same task once for each item it
-//! fills, asked about once ([`Service::dispatch_call`]).
+//! fills, asked about once ([`Service::dispatch_call`]). One with later
+//! steps is a plan in order ([`crate::chains`]).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ pub(crate) const BOTH: &str = "Name the item to fill as target, or several as ta
 /// The dispatches `asked` is: itself, or one for each of its targets, in
 /// their order, each titled after its item. A target named twice is one.
 pub(crate) fn each(asked: DispatchCall) -> Result<Vec<DispatchArgs>, String> {
-    let DispatchCall { args, targets } = asked;
+    let DispatchCall { args, targets, .. } = asked;
     if targets.is_empty() {
         return Ok(vec![args]);
     }
@@ -70,6 +71,10 @@ impl Service {
         call: &str,
         asked: DispatchCall,
     ) -> Result<Option<String>, String> {
+        // Later steps make it a plan in order ([`crate::chains`]).
+        if !asked.then.is_empty() {
+            return self.dispatch_chain(id, call, asked);
+        }
         let title = asked.args.title.clone();
         let mut all = each(asked)?;
         if all.len() == 1 {

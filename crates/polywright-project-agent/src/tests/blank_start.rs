@@ -264,18 +264,21 @@ fn settle(h: &mut Harness) {
 
 /// The result the tool call `call` got, from the model's requests.
 fn result_for(h: &Harness, call: &str) -> String {
-    h.rig
-        .reasoner
-        .requests()
-        .iter()
-        .rev()
-        .find_map(|request| {
+    let find = || {
+        h.rig.reasoner.requests().iter().rev().find_map(|request| {
             let answered = request.history.iter().any(|item| {
                 matches!(item, polywright_backend::TurnItem::ToolResult { id, .. } if id == call)
             });
             answered.then(|| result_of(request, call).0)
         })
-        .unwrap_or_else(|| panic!("no result for {call}"))
+    };
+    // The reply the test just saw may be another conversation's with the
+    // same words (the proposer's): the turn that carries this result may
+    // still be on its way.
+    wait_until("the call's result to reach the model", &mut || {
+        find().is_some()
+    });
+    find().expect("found above")
 }
 
 /// The items of the project's own kinds.

@@ -701,6 +701,41 @@ fn the_tasks_tab_is_calm_while_empty_and_loading() {
 }
 
 #[test]
+fn the_tasks_tab_lists_the_steps_that_wait_for_the_one_before() {
+    use polywright_core::chain::{ChainStepState, ChainStepView, ChainView};
+    let _trace = tracing_guard();
+    let mut rig = rig_with(Vec::new());
+    rig.click("Tasks");
+    rig.emit(Event::Tasks(vec![task_at(
+        "t1",
+        "Make the tiles",
+        TaskStatus::Running { stage: None },
+        20,
+    )]));
+    rig.harness.run();
+    assert!(!rig.has_label("coder: Lay out the level"));
+    let step = |label: &str, state| ChainStepView {
+        label: label.to_string(),
+        state,
+    };
+    rig.emit(Event::Chains(vec![ChainView {
+        id: "chain_1".to_string(),
+        conversation: polywright_core::ConversationId("c".to_string()),
+        steps: vec![
+            step("coder: Make the tiles", ChainStepState::Running),
+            step("coder: Lay out the level", ChainStepState::Queued),
+        ],
+    }]));
+    rig.harness.run();
+    assert!(rig.has_label("coder: Lay out the level"));
+    assert!(rig.has_label("Queued, after coder: Make the tiles"));
+    // Once the plan is over, nothing waits.
+    rig.emit(Event::Chains(Vec::new()));
+    rig.harness.run();
+    assert!(!rig.has_label("coder: Lay out the level"));
+}
+
+#[test]
 fn the_tasks_tab_groups_tasks_by_what_they_need() {
     let _trace = tracing_guard();
     let mut rig = rig_with(Vec::new());

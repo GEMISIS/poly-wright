@@ -22,12 +22,10 @@ use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskReque
 use polywright_core::clock::Timestamp;
 use polywright_core::contain;
 use polywright_core::conversation::{MessageContent, Role, shown_summary};
-use polywright_core::landing::{FileChange as LandedChange, Workspace};
+use polywright_core::landing::Workspace;
 use polywright_core::progress::Doing;
 use polywright_core::store::StoreError;
-use polywright_core::task::{
-    ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult, TaskStatus,
-};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{Event, NoticeLevel, Subject, with_details};
 use polywright_core::{
     ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, TaskId,
@@ -41,6 +39,8 @@ use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::mend::Checked;
+use crate::policy;
+use crate::prereqs::Made;
 use crate::resolve::Resolving;
 use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
@@ -48,9 +48,13 @@ use crate::spec_first::Refused;
 pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::Began;
 use crate::turn::{STOPPED, conversation};
-use crate::{context, policy};
+pub(crate) use batch::each;
 use begin::Begun;
 pub(crate) use question::dispatch_question;
+pub(crate) use words::{
+    NO_DIFF, ORPHANED, STOP_FAILED, activity_outcome, changed_file, failed, status_detail,
+    task_label,
+};
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -244,18 +248,43 @@ impl Service {
         id: &ConversationId,
         args: DispatchArgs,
     ) -> Result<DispatchArgs, String> {
-        let args = self.routed(args)?;
-        let problem = self.dispatch_problem(&args.specialist);
-        let problem = problem.or_else(|| self.inputs_problem(&args));
-        if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
-            return Err(problem);
-        }
+        self.runnable_after(id, args, &[])
+    }
+
+    /// [`Service::runnable`] for a step of a plan, the pieces `made` by
+    /// the steps before it counted as there ([`crate::prereqs`]).
+    pub(crate) fn runnable_after(
+        &self,
+        id: &ConversationId,
+        args: DispatchArgs,
+        made: &[Made],
+    ) -> Result<DispatchArgs, String> {
+        let args = self.fit_after(args, made)?;
         // Checking can take a while (the probe may start Leviath): a stop
         // that came meanwhile means nothing starts.
         if self.stopped(id) {
             return Err(STOPPED.to_string());
         }
         Ok(args)
+    }
+
+    /// `args` routed, once its specialist can run now, its inputs and
+    /// items can be handed and every piece it is made from is there or
+    /// `made` by an earlier step of its plan: what a dispatch is held to
+    /// whenever it starts, a plan's later step too ([`crate::chains`]).
+    pub(crate) fn fit_after(
+        &self,
+        args: DispatchArgs,
+        made: &[Made],
+    ) -> Result<DispatchArgs, String> {
+        let args = self.routed(args)?;
+        let problem = self.dispatch_problem(&args.specialist);
+        let problem = problem.or_else(|| self.inputs_problem(&args));
+        let problem = problem.or_else(|| self.items_problem(&args));
+        match problem.or_else(|| self.prerequisite_problem(&args, made)) {
+            Some(problem) => Err(problem),
+            None => Ok(args),
+        }
     }
 
     /// Whether the turn running in `id` was asked to stop.
@@ -587,6 +616,10 @@ impl Service {
             self.give_context(&task, what, &workdir, &mut context, &mut graph);
             crate::declared::declare_context(&mut graph, &context);
             crate::declared::declare_brief(&mut graph, &args.constraints, &args.acceptance);
+            // A stage that makes video sees its frames and no other picture.
+            if handed.filming {
+                crate::video_frames::hand_frames(&mut graph, &handed.attachments);
+            }
         }
         // However its context tools went, Leviath is sent no mark of
         // PolyWright's own.
@@ -894,6 +927,8 @@ impl Service {
         self.mend(&mut record, checked);
         // A plan of an item's values starts what it stood in for.
         self.plan_ended(&mut record);
+        // A step of a plan in order ended: its next starts, or it stops.
+        let news = self.chain_task_ended(&record, news);
         self.setup_task_spent(&record);
         // Landing keeps only what reached the project among its changed
         // files.
@@ -1138,64 +1173,11 @@ impl Service {
     }
 }
 
-/// What a task that never got a run is marked with.
-pub(crate) const ORPHANED: &str = "PolyWright closed before the backend confirmed this task had \
-    started, so it could not be followed. What it changed is kept in its workspace.";
-
-/// What the user is told when a task could not be stopped.
-pub(crate) const STOP_FAILED: &str = "PolyWright couldn't stop the task.";
-
-/// What the user is told when a task's changes could not be read.
-pub(crate) const NO_DIFF: &str = "PolyWright couldn't read what this task changed.";
-
-/// A failed status saying `message`.
-pub(crate) fn failed(message: String) -> TaskStatus {
-    TaskStatus::Failed { message }
-}
-
-/// What a task's activity says on moving to `status`, in a sentence: why it
-/// waits, or how it ended. Work still to do or under way says nothing here:
-/// its stage arrives as [`Event::ActivityDoing`], for the UI to word.
-pub(crate) fn status_detail(status: &TaskStatus) -> Option<String> {
-    match status {
-        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => None,
-        other => Some(context::status_label(other)),
-    }
-}
-
-/// A task's activity label, such as "coder: Make it blue".
-pub(crate) fn task_label(specialist: &str, title: &str) -> String {
-    format!("{specialist}: {title}")
-}
-
-/// A file a workspace changed, as a task's result lists it.
-pub(crate) fn changed_file(change: &LandedChange) -> ChangedFile {
-    let (path, change) = match change {
-        LandedChange::Added(path) => (path, FileChange::Added),
-        LandedChange::Modified(path) => (path, FileChange::Modified),
-        LandedChange::Deleted(path) => (path, FileChange::Deleted),
-    };
-    ChangedFile {
-        path: path.clone(),
-        change,
-    }
-}
-
-/// How a task's activity ended.
-pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
-    match status {
-        TaskStatus::Succeeded => ActivityOutcome::Succeeded,
-        TaskStatus::Cancelled => ActivityOutcome::Cancelled,
-        other => ActivityOutcome::Failed {
-            message: context::status_label(other),
-        },
-    }
-}
-
 mod batch;
 mod begin;
 mod call;
 mod question;
+mod words;
 
 #[cfg(test)]
 mod tests;

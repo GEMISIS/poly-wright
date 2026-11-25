@@ -2,13 +2,28 @@
 //! specialist.
 
 use polywright_backend::ToolSpec;
-use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_backend::tools::{DISPATCH_SPECIALIST, MAX_STEPS};
 use serde_json::json;
 
 use super::{LIVE_VIEW_HELP, NEW_PANELS_HELP, installed, spec};
 
 /// `dispatch_specialist`, naming one of `specialists`.
 pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
+    let mut properties = properties(specialists);
+    // A later step is a dispatch as the call's own is, with no steps of
+    // its own: the plan stays flat.
+    let step = json!({
+        "type": "object",
+        "properties": properties.clone(),
+        "required": ["specialist", "title", "task"],
+        "additionalProperties": false
+    });
+    properties["then"] = json!({
+        "type": "array",
+        "items": step,
+        "maxItems": MAX_STEPS - 1,
+        "description": THEN_HELP
+    });
     spec(
         DISPATCH_SPECIALIST,
         "Hand one bounded, testable task to a specialist. It works in its own copy of the \
@@ -18,7 +33,28 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
          report.",
         json!({
             "type": "object",
-            "properties": {
+            "properties": properties,
+            "required": ["specialist", "title", "task"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// What `then` is for.
+const THEN_HELP: &str = "Work that needs this dispatch's result, in the order it runs: each \
+    entry is a dispatch as this call is (its own specialist, title, task, items, target or \
+    targets), with no `then` of its own. Use it whenever the user asks for one thing and then \
+    another (\"make the tile set, then lay out the level\"), and whenever a dispatch is refused \
+    for a piece that must exist first (a character's reference picture before its frames): \
+    dispatch what makes that piece, with the refused dispatch in its `then`. Everything is \
+    checked before anything starts, the user is asked once for the whole plan, and each step \
+    starts by itself when the one before has landed. When a step fails or is stopped, the \
+    steps after it never start, and you are told which did not run and why.";
+
+/// The properties of one dispatch, naming one of `specialists`: the call's
+/// own, and each step of its `then`.
+fn properties(specialists: &[&str]) -> serde_json::Value {
+    json!({
                 "specialist": {
                     "type": "string",
                     "enum": specialists,
@@ -63,7 +99,7 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 "targets": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "In place of target, when the same task fills several items (a picture for each of four frames): each item as kind/id. One task starts for each, with that item as its target, and the user is asked once for them all. They run side by side, so none sees what another makes: when each must follow the one before, dispatch them one at a time with target instead."
+                    "description": "In place of target, when the same task fills several items (a picture for each of four frames): each item as kind/id. One task starts for each, with that item as its target, and the user is asked once for them all. They run side by side, so none sees what another makes: when each must follow the one before, give each its own step in `then` instead."
                 },
                 "slot": {
                     "type": "string",
@@ -109,9 +145,5 @@ pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     },
                     "additionalProperties": false
                 }
-            },
-            "required": ["specialist", "title", "task"],
-            "additionalProperties": false
-        }),
-    )
+    })
 }

@@ -265,6 +265,8 @@ impl Service {
         self.commit_landed(&files, &format!("PolyWright: {verb}{}", record.title));
         // A setup's scaffold, landed or undone, carries its setup on.
         self.scaffold_settled(record);
+        // And a plan in order that waited on its files being settled.
+        self.chain_task_landed(record);
     }
 
     /// The conflict as the record keeps it: with Compare's diff of the
