@@ -234,7 +234,6 @@ pub(crate) fn handing(specialist: &str, items: &[&str], target: Option<&str>) ->
         live_view: false,
         items: items.iter().map(|text| (*text).to_string()).collect(),
         target: target.map(str::to_string),
-        new_panels: Vec::new(),
         focus: None,
         ambiguous: false,
         animation: None,

@@ -1,6 +1,6 @@
 //! What following a task to its end takes in a test (its run, its end, its
-//! saved record, a panel the project keeps), named for the retired panel
-//! designer's tests it began with; and a scaffold that cannot land.
+//! saved record, a panel the project keeps), and a scaffold followed to an
+//! end that cannot land.
 
 use polywright_backend::TaskEvent;
 use polywright_backend::tools::PROPOSE_PROJECT;

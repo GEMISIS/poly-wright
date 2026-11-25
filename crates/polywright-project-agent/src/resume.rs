@@ -11,8 +11,7 @@
 //!    so it shows the progress rather than the project.
 //! 2. The tasks: a scaffolder still running is followed again in its place
 //!    in the interview, so its end lands it and ends the interview as it
-//!    would have; the panel designer is followed for its conversation's
-//!    generation.
+//!    would have.
 //! 3. Then what comes next: a scaffolder that ended while PolyWright was
 //!    away is finished now; the panels start if they had not; and when every
 //!    step is over, setting up says so.

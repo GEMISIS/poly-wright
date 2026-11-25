@@ -43,9 +43,6 @@ pipeui-graph = { workspace = true }
 # Live app views: the app view protocol's host, and the protocol text a
 # task writes an app's client from.
 pipeui-surface = { workspace = true }
-# Their GPU profiles: the platform's backend per view, and the textures it
-# hands over, registered with the window's renderer.
-pipeui-sys = { workspace = true }
 # The project's ignore file, for the changes the panels' watch leaves out.
 ignore = { workspace = true }
 notify = { workspace = true }
@@ -64,8 +61,6 @@ polywright-leviath = { workspace = true, features = ["offline-check"] }
 [dev-dependencies]
 polywright-context = { workspace = true, features = ["test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
-# A real app on the GPU profile, for live views end to end.
-pipeui-sys = { workspace = true, features = ["test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 # An image layer's picture, as a page or a panel hands it over.

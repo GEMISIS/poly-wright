@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::tests::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
-use crate::tests::designer::finish;
+use crate::tests::following::finish;
 use crate::tests::kinds::muse;
 use crate::tests::media_lands::lyria;
 use crate::tests::records::task;

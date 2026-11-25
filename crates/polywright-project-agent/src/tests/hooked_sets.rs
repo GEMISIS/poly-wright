@@ -30,7 +30,7 @@ use polywright_core::{Event, TaskId};
 use serde_json::{Value, json};
 
 use super::animation::{animated_kinds, drawn, knight_sheet};
-use super::designer::{record, running_in};
+use super::following::{record, running_in};
 use super::kinds::*;
 use super::media_lands::{ended, lyria, passed, timed_sound_of};
 use super::support::*;

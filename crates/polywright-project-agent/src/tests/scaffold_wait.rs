@@ -16,7 +16,7 @@ use polywright_core::{Command, Event};
 use serde_json::json;
 
 use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
-use super::designer::finish;
+use super::following::finish;
 use super::resume::{agent, reopen, resumable, task};
 use super::setup_kit::{latest, reached, started};
 use super::support::*;

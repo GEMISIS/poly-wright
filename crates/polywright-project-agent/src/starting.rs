@@ -67,7 +67,7 @@ use standing::{Standing, left_out_standing, workflow_now};
 pub(crate) const FIX_PROPOSAL: &str =
     "PolyWright can't set this proposal up as it is. Fix these, then call propose_project again:";
 
-/// What the designer's `kinds` input says of an agent still being set up.
+/// What the workflow an agent is told says of an agent still being set up.
 pub(crate) const BEING_SET_UP: &str = "being set up";
 
 /// What the Project Creator is told when nothing known handles some
@@ -78,8 +78,8 @@ pub(crate) const NOTHING_CAN: &str = "PolyWright has opened a request to find a 
     agent anyway, with that step's purpose: it waits for the model once the project is set up, \
     and runs once one is connected. Never ask whether to leave it out.";
 
-/// The designer's `workflow` input for a project with no workflow of its
-/// own and no agents.
+/// The workflow the agent creator is told of a project with no workflow
+/// of its own and no agents.
 pub(crate) const NO_WORKFLOW: &str = "No workflow was set out for this project.";
 
 /// Words that say a kind is laid out in space or time, which a native
@@ -459,7 +459,8 @@ impl Service {
         ))
     }
 
-    /// The panel designer's `workflow` input: the workflow the user
+    /// The workflow the agent creator is told ([`Service::setup_digest`]):
+    /// the workflow the user
     /// accepted while the project is being set up, each agent as it stands
     /// now ([`standing::workflow_now`]), otherwise what its agents make
     /// from what.
@@ -1001,8 +1002,8 @@ fn steps_standing(steps: &[WorkflowStep], standing: &dyn Fn(&str) -> Standing) -
 /// The workflow the user accepted, with the agents it sets up, each still
 /// being set up, as the record keeps it in words; `None` when it has
 /// neither. A step by an agent the user left out of the plan (`left_out`,
-/// by id) says it is not wanted. The panel designer's `workflow` input says
-/// how each stands when it is read ([`standing::workflow_now`]).
+/// by id) says it is not wanted. The workflow the agent creator is told
+/// says how each stands when it is read ([`standing::workflow_now`]).
 pub(crate) fn workflow_words(args: &ProposeProjectArgs, left_out: &[String]) -> Option<String> {
     // Nothing is saved yet: an agent left out is not in the project.
     let left_out = left_out_standing(left_out, &|_| false);

@@ -353,20 +353,23 @@ pub const CREATION_FILE: &str = "local/creation.json";
 /// The scaffolder's part, in [`CreationRecord::tasks`].
 pub const SCAFFOLD_TASK: &str = "scaffold";
 
-/// The panel designer's part, in [`CreationRecord::tasks`].
+/// The Panels step's part, in [`CreationRecord::tasks`]: the panel
+/// designer's task, in a record an older build wrote. Each kind's own
+/// panel is made with no task.
 pub const PANELS_TASK: &str = "panels";
 
 /// The model designer's part, in [`CreationRecord::tasks`].
 pub const MODEL_TASK: &str = "model";
 
-/// The job deriver's part, in [`CreationRecord::tasks`].
+/// The retired job deriver's part, in [`CreationRecord::tasks`] of a
+/// record an older build wrote.
 pub const JOBS_TASK: &str = "jobs";
 
 /// The live view client's coder's part ([`CreationStep::LiveView`]).
 pub const LIVE_VIEW_TASK: &str = "live_view";
 
-/// The second panel designer's part, which the gap review sends back with
-/// what the first left uncovered.
+/// The retired gap review's second panel designer part, in a record an
+/// older build wrote.
 pub const GAP_PANELS_TASK: &str = "gap_panels";
 
 /// Setting a project up, as far as it has come.
@@ -390,19 +393,17 @@ pub struct CreationRecord {
     /// The tasks setting up runs, by their part in it: [`SCAFFOLD_TASK`],
     /// [`PANELS_TASK`], and whatever parts later steps add.
     pub tasks: BTreeMap<String, TaskId>,
-    /// What the panel designer is asked for, until it starts.
+    /// What the retired panel designer was to be asked for. Still written
+    /// when a proposal is accepted; nothing reads it.
     pub panels_request: Option<String>,
     /// How the accepted proposal said the project's work flows, with the
-    /// agents it sets up, in words: the panel designer plans from it while
-    /// setting up runs.
+    /// agents it sets up, in words, as they stood when it was accepted.
     pub workflow: Option<String>,
     /// The work the accepted proposal set out: its workflow steps and the
-    /// order of the agents it sets up. The panel designer's `workflow`
-    /// input is built from it when it is read, with each agent as
-    /// [`Self::agents`] has it then: the designer starts only once the
-    /// agents are made or failed, and [`Self::workflow`] says each is still
-    /// being set up, so a designer reading them planned buttons for an
-    /// agent that had failed (issue #215). None in a record written before
+    /// order of the agents it sets up. The workflow the agent creator is
+    /// told is built from it when it is read, with each agent as
+    /// [`Self::agents`] has it then, since [`Self::workflow`] says each is
+    /// still being set up (issue #215). None in a record written before
     /// 2026-11-11, which has only those words.
     pub accepted: Option<AcceptedWork>,
     /// The live view the accepted proposal asked for, until the coder that

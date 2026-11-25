@@ -194,7 +194,6 @@ impl Service {
                 live_view: false,
                 items: Vec::new(),
                 target: None,
-                new_panels: Vec::new(),
                 focus: None,
                 ambiguous: false,
                 animation: None,

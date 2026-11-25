@@ -341,7 +341,6 @@ fn guide_me_asks_before_running_a_specialist() {
         live_view: false,
         items: Vec::new(),
         target: None,
-        new_panels: Vec::new(),
         focus: None,
         ambiguous: false,
         animation: None,

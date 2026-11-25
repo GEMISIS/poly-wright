@@ -130,7 +130,6 @@ pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> Dispatc
         live_view: false,
         items: Vec::new(),
         target: None,
-        new_panels: Vec::new(),
         focus: None,
         ambiguous: false,
         animation: None,

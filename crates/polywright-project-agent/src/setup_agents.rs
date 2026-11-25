@@ -283,7 +283,7 @@ pub(crate) fn saved_notice(name: &str) -> String {
 
 /// `brief` (an agent's, or a workflow step) as the record keeps it; one
 /// that can't be written down is kept as nothing, and logged, so Try again
-/// and the panel designer's `workflow` input say it can't be read back.
+/// and the workflow the agent creator is told say it can't be read back.
 pub(crate) fn kept_brief<T: serde::Serialize>(brief: &T) -> serde_json::Value {
     serde_json::to_value(brief).unwrap_or_else(|error| {
         tracing::warn!(%error, "part of the accepted proposal could not be kept");

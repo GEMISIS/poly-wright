@@ -1,5 +1,5 @@
 //! The Agents section of a task's details: the runs the task is made of (a
-//! panel designer's Planner and Builder), the sub-agents each spawned, and
+//! project agent's Planner and Builder, say), the sub-agents each spawned, and
 //! theirs, to any depth, as a tree.
 //!
 //! ```text

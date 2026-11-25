@@ -3309,12 +3309,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
-name = "mach2"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0d28e293f2b8c9d2b2d1c0193bd3c1cbdc0d2cf396888dc01162f7cf9d6c3f3"
-
-[[package]]
 name = "media-frames"
 version = "0.1.0"
 dependencies = [
@@ -3959,7 +3953,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags 2.13.2",
- "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -3998,7 +3991,6 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
- "objc2-io-surface",
 ]
 
 [[package]]
@@ -4372,25 +4364,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pipeui-sys"
-version = "0.1.0"
-dependencies = [
- "ash",
- "libc",
- "mach2",
- "objc2 0.6.5",
- "objc2-core-foundation",
- "objc2-io-surface",
- "objc2-metal 0.3.2",
- "pipeui-surface",
- "pollster",
- "rustix 1.1.6",
- "serde_json",
- "wgpu",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4579,7 +4552,6 @@ dependencies = [
  "panel-spec",
  "pipeui-graph",
  "pipeui-surface",
- "pipeui-sys",
  "polywright-agents",
  "polywright-backend",
  "polywright-context",

@@ -315,7 +315,7 @@ fn request(ui: &mut Ui, typed: &str) {
     draw_with(ui, REQUEST, Vec::new(), Some(saved));
 }
 
-/// A build panel as the designer is asked for one: a Build and a Run
+/// A build panel as one is asked for: a Build and a Run
 /// button, each on its command's card, which shows how its last run went
 /// and the end of what it printed.
 const BUILD: &str = r#"

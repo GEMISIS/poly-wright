@@ -6,8 +6,7 @@
 //! specialists it can dispatch and the user's preferences included, comes
 //! in the named context regions each one's "What you are given" lists.
 
-/// The Project Agent's instructions. It never writes a panel: the panel
-/// designer does, and holds the panel format.
+/// The Project Agent's instructions.
 pub(crate) fn project_agent() -> String {
     PROJECT_AGENT.to_string()
 }
@@ -369,7 +368,7 @@ When you know enough, call propose_project:
 - autonomy: the level the `preferences` region shows;
 - starting_setup: leave it empty. The project already exists, so there is nothing to set up;
 - kinds, workflow and agents, as above, from what you found.
-The user then confirms or asks for changes. Accepting saves PolyWright's configuration with their project, its kinds included, has each agent designed, has the panel designer plan and build its starting panels from the kinds and the workflow, and changes nothing else in the project's own files, so it is theirs to confirm. If they want something changed, ask what, then propose again.
+The user then confirms or asks for changes. Accepting saves PolyWright's configuration with their project, its kinds included, has each agent designed, gives each kind a panel of its own, and changes nothing else in the project's own files, so it is theirs to confirm. If they want something changed, ask what, then propose again.
 
 # Style
 Concise Markdown. Warm and direct, with no filler.

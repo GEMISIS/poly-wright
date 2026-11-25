@@ -23,7 +23,7 @@ use polywright_core::{ConversationId, Event, TaskId};
 use serde_json::{Value, json};
 
 use super::blueprints::question_about;
-use super::designer::running_in;
+use super::following::running_in;
 use super::hooked_agents::{finish, handed, image_maker, landed, meta, saved, wait_continued};
 use super::kinds::{muse, story_kinds, with_story};
 use super::media_lands::ended;
@@ -231,7 +231,7 @@ fn an_agent_with_stages_of_its_own_is_kept_installed_started_by_name_and_lands()
     for block in ["polywright-make-image", "polywright-check"] {
         assert!(installed(&h, block).is_some(), "{block}");
     }
-    let record = super::designer::record(&h, &drawing);
+    let record = super::following::record(&h, &drawing);
     assert_eq!(
         record.runs_as,
         Some(blueprints::by_name_words(&name, &digest))

@@ -2,7 +2,7 @@
 //!
 //! The Project Agent and the Project Creator run on PolyWright's own
 //! reasoner; the specialists (coder, investigator, scaffolder, panel
-//! designer and the rest) are Leviath run graphs. Each ships as a Leviath
+//! builder and the rest) are Leviath run graphs. Each ships as a Leviath
 //! blueprint ([`polywright_backend::AgentCatalog::blueprints`]) that
 //! PolyWright installs into the user's Leviath the first time it runs, and
 //! asks before it replaces; a run whose graph is exactly the blueprint's
@@ -28,8 +28,8 @@
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`] (the coder and
 //! the scaffolder also [`MAINTAINED_INPUT`], and the coder
 //! [`LIVE_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and the four that
-//! items can be dispatched to (the coder, investigator, scaffolder and panel
-//! designer) the dispatch's [`ITEMS_INPUT`] and [`PANEL_INPUT`], the
+//! items can be dispatched to (the coder, investigator, scaffolder and item
+//! writer) the dispatch's [`ITEMS_INPUT`] and [`PANEL_INPUT`], the
 //! [`LIVE_VIEW_PROTOCOL_INPUT`], and an [`ATTACHMENTS_REGION`] for the items'
 //! files. Every piece of context a specialist is given is a declared input,
 //! never text folded into the task. A graph also routes its tools' results
@@ -70,10 +70,6 @@
 //! when there are more than two. Its inputs are `task`, `conflicts`,
 //! `original` and `project`, and it may write only the conflicted files.
 //!
-//! One more sets a project up, and only reads: the job deriver, which
-//! lists the jobs that recur in it ([`polywright_core::jobs::JobsDerived`]),
-//! which the panel designer then plans from (its [`JOBS_INPUT`]).
-//!
 //! And one arranges a panel: the panel builder ([`panel_builder`]), a
 //! single output stage with no file tools, whose regions that never change
 //! are sent first, and whose answer is an arrangement
@@ -95,7 +91,6 @@ pub mod media_reader;
 mod model;
 pub mod model_tools;
 pub mod panel_builder;
-mod setup;
 mod specialists;
 #[cfg(test)]
 mod tests;
@@ -132,9 +127,6 @@ pub const CONFLICT_RESOLVER_ID: &str = "conflict_resolver";
 /// The project explorer's id: maps a project that already has files before
 /// it is set up.
 pub const PROJECT_EXPLORER_ID: &str = "project-explorer";
-/// The job deriver's id: lists the jobs that recur in a project, which its
-/// panels are planned from.
-pub const JOB_DERIVER_ID: &str = "job-deriver";
 
 /// The model designer's id.
 pub const MODEL_DESIGNER_ID: &str = "model-designer";
@@ -147,12 +139,9 @@ pub const MEDIA_READER_ID: &str = "media-reader";
 /// The media editor's id: changes one picture, sound or video in place
 /// ([`media_editor`]).
 pub const MEDIA_EDITOR_ID: &str = "media-editor";
-/// One more input of the panel designer: the jobs that recur in the project
-/// and its real items ([`polywright_core::jobs`]), in words.
-pub const JOBS_INPUT: &str = "jobs";
-
-/// One more input of the panel designer and the agent creator: the project
-/// map the explorer made ([`polywright_core::project_map`]), in words.
+/// One more input of the agent creator and the specialists that read the
+/// project (the coder, investigator, item writer and media reader): the
+/// project map the explorer made ([`polywright_core::project_map`]), in words.
 pub const PROJECT_MAP_INPUT: &str = "project_map";
 
 /// The inputs every specialist graph declares, all Leviath `text` inputs. A
@@ -164,8 +153,6 @@ pub const PROJECT_MAP_INPUT: &str = "project_map";
 /// - `acceptance`: the task's acceptance criteria, one per line.
 /// - `project`: the `project` context block (the manifest TOML).
 /// - `request`: the `request` context block (the user's latest messages).
-///
-/// The panel designer also takes `storage`, `committed` or `local`.
 pub const SPECIALIST_INPUTS: [&str; 5] =
     ["task", "constraints", "acceptance", "project", "request"];
 
@@ -214,8 +201,8 @@ pub const MODELS_INPUT: &str = "models";
 /// uses as evidence.
 pub const RESOLVED_MODELS_INPUT: &str = "resolved_models";
 
-/// One more input of the coder, the investigator, the scaffolder and the
-/// panel designer: which models make and read the project's media, which
+/// One more input of the coder, the investigator, the scaffolder, the item
+/// writer and the media reader: which models make and read the project's media, which
 /// agents make each kind's media, and the rule never to make media as text
 /// or code.
 pub const MEDIA_INPUT: &str = "media";
@@ -254,7 +241,6 @@ pub fn catalog() -> AgentCatalog {
         bug_filer: specialists::bug_filer(),
         conflict_resolver: specialists::conflict_resolver(),
         project_explorer: explorer::project_explorer(),
-        job_deriver: setup::job_deriver(),
         model_designer: model::model_designer(),
         panel_builder: panel_builder::panel_builder(),
     }

@@ -218,9 +218,7 @@ impl Conversation {
         }
     }
 
-    /// Whether a task is working on one of its tool calls. The panel
-    /// designer making a new project's starting panels is not: nothing
-    /// waits for it ([`crate::generate`]).
+    /// Whether a task is working on one of its tool calls.
     pub(crate) fn has_work(&self) -> bool {
         self.outstanding.iter().any(|call| call.asked.is_none())
     }

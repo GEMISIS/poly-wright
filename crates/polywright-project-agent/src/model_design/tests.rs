@@ -17,7 +17,7 @@ use super::*;
 use crate::tests::creator::{
     accept_proposal, creator_rig, progress, project_agent_opened, start_creator,
 };
-use crate::tests::designer::finish;
+use crate::tests::following::finish;
 use crate::tests::support::*;
 
 /// A game whose sprite kind the Project Creator sketched at 32x32, drawn

@@ -145,7 +145,7 @@ fn run_starts_a_hooked_up_agent_s_block_with_the_note_as_its_task() {
         request.inputs[0],
         TaskInput::new("task", InputValue::text("Darker, at night."))
     );
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     assert_eq!(record.title, "Frame artist: frame");
     let hooked = record.landing.unwrap().hookup.unwrap();
     assert_eq!(hooked.outputs["image"], "frame");
@@ -165,7 +165,7 @@ fn run_starts_an_agent_saved_whole_on_its_own_graph() {
     assert_eq!(request.blueprint, None);
     assert_eq!(request.inputs, Vec::new());
     assert_eq!(request.graph["entry"], json!("brief"));
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     assert_eq!(record.title, "Run Music Composer");
     assert!(
         request.instructions.starts_with(

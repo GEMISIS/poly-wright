@@ -55,7 +55,6 @@ fn not_taken(args: &DispatchArgs) -> Vec<&'static str> {
         ("target", args.target.is_some()),
         ("slot", args.slot.is_some()),
         ("animation", args.animation.is_some()),
-        ("new_panels", !args.new_panels.is_empty()),
         ("live_view", args.live_view),
         ("count", args.count.is_some()),
         ("missing", args.missing),

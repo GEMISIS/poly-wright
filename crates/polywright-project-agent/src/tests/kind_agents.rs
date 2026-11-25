@@ -12,7 +12,7 @@ use polywright_core::task::{RunOutput, TaskDisposition, TaskResult, TaskStatus};
 use polywright_core::{Command, ConversationId, Event};
 use serde_json::json;
 
-use super::designer::running_in;
+use super::following::running_in;
 use super::kinds::*;
 use super::routing::*;
 use super::support::*;

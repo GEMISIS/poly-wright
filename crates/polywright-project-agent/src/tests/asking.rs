@@ -41,7 +41,7 @@ fn an_unclear_panel_request_gets_a_question_before_any_dispatch() {
         "task": "Have the releases panel show the staging deploys; the user chose status \
                  only, so it runs nothing.",
     });
-    let rig = super::designer::with_panel;
+    let rig = super::following::with_panel;
     let rig = rig(
         Rig::new(vec![
             // Information first: the user's setup and the panels there are.
