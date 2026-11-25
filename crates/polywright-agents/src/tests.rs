@@ -5433,7 +5433,11 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // And two hundred bytes for the two views a sprite and a tile set
     // have of their own (an animation's `show`, and view.tile_set), and
     // for a copy offered in each row's own menu.
-    assert!(guide.len() < 29_000, "{} bytes", guide.len());
+    // And five hundred for the views an arrangement now compiles to that
+    // a written panel may name as well: a board, a file of rows as a
+    // table, a PDF read a page at a time; and for what a chart plots and
+    // a file's Open button, now that their entries say.
+    assert!(guide.len() < 29_600, "{} bytes", guide.len());
     assert!(guide.contains("A screenplay takes `format: screenplay`"));
     assert!(guide.contains("`{items: [frame, {beat: $beat}]}` keeps the frames whose `beat`"));
     assert!(guide.contains("`{pack: ctl.create, kind: frame, links: {beat: $beat}}`"));

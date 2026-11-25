@@ -76,7 +76,9 @@ fn selecting_region(mut pack: PackSpec) -> PackSpec {
 }
 
 /// The components whose items can be clicked to select them.
-const BROWSE: [&str; 8] = [
+const BROWSE: [&str; 10] = [
+    "view.board",
+    "view.chart",
     "view.table",
     "view.gallery",
     "view.tree",
@@ -173,10 +175,11 @@ pub fn packs() -> Vec<PackSpec> {
         ))),
         pack(
             "ctl.field_edit",
-            "Edit fields in place",
-            &["view.field_grid", "view.item_card"],
+            "Edit fields in place; on a board, by dragging a card to another column",
+            &["view.field_grid", "view.item_card", "view.board"],
             &[SetField, AddLink, RemoveLink],
-            Some(record()),
+            // One item's fields, or a board's items.
+            Some(one_of(vec![record(), Shape::collection(record())])),
             object(
                 json!({"fields": named_list("field", "The fields it edits")}),
                 &[],
@@ -284,6 +287,7 @@ pub fn packs() -> Vec<PackSpec> {
                 "view.table",
                 "view.lanes",
                 "view.diagram",
+                "view.board",
             ],
             &[SetField],
             None,

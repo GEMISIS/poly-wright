@@ -260,7 +260,7 @@ areas:
 const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
 title: Storyboard
 description: Pick a beat, write it, board its shots.
-arranged: 2
+arranged: 3
 layout:
   split:
     a:
@@ -1321,12 +1321,12 @@ title: ' '
 layout: grid
 areas:
   - list: scene
-    as: board
+    as: wall
   - list: frame
     show: [picture]
     of: scene
   - item: frame
-    as: board
+    as: wall
     show: [picture, shot]
   - item: scene
   - list: beat
@@ -1354,11 +1354,11 @@ areas:
             "the arrangement needs a `title`, shown in its tab",
             "`layout: grid` is not a layout; use columns, rows or tabs",
             "areas[0]: no kind `scene`; the project has beat, frame",
-            "areas[0]: `as: board` is not a way to show a list; use table, gallery, tree, \
-             timeline or graph",
+            "areas[0]: `as: wall` is not a way to show a list; use table, gallery, tree, \
+             timeline, graph, board or chart",
             "areas[1]: no kind `scene`; the project has beat, frame",
             "areas[1]: `frame` has no piece `picture`; it has beat, shot, image, order",
-            "areas[2]: `as: board` is not a way to show an item; use form or card",
+            "areas[2]: `as: wall` is not a way to show an item; use form or card",
             "areas[2]: `frame` has no piece `picture`; it has beat, shot, image, order",
             "areas[3]: no kind `scene`; the project has beat, frame",
             "areas[4]: an area is one thing, and this one is list and item; give each an area \
@@ -1587,8 +1587,24 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     assert_eq!(view(&json_file("values@1")), "view.file");
     assert_eq!(view(&json_file("")), "view.file");
     assert_eq!(view(&file("notes", &["text/plain"], "")), "view.file");
-    assert_eq!(view(&file("paper", &["application/pdf"], "")), "view.file");
-    assert_eq!(view(&file("table", &["text/csv"], "")), "view.file");
+    // A PDF is read a page at a time; another paged type is a file.
+    assert_eq!(
+        view(&file("paper", &["application/pdf"], "")),
+        "view.document"
+    );
+    assert_eq!(
+        view(&file("book", &["application/epub+zip"], "")),
+        "view.file"
+    );
+    // A file of rows is a table by its type, unless it chooses to be a
+    // plain file; no other file can choose to be one.
+    assert_eq!(view(&file("table", &["text/csv"], "")), "view.table_file");
+    let tabbed = file("table", &["text/tab-separated-values", "text/csv"], "");
+    assert_eq!(view(&tabbed), "view.table_file");
+    let plain = shown_by(file("table", &["text/csv"], ""), "file", json!({}));
+    assert_eq!(view(&plain), "view.file");
+    let notes = shown_by(file("notes", &["text/plain"], ""), "table.file", json!({}));
+    assert_eq!(view(&notes), "view.file");
     // A file of any type is a file, or what it chooses.
     assert_eq!(view(&file("any", &["*/*"], "")), "view.file");
     assert_eq!(view(&file("any", &[], "")), "view.file");
@@ -1621,6 +1637,16 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
             "view.text_doc"
         ),
         json!({"language": "fountain", "format": "screenplay"})
+    );
+    // A table file's own options are props of its view.
+    assert_eq!(
+        given(
+            file("data", &["text/csv"], ""),
+            "table.file",
+            json!({"header": "no", "start": "chart", "rows": 3}),
+            "view.table_file"
+        ),
+        json!({"header": "no", "start": "chart"})
     );
     // A value the prop can't hold is dropped.
     let picture = || file("art", &["image/png"], "");
@@ -1791,7 +1817,7 @@ fn the_schema_takes_every_example_and_refuses_what_compiling_would() {
         json!({"id": "a", "title": "A", "layout": "rows", "areas": []})
     ));
     assert!(refused(
-        json!({"id": "a", "title": "A", "layout": "rows", "areas": [{"as": "board"}]})
+        json!({"id": "a", "title": "A", "layout": "rows", "areas": [{"as": "wall"}]})
     ));
     // Areas nest two levels, and no third.
     let nested = |inner: Value| {
@@ -2390,4 +2416,272 @@ fn a_document_s_rows_reach_its_view_as_a_least_and_a_most() {
     assert_eq!(given(json!({"min": 0})), json!({}));
     assert_eq!(given(json!({"tall": true})), json!({}));
     assert_eq!(given(json!(9)), json!({}));
+}
+
+/// Tasks that move through stages, with a priority beside the stage.
+fn tasks() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "task",
+                "Task",
+                vec![
+                    text("title"),
+                    choice("stage", &["todo", "doing", "done"]),
+                    choice("priority", &["low", "high"]),
+                    text("owner"),
+                    field("estimate", DataType::Number { whole: false }),
+                    field("notes", DataType::LongText),
+                    field("order", DataType::Number { whole: true }),
+                ],
+            ),
+            kind(
+                "note",
+                "Note",
+                // Its `order` is no number: nothing to order cards by.
+                vec![
+                    text("heading"),
+                    choice("status", &["draft", "final"]),
+                    field("order", DataType::LongText),
+                ],
+            ),
+            kind("page", "Page", vec![text("title"), text("stage")]),
+        ],
+        ..ArrangeModel::default()
+    }
+}
+
+#[test]
+fn a_board_is_cards_in_columns_by_a_choice_piece_that_a_drag_sets() {
+    let board = arrangement(
+        "{id: tasks, title: Tasks, areas: [{list: task, as: board, by: stage}, {item: task}]}",
+    );
+    let spec = compiled(&board, &tasks());
+    let list = part(&spec, "task_list");
+    assert_eq!(list.component.as_deref(), Some("view.board"));
+    // Told to show nothing, a card has the kind's first two short pieces
+    // under its name, and never the piece the columns are, nor its place.
+    assert_eq!(
+        Value::Object(list.props.clone()),
+        json!({"by": "stage", "caption": "title", "fields": ["priority", "owner"],
+               "order": "order"})
+    );
+    // The kind keeps an order, so its cards drag into another.
+    assert_eq!(
+        packs(list),
+        ["ctl.select", "ctl.field_edit", "ctl.create", "ctl.arrange"]
+    );
+    assert_eq!(list.controllers[0].param_str("into"), Some("task"));
+    assert_eq!(list.controllers[1].params["fields"], json!(["stage"]));
+    assert_eq!(list.controllers[3].param_str("field"), Some("order"));
+    // A board is no narrow list: it shares the row evenly.
+    assert_eq!(spec.layout.to_value()["split"]["ratio"], json!(0.5));
+
+    // The pieces it is told to show, the first two that fit on a card.
+    let told = arrangement(
+        "{id: tasks, title: Tasks, areas: [{list: task, as: board, by: priority, \
+         show: [title, notes, estimate, stage, owner]}]}",
+    );
+    let spec = compiled(&told, &tasks());
+    let list = part(&spec, "task_list");
+    assert_eq!(
+        Value::Object(list.props.clone()),
+        json!({"by": "priority", "caption": "title", "fields": ["estimate", "stage"],
+               "order": "order"})
+    );
+    // Nothing follows its pick, so it picks nothing; a drag still sets.
+    assert_eq!(packs(list), ["ctl.field_edit", "ctl.create", "ctl.arrange"]);
+
+    // A kind with one choice piece needs no `by`, and one with nothing
+    // else short and no order has a card of its name alone.
+    let only = arrangement("{id: notes, title: Notes, areas: [{list: note, as: board}]}");
+    let spec = compiled(&only, &tasks());
+    assert_eq!(
+        Value::Object(part(&spec, "note_list").props.clone()),
+        json!({"by": "status", "caption": "heading"})
+    );
+    // With no order to write a place into, its cards only change column.
+    assert_eq!(
+        packs(part(&spec, "note_list")),
+        ["ctl.field_edit", "ctl.create"]
+    );
+    // `by` on any other list is left unread.
+    let table = arrangement("{id: notes, title: Notes, areas: [{list: note, by: nothing}]}");
+    let spec = compiled(&table, &tasks());
+    assert_eq!(
+        part(&spec, "note_list").component.as_deref(),
+        Some("view.table")
+    );
+}
+
+#[test]
+fn a_board_with_no_choice_piece_to_go_by_says_which_there_are() {
+    let wrong = |area: &str| {
+        let yaml = format!("{{id: b, title: B, areas: [{area}]}}");
+        problems(&arrangement(&yaml), &tasks())
+    };
+    assert_eq!(
+        wrong("{list: task, as: board}"),
+        [
+            "areas[0]: `as: board` needs `by:` naming the choice piece its columns are the values \
+          of; `task`'s choice pieces are stage, priority"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: task, as: board, by: owner}"),
+        [
+            "areas[0]: `by: owner` is a short text, and a board's columns are the values of a \
+          choice piece; `task`'s choice pieces are stage, priority"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: task, as: board, by: phase}"),
+        ["areas[0]: `task` has no piece `phase`; `task`'s choice pieces are stage, priority"]
+    );
+    assert_eq!(
+        wrong("{list: page, as: board}"),
+        [
+            "areas[0]: `as: board` needs `by:` naming the choice piece its columns are the values \
+          of; `page`'s choice pieces are none: give it one (a status, a stage), or show it `as: \
+          table`"
+        ]
+    );
+}
+
+/// A review's findings, each with the year it was made and what it
+/// measured, and its sources, which measure nothing.
+fn measures() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "finding",
+                "Finding",
+                vec![
+                    text("claim"),
+                    field("year", DataType::Number { whole: true }),
+                    field("effect", DataType::Number { whole: false }),
+                    field("cost", DataType::Number { whole: false }),
+                    choice("confidence", &["low", "high"]),
+                    field("argument", DataType::LongText),
+                    link("sources", "source", true),
+                ],
+            ),
+            kind("source", "Source", vec![text("title"), text("authors")]),
+            kind(
+                "sample",
+                "Sample",
+                vec![field("weight", DataType::Number { whole: false })],
+            ),
+        ],
+        ..ArrangeModel::default()
+    }
+}
+
+#[test]
+fn a_chart_plots_number_pieces_across_the_items() {
+    let chart = arrangement(
+        "{id: effects, title: Effects, areas: [{list: finding, as: chart, x: year, \
+         y: [effect, cost], kind: scatter}, {item: finding}]}",
+    );
+    let spec = compiled(&chart, &measures());
+    let list = part(&spec, "finding_list");
+    assert_eq!(list.component.as_deref(), Some("view.chart"));
+    assert_eq!(
+        Value::Object(list.props.clone()),
+        json!({"kind": "scatter", "x": "year", "y": ["effect", "cost"]})
+    );
+    // A click on a mark picks its item, and a chart is no narrow list.
+    assert_eq!(packs(list), ["ctl.select", "ctl.create"]);
+    assert_eq!(spec.layout.to_value()["split"]["ratio"], json!(0.5));
+
+    // Told nothing: each item by what names it, the kind's first number.
+    let bare = arrangement("{id: effects, title: Effects, areas: [{list: finding, as: chart}]}");
+    let spec = compiled(&bare, &measures());
+    assert_eq!(
+        Value::Object(part(&spec, "finding_list").props.clone()),
+        json!({"x": "claim", "y": ["year"]})
+    );
+    // Along a number, the first other number is plotted; an empty `y`
+    // is as none.
+    let along = arrangement(
+        "{id: effects, title: Effects, areas: [{list: finding, as: chart, x: year, y: [], \
+         kind: bar}]}",
+    );
+    let spec = compiled(&along, &measures());
+    assert_eq!(
+        Value::Object(part(&spec, "finding_list").props.clone()),
+        json!({"kind": "bar", "x": "year", "y": ["effect"]})
+    );
+    // A kind nothing names has no x: each item is called by its id.
+    let unnamed = arrangement("{id: weights, title: Weights, areas: [{list: sample, as: chart}]}");
+    let spec = compiled(&unnamed, &measures());
+    assert_eq!(
+        Value::Object(part(&spec, "sample_list").props.clone()),
+        json!({"y": ["weight"]})
+    );
+    // The keys are left unread by any other list.
+    let table = arrangement(
+        "{id: effects, title: Effects, areas: [{list: finding, x: no, y: [no], kind: no}]}",
+    );
+    let spec = compiled(&table, &measures());
+    assert_eq!(
+        part(&spec, "finding_list").component.as_deref(),
+        Some("view.table")
+    );
+    assert_eq!(CHART_KINDS, ["line", "bar", "scatter"]);
+    assert_eq!(
+        component("chart").unwrap().options[2].choices,
+        CHART_KINDS.as_slice()
+    );
+}
+
+#[test]
+fn a_chart_with_nothing_to_plot_says_which_pieces_would_do() {
+    let wrong = |area: &str| {
+        let yaml = format!("{{id: c, title: C, areas: [{area}]}}");
+        problems(&arrangement(&yaml), &measures())
+    };
+    assert_eq!(
+        wrong("{list: finding, as: chart, x: argument, y: [claim, efect], kind: pie}"),
+        [
+            "areas[0]: `kind: pie` is not a way to draw a chart; use line, bar or scatter",
+            "areas[0]: `x: argument` is a long text, and a chart's x axis is a short piece (a \
+             line of text, a number, a choice); `finding` has claim, year, effect, cost, \
+             confidence",
+            "areas[0]: `y: claim` is a short text, and a chart plots number pieces; `finding`'s \
+             number pieces are year, effect, cost",
+            "areas[0]: `finding` has no piece `efect`; `finding`'s number pieces are year, \
+             effect, cost",
+        ]
+    );
+    assert_eq!(
+        wrong("{list: finding, as: chart, x: when}"),
+        [
+            "areas[0]: `finding` has no piece `when` for a chart's x axis; its short pieces are \
+          claim, year, effect, cost, confidence"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: source, as: chart}"),
+        [
+            "areas[0]: `as: chart` needs a number piece to plot (`y:`); `source`'s number pieces \
+          are none: give it one, or show it `as: table`"
+        ]
+    );
+    // Its only number is its x: nothing is left to plot.
+    assert_eq!(
+        wrong("{list: sample, as: chart, x: weight}"),
+        [
+            "areas[0]: `as: chart` needs a number piece to plot (`y:`); `sample`'s number pieces \
+          are weight"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: sample, as: chart, x: when, y: [what]}"),
+        [
+            "areas[0]: `sample` has no piece `when` for a chart's x axis; its short pieces are \
+             weight",
+            "areas[0]: `sample` has no piece `what`; `sample`'s number pieces are weight",
+        ]
+    );
 }

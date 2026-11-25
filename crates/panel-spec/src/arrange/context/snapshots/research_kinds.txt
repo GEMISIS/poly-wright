@@ -1,7 +1,7 @@
 source (1 item): Something read: a paper, a page, a book.
   title: short text -> text.line
   address: short text -> text.line. Where it is found.
-  paper: application file -> file
+  paper: application file -> document
   tags: tags (method, result) -> tags
   cites: links to source -> link
   about: link to any kind -> link
@@ -15,7 +15,7 @@ finding
   evidence: rows -> rows
   extra: data -> data
 dataset (0 items): Numbers a finding rests on.
-  tables: text files held to values@1 -> file
+  tables: text files held to values@1 -> table.file
   plot: image file held to sprite_animation@1 -> image.frames
 topic
   (no pieces)

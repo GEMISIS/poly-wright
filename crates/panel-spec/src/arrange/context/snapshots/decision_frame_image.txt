@@ -6,4 +6,4 @@ sibling pieces: beat, shot, order
 
 candidates:
 - image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
-- file: Any file: its name, type and size, and its first lines when it is text. Use for: A file no other component shows: a document, a data file, an archive. Not for: A picture, a sound, a video or a model, which have components of their own.
+- file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.

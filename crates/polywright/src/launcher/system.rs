@@ -152,5 +152,89 @@ pub fn reveal_invocation(os: &str, path: &Path) -> Invocation {
     }
 }
 
+/// The program that opens a file with the app its type is set to open
+/// with, by the value of [`std::env::consts::OS`]: Finder's `open`,
+/// Explorer, and elsewhere `xdg-open`.
+const OPENERS: [(&str, &str); 3] = [
+    ("macos", "open"),
+    ("windows", "explorer"),
+    ("linux", "xdg-open"),
+];
+
+/// File name endings a system runs when asked to open them: programs,
+/// installers, scripts and shortcuts, on any of the systems PolyWright
+/// runs on. In lowercase, sorted.
+const RUNS: [&str; 46] = [
+    "action",
+    "app",
+    "appimage",
+    "applescript",
+    "application",
+    "appref-ms",
+    "bat",
+    "bin",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "desktop",
+    "dmg",
+    "exe",
+    "gadget",
+    "hta",
+    "inetloc",
+    "jar",
+    "js",
+    "jse",
+    "lnk",
+    "mpkg",
+    "msc",
+    "msi",
+    "msp",
+    "pif",
+    "pkg",
+    "ps1",
+    "psm1",
+    "reg",
+    "run",
+    "scpt",
+    "scptd",
+    "scr",
+    "sh",
+    "terminal",
+    "tool",
+    "url",
+    "vbe",
+    "vbs",
+    "webloc",
+    "workflow",
+    "wsf",
+    "wsh",
+    "zsh",
+];
+
+/// Whether asking the system to open the file at `path` could run it
+/// rather than show it: its name ends as a program's, a script's or a
+/// shortcut's does, or has no ending at all (a Unix program
+/// has none). Judged by the name alone, so it errs towards yes.
+pub fn runs_when_opened(path: &Path) -> bool {
+    let ending = path.extension().and_then(|ending| ending.to_str());
+    ending.is_none_or(|ending| RUNS.contains(&ending.to_ascii_lowercase().as_str()))
+}
+
+/// How to open the file at `path` with the app its type opens with, on
+/// the operating system named `os` (a value of [`std::env::consts::OS`]).
+/// An unknown system gets the Linux command.
+pub fn open_invocation(os: &str, path: &Path) -> Invocation {
+    let program = OPENERS
+        .iter()
+        .find(|(known, _)| *known == os)
+        .map_or("xdg-open", |(_, program)| *program);
+    Invocation {
+        program,
+        args: vec![path.as_os_str().to_os_string()],
+    }
+}
+
 #[cfg(test)]
 mod tests;

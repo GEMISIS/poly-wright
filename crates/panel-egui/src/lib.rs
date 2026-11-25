@@ -37,6 +37,7 @@
 
 pub mod controls;
 pub mod cutoff;
+pub mod delimited;
 pub mod enforce;
 pub mod fields;
 pub mod fit;

@@ -440,18 +440,51 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.chart",
-            "A line, bar or scatter chart",
-            one_of(vec![Shape::Series, records(), Shape::Grid]),
+            "A line, bar, scatter or area chart of items' number fields, in x's order when \
+             that is a number; or of a CSV file's number columns",
+            one_of(vec![
+                Shape::Series,
+                records(),
+                Shape::asset("text/csv"),
+                Shape::asset("text/tab-separated-values"),
+            ]),
             object(
                 json!({
-                    "kind": {"enum": ["line", "bar", "scatter"]},
-                    "x": named("field", "The field along the x axis"),
-                    "y": named_list("field:number", "The number fields plotted")
+                    "kind": {"enum": ["line", "bar", "scatter", "area"]},
+                    "x": named(
+                        "field",
+                        "The field along the x axis (default: what each item is called)"
+                    ),
+                    "y": named_list(
+                        "field:number",
+                        "The number fields plotted, a series each (default: the first there is)"
+                    )
                 }),
                 &[],
             ),
             &[],
             false,
+        ),
+        component(
+            "view.board",
+            "Items as cards in columns, one for each value of a choice field (by); with \
+             ctl.field_edit a card drags to another column, which sets the field, and with \
+             ctl.arrange to another place in its own",
+            records(),
+            object(
+                json!({
+                    "by": named("field", "The choice field whose values are the columns"),
+                    "caption": named("field", "The field each card is called by (default: its title)"),
+                    "fields": named_list("field", "The fields shown on each card, under its name"),
+                    "order": named(
+                        "field:number",
+                        "The number field the cards of a column are ordered by"
+                    )
+                }),
+                &["by"],
+            ),
+            &[],
+            true,
         ),
         component(
             "view.audio",
@@ -535,9 +568,50 @@ pub fn components() -> Vec<ComponentSpec> {
             false,
         ),
         component(
+            "view.table_file",
+            "A CSV or TSV file as a table of its rows, with a chart of its number columns",
+            one_of(vec![
+                Shape::asset("text/csv"),
+                Shape::asset("text/tab-separated-values"),
+            ]),
+            object(
+                json!({
+                    "label": {
+                        "type": "string",
+                        "description": "What the file is called (default: its slot, as words)"
+                    },
+                    "header": {
+                        "enum": ["yes", "no"],
+                        "description": "Whether the first row names the columns (default yes)"
+                    },
+                    "start": {
+                        "enum": ["table", "chart"],
+                        "description": "What it opens on (default table)"
+                    }
+                }),
+                &[],
+            ),
+            &[],
+            true,
+        ),
+        component(
+            "view.document",
+            "A PDF to read, a page at a time; where its pages can't be drawn, the plain file",
+            Shape::asset("application/pdf"),
+            object(
+                json!({"label": {
+                    "type": "string",
+                    "description": "What the file is called (default: its slot, as words)"
+                }}),
+                &[],
+            ),
+            &[],
+            true,
+        ),
+        component(
             "view.file",
-            "Any file no other view shows: its name, type and size, and a text file's first \
-             lines",
+            "Any file no other view shows: its name, type and size, a text file's first \
+             lines, and an Open button for the app that reads it",
             Shape::asset("*/*"),
             object(
                 json!({"label": {

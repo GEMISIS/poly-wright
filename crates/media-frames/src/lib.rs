@@ -6,6 +6,8 @@
 //!   (unpremultiplied) RGBA8, optionally scaled down to fit a box.
 //! - [`join`] writes several videos, one after another, as one file, cut
 //!   to cut: no frame is decoded or re-encoded (a passthrough export).
+//! - [`page_count`] and [`page_at`] read a PDF: how many pages it has,
+//!   and one page drawn on white paper, as a frame is.
 //!
 //! All are synchronous and can take a while (a decoder may have to start
 //! from the previous keyframe), so call them off any UI thread. Each waits
@@ -18,6 +20,8 @@
 //! - **macOS**: AVFoundation (`AVURLAsset` and `AVAssetImageGenerator`),
 //!   so every format the system plays works, with the track's preferred
 //!   transform applied (a phone video shot upright comes out upright).
+//!   CoreGraphics' PDF reader (`CGPDFDocument`) for pages, the one
+//!   Preview and PDFKit draw with, a page's own turn applied.
 //! - **Everything else**: [`FrameError::Unsupported`], for now. The crate
 //!   compiles on every target, so callers need no `cfg` of their own.
 //!
@@ -174,6 +178,83 @@ pub fn join(segments: &[PathBuf], out: &Path, most_ms: Option<u64>) -> Result<Jo
     }
     segments.iter().try_for_each(|segment| exists(segment))?;
     backend::join(segments, out, most_ms)
+}
+
+/// The most a PDF's page is scaled up from its size in points (72 to the
+/// inch) to fill the box asked for: four times is 288 pixels to the inch.
+pub const MAX_PAGE_SCALE: f64 = 4.0;
+
+/// How many pages the PDF at `path` has.
+///
+/// # Errors
+///
+/// [`FrameError::NotFound`] when there is no file, [`FrameError::Decode`]
+/// when it is no PDF the system reads or is locked with a password,
+/// [`FrameError::Unsupported`] off macOS.
+pub fn page_count(path: &Path) -> Result<u32, FrameError> {
+    exists(path)?;
+    backend::page_count(path)
+}
+
+/// The page `index` (the first is 0) of the PDF at `path`, drawn on white
+/// and turned as the page says, scaled to fit `max_size` as `(width,
+/// height)` pixels when given (a 0 side leaves that side unbounded; up to
+/// [`MAX_PAGE_SCALE`] times the page's size in points, and never past
+/// [`MAX_PIXELS`]); with no box, a pixel to the point.
+///
+/// # Errors
+///
+/// As [`page_count`], plus [`FrameError::Decode`] for a page the PDF
+/// doesn't have.
+pub fn page_at(path: &Path, index: u32, max_size: Option<(u32, u32)>) -> Result<Frame, FrameError> {
+    exists(path)?;
+    backend::page_at(path, index, max_size)
+}
+
+/// How a page `width` by `height` points, turned `turned` degrees, is
+/// drawn to fit `max_size`: its size as shown in points (the sides
+/// swapped by a quarter turn), the scale from points to pixels, and its
+/// size in pixels. See [`page_at`] for the rules.
+#[cfg(any(target_os = "macos", test))]
+fn page_fit(
+    (width, height): (f64, f64),
+    turned: i32,
+    max_size: Option<(u32, u32)>,
+) -> ((f64, f64), f64, (usize, usize)) {
+    let side = |points: f64| match points.is_finite() && points >= 1.0 {
+        true => points,
+        false => 1.0,
+    };
+    let (width, height) = (side(width), side(height));
+    let shown = match turned.rem_euclid(180) {
+        90 => (height, width),
+        _ => (width, height),
+    };
+    let fit = |asked: u32, points: f64| match asked {
+        0 => f64::INFINITY,
+        asked => f64::from(asked) / points,
+    };
+    let asked = match max_size {
+        None | Some((0, 0)) => 1.0,
+        Some((w, h)) => fit(w, shown.0).min(fit(h, shown.1)),
+    };
+    // Never more pixels than a frame may hold.
+    let most = (MAX_PIXELS as f64 / (shown.0 * shown.1)).sqrt();
+    let scale = asked.min(MAX_PAGE_SCALE).min(most);
+    let pixels = |points: f64| ((points * scale).floor() as usize).max(1);
+    (shown, scale, (pixels(shown.0), pixels(shown.1)))
+}
+
+/// What is wrong with asking for page `index` (from 0) of the PDF at
+/// `path`, which has `pages`.
+#[cfg(any(target_os = "macos", test))]
+fn page_missing(path: &Path, index: u32, pages: usize) -> String {
+    let has = match pages {
+        1 => "1 page".to_owned(),
+        pages => format!("{pages} pages"),
+    };
+    let asked = u64::from(index) + 1;
+    format!("{} has {has}; there is no page {asked}", path.display())
 }
 
 /// How much of a segment `length_ms` long a join takes when `taken_ms` are

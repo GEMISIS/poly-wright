@@ -6,7 +6,7 @@ use crate::catalog::FRAMES_SHOWN;
 /// The file components. The ones for a file cut a particular way (held to
 /// a contract) come before the one for any picture, so a file that several
 /// fit as well gets the more particular one when nobody chooses.
-pub(super) const ENTRIES: [ComponentInfo; 8] = [
+pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "image.frames",
         group: Group::Piece,
@@ -106,12 +106,63 @@ pub(super) const ENTRIES: [ComponentInfo; 8] = [
         draws: "view.model3d",
     },
     ComponentInfo {
+        id: "table.file",
+        group: Group::Piece,
+        shows: "A CSV or TSV file as a table of its rows, and its number columns as a chart.",
+        takes: &[
+            Takes::Type("text/csv"),
+            Takes::Type("text/tab-separated-values"),
+        ],
+        use_for: "Rows of data kept in a file: measurements, a price list, an export from \
+                  another program.",
+        not_for: "A spreadsheet in another format, which opens in its own app (file); a few \
+                  rows typed by hand (rows).",
+        empty: FILE_EMPTY,
+        options: &[
+            OptionInfo {
+                name: "header",
+                about: "Whether the file's first row names its columns.",
+                kind: OptionKind::Choice,
+                choices: &["yes", "no"],
+                default: "yes",
+            },
+            OptionInfo {
+                name: "start",
+                about: "What it opens on, when the file has a column of numbers: its rows, \
+                        or a chart of the number columns.",
+                kind: OptionKind::Choice,
+                choices: &["table", "chart"],
+                default: "table",
+            },
+        ],
+        edits: false,
+        draws: "view.table_file",
+    },
+    ComponentInfo {
+        id: "document",
+        group: Group::Piece,
+        shows: "A PDF to read, a page at a time, with its page count and a button that opens \
+                it in its own app.",
+        takes: &[Takes::Type("application/pdf")],
+        use_for: "A paged document read as it was laid out: a paper, a report, a contract, a \
+                  printed score.",
+        not_for: "Text written and edited in the project (text.doc); a document in another \
+                  format, which opens in its own app (file).",
+        empty: FILE_EMPTY,
+        options: &[],
+        edits: false,
+        draws: "view.document",
+    },
+    ComponentInfo {
         id: "file",
         group: Group::Piece,
-        shows: "Any file: its name, type and size, and its first lines when it is text.",
+        shows: "Any file: its name, type and size, its first lines when it is text, and a button \
+                that opens it in its own app.",
         takes: &[Takes::AnyFile],
-        use_for: "A file no other component shows: a document, a data file, an archive.",
-        not_for: "A picture, a sound, a video or a model, which have components of their own.",
+        use_for: "A file no other component shows: a word-processor document, a spreadsheet, \
+                  an archive.",
+        not_for: "A picture, a sound, a video, a model, a CSV file or a PDF, which have \
+                  components of their own.",
         empty: FILE_EMPTY,
         options: &[],
         edits: false,

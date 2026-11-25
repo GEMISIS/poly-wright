@@ -5,9 +5,11 @@
 //! lanes, audio, video, 3D model, preview frame, web) are in
 //! [`crate::media`] and listed here too.
 
+mod board;
 mod chart;
 mod chart_plot;
 mod diagram;
+mod document;
 pub mod file;
 pub mod flow;
 mod form;
@@ -16,6 +18,7 @@ mod graph;
 pub(crate) mod log;
 pub(crate) mod status;
 mod table;
+mod table_file;
 mod text_doc;
 mod tree;
 
@@ -29,8 +32,10 @@ use crate::view::{
     ComponentState, FrameRequest, Props, Reorder, SurfaceKind, ViewComponent, ViewCx, ViewResponse,
 };
 
+pub use board::Board;
 pub use chart::Chart;
 pub use diagram::Diagram;
+pub use document::Document;
 pub use file::FileView;
 pub use form::{FieldGrid, ItemCard};
 pub use gallery::Gallery;
@@ -38,6 +43,7 @@ pub use graph::GraphView;
 pub use log::Log;
 pub use status::{AgentStatus, Command};
 pub use table::{Table, cell as cell_text};
+pub use table_file::TableFile;
 pub use text_doc::{TextDoc, TextFormat, formats as text_formats};
 pub use tree::Tree;
 
@@ -57,6 +63,9 @@ pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
         Box::new(AgentStatus),
         Box::new(Command),
         Box::new(FileView),
+        Box::new(Board),
+        Box::new(TableFile),
+        Box::new(Document),
     ];
     all.extend(crate::media::views());
     all

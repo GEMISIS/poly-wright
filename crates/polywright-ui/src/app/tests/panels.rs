@@ -1707,3 +1707,50 @@ fn a_panel_made_in_the_chat_is_drawn_to_be_looked_at_and_opens() {
     assert!(rig.has_label(OPENED));
     assert!(!disabled(&rig, "New asset"));
 }
+
+/// A panel that shows one asset's file as a plain file.
+const FILE_PANEL: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { single: main }
+components:
+  - slot: main
+    component: view.file
+    bind: { item: brand_asset/logo, asset: content }
+";
+
+#[test]
+fn a_file_s_open_button_asks_the_launcher_to_open_it_and_nothing_does_before() {
+    let spec = panel_spec::parse_panel(FILE_PANEL).unwrap();
+    let panel = HostedPanel {
+        id: "brand".to_owned(),
+        title: "Brand Assets".to_owned(),
+        spec: Some(Arc::new(spec)),
+        errors: Vec::new(),
+        saved: None,
+        can_update: false,
+    };
+    let mut rig = rig_in(false, panel, FILE_PANEL);
+    let asked = panel_commands(&rig);
+    let shown = |_: &str| ModelSlice::Asset {
+        item: asset("logo", "Logo"),
+        slot: "content".to_owned(),
+    };
+    assert_eq!(answer(&mut rig, &asked, &shown), 1);
+    // Shown, the file opens nothing by itself.
+    let open = |command: &polywright_core::launcher::LauncherCommand| {
+        matches!(
+            command,
+            polywright_core::launcher::LauncherCommand::OpenFile(_)
+        )
+    };
+    assert!(!rig.launched_all().iter().any(open));
+    rig.click(panel_egui::views::file::OPEN);
+    let sent: Vec<_> = rig.launched_all().into_iter().filter(open).collect();
+    assert_eq!(
+        sent,
+        [polywright_core::launcher::LauncherCommand::OpenFile(
+            std::path::PathBuf::from(super::ROOT).join("art/logo.png")
+        )]
+    );
+}

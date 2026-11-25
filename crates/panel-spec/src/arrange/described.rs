@@ -84,6 +84,9 @@ pub enum Takes {
     /// A file whose slot says a type of this family first (`image`), held
     /// to no contract a component takes.
     Family(&'static str),
+    /// A file whose slot says exactly this type first (`text/csv`), held
+    /// to no contract a component takes.
+    Type(&'static str),
     /// Any file at all.
     AnyFile,
 }
@@ -247,6 +250,7 @@ fn fit(pattern: Takes, data: &DataType, held: bool) -> Option<usize> {
             return match pattern {
                 Takes::Contract(id) => (id == contract_id(contract.as_deref())).then_some(0),
                 Takes::Family(name) => (!held && name == family).then_some(1),
+                Takes::Type(mime) => (!held && mime == first).then_some(1),
                 Takes::AnyFile => Some(2),
                 _ => None,
             };
@@ -393,6 +397,8 @@ pub fn choices_text() -> String {
             "application file held to tile_map@1",
             file("application/json", Some("tile_map@1")),
         ),
+        ("CSV file", file("text/csv", None)),
+        ("PDF file", file("application/pdf", None)),
         ("audio file", file("audio/*", None)),
         ("video file", file("video/*", None)),
     ];

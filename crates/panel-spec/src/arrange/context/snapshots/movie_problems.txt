@@ -1,5 +1,5 @@
 - `id: Story Board` is not a panel id; use 1-64 lowercase letters, digits and dashes, such as story-board
 - `layout: grid` is not a layout; use columns, rows or tabs
-- areas[0]: `as: board` is not a way to show a list; use table, gallery, tree, timeline or graph
+- areas[0]: `as: wall` is not a way to show a list; use table, gallery, tree, timeline, graph, board or chart
 - areas[1]: `frame` has no piece `picture`; it has beat, shot, image, order
 - areas[2]: `action: painter` is neither an agent nor a command; the project's agents are frame-artist, screenwriter, continuity, helper, and its commands export

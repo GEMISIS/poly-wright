@@ -24,6 +24,7 @@ use std::time::SystemTime;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::io::MediaSource;
 
+use panel_spec::address::PAGE_MS;
 use polywright_context::Store;
 use polywright_context::item::ItemKey;
 use polywright_context::kind::animation::files::media_part;
@@ -71,6 +72,18 @@ pub(crate) const SOUNDS: &[&str] = &["wav", "wave", "mp3", "flac", "ogg", "oga",
 /// the soundtrack.
 pub(crate) const MOVIES: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 
+/// A paged document as a timeline of its `pages`, [`PAGE_MS`] each, so
+/// its length says how many it has. One whose pages can't be counted (no
+/// reader on this system, a file that is no PDF after all, a locked one)
+/// has none: its view is then the plain file.
+pub(crate) fn paged(pages: Result<u32, media_frames::FrameError>) -> TrackInfo {
+    let pages = u64::from(pages.unwrap_or(0));
+    TrackInfo {
+        duration_ms: Some(pages * PAGE_MS),
+        ..TrackInfo::default()
+    }
+}
+
 /// The most files' timelines kept, by fingerprint.
 const MAX_KEPT: usize = 32;
 
@@ -117,10 +130,14 @@ pub(crate) fn load_path(root: &Path, path: &str, named: &str) -> Result<TrackInf
         .map(|(_, kind)| kind.to_ascii_lowercase())
         .unwrap_or_default();
     let movie = MOVIES.contains(&kind.as_str());
-    if !movie && !SOUNDS.contains(&kind.as_str()) {
+    let pages = kind == super::frames::PAGED;
+    if !movie && !pages && !SOUNDS.contains(&kind.as_str()) {
         return Ok(TrackInfo::default());
     }
     let full = project_file::contained(root, path).map_err(|why| format!("{named}: {why}."))?;
+    if pages {
+        return Ok(paged(media_frames::page_count(&full)));
+    }
     // A FIFO or a device would block the open or the read for good.
     let meta = std::fs::metadata(&full)
         .ok()

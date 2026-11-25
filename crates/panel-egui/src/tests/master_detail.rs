@@ -821,3 +821,22 @@ fn a_create_button_whose_links_name_no_pick_says_so() {
             .is_some()
     );
 }
+
+#[test]
+fn a_file_s_open_button_reaches_the_host_as_the_file_s_place_in_the_project() {
+    let yaml = "panel_id: files\ntitle: Files\nlayout: { single: main }\ncomponents:\n  - slot: main\n    component: view.file\n    bind: { item: brand_asset/honolulu, asset: content }\n";
+    let mut harness = panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(600.0, 400.0),
+    );
+    assert!(harness.state_mut().taken().open_files.is_empty());
+    harness
+        .get_by_role_and_label(egui::Role::Button, crate::views::file::OPEN)
+        .click();
+    harness.run_ok();
+    assert_eq!(
+        harness.state_mut().taken().open_files,
+        ["assets/honolulu.png"]
+    );
+}

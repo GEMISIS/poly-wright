@@ -5,12 +5,12 @@
 //! [`COMPONENTS`] is the one table from those ids to what draws them. A
 //! piece that names none, or one that can't show its data, is drawn by
 //! what its data is: any value in the form (long text too, as the form's
-//! multiline field), a file on the surface its contract ([`CONTRACTS`])
-//! or its type ([`FAMILIES`]) has. A file is put on a surface only when
+//! multiline field), a file on the surface its contract ([`CONTRACTS`]),
+//! its type ([`TYPES`]) or its type's family ([`FAMILIES`]) has. A file is put on a surface only when
 //! that view takes the type the kind's slot says first, as the catalog
 //! has it, so what is compiled always passes validation.
 //!
-//! A file none of those shows (a PDF, a CSV, a slot that takes any type)
+//! A file none of those shows (an archive, a slot that takes any type)
 //! is on the surface that shows any file ([`FILE`]): what it is called,
 //! its name, type and size, and its first lines when it is text. So every
 //! piece of an item is drawn somewhere.
@@ -121,6 +121,22 @@ const FILE: Surface = Surface {
     defaults: &[],
 };
 
+/// A file of rows: a CSV or TSV, as a table.
+const TABLE: Surface = Surface {
+    view: "view.table_file",
+    takes: Takes::NamedFile,
+    packs: &[],
+    defaults: &[],
+};
+
+/// A paged document: a PDF, a page at a time.
+const DOCUMENT: Surface = Surface {
+    view: "view.document",
+    takes: Takes::NamedFile,
+    packs: &[],
+    defaults: &[],
+};
+
 /// A tile map.
 const GRID: Surface = Surface {
     view: "view.tile_grid",
@@ -154,7 +170,7 @@ const MODEL: Surface = Surface {
 };
 
 /// Every component a piece may choose, with what draws it.
-pub(super) const COMPONENTS: [(&str, Draw); 24] = [
+pub(super) const COMPONENTS: [(&str, Draw); 26] = [
     ("text.line", Draw::Form),
     ("text.area", Draw::Form),
     ("text.doc", Draw::Surface(DOC)),
@@ -167,6 +183,8 @@ pub(super) const COMPONENTS: [(&str, Draw); 24] = [
     ("audio", Draw::Surface(AUDIO)),
     ("video", Draw::Surface(VIDEO)),
     ("model3d", Draw::Surface(MODEL)),
+    ("table.file", Draw::Surface(TABLE)),
+    ("document", Draw::Surface(DOCUMENT)),
     ("file", Draw::Surface(FILE)),
     ("choice", Draw::Form),
     ("tags", Draw::Form),
@@ -188,8 +206,16 @@ const CONTRACTS: [(&str, Surface); 3] = [
     ("tile_sheet", TILES),
 ];
 
+/// The surface a file has by the type its slot says first, when it
+/// chooses none and its contract has none.
+const TYPES: [(&str, Surface); 3] = [
+    ("text/csv", TABLE),
+    ("text/tab-separated-values", TABLE),
+    ("application/pdf", DOCUMENT),
+];
+
 /// The surface a file has by its type's family, when it chooses none and
-/// its contract has none.
+/// neither its contract nor its type has one.
 const FAMILIES: [(&str, Surface); 4] = [
     ("image", IMAGE),
     ("audio", AUDIO),
@@ -283,8 +309,9 @@ pub(super) fn draw(piece: &Piece, catalog: &Catalog) -> Draw {
     };
     let contract = contract.as_deref().unwrap_or_default();
     let by_contract = listed(&CONTRACTS, contract.split('@').next().unwrap_or_default());
+    let by_type = listed(&TYPES, first_type(accepts));
     let by_family = listed(&FAMILIES, family(first_type(accepts)));
-    let fitting = [asked, by_contract, by_family]
+    let fitting = [asked, by_contract, by_type, by_family]
         .into_iter()
         .flatten()
         .find(|surface| fits(*surface, piece, catalog));

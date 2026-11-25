@@ -1,8 +1,10 @@
-//! The plot a chart draws: line, bar or area charts of named series,
-//! Hairline gridlines at clean ticks, quiet axis text,
+//! The plot a chart draws: line, bar, scatter or area charts of named
+//! series. Hairline gridlines at clean ticks, quiet axis text,
 //! bars no thicker than 24 points, lines 2 points wide with ringed markers
 //! on short series, a legend for two or more series, and a tooltip with
-//! every series' value at the hovered label. [`draw`] returns the mark
+//! every series' value at the hovered label. A scatter chart is marks
+//! alone, each at its own place along a numbered x axis when the plot
+//! says where its points are ([`Plot::along`]). [`draw`] returns the mark
 //! hit when clicked.
 
 use egui::{Align2, Color32, CornerRadius, Mesh, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -36,14 +38,17 @@ pub enum Kind {
     Bar,
     /// Lines with a wash beneath.
     Area,
+    /// Marks alone, each where its numbers put it.
+    Scatter,
 }
 
 impl Kind {
-    /// The type a `type` prop names; line for anything else.
+    /// The type a `kind` prop names; line for anything else.
     pub fn parse(name: Option<&str>) -> Self {
         match name {
             Some("bar") => Self::Bar,
             Some("area") => Self::Area,
+            Some("scatter") => Self::Scatter,
             _ => Self::Line,
         }
     }
@@ -60,6 +65,9 @@ pub struct Plot {
     pub names: Vec<String>,
     /// Each series' values; `None` is a gap.
     pub values: Vec<Vec<Option<f64>>>,
+    /// Where each point is along the x axis, when its labels are numbers:
+    /// a scatter chart places its marks by them.
+    pub xs: Option<Vec<f64>>,
 }
 
 impl Plot {
@@ -86,7 +94,16 @@ impl Plot {
             labels,
             names,
             values,
+            xs: None,
         }
+    }
+
+    /// The plot, its points at `xs` along the x axis: kept when there is
+    /// one for every point, for a scatter chart to place its marks by.
+    #[must_use]
+    pub fn along(mut self, xs: Option<Vec<f64>>) -> Self {
+        self.xs = xs.filter(|xs| xs.len() == self.labels.len());
+        self
     }
 }
 
@@ -96,6 +113,7 @@ pub fn summary(plot: &Plot) -> String {
         Kind::Bar => "Bar chart",
         Kind::Line => "Line chart",
         Kind::Area => "Area chart",
+        Kind::Scatter => "Scatter chart",
     };
     format!("{what} of {}", plot.names.join(", "))
 }
@@ -117,7 +135,7 @@ pub fn legend(ui: &mut Ui, theme: &Theme, plot: &Plot) {
 }
 
 /// Where values sit on the plot.
-struct Axes {
+struct Axes<'a> {
     /// The plot's area, inside the axes.
     plot: Rect,
     /// The lowest value the plot shows.
@@ -126,23 +144,43 @@ struct Axes {
     high: f64,
     /// The width of one label's band.
     band: f32,
+    /// Where each point is along a numbered x axis, with the axis's range
+    /// (see [`spread`]); `None` when each label has a band of its own.
+    spread: Option<(&'a [f64], f64, f64)>,
 }
 
-impl Axes {
+impl Axes<'_> {
     /// The height of `value`.
     fn y(&self, value: f64) -> f32 {
         let share = (value - self.low) / (self.high - self.low);
         self.plot.bottom() - share as f32 * self.plot.height()
     }
 
-    /// The middle of label `index`'s band.
+    /// Where point `index` is across the plot: the middle of its label's
+    /// band, or its own place along a numbered axis.
     fn x(&self, index: usize) -> f32 {
-        self.plot.left() + self.band * (index as f32 + 0.5)
+        match self.spread {
+            Some((xs, low, high)) => {
+                let share = (xs[index] - low) / (high - low);
+                self.plot.left() + share as f32 * self.plot.width()
+            }
+            None => self.plot.left() + self.band * (index as f32 + 0.5),
+        }
+    }
+
+    /// The point nearest `at` across the plot.
+    fn nearest(&self, at: f32, points: usize) -> usize {
+        match self.spread {
+            Some(_) => (0..points)
+                .min_by(|a, b| (self.x(*a) - at).abs().total_cmp(&(self.x(*b) - at).abs()))
+                .unwrap_or_default(),
+            None => (((at - self.plot.left()) / self.band) as usize).min(points - 1),
+        }
     }
 }
 
 /// The bars of one label: each series' rect, by series.
-fn bar_rects(axes: &Axes, plot: &Plot, index: usize) -> Vec<(usize, Rect)> {
+fn bar_rects(axes: &Axes<'_>, plot: &Plot, index: usize) -> Vec<(usize, Rect)> {
     let count = plot.values.len().max(1) as f32;
     let group = axes.band * GROUP_SHARE;
     let width = ((group - BAR_GAP * (count - 1.0)) / count).clamp(1.0, BAR_MAX);
@@ -188,11 +226,13 @@ pub fn draw(
         pos2(rect.right() - 4.0, rect.bottom() - X_AXIS),
     );
     let points = plot.labels.len().max(1);
+    let ranged = spread(plot);
     let axes = Axes {
         plot: area,
         low,
         high,
         band: area.width() / points as f32,
+        spread: ranged.as_ref().map(|(xs, low, high, _)| (*xs, *low, *high)),
     };
     for (tick, label) in ticks.iter().zip(&tick_labels) {
         let y = axes.y(*tick).round() + 0.5;
@@ -214,12 +254,15 @@ pub fn draw(
     let pointer = response.hover_pos();
     let hovered = pointer
         .filter(|at| area.x_range().contains(at.x) && !plot.labels.is_empty())
-        .map(|at| (((at.x - area.left()) / axes.band) as usize).min(points - 1));
+        .map(|at| axes.nearest(at.x, points));
     let hit = match plot.kind {
         Kind::Bar => bars(ui, theme, &axes, plot, hovered, pointer),
-        Kind::Line | Kind::Area => lines(ui, theme, &axes, plot, hovered, pointer),
+        Kind::Line | Kind::Area | Kind::Scatter => lines(ui, theme, &axes, plot, hovered, pointer),
     };
-    x_labels(ui, theme, &axes, &plot.labels);
+    match &ranged {
+        Some((_, _, _, ticks)) => x_ticks(ui, theme, &axes, ticks),
+        None => x_labels(ui, theme, &axes, &plot.labels),
+    }
     let clicked = response.clicked();
     if let Some(index) = hovered {
         response.on_hover_ui_at_pointer(|ui| tooltip(ui, theme, plot, index));
@@ -227,8 +270,57 @@ pub fn draw(
     clicked.then_some(hit)
 }
 
+/// Where a scatter chart's points are along a numbered x axis, when the
+/// plot says where they are and they are not all at one place: the
+/// places, the axis's range widened to clean steps, and its ticks.
+fn spread(plot: &Plot) -> Option<(&[f64], f64, f64, Vec<f64>)> {
+    let xs = plot.xs.as_deref().filter(|_| plot.kind == Kind::Scatter)?;
+    let low = xs.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if high <= low {
+        return None;
+    }
+    // Whole numbers (years, counts) get whole ticks.
+    let whole = xs.iter().all(|x| x.fract() == 0.0);
+    let step = match whole {
+        true => whole_step((high - low) / 4.0),
+        false => nice((high - low) / 4.0),
+    };
+    let low = (low / step).floor() * step;
+    let high = (high / step).ceil() * step;
+    let count = ((high - low) / step).round() as usize;
+    let ticks = (0..=count).map(|at| low + at as f64 * step).collect();
+    Some((xs, low, high, ticks))
+}
+
+/// The numbers under a numbered x axis, one at each tick.
+fn x_ticks(ui: &Ui, theme: &Theme, axes: &Axes<'_>, ticks: &[f64]) {
+    let font = theme.font(theme.caption_size);
+    let (low, high) = (ticks[0], ticks[ticks.len() - 1]);
+    for tick in ticks {
+        let share = ((tick - low) / (high - low)) as f32;
+        let at = pos2(
+            axes.plot.left() + share * axes.plot.width(),
+            axes.plot.bottom() + 6.0,
+        );
+        // The last ends at the plot's edge, where half of it would be
+        // cut off.
+        let (at, anchor) = match *tick == high {
+            true => (at + vec2(4.0, 0.0), Align2::RIGHT_TOP),
+            false => (at, Align2::CENTER_TOP),
+        };
+        ui.painter().text(
+            at,
+            anchor,
+            trimmed(*tick),
+            font.clone(),
+            theme.text_tertiary,
+        );
+    }
+}
+
 /// The labels under the plot, every one that fits.
-fn x_labels(ui: &Ui, theme: &Theme, axes: &Axes, labels: &[String]) {
+fn x_labels(ui: &Ui, theme: &Theme, axes: &Axes<'_>, labels: &[String]) {
     let font = theme.font(theme.caption_size);
     let widest = labels
         .iter()
@@ -250,7 +342,7 @@ fn x_labels(ui: &Ui, theme: &Theme, axes: &Axes, labels: &[String]) {
 fn bars(
     ui: &Ui,
     theme: &Theme,
-    axes: &Axes,
+    axes: &Axes<'_>,
     plot: &Plot,
     hovered: Option<usize>,
     pointer: Option<Pos2>,
@@ -277,11 +369,12 @@ fn bars(
 }
 
 /// Lines through each series, broken at gaps, washed beneath for an area
-/// chart; the point nearest the pointer at the hovered label.
+/// chart, and no lines at all for a scatter chart, whose every point is
+/// marked; the point nearest the pointer at the hovered label.
 fn lines(
     ui: &Ui,
     theme: &Theme,
-    axes: &Axes,
+    axes: &Axes<'_>,
     plot: &Plot,
     hovered: Option<usize>,
     pointer: Option<Pos2>,
@@ -302,7 +395,8 @@ fn lines(
             .enumerate()
             .map(|(at, value)| value.map(|value| pos2(axes.x(at), axes.y(value))))
             .collect();
-        for run in points.split(Option::is_none) {
+        let joined = plot.kind != Kind::Scatter;
+        for run in points.split(Option::is_none).filter(|_| joined) {
             let run: Vec<Pos2> = run.iter().flatten().copied().collect();
             if plot.kind == Kind::Area || plot.names.len() == 1 {
                 let alpha = if plot.kind == Kind::Area { 0.22 } else { 0.12 };
@@ -311,7 +405,7 @@ fn lines(
             }
             ui.painter().line(run, Stroke::new(LINE, color));
         }
-        let marked = points.len() <= MARKED_POINTS;
+        let marked = !joined || points.len() <= MARKED_POINTS;
         for (at, point) in points.iter().enumerate() {
             let Some(point) = point else { continue };
             if marked || hovered == Some(at) {
@@ -388,6 +482,19 @@ fn nice(raw: f64) -> f64 {
     let power = 10_f64.powf(raw.log10().floor());
     let mantissa = raw / power;
     let clean = [1.0, 2.0, 2.5, 5.0]
+        .into_iter()
+        .find(|clean| mantissa <= *clean + 1e-9)
+        .unwrap_or(10.0);
+    clean * power
+}
+
+/// The clean whole step nearest above `raw`: 1, 2 or 5 times a power of
+/// ten, never less than 1.
+pub fn whole_step(raw: f64) -> f64 {
+    let raw = raw.max(1.0);
+    let power = 10_f64.powf(raw.log10().floor());
+    let mantissa = raw / power;
+    let clean = [1.0, 2.0, 5.0]
         .into_iter()
         .find(|clean| mantissa <= *clean + 1e-9)
         .unwrap_or(10.0);

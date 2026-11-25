@@ -52,7 +52,8 @@ use polywright_core::{
 pub use cards::card_for;
 pub use names::{MAX_NAME_CHARS, NameProblem, check_name};
 pub use system::{
-    Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, reveal_invocation, window_args,
+    Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, open_invocation, reveal_invocation,
+    runs_when_opened, window_args,
 };
 #[cfg(test)]
 pub(crate) use user::tests::FakeLeviath;
@@ -150,6 +151,7 @@ impl Launcher {
             }
             LauncherCommand::OpenWindow(request) => self.open_window(request),
             LauncherCommand::Reveal(path) => self.reveal(&path),
+            LauncherCommand::OpenFile(path) => self.open_file(&path),
             LauncherCommand::SetProjectsFolder(path) => vec![self.set_projects_folder(path)],
             LauncherCommand::LoadUserSetup => vec![self.user_setup()],
             LauncherCommand::CheckTaskRunner => self.check_task_runner(),
@@ -337,6 +339,32 @@ impl Launcher {
         }
     }
 
+    /// Open the file at `path` in the app its type opens with. A file the
+    /// system would run instead is shown in the file manager.
+    fn open_file(&self, path: &Path) -> Vec<LauncherEvent> {
+        let name = label(path);
+        if !path.is_file() {
+            return vec![refused(
+                LauncherSubject::OpenFile,
+                format!("Couldn't open “{name}” — the file is no longer there."),
+            )];
+        }
+        let Invocation { program, args } = match runs_when_opened(path) {
+            true => reveal_invocation(self.parts.os, path),
+            false => open_invocation(self.parts.os, path),
+        };
+        match self.parts.spawner.spawn(OsStr::new(program), &args) {
+            Ok(()) => Vec::new(),
+            Err(error) => {
+                tracing::warn!(%error, program, "a file's app could not be started");
+                vec![refused(
+                    LauncherSubject::OpenFile,
+                    format!("Couldn't open “{name}”: no app could be started for it."),
+                )]
+            }
+        }
+    }
+
     fn set_projects_folder(&self, path: PathBuf) -> LauncherEvent {
         let name = label(&path);
         if path.to_str().is_none() {
@@ -472,6 +500,7 @@ fn bug_subject(command: &LauncherCommand) -> Option<LauncherSubject> {
         C::CreateProject { .. } => S::Create,
         C::OpenWindow(_) => S::Window,
         C::Reveal(_) => S::Reveal,
+        C::OpenFile(_) => S::OpenFile,
         C::SetProjectsFolder(_) => S::Settings,
         C::StoreProviderKey { provider, .. }
         | C::SignIn(provider)

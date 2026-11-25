@@ -184,6 +184,23 @@ pub fn video_frame(at_ms: u64) -> RgbaImage {
     })
 }
 
+/// A document's page `page` (from 0): white paper, a heading and lines
+/// of grey text, fewer on each page after.
+pub fn page(page: u64) -> RgbaImage {
+    let (w, h) = (612, 792);
+    let lines = 24_u32.saturating_sub(page as u32 * 6);
+    RgbaImage::from_fn(w, h, |x, y| {
+        let margin = (72..w - 72).contains(&x);
+        let heading = (84..108).contains(&y) && x < 360;
+        let row = y.saturating_sub(150) / 22;
+        let text = y >= 150 && (y - 150) % 22 < 8 && row < lines && x < w - 72 - (row * 37) % 180;
+        match margin && (heading || text) {
+            true => rgb([70, 72, 82]),
+            false => rgb([252, 252, 250]),
+        }
+    })
+}
+
 /// A sound's loudness, 96 spans, shaped by `key` so each sound differs.
 pub fn peaks(key: &str) -> Vec<f32> {
     let seed = key

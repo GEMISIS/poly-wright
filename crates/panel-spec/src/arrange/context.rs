@@ -93,6 +93,11 @@ pub fn format_text() -> String {
          same way.\n\
          \x20                   via: <piece>. With `of`, the link piece that joins the two \
          kinds, when there is more than one.\n\
+         \x20                   by: <piece>. With `as: board`, the choice piece whose values \
+         are its columns. Left out: the kind's only choice piece.\n\
+         \x20                   x: <piece>, y: [<piece>, ...], kind: {charts}. With `as: \
+         chart`, the piece along the x axis, the number pieces plotted and how. Left out: \
+         what names the items, the kind's first number piece, {chart}.\n\
          \x20 item: <kind>      The picked item of the kind.\n\
          \x20                   show: [<piece>, ...]. The pieces shown, in order. Left out: all \
          of them.\n\
@@ -114,6 +119,8 @@ pub fn format_text() -> String {
          {EXAMPLE_OF}",
         layouts = LAYOUTS.join(" | "),
         lists = list_ways().join(" | "),
+        charts = super::CHART_KINDS.join(" | "),
+        chart = super::CHART_KINDS[0],
         items = item_ways().join(" | "),
         first = item_ways().first().copied().unwrap_or_default(),
         words = words.join(" | "),

@@ -219,11 +219,13 @@ mach2 = "0.7"
 # tracks, an image generator), CoreMedia's times and a CoreGraphics bitmap
 # context to read a frame's pixels; block2 for the completion handlers.
 # Joining clips: a composition and a passthrough export session.
+# A PDF's pages: CoreGraphics' own PDF reader, two more features of the
+# crate already here, drawn into the same bitmap context.
 # All already in the tree through winit and eframe.
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSURL"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetExportSession", "AVAssetImageGenerator", "AVAssetTrack", "AVComposition", "AVCompositionTrack", "AVMediaFormat", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMTimeRange"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage", "CGPDFDocument", "CGPDFPage"] }
 block2 = "0.6"
 libc = "0.2"
 # Linux: the raw Vulkan calls behind DMA-BUF export, at wgpu-hal's version.

@@ -155,3 +155,47 @@ fn a_poisoned_list_does_not_stop_new_programs() {
         1
     );
 }
+
+#[test]
+fn a_file_opens_in_its_own_app_by_the_system_s_opener() {
+    let file = Path::new("/work/todo-web/notes/plan.pdf");
+    for (os, program) in [
+        ("macos", "open"),
+        ("windows", "explorer"),
+        ("linux", "xdg-open"),
+        ("freebsd", "xdg-open"),
+    ] {
+        let invocation = open_invocation(os, file);
+        assert_eq!(invocation.program, program, "{os}");
+        assert_eq!(invocation.args, args(&["/work/todo-web/notes/plan.pdf"]));
+    }
+}
+
+#[test]
+fn a_file_the_system_would_run_is_told_from_one_it_would_show() {
+    for shown in [
+        "a/plan.pdf",
+        "data.CSV",
+        "cover.png",
+        "book.epub",
+        "notes.txt",
+    ] {
+        assert!(!runs_when_opened(Path::new(shown)), "{shown}");
+    }
+    for run in [
+        "Game.app",
+        "setup.EXE",
+        "run.command",
+        "build.sh",
+        "tool.jar",
+        "page.webloc",
+        "bin/tool",
+        "Makefile",
+        "",
+    ] {
+        assert!(runs_when_opened(Path::new(run)), "{run}");
+    }
+    // The list is kept sorted and in lowercase, so one is easy to find.
+    assert!(RUNS.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(RUNS.iter().all(|ending| *ending == ending.to_lowercase()));
+}

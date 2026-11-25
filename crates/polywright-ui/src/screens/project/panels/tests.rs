@@ -32,6 +32,32 @@ fn a_task_clicked_in_a_panel_opens_in_the_drawer_and_other_items_are_left() {
 }
 
 #[test]
+fn a_file_asked_to_open_is_one_inside_the_project() {
+    let project = polywright_core::Project {
+        root: "/work/film".into(),
+        name: "film".to_owned(),
+    };
+    let mut parts = crate::tests::fixtures::Parts::default();
+    let asked = [
+        "papers/tides.pdf",
+        "/etc/passwd",
+        "../other/secret.pdf",
+        "papers/../../out.pdf",
+        "",
+        "data.csv",
+    ]
+    .map(str::to_owned);
+    open_files(&mut parts.ctx(&project), &asked);
+    assert_eq!(
+        parts.requests,
+        [
+            crate::screens::ShellRequest::OpenFile("/work/film/papers/tides.pdf".into()),
+            crate::screens::ShellRequest::OpenFile("/work/film/data.csv".into()),
+        ]
+    );
+}
+
+#[test]
 fn stops_go_to_the_worker_by_key() {
     let key = panel_spec::ActionKey::command("command/tests");
     let sent = stop_commands("checks", vec![key.clone()]);

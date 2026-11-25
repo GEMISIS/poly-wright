@@ -614,6 +614,7 @@ impl PanelView {
                     slot: slot.clone(),
                 });
             }
+            out.open_files.extend(response.open_file.clone());
             // A click no pack takes asks the host to open what was
             // clicked (live run 11's Build Progress tasks did nothing).
             if instance.packs.is_empty()

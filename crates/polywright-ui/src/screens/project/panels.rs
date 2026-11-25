@@ -487,8 +487,28 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
         ));
         let state = out.state_changed.then(|| page.view.view_state().clone());
         let opens = std::mem::take(&mut out.opens);
+        let files = std::mem::take(&mut out.open_files);
         handle(ctx, id, out, state);
         open_clicked(ui.ctx(), ctx, &opens);
+        open_files(ctx, &files);
+    }
+}
+
+/// Ask the shell to open the project's files at `paths` (each relative
+/// to the project) in the apps their types open with: what a press of a
+/// file's Open button in a panel asked for. A path that is no plain place
+/// inside the project (an absolute one, one that climbs out with `..`) is
+/// left unopened.
+pub(crate) fn open_files(ctx: &mut Ctx<'_>, paths: &[String]) {
+    use std::path::{Component, Path};
+    let inside = |path: &&String| {
+        let mut parts = Path::new(path.as_str()).components().peekable();
+        parts.peek().is_some() && parts.all(|part| matches!(part, Component::Normal(_)))
+    };
+    for path in paths.iter().filter(inside) {
+        let full = ctx.project.root.join(path);
+        ctx.requests
+            .push(crate::screens::ShellRequest::OpenFile(full));
     }
 }
 

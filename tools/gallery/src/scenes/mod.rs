@@ -34,6 +34,8 @@
 //! | `components_text.rs` | the form as an arrangement tells it to draw: a choice as segments or a dropdown, boxes of text at their heights, a structured value as a tree; filled and empty | panels |
 //! | `components_values.rs` | the value components: a date, a color and a web address in a form and a table; empty, wrong and read-only | panels |
 //! | `fit_diagram.rs` | a diagram taking its pane's room: a wide chart in groups and a tall one, alone and beside a list | panels |
+//! | `components_files.rs` | the components that show a file, each with its empty state: a CSV file as a table and as a chart, a PDF to read | components |
+//! | `components_lists.rs` | the components that show many items, each with its empty state: a board, a chart | components |
 
 mod about;
 mod agent_editing;
@@ -48,6 +50,8 @@ mod components_code;
 mod components_diagram;
 mod components_text;
 mod components_values;
+mod components_files;
+mod components_lists;
 mod creator;
 mod drawer;
 mod editor;
@@ -210,5 +214,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(components_text::scenes());
     scenes.extend(components_code::scenes());
     scenes.extend(components_diagram::scenes());
+    scenes.extend(components_lists::scenes());
+    scenes.extend(components_files::scenes());
     scenes
 }

@@ -67,6 +67,10 @@ fn a_model_is_asked_only_when_more_than_one_component_is_made_for_the_data() {
         ("image/*", "image"),
         ("audio/*", "audio"),
         ("video/mp4", "video"),
+        // A file of rows is a table and a PDF a document to read: no
+        // model is asked whether either should be a plain file.
+        ("text/csv", "table.file"),
+        ("application/pdf", "document"),
     ] {
         let data = file(accepts, None);
         assert_eq!(ids(&data), [only]);
@@ -74,10 +78,10 @@ fn a_model_is_asked_only_when_more_than_one_component_is_made_for_the_data() {
         assert_eq!(general(&data).component, only);
     }
     // Nothing made for it but a fallback: the fallback, with no call.
-    let pdf = file("application/pdf", None);
-    assert_eq!(ids(&pdf), Vec::<&str>::new());
-    assert!(!asked(&pdf));
-    assert_eq!(general(&pdf).component, "file");
+    let archive = file("application/zip", None);
+    assert_eq!(ids(&archive), Vec::<&str>::new());
+    assert!(!asked(&archive));
+    assert_eq!(general(&archive).component, "file");
     assert!(!asked(&DataType::Data));
     assert_eq!(general(&DataType::Data).component, "data");
     assert!(!asked(&DataType::Toggle));

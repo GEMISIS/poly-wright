@@ -31,7 +31,7 @@ use crate::kind::contracts::files::Lookup;
 use crate::kind::contracts::findings::{self, Files};
 use crate::kind::{ItemFilter, KindCatalog};
 use crate::measure::kept::Kept;
-use panel_spec::address::{TEXT_HEAD, is_inline_json, is_text};
+use panel_spec::address::{head_limit, is_inline_json, is_text};
 
 use crate::log::LogQuery;
 use crate::store::Store;
@@ -264,7 +264,8 @@ fn json_value(root: &Path, part: &crate::item::PartRef) -> Option<Value> {
 }
 
 /// The start of `part`, a text file ([`is_text`]) in the project at
-/// `root`, read: its first [`TEXT_HEAD`] bytes at most, as text; `None`
+/// `root`, read: its first bytes, as text, as many as its type carries
+/// ([`head_limit`]: more of a table file, whose rows are shown); `None`
 /// for any other part, or one that is not there.
 fn text_head(root: &Path, part: &crate::item::PartRef) -> Option<String> {
     if !is_text(part.blob.mime_type.as_str()) {
@@ -272,7 +273,8 @@ fn text_head(root: &Path, part: &crate::item::PartRef) -> Option<String> {
     }
     let file = std::fs::File::open(root.join(part.path.as_str())).ok()?;
     let mut bytes = Vec::new();
-    let read = file.take(TEXT_HEAD as u64).read_to_end(&mut bytes);
+    let most = head_limit(part.blob.mime_type.as_str());
+    let read = file.take(most as u64).read_to_end(&mut bytes);
     read.ok()
         .map(|_| String::from_utf8_lossy(&bytes).into_owned())
 }

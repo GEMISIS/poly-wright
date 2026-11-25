@@ -3,10 +3,12 @@ id: lowercase letters, digits and dashes. title: what its tab says.
 layout: columns | rows | tabs. How the areas share the panel.
 areas: what the panel shows, in order. An area is exactly one of:
   list: <kind>      Many items of the kind.
-                    as: table | gallery | tree | timeline | graph. Left out: gallery when the kind has an image file piece, else table.
+                    as: table | gallery | tree | timeline | graph | board | chart. Left out: gallery when the kind has an image file piece, else table.
                     show: [<piece>, ...]. What the way reads of them, see `components`.
                     of: <kind>. Only the items linked with the picked item of that kind: the ones that link to it, or else the ones it links to. A new one is linked the same way.
                     via: <piece>. With `of`, the link piece that joins the two kinds, when there is more than one.
+                    by: <piece>. With `as: board`, the choice piece whose values are its columns. Left out: the kind's only choice piece.
+                    x: <piece>, y: [<piece>, ...], kind: line | bar | scatter. With `as: chart`, the piece along the x axis, the number pieces plotted and how. Left out: what names the items, the kind's first number piece, line.
   item: <kind>      The picked item of the kind.
                     show: [<piece>, ...]. The pieces shown, in order. Left out: all of them.
                     as: form | card. Left out: form.

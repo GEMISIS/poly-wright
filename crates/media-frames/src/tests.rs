@@ -142,3 +142,63 @@ fn a_rotation_swaps_the_sides_and_a_flip_keeps_them() {
     assert_eq!(transformed(64.0, 48.0, [0.0, 1.0, -1.0, 0.0]), (48, 64));
     assert_eq!(transformed(64.0, 48.0, [-1.0, 0.0, 0.0, 1.0]), (64, 48));
 }
+
+#[test]
+fn a_missing_pdf_is_not_found_on_every_platform() {
+    let gone = fixture("not-there.pdf");
+    assert_eq!(page_count(&gone), Err(FrameError::NotFound(gone.clone())));
+    assert_eq!(page_at(&gone, 0, None), Err(FrameError::NotFound(gone)));
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn other_platforms_read_no_pages() {
+    let pdf = fixture("two-pages.pdf");
+    assert_eq!(page_count(&pdf), Err(FrameError::Unsupported));
+    assert_eq!(page_at(&pdf, 0, None), Err(FrameError::Unsupported));
+}
+
+#[test]
+fn a_page_is_fitted_to_the_box_asked_for_turned_as_it_says() {
+    // No box: a pixel to the point, the page as it lies.
+    assert_eq!(
+        page_fit((200.0, 100.0), 0, None),
+        ((200.0, 100.0), 1.0, (200, 100))
+    );
+    assert_eq!(page_fit((200.0, 100.0), 180, Some((0, 0))).2, (200, 100));
+    // A quarter turn, either way, swaps its sides.
+    assert_eq!(page_fit((100.0, 200.0), 90, None).0, (200.0, 100.0));
+    assert_eq!(page_fit((100.0, 200.0), -90, None).2, (200, 100));
+    assert_eq!(page_fit((100.0, 200.0), 270, None).2, (200, 100));
+    // Scaled up or down to the box, by its tighter side; a 0 side is
+    // unbounded.
+    assert_eq!(page_fit((200.0, 100.0), 0, Some((400, 0))).2, (400, 200));
+    assert_eq!(page_fit((200.0, 100.0), 0, Some((0, 50))).2, (100, 50));
+    assert_eq!(page_fit((200.0, 100.0), 0, Some((100, 100))).2, (100, 50));
+    // Never past four times its size in points.
+    let (_, scale, pixels) = page_fit((200.0, 100.0), 0, Some((10_000, 10_000)));
+    assert_eq!((scale, pixels), (MAX_PAGE_SCALE, (800, 400)));
+    // Nor past what a frame may hold: a poster 200 inches square.
+    let (_, _, (width, height)) = page_fit((14_400.0, 14_400.0), 0, None);
+    assert!(width * height <= MAX_PIXELS && width > 5_000);
+    // A page with no size at all is still one pixel.
+    assert_eq!(page_fit((0.0, f64::NAN), 0, None).2, (1, 1));
+    assert_eq!(page_fit((-5.0, f64::INFINITY), 0, Some((10, 10))).2, (4, 4));
+}
+
+#[test]
+fn a_page_a_pdf_lacks_is_said_by_number() {
+    let path = Path::new("a.pdf");
+    assert_eq!(
+        page_missing(path, 2, 2),
+        "a.pdf has 2 pages; there is no page 3"
+    );
+    assert_eq!(
+        page_missing(path, 1, 1),
+        "a.pdf has 1 page; there is no page 2"
+    );
+    assert_eq!(
+        page_missing(path, u32::MAX, 0),
+        "a.pdf has 0 pages; there is no page 4294967296"
+    );
+}

@@ -76,6 +76,7 @@ fn sample(id: &str) -> Option<Sample> {
         "view.field_grid" | "view.item_card" => Sample::of(brand_item("logo")),
         "view.chart" | "view.diagram" | "view.graph" => Sample::of(brand_collection()),
         "view.agent_status" | "view.command" => Sample::of(brand_item("logo")),
+        "view.board" => Sample::of(brand_collection()).props(json!({"by": "type"})),
         "view.log" => Sample::of(ModelSlice::Log {
             entries: (1..=8)
                 .map(|seq| {
@@ -163,6 +164,21 @@ fn sample(id: &str) -> Option<Sample> {
             with_part("paper", "a", ("source", "papers/a.pdf", "application/pdf")),
             "source",
         )),
+        "view.document" => {
+            let paper = with_part("paper", "a", ("source", "papers/a.pdf", "application/pdf"));
+            let mut host = FakeHost::default();
+            host.durations.insert("paper/a".into(), 3_000);
+            host.frames
+                .insert("paper/a".into(), egui::TextureId::Managed(0));
+            Sample::of(asset(paper, "source")).host(host)
+        }
+        "view.table_file" => {
+            let mut rows = with_part("study", "a", ("data", "data/a.csv", "text/csv"));
+            let text: String = (0..200).map(|n| format!("{n},row {n}\n")).collect();
+            rows.parts[0].size = Some(text.len() as u64);
+            rows.parts[0].head = Some(text);
+            Sample::of(asset(rows, "data"))
+        }
         "view.preview_frame" => {
             let mut host = FakeHost::default();
             host.frames

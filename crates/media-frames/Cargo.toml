@@ -7,7 +7,7 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Still frames and basic facts from video files, through the OS's own decoders"
+description = "Still frames and basic facts from video files, and pages of PDFs, through the OS's own decoders"
 keywords = ["video", "frame", "thumbnail", "avfoundation"]
 categories = ["multimedia::video"]
 
@@ -22,7 +22,7 @@ objc2-foundation = { workspace = true }
 objc2-av-foundation = { workspace = true }
 objc2-core-media = { workspace = true }
 objc2-core-graphics = { workspace = true }
-objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
+objc2-core-foundation = { workspace = true, features = ["CFCGTypes", "CFURL"] }
 block2 = { workspace = true }
 
 [dev-dependencies]

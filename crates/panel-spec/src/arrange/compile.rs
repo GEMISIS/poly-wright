@@ -24,6 +24,7 @@ use crate::spec::{
 };
 
 mod item;
+mod many;
 
 #[cfg(test)]
 pub(super) use item::make_label;
@@ -45,7 +46,10 @@ pub(super) use item::make_label;
 ///   agent's button says where its agent stands. Some of these were
 ///   compiled for a while with no revision written, so those panels read
 ///   as revision 1 and are offered the update too.
-pub const REVISION: u32 = 2;
+/// - 3: a file of rows (CSV, TSV) is a table and a PDF a document to
+///   read, where each was a plain file; a file's part has an Open button;
+///   a board's cards drag into another order within a column.
+pub const REVISION: u32 = 3;
 
 /// Whether `spec`, a panel compiled from an arrangement, was made by an
 /// older compiler than this one, so compiling its arrangement again would
@@ -101,15 +105,21 @@ pub(super) enum ListWay {
     Tree,
     /// Anything else: the view takes no props.
     Plain,
+    /// Cards in columns, by a choice piece.
+    Board,
+    /// Number pieces plotted across the items.
+    Chart,
 }
 
 /// The ways a list may be shown, each with its view.
-pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 5] = [
+pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 7] = [
     ("table", (ListWay::Table, "view.table")),
     ("gallery", (ListWay::Gallery, "view.gallery")),
     ("tree", (ListWay::Tree, "view.tree")),
     ("timeline", (ListWay::Plain, "view.lanes")),
     ("graph", (ListWay::Plain, "view.graph")),
+    ("board", (ListWay::Board, "view.board")),
+    ("chart", (ListWay::Chart, "view.chart")),
 ];
 
 /// The ways an item's plain values may be shown, each with its view.
@@ -728,6 +738,30 @@ impl<'a> Build<'a> {
             }
             None => None,
         };
+        // A board's columns are a choice piece's values.
+        let by = match way {
+            Some((ListWay::Board, _)) => match many::board_by(kind, area.by.as_deref()) {
+                Ok(by) => Some(by),
+                Err(why) => {
+                    self.problem(at, why);
+                    None
+                }
+            },
+            _ => None,
+        };
+        // A chart plots number pieces.
+        let chart = match way {
+            Some((ListWay::Chart, _)) => match many::chart_props(kind, area) {
+                Ok(props) => props,
+                Err(whys) => {
+                    for why in whys {
+                        self.problem(at, why);
+                    }
+                    Map::new()
+                }
+            },
+            _ => Map::new(),
+        };
         if self.problems.len() > before {
             return None;
         }
@@ -795,8 +829,18 @@ impl<'a> Build<'a> {
                 set("path", path.map(|piece| json!(piece.name)));
             }
             ListWay::Plain => {}
+            ListWay::Chart => props.extend(chart),
+            ListWay::Board => {
+                props.extend(
+                    by.into_iter()
+                        .flat_map(|by| many::board_props(kind, by, &shown)),
+                );
+            }
         }
         let mut controllers = vec![pack("ctl.select", [("into", Some(json!(selection)))])];
+        // Dragging a card to another column sets the piece.
+        controllers
+            .extend(by.map(|by| pack("ctl.field_edit", [("fields", Some(json!([by.name])))])));
         let (how, to) = linked.unzip();
         let made = format!("create {} {}", kind.id, to.clone().unwrap_or_default());
         if self.buttons.insert(made) {
@@ -809,12 +853,13 @@ impl<'a> Build<'a> {
                 ],
             ));
         }
-        // Rows and cards: each offers to duplicate its item, and they drag
-        // into another order when the kind keeps one.
+        // Rows and cards drag into another order when the kind keeps one
+        // (a board's within their column), and a table's and a gallery's
+        // each offer to duplicate their item.
+        if matches!(way, ListWay::Table | ListWay::Gallery | ListWay::Board) && is_ordered(kind) {
+            controllers.push(pack("ctl.arrange", [("field", Some(json!(ORDER)))]));
+        }
         if matches!(way, ListWay::Table | ListWay::Gallery) {
-            if is_ordered(kind) {
-                controllers.push(pack("ctl.arrange", [("field", Some(json!(ORDER)))]));
-            }
             controllers.push(pack(
                 "ctl.copy",
                 [
@@ -834,7 +879,8 @@ impl<'a> Build<'a> {
         Some(Node {
             layout: Layout::Single(slot),
             title: plural(&kind.called()),
-            list: true,
+            // A board or a chart is as wide as what it stands beside.
+            list: !matches!(way, ListWay::Board | ListWay::Chart),
         })
     }
 
