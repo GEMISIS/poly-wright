@@ -221,7 +221,7 @@ impl Service {
 
     /// Say that the design `caller` asked for failed, for `why`: an agent
     /// the project starts with is named by its notice.
-    fn design_failed(self: &Arc<Self>, caller: &Caller, why: String) {
+    pub(crate) fn design_failed(self: &Arc<Self>, caller: &Caller, why: String) {
         let text = match &caller.after {
             After::Starting(_) => why,
             _ => format!("The new agent couldn't be set up: {why}"),

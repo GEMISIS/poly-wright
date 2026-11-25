@@ -135,6 +135,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             job_deriver: specialist("job-deriver"),
             model_designer: specialist("model-designer"),
             panel_builder: specialist("panel-builder"),
+            agent_maker: specialist("agent-maker"),
             legacy_panels: true,
         },
         surroundings: Default::default(),

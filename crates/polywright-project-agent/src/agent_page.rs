@@ -141,7 +141,11 @@ impl Service {
                 can_save: self.backend.keeps_blueprints(),
                 saved_as: self.saved_as(id, &listed),
             }),
-            (None, None) => self.installed_page(id, &listed),
+            (None, None) => match self.hooked(id) {
+                // One hooked up to a block: what its hookup reads and makes.
+                Some(hookup) => summary.and_then(|listed| self.hooked_page(&hookup, listed)),
+                None => self.installed_page(id, &listed),
+            },
         };
         page.ok_or_else(missing)
     }
@@ -201,6 +205,10 @@ impl Service {
             return Err(vec![BUILT_IN.to_string()]);
         }
         let id = agent.id.clone();
+        // A hookup of a block has no stage or model of its own to change.
+        if self.hooked(&id).is_some() {
+            return Err(vec![crate::agent_design::listed::HOOKED.to_string()]);
+        }
         let Some(current) = self.project_specialist(&id) else {
             return Err(vec![gone(&id)]);
         };

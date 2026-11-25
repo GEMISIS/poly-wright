@@ -777,7 +777,7 @@ impl Service {
             subjects.fields.insert(id, names.collect());
         }
         let makers: Vec<_> = self
-            .project_specialists()
+            .makers()
             .into_iter()
             .filter(|agent| !agent.produces.is_empty())
             .collect();

@@ -59,17 +59,17 @@ impl Service {
                 }
             }
             // A run Leviath won't take up again ends as it stood: its task
-            // failed, saying what its landing found and why it went no
+            // failed, saying why it was continued and why it went no
             // further.
             Begin::Continue(told) => {
-                let crate::run::shortfall::Told { run, text, region } = *told;
-                let said = (text, region);
-                let continued = self.backend.continue_run(task.clone(), run, said, sink);
+                let cause = told.cause;
+                let said = (told.text, told.region);
+                let continued = self
+                    .backend
+                    .continue_run(task.clone(), told.run, said, sink);
                 match self.runtime.block_on(continued) {
                     Ok(()) => Begun::Running,
-                    Err(error) => {
-                        Begun::Ended(failed(crate::run::shortfall::not_continued(&error)))
-                    }
+                    Err(error) => Begun::Ended(failed(cause.not_continued(&error))),
                 }
             }
             Begin::Orphaned => Begun::Ended(failed(ORPHANED.to_string())),

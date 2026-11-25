@@ -893,6 +893,10 @@ impl Service {
                 }
             }
         };
+        // The agent maker's run whose hookup was refused goes on with why.
+        if let Some(told) = self.hookup_refused(&live, &status, result.as_ref()) {
+            return self.go_on(live, told);
+        }
         let result = crate::retired::note_retry(result, &live.retry);
         let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
         let (mut record, result, checked, told) =

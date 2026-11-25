@@ -265,7 +265,7 @@ impl Service {
         let Ok((kinds, registry)) = self.kinds() else {
             return String::new();
         };
-        let uses = media_uses(&kinds, &registry, &self.project_specialists());
+        let uses = media_uses(&kinds, &registry, &self.makers());
         let mut words = Vec::new();
         for need in needs {
             let fits = uses.iter().filter(|one| overlaps(&one.mime, &need.mime));
@@ -289,7 +289,7 @@ impl Service {
     /// keep no media.
     pub(crate) fn media_text(&self) -> Option<String> {
         let (kinds, registry) = self.kinds().ok()?;
-        let uses = media_uses(&kinds, &registry, &self.project_specialists());
+        let uses = media_uses(&kinds, &registry, &self.makers());
         if uses.is_empty() {
             return None;
         }

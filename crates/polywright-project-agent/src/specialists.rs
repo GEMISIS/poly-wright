@@ -29,6 +29,7 @@ use polywright_core::creation::AgentOutcome;
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::hookup::Hookup;
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist, StageStatus, stage_models};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
@@ -54,6 +55,10 @@ pub(crate) struct Proposed {
     pub(crate) specialist: ProjectSpecialist,
     /// Which model it routes to, in words for the Project Agent.
     pub(crate) routing: String,
+    /// For an agent that is a hookup of a block
+    /// ([`crate::agent_design`]), the hookup accepting it saves:
+    /// `specialist` then only says what it reads and makes.
+    pub(crate) hookup: Option<Hookup>,
 }
 
 /// The tools that change files or run commands.
@@ -124,6 +129,13 @@ impl Service {
         }
         if self.stopped(id) {
             return Err(STOPPED.to_string());
+        }
+        // An agent one block serves is hooked up to it by the agent maker
+        // ([`crate::agent_design`]); the agent creator designs the rest.
+        if let Some(asked) = self.one_block(&args, None) {
+            let after = After::Design(Box::new(args.clone()));
+            let begun = self.begin_maker((id, call), after, (&args, None), asked);
+            return begun.map(|_| None);
         }
         let creator = self.catalog.agent_creator.clone();
         let task = DispatchArgs {
@@ -218,16 +230,46 @@ impl Service {
         specialist: ProjectSpecialist,
         routing: String,
     ) {
+        self.propose_as(caller, specialist, routing, None);
+    }
+
+    /// Write the new agent `specialist` into the project: its own file,
+    /// kept as the version PolyWright designed, or, for an agent that is a
+    /// hookup of a block, `hookup`, which is the whole of it.
+    fn write_agent(
+        &self,
+        specialist: &ProjectSpecialist,
+        hookup: Option<&Hookup>,
+    ) -> Result<(), polywright_core::store::StoreError> {
+        match hookup {
+            Some(hookup) => self.store.save_hookup(hookup),
+            None => {
+                self.store.save_specialist(specialist)?;
+                self.keep_version(specialist, AgentChange::Designed, "");
+                Ok(())
+            }
+        }
+    }
+
+    /// [`Service::propose`], for an agent saved as `hookup` when it is one
+    /// ([`crate::agent_design`]): `specialist` is then what it reads and
+    /// makes, as the lists show it.
+    pub(crate) fn propose_as(
+        self: &Arc<Self>,
+        caller: &Caller,
+        specialist: ProjectSpecialist,
+        routing: String,
+        hookup: Option<Hookup>,
+    ) {
         let id = &self.design_home(&self.state(), caller);
         let changes = !specialist.read_only;
         // One the user accepted with a structure is theirs already.
         let accepted = self.state().accepted_agents.remove(&specialist.id);
         if accepted || policy::accept_specialist(&self.preferences(), changes) {
-            if let Err(error) = self.store.save_specialist(&specialist) {
+            if let Err(error) = self.write_agent(&specialist, hookup.as_ref()) {
                 let problem = format!("Could not save the new specialist: {error}");
                 return self.answer_design(caller, problem, true);
             }
-            self.keep_version(&specialist, AgentChange::Designed, "");
             let name = &specialist.name;
             let (kind, impact) = match changes {
                 true => ("", Impact::High),
@@ -263,6 +305,7 @@ impl Service {
             caller: caller.clone(),
             specialist: specialist.clone(),
             routing,
+            hookup,
         };
         // Kept until it is answered, so a close never throws the design
         // away ([`crate::waiting`]).
@@ -314,11 +357,10 @@ impl Service {
             created_at: Timestamp::now(),
             ..proposed.specialist
         };
-        if let Err(error) = self.store.save_specialist(&specialist) {
+        if let Err(error) = self.write_agent(&specialist, proposed.hookup.as_ref()) {
             let message = format!("Couldn't save the specialist: {error}");
             return self.refuse_with(NoticeLevel::Error, subject, message);
         }
-        self.keep_version(&specialist, AgentChange::Designed, "");
         self.state().proposals.remove(proposal);
         self.forget_proposal(proposal);
         let id = &self.design_home(&self.state(), &proposed.caller);
@@ -406,7 +448,8 @@ impl Service {
                 BUILT_IN.to_string(),
             );
         }
-        let Some(specialist) = self.project_specialist(id) else {
+        // Either of the project's own: saved with a graph, or hooked up.
+        let Some(specialist) = self.maker(id) else {
             let message = format!("There's no specialist called \"{id}\" in this project.");
             return self.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
         };
@@ -522,6 +565,8 @@ impl Service {
             };
             summary
         }));
+        // Then those hooked up to a block, read from their hookups.
+        list.extend(self.hooked_summaries(kinds.as_ref()));
         list.extend(self.installed_summaries(listed));
         list
     }

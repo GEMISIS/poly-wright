@@ -51,8 +51,9 @@ pub(crate) fn arrangement_path(root: &Path, id: &str) -> PathBuf {
 pub(crate) const ARRANGEMENTS_DIR: &str = "arrangements";
 
 /// The project in `store` as an arrangement is compiled against: its own
-/// kinds, each a list of pieces, its agents (`specialists`) with the
-/// pieces each makes, and its commands.
+/// kinds, each a list of pieces, its agents with the pieces each makes
+/// (`specialists`, saved with their graphs, then those hooked up to a
+/// block, by what their hookups read and land), and its commands.
 pub fn arrange_model(
     store: &dyn StateStore,
     specialists: Vec<ProjectSpecialist>,
@@ -75,8 +76,13 @@ pub fn arrange_model(
             pieces: kind.pieces(),
         })
         .collect();
+    let hooked = store.load_hookups().unwrap_or_default();
+    let hooked = hooked
+        .iter()
+        .map(|hookup| crate::run::as_specialist(hookup, &catalog));
     let agents = specialists
         .into_iter()
+        .chain(hooked)
         .map(|agent| ArrangeAgent {
             makes: agent
                 .produces

@@ -272,7 +272,7 @@ impl Service {
                 problems.push(format!("the agent \"{}\": {problem}", agent.name));
             } else if !agents.insert(id) {
                 problems.push(format!("the agent {id} is proposed twice"));
-            } else if self.project_specialist(id).is_some() {
+            } else if self.maker(id).is_some() {
                 problems.push(format!(
                     "the agent {id} exists already; propose only agents the project lacks"
                 ));
@@ -348,9 +348,7 @@ impl Service {
             if specialist.is_empty() {
                 continue;
             }
-            if self.catalog.specialist(specialist).is_none()
-                && self.project_specialist(specialist).is_none()
-            {
+            if self.catalog.specialist(specialist).is_none() && self.maker(specialist).is_none() {
                 problems.push(format!(
                     "the task \"{}\" names no specialist the project has: \"{specialist}\"",
                     task.title

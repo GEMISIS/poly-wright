@@ -1,0 +1,107 @@
+## polywright-make-image
+
+Makes one picture from words and reference pictures: a whole scene (a storyboard frame, a background, concept art), a single subject to cut out, or one tile. It plans the prompt, draws, looks at the result and redraws at most twice. One picture a run, never a sheet.
+
+Inputs:
+- `task` (text, required): What to draw: the subject, and anything about it that this picture must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the picture should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the picture is kept as: its size in pixels and whether its background is transparent.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier picture found.
+- `references` (list of file (image/*)): Pictures to keep the look consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the picture is planned.
+- `model` (model): The model to draw with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `image` (image/*): The picture that was made.
+
+## polywright-make-sprite
+
+Makes one sprite picture: a single game subject (a character, an enemy, a prop) on a plain background PolyWright cuts out, such as one frame of an animation drawn from its key pose. It plans the prompt, draws, looks at the result and redraws at most twice. One picture a run: PolyWright lays out sheets.
+
+Inputs:
+- `task` (text, required): What to draw: the subject, and anything about it that this picture must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the picture should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the picture is kept as: its size in pixels and whether its background is transparent.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier picture found.
+- `references` (list of file (image/*)): Pictures to keep the look consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the picture is planned.
+- `model` (model): The model to draw with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `image` (image/*): The picture that was made.
+
+## polywright-make-video
+
+Films one clip from words and, when it is given them, an ordered list of frame pictures: the first opens the clip and the last can close it. Reference pictures are described to the video model, never shown to it. It plans the prompt, films, watches the result where a connected model can, and films again at most twice. One clip a run, as long as one request of its model makes.
+
+Inputs:
+- `task` (text, required): What to film: what happens in the clip, start to end, and anything it must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the clip should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the clip is kept as: its length, its size in pixels and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier clip found.
+- `frames` (list of file (image/*)): The pictures the clip is filmed from, first to last, each an attachment whose region is `frames`, attached in this order: the first opens the clip and the last can close it.
+- `frame_paths` (list of path in the working directory): The same, as files of the working directory, first to last, for a caller that cannot attach one: each is attached in this order before the clip is planned.
+- `references` (list of file (image/*)): Pictures of who and what is in the clip, to describe in the brief, each an attachment whose region is `references`. The video model never sees them.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one.
+- `seconds` (int): How long the clip is, in whole seconds, from its part's spec.
+- `model` (model): The model to film with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `video` (video/*): The clip that was made.
+
+## polywright-make-music
+
+Composes one piece of music from words: a theme, a loop, a jingle. It plans the prompt, makes the music, listens to it where a connected model can, and makes it again at most twice. Music only: speech and sound effects have blocks of their own.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for; for speech, the words to say.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the sound should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the sound is kept as: its length, whether it loops, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier sound found.
+- `seconds` (int): How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words.
+- `references` (list of file (audio/*)): Sounds to stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned.
+- `model` (model): The model to make the sound with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `audio` (audio/*): The sound that was made.
+
+## polywright-make-speech
+
+Speaks one line or passage in one voice, from the words to say, or from what the line should say when the words are left to it. It runs as long as its words. Speech only: music and sound effects have blocks of their own.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for; for speech, the words to say.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the sound should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the sound is kept as: its length, whether it loops, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier sound found.
+- `seconds` (int): How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words.
+- `references` (list of file (audio/*)): Sounds to stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned.
+- `model` (model): The model to make the sound with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `audio` (audio/*): The sound that was made.
+
+## polywright-make-sound
+
+Makes one sound effect from words: a single sound such as a hit, a door or a chime. It plans the prompt, makes the sound, listens to it where a connected model can, and makes it again at most twice. One sound a run; music and speech have blocks of their own.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for; for speech, the words to say.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the sound should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the sound is kept as: its length, whether it loops, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier sound found.
+- `seconds` (int): How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words.
+- `references` (list of file (audio/*)): Sounds to stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned.
+- `model` (model): The model to make the sound with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `audio` (audio/*): The sound that was made.

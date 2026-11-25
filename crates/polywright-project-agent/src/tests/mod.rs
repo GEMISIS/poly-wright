@@ -2,6 +2,7 @@
 //! through the UI's channel with fakes for every seam.
 
 pub(crate) mod agent_fixtures;
+mod agent_maker;
 mod agent_page;
 mod agents;
 pub(crate) mod animation;

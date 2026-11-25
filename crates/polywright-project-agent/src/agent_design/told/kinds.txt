@@ -1,0 +1,49 @@
+beat: One moment of the story.
+- clip_seconds: number. About how long it lasts. A made file within 10% of it (at least 0.05 s either way) holds to it.
+- height: whole number. Its height in pixels.
+- summary: short text.
+- theme_seconds: number. About how long it lasts. A made file within 10% of it (at least 0.05 s either way) holds to it.
+- width: whole number. Its width in pixels.
+- clip: one video file (video/*), kept as video@1, made for video. The filmed beat.
+- theme: one audio file (audio/*), kept as audio@1, made for music. The music under it.
+- script: one text file (text/markdown), kept as text@1, made for prose.
+  Each frame links here through its `beat`: `beat<frame.<piece>` is that piece of every one that does.
+character: Someone in the story.
+- height: whole number. Its height in pixels.
+- look: short text.
+- width: whole number. Its width in pixels.
+- portrait: one image file (image/*), kept as image@1, made for illustration. How they look, head to toe.
+  Each frame links here through its `cast` or `lead`: `character<frame.<link>.<piece>` is that piece of every one that does through the link named.
+  Each line links here through its `speaker`: `character<line.<piece>` is that piece of every one that does.
+creature:
+- frame_size: short text. Every frame's size, <width>x<height> in pixels, such as 32x32.
+- states: rows. Its states, in sheet row order.
+- sprite: one file (image/*, application/json), kept as sprite_animation@1.
+frame: One drawn frame of a beat.
+- height: whole number. Its height in pixels.
+- order: whole number.
+- shot: short text.
+- width: whole number. Its width in pixels.
+- beat: link to one beat.
+- cast: links to many character.
+- lead: link to one character.
+- picture: one image file (image/*), kept as image@1, made for illustration. The drawn frame.
+- sketch: one image file (image/png, image/jpeg).
+- attachment: one file (*/*).
+- boards: many image files (image/*).
+level:
+- height: whole number. Its height in cells.
+- width: whole number. Its width in cells.
+- tileset: link to one tileset.
+- map: one application file (application/json), kept as tile_map@1.
+line: One spoken line.
+- words: short text.
+- speaker: link to one character.
+- voice: one audio file (audio/*), kept as audio@1, made for speech.
+note:
+- text: short text.
+tileset:
+- tile_size: whole number. A tile's side in pixels (tiles are square).
+- tiles: rows. The tiles, in sheet order: each a name, its shape and its look.
+- tiles: one image file (image/*), kept as tile_sheet@1.
+  Each level links here through its `tileset`: `tileset<level.<piece>` is that piece of every one that does.

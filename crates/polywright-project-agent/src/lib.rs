@@ -40,6 +40,7 @@ use crate::service::Service;
 
 mod actions;
 mod agent_blueprints;
+mod agent_design;
 mod agent_page;
 mod agents;
 mod animate;

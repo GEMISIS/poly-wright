@@ -374,11 +374,7 @@ impl Service {
         output: &str,
         is_error: bool,
     ) {
-        let saved = || {
-            self.project_specialists()
-                .iter()
-                .any(|known| known.id == agent.id)
-        };
+        let saved = || self.makers().iter().any(|known| known.id == agent.id);
         let outcome = match is_error {
             true => AgentOutcome::Failed(without_retry(output)),
             false if saved() => AgentOutcome::Made,
@@ -464,7 +460,7 @@ impl Service {
     pub(crate) fn agents_left_designing(&self) {
         let waiting = self.kept_setup_agents();
         let saved: Vec<String> = self
-            .project_specialists()
+            .makers()
             .into_iter()
             .map(|specialist| specialist.id)
             .collect();

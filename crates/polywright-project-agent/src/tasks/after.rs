@@ -75,6 +75,10 @@ impl Service {
     ) {
         match checked {
             Checked::Panel(build) => self.panel_built(caller, build, (record, stopped)),
+            // The agent maker's hookup, for an agent one block serves.
+            Checked::Design(..) if record.specialist == self.catalog.agent_maker.id => {
+                self.hookup_made(caller, (record, stopped));
+            }
             Checked::Design(args, id) => {
                 self.designed(caller, (&args, id), (record, stopped), result);
             }

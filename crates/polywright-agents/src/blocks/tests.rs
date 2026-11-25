@@ -46,6 +46,70 @@ fn listener(provider: &str, id: &str) -> ModelInfo {
     }
 }
 
+/// What a block declares is the same on every machine, so it is read with
+/// no model connected: its inputs with where each is bound, and its files.
+#[test]
+fn a_block_declares_its_inputs_and_files_on_any_machine() {
+    let image = block(MAKE_IMAGE_ID).unwrap();
+    let declared = image.declared();
+    let inputs = declared["inputs"].as_array().unwrap();
+    assert_eq!(inputs[0]["name"], "task");
+    assert_eq!(inputs[0]["binds"][0]["region"], "task");
+    // As written: a stage still names what it makes, and no model yet.
+    let stages = declared["stages"].as_array().unwrap();
+    let draws = stages.iter().find(|stage| stage.get(PURPOSE_KEY).is_some());
+    assert_eq!(draws.unwrap()[PURPOSE_KEY]["mime"], "image/*");
+    // The coder's graph is its own.
+    let code = block(MAKE_CODE_ID).unwrap();
+    assert_eq!(code.declared(), coder::definition().graph);
+}
+
+/// A media block says what its media is for, as a part's `purpose` does:
+/// its template's, unless it is rendered under a name of its own.
+#[test]
+fn a_media_block_says_what_its_media_is_for() {
+    let purpose = |id: &str| block(id).unwrap().purpose();
+    assert_eq!(purpose(MAKE_IMAGE_ID).as_deref(), Some("illustration"));
+    assert_eq!(purpose(MAKE_SPRITE_ID).as_deref(), Some("sprite"));
+    assert_eq!(purpose(MAKE_VIDEO_ID).as_deref(), Some("video"));
+    assert_eq!(purpose(MAKE_MUSIC_ID).as_deref(), Some("music"));
+    assert_eq!(purpose(MAKE_SPEECH_ID).as_deref(), Some("speech"));
+    assert_eq!(purpose(MAKE_SOUND_ID).as_deref(), Some("sound_effect"));
+    // A block that makes no media has none.
+    assert_eq!(purpose(MAKE_TEXT_ID), None);
+    assert_eq!(purpose(CHECK_ID), None);
+    assert_eq!(purpose(MAKE_CODE_ID), None);
+}
+
+/// The blocks that hand back a file are the ones an agent that makes one
+/// file piece is a preset of; a list of some blocks is the whole list's
+/// sections for them.
+#[test]
+fn the_blocks_that_hand_back_a_file_are_listed_and_described_alone() {
+    let ids: Vec<&str> = file_makers().into_iter().map(|block| block.id).collect();
+    assert_eq!(
+        ids,
+        [
+            MAKE_IMAGE_ID,
+            MAKE_SPRITE_ID,
+            MAKE_VIDEO_ID,
+            MAKE_MUSIC_ID,
+            MAKE_SPEECH_ID,
+            MAKE_SOUND_ID
+        ]
+    );
+    let check = block(CHECK_ID).unwrap();
+    let text = block(MAKE_TEXT_ID).unwrap();
+    let two = describe_these([check, text]);
+    assert_eq!(
+        two,
+        format!("{}\n{}", check.described(), text.described().trim_end()) + "\n"
+    );
+    assert!(describe().contains(&two), "{two}");
+    assert!(two.starts_with("## polywright-check\n\nJudges one made picture or text"));
+    assert_eq!(describe_these([]), "\n");
+}
+
 /// A machine where every block but the sound effects one renders: a maker
 /// of pictures, of music, of speech and of video, and a model that hears
 /// and watches.
