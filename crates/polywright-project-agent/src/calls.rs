@@ -182,8 +182,7 @@ impl Service {
                 .and_then(|args: SetKindArgs| self.set_kind(&args))
                 .map(Some),
             SET_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: SetPanelArgs| self.set_panel(&args))
-                .map(Some),
+                .and_then(|args: SetPanelArgs| self.set_panel_call(id, &call.id, &args)),
             FIND_ITEMS => tools::parse(name, args, schema)
                 .and_then(|args: FindItemsArgs| self.find_items_call(&args))
                 .map(Some),

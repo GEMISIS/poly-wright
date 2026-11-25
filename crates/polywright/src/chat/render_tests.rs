@@ -280,3 +280,24 @@ fn a_task_line_names_ten_changed_files_and_counts_the_rest() {
          A f7.txt, A f8.txt, A f9.txt, and 5764 more"
     );
 }
+
+#[test]
+fn a_panel_made_is_said_with_what_it_shows_in_words() {
+    let mut made = polywright_core::conversation::PanelMade {
+        panel: "shots".to_owned(),
+        title: "Shots".to_owned(),
+        changed: false,
+        shows: vec!["In columns:".to_owned(), "  The shot items".to_owned()],
+        version: None,
+    };
+    assert_eq!(
+        panel_made(&made),
+        format!("panel made: Shots (shots)\n  In columns:\n    The shot items\n{PANEL_WHERE}")
+    );
+    made.changed = true;
+    made.shows.clear();
+    assert_eq!(
+        panel_made(&made),
+        format!("panel changed: Shots (shots)\n{PANEL_WHERE}")
+    );
+}

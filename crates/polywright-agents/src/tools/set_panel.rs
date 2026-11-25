@@ -1,4 +1,5 @@
-//! `set_panel`: how a model writes a panel as an arrangement.
+//! `set_panel`: how a model makes a panel, by writing its arrangement or
+//! by asking the panel builder for one.
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::SET_PANEL;
@@ -6,10 +7,29 @@ use serde_json::{Value, json};
 
 use super::spec;
 
-/// The tool's parameters: an arrangement's own, with a summary beside
-/// them.
+/// The tool's parameters: an arrangement's own, or a `request` (with the
+/// `panel` it changes) in their place, and a summary beside either. The
+/// schema requires none of them, since which are needed depends on the
+/// way taken: the call is held to exactly one of `areas` and `request`
+/// when it is read.
 fn parameters() -> Value {
     let mut schema = panel_spec::arrange::schema();
+    schema["description"] = json!(
+        "Either an arrangement written whole (id, title, layout, areas), or a request for the \
+         panel builder (request, and panel when it changes one). Never both."
+    );
+    schema["required"] = json!([]);
+    schema["properties"]["request"] = json!({
+        "type": "string",
+        "description": "In place of areas: what the panel is for, or what to change in it, in \
+                        words. The panel builder arranges it from the project's kinds and \
+                        pieces, and the call answers when the panel is made."
+    });
+    schema["properties"]["panel"] = json!({
+        "type": "string",
+        "description": "With request: the id of the panel to change. Left out, a new panel is \
+                        made."
+    });
     schema["properties"]["summary"] = json!({
         "type": "string",
         "description": "What this makes or changes, in a few words, for the panel's version history."
@@ -21,7 +41,13 @@ fn parameters() -> Value {
 pub(crate) fn set_panel() -> ToolSpec {
     spec(
         SET_PANEL,
-        "Make a panel, or change one, by writing its arrangement whole. A panel shows the \
+        "Make a panel, or change one. Two ways, never both in one call. (1) Write its \
+         arrangement whole: `id`, `title`, `layout` and `areas`. (2) Give a `request`: what the \
+         panel is for, or what to change in the panel named by `panel`, in words; the panel \
+         builder arranges it, and the call answers when the panel is made or with what kept it \
+         from being made. Write the arrangement yourself when the panel is a list beside its \
+         item, or a list `of` another; hand anything larger, and a change the user described \
+         in their own words, to `request`. A panel shows the \
          project's kinds: a `list` area shows the items of a kind (as a table, a gallery, a \
          tree, a timeline or a graph), and an `item` area shows the pieces of the item picked \
          in that kind's list, each piece drawn by the component its kind chose for it. Picking \

@@ -1,0 +1,119 @@
+# PolyWright's panel builder: arranges one panel for a request, in the small
+# language panels are written in, and hands the arrangement back as JSON.
+#
+# arrange (one output stage)
+#
+# It reads nothing but its regions and calls nothing but submit_output: no
+# file tool, no shell, no MCP server. PolyWright compiles the arrangement
+# it answers with; when that finds problems, it is started once more with
+# them in `problems` and its last answer in `current`.
+#
+# The regions are in the order they are sent, the ones that never change
+# first, so every run in every project shares one cached head: `role`,
+# `format` and `components` are the same text everywhere (PolyWright seeds
+# them at load, `format` and `components` from the described components),
+# then what changes with the project (`project`, `kinds`, `agents`,
+# `panels`), then what changes with the run (`current`, `request`,
+# `problems`).
+#
+# The stage's output `schema` is set by PolyWright to the arrangement's own,
+# which Leviath holds the answer to. Its stage carries a role whose models
+# PolyWright fills in at load, naming no provider (the provider route is
+# Leviath's), and there is no compaction model.
+
+[graph]
+title = "PolyWright panel builder"
+description = "Arranges one panel over the project's kinds for a request, and hands the arrangement back as JSON"
+entry = "arrange"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "kinds"
+type = { kind = "text", multiline = true }
+description = "The project's kinds: how many items each has, and each piece with what it holds, the component that shows it and who makes it."
+binds = [{ region = "kinds" }]
+
+[[graph.inputs]]
+name = "agents"
+type = { kind = "text", multiline = true }
+description = "The project's agents, with what each makes and reads, and its commands: what an `action` area may name."
+binds = [{ region = "agents" }]
+
+[[graph.inputs]]
+name = "panels"
+type = { kind = "text", multiline = true }
+description = "The panels the project has, a line each, so a new one repeats none."
+binds = [{ region = "panels" }]
+
+[[graph.inputs]]
+name = "current"
+type = { kind = "text", multiline = true }
+description = "The arrangement being changed, as YAML. Given only when a panel is changed, or tried again."
+binds = [{ region = "current" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+required = true
+description = "What the panel is for, in the asker's words."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "problems"
+type = { kind = "text", multiline = true }
+description = "What compiling the last answer found, a line each. Given only on the second try."
+binds = [{ region = "problems" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    # The same in every project.
+    { name = "role", kind = "pinned", budget = "2%", volatility = "stable", seed = { literal = "" } },
+    { name = "format", kind = "pinned", budget = "4%", volatility = "stable", seed = { literal = "" } },
+    { name = "components", kind = "pinned", budget = "6%", volatility = "stable", seed = { literal = "" } },
+    # The project.
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "kinds", kind = "pinned", budget = "30%", volatility = "stable" },
+    { name = "agents", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "panels", kind = "pinned", budget = "5%", volatility = "stable" },
+    # This run.
+    { name = "current", kind = "pinned", budget = "8%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "4%", required = true, required_message = "The panel builder needs a request: what the panel is for.", volatility = "stable" },
+    { name = "problems", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 12, eviction = { bulk = 6 } }, budget = { percent = "10%", max = 12000 } },
+]
+
+[[graph.stages]]
+name = "arrange"
+description = "Arrange the panel the request asks for"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 3
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: the arrangement, as `format` describes it." }
+system_prompt = """
+You are PolyWright's panel builder. Everything you need is in the regions:
+`role` says what to do, `format` is the language a panel is written in,
+`components` the ways to show many items, one item and the project, and
+`kinds`, `agents` and `panels` what this project has. `request` is the panel
+to make. When `current` is there, it is the panel to change: answer with
+the whole arrangement, changed. When `problems` is there, your last answer
+is in `current` and did not fit the project: fix every one.
+
+Answer with one arrangement as one JSON object (submit_output), nothing
+around it. Never ask anything.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

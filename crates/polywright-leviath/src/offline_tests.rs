@@ -34,7 +34,9 @@ const KNOWN: [&str; 9] = [
 /// project manifest and the user's latest messages (`begin_call`).
 const DISPATCHED: [&str; 2] = ["project", "request"];
 
-/// The input every launch sends, declared or not (`give_inputs`).
+/// The input every launch sends, declared or not (`give_inputs`), but the
+/// panel builder's: it is given exactly its own regions, so what it reads
+/// first is the same for every run ([`polywright_agents::panel_builder`]).
 const ALWAYS: &str = "autonomy";
 
 /// The names of the inputs `graph` declares as required, `task` aside: the
@@ -69,7 +71,8 @@ fn launch(definition: &SpecialistDefinition, dispatched: bool, workdir: &Path) -
             context.push((name.clone(), format!("the {name} input")));
         }
     }
-    if !context.iter().any(|(name, _)| name == ALWAYS) {
+    let builder = definition.id == polywright_agents::PANEL_BUILDER_ID;
+    if !builder && !context.iter().any(|(name, _)| name == ALWAYS) {
         context.push((ALWAYS.to_string(), "Decide most things.".to_string()));
     }
     let lines = |name: &str| match takes(name) {
@@ -110,6 +113,7 @@ fn shipped(catalog: &AgentCatalog) -> Vec<(&SpecialistDefinition, bool)> {
             &catalog.project_explorer,
             &catalog.job_deriver,
             &catalog.model_designer,
+            &catalog.panel_builder,
         ]
         .map(|s| (s, false)),
     );

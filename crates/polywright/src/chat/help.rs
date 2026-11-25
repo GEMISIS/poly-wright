@@ -23,7 +23,7 @@ answers it in your own words.
   /decisions       list the decision ledger
   /keep            keep this project's state in .polywright/
   /continue        carry on setting the project up, when it is paused
-  /panel TEXT      propose a panel for what TEXT asks; nothing is built yet
+  /panel TEXT      make a panel for what TEXT asks, arranged from your kinds
   /proposal TEXT   say what to change in the proposal being discussed
   /build           build that proposal's panel from its draft
   /later           set that proposal aside

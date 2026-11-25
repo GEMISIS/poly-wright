@@ -124,6 +124,18 @@ pub enum PanelCommand {
         /// The agents, by id, and the `command` items, by key.
         agents: Vec<String>,
     },
+    /// The user asked for a panel, in their own words ("New panel", a
+    /// suggested panel's Add, the chat's `/panel`): the panel builder
+    /// arranges it from the project's kinds, with no turn of the Project
+    /// Agent. Its task's card shows in the open conversation; when the
+    /// panel is made, [`PanelEvent::Built`] says so, and when it can't
+    /// be, a notice there says why in full. Only ever a person's gesture.
+    Build {
+        /// What the panel is for, as they wrote it.
+        request: String,
+        /// The panel to change, by id; `None` for a new panel.
+        panel: Option<String>,
+    },
     /// The user asked the Project Agent to fix the panel's problems.
     AskFix {
         /// The panel.
@@ -388,6 +400,12 @@ pub enum PanelEvent {
         kind: String,
         /// The new item's key.
         key: String,
+    },
+    /// The panel a person asked for ([`PanelCommand::Build`]) was made, or
+    /// changed: it is listed, and is the one to show them.
+    Built {
+        /// The panel.
+        panel: String,
     },
     /// A run waits for the user's approval.
     Approval {

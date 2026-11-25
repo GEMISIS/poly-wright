@@ -8,7 +8,7 @@ use egui::accesskit::Role as AccessRole;
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, Role};
 use polywright_core::plan::{LeftOut, PlanAgent, PlanParts, Side};
-use polywright_core::worker::ProposalCommand;
+use polywright_core::worker::PanelCommand;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, Event, QuestionId, Subject};
 use polywright_testkit::tracing_guard;
@@ -114,9 +114,9 @@ fn spoken(mut rig: Rig) -> Rig {
 
 /// Adding the suggestion whose request is `words`.
 fn add(words: &str) -> Command {
-    Command::Proposal(ProposalCommand::Start {
-        words: words.to_string(),
-        reworks: None,
+    Command::Panel(PanelCommand::Build {
+        request: words.to_string(),
+        panel: None,
     })
 }
 

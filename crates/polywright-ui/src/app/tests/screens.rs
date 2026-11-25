@@ -14,7 +14,7 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::setup::SetupReport;
 use polywright_core::suggestion::{Found, Reading, Suggestion};
 use polywright_core::worker::{
-    CreationProgress, CreationStep, ProposalCommand, SetupPause, StepState,
+    CreationProgress, CreationStep, PanelCommand, SetupPause, StepState,
 };
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Command, Event, QuestionId, Subject, TurnId};
@@ -400,7 +400,7 @@ fn a_folder_polywright_never_saw_opens_on_its_workspace_and_says_what_it_found()
 }
 
 #[test]
-fn adding_a_suggestion_opens_its_proposal_and_has_the_project_s_state_made_first() {
+fn adding_a_suggestion_has_its_panel_built_and_the_project_s_state_made_first() {
     let _trace = tracing_guard();
     let mut rig = found_game();
     rig.reveal_and_click("Add Level editor");
@@ -408,9 +408,9 @@ fn adding_a_suggestion_opens_its_proposal_and_has_the_project_s_state_made_first
         rig.commands(),
         [
             Command::InitProjectState,
-            Command::Proposal(ProposalCommand::Start {
-                words: "Add a panel for this project: Level editor.".to_string(),
-                reworks: None,
+            Command::Panel(PanelCommand::Build {
+                request: "Add a panel for this project: Level editor.".to_string(),
+                panel: None,
             }),
         ]
     );
@@ -418,14 +418,14 @@ fn adding_a_suggestion_opens_its_proposal_and_has_the_project_s_state_made_first
     assert!(!rig.has_label("Add Level editor"), "its row goes");
     assert!(rig.has_label("Add Sprite board"));
 
-    // A project with its state already there is sent the proposal alone.
+    // A project with its state already there is sent the build alone.
     let mut rig = answered(Rig::new(), ready_report(), Some(game()));
     rig.reveal_and_click("Add Sprite board");
     assert_eq!(
         rig.commands(),
-        [Command::Proposal(ProposalCommand::Start {
-            words: "Add a panel for this project: Sprite board.".to_string(),
-            reworks: None,
+        [Command::Panel(PanelCommand::Build {
+            request: "Add a panel for this project: Sprite board.".to_string(),
+            panel: None,
         })]
     );
 }

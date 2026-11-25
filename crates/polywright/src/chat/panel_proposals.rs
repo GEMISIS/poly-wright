@@ -1,8 +1,10 @@
 //! Panel proposals in the chat: what the window's proposal shows, printed,
 //! and its buttons as commands ([`polywright_core::panel_proposal`]).
 //!
-//! `/panel TEXT` starts a proposal with the user's words, as "New panel"
-//! does in the window. The proposal prints when the Panel Proposer writes
+//! `/panel TEXT` has the panel builder arrange a panel from the user's
+//! words, as "New panel" does in the window: its task prints as any
+//! task's does, then the panel it made. A proposal that waits from before
+//! still prints when the Panel Proposer writes
 //! it and each time it or its draft changes: what the panel is for, what
 //! it holds, what the project needs first and what it can't do yet, then
 //! the commands that act on it. `/proposal TEXT` says what to change (a
@@ -15,7 +17,7 @@ use std::collections::BTreeMap;
 
 use polywright_core::Command;
 use polywright_core::panel_proposal::{PanelProposal, ProposalId, ProposalState};
-use polywright_core::worker::{ProposalCommand, ProposalEvent};
+use polywright_core::worker::{PanelCommand, ProposalCommand, ProposalEvent};
 
 use super::capability::Act;
 
@@ -27,9 +29,9 @@ pub const PANEL_USAGE: &str = "Use /panel TEXT: say what you want to do in the p
 /// How `/proposal` is used.
 pub const PROPOSAL_USAGE: &str = "Use /proposal TEXT: say what to change in the proposal.\n";
 /// What a command about a proposal says when none is being discussed.
-pub const NO_PROPOSAL: &str = "No panel proposal is being discussed. /panel TEXT starts one.\n";
-/// What `/panel` says as it starts a proposal.
-pub const STARTING: &str = "Proposing a panel. Nothing is built until you /build it.\n";
+pub const NO_PROPOSAL: &str = "No panel proposal is being discussed. /panel TEXT makes a panel.\n";
+/// What `/panel` says as it asks for the panel.
+pub const STARTING: &str = "Arranging the panel. Its task prints here, then the panel.\n";
 /// What `/build` says as it asks for the build.
 pub const BUILDING: &str = "Building the panel from the proposal's draft.\n";
 /// What `/later` says as it sets the proposal aside.
@@ -79,17 +81,17 @@ impl Proposals {
             .find(|proposal| proposal.state == ProposalState::Open)
     }
 
-    /// `/panel TEXT`: propose a panel for `words`.
+    /// `/panel TEXT`: have a panel arranged for `words`.
     pub fn start(&self, words: &str) -> Act {
         let words = words.trim();
         if words.is_empty() {
             return Act::Say(PANEL_USAGE.to_string());
         }
-        let start = ProposalCommand::Start {
-            words: words.to_string(),
-            reworks: None,
+        let build = PanelCommand::Build {
+            request: words.to_string(),
+            panel: None,
         };
-        Act::Send(vec![Command::Proposal(start)], STARTING.to_string())
+        Act::Send(vec![Command::Panel(build)], STARTING.to_string())
     }
 
     /// `/proposal TEXT`: tell the proposer what to change.

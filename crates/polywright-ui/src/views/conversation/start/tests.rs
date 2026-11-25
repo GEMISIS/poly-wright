@@ -63,9 +63,9 @@ fn message() -> Command {
 }
 
 fn add() -> Command {
-    Command::Proposal(ProposalCommand::Start {
-        words: "Add a panel".to_string(),
-        reworks: None,
+    Command::Panel(PanelCommand::Build {
+        request: "Add a panel".to_string(),
+        panel: None,
     })
 }
 

@@ -737,6 +737,26 @@ fn every_button_of_an_agent_that_can_t_run_is_off_in_the_header_and_in_its_view(
 }
 
 #[test]
+fn the_panel_a_person_asked_for_is_shown_once_it_is_made() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    let page = |rig: &Rig| rig.project_screen().ui_state.page.clone();
+    rig.project_screen_mut().ui_state.page = crate::views::Page::History;
+    settle(&mut rig);
+    assert_eq!(page(&rig), crate::views::Page::History);
+    // The worker says the panel they asked for was made: it is the one
+    // shown, once.
+    rig.emit(Event::Panel(PanelEvent::Built {
+        panel: "brand".to_owned(),
+    }));
+    settle(&mut rig);
+    assert_eq!(page(&rig), crate::views::Page::Panel("brand".to_owned()));
+    rig.project_screen_mut().ui_state.page = crate::views::Page::History;
+    settle(&mut rig);
+    assert_eq!(page(&rig), crate::views::Page::History);
+}
+
+#[test]
 fn a_new_item_is_selected_once_the_worker_says_it_was_made() {
     // Live run 8: New level made a level, and the panel was to move to it.
     let _trace = tracing_guard();
@@ -1516,4 +1536,120 @@ fn the_spec_drawer_shows_each_buttons_prompt_with_its_preview_and_edits_it_in_pl
         "{sent:?}"
     );
     assert!(!rig.has_label(PROMPT_FIELD), "saved, the editor closes");
+}
+
+/// Say in the open conversation that the panel `panel` was made, or
+/// changed.
+fn panel_made(rig: &mut Rig, panel: &str, title: &str, changed: bool) {
+    use polywright_core::conversation::{MessageContent, PanelMade, Role};
+    let made = MessageContent::PanelMade(Box::new(PanelMade {
+        panel: panel.to_owned(),
+        title: title.to_owned(),
+        changed,
+        shows: vec![
+            "In columns:".to_owned(),
+            "  The brand_asset items".to_owned(),
+        ],
+        version: None,
+    }));
+    rig.emit(Event::MessageAdded {
+        conversation: crate::tests::fixtures::conv(),
+        message: crate::tests::fixtures::message(Role::System, made),
+    });
+    settle(rig);
+}
+
+/// Open the drawer on the chat, with the workspace showing `page`.
+fn chat_beside(rig: &mut Rig, page: crate::views::Page) {
+    let screen = rig.project_screen_mut();
+    screen.ui_state.drawer_open = true;
+    screen.ui_state.drawer_tab = crate::views::DrawerTab::Chat;
+    screen.ui_state.page = page;
+    settle(rig);
+}
+
+#[test]
+fn a_panel_made_in_the_chat_is_drawn_to_be_looked_at_and_opens() {
+    use crate::screens::project::panels::look::WAITING;
+    use crate::views::Page;
+    use crate::views::conversation::panel_card::{CHANGED, GONE, MADE, NEWER, OPEN, OPENED};
+    let _trace = tracing_guard();
+    let disabled = |rig: &Rig, label: &str| rig.control(label).accesskit_node().is_disabled();
+    let spec = panel_spec::parse_panel(GESTURES).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, GESTURES);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    let once = rig.label_count("Logo");
+    assert!(once > 0, "the panel draws its items");
+    assert!(!disabled(&rig, "New asset"));
+    // While the workspace shows the panel, its card says so, and what the
+    // panel shows in words: one view of a panel is drawn at a time.
+    chat_beside(&mut rig, Page::Panel("brand".to_owned()));
+    panel_made(&mut rig, "brand", "Brand Assets", false);
+    assert!(rig.has_label(MADE));
+    assert!(rig.has_label(OPENED));
+    assert!(rig.has_label("  The brand_asset items"));
+    assert_eq!(
+        rig.label_count("Logo"),
+        once,
+        "drawn in the workspace alone"
+    );
+
+    // With the workspace elsewhere, the card draws the panel itself, with
+    // the project's own items.
+    chat_beside(&mut rig, Page::History);
+    panel_commands(&rig);
+    settle(&mut rig);
+    assert!(!rig.has_label(OPENED));
+    assert!(!rig.has_label("  The brand_asset items"));
+    assert_eq!(rig.label_count("Logo"), once, "drawn in its card alone");
+    let left = &rig.project_screen().ui_state.chat.previews;
+    assert!(left.is_empty(), "each room is filled the frame it is left");
+    // It is only looked at: what would make an item is drawn off, and
+    // nothing it asks of the worker changes the project or starts work.
+    assert!(disabled(&rig, "New asset"));
+    let asked = panel_commands(&rig);
+    let reads = |command: &&PanelCommand| {
+        let resolve = matches!(command, PanelCommand::Resolve { .. });
+        resolve || matches!(command, PanelCommand::LoadPicture { .. })
+    };
+    assert_eq!(asked.iter().filter(reads).count(), asked.len(), "{asked:?}");
+
+    // Changed again, the card before says so and the new one draws it.
+    panel_made(&mut rig, "brand", "Brand Assets", true);
+    assert!(rig.has_label(CHANGED));
+    assert!(rig.has_label(NEWER));
+    assert_eq!(rig.label_count("Logo"), once);
+
+    // A panel the project no longer has is said to be gone, with no way
+    // to open it; one the workspace lists that has no view yet waits.
+    panel_made(&mut rig, "ghost", "Ghost", false);
+    assert!(rig.has_label(GONE));
+    assert!(disabled(&rig, &format!("{OPEN} Ghost")));
+    let doc = serde_json::to_string(&panel_spec::from_yaml::<Value>(GESTURES).unwrap()).unwrap();
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![
+            view("brand", "Brand Assets", &doc, true),
+            view("later", "Later", &doc, true),
+        ],
+    }));
+    panel_made(&mut rig, "later", "Later", false);
+    assert!(rig.has_label(WAITING));
+
+    // Open shows the panel in the workspace; its card then says where it
+    // is, and there it is a panel to work in again.
+    let open = format!("{OPEN} Brand Assets");
+    let last = rig.harness.query_all_by_label(&open).last();
+    last.expect("the latest card's Open").click();
+    settle(&mut rig);
+    let page = rig.project_screen().ui_state.page.clone();
+    assert_eq!(page, Page::Panel("brand".to_owned()));
+    assert!(rig.has_label(OPENED));
+    assert!(!disabled(&rig, "New asset"));
 }

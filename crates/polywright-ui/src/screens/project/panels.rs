@@ -21,6 +21,7 @@ pub(crate) mod draft;
 pub(crate) mod file_page;
 pub(crate) mod frames;
 pub(crate) mod host;
+pub(crate) mod look;
 pub(crate) mod media;
 pub(crate) mod surfaces;
 
