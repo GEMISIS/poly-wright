@@ -177,7 +177,7 @@ impl Service {
     /// The machine a block is rendered for now: the models and providers
     /// Leviath reports, and the models this project's runs showed can't do
     /// a purpose.
-    fn block_machine(&self) -> Result<ModelSnapshot, String> {
+    pub(crate) fn block_machine(&self) -> Result<ModelSnapshot, String> {
         let snapshot = self.snapshot()?;
         let registry = self.base_registry();
         Ok(crate::blocks::machine(
@@ -192,6 +192,10 @@ impl Service {
     /// message says why it can't run: no connected model makes what the
     /// block makes, or nothing is installed under the name.
     pub(crate) fn hooked_start(&self, hookup: &Hookup) -> Result<Start, String> {
+        // An agent with a blueprint of its own runs it ([`crate::own_blueprint`]).
+        if let Some(own) = self.own_start(hookup) {
+            return own;
+        }
         let name = &hookup.blueprint;
         if let Some(block) = block_named(name) {
             let machine = self.block_machine()?;
@@ -392,6 +396,10 @@ impl Service {
         ];
         for (name, items) in brief {
             items.retain(|_| declared.contains(name));
+        }
+        // An agent's own blueprint is settled as a block's is.
+        if let Some((_, own)) = self.own_named(&name) {
+            return self.name_own(task, request, own);
         }
         let Some(block) = block_named(&name) else {
             let digest = hooked["digest"].as_str().unwrap_or_default().to_string();

@@ -59,6 +59,9 @@ pub(crate) struct Proposed {
     /// ([`crate::agent_design`]), the hookup accepting it saves:
     /// `specialist` then only says what it reads and makes.
     pub(crate) hookup: Option<Hookup>,
+    /// For a hooked-up agent with a blueprint of its own
+    /// ([`crate::own_blueprint`]), that blueprint, saved beside its hookup.
+    pub(crate) manifest: Option<String>,
 }
 
 /// The tools that change files or run commands.
@@ -230,19 +233,25 @@ impl Service {
         specialist: ProjectSpecialist,
         routing: String,
     ) {
-        self.propose_as(caller, specialist, routing, None);
+        self.propose_as(caller, specialist, routing, None, None);
     }
 
     /// Write the new agent `specialist` into the project: its own file,
     /// kept as the version PolyWright designed, or, for an agent that is a
-    /// hookup of a block, `hookup`, which is the whole of it.
+    /// hookup of a block, `hookup`, which is the whole of it but for its
+    /// own blueprint, `manifest`, when it has one, saved first.
     fn write_agent(
         &self,
         specialist: &ProjectSpecialist,
-        hookup: Option<&Hookup>,
+        (hookup, manifest): (Option<&Hookup>, Option<&str>),
     ) -> Result<(), polywright_core::store::StoreError> {
         match hookup {
-            Some(hookup) => self.store.save_hookup(hookup),
+            Some(hookup) => {
+                if let Some(manifest) = manifest {
+                    self.keep_own(hookup, manifest)?;
+                }
+                self.store.save_hookup(hookup)
+            }
             None => {
                 self.store.save_specialist(specialist)?;
                 self.keep_version(specialist, AgentChange::Designed, "");
@@ -252,21 +261,24 @@ impl Service {
     }
 
     /// [`Service::propose`], for an agent saved as `hookup` when it is one
-    /// ([`crate::agent_design`]): `specialist` is then what it reads and
-    /// makes, as the lists show it.
+    /// ([`crate::agent_design`]), with its own blueprint `manifest` when it
+    /// has one: `specialist` is then what it reads and makes, as the lists
+    /// show it.
     pub(crate) fn propose_as(
         self: &Arc<Self>,
         caller: &Caller,
         specialist: ProjectSpecialist,
         routing: String,
         hookup: Option<Hookup>,
+        manifest: Option<String>,
     ) {
         let id = &self.design_home(&self.state(), caller);
         let changes = !specialist.read_only;
         // One the user accepted with a structure is theirs already.
         let accepted = self.state().accepted_agents.remove(&specialist.id);
         if accepted || policy::accept_specialist(&self.preferences(), changes) {
-            if let Err(error) = self.write_agent(&specialist, hookup.as_ref()) {
+            let written = (hookup.as_ref(), manifest.as_deref());
+            if let Err(error) = self.write_agent(&specialist, written) {
                 let problem = format!("Could not save the new specialist: {error}");
                 return self.answer_design(caller, problem, true);
             }
@@ -306,6 +318,7 @@ impl Service {
             specialist: specialist.clone(),
             routing,
             hookup,
+            manifest,
         };
         // Kept until it is answered, so a close never throws the design
         // away ([`crate::waiting`]).
@@ -357,7 +370,8 @@ impl Service {
             created_at: Timestamp::now(),
             ..proposed.specialist
         };
-        if let Err(error) = self.write_agent(&specialist, proposed.hookup.as_ref()) {
+        let written = (proposed.hookup.as_ref(), proposed.manifest.as_deref());
+        if let Err(error) = self.write_agent(&specialist, written) {
             let message = format!("Couldn't save the specialist: {error}");
             return self.refuse_with(NoticeLevel::Error, subject, message);
         }

@@ -248,9 +248,12 @@ impl Service {
                 Some(why) => Err(why),
                 // A block is rendered for this machine, so the copy
                 // PolyWright last wrote follows it without a question:
-                // nothing of the user's is in it ([`crate::blocks`]).
+                // nothing of the user's is in it ([`crate::blocks`]). So
+                // is a project agent's own blueprint, whose source is the
+                // project's file ([`crate::own_blueprint`]).
                 None if state.rendered_upkeep() == Upkeep::Update
-                    && polywright_agents::blocks::block(&shipped.specialist).is_some() =>
+                    && (polywright_agents::blocks::block(&shipped.specialist).is_some()
+                        || blueprints::is_project_manifest(&shipped.manifest)) =>
                 {
                     self.replace_shipped(shipped, &installed.digest)
                 }

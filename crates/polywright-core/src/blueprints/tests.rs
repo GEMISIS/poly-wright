@@ -84,6 +84,25 @@ fn a_saved_agent_s_manifest_says_it_was_saved_and_holds_the_same_graph() {
 }
 
 #[test]
+fn a_project_agent_s_blueprint_says_so_and_holds_the_same_graph() {
+    let name = "polywright-movie-3fa9c1-frame-checker";
+    let (installed, graph_digest) = project_written(name, "1", "Draws.", &graph()).unwrap();
+    assert!(is_project_manifest(&installed), "{installed}");
+    assert!(!is_project_manifest(
+        &manifest(name, "1", "Draws.", &graph()).unwrap()
+    ));
+    assert_eq!(graph_digest, graph_digest_of());
+    let read: toml::Table = toml::from_str(&installed).unwrap();
+    assert_eq!(read["blueprint"]["name"].as_str(), Some(name));
+    assert_eq!(serde_json::to_value(&read["graph"]).unwrap(), graph());
+}
+
+/// The digest of [`graph`] alone.
+fn graph_digest_of() -> String {
+    graph_digest(&graph()).unwrap()
+}
+
+#[test]
 fn a_graph_toml_cannot_hold_is_refused_saying_where() {
     let null = json!({"stages": [{"name": "plan", "seed": null}]});
     assert_eq!(

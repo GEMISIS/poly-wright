@@ -565,6 +565,12 @@ impl StateStore for Failing {
     fn save_hookup(&self, hookup: &crate::hookup::Hookup) -> Result<(), StoreError> {
         self.inner.save_hookup(hookup)
     }
+    fn load_agent_manifest(&self, id: &str) -> Result<Option<String>, StoreError> {
+        self.inner.load_agent_manifest(id)
+    }
+    fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError> {
+        self.inner.save_agent_manifest(id, manifest)
+    }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
         self.inner.load_creation()
     }

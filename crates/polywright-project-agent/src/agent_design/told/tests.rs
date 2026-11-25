@@ -100,7 +100,7 @@ fn the_request_says_the_purpose_the_piece_and_what_it_works_from() {
             .unwrap();
     let mut args = asking(&["frame.picture"]);
     assert_eq!(
-        request_text(&args, &aim, None),
+        request_for(&args, std::slice::from_ref(&aim), None),
         "Set up an agent for this purpose:\nDraw each frame from its shot, in the film's \
          look.\n\nIt makes: frame.picture, on the item it is started on.\nIt works from: \
          nothing was named: wire the pieces of `kinds` its work needs."
@@ -109,7 +109,7 @@ fn the_request_says_the_purpose_the_piece_and_what_it_works_from() {
     args.focus = Some(" the storyboard, not the edit. ".to_owned());
     let named = Some(("frame-artist", "Frame artist"));
     assert_eq!(
-        request_text(&args, &aim, named),
+        request_for(&args, std::slice::from_ref(&aim), named),
         "Set up an agent for this purpose:\nDraw each frame from its shot, in the film's \
          look.\n\nIt makes: frame.picture, on the item it is started on.\nIt works from: \
          character (its portrait), beat. Wire what it needs of these, and any other piece its \
@@ -119,7 +119,7 @@ fn the_request_says_the_purpose_the_piece_and_what_it_works_from() {
     );
     // A focus of spaces is none.
     args.focus = Some("  ".to_owned());
-    assert!(!request_text(&args, &aim, None).contains("focus"));
+    assert!(!request_for(&args, std::slice::from_ref(&aim), None).contains("focus"));
 }
 
 #[test]

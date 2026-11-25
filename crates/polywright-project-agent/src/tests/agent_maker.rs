@@ -167,13 +167,14 @@ fn an_agent_one_block_serves_is_hooked_up_by_the_maker_and_then_runs() {
     ]);
     let (mut h, conversation, task) = asked(rig);
     // The agent maker sets it up, not the agent creator: it is given the
-    // project, its kinds as pieces, its agents and the request, and
-    // nothing else, in that order.
+    // project, its kinds as pieces, its agents, the prefix its own
+    // blueprints are named with and the request, and nothing else, in
+    // that order.
     let request = h.rig.backend.started_task(&task);
     assert_eq!(request.specialist, MAKER);
     assert_eq!(request.title, "Set up an agent");
     let names: Vec<&str> = request.context.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["project", "kinds", "agents", "request"]);
+    assert_eq!(names, ["project", "kinds", "agents", "prefix", "request"]);
     let kinds = &request.context[1].1;
     for line in [
         "shot:",
@@ -187,7 +188,8 @@ fn an_agent_one_block_serves_is_hooked_up_by_the_maker_and_then_runs() {
         assert!(kinds.lines().any(|said| said == line), "{line}\n{kinds}");
     }
     assert_eq!(request.context[2].1, "(no agents yet)");
-    assert_eq!(request.context[3].1, request.instructions);
+    assert!(request.context[3].1.starts_with("polywright-demo-"));
+    assert_eq!(request.context[4].1, request.instructions);
     assert!(
         request.instructions.starts_with(
             "Set up an agent for this purpose:\nDraw each shot's frame in the film's look, from \

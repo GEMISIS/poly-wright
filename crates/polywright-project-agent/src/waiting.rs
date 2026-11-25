@@ -99,6 +99,10 @@ pub(crate) struct KeptProposal {
     /// saves ([`Proposed::hookup`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hookup: Option<polywright_core::hookup::Hookup>,
+    /// For a hooked-up agent with a blueprint of its own, that blueprint
+    /// ([`Proposed::manifest`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest: Option<String>,
 }
 
 impl KeptProposal {
@@ -119,6 +123,7 @@ impl KeptProposal {
             specialist: self.specialist,
             routing: self.routing,
             hookup: self.hookup,
+            manifest: self.manifest,
         }
     }
 }
@@ -230,6 +235,7 @@ impl Service {
             routing: proposed.routing.clone(),
             before: self.project_specialist(&proposed.specialist.id),
             hookup: proposed.hookup.clone(),
+            manifest: proposed.manifest.clone(),
         };
         self.kept
             .change(|waiting| waiting.proposals.insert(id.clone(), kept));

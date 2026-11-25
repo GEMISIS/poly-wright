@@ -36,11 +36,18 @@
 //! designed one is ([`Service::propose_as`]): saved at once when the user
 //! accepted it with a structure or their autonomy allows it, otherwise
 //! proposed on its card, and kept until it is answered.
+//!
+//! An agent one block can't serve gets a short blueprint of its own beside
+//! its hookup ([`own`], [`crate::own_blueprint`]): one that makes several
+//! pieces a block each makes goes to the maker for one, and the maker may
+//! answer with one for any agent whose work needs a step no block takes.
+//! Its refusals continue the same run, capped the same way, and end in a
+//! report the same way.
 
 use std::sync::Arc;
 
 use leviath_core::mime::MimeRegistry;
-use polywright_agents::agent_maker::{AGENTS, KINDS, REFUSED, REQUEST};
+use polywright_agents::agent_maker::{AGENTS, KINDS, PREFIX, REFUSED, REQUEST};
 use polywright_backend::tools::CreateSpecialistArgs;
 use polywright_core::conversation::NoticeTone;
 use polywright_core::hookup::Hookup;
@@ -56,7 +63,9 @@ use crate::specialists::RETRY;
 use crate::tasks::{After, Caller, Launch, LiveTask};
 
 pub(crate) mod listed;
+pub(crate) mod own;
 pub(crate) mod route;
+pub(crate) mod shape;
 pub(crate) mod told;
 pub(crate) mod validate;
 
@@ -77,6 +86,10 @@ pub(crate) const LOST: &str = "PolyWright no longer holds what this agent was as
 pub(crate) struct OneBlock {
     /// The piece its block's file lands on.
     pub(crate) aim: Aim,
+    /// The other pieces it makes, of the same kind, when it makes several:
+    /// then one block can't, and it needs a blueprint of its own
+    /// ([`own::several`]).
+    pub(crate) others: Vec<Aim>,
     /// The project's kinds and the mime types it knows, as they were when
     /// the agent was asked for.
     kinds: Arc<(KindCatalog, MimeRegistry)>,
@@ -91,6 +104,9 @@ pub(crate) struct Made {
     pub(crate) hookup: Hookup,
     /// What it reads and makes, as any agent is listed.
     pub(crate) shown: ProjectSpecialist,
+    /// Its own blueprint, as it was written, when it has one: saved beside
+    /// its hookup.
+    pub(crate) manifest: Option<String>,
 }
 
 /// One ask of the agent maker, kept until its task ends.
@@ -104,6 +120,19 @@ pub(crate) struct Making {
     refused: Vec<Vec<String>>,
     /// The hookup, once an answer holds.
     made: Option<Made>,
+    /// What the name of its blueprint starts with, should it need one.
+    prefix: String,
+    /// Whether an answer came with a blueprint of the agent's own.
+    own: bool,
+}
+
+impl OneBlock {
+    /// Every piece it makes, the first first.
+    pub(crate) fn aims(&self) -> Vec<Aim> {
+        let mut aims = vec![self.aim.clone()];
+        aims.extend(self.others.iter().cloned());
+        aims
+    }
 }
 
 /// The key the ask `caller` made is kept under: its call, and the id of
@@ -168,12 +197,26 @@ impl Service {
         let kinds = self.kinds().ok()?;
         let saved = self.project_specialists().into_iter();
         let graphs: Vec<String> = saved.map(|agent| agent.id).collect();
-        match route::route((args, id), &kinds.0, &self.ceilings(), &graphs) {
+        let ceilings = self.ceilings();
+        match route::route((args, id), &kinds.0, &ceilings, &graphs) {
             Ok(aim) => Some(OneBlock {
                 aim,
+                others: Vec::new(),
                 kinds: Arc::new(kinds),
                 graphs,
             }),
+            // Several pieces a block each makes: a blueprint of its own.
+            Err(route::Whole::Several(_))
+                if let Some(mut aims) = own::several((args, id), &kinds.0, &ceilings, &graphs) =>
+            {
+                let aim = aims.remove(0);
+                Some(OneBlock {
+                    aim,
+                    others: aims,
+                    kinds: Arc::new(kinds),
+                    graphs,
+                })
+            }
             Err(whole) => {
                 let why = whole.why();
                 tracing::debug!(%why, "no one block serves this agent: the agent creator designs it");
@@ -195,12 +238,14 @@ impl Service {
         asked: OneBlock,
     ) -> Result<TaskId, String> {
         let definition = self.catalog.agent_maker.clone();
-        let request = told::request_text(args, &asked.aim, named);
+        let request = told::request_for(args, &asked.aims(), named);
         let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
+        let prefix = self.agent_prefix();
         let given = [
             ("project", project),
             (KINDS, told::kinds_text(&asked.kinds.0)),
             (AGENTS, told::agents_text(&self.makers())),
+            (PREFIX, prefix.clone()),
             (REQUEST, request.clone()),
         ];
         let title = match named {
@@ -218,6 +263,8 @@ impl Service {
             named: named.map(|(id, name)| (id.to_owned(), name.to_owned())),
             refused: Vec::new(),
             made: None,
+            prefix,
+            own: false,
         };
         self.state().agent_makes.insert(key.clone(), making);
         let started = self.launch_task(Launch {
@@ -241,6 +288,12 @@ impl Service {
     /// for ([`validate::hookup_of`]), or every problem with it.
     fn read_hookup(&self, answer: &str, making: &Making) -> Result<Made, Vec<String>> {
         let (catalog, registry) = &*making.asked.kinds;
+        if own::manifest_in(answer).is_some() {
+            return self.read_own(answer, making);
+        }
+        if !making.asked.others.is_empty() {
+            return Err(vec![own::needs_blueprint(&making.asked.aims())]);
+        }
         let named = making.named.as_ref();
         let asked = validate::Asked {
             aim: &making.asked.aim,
@@ -254,7 +307,55 @@ impl Service {
         };
         let hookup = validate::hookup_of(answer, &asked, &held)?;
         let shown = listed::shown(&hookup, catalog, registry);
-        Ok(Made { hookup, shown })
+        Ok(Made {
+            hookup,
+            shown,
+            manifest: None,
+        })
+    }
+
+    /// The blocks, and the project's own agents with blueprints of their
+    /// own, a stage of an agent's own blueprint may hand work to, by the
+    /// names they are installed under.
+    pub(crate) fn own_workers(&self) -> Vec<String> {
+        let blocks = polywright_agents::agent_maker::workers().into_iter();
+        let mut workers: Vec<String> = blocks.map(|block| block.blueprint_name()).collect();
+        let hooked = self.hooked_agents().into_iter();
+        let own = hooked.filter(|hookup| self.own_manifest(hookup).is_some());
+        workers.extend(own.map(|hookup| hookup.blueprint));
+        workers
+    }
+
+    /// The maker's `answer`, which carries a blueprint of the agent's own,
+    /// read as the agent `making` asks for ([`own::blueprint_of`]), or
+    /// every problem with it.
+    fn read_own(&self, answer: &str, making: &Making) -> Result<Made, Vec<String>> {
+        let (catalog, registry) = &*making.asked.kinds;
+        let named = making.named.as_ref();
+        let aims = making.asked.aims();
+        let wanted = own::Wanted {
+            aims: &aims,
+            named: named.map(|(id, name)| (id.as_str(), name.as_str())),
+        };
+        let held = validate::Held {
+            catalog,
+            registry,
+            graphs: &making.asked.graphs,
+            id_problem: &|id| self.id_problem(id),
+        };
+        let workers = self.own_workers();
+        let machine = own::Machine {
+            prefix: &making.prefix,
+            workers: &workers,
+            leviath: &|shipped| self.leviath_problems(shipped),
+        };
+        let (hookup, manifest) = own::blueprint_of(answer, &wanted, &held, &machine)?;
+        let shown = listed::shown(&hookup, catalog, registry);
+        Ok(Made {
+            hookup,
+            shown,
+            manifest: Some(manifest),
+        })
     }
 
     /// What the run of `live`'s task, which ended as `status` with
@@ -277,8 +378,10 @@ impl Service {
         let making = asked.filter(|_| maker && *status == TaskStatus::Succeeded)?;
         let answer = result.map(|result| result.summary.as_str());
         let read = self.read_hookup(answer.unwrap_or_default(), &making);
+        let own = own::manifest_in(answer.unwrap_or_default()).is_some();
         let mut state = self.state();
         let kept = state.agent_makes.entry(key).or_insert(making);
+        kept.own |= own;
         let problems = match read {
             Ok(made) => {
                 kept.made = Some(made);
@@ -319,7 +422,13 @@ impl Service {
         match making.made {
             Some(made) => self.hooked_up(caller, made),
             None => {
-                let report = validate::report_text(&making.asked.aim, &making.refused);
+                let report = match making.own || !making.asked.others.is_empty() {
+                    true => {
+                        let aims = making.asked.aims();
+                        own::report_text(&aims, &making.refused, &self.own_workers())
+                    }
+                    false => validate::report_text(&making.asked.aim, &making.refused),
+                };
                 self.design_failed(caller, format!("{report}\n{RETRY}"));
             }
         }
@@ -329,14 +438,18 @@ impl Service {
     /// designed agent is ([`Service::propose_as`]), saying how it is run
     /// and, when its block has no model to run on yet, that too.
     fn hooked_up(self: &Arc<Self>, caller: &Caller, made: Made) {
-        let Made { hookup, shown } = made;
+        let Made {
+            hookup,
+            shown,
+            manifest,
+        } = made;
         let mut routing = hooked_words(&hookup);
         if let Err(why) = self.hooked_start(&hookup) {
             routing.push_str(&format!(" It can't run yet: {why}"));
             let text = format!("The {} agent can't run yet: {why}", hookup.name);
             self.design_notice(caller, text, NoticeTone::Warning);
         }
-        self.propose_as(caller, shown, routing, Some(hookup));
+        self.propose_as(caller, shown, routing, Some(hookup), manifest);
     }
 }
 

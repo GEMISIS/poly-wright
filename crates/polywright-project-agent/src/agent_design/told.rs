@@ -156,19 +156,26 @@ pub(crate) fn agents_text(agents: &[ProjectSpecialist]) -> String {
 }
 
 /// The agent maker's `request` region for the agent `args` asks for, which
-/// makes `aim`: its purpose, the piece its file lands on, what it was
-/// said to work from, its focus, and the id and name it must have when it
-/// was proposed under them (`named`).
-pub(crate) fn request_text(
+/// makes every piece of `aims`: its purpose, the pieces its files land
+/// on, what it was said to work from, its focus, and the id and name it
+/// must have when it was proposed under them (`named`). One that makes
+/// more than one piece is told it needs a blueprint of its own.
+pub(crate) fn request_for(
     args: &CreateSpecialistArgs,
-    aim: &Aim,
+    aims: &[Aim],
     named: Option<(&str, &str)>,
 ) -> String {
     let mut text = format!(
         "Set up an agent for this purpose:\n{}\n\nIt makes: {}, on the item it is started on.",
         args.purpose.trim(),
-        aim.said()
+        super::own::said(aims)
     );
+    if aims.len() > 1 {
+        text.push_str(
+            " One block hands back one file, so it needs a blueprint of its own, written as \
+             `own` says, whose stages hand each piece to a block.",
+        );
+    }
     let from = match args.consumes.is_empty() {
         true => "nothing was named: wire the pieces of `kinds` its work needs".to_owned(),
         false => format!(

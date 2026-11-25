@@ -258,6 +258,14 @@ impl StateStore for TestStore {
         self.check("save_hookup")?;
         self.inner.save_hookup(hookup)
     }
+    fn load_agent_manifest(&self, id: &str) -> Result<Option<String>, StoreError> {
+        self.check("load_agent_manifest")?;
+        self.inner.load_agent_manifest(id)
+    }
+    fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError> {
+        self.check("save_agent_manifest")?;
+        self.inner.save_agent_manifest(id, manifest)
+    }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
         self.check("load_creation")?;
         self.inner.load_creation()
@@ -598,8 +606,14 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
 /// dispatch's additions kept), and a designed agent's launch with its own
 /// graph. A stub graph without an `entry` is a test's stand-in, and is
 /// not checked. A file attached by its path is read from `project` when
-/// the workspace, an empty folder here, lacks it.
-pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Result<(), String> {
+/// the workspace, an empty folder here, lacks it. The blueprints a graph's
+/// fan-out stages hand work to resolve as `installed` has them: what the
+/// backend had installed when the launch came.
+pub(crate) async fn checked_launch(
+    request: &TaskRequest,
+    project: &Path,
+    installed: &[polywright_backend::BlueprintAgent],
+) -> Result<(), String> {
     use polywright_leviath::offline::{OfflineEnv, check_launch};
     let graph = match shipped_graph(&request.specialist) {
         _ if request.graph.get("entry").is_some() => request.graph.clone(),
@@ -630,6 +644,24 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
             )
         })
         .expect("PolyWright's own servers and the web tools have names Leviath takes");
+    let mut env = env;
+    let workers = crate::own_blueprint::worker_names(&graph);
+    for agent in installed
+        .iter()
+        .filter(|agent| workers.contains(&agent.name))
+    {
+        let shipped = polywright_backend::ShippedBlueprint {
+            specialist: agent.name.clone(),
+            agent: agent.name.clone(),
+            name: agent.name.clone(),
+            manifest: String::new(),
+            digest: agent.digest.clone(),
+            graph_digest: String::new(),
+            stages: Vec::new(),
+            graph: agent.graph.clone(),
+        };
+        env = env.with_blueprint(&shipped)?;
+    }
     check_launch(&request, &graph, &env).await?;
     // The resolver linked here leaves out Leviath's permission rule, which
     // refuses a validator at ask and fails a seed at ask. It is held to the
@@ -753,7 +785,15 @@ impl Backend for TestBackend {
         let checked = self.check_launches.load(Ordering::SeqCst);
         let sink = self.hold(&request.task, sink);
         Box::pin(async move {
-            if checked && let Err(problem) = checked_launch(&request, &self.project).await {
+            // What a graph's workers resolve to is what is installed now.
+            let workers = crate::own_blueprint::worker_names(&request.graph);
+            let installed = match workers.is_empty() {
+                true => Vec::new(),
+                false => self.inner.installed_agents().await.unwrap_or_default(),
+            };
+            if checked
+                && let Err(problem) = checked_launch(&request, &self.project, &installed).await
+            {
                 // The task fails with the refusal, as it would on Leviath;
                 // the test's output says so too, since most tests wait for
                 // a start.
