@@ -287,10 +287,45 @@ pub(super) fn draw(piece: &Piece, catalog: &Catalog) -> Draw {
     Draw::Surface(fitting.unwrap_or(FILE))
 }
 
+/// The component `piece` chose, with its options, when it is drawn as a
+/// field of its item's form and can show the piece's data
+/// ([`super::described::check`]): what the form is told
+/// ([`crate::catalog::FIELDS_SHOWN`]), so it draws what was chosen and not
+/// what the field's schema alone would get. `None` leaves the field to its
+/// schema.
+pub(super) fn in_form(piece: &Piece) -> Option<Value> {
+    let shown = piece.shown.as_ref()?;
+    let form = chosen(piece) == Some(Draw::Form);
+    (form && super::described::check(&piece.data, shown).is_ok()).then(|| serde_json::json!(shown))
+}
+
+/// The component whose text is code, and the view's prop that says which
+/// language it is in.
+const CODE: (&str, &str) = ("text.code", "language");
+/// The language of code that says none: plain text, in the fixed-width
+/// face, with nothing coloured.
+pub const NO_LANGUAGE: &str = "text";
+
 /// The options `piece` set for its component that `view` takes as props:
 /// the ones the view declares, whose value fits, and that name nothing of
-/// the kind (compiling sets those itself). Any other is dropped.
+/// the kind (compiling sets those itself). Any other is dropped. Code that
+/// names no language is told it has none ([`NO_LANGUAGE`]): a view told no
+/// language at all reads its text as prose.
 pub(super) fn options(piece: &Piece, view: &str, catalog: &Catalog) -> Map<String, Value> {
+    let mut props = declared_options(piece, view, catalog);
+    let code = piece
+        .shown
+        .as_ref()
+        .is_some_and(|shown| shown.component == CODE.0);
+    if code && view == DOC.view {
+        let language = props.entry(CODE.1.to_owned());
+        language.or_insert_with(|| Value::from(NO_LANGUAGE));
+    }
+    props
+}
+
+/// The options of `piece` that `view` declares as props.
+fn declared_options(piece: &Piece, view: &str, catalog: &Catalog) -> Map<String, Value> {
     let declared = catalog
         .component(view)
         .and_then(|view| view.props.get("properties"))

@@ -308,3 +308,53 @@ fn a_field_carries_its_piece_s_hint() {
     let guessed = from_values(json!({"script": ""}).as_object().unwrap());
     assert_eq!(guessed[0].hint, None);
 }
+
+#[test]
+fn a_field_is_drawn_as_the_component_its_piece_chose() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "summary": {"type": "string", "format": "textarea"},
+            "count": {"type": "number"}
+        }
+    });
+    let chosen = |shown: Option<serde_json::Value>| {
+        let mut fields = from_schema(&schema);
+        choose(&mut fields, shown.as_ref());
+        fields
+    };
+    // Told nothing, or something that is no list of choices, a field is
+    // what its schema says.
+    for told in [None, Some(json!("text.area")), Some(json!({}))] {
+        let fields = chosen(told);
+        assert!(!by_key(&fields, "name").multiline);
+        assert!(by_key(&fields, "summary").multiline);
+        assert_eq!(by_key(&fields, "name").shown, None);
+        assert_eq!(by_key(&fields, "name").option("rows"), None);
+    }
+    // Text is a line or a box by the component chosen, whatever its
+    // schema would get; the component's options are kept for its control.
+    let fields = chosen(Some(json!({
+        "name": {"component": "text.area", "options": {"rows": 3}},
+        "summary": {"component": "text.line"},
+        "count": {"component": "text.area"},
+        "ghost": {"component": "text.area"}
+    })));
+    let name = by_key(&fields, "name");
+    assert!(name.multiline);
+    assert_eq!(name.option("rows"), Some(&json!(3)));
+    assert_eq!(name.option("columns"), None);
+    assert!(!by_key(&fields, "summary").multiline);
+    // A number is no box of text, whatever it chose.
+    let count = by_key(&fields, "count");
+    assert_eq!((count.kind, count.multiline), (FieldKind::Number, false));
+    // A choice that is no component a form draws, or no choice at all,
+    // leaves the field to its schema.
+    let fields = chosen(Some(json!({
+        "name": {"component": "audio"},
+        "summary": 5
+    })));
+    assert_eq!(by_key(&fields, "name").shown, None);
+    assert!(by_key(&fields, "summary").multiline);
+}

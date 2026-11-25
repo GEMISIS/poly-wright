@@ -1024,3 +1024,37 @@ fn in_an_items_area_prose_takes_a_line_of_the_form_and_short_fields_share_one() 
 fn fields_from(schema: &serde_json::Value) -> Vec<Field> {
     from_schema(schema)
 }
+
+#[test]
+fn a_form_draws_the_component_a_piece_chose_not_what_its_schema_alone_gets() {
+    let wide = egui::vec2(1000.0, 700.0);
+    let title = |shown: serde_json::Value, view: bool| {
+        let props = json!({"fields": ["title", "type"], "section": "next", "shown": shown});
+        let bench = editable(brand_item("honolulu")).props(props);
+        let harness = match view {
+            true => view_harness(FieldGrid, bench, wide),
+            false => view_harness(ItemCard, bench, wide),
+        };
+        let node = harness.get_text_input("Honolulu shoreline reference");
+        (node.accesskit_node().role(), node.rect())
+    };
+    for view in [true, false] {
+        // A line of text by its schema: one of the fields across the form.
+        let (role, rect) = title(json!({}), view);
+        assert_eq!(role, Role::TextInput);
+        assert!(rect.width() < wide.x / 2.0, "{rect:?}");
+        // Chosen as a box of text, it is one, across the form.
+        let (role, rect) = title(json!({"title": {"component": "text.area"}}), view);
+        assert_eq!(role, Role::MultilineTextInput);
+        assert!(rect.width() > wide.x * 0.9, "{rect:?}");
+    }
+    // Prose chosen as a line is a line.
+    let props = json!({
+        "fields": ["rights_notes"],
+        "shown": {"rights_notes": {"component": "text.line"}}
+    });
+    let bench = editable(brand_item("honolulu")).props(props);
+    let harness = view_harness(FieldGrid, bench, wide);
+    let node = harness.get_text_input("Licensed for 2026");
+    assert_eq!(node.accesskit_node().role(), Role::TextInput);
+}

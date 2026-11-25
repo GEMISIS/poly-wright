@@ -149,6 +149,10 @@ pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
     }
 }
 
+/// The prop of a form (`view.field_grid`, `view.item_card`) that says which
+/// component each of its fields' pieces chose.
+pub const FIELDS_SHOWN: &str = "shown";
+
 /// The ways `view.text_doc` reads its text (its `format` prop), the
 /// default first.
 pub const TEXT_FORMATS: [&str; 3] = ["markdown", "plain", "screenplay"];
@@ -158,7 +162,24 @@ pub fn components() -> Vec<ComponentSpec> {
     let none = empty_object_schema;
     let fields = || {
         object(
-            json!({"fields": named_list("field", "The fields shown, of the bound kind")}),
+            json!({
+                "fields": named_list("field", "The fields shown, of the bound kind"),
+                FIELDS_SHOWN: {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"type": "string", "minLength": 1},
+                            "options": {"type": "object"}
+                        },
+                        "required": ["component"],
+                        "additionalProperties": false
+                    },
+                    "description": "Set by an arrangement's item area: the component each \
+                                    field's piece chose, by the field's name, with its options. \
+                                    A field it leaves out is drawn by what its schema says"
+                }
+            }),
             &[],
         )
     };

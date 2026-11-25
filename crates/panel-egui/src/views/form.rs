@@ -11,7 +11,7 @@
 //! [`ViewResponse`], never written here.
 
 use egui::{Id, Margin, Ui, vec2};
-use panel_spec::catalog::{SECTION, SECTION_NEXT};
+use panel_spec::catalog::{FIELDS_SHOWN, SECTION, SECTION_NEXT};
 use panel_spec::length;
 use panel_spec::schema::plain::plain;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
@@ -68,7 +68,7 @@ impl ViewComponent for FieldGrid {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
-        let mut fields = fields_of(cx, item);
+        let mut fields = fields_of(cx, item, props);
         let asked = props.strings("fields");
         pick(&mut fields, &asked);
         // Fields that leave the item's name out say whose they are (live
@@ -112,7 +112,7 @@ impl ViewComponent for ItemCard {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
-        let mut fields = fields_of(cx, item);
+        let mut fields = fields_of(cx, item, props);
         let asked = props.strings("fields");
         if asked.is_empty() {
             // The title is the header already; the rest, a few of them.
@@ -160,12 +160,16 @@ fn card_head(ui: &mut Ui, cx: &ViewCx<'_>, item: &SliceItem) {
     ui.add_space(theme.field_gap);
 }
 
-/// The fields of `item`: its kind's schema, or its own values' shape.
-fn fields_of(cx: &ViewCx<'_>, item: &SliceItem) -> Vec<Field> {
-    match cx.host.kind_schema(&item.kind) {
+/// The fields of `item`: its kind's schema, or its own values' shape, each
+/// drawn as the component its piece chose where `props` say one
+/// ([`FIELDS_SHOWN`]).
+fn fields_of(cx: &ViewCx<'_>, item: &SliceItem, props: &Props<'_>) -> Vec<Field> {
+    let mut fields = match cx.host.kind_schema(&item.kind) {
         Some(schema) => from_schema(&schema),
         None => from_values(&item.fields),
-    }
+    };
+    crate::fields::choose(&mut fields, props.value(FIELDS_SHOWN));
+    fields
 }
 
 /// Keep only the fields named, in the order named.

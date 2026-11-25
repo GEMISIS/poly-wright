@@ -2125,3 +2125,66 @@ fn a_make_button_says_what_its_file_is_by_its_contract() {
     assert_eq!(label(&["application/json"], "data@1"), "Make made");
     assert_eq!(label(&["application/json"], "nothing@1"), "Make made");
 }
+
+#[test]
+fn a_form_is_told_the_component_each_of_its_pieces_chose() {
+    let pieces = vec![
+        text("name"),
+        shown_by(field("summary", DataType::LongText), "text.area", json!({})),
+        shown_by(choice("status", &["draft", "final"]), "choice", json!({})),
+        // One that can't show its data, and one that is no component, are
+        // not the form's to be told.
+        shown_by(
+            field("count", DataType::Number { whole: true }),
+            "toggle",
+            json!({}),
+        ),
+        shown_by(text("line"), "sparkle", json!({})),
+    ];
+    let mut model = ArrangeModel {
+        kinds: vec![kind("note", "Note", pieces)],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    let form = part(&spec, "note_form");
+    assert_eq!(
+        form.props["shown"],
+        json!({
+            "summary": {"component": "text.area"},
+            "status": {"component": "choice"}
+        })
+    );
+    // A card is told the same.
+    let card = arrangement("id: notes\ntitle: Notes\nareas:\n  - item: note\n    as: card\n");
+    let spec = compiled(&card, &model);
+    assert_eq!(
+        part(&spec, "note_form").props["shown"]["status"],
+        json!({"component": "choice"})
+    );
+    // With nothing chosen the form is told nothing, and draws by its schema.
+    for piece in &mut model.kinds[0].pieces {
+        piece.shown = None;
+    }
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    assert_eq!(part(&spec, "note_form").props.get("shown"), None);
+}
+
+#[test]
+fn code_that_names_no_language_is_told_it_has_none() {
+    let catalog = Catalog::builtin();
+    let code = |options: Value| {
+        let piece = shown_by(field("script", DataType::LongText), "text.code", options);
+        Value::Object(shown::options(&piece, "view.text_doc", &catalog))
+    };
+    // No language is plain text, never read as prose; one it names is kept.
+    assert_eq!(code(json!({})), json!({"language": NO_LANGUAGE}));
+    assert_eq!(
+        code(json!({"language": "rust"})),
+        json!({"language": "rust"})
+    );
+    // A document says no language, and code on another view is not told.
+    let doc = shown_by(field("words", DataType::LongText), "text.doc", json!({}));
+    assert!(shown::options(&doc, "view.text_doc", &catalog).is_empty());
+    let picture = shown_by(file("art", &["image/png"], ""), "text.code", json!({}));
+    assert!(shown::options(&picture, "view.image_canvas", &catalog).is_empty());
+}

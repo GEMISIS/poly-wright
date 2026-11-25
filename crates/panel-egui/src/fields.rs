@@ -10,6 +10,7 @@
 //! not have its tiles entered, its form showed them as an empty line and
 //! the agent then refused the set for having none.
 
+use panel_spec::piece::Shown;
 pub use panel_spec::schema::start::row_noun;
 use panel_spec::schema::{LINK_MARK, WHERE_MARK, WHERE_PROBLEM_MARK};
 pub use panel_spec::schema::{humanize, plural};
@@ -136,6 +137,64 @@ pub struct Field {
     /// a column of a list of rows ([`panel_spec::schema::INHERITS_MARK`]):
     /// a state with no frame rate of its own plays at the sprite's.
     pub inherits: Option<String>,
+    /// The component its piece chose, with its options, when the form was
+    /// told one it draws ([`choose`]); `None` for a field drawn by what its
+    /// schema says alone.
+    pub shown: Option<Shown>,
+}
+
+/// The components a form draws a field as, by the id a piece chooses: every
+/// described component that is a field of its item's form.
+pub const FORM_COMPONENTS: [&str; 10] = [
+    "text.line",
+    "text.area",
+    "text.list",
+    "choice",
+    "tags",
+    "number",
+    "toggle",
+    "link",
+    "rows",
+    "data",
+];
+
+/// Tell `fields` the component each one's piece chose: `shown` is a form's
+/// [`panel_spec::catalog::FIELDS_SHOWN`] prop, the choices by field name. A
+/// field it leaves out, or whose choice is no component a form draws
+/// ([`FORM_COMPONENTS`]), stays as its schema says.
+pub fn choose(fields: &mut [Field], shown: Option<&Value>) {
+    let Some(shown) = shown.and_then(Value::as_object) else {
+        return;
+    };
+    for field in fields {
+        let chosen = shown
+            .get(&field.key)
+            .and_then(|chosen| serde_json::from_value::<Shown>(chosen.clone()).ok())
+            .filter(|chosen| FORM_COMPONENTS.contains(&chosen.component.as_str()));
+        if let Some(chosen) = chosen {
+            field.choose(chosen);
+        }
+    }
+}
+
+impl Field {
+    /// Draw the field as the component `shown`, which its piece chose: text
+    /// is a line or a box of several by the component, whatever its schema
+    /// would have got, and the component's options are kept for its
+    /// control ([`Self::option`]).
+    pub fn choose(&mut self, shown: Shown) {
+        match (shown.component.as_str(), &self.kind) {
+            ("text.line", FieldKind::Text) => self.multiline = false,
+            ("text.area", FieldKind::Text) => self.multiline = true,
+            _ => {}
+        }
+        self.shown = Some(shown);
+    }
+
+    /// The option `name` of the component the field's piece chose.
+    pub fn option(&self, name: &str) -> Option<&Value> {
+        self.shown.as_ref()?.options.get(name)
+    }
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -175,6 +234,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             required: false,
             schema: None,
             inherits: None,
+            shown: None,
         })
         .collect()
 }
@@ -240,6 +300,7 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 pointer: at,
+                shown: None,
             }
         })
         .collect()
