@@ -250,6 +250,14 @@ impl StateStore for TestStore {
         self.check("remove_specialist")?;
         self.inner.remove_specialist(id)
     }
+    fn load_hookups(&self) -> Result<Vec<polywright_core::hookup::Hookup>, StoreError> {
+        self.check("load_hookups")?;
+        self.inner.load_hookups()
+    }
+    fn save_hookup(&self, hookup: &polywright_core::hookup::Hookup) -> Result<(), StoreError> {
+        self.check("save_hookup")?;
+        self.inner.save_hookup(hookup)
+    }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
         self.check("load_creation")?;
         self.inner.load_creation()

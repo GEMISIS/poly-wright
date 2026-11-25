@@ -1,0 +1,408 @@
+//! Hookups at work: is one sound, what can be worked out of one, and what
+//! an item's pieces give a run.
+//!
+//! A [`Hookup`](polywright_core::hookup::Hookup) wires an installed
+//! blueprint to a project's kinds. Three things are done with one, each a
+//! plain function over values, with no service and no Leviath client:
+//!
+//! - [`check()`] says everything that is wrong with it against the
+//!   project's kinds and what the blueprint declares ([`BlueprintShape`]).
+//!   It never rewrites.
+//! - [`derive()`] and [`complete()`] wire what names and types settle.
+//! - [`fill()`] reads a picked item's pieces into typed input values and
+//!   the files that go with them ([`Filled`]).
+//!
+//! # Which piece an input takes
+//!
+//! | Input | Piece |
+//! |---|---|
+//! | `text` | short or long text, a number, a choice, a yes or no (as text), one text file |
+//! | `int`, `float`, `bool` | a whole number, a number, a yes or no |
+//! | `choice` | a choice whose values are all among the options |
+//! | `record` | data |
+//! | `file` | one file whose types overlap the input's `accepts` |
+//! | `path` | one file, passed as its path in the project |
+//! | `duration`, `url` | short text |
+//! | `list` of `text` | a list of lines, tags |
+//! | `list` of `record` | rows, data |
+//! | `list` of `file` or `path` | a slot of many files |
+//! | `list` of anything | that piece of the items a link to many gives |
+//!
+//! A `model` or `blueprint` input takes no piece: it is fixed in `[with]`
+//! or left to whoever starts the run. A piece reached through a link to
+//! one item counts as the item's own; through a link to many it is a list,
+//! in the linked items' order.
+
+use leviath_core::mime::{MimeRegistry, MimeType};
+use panel_spec::piece::{DataType, Piece};
+use polywright_core::hookup::{InputValue, PieceRef};
+use polywright_core::kind::{KindCatalog, KindDef, KindId};
+
+pub mod check;
+pub mod derive;
+pub mod fill;
+
+pub use check::check;
+pub use derive::{complete, derive};
+pub use fill::{
+    Asked, FileContent, Filled, FilledFile, FilledInput, LeftOut, MAX_BYTES, MAX_FILES, Project,
+    fill,
+};
+
+/// What a blueprint declares, as far as a hookup cares: its typed inputs,
+/// its artifacts and the fields of its answer.
+///
+/// It is PolyWright's own plain description, read from a block's manifest
+/// or from what Leviath lists for an installed blueprint, so nothing here
+/// depends on the Leviath client.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlueprintShape {
+    /// The blueprint's installed name, as a refusal says it.
+    pub name: String,
+    /// Its inputs, in the order it declares them.
+    pub inputs: Vec<InputDecl>,
+    /// The artifacts its output stages declare.
+    pub artifacts: Vec<ArtifactDecl>,
+    /// The top-level fields of its answer, when the answer is JSON held to
+    /// a schema; empty when it is plain text.
+    pub answer_fields: Vec<String>,
+}
+
+impl BlueprintShape {
+    /// Its input named `name`.
+    pub fn input(&self, name: &str) -> Option<&InputDecl> {
+        self.inputs.iter().find(|input| input.name == name)
+    }
+
+    /// Its artifact named `name`.
+    pub fn artifact(&self, name: &str) -> Option<&ArtifactDecl> {
+        self.artifacts.iter().find(|artifact| artifact.name == name)
+    }
+}
+
+/// One declared input of a blueprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputDecl {
+    /// Its name.
+    pub name: String,
+    /// Its type.
+    pub kind: InputKind,
+    /// Whether a start must supply it: it is required and has no default.
+    pub required: bool,
+    /// The context region it is bound to, where its files must be placed:
+    /// Leviath puts a file named inside a list in the attachment's own
+    /// region, not the input's.
+    pub region: Option<String>,
+}
+
+/// The type of a declared input: Leviath's thirteen, with only the detail
+/// a hookup is checked against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputKind {
+    /// Text.
+    Text,
+    /// `true` or `false`.
+    Bool,
+    /// A whole number.
+    Int,
+    /// A number.
+    Float,
+    /// One of these options.
+    Choice {
+        /// The options.
+        options: Vec<String>,
+    },
+    /// A list of values of one type.
+    List(Box<InputKind>),
+    /// Named values.
+    Record,
+    /// An attached file.
+    File {
+        /// The mime patterns it takes; empty takes any.
+        accepts: Vec<String>,
+    },
+    /// A path inside the run's working directory.
+    Path,
+    /// A model's name.
+    Model,
+    /// An installed blueprint's name.
+    Blueprint,
+    /// A span of time, such as `90s`.
+    Duration,
+    /// An http or https URL.
+    Url,
+}
+
+impl InputKind {
+    /// What it takes, in the words a refusal uses.
+    pub fn said(&self) -> String {
+        match self {
+            Self::Text => "text".to_owned(),
+            Self::Bool => "true or false".to_owned(),
+            Self::Int => "a whole number".to_owned(),
+            Self::Float => "a number".to_owned(),
+            Self::Choice { options } => format!("one of {}", options.join(", ")),
+            Self::List(item) => format!("a list, each {}", item.said()),
+            Self::Record => "a record".to_owned(),
+            Self::File { accepts } if accepts.is_empty() => "a file".to_owned(),
+            Self::File { accepts } => format!("a file ({})", accepts.join(", ")),
+            Self::Path => "a file's path".to_owned(),
+            Self::Model => "a model's name".to_owned(),
+            Self::Blueprint => "a blueprint's name".to_owned(),
+            Self::Duration => "a length of time".to_owned(),
+            Self::Url => "a URL".to_owned(),
+        }
+    }
+}
+
+/// One artifact a blueprint declares it hands back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactDecl {
+    /// Its name.
+    pub name: String,
+    /// Its mime type, or a pattern such as `image/*`.
+    pub mime: String,
+    /// Whether a run must hand it back.
+    pub required: bool,
+}
+
+/// A piece a [`PieceRef`] names, as the project's kinds resolve it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    /// The piece: the picked kind's own, or the linked kind's.
+    pub(crate) piece: Piece,
+    /// Whether it is reached through a link to many items, so it gives a
+    /// list.
+    pub(crate) listed: bool,
+}
+
+impl Found {
+    /// What it gives, in the words a refusal uses.
+    pub(crate) fn said(&self) -> String {
+        match self.listed {
+            true => format!("a list, the {} of each linked item", self.piece.data.said()),
+            false => self.piece.data.said(),
+        }
+    }
+}
+
+/// `names` as a sentence's list, or `none` when there are none.
+pub(crate) fn listing(names: &[String], none: &str) -> String {
+    match names.is_empty() {
+        true => none.to_owned(),
+        false => names.join(", "),
+    }
+}
+
+/// The names of `kind`'s pieces, in order.
+pub(crate) fn piece_names(kind: &KindDef) -> Vec<String> {
+    kind.pieces().into_iter().map(|piece| piece.name).collect()
+}
+
+/// The kind an agent for `for_kind` picks its items from; the message
+/// lists the project's own kinds.
+pub(crate) fn picked<'a>(
+    catalog: &'a KindCatalog,
+    for_kind: &KindId,
+) -> Result<&'a KindDef, String> {
+    catalog.get(for_kind.as_str()).ok_or_else(|| {
+        let own: Vec<String> = catalog
+            .kinds()
+            .into_iter()
+            .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
+            .map(|kind| kind.id.to_string())
+            .collect();
+        format!(
+            "this project has no kind `{for_kind}`; its kinds are {}",
+            listing(&own, "only the built-in ones")
+        )
+    })
+}
+
+/// The piece `name` of `kind`; the message lists the pieces it has.
+fn piece_of(kind: &KindDef, name: &str) -> Result<Piece, String> {
+    kind.piece(name).ok_or_else(|| {
+        format!(
+            "`{}` has no piece `{name}`; it has {}",
+            kind.id,
+            listing(&piece_names(kind), "no pieces")
+        )
+    })
+}
+
+/// The piece `at` names for an agent that picks items of `for_kind`; the
+/// message says what is wrong and what is valid.
+pub(crate) fn find(
+    catalog: &KindCatalog,
+    for_kind: &KindId,
+    at: &PieceRef,
+) -> Result<Found, String> {
+    if at.kind != *for_kind {
+        return Err(format!(
+            "`{at}` starts at `{}`, but this agent is for `{for_kind}`: start it with `{for_kind}.`",
+            at.kind
+        ));
+    }
+    let kind = picked(catalog, for_kind)?;
+    let Some(link) = &at.link else {
+        let piece = piece_of(kind, &at.piece)?;
+        return Ok(Found {
+            piece,
+            listed: false,
+        });
+    };
+    let Some(def) = kind.refs.iter().find(|def| def.name == *link) else {
+        let links: Vec<String> = kind.refs.iter().map(|def| def.name.clone()).collect();
+        return Err(format!(
+            "`{for_kind}` has no link `{link}` for `{at}` to follow; its links are {}",
+            listing(&links, "none")
+        ));
+    };
+    let linked = def.kind.as_ref().and_then(|to| catalog.get(to.as_str()));
+    let Some(linked) = linked else {
+        return Err(format!(
+            "`{for_kind}.{link}` links to items of any kind, so `{at}` names no piece that is \
+             known: use a link to one kind"
+        ));
+    };
+    Ok(Found {
+        piece: piece_of(linked, &at.piece)?,
+        listed: def.many,
+    })
+}
+
+/// Whether the mime patterns `a` and `b` can name the same type: equal, or
+/// either is a family or anything.
+fn patterns_overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
+    let (a, b) = (a.split_once('/'), b.split_once('/'));
+    let same = |x: &str, y: &str| x == y || x == "*" || y == "*";
+    match (a, b) {
+        (Some((a_type, a_sub)), Some((b_type, b_sub))) => {
+            same(a_type, b_type) && same(a_sub, b_sub)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a file that fits one of `slot`'s patterns can fit one of
+/// `accepts`; no `accepts` takes any file.
+pub(crate) fn overlap(accepts: &[String], slot: &[String]) -> bool {
+    accepts.is_empty()
+        || accepts
+            .iter()
+            .any(|wanted| slot.iter().any(|held| patterns_overlap(wanted, held)))
+}
+
+/// Whether every type `pattern` names is text, as `registry` knows it.
+fn text_pattern(pattern: &str, registry: &MimeRegistry) -> bool {
+    match pattern.split_once('/') {
+        Some((family, "*")) => family.eq_ignore_ascii_case("text"),
+        _ => MimeType::parse(pattern).is_ok_and(|mime| registry.info(&mime).text),
+    }
+}
+
+/// Whether a slot that takes `accepts` holds only text files.
+pub(crate) fn text_file(accepts: &[String], registry: &MimeRegistry) -> bool {
+    accepts
+        .iter()
+        .all(|pattern| text_pattern(pattern, registry))
+}
+
+/// Whether one item's piece holding `data` gives one value an input of
+/// `kind` takes.
+pub(crate) fn takes_one(kind: &InputKind, data: &DataType, registry: &MimeRegistry) -> bool {
+    match (kind, data) {
+        (
+            InputKind::Text,
+            DataType::ShortText
+            | DataType::LongText
+            | DataType::Number { .. }
+            | DataType::Toggle
+            | DataType::Choice { .. },
+        ) => true,
+        (
+            InputKind::Text,
+            DataType::File {
+                accepts,
+                many: false,
+                ..
+            },
+        ) => text_file(accepts, registry),
+        (InputKind::Int, DataType::Number { whole: true }) => true,
+        (InputKind::Float, DataType::Number { .. }) => true,
+        (InputKind::Bool, DataType::Toggle) => true,
+        (InputKind::Choice { options }, DataType::Choice { values }) => {
+            values.iter().all(|value| options.contains(value))
+        }
+        (InputKind::Record, DataType::Data) => true,
+        (
+            InputKind::File { accepts },
+            DataType::File {
+                accepts: slot,
+                many: false,
+                ..
+            },
+        ) => overlap(accepts, slot),
+        (InputKind::Path, DataType::File { many: false, .. }) => true,
+        (InputKind::Duration | InputKind::Url, DataType::ShortText) => true,
+        _ => false,
+    }
+}
+
+/// Whether one item's piece holding `data` is itself a list of values an
+/// input of `item` takes.
+pub(crate) fn takes_list(item: &InputKind, data: &DataType) -> bool {
+    match (item, data) {
+        (InputKind::Text, DataType::TextList | DataType::Tags { .. }) => true,
+        (InputKind::Record, DataType::Rows | DataType::Data) => true,
+        (
+            InputKind::File { accepts },
+            DataType::File {
+                accepts: slot,
+                many: true,
+                ..
+            },
+        ) => overlap(accepts, slot),
+        (InputKind::Path, DataType::File { many: true, .. }) => true,
+        _ => false,
+    }
+}
+
+/// Whether an input of `kind` takes what `found` gives.
+pub(crate) fn takes(kind: &InputKind, found: &Found, registry: &MimeRegistry) -> bool {
+    let data = &found.piece.data;
+    match (kind, found.listed) {
+        (InputKind::List(item), true) => takes_one(item, data, registry) || takes_list(item, data),
+        (InputKind::List(item), false) => takes_list(item, data),
+        (_, true) => false,
+        (_, false) => takes_one(kind, data, registry),
+    }
+}
+
+/// Whether an input of `kind` takes the fixed `value`.
+pub(crate) fn takes_fixed(kind: &InputKind, value: &InputValue) -> bool {
+    match (kind, value) {
+        (
+            InputKind::Text
+            | InputKind::Path
+            | InputKind::Model
+            | InputKind::Blueprint
+            | InputKind::Duration
+            | InputKind::Url,
+            InputValue::Text(_),
+        ) => true,
+        (InputKind::Bool, InputValue::Bool(_)) => true,
+        (InputKind::Int, InputValue::Int(_)) => true,
+        (InputKind::Float, InputValue::Int(_) | InputValue::Float(_)) => true,
+        (InputKind::Choice { options }, InputValue::Text(text)) => options.contains(text),
+        (InputKind::List(item), InputValue::List(values)) => {
+            values.iter().all(|value| takes_fixed(item, value))
+        }
+        (InputKind::Record, InputValue::Record(_)) => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests;

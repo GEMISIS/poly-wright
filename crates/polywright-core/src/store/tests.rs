@@ -1019,6 +1019,76 @@ fn memory_specialists_are_listed_by_id_and_survive_a_poisoned_lock() {
     assert_eq!(store.load_specialists().unwrap(), vec![specialist("b")]);
 }
 
+// ─── Hookups ─────────────────────────────────────────────────────────────────
+
+fn hookup(id: &str) -> Hookup {
+    let frame = KindId::new("frame").unwrap();
+    let mut hookup = Hookup::new(id, &format!("The {id}"), "polywright-make-image", frame);
+    let piece = crate::hookup::PieceRef::own(&hookup.for_kind, "picture");
+    hookup.outputs.insert("image".to_string(), piece);
+    hookup
+}
+
+#[test]
+fn hookups_are_kept_beside_specialists_one_file_an_agent() {
+    let _trace = tracing_guard();
+    let (_temp, store) = initialized();
+    assert_eq!(store.load_hookups().unwrap(), vec![]);
+    store.save_specialist(&specialist("old")).unwrap();
+    store.save_hookup(&hookup("zeta")).unwrap();
+    store.save_hookup(&hookup("alpha")).unwrap();
+    std::fs::write(store.dir().join("agents").join("broken.toml"), "schema = 2").unwrap();
+    // Each list holds its own format, and neither hides the other.
+    assert_eq!(
+        store.load_hookups().unwrap(),
+        vec![hookup("alpha"), hookup("zeta")]
+    );
+    assert_eq!(store.load_specialists().unwrap(), vec![specialist("old")]);
+    let file = store.dir().join("agents").join("alpha.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("schema = 2\nid = \"alpha\"\n"), "{text}");
+    // An id names one file: a hookup takes a specialist's place, and back.
+    store.save_hookup(&hookup("old")).unwrap();
+    assert_eq!(store.load_specialists().unwrap(), vec![]);
+    store.save_specialist(&specialist("old")).unwrap();
+    assert_eq!(store.load_hookups().unwrap().len(), 2);
+    store.remove_specialist("alpha").unwrap();
+    assert!(!file.exists());
+    assert_eq!(store.load_hookups().unwrap(), vec![hookup("zeta")]);
+}
+
+#[test]
+fn hookups_wait_for_project_state_and_a_safe_id() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    assert_eq!(store.load_hookups().unwrap(), vec![]);
+    let error = store.save_hookup(&hookup("a")).unwrap_err();
+    assert_eq!(variant(&error), "NotInitialized");
+    let (_temp, store) = initialized();
+    let error = store.save_hookup(&hookup("../evil")).unwrap_err();
+    assert_eq!(variant(&error), "Invalid");
+    std::fs::write(store.dir().join("agents"), "").unwrap();
+    assert_eq!(variant(&store.load_hookups().unwrap_err()), "Io");
+}
+
+#[test]
+fn memory_hookups_share_their_ids_with_specialists() {
+    let store = MemoryStateStore::default();
+    store.save_hookup(&hookup("b")).unwrap();
+    store.save_hookup(&hookup("a")).unwrap();
+    assert_eq!(
+        store.load_hookups().unwrap(),
+        vec![hookup("a"), hookup("b")]
+    );
+    store.save_specialist(&specialist("a")).unwrap();
+    assert_eq!(store.load_hookups().unwrap(), vec![hookup("b")]);
+    store.save_hookup(&hookup("a")).unwrap();
+    assert_eq!(store.load_specialists().unwrap(), vec![]);
+    store.remove_specialist("a").unwrap();
+    store.remove_specialist("b").unwrap();
+    assert_eq!(store.load_hookups().unwrap(), vec![]);
+}
+
 #[test]
 fn conversations_are_listed_oldest_first_on_disk_and_in_memory() {
     let (_temp, store) = initialized();
