@@ -729,3 +729,112 @@ fn a_run_button_whose_program_is_missing_is_off_with_why_and_asks_again_on_a_pre
     assert_eq!(out.rechecks, ["command/test"]);
     assert!(out.runs.is_empty());
 }
+
+/// An agent's button above a table that picks the asset it works on, as
+/// an arrangement's `action` area compiles it: with `rest` among its
+/// params.
+fn make_panel(rest: &str) -> String {
+    format!(
+        "panel_id: make\ntitle: Make\nlayout: {{ single: list }}\nselections:\n  asset: {{ kind: brand_asset, default: first }}\nheader:\n  - controllers: [{{ pack: ctl.invoke, agent: maker, item: $asset, prompt: \"Work on {{{{item.title}}}}.\", label: Generate picture{rest} }}]\ncomponents:\n  - slot: list\n    component: view.table\n    bind: {{ items: [brand_asset] }}\n    props: {{ columns: [title] }}\n    controllers: [{{ pack: ctl.select, into: asset }}]\n"
+    )
+}
+
+/// The make button with the agent standing at `state`, its newest task
+/// titled `title` when the host knows it.
+fn standing_at(
+    state: Option<ActionState>,
+    title: Option<&str>,
+) -> egui_kittest::Harness<'static, Bench> {
+    let mut host = FakeHost::brand();
+    host.agents
+        .extend(state.map(|state| ("maker".to_owned(), state)));
+    host.agent_tasks
+        .extend(title.map(|title| ("maker".to_owned(), title.to_owned())));
+    harness(&make_panel(", status: true"), host, None)
+}
+
+#[test]
+fn a_make_button_says_where_its_agent_stands_when_its_own_work_is_not_going() {
+    // Nothing known of the agent: the button alone.
+    let h = standing_at(None, None);
+    assert!(!disabled(&h, "Generate picture"));
+    for words in [
+        BUSY_ELSEWHERE,
+        LAST_DONE,
+        LAST_FAILED,
+        LAST_STOPPED,
+        WAITING_YOU,
+    ] {
+        assert!(h.query_by_label(words).is_none(), "{words}");
+    }
+    // Each way it can stand, with no title for its task: a line of its
+    // own. The button stays on: what it starts is its own work.
+    let failed = ActionState::Failed {
+        reason: "The model refused the picture.".into(),
+    };
+    for (state, words) in [
+        (ActionState::Running, BUSY_ELSEWHERE),
+        (ActionState::Starting, BUSY_ELSEWHERE),
+        (ActionState::Waiting, WAITING_YOU),
+        (ActionState::Done, LAST_DONE),
+        (failed.clone(), LAST_FAILED),
+        (ActionState::Stopped, LAST_STOPPED),
+    ] {
+        let h = standing_at(Some(state), None);
+        assert!(h.query_by_label(words).is_some(), "{words}");
+        assert!(!disabled(&h, "Generate picture"), "{words}");
+        // Its work is not this button's to stop.
+        assert!(h.query_by_label(STOP).is_none(), "{words}");
+    }
+    // With its task's title, the task is named after how it stands.
+    for (state, words) in [
+        (ActionState::Running, "Working: Draw the logo"),
+        (ActionState::Waiting, "Waiting for you: Draw the logo"),
+        (ActionState::Done, "Done: Draw the logo"),
+        (failed.clone(), "Failed: Draw the logo"),
+        (ActionState::Stopped, "Stopped: Draw the logo"),
+    ] {
+        let h = standing_at(Some(state), Some("Draw the logo"));
+        assert!(h.query_by_label(words).is_some(), "{words}");
+    }
+    // Why it failed is on hover, and only then.
+    let mut h = standing_at(Some(failed), Some("Draw the logo"));
+    assert!(h.query_by_label("The model refused the picture.").is_none());
+    h.get_by_label("Failed: Draw the logo").hover();
+    h.run_ok();
+    assert!(h.query_by_label("The model refused the picture.").is_some());
+}
+
+#[test]
+fn a_button_s_own_work_is_said_before_where_its_agent_stands() {
+    // Its own press is going: that, with its Stop, and nothing of the
+    // agent's other work.
+    let mut host = FakeHost::brand();
+    host.agents.insert("maker".into(), ActionState::Done);
+    host.agent_tasks
+        .insert("maker".into(), "Draw the icon".into());
+    let own = ActionKey::agent("maker", vec!["brand_asset/honolulu".into()], None);
+    host.actions = vec![action(own, ActionState::Running)];
+    let h = harness(&make_panel(", status: true"), host, None);
+    assert!(h.query_by_label(RUNNING).is_some());
+    assert!(h.query_by_label(STOP).is_some());
+    assert!(h.query_by_label("Done: Draw the icon").is_none());
+}
+
+#[test]
+fn a_button_not_told_to_says_nothing_of_its_agent() {
+    // A panel file from before, or a piece's own button: as it was.
+    for rest in ["", ", status: false"] {
+        let mut host = FakeHost::brand();
+        host.agents.insert("maker".into(), ActionState::Running);
+        host.agent_tasks
+            .insert("maker".into(), "Draw the icon".into());
+        let h = harness(&make_panel(rest), host, None);
+        assert!(
+            h.query_by_label("Working: Draw the icon").is_none(),
+            "{rest}"
+        );
+        assert!(h.query_by_label(BUSY_ELSEWHERE).is_none(), "{rest}");
+        assert!(!disabled(&h, "Generate picture"), "{rest}");
+    }
+}

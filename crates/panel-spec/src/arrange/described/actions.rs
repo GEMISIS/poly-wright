@@ -10,7 +10,9 @@ pub(super) const ENTRIES: [ComponentInfo; 4] = [
         group: Group::Action,
         shows: "A button that starts an agent, written `action: <agent id>`. It sits above the \
                 panel, says the agent's name, and works on the picked item of a kind the agent \
-                makes a piece of.",
+                makes a piece of. Beside it, it says how its work goes and, when it has none \
+                going, where the agent stands: working on another task, waiting for you, or \
+                how its last task ended.",
         takes: &[],
         use_for: "An agent whose work is not one shown piece: one that works on a whole item, \
                   or on the project.",

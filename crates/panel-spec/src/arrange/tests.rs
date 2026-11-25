@@ -310,6 +310,7 @@ header:
         item: $frame
         label: Generate picture
         prompt: "Work on {{item.id}}."
+        status: true
         tip: Frame artist
 components:
   - slot: beat_list
@@ -758,6 +759,7 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
                 "prompt": "Work on {{item.title}}.",
                 "label": "Generate map",
                 "tip": "Level designer",
+                "status": true,
             }),
         ]
     );
@@ -1401,7 +1403,9 @@ fn an_agent_gets_one_button_for_each_piece_it_makes() {
     );
     assert_eq!(packs(part(&spec, "frame_image_2")), ["ctl.navigate"]);
     // A button above the panel works on the picked item of the first kind
-    // its agent makes a piece of that the panel shows, or on none.
+    // its agent makes a piece of that the panel shows, or on none, and
+    // says where its agent stands. A piece's own button says only how its
+    // own work goes.
     let header: Vec<Value> = spec
         .header
         .iter()
@@ -1417,12 +1421,14 @@ fn an_agent_gets_one_button_for_each_piece_it_makes() {
                 "prompt": "Work on {{item.id}}.",
                 "label": "Generate picture",
                 "tip": "Director",
+                "status": true,
             }),
             json!({
                 "pack": "ctl.invoke",
                 "agent": "screenwriter",
                 "prompt": "Start your work on this project.",
                 "label": "Screenwriter",
+                "status": true,
             }),
         ]
     );

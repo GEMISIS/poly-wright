@@ -36,6 +36,7 @@
 //! | `view-web` | `view.web` | `ctl.web_bridge` |
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
+//! | `make-status` | `view.table` under an agent's button that says where its agent stands (`status: true`, as an arrangement's `action` area compiles): working on a task the button did not start | `ctl.invoke` (header), `ctl.select` |
 //! | `view-gallery-tiles` | `view.gallery` (one tile set's sheet, as its tiles) | — |
 //! | `view-gallery-items` | `view.gallery` (tile sets as a list: one card each, the sheet whole over its name) | — |
 //! | `view-file` | `view.file` (a text file, a PDF, a file not made yet) | — |
@@ -144,6 +145,25 @@ fields:
             "    controllers: [ctl.field_edit]\n",
         );
         kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// An agent's button above a list, as an arrangement's `action` area
+/// compiles it, while the agent works on a task started elsewhere: the
+/// button says so beside it, with no status view on the panel.
+fn make_status() -> Scene {
+    Scene::script("make-status", |stage| {
+        let model = studio::model();
+        let yaml = "panel_id: assets-made\ntitle: \"Brand assets\"\nlayout: { single: list }\nselections:\n  asset: { kind: brand_asset, default: first }\nheader:\n  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, prompt: \"Work on {{item.title}}.\", label: Generate picture, tip: Brand Asset Maker, status: true }]\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [brand_asset] }\n    props: { columns: [title] }\n    controllers: [{ pack: ctl.select, into: asset }]\n";
+        kit::open(stage, model, &[yaml]);
+        let working = crate::fixtures::task(
+            "t1",
+            "Draw the spring banner",
+            "brand-asset-maker",
+            polywright_core::TaskStatus::Running { stage: None },
+            2,
+        );
+        stage.emit(polywright_core::Event::Tasks(vec![working]));
     })
 }
 
@@ -438,6 +458,7 @@ pub fn scenes() -> Vec<Scene> {
             ),
         ),
         tile_sets(),
+        make_status(),
         scene(
             "view-tile-grid",
             single(

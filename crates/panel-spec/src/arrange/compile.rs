@@ -812,8 +812,9 @@ impl<'a> Build<'a> {
 
     /// The `action` areas' buttons, above the panel: an agent's works on
     /// the picked item of the first kind it makes a piece of that the
-    /// panel has a selection for, a command's runs it. One for each, and a
-    /// problem for an id that is neither.
+    /// panel has a selection for, and says beside it where the agent
+    /// stands; a command's runs it. One for each, and a problem for an id
+    /// that is neither.
     fn actions(&mut self) {
         let model = self.model;
         for (id, at) in std::mem::take(&mut self.actions) {
@@ -851,6 +852,9 @@ impl<'a> Build<'a> {
                         ("prompt", Some(json!(prompt))),
                         ("label", Some(json!(label))),
                         ("tip", tip),
+                        // No part of the panel says where the agent
+                        // stands: its button does.
+                        ("status", Some(json!(true))),
                     ],
                 )
             } else if model.commands.iter().any(runs) {

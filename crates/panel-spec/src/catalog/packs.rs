@@ -258,6 +258,12 @@ pub fn packs() -> Vec<PackSpec> {
                                         when the label says what is done"
                     },
                     "halo": {"type": "number", "minimum": 0},
+                    "status": {
+                        "type": "boolean",
+                        "description": "Also say beside the button where its agent stands \
+                                        while the button's own work is not going: working on \
+                                        another task, waiting on you, how its last task ended"
+                    },
                     "pieces": {
                         "enum": ["remake", "missing", "add"],
                         "description": "With a slot of several pictures (a tile set's tiles): \
