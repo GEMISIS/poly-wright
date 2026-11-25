@@ -3,7 +3,7 @@
 //!
 //! | Scene | Component | Shows |
 //! |---|---|---|
-//! | `component-board` | `board` (`view.board`) | tasks in columns by their stage, a stage nothing is in, a task with no stage yet, one picked |
+//! | `component-board` | `board` (`view.board`) | tickets in columns by their stage, a stage nothing is in, a ticket with no stage yet, one picked |
 //! | `component-board-empty` | `board` | a kind with no items yet |
 //! | `component-chart` | `chart` (`view.chart`) | findings' effects over the years as marks placed by their year, and as bars with two series |
 //! | `component-chart-empty` | `chart` | findings with nothing measured yet: what is missing |
@@ -14,9 +14,9 @@ use super::{Scene, kit};
 use crate::model::Model;
 
 /// Work that moves through stages.
-const TASK: &str = r#"
-id: task
-name: Task
+const TICKET: &str = r#"
+id: ticket
+name: Ticket
 identity: [title]
 fields:
   type: object
@@ -28,22 +28,22 @@ fields:
     order: { type: integer }
 "#;
 
-/// A board of the tasks by stage, as `{list: task, as: board, by: stage}`
+/// A board of the tickets by stage, as `{list: ticket, as: board, by: stage}`
 /// compiles.
 fn board_panel() -> String {
     kit::single(
-        "tasks",
-        "Tasks",
+        "tickets",
+        "Tickets",
         "view.board",
-        "{ items: [task] }",
-        "    props: { by: stage, caption: title, fields: [owner, estimate], order: order }\n    controllers:\n      - { pack: ctl.select, into: task }\n      - { pack: ctl.field_edit, fields: [stage] }\n      - { pack: ctl.create, kind: task, select: task }\nselections:\n  task: { kind: task, default: first }\n",
+        "{ items: [ticket] }",
+        "    props: { by: stage, caption: title, fields: [owner, estimate], order: order }\n    controllers:\n      - { pack: ctl.select, into: ticket }\n      - { pack: ctl.field_edit, fields: [stage] }\n      - { pack: ctl.create, kind: ticket, select: ticket }\nselections:\n  ticket: { kind: ticket, default: first }\n",
     )
 }
 
-/// Tasks in three of their four stages, one with no stage yet.
+/// Tickets in three of their four stages, one with no stage yet.
 fn board() -> Scene {
     Scene::script("component-board", |stage| {
-        let model = Model::new(&[TASK]);
+        let model = Model::new(&[TICKET]);
         for (id, title, at, owner, estimate, order) in [
             ("brief", "Agree the brief with the client", Some("done"), "Ada", "2 days", 1),
             ("script", "Write the shooting script", Some("doing"), "Grace", "1 week", 1),
@@ -56,16 +56,16 @@ fn board() -> Scene {
             if let Some(at) = at {
                 fields["stage"] = json!(at);
             }
-            model.create("task", id, fields);
+            model.create("ticket", id, fields);
         }
         kit::open(stage, model, &[&board_panel()]);
     })
 }
 
-/// The same board before any task is made.
+/// The same board before any ticket is made.
 fn board_empty() -> Scene {
     Scene::script("component-board-empty", |stage| {
-        kit::open(stage, Model::new(&[TASK]), &[&board_panel()]);
+        kit::open(stage, Model::new(&[TICKET]), &[&board_panel()]);
     })
 }
 
