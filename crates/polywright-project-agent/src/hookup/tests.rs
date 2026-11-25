@@ -572,3 +572,124 @@ fn a_shape_is_read_from_a_blueprint_s_graph() {
         }
     );
 }
+
+#[test]
+fn a_piece_of_the_items_that_link_here_is_found_checked_and_derived() {
+    let kinds = movie();
+    let (beat, frame) = (kind_id("beat"), kind_id("frame"));
+    let at = |text: &str| -> PieceRef { text.parse().unwrap() };
+    // A beat's frames: the frames link to their beat, the beat to none.
+    let found = find(&kinds, &beat, &at("beat<frame.picture")).unwrap();
+    let through = Some((frame.clone(), "beat".to_owned()));
+    assert_eq!((found.listed, &found.back), (true, &through));
+    let said = found.said();
+    assert!(
+        said.starts_with("a list, the ") && said.ends_with(" of each `frame` that links here"),
+        "{said}"
+    );
+    // The link of theirs that leads here may be said.
+    let named = find(&kinds, &beat, &at("beat<frame.beat.picture")).unwrap();
+    assert_eq!(named.back, through);
+    // What is wrong says what is valid.
+    let refusal = |text: &str| find(&kinds, &beat, &at(text)).unwrap_err();
+    let unknown = refusal("beat<ghost.picture");
+    assert!(
+        unknown.starts_with("this project has no kind `ghost`; its kinds are "),
+        "{unknown}"
+    );
+    assert_eq!(
+        refusal("beat<character.reference"),
+        "`character` has no link to `beat`, so no `character` links to the picked `beat` and \
+         `beat<character.reference` reads nothing: name a kind that links to `beat`"
+    );
+    assert_eq!(
+        refusal("beat<frame.location.picture"),
+        "`frame` has no link `location` to `beat` for `beat<frame.location.picture` to follow \
+         back; its links to `beat` are beat"
+    );
+    let pieceless = refusal("beat<frame.nope");
+    assert!(
+        pieceless.starts_with("`frame` has no piece `nope`; it has "),
+        "{pieceless}"
+    );
+    // A kind with two links here has to say which.
+    let twice = catalog(vec![
+        json!({"id": "beat", "name": "Beat"}),
+        json!({
+            "id": "frame", "name": "Frame",
+            "parts": [{"name": "picture", "accepts": ["image/*"]}],
+            "refs": [
+                {"name": "beat", "kind": "beat"},
+                {"name": "echoes", "kind": "beat", "many": true},
+            ],
+        }),
+    ]);
+    assert_eq!(
+        find(&twice, &beat, &at("beat<frame.picture")).unwrap_err(),
+        "`frame` links to `beat` through beat, echoes: say which, as \
+         `beat<frame.<link>.picture`"
+    );
+    let echoes = find(&twice, &beat, &at("beat<frame.echoes.picture")).unwrap();
+    assert_eq!(echoes.back, Some((frame, "echoes".to_owned())));
+
+    // It fills a list input, never a single one, and nothing lands there.
+    let registry = MimeRegistry::builtin();
+    let shape = BlueprintShape {
+        name: "clip".to_owned(),
+        inputs: vec![
+            input("frames", list(file(&["image/*"])), true),
+            input("cover", file(&["image/*"]), false),
+        ],
+        artifacts: vec![artifact("clip", "video/mp4", true)],
+        answer_fields: Vec::new(),
+    };
+    let mut hookup =
+        polywright_core::hookup::Hookup::new("clip-maker", "Clip maker", "clip", beat.clone());
+    hookup.inputs = [("frames".to_owned(), at("beat<frame.picture"))].into();
+    hookup.outputs = [("clip".to_owned(), at("beat.clip"))].into();
+    assert_eq!(
+        check(&hookup, &shape, &kinds, &registry),
+        Vec::<String>::new()
+    );
+    hookup
+        .inputs
+        .insert("cover".to_owned(), at("beat<frame.picture"));
+    hookup
+        .outputs
+        .insert("clip".to_owned(), at("beat<frame.picture"));
+    let problems = check(&hookup, &shape, &kinds, &registry);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(
+        problems[0].starts_with(
+            "the input `cover` takes a file (image/*), and `beat<frame.picture` is a list, the "
+        ),
+        "{problems:?}"
+    );
+    assert_eq!(
+        problems[1],
+        "the output `clip` can't land on `beat<frame.picture`: an output lands on a piece of \
+         the picked item, written `beat.<piece>`"
+    );
+
+    // An input named as a piece of the one kind whose items link here is
+    // wired to it; with two such kinds, neither is taken.
+    let shape = BlueprintShape {
+        name: "clip".to_owned(),
+        inputs: vec![input("picture", list(file(&["image/*"])), false)],
+        ..BlueprintShape::default()
+    };
+    let derived = derive("clip-maker", "Clip maker", &shape, &beat, &kinds, &registry);
+    assert_eq!(
+        derived.inputs.get("picture"),
+        Some(&at("beat<frame.picture"))
+    );
+    let picture = json!({"name": "picture", "accepts": ["image/*"]});
+    let link = json!({"name": "beat", "kind": "beat"});
+    let two = catalog(vec![
+        json!({"id": "beat", "name": "Beat"}),
+        json!({"id": "frame", "name": "Frame", "parts": [picture], "refs": [link]}),
+        json!({"id": "still", "name": "Still", "parts": [picture], "refs": [link]}),
+    ]);
+    let derived = derive("clip-maker", "Clip maker", &shape, &beat, &two, &registry);
+    assert_eq!(derived.inputs.get("picture"), None);
+}

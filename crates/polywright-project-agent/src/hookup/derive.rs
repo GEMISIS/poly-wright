@@ -37,7 +37,9 @@ pub fn derive(
 ///
 /// - an input no piece or fixed value fills takes the picked kind's piece
 ///   of the same name, when its type fits; else the piece of that name one
-///   link away, when exactly one link has one that fits;
+///   link away, when exactly one link has one that fits; else that piece of
+///   the items that link to the picked kind (`beat<frame.image`), when
+///   exactly one kind's items have one that fits;
 /// - an artifact that lands nowhere takes the picked kind's file piece of
 ///   the same name, when it accepts the artifact's type; else the only
 ///   file piece that does and that no other output lands on.
@@ -91,13 +93,23 @@ fn input_piece(
     if fills(&own, input, catalog, registry) {
         return Some(own);
     }
-    let mut linked = kind
+    let linked: Vec<PieceRef> = kind
         .refs
         .iter()
         .map(|link| PieceRef::linked(&kind.id, &link.name, &input.name))
-        .filter(|at| fills(at, input, catalog, registry));
-    let first = linked.next()?;
-    linked.next().is_none().then_some(first)
+        .filter(|at| fills(at, input, catalog, registry))
+        .collect();
+    // Then the piece of that name of the items that link to this kind,
+    // when one kind's do.
+    let others = catalog.kinds().into_iter();
+    let back: Vec<PieceRef> = others
+        .map(|other| PieceRef::linking(&kind.id, &other.id, None, &input.name))
+        .filter(|at| fills(at, input, catalog, registry))
+        .collect();
+    match (linked.as_slice(), back.as_slice()) {
+        ([one], _) | ([], [one]) => Some(one.clone()),
+        _ => None,
+    }
 }
 
 /// The piece `artifact` lands on for items of `kind`, given what `wired`

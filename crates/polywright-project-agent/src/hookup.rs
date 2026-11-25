@@ -12,6 +12,9 @@
 //! - [`fill()`] reads a picked item's pieces into typed input values and
 //!   the files that go with them ([`Filled`]).
 //!
+//! [`preset()`] puts the first two together for the common agent: one
+//! block, a kind and the piece its file lands on.
+//!
 //! # Which piece an input takes
 //!
 //! | Input | Piece |
@@ -26,12 +29,14 @@
 //! | `list` of `text` | a list of lines, tags |
 //! | `list` of `record` | rows, data |
 //! | `list` of `file` or `path` | a slot of many files |
-//! | `list` of anything | that piece of the items a link to many gives |
+//! | `list` of anything | that piece of the items a link to many gives, or of the items that link to the picked one (`beat<frame.image`) |
 //!
 //! A `model` or `blueprint` input takes no piece: it is fixed in `[with]`
 //! or left to whoever starts the run. A piece reached through a link to
 //! one item counts as the item's own; through a link to many it is a list,
-//! in the linked items' order.
+//! in the linked items' order. A piece of the items that link to the
+//! picked one is always a list, in those items' order, however many there
+//! are.
 
 use leviath_core::mime::{MimeRegistry, MimeType};
 use panel_spec::piece::{DataType, Piece};
@@ -43,6 +48,7 @@ use serde_json::Value;
 pub mod check;
 pub mod derive;
 pub mod fill;
+pub mod preset;
 pub mod request;
 
 pub use check::check;
@@ -51,6 +57,7 @@ pub use fill::{
     Asked, FileContent, Filled, FilledFile, FilledInput, LeftOut, MAX_BYTES, MAX_FILES, Project,
     fill,
 };
+pub use preset::{Preset, preset};
 
 /// What a blueprint declares, as far as a hookup cares: its typed inputs,
 /// its artifacts and the fields of its answer.
@@ -237,18 +244,62 @@ pub struct ArtifactDecl {
 pub(crate) struct Found {
     /// The piece: the picked kind's own, or the linked kind's.
     pub(crate) piece: Piece,
-    /// Whether it is reached through a link to many items, so it gives a
-    /// list.
+    /// Whether it is reached through a link to many items, or from the
+    /// items that link to the picked one, so it gives a list.
     pub(crate) listed: bool,
+    /// For a piece of the items that link to the picked one
+    /// (`beat<frame.image`): their kind, and the link of theirs that leads
+    /// to it.
+    pub(crate) back: Option<(KindId, String)>,
 }
 
 impl Found {
     /// What it gives, in the words a refusal uses.
     pub(crate) fn said(&self) -> String {
-        match self.listed {
-            true => format!("a list, the {} of each linked item", self.piece.data.said()),
-            false => self.piece.data.said(),
+        let piece = self.piece.data.said();
+        match (self.listed, &self.back) {
+            (_, Some((from, _))) => format!("a list, the {piece} of each `{from}` that links here"),
+            (true, None) => format!("a list, the {piece} of each linked item"),
+            (false, None) => piece,
         }
+    }
+}
+
+/// The kind whose items `at` reads from, and the link of theirs that leads
+/// to the picked kind `kind`, for a piece of the items that link to the
+/// picked one; `from` is that kind's id. The message says what is wrong
+/// and what is valid: no such kind, no link of it to the picked kind, a
+/// link named that is none of those, or several with none named.
+fn back_link<'a>(
+    catalog: &'a KindCatalog,
+    kind: &KindDef,
+    (at, from): (&PieceRef, &KindId),
+) -> Result<(&'a KindDef, String), String> {
+    let picked = &kind.id;
+    let other = self::picked(catalog, from)?;
+    let links = other.refs.iter();
+    let leading: Vec<String> = links
+        .filter(|def| def.kind.as_ref() == Some(picked))
+        .map(|def| def.name.clone())
+        .collect();
+    match (&at.link, leading.as_slice()) {
+        (Some(link), _) if leading.contains(link) => Ok((other, link.clone())),
+        (Some(link), _) => Err(format!(
+            "`{from}` has no link `{link}` to `{picked}` for `{at}` to follow back; its links to \
+             `{picked}` are {}",
+            listing(&leading, "none")
+        )),
+        (None, [only]) => Ok((other, only.clone())),
+        (None, []) => Err(format!(
+            "`{from}` has no link to `{picked}`, so no `{from}` links to the picked `{picked}` \
+             and `{at}` reads nothing: name a kind that links to `{picked}`"
+        )),
+        (None, _) => Err(format!(
+            "`{from}` links to `{picked}` through {}: say which, as \
+             `{picked}<{from}.<link>.{}`",
+            leading.join(", "),
+            at.piece
+        )),
     }
 }
 
@@ -310,11 +361,20 @@ pub(crate) fn find(
         ));
     }
     let kind = picked(catalog, for_kind)?;
+    if let Some(from) = &at.back {
+        let (other, link) = back_link(catalog, kind, (at, from))?;
+        return Ok(Found {
+            piece: piece_of(other, &at.piece)?,
+            listed: true,
+            back: Some((from.clone(), link)),
+        });
+    }
     let Some(link) = &at.link else {
         let piece = piece_of(kind, &at.piece)?;
         return Ok(Found {
             piece,
             listed: false,
+            back: None,
         });
     };
     let Some(def) = kind.refs.iter().find(|def| def.name == *link) else {
@@ -334,6 +394,7 @@ pub(crate) fn find(
     Ok(Found {
         piece: piece_of(linked, &at.piece)?,
         listed: def.many,
+        back: None,
     })
 }
 

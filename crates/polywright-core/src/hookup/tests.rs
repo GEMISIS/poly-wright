@@ -198,17 +198,58 @@ fn a_piece_is_named_by_its_kind_and_at_most_one_link() {
         "frame. shot",
         "Frame.shot",
         "a.b.c.d",
+        // The reverse form: a kind on each side of one `<`, then a piece.
+        "beat<",
+        "<frame.image",
+        "beat<frame",
+        "beat<frame.a.b.c",
+        "beat<frame<shot.image",
+        "act.beat<frame.image",
+        "Beat<frame.image",
+        "beat<Frame.image",
+        "beat <frame.image",
     ] {
         let error = bad.parse::<PieceRef>().unwrap_err();
         assert_eq!(
             error,
             format!(
-                "`{bad}` doesn't name a piece: write kind.piece, such as frame.shot, or \
-                 kind.link.piece for a piece one link away, such as frame.beat.summary"
+                "`{bad}` doesn't name a piece: write kind.piece, such as frame.shot; \
+                 kind.link.piece for a piece one link away, such as frame.beat.summary; or \
+                 kind<other.piece for that piece of every item of another kind that links to \
+                 this one, such as beat<frame.image"
             )
         );
     }
     assert!(PieceRef::try_from("nope".to_owned()).is_err());
+}
+
+#[test]
+fn a_piece_of_the_items_that_link_to_the_picked_one_is_written_with_an_arrow() {
+    let (beat, frame) = (kind("beat"), kind("frame"));
+    let frames: PieceRef = "beat<frame.image".parse().unwrap();
+    assert_eq!(frames, PieceRef::linking(&beat, &frame, None, "image"));
+    assert_eq!(
+        (
+            frames.kind.as_str(),
+            frames.back.as_ref(),
+            frames.link.as_deref()
+        ),
+        ("beat", Some(&frame), None)
+    );
+    assert_eq!(frames.to_string(), "beat<frame.image");
+    // With the link of theirs that leads here said, when they have several.
+    let through: PieceRef = "beat<frame.scene.image".parse().unwrap();
+    assert_eq!(
+        through,
+        PieceRef::linking(&beat, &frame, Some("scene"), "image")
+    );
+    assert_eq!(String::from(through), "beat<frame.scene.image");
+    // It is kept in a hookup's file as it is written.
+    let mut hookup = Hookup::new("clip-maker", "Clip maker", "polywright-make-video", beat);
+    hookup.inputs = [("frames".to_owned(), frames)].into();
+    let text = hookup.to_toml();
+    assert!(text.contains("frames = \"beat<frame.image\"\n"), "{text}");
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
 }
 
 #[test]

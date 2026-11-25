@@ -88,9 +88,10 @@ impl Service {
                 return result.notes.push(problem);
             }
         };
-        if let Some(workspace) = self.lander.find(&record.id) {
+        let workspace = self.lander.find(&record.id).into_iter();
+        workspace.for_each(|workspace| {
             clear_copies(&workspace.dir, &self.project.root, &handed.artifacts);
-        }
+        });
         for (name, piece) in &hooked.outputs {
             let Some(file) = handed.artifact(name) else {
                 result.notes.push(format!(

@@ -19,6 +19,7 @@
 //!   Nothing but declared inputs goes with it: no context tools, and no
 //!   context block the blueprint has no input for.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -120,14 +121,11 @@ fn aim(
     });
     let fills = |piece: &String| args.slot.as_ref().is_none_or(|slot| slot == piece);
     let (mut outputs, mut makes, mut pieces) =
-        (HookedRun::default().outputs, Vec::new(), Vec::new());
+        (HookedRun::default().outputs, BTreeSet::new(), Vec::new());
     for (artifact, piece) in landed {
         pieces.push(piece.clone());
         if fills(&piece) {
-            let made = family(&artifact.mime);
-            if !makes.contains(&made) {
-                makes.push(made);
-            }
+            makes.insert(family(&artifact.mime));
             outputs.insert(artifact.name.clone(), piece);
         }
     }
@@ -142,7 +140,7 @@ fn aim(
         (Some(only), None) => Some(only.clone()),
         _ => None,
     };
-    plan.makes = makes;
+    plan.makes = makes.into_iter().collect();
     let note = shape.input("note");
     Ok(Aim {
         plan,
@@ -302,12 +300,10 @@ impl Service {
         let links: Vec<&String> = links.filter_map(|at| at.link.as_ref()).collect();
         let item = self.item(&aim.target).ok().flatten();
         let refs = item.iter().flat_map(|item| &item.refs);
-        for linked in refs.filter(|to| links.contains(&&to.name)) {
-            let key = linked.key();
-            if !aim.plan.from.contains(&key) {
-                aim.plan.from.push(key);
-            }
-        }
+        let linked = refs.filter(|to| links.contains(&&to.name));
+        let handed = std::mem::take(&mut aim.plan.from).into_iter();
+        let from: BTreeSet<ItemKey> = handed.chain(linked.map(|to| to.key())).collect();
+        aim.plan.from = from.into_iter().collect();
         let root = &self.project.root;
         let (inputs, attachments) = request::request(&filled, &shape, copy, root);
         Ok(Handed {

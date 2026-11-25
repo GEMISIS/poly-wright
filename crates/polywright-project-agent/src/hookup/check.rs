@@ -154,7 +154,7 @@ fn check_outputs(
             ));
             continue;
         }
-        if at.link.is_some() {
+        if at.link.is_some() || at.back.is_some() {
             problems.push(format!(
                 "the output `{name}` can't land on `{at}`: an output lands on a piece of the \
                  picked item, written `{}.<piece>`",

@@ -819,3 +819,111 @@ fn a_merged_away_item_and_an_empty_link_give_nothing() {
     assert_eq!(asked.clone(), asked);
     assert!(format!("{asked:?}").contains("task"));
 }
+
+#[test]
+fn the_pieces_of_the_items_that_link_to_the_picked_one_come_in_the_items_order() {
+    let world = World::new();
+    let beat = world.item("beat/b1", json!({"title": "Dawn"}), vec![], &[]);
+    let other = world.item("beat/b2", json!({"title": "Dusk"}), vec![], &[]);
+    let empty = world.item("beat/b3", json!({"title": "Night"}), vec![], &[]);
+    // The beat's frames, saved out of order: three that say where they
+    // come, one that doesn't, and one with no picture yet. A frame of
+    // another beat, and one merged away, are none of them.
+    let frame = |id: &str, fields: serde_json::Value, of: &str, drawn: bool| {
+        let path = format!("frame/{id}.png");
+        let picture = world.part("picture", &path, "image/png", id.as_bytes());
+        let parts = match drawn {
+            true => vec![picture],
+            false => vec![],
+        };
+        world.item(&format!("frame/{id}"), fields, parts, &[("beat", of)])
+    };
+    frame(
+        "wide",
+        json!({"title": "Wide", "order": 2}),
+        "beat/b1",
+        true,
+    );
+    frame(
+        "close",
+        json!({"title": "Close", "order": 1}),
+        "beat/b1",
+        true,
+    );
+    frame("end", json!({"title": "End", "order": 3}), "beat/b1", true);
+    frame("zoom", json!({"title": "Zoom"}), "beat/b1", true);
+    frame("aside", json!({"title": "Aside"}), "beat/b1", true);
+    frame(
+        "blank",
+        json!({"title": "Blank", "order": 0}),
+        "beat/b1",
+        false,
+    );
+    frame(
+        "dusk",
+        json!({"title": "Dusk", "order": 1}),
+        "beat/b2",
+        true,
+    );
+    let mut old = ItemRecord::new(kind_id("frame"), ItemId("old".to_owned()));
+    old.tombstone = Some(ItemKey::parse("frame/wide").unwrap());
+    old.refs = vec![ItemRef {
+        name: "beat".to_owned(),
+        kind: beat.kind.clone(),
+        id: beat.id.clone(),
+    }];
+    world.items.save_item(&old).unwrap();
+    let shape = BlueprintShape {
+        name: "clip".to_owned(),
+        inputs: vec![
+            input("frames", list(file(&["image/*"])), true),
+            input("titles", list(InputKind::Text), false),
+        ],
+        ..BlueprintShape::default()
+    };
+    let mut hookup = Hookup::new("clip-maker", "Clip maker", "clip", kind_id("beat"));
+    hookup.inputs = wires(&[
+        ("frames", "beat<frame.picture"),
+        ("titles", "beat<frame.beat.title"),
+    ]);
+    let asked = Asked::default();
+    let filled = fill(&hookup, &shape, &world.project(), &beat, &asked).unwrap();
+    // By their order, then the ones that say none, by id.
+    assert_eq!(
+        values(&filled),
+        vec![
+            (
+                "frames",
+                &texts(&["close.png", "wide.png", "end.png", "aside.png", "zoom.png"])
+            ),
+            (
+                "titles",
+                &texts(&["Blank", "Close", "Wide", "End", "Aside", "Zoom"])
+            ),
+        ]
+    );
+    let captions: Vec<&str> = filled.files.iter().map(|f| f.caption.as_str()).collect();
+    assert_eq!(captions[0], "frame/close: its picture");
+    // Another beat gets its own frame alone.
+    let filled = fill(&hookup, &shape, &world.project(), &other, &asked).unwrap();
+    assert_eq!(values(&filled)[0], ("frames", &texts(&["dusk.png"])));
+    // A beat no frame links to has nothing for the frames it requires.
+    assert_eq!(
+        fill(&hookup, &shape, &world.project(), &empty, &asked),
+        Err(vec![
+            "beat/b3 has nothing in `beat<frame.picture` for the required input `frames`"
+                .to_owned()
+        ])
+    );
+    // Frames that can't be read are a problem said, never an empty list.
+    let items = world.temp.path().join(".polywright/items");
+    std::fs::remove_dir_all(items.join("frame")).unwrap();
+    std::fs::write(items.join("frame"), "not a folder").unwrap();
+    let problems = fill(&hookup, &shape, &world.project(), &beat, &asked).unwrap_err();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.starts_with("PolyWright couldn't read the `frame` items: ")),
+        "{problems:?}"
+    );
+}

@@ -26,8 +26,10 @@
 //! image = "frame.image"
 //! ```
 //!
-//! A piece is named by a [`PieceRef`]: `kind.piece`, or `kind.link.piece`
-//! for a piece of the items one link away. Nothing reaches deeper.
+//! A piece is named by a [`PieceRef`]: `kind.piece`; `kind.link.piece` for
+//! a piece of the items one link away; or `kind<other.piece` for a piece
+//! of the `other` items that link to the picked one, such as the frames of
+//! a beat. Nothing reaches deeper.
 //!
 //! This module holds the file and its grammar only. Whether a hookup is
 //! sound against a project's kinds and a blueprint, and what an item's
@@ -56,13 +58,37 @@ pub const CONVENTIONAL_INPUTS: [&str; 4] = ["task", "note", "spec", "focus"];
 /// artifact has that name.
 pub const ANSWER: &str = "answer";
 
-/// A piece of a kind, or of the items one link away from it.
+/// A piece of a kind, or of the items one link away from it, in either
+/// direction.
+///
+/// It is written one of four ways, each starting with the kind an item is
+/// picked from:
+///
+/// | Written | Read as |
+/// |---|---|
+/// | `frame.shot` | the `shot` piece of the picked `frame` |
+/// | `frame.beat.summary` | the `summary` piece of the items the picked `frame` links to through its link `beat` |
+/// | `beat<frame.image` | the `image` piece of every `frame` that links to the picked `beat`, in the frames' order |
+/// | `beat<frame.scene.image` | the same, counting only the frames that link to the beat through their link `scene` |
+///
+/// The `<` reads "from the items that link here": what stands after it is
+/// a kind whose items link to the picked one, then, when that kind has
+/// more than one link to it, which link. With one such link the short
+/// form says it all. A piece reached that way is always a list, since any
+/// number of items may link to one: the items that say where they come
+/// (their `order` field) first, by it, then the others by id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct PieceRef {
     /// The kind an item is picked from.
     pub kind: KindId,
-    /// The link followed first, when the piece is one link away.
+    /// The kind whose items the piece is read from, when they are the
+    /// items that link to the picked one (`beat<frame.image`); `None` when
+    /// the piece is the picked item's, or of the items it links to.
+    pub back: Option<KindId>,
+    /// The link followed, when the piece is one link away: a link of the
+    /// picked kind, or with [`PieceRef::back`], the link of that kind that
+    /// leads to the picked one.
     pub link: Option<String>,
     /// The piece: a field, a file slot, or (never usable as a value) a link.
     pub piece: String,
@@ -73,6 +99,7 @@ impl PieceRef {
     pub fn own(kind: &KindId, piece: &str) -> Self {
         Self {
             kind: kind.clone(),
+            back: None,
             link: None,
             piece: piece.to_owned(),
         }
@@ -82,7 +109,20 @@ impl PieceRef {
     pub fn linked(kind: &KindId, link: &str, piece: &str) -> Self {
         Self {
             kind: kind.clone(),
+            back: None,
             link: Some(link.to_owned()),
+            piece: piece.to_owned(),
+        }
+    }
+
+    /// The piece `piece` of every `from` item that links to the picked
+    /// `kind` item: through `link` of theirs when one is named, else
+    /// through the one link `from` has to `kind`.
+    pub fn linking(kind: &KindId, from: &KindId, link: Option<&str>, piece: &str) -> Self {
+        Self {
+            kind: kind.clone(),
+            back: Some(from.clone()),
+            link: link.map(str::to_owned),
             piece: piece.to_owned(),
         }
     }
@@ -91,29 +131,42 @@ impl PieceRef {
 impl FromStr for PieceRef {
     type Err = String;
 
-    /// `kind.piece` or `kind.link.piece`; the message says what is valid.
+    /// One of the four forms ([`PieceRef`]); the message says what is
+    /// valid.
     fn from_str(text: &str) -> Result<Self, String> {
         let refused = || {
             format!(
-                "`{text}` doesn't name a piece: write kind.piece, such as frame.shot, or \
-                 kind.link.piece for a piece one link away, such as frame.beat.summary"
+                "`{text}` doesn't name a piece: write kind.piece, such as frame.shot; \
+                 kind.link.piece for a piece one link away, such as frame.beat.summary; or \
+                 kind<other.piece for that piece of every item of another kind that links to \
+                 this one, such as beat<frame.image"
             )
         };
-        let names: Vec<&str> = text.split('.').collect();
-        if names
-            .iter()
-            .any(|name| name.trim() != *name || name.is_empty())
-        {
+        // `picked<other...`: what follows is read from the items that link
+        // to the picked one.
+        let (picked, path) = match text.split_once('<') {
+            Some((picked, path)) => (Some(picked), path),
+            None => (None, text),
+        };
+        let names: Vec<&str> = path.split('.').collect();
+        let bad =
+            |name: &&str| name.trim() != *name || name.is_empty() || name.contains(['<', '.']);
+        if picked.iter().chain(&names).any(bad) {
             return Err(refused());
         }
-        let (kind, link, piece) = match names.as_slice() {
-            [kind, piece] => (kind, None, piece),
-            [kind, link, piece] => (kind, Some((*link).to_owned()), piece),
+        let (first, link, piece) = match names.as_slice() {
+            [first, piece] => (first, None, piece),
+            [first, link, piece] => (first, Some((*link).to_owned()), piece),
             _ => return Err(refused()),
         };
-        let kind = KindId::new(kind).map_err(|_| refused())?;
+        let kind_of = |name: &str| KindId::new(name).map_err(|_| refused());
+        let (kind, back) = match picked {
+            Some(picked) => (kind_of(picked)?, Some(kind_of(first)?)),
+            None => (kind_of(first)?, None),
+        };
         Ok(Self {
             kind,
+            back,
             link,
             piece: (*piece).to_owned(),
         })
@@ -136,10 +189,10 @@ impl From<PieceRef> for String {
 
 impl fmt::Display for PieceRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.link {
-            Some(link) => write!(f, "{}.{link}.{}", self.kind, self.piece),
-            None => write!(f, "{}.{}", self.kind, self.piece),
-        }
+        let back = self.back.as_ref().map(|back| format!("<{back}"));
+        let link = self.link.as_ref().map(|link| format!(".{link}"));
+        let (back, link) = (back.unwrap_or_default(), link.unwrap_or_default());
+        write!(f, "{}{back}{link}.{}", self.kind, self.piece)
     }
 }
 

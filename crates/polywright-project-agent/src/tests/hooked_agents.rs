@@ -325,12 +325,28 @@ fn a_hooked_agent_starts_its_block_by_name_with_typed_inputs_and_lands_its_artif
 
 #[test]
 fn on_a_leviath_that_keeps_no_blueprints_the_block_s_graph_is_sent_with_the_same_inputs() {
-    let mut h = asked(rig(dispatch("frame-artist", "shot/opening")));
+    // This frame artist's task is a piece of the shot: what the dispatch
+    // says in words is then the note for this run.
+    let rig = rig(dispatch("frame-artist", "shot/opening"));
+    let mut hookup = frame_artist();
+    hookup.inputs.remove("context");
+    hookup
+        .inputs
+        .insert("task".to_string(), "shot.title".parse().unwrap());
+    rig.store.inner.save_hookup(&hookup).unwrap();
+    let mut h = asked(rig);
     let task = h.task_started();
     let request = h.rig.backend.started_task(&task);
     assert_eq!(request.blueprint, None);
     assert_eq!(request.graph["entry"], json!("prepare"));
     assert_eq!(request.graph.get(HOOKED_KEY), None);
+    assert_eq!(
+        (input(&request, "task"), input(&request, "note")),
+        (
+            Some(InputValue::text("The opening")),
+            Some(InputValue::text("Draw this shot's frame"))
+        )
+    );
     assert_eq!(
         input(&request, "references"),
         Some(InputValue::files(&["mira.png"]))
@@ -950,6 +966,101 @@ fn a_piece_that_leads_to_no_one_kind_is_neither_read_nor_made() {
     };
     assert_eq!(seen.consumes, vec![title]);
     assert_eq!((seen.id.as_str(), seen.read_only), ("frame-artist", false));
+}
+
+/// An installed blueprint that films a clip from pictures, in the order
+/// they are given.
+fn clip_maker() -> Value {
+    json!({
+        "title": "Clip maker",
+        "entry": "film",
+        "inputs": [
+            task_input(),
+            {"name": "frames", "required": true, "binds": [{"region": "frames"}],
+             "type": {"kind": "list", "item": {"kind": "file", "accepts": ["image/*"]}}},
+        ],
+        "layout": layout(vec![
+            pinned("task"),
+            taking("frames", "image/*"),
+            json!({"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 40}, "budget": "30%"}),
+        ]),
+        "stages": [
+            {"name": "film", "mode": "output", "allow_complete": true,
+             "require_output": true, "tools": ["submit_output"],
+             "model": {"models": [{"model": "muse-spark-1.3"}]},
+             "output": {"format": "markdown",
+                        "artifacts": [{"name": "clip", "mime_type": "video/*", "required": true}]}},
+        ],
+        "edges": [],
+    })
+}
+
+#[test]
+fn a_clip_maker_is_handed_the_frames_that_link_to_its_beat_in_the_frames_order() {
+    let rig = rig(json!({
+        "specialist": "clip-maker",
+        "title": "Film the beat",
+        "task": "Film this beat from its frames",
+        "target": "beat/dawn",
+    }));
+    rig.backend.inner.keep_blueprints();
+    let manifest = blueprints::saved_manifest("clip-maker", "1", "Films a clip.", &clip_maker());
+    rig.backend
+        .inner
+        .seed_blueprint("clip-maker", &manifest.unwrap());
+    let kinds = [
+        "id = \"beat\"\nname = \"Beat\"\n[[parts]]\nname = \"clip\"\naccepts = [\"video/*\"]\n",
+        "id = \"frame\"\nname = \"Frame\"\n\
+         fields = { type = \"object\", properties = { order = { type = \"integer\" } } }\n\
+         [[parts]]\nname = \"picture\"\naccepts = [\"image/*\"]\n\
+         [[refs]]\nname = \"beat\"\nkind = \"beat\"\n",
+    ];
+    for kind in kinds {
+        let kind: KindDef = toml::from_str(kind).unwrap();
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let store = &rig.store.inner;
+    store.save_item(&item("beat/dawn")).unwrap();
+    // Saved out of order: the frames say where they come.
+    for (id, order) in [("wave", 2), ("lamp", 1), ("gull", 3)] {
+        let path = format!("art/{id}.png");
+        std::fs::write(rig.project.root.join(&path), png()).unwrap();
+        let mut frame = item(&format!("frame/{id}"));
+        frame.fields.insert("order".to_string(), json!(order));
+        frame
+            .parts
+            .push(part("picture", &path, "image/png", &png()));
+        frame.refs = vec![link("beat", "beat/dawn")];
+        store.save_item(&frame).unwrap();
+    }
+    let hookup: Hookup = toml::from_str(
+        "schema = 2\nid = \"clip-maker\"\nname = \"Clip maker\"\nblueprint = \"clip-maker\"\n\
+         for = \"beat\"\n[inputs]\nframes = \"beat<frame.picture\"\n\
+         [outputs]\nclip = \"beat.clip\"\n",
+    )
+    .unwrap();
+    store.save_hookup(&hookup).unwrap();
+    let mut h = asked(rig);
+    let task = h.task_started();
+    let request = h.rig.backend.started_task(&task);
+    assert_eq!(
+        input(&request, "frames"),
+        Some(InputValue::files(&["lamp.png", "wave.png", "gull.png"]))
+    );
+    let placed: Vec<(&str, Option<&str>)> = request
+        .attachments
+        .iter()
+        .map(|file| (file.name.as_str(), file.region.as_deref()))
+        .collect();
+    assert_eq!(
+        placed,
+        vec![
+            ("lamp.png", Some("frames")),
+            ("wave.png", Some("frames")),
+            ("gull.png", Some("frames")),
+        ]
+    );
+    h.stop();
 }
 
 /// What the service warned of since the last call.

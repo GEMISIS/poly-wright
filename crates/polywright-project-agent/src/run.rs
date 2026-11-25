@@ -81,12 +81,14 @@ pub(crate) fn reports(record: &TaskRecord) -> bool {
 
 /// The kind and piece `at` reads or fills, as the parts of PolyWright that
 /// ask only what an agent works from and makes name one: the picked
-/// kind's own piece, or the piece of the kind a link leads to. `None` when
-/// the link is not one of `catalog`'s, or leads to no one kind.
+/// kind's own piece, the piece of the kind a link leads to, or the piece of
+/// the kind whose items link back. `None` when the link is not one of
+/// `catalog`'s, or leads to no one kind.
 fn named(at: &PieceRef, catalog: &KindCatalog) -> Option<KindRef> {
-    let kind = match &at.link {
-        None => at.kind.clone(),
-        Some(link) => {
+    let kind = match (&at.back, &at.link) {
+        (Some(back), _) => back.clone(),
+        (None, None) => at.kind.clone(),
+        (None, Some(link)) => {
             let picked = catalog.get(at.kind.as_str())?;
             let link = picked.refs.iter().find(|def| def.name == *link)?;
             link.kind.clone()?
