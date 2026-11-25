@@ -12,11 +12,16 @@
 //! [`Service::decide_kind`] is the one way in ([`Service::decide_kinds`]
 //! for kinds saved together): it chooses for every undecided piece of a
 //! kind, many at once, and writes what was chosen as one change to the
-//! kind. It is called for a kind someone asked to be
-//! decided ([`polywright_core::Command::DecideKind`]) and for kinds saved
-//! with nobody choosing; a kind editor, when there is one, calls it after
-//! it saves a kind. Nothing calls it when a project is opened, loaded or
-//! refreshed.
+//! kind. It is called for a kind someone asked to be decided
+//! ([`polywright_core::Command::DecideKind`]) and for kinds saved with
+//! nobody choosing ([`Service::kinds_saved`]: the plan a project is set up
+//! from, a model that was designed, a kind a proposal adds). A kind
+//! editor, when there is one, calls [`Service::kinds_saved`] after it
+//! saves a kind. A kind the Project Agent makes is the Project Agent's to
+//! choose for, in `set_kind`. Nothing calls it when a project is opened,
+//! loaded or refreshed: then the kinds with pieces still to choose for
+//! are only listed ([`Service::say_undecided`]), so a panel's menu and the
+//! chat can offer it.
 //!
 //! What can go wrong never keeps a kind from being saved, and is never an
 //! error to the caller:
@@ -43,8 +48,9 @@ use panel_spec::slice::{Actor, Origin};
 use polywright_backend::{BlobSource, CancelToken, TurnItem, TurnRequest, Usage};
 use polywright_core::capability::roles::Role;
 use polywright_core::item::ItemRecord;
-use polywright_core::kind::{KindDef, KindId};
+use polywright_core::kind::{KindCatalog, KindDef, KindId};
 use polywright_core::spend::CallSpend;
+use polywright_core::worker::{Event, NoticeLevel, UndecidedKind};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -508,6 +514,77 @@ impl Service {
         .map_err(|refusal| format!("what was chosen couldn't be kept ({refusal})"))
     }
 
+    /// `kinds` were just saved with nobody choosing how their pieces are
+    /// shown: choose for them ([`Service::decide_kinds`]), then give each
+    /// a panel of its own unless a panel already shows it
+    /// ([`Service::automatic_panel`]). Neither can fail the save: what
+    /// went wrong is logged, and a piece left unchosen is offered to the
+    /// user as any other is.
+    ///
+    /// This is what a kind editor calls after it saves a kind.
+    pub(crate) fn kinds_saved(&self, kinds: &[KindId]) {
+        for decided in self.decide_kinds(kinds) {
+            let said = decided.said();
+            tracing::info!(kind = %decided.kind, %said, "a saved kind's pieces were chosen for");
+        }
+        for kind in kinds {
+            if let Err(why) = self.automatic_panel(kind.as_str()) {
+                tracing::warn!(%kind, %why, "a saved kind got no panel of its own");
+            }
+        }
+        self.say_undecided(false);
+    }
+
+    /// The project's kinds that have pieces nobody chose a component for,
+    /// each with the panels kept as arrangements that show it. Read, never
+    /// chosen for.
+    pub(crate) fn undecided_kinds(&self) -> Vec<UndecidedKind> {
+        let kinds = self.store.load_kinds().unwrap_or_default();
+        let kept = self.arrangements();
+        kinds
+            .into_iter()
+            .filter(|kind| !KindCatalog::is_core(kind.id.as_str()))
+            .filter_map(|kind| {
+                let pieces: Vec<String> = kind
+                    .pieces()
+                    .into_iter()
+                    .filter(decision::undecided)
+                    .map(|piece| piece.name)
+                    .collect();
+                (!pieces.is_empty()).then(|| UndecidedKind {
+                    panels: kept
+                        .iter()
+                        .filter(|panel| crate::arrangements::shows(&panel.areas, kind.id.as_str()))
+                        .map(|panel| panel.id.clone())
+                        .collect(),
+                    kind: kind.id.to_string(),
+                    name: kind.name,
+                    pieces,
+                })
+            })
+            .collect()
+    }
+
+    /// Tell the UI which kinds have pieces nobody chose a component for
+    /// ([`Event::Undecided`]): when that differs from what it was last
+    /// told, or when `always`, which ends the wait of whoever asked for a
+    /// choice.
+    pub(crate) fn say_undecided(&self, always: bool) {
+        let now = self.undecided_kinds();
+        let changed = {
+            let mut said = self
+                .undecided
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let changed = *said != now;
+            said.clone_from(&now);
+            changed
+        };
+        if changed || always {
+            self.emit(Event::Undecided(now));
+        }
+    }
+
     /// [`polywright_core::Command::DecideKind`]: choose for the kind
     /// `kind`, and tell the user how it went.
     pub(crate) fn decide_command(&self, kind: &str) {
@@ -523,13 +600,18 @@ impl Service {
         let text = decided.said();
         match decided.problem.is_some() || unanswered {
             true => self.warn(text),
-            false => self.emit(polywright_core::worker::Event::Notice {
-                level: polywright_core::worker::NoticeLevel::Info,
+            false => self.emit(Event::Notice {
+                level: NoticeLevel::Info,
                 text,
             }),
         }
+        self.say_undecided(true);
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "decide/saved_tests.rs"]
+mod saved_tests;

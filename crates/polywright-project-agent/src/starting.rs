@@ -311,6 +311,10 @@ impl Service {
     /// Save `kinds` as the project's own, and for a new project (`folders`)
     /// make each one's folder. A folder that can't be made is only warned
     /// about: its agents make it when they hand files back.
+    ///
+    /// Nobody chose how these kinds' pieces are shown, so once they are
+    /// saved a small model is asked, and each kind gets a panel of its own
+    /// ([`Service::kinds_saved`]); neither can fail the save.
     pub(crate) fn save_kinds(
         &self,
         kinds: &[ProposedKind],
@@ -339,6 +343,8 @@ impl Service {
                 ));
             }
         }
+        let saved: Vec<KindId> = defs.iter().map(|kind| kind.id.clone()).collect();
+        self.kinds_saved(&saved);
         Ok(())
     }
 

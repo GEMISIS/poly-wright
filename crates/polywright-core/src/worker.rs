@@ -43,6 +43,7 @@ mod link;
 mod media;
 mod panels;
 mod proposals;
+mod shown;
 mod subject;
 
 pub use browse::{BrowseCommand, BrowseEvent};
@@ -53,6 +54,7 @@ pub use panels::{
     RecordBadge, RunAsk, RunVerdict, SettleOption, SliceRequest, selections_for, slice_key,
 };
 pub use proposals::{ProposalCommand, ProposalEvent};
+pub use shown::UndecidedKind;
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -283,7 +285,8 @@ pub enum Command {
     /// component for are shown: a small model is asked about each, and
     /// what it chooses is kept on the kind. "Choose how N pieces are
     /// shown" in a panel's menu and `/decide` in the chat, only ever from
-    /// the user's own gesture. Answers with a notice of what was chosen.
+    /// the user's own gesture. Answers with a notice of what was chosen
+    /// and [`Event::Undecided`].
     DecideKind(String),
     /// Accept a proposed view.
     AcceptView(String),
@@ -836,6 +839,10 @@ pub enum Event {
     DecisionRecorded(DecisionRecord),
     /// The generated workspace.
     Workspace(WorkspaceManifest),
+    /// The kinds with pieces nobody chose a component for, whole: after
+    /// the workspace is read, and whenever a kind or a panel changes.
+    /// Nothing is chosen until the user asks ([`Command::DecideKind`]).
+    Undecided(Vec<UndecidedKind>),
     /// A panel's kept versions, newest first.
     PanelVersions {
         /// The panel.
@@ -1515,6 +1522,12 @@ mod tests {
             Event::CreationPaused(SetupPause::StartingSetup),
             Event::SetupSpent(SetupSpend::default()),
             Event::CallsSpent(crate::spend::CallLedger::default()),
+            Event::Undecided(vec![UndecidedKind {
+                kind: "beat".to_string(),
+                name: "Beat".to_string(),
+                pieces: vec!["screenplay".to_string()],
+                panels: vec!["beat".to_string()],
+            }]),
             Event::CallSpent {
                 what: crate::spend::CallFor::Task(TaskId("task_1".to_string())),
                 spent: crate::spend::CallSpend::default(),

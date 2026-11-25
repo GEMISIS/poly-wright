@@ -46,6 +46,7 @@
 //! | `FileBugReport` | `/report send`, then `yes` |
 //! | `RetrySetupAgent` | `/retry` |
 //! | `ContinueSetup` | `/continue` |
+//! | `DecideKind` | `/decide` |
 //! | `ResolveConflict` | `/resolve` |
 //! | `Panel` (`Approve`, a job's approval) | `/run once`, `/run always`, `/run deny` |
 //! | `AcceptView`, `RemoveView` | `/accept`, `/decline` |
@@ -123,6 +124,7 @@ fn event_role(event: &Event) -> Role {
         Event::Inbox(_) => Role::Asks(&["/accept", "/retarget", "/reject"]),
         Event::BugReportDraft(_) => Role::Asks(&["/report send", "/report drop"]),
         Event::CreationPaused(_) => Role::Asks(&["/continue"]),
+        Event::Undecided(_) => Role::Asks(&["/decide"]),
         Event::CreationProgress(_) | Event::CreationResumed { .. } => Role::Asks(&["/retry"]),
         Event::Panel(PanelEvent::Approval { ask, .. }) if ask.asked_in.is_some() => {
             Role::Asks(&["/run once", "/run always", "/run deny"])
@@ -217,6 +219,7 @@ fn command_role(command: &Command) -> Role {
         Command::FileBugReport { .. } => Role::Answers("/report send"),
         Command::RetrySetupAgent(_) => Role::Answers("/retry"),
         Command::ContinueSetup => Role::Answers("/continue"),
+        Command::DecideKind(_) => Role::Answers("/decide"),
         Command::ResolveConflict { .. } => Role::Answers("/resolve"),
         Command::Panel(PanelCommand::Approve { verdict, .. }) => Role::Answers(match verdict {
             RunVerdict::Once => "/run once",
@@ -276,7 +279,6 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadDiff(_)
         | Command::LoadHistory
         | Command::LoadWorkspace
-        | Command::DecideKind(_)
         | Command::Panel(_)
         | Command::Proposal(ProposalCommand::Open(_) | ProposalCommand::Discard(_))
         | Command::RenameView { .. }
@@ -417,7 +419,18 @@ fn asking() -> Vec<Event> {
         Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
         job(9, true),
         proposal_listed(),
+        undecided(),
     ]
+}
+
+/// A kind with pieces nobody chose a component for.
+fn undecided() -> Event {
+    Event::Undecided(vec![polywright_core::worker::UndecidedKind {
+        kind: "beat".to_string(),
+        name: "Beat".to_string(),
+        pieces: vec!["screenplay".to_string()],
+        panels: vec!["beat".to_string()],
+    }])
 }
 
 /// A panel proposal the proposer wrote, listed.
@@ -597,6 +610,7 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ),
         ("/build", typed(vec![proposal_listed()], &["/build"])),
         ("/later", typed(vec![proposal_listed()], &["/later"])),
+        ("/decide", typed(vec![undecided()], &["/decide beat"])),
     ];
     for (typed, sent) in scenarios {
         assert_eq!(sent.len(), 1, "{typed} sends one command: {sent:?}");

@@ -27,6 +27,8 @@ answers it in your own words.
   /proposal TEXT   say what to change in the proposal being discussed
   /build           build that proposal's panel from its draft
   /later           set that proposal aside
+  /decide [KIND]   have a small model choose how a kind's pieces are shown,
+                   where nobody chose; without KIND, the only such kind
   /stop            stop the Project Agent's turn
   /quit            leave (tasks keep running in Leviath)
 When a task needs a model none of yours has, it prints as a numbered model

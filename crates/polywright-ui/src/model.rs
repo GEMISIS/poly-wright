@@ -336,6 +336,7 @@ impl Model {
                 self.panel_versions.workspace_changed();
                 self.workspace.loaded(manifest);
             }
+            Event::Undecided(kinds) => self.workspace.undecided(kinds),
             Event::PanelVersions { panel, versions } => {
                 self.panel_versions.listed(panel, versions);
             }
@@ -724,8 +725,10 @@ impl Model {
             | Command::ForgetSeenLimit { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. }
-            | Command::DecideKind(_)
             | Command::ReadWorkspace => {}
+            Command::DecideKind(kind) => {
+                self.workspace.deciding.insert(kind.clone());
+            }
             Command::FileBugReport { .. } => self.bug_report.filing = true,
             Command::AcceptView(view)
             | Command::RemoveView(view)

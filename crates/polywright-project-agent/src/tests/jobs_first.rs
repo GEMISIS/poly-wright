@@ -196,10 +196,12 @@ fn an_existing_project_starts_at_its_jobs_and_its_gaps_go_back_to_the_planner_on
         asked.contains("- The job tune-enemy needs a panel and has none."),
         "{asked}"
     );
-    // Only new panels are asked for, with the panel there is read-only.
+    // Only new panels are asked for, with the panels there are read-only:
+    // the one the kind got as it was saved, and the designer's.
     assert_eq!(request.instructions, GAP_TASK);
     assert!(
-        context(&request, "scope").contains("read-only context: don't change their files: notes."),
+        context(&request, "scope")
+            .contains("read-only context: don't change their files: enemy, notes."),
         "{}",
         context(&request, "scope")
     );
@@ -218,25 +220,21 @@ fn an_existing_project_starts_at_its_jobs_and_its_gaps_go_back_to_the_planner_on
         &designed(&[("more-notes", &[])]),
     );
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("1 gap left"));
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
     let MessageContent::Notice { text, .. } = notice.content else {
         unreachable!()
     };
+    assert!(text.contains("tune-enemy"), "{text}");
+    // The kind is edited, and its sprite shown, in the panel it got as it
+    // was saved, so neither is a gap.
     assert!(
-        text.contains("- The kind enemy is edited in no panel."),
+        !text.contains("The kind enemy is edited in no panel."),
         "{text}"
     );
-    // Nor is its sprite shown anywhere.
-    assert!(
-        text.contains(
-            "- The enemy's sprite part (image/png) is shown in no panel: no component that \
-             shows it is bound to it."
-        ),
-        "{text}"
-    );
+    assert!(!text.contains("sprite part"), "{text}");
     assert_eq!(finished(&mut h), home);
     h.stop();
 }
@@ -255,7 +253,7 @@ fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
     );
     // No job is left that no panel was planned for: no gap round.
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("1 gap left"));
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
@@ -297,7 +295,7 @@ fn a_gap_round_that_plans_no_new_panel_writes_nothing_and_the_review_finishes() 
     // It writes no new panel.
     finish(&h, &again, TaskStatus::Succeeded, &designed(&[]));
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("1 gap left"));
     let panels = latest(&h.all(), CreationStep::Panels).unwrap();
     assert_eq!(panels.state, StepState::Done);
     assert_eq!(panels.detail.as_deref(), Some(NO_NEW_PANELS));

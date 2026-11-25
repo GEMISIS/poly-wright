@@ -83,6 +83,9 @@ pub enum Input {
     /// `/continue`: carry a paused setup on (the setup card's Continue
     /// setting up).
     Continue,
+    /// `/decide [KIND]`: have a small model choose how the kind's pieces
+    /// that nobody chose a component for are shown.
+    Decide(String),
     /// `/resolve [N] mine` or `/resolve [N] theirs`: settle conflict N.
     Resolve {
         /// The conflict's number.
@@ -203,6 +206,7 @@ pub fn parse(line: &str) -> Input {
         "reject" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Reject),
         "retry" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Retry),
         "continue" => Input::Continue,
+        "decide" => Input::Decide(rest.to_string()),
         "retarget" => retarget(rest),
         "resolve" => resolve(rest),
         "compare" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Compare),
@@ -467,6 +471,8 @@ mod tests {
             ("/retry 3", Input::Retry(Some(3))),
             ("/retry x", Input::Usage(NUMBER_USAGE)),
             ("/continue", Input::Continue),
+            ("/decide", Input::Decide(String::new())),
+            ("/decide beat", Input::Decide("beat".into())),
             (
                 "/panel a place to tune",
                 Input::Panel("a place to tune".into()),

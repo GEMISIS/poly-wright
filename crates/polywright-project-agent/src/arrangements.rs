@@ -210,6 +210,7 @@ impl Service {
             .save_workspace(&workspace)
             .map_err(|error| format!("PolyWright couldn't save the workspace: {error}"))?;
         self.emit(Event::Workspace(workspace));
+        self.say_undecided(false);
         Ok(())
     }
 
@@ -301,7 +302,7 @@ impl Service {
 }
 
 /// Whether any of `areas`, or of the areas nested in them, shows `kind`.
-fn shows(areas: &[Area], kind: &str) -> bool {
+pub(crate) fn shows(areas: &[Area], kind: &str) -> bool {
     areas.iter().any(|area| {
         area.list.as_deref() == Some(kind)
             || area.item.as_deref() == Some(kind)

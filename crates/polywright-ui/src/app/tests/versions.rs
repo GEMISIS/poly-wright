@@ -173,3 +173,59 @@ fn a_panel_with_no_versions_says_so_and_the_dialog_closes_every_way() {
     rig.harness.run();
     assert!(!rig.has_label(NO_VERSIONS));
 }
+
+fn undecided(kind: &str, name: &str, pieces: &[&str]) -> polywright_core::worker::UndecidedKind {
+    polywright_core::worker::UndecidedKind {
+        kind: kind.to_string(),
+        name: name.to_string(),
+        pieces: pieces.iter().map(ToString::to_string).collect(),
+        panels: vec!["todos".to_string()],
+    }
+}
+
+#[test]
+fn a_panels_menu_offers_to_choose_how_its_kinds_pieces_are_shown() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![todos()],
+    }));
+    rig.harness.run();
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.show("Todos");
+    rig.commands();
+
+    // Nothing to choose: the menu has no such row.
+    rig.click("Todos actions");
+    assert!(!rig.has_label_containing("Choose how"));
+    rig.harness.key_press(Key::Escape);
+    rig.harness.run();
+
+    // One kind with pieces to choose for: the row counts them, and
+    // choosing sends the kind and waits.
+    rig.emit(Event::Undecided(vec![undecided(
+        "beat",
+        "Beat",
+        &["screenplay", "summary"],
+    )]));
+    rig.harness.run();
+    rig.click("Todos actions");
+    rig.click("Choose how 2 pieces are shown");
+    assert_eq!(rig.commands(), [Command::DecideKind("beat".to_string())]);
+    rig.click("Todos actions");
+    let choosing = crate::screens::project::panel::CHOOSING;
+    assert!(rig.control(choosing).accesskit_node().is_disabled());
+    rig.harness.key_press(Key::Escape);
+    rig.harness.run();
+
+    // The worker says what is left: two kinds, each named on its row.
+    rig.emit(Event::Undecided(vec![
+        undecided("beat", "Beat", &["summary"]),
+        undecided("frame", "Frame", &["image", "mask"]),
+    ]));
+    rig.harness.run();
+    rig.click("Todos actions");
+    assert!(rig.has_label("Choose how 1 piece is shown (Beat)"));
+    rig.click("Choose how 2 pieces are shown (Frame)");
+    assert_eq!(rig.commands(), [Command::DecideKind("frame".to_string())]);
+}

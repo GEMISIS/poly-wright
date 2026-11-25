@@ -289,9 +289,33 @@ fn updated_tag(ui: &mut Ui, panel: &str, now: f64) {
         .request_repaint_after_secs(crate::widgets::indicator::FRAME_SECS);
 }
 
+/// What the menu says while the pieces of a kind are being chosen for.
+pub(crate) const CHOOSING: &str = "Choosing how pieces are shown...";
+
+/// What a generated panel's "…" menu offers to choose: for each kind the
+/// panel shows that has pieces nobody chose a component for, "Choose how
+/// N pieces are shown" (naming the kind when there are several), which
+/// has a small model choose; while it does, the row waits.
+fn choose_items(ui: &mut Ui, workspace: &Workspace, panel: &str, outbox: &mut Vec<Command>) {
+    let kinds = workspace.undecided_in(panel);
+    for kind in &kinds {
+        let deciding = workspace.deciding.contains(&kind.kind);
+        let label = match (deciding, kinds.len()) {
+            (true, _) => CHOOSING.to_string(),
+            (false, 1) => kind.action(),
+            (false, _) => format!("{} ({})", kind.action(), kind.name),
+        };
+        ui.add_enabled_ui(!deciding, |ui| {
+            if menu_item(ui, None, &label, false).clicked() {
+                outbox.push(Command::DecideKind(kind.kind.clone()));
+            }
+        });
+    }
+}
+
 /// What a generated panel's "…" menu offers: rename it in the nav, move
-/// it, see and restore its versions, ask the Project Agent to change it,
-/// or remove it.
+/// it, see and restore its versions, choose how its kinds' pieces are
+/// shown, ask the Project Agent to change it, or remove it.
 fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm: Id) {
     ui.set_max_width(nav::MENU_WIDTH + 40.0);
     let workspace = &ctx.model.workspace;
@@ -313,6 +337,7 @@ fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm:
         ctx.ui_state.versions = Some(dialog);
     }
     let workspace = &ctx.model.workspace;
+    choose_items(ui, workspace, panel, ctx.outbox);
     panel_frame::storage_item(ui, workspace, panel, ctx.outbox);
     ui.add_enabled_ui(index > 0, |ui| {
         if menu_item(ui, None, "Move up", false).clicked() {
