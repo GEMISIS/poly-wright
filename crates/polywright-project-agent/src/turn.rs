@@ -208,7 +208,6 @@ impl Service {
     ) {
         let subject = Subject::Question(question.clone());
         // Setting up waits on these, with no tool call behind them.
-        let offer = self.offers_panels(question);
         let duplicate = self.duplicates().asks(question);
         let pressed = self.chains().asks(question);
         let mut state = self.state();
@@ -234,10 +233,6 @@ impl Service {
                 answer: answer.clone(),
             },
         );
-        if offer {
-            drop(state);
-            return self.panel_offer_answered(id, &asked, answer, &choice);
-        }
         // A panel button's plan was asked about with no call behind it.
         if pressed {
             drop(state);

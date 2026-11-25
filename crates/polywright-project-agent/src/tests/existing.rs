@@ -17,7 +17,6 @@ use super::creator::{
 };
 use super::support::*;
 use crate::creator::{NO_SCAFFOLD, READ_FIRST, SET_UP};
-use crate::generate::{NO_DESIGNER, PANELS_FAILED};
 
 /// What the existing-project creator proposes: no scaffold.
 fn existing_proposal() -> Value {
@@ -112,13 +111,8 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
             step(CreationStep::Scaffold, StepState::Skipped, None),
-            // The panel designer makes its panels, and there is none here:
-            // the Project Agent never makes them itself.
-            step(
-                CreationStep::Panels,
-                StepState::Failed(PANELS_FAILED.to_string()),
-                Some(NO_DESIGNER)
-            ),
+            // Each kind gets its own panel: it has none of its own.
+            step(CreationStep::Panels, StepState::Done, Some("0 panels")),
         ]
     );
     // Nothing was scaffolded, and git was left alone.

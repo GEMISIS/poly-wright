@@ -1,17 +1,15 @@
-//! The panel designer, end to end with the fake backend: a new project's
-//! starting panels once the Project Agent's conversation opens, a panel the
-//! user asks for under one card, and a designer that fails, makes nothing
-//! or cannot start, which fails only the Panels step.
+//! The retired panel designer, end to end with the fake backend, where a
+//! test catalog still dispatches it: a panel change under one card; and a
+//! scaffold that cannot land.
 
 use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_PROJECT};
 use polywright_backend::{SpecialistDefinition, TaskEvent, TaskRequest};
+use polywright_core::TaskId;
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone};
 use polywright_core::panel::{self, PanelStorage};
-use polywright_core::setup::BackendStatus;
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
-use polywright_core::{ConversationId, Event, TaskId};
 use serde_json::{Value, json};
 
 use super::creator::{
@@ -20,10 +18,6 @@ use super::creator::{
 };
 use super::support::*;
 use crate::creator::SCAFFOLD_WAITING;
-use crate::generate::{
-    CHECKING, DESIGN_TASK, DESIGN_TITLE, NO_PANELS_MADE, PANELS_FAILED, PANELS_WAITING, PLANNING,
-    STARTING_REQUEST, WRITING, added_card,
-};
 use crate::panels::{OUTSIDE, PANEL_DESIGNER};
 
 /// The catalog's panel designer, as the fakes run it.
@@ -132,19 +126,6 @@ pub(crate) fn record(h: &Harness, task: &TaskId) -> TaskRecord {
     records.into_iter().find(|r| r.id == *task).unwrap()
 }
 
-/// The Panels step's reports among `events`.
-fn panels_steps(events: &[Event]) -> Vec<(StepState, Option<String>)> {
-    progress(events)
-        .into_iter()
-        .filter(|p| p.step == CreationStep::Panels)
-        .map(|p| (p.state, p.detail))
-        .collect()
-}
-
-fn running(detail: &str) -> (StepState, Option<String>) {
-    (StepState::Running, Some(detail.to_string()))
-}
-
 /// The context `name` of `request`.
 fn context(request: &TaskRequest, name: &str) -> String {
     request
@@ -153,283 +134,6 @@ fn context(request: &TaskRequest, name: &str) -> String {
         .find(|(key, _)| key == name)
         .map(|(_, text)| text.clone())
         .unwrap_or_else(|| panic!("no {name} in {:?}", request.context))
-}
-
-/// A new project with no scaffold, the designer in the catalog, landing
-/// in the project, and the Project Agent's first turn playing `then`;
-/// accepted, until the designer starts or setting up is over.
-fn unscaffolded(then: Vec<Step>, status: BackendStatus) -> Harness {
-    let mut empty = proposal();
-    empty["starting_setup"] = json!("");
-    let mut steps = vec![calls(vec![call("p", PROPOSE_PROJECT, empty)])];
-    steps.extend(then);
-    let rig = with_designer(Rig::with(steps, Vec::new(), status).without_state()).with_lander();
-    let mut h = rig.start();
-    let creator = start_creator(&mut h, CreatorMode::NewProject);
-    h.say(&creator, "A todo app");
-    accept_proposal(&mut h, &creator);
-    h
-}
-
-fn ready() -> BackendStatus {
-    BackendStatus::Ready {
-        version: "lev 1.0".to_string(),
-    }
-}
-
-/// A new project without a scaffold whose designer started; returns the
-/// harness, the Project Agent's conversation, the designer's task and its
-/// request.
-fn designing(then: Vec<Step>) -> (Harness, ConversationId, TaskId, TaskRequest) {
-    let mut h = unscaffolded(then, ready());
-    let (fresh, _) = project_agent_opened(&mut h);
-    let task = h.task_started();
-    let request = h.rig.backend.started_task(&task);
-    running_in(&h, &task, "run_design", "plan");
-    (h, fresh, task, request)
-}
-
-#[test]
-fn a_new_project_s_designer_writes_its_starting_panels_which_land_with_its_task() {
-    let (mut h, fresh, task, request) = designing(Vec::new());
-    assert_eq!(
-        (
-            request.specialist.as_str(),
-            request.title.as_str(),
-            request.instructions.as_str()
-        ),
-        (PANEL_DESIGNER, DESIGN_TITLE, DESIGN_TASK)
-    );
-    assert!(context(&request, "request").starts_with(STARTING_REQUEST));
-    assert_eq!(context(&request, "storage"), "committed");
-    // Boxed in: new panels only.
-    assert!(
-        context(&request, "scope").starts_with(
-            "Existing panels you may change: none.\nNew panels you may create: at most 6."
-        ),
-        "{}",
-        context(&request, "scope")
-    );
-    // Its graph serves it the context tools.
-    assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
-    // The store's reads go unasked, and the writes and the look its graph
-    // allows, as the shipped graph does; never a write it does not.
-    let allows = |tool: &str| request.allow.iter().any(|allowed| allowed == tool);
-    for tool in [
-        "items__find_items",
-        "items__look_panel",
-        "items__write_panel_spec",
-    ] {
-        assert!(allows(tool), "{tool} in {:?}", request.allow);
-    }
-    assert!(!allows("items__propose_create"), "{:?}", request.allow);
-    // The Panels step follows its stages.
-    for stage in ["write", "summary"] {
-        h.rig.backend.emit(
-            &task,
-            TaskEvent::Status {
-                task: task.clone(),
-                status: TaskStatus::Running {
-                    stage: Some(stage.to_string()),
-                },
-            },
-        );
-    }
-    write_spec(&request, "overview", &spec("overview", "Overview"));
-    write_spec(&request, "tasks", &spec("tasks", "Tasks"));
-    finish(
-        &h,
-        &task,
-        TaskStatus::Succeeded,
-        &designed(&["overview", "tasks"], &[]),
-    );
-    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
-    assert_eq!(
-        card.content,
-        MessageContent::Notice {
-            text: "Added Overview and Tasks. Ask for any other panel any time.".to_string(),
-            tone: NoticeTone::Success,
-        }
-    );
-    assert_eq!(finished(&mut h), fresh);
-    h.sync();
-    assert_eq!(h.rig.reasoner.request_count(), 1, "no turn for the card");
-    let steps = panels_steps(&h.all());
-    assert_eq!(steps[0], running(PLANNING));
-    assert!(steps.contains(&running(WRITING)), "{steps:?}");
-    assert!(steps.contains(&running(CHECKING)), "{steps:?}");
-    assert_eq!(
-        steps.last(),
-        Some(&(StepState::Done, Some("2 panels".to_string())))
-    );
-    let root = h.rig.project.root.clone();
-    assert!(panel::panel_path(&root, PanelStorage::Committed, "overview").exists());
-    assert_eq!(record(&h, &task).disposition, TaskDisposition::Landed);
-    h.stop();
-}
-
-#[test]
-fn a_designer_that_fails_or_makes_nothing_fails_the_panels_step_and_nothing_else_makes_them() {
-    let failed = || TaskStatus::Failed {
-        message: "the plan stage errored".to_string(),
-    };
-    for (status, summary) in [
-        (failed(), ""),
-        (TaskStatus::Succeeded, r#"{"panels": [], "failed": []}"#),
-    ] {
-        let kept = match status {
-            TaskStatus::Succeeded => TaskDisposition::Landed,
-            _ => TaskDisposition::Pending,
-        };
-        let (mut h, fresh, task, _) = designing(Vec::new());
-        finish(&h, &task, status, summary);
-        assert_eq!(finished(&mut h), fresh);
-        // The Project Agent makes no panels of its own: it is never asked.
-        h.sync();
-        assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
-        assert!(h.rig.store.inner.load_workspace().unwrap().views.is_empty());
-        assert_eq!(record(&h, &task).disposition, kept);
-        let steps = panels_steps(&h.all());
-        assert_eq!(steps[0], running(PLANNING));
-        assert_eq!(
-            steps.last(),
-            Some(&(
-                StepState::Failed(PANELS_FAILED.to_string()),
-                Some(NO_PANELS_MADE.to_string())
-            ))
-        );
-        let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
-        assert!(
-            shown.iter().any(|m| matches!(&m.content,
-                MessageContent::Notice { text, tone: NoticeTone::Warning }
-                    if text.starts_with("The starting panels weren't made: "))),
-            "{shown:#?}"
-        );
-        h.stop();
-    }
-}
-
-#[test]
-fn a_designer_that_cannot_start_says_so_and_nothing_else_makes_the_panels() {
-    // Leviath is not there.
-    let missing = BackendStatus::NotInstalled {
-        hint: "brew install leviath".to_string(),
-    };
-    let mut h = unscaffolded(Vec::new(), missing);
-    finished(&mut h);
-    assert!(h.rig.backend.started().is_empty());
-    let steps = panels_steps(&h.all());
-    assert_eq!(steps.len(), 1, "{steps:?}");
-    assert_eq!(steps[0].0, StepState::Failed(PANELS_FAILED.to_string()));
-    let why = steps[0].1.clone().unwrap();
-    assert!(why.contains("brew install leviath"), "{why}");
-    h.sync();
-    assert_eq!(h.rig.reasoner.request_count(), 1, "only the proposal");
-    h.stop();
-
-    // Its workspace cannot be made.
-    let mut empty = proposal();
-    empty["starting_setup"] = json!("");
-    let rig = with_designer(creator_rig(vec![calls(vec![call(
-        "p",
-        PROPOSE_PROJECT,
-        empty,
-    )])]));
-    rig.lander.fail("open");
-    let mut h = rig.start();
-    let creator = start_creator(&mut h, CreatorMode::NewProject);
-    h.say(&creator, "A todo app");
-    accept_proposal(&mut h, &creator);
-    finished(&mut h);
-    let steps = panels_steps(&h.all());
-    assert_eq!(steps[0], running(PLANNING));
-    let last = steps.last().unwrap();
-    assert_eq!(last.0, StepState::Failed(PANELS_FAILED.to_string()));
-    assert!(
-        last.1.as_deref().unwrap().contains("couldn't open"),
-        "{last:?}"
-    );
-    h.stop();
-}
-
-#[test]
-fn designed_panels_that_cannot_land_say_why() {
-    let mut empty = proposal();
-    empty["starting_setup"] = json!("");
-    let rig = with_designer(creator_rig(vec![calls(vec![call(
-        "p",
-        PROPOSE_PROJECT,
-        empty,
-    )])]));
-    rig.lander.fail("land");
-    let mut h = rig.start();
-    let creator = start_creator(&mut h, CreatorMode::NewProject);
-    h.say(&creator, "A todo app");
-    accept_proposal(&mut h, &creator);
-    let (fresh, _) = project_agent_opened(&mut h);
-    let task = h.task_started();
-    let request = h.rig.backend.started_task(&task);
-    write_spec(
-        &request,
-        "architecture",
-        &spec("architecture", "Architecture"),
-    );
-    h.rig.lander.set_changes(
-        &task,
-        vec![polywright_core::landing::FileChange::Added(
-            ".polywright/panels/architecture.yaml".to_string(),
-        )],
-    );
-    finish(
-        &h,
-        &task,
-        TaskStatus::Succeeded,
-        &designed(&["architecture"], &[]),
-    );
-    let reason = crate::land::COULD_NOT_LAND;
-    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
-    assert_eq!(
-        card.content,
-        MessageContent::Notice {
-            text: added_card(&["Architecture"], Some(reason)),
-            tone: NoticeTone::Warning,
-        }
-    );
-    assert_eq!(finished(&mut h), fresh);
-    assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
-    assert_eq!(
-        panels_steps(&h.all()).last(),
-        Some(&(StepState::Done, Some(format!("{PANELS_WAITING}{reason}"))))
-    );
-    h.stop();
-}
-
-#[test]
-fn a_message_sent_while_the_starting_panels_are_written_is_answered_at_once() {
-    let (mut h, fresh, task, request) = designing(vec![reply("They're on their way.")]);
-    h.say(&fresh, "How is it going?");
-    h.message(
-        "the answer",
-        &|c| matches!(c, MessageContent::Text { text } if text == "They're on their way."),
-    );
-    h.turn_finished();
-    assert!(
-        !h.all()
-            .iter()
-            .any(|e| matches!(e, Event::CreationFinished { .. }))
-    );
-    write_spec(&request, "overview", &spec("overview", "Overview"));
-    finish(
-        &h,
-        &task,
-        TaskStatus::Succeeded,
-        &designed(&["overview"], &[]),
-    );
-    h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
-    assert_eq!(finished(&mut h), fresh);
-    h.sync();
-    assert_eq!(h.rig.reasoner.request_count(), 2, "no turn for the card");
-    h.stop();
 }
 
 #[test]

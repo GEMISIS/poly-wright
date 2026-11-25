@@ -47,7 +47,7 @@ use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR,
 
 use crate::context;
 use crate::conversation::{Purpose, new_message};
-use crate::generate::{Designer, Generation, NO_PANELS_MADE, starting_request};
+use crate::generate::starting_request;
 use crate::service::{Service, State};
 use crate::setup_agents::STILL_SETTING_UP;
 use crate::starting::{FIX_PROPOSAL, accepted_work, workflow_words};
@@ -201,7 +201,6 @@ impl Service {
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args, &proposal.left_out);
         record.accepted = Some(accepted_work(&proposal.args, &proposal.left_out));
-        record.jobs_first = self.jobs_first();
         record.live_view = Some(proposal.args.live_view.trim().to_string())
             .filter(|view| scaffolds && !view.is_empty());
         self.begin_record(record);
@@ -269,13 +268,6 @@ impl Service {
         let scouting = crate::limit_scout::Scouting::design(&proposal.args.kinds);
         self.scout_limits(id, scouting);
         let args = proposal.args;
-        // Set up through its jobs, the panels wait for the jobs; otherwise
-        // their designer starts once the scaffold lands.
-        if self.jobs_first() {
-            self.announce_setup_steps();
-        } else {
-            self.state().starting_panels = Some(starting_request(&args));
-        }
         self.refresh_setup();
         // The kinds are in: the agents are designed while the project is
         // scaffolded and its panels are planned. (The scaffolder itself
@@ -356,8 +348,7 @@ impl Service {
             (fresh, next)
         };
         self.resume(&fresh, next);
-        self.start_designer(&fresh);
-        self.advance_setup();
+        self.own_panels(&fresh);
     }
 
     /// The scaffolder finished with `status`, and its changes landed or not
@@ -452,17 +443,6 @@ impl Service {
             );
         }
         fresh.queue = carried;
-        let jobs_first = self
-            .creation_record()
-            .is_some_and(|record| record.jobs_first);
-        // Set up through its jobs, the designer waits for them; otherwise it
-        // starts with the request the proposal left, or says there is none.
-        let designer = match (jobs_first, state.starting_panels.take()) {
-            (true, _) => Designer::Held,
-            (false, Some(request)) => Designer::Waiting(request),
-            (false, None) => Designer::Ended(NO_PANELS_MADE.to_string()),
-        };
-        fresh.generation = Some(Generation { designer });
         state.conversations.insert(id.clone(), fresh);
         state.current = Some(id.clone());
         self.opened(state, &id);

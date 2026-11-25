@@ -12,13 +12,8 @@
 //! for each ([`StepRetry`]). Try again is only ever the user's own gesture
 //! ([`Command::RetrySetupAgent`](polywright_core::Command::RetrySetupAgent)):
 //! it has the agent creator design that agent again from the proposal's
-//! same brief. Made once the panels were planned, it brings the offer to
-//! update the panels, which would otherwise never plan its button.
+//! same brief. Made, its button turns up in its kind's panels.
 //!
-//! The panels are planned only once every agent is made or could not be,
-//! so each agent they start exists ([`crate::setup_flow::panels_wait`]): a
-//! design waiting for the user's OK holds them too, and the last agent's
-//! end, or the user's OK on the last design, starts the panel designer.
 //! Setting up is over only once no agent is still being designed
 //! ([`Service::finish_creation`] waits for them), and only then does the
 //! Project Agent's conversation say the project is set up
@@ -345,24 +340,18 @@ impl Service {
     }
 
     /// Every agent setting up designs is over (made, could not be, or its
-    /// design waits for the user's OK): set up through its jobs, carry on,
-    /// which starts the panel designer once every agent is made or could
-    /// not be ([`crate::setup_flow::panels_wait`]); otherwise start the
-    /// panel designer the same way, or finish setting up once the panels
-    /// are over.
+    /// design waits for the user's OK): make each kind's own panel, or
+    /// finish setting up once the panels are over.
     fn agents_over(self: &Arc<Self>) {
         let Some(record) = self.creation_record() else {
             return;
         };
-        if record.jobs_first {
-            return self.advance_setup();
-        }
         let Some(home) = record.agent.clone() else {
             return;
         };
         match record.settled(CreationStep::Panels) {
             true => self.finish_creation(home),
-            false => self.start_designer(&home),
+            false => self.own_panels(&home),
         }
     }
 
@@ -396,34 +385,12 @@ impl Service {
         match self.retry_of(id) {
             Ok((agent, home, call)) => {
                 self.state().failed_agents.remove(id);
-                self.unseen_by_panels(id);
                 self.start_agents(&home, &call, &[agent]);
             }
             Err(message) => {
                 let subject = Subject::SetupAgent(id.to_string());
                 self.refuse_with(NoticeLevel::Warning, subject, message);
             }
-        }
-    }
-
-    /// The agent `id`, tried again, is not in the panels' plan when they
-    /// were planned while it was failed: take it out of what the jobs were
-    /// worked out with, so once it is made the user is offered to update
-    /// the panels for it ([`Service::offer_panel_update`]). Nothing else
-    /// sends the panel designer back, and the gap review is over by then,
-    /// so a made agent would have no button. Panels not begun yet wait for
-    /// it instead ([`crate::setup_flow::panels_wait`]).
-    fn unseen_by_panels(&self, id: &str) {
-        let begun = self
-            .creation_record()
-            .is_some_and(|record| crate::setup_flow::panels_begun(&record));
-        let jobs = self.store.load_jobs().ok().flatten().filter(|_| begun);
-        let Some(mut jobs) = jobs else {
-            return;
-        };
-        jobs.offered.agents.retain(|seen| seen != id);
-        if let Err(error) = self.store.save_jobs(&jobs) {
-            self.store_failed(&error);
         }
     }
 
@@ -487,17 +454,6 @@ impl Service {
         if let Some(progress) = progress {
             self.change_record(&mut |record| record.progressed(progress.clone()));
         }
-    }
-
-    /// The agents setting up could not make, by id: no gap is said for
-    /// them, the Agents step carries them. One still being designed has
-    /// its gap: the gap review waits for the agents ([`crate::setup_flow`]).
-    pub(crate) fn failed_setup_agents(&self) -> Vec<String> {
-        let failed = self.with_record(|record| {
-            let ids = record.failed_agents().into_iter();
-            ids.map(str::to_string).collect()
-        });
-        failed.unwrap_or_default()
     }
 
     /// Say in `home` that setting up is over, as [`set_up_notice`] words it.

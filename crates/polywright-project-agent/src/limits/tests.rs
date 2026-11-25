@@ -117,7 +117,7 @@ fn finding(seconds: u32) -> String {
 }
 
 #[test]
-fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap_review() {
+fn music_over_what_every_music_model_makes_is_refused_at_dispatch() {
     let unit = project(60, vec![muse(), lyria()], seen_short());
     let refused = unit
         .service
@@ -149,10 +149,6 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
         .service
         .length_refusal("level/new", (Some("music"), "composer"));
     assert!(refused.is_some());
-    // The gap review says so of the unmade part, as it says a part that
-    // breaks its contract.
-    let stubs = unit.service.subjects().stubs;
-    assert_eq!(stubs, vec![finding(60)]);
     // A clip is held to what the video model was seen to make the same.
     let clips = project(60, vec![muse(), veo()], {
         let mut limits = Limits::new();
@@ -170,9 +166,6 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
         refused.contains("cutscene/intro's clip at /seconds: expected a clip of at most 8 s,"),
         "{refused}"
     );
-    // A part with no ceiling, for another type than the one known, passes
-    // the gap review.
-    assert!(clips.service.subjects().stubs.is_empty());
     // The ceilings say the one thing known: music, 30.8 s.
     let ceilings = unit.service.ceilings();
     let music = ceilings
@@ -190,7 +183,6 @@ fn music_within_the_limit_and_media_with_no_length_pass() {
             .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
     );
-    assert!(unit.service.subjects().stubs.is_empty());
     // A part that is no sound or clip, or an item nobody can parse, has
     // nothing to refuse.
     assert_eq!(
@@ -230,37 +222,12 @@ fn a_spec_passes_while_a_model_that_could_make_it_has_no_record() {
             .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
     );
-    assert!(unit.service.subjects().stubs.is_empty());
     assert!(
         unit.service
             .ceilings()
             .iter()
             .all(|c| c.purpose.as_deref() != Some("music"))
     );
-    // And a made part is the contract check's business, not this one's.
-    let made = project(60, vec![muse(), lyria()], seen_short());
-    let mut pond = made
-        .service
-        .item(&polywright_core::item::ItemKey::parse("level/pond-hop").unwrap())
-        .unwrap()
-        .unwrap();
-    std::fs::create_dir_all(made.rig.project.root.join("levels")).unwrap();
-    let bytes = crate::tests::wrong_files::wav(30.8);
-    std::fs::write(
-        made.rig.project.root.join("levels/pond-hop-music.wav"),
-        &bytes,
-    )
-    .unwrap();
-    pond.parts.push(crate::tests::kinds::part(
-        "music",
-        "levels/pond-hop-music.wav",
-        "audio/wav",
-        &bytes,
-    ));
-    made.rig.store.inner.save_item(&pond).unwrap();
-    let stubs = made.service.subjects().stubs;
-    assert_eq!(stubs.len(), 1, "{stubs:?}");
-    assert!(stubs[0].contains("found one of 30.8 s"), "{stubs:?}");
 }
 
 #[test]
@@ -403,7 +370,6 @@ fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
         matches!(call, polywright_backend::fake::FakeBackendCall::Models)
     };
     assert!(!unit.rig.backend.calls().iter().any(read), "no model read");
-    assert!(unit.service.subjects().stubs.is_empty());
     // Models that can't be read: nothing is known to be short either.
     let blind = project(60, vec![muse(), lyria()], seen_short());
     blind

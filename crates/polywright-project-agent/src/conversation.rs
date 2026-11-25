@@ -25,7 +25,6 @@ use crate::budget::Budget;
 use crate::context;
 use crate::creator::Proposal;
 use crate::first_step::StructureProposal;
-use crate::generate::Generation;
 use crate::service::{Service, State};
 
 /// A running turn: one contiguous run of the loop, from TurnStarted to
@@ -157,9 +156,6 @@ pub(crate) struct Outstanding {
 pub(crate) struct Conversation {
     /// Which agent it is with.
     pub(crate) kind: ConversationKind,
-    /// The workspace generation this conversation runs right after the
-    /// project was set up, until its turn ends.
-    pub(crate) generation: Option<Generation>,
     /// The transcript, in order.
     pub(crate) records: Vec<TranscriptRecord>,
     /// The turn running now, if any.

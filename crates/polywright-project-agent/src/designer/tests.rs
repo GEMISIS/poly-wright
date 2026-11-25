@@ -4,6 +4,7 @@
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{SpecialistDefinition, StageTime, TaskEvent};
 use polywright_context::stage::StagedRun;
+use polywright_core::ConversationId;
 use polywright_core::clock::Timestamp;
 use polywright_core::panel::{PanelFile, write_panel};
 use polywright_core::task::TaskStatus;
@@ -340,9 +341,8 @@ fn a_run_s_stage_times_are_logged_and_paths_are_told() {
 fn a_task_that_is_not_live_is_not_tracked() {
     let unit = unit();
     let task = TaskId("gone".to_string());
-    let owner = ConversationId("c1".to_string());
     let mut state = unit.service.state();
     unit.service
-        .track_designer(&mut state, &task, PANEL_DESIGNER, &owner, true);
+        .track_designer(&mut state, &task, PANEL_DESIGNER);
     assert!(!state.panel_tasks.contains_key(&task));
 }

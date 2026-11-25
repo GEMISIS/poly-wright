@@ -502,7 +502,6 @@ impl Service {
             ("polywright.task".to_string(), task.0.clone()),
             ("polywright.conversation".to_string(), owner.0.clone()),
         ]);
-        let asked = caller.is_some();
         let mut state = self.state();
         state.targets.insert(activity, Target::Task(task.clone()));
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
@@ -550,7 +549,7 @@ impl Service {
                 asked: false,
             },
         );
-        self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
+        self.track_designer(&mut state, &task, &args.specialist);
         drop(state);
         // A built-in runs by its installed blueprint's name unless what
         // follows changes its graph for this run.
@@ -704,7 +703,6 @@ impl Service {
 
     /// Handle one event; `true` once the task has finished.
     fn task_event(self: &Arc<Self>, task: &TaskId, event: TaskEvent) -> bool {
-        self.designer_progress(task, &event);
         match event {
             TaskEvent::Accepted { run_id, .. } => {
                 self.update_task(task, &mut |live| {
@@ -951,14 +949,12 @@ impl Service {
             if live.filing {
                 self.filed(&record, &result);
             }
-            self.designer_finished(&record);
             // A panel's heavy step waits for its media reader's answer.
             self.heavy_ended(&TaskRecord {
                 result: Some(result.clone()),
                 ..record.clone()
             });
             self.setup_task_ended(&record);
-            self.offer_panel_update();
             return;
         };
         let home = self.design_home(&self.state(), &caller);
@@ -1006,16 +1002,13 @@ impl Service {
         };
         let held = wire_live_view && self.hold_live_view();
         self.resume(&open, next);
-        self.start_designer(&open);
+        self.own_panels(&open);
         if wire_live_view && !held {
             self.start_live_view(&open);
         }
-        match &caller.after {
-            After::Setup(part) => self.setup_part_ended(part, &record),
-            After::Scaffold(_) => self.advance_setup(),
-            _ => self.refresh_finished(&record),
+        if let After::Setup(part) = &caller.after {
+            self.setup_part_ended(part, &record);
         }
-        self.offer_panel_update();
         self.tell_failure(news);
     }
 

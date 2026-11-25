@@ -327,7 +327,8 @@ fn each_agent_s_outcome_is_kept_and_setting_up_finishes_once_the_last_is_over() 
         step.detail.as_deref(),
         Some("1 of 2 made; still designing Composer")
     );
-    // The panels are not over yet: the last agent's end does not finish.
+    // The last agent's end makes each kind's own panel, and setting up
+    // finishes, naming the one not made.
     unit.service
         .agent_came_out("composer", AgentOutcome::Failed(refused()));
     let events = unit.events();
@@ -335,18 +336,6 @@ fn each_agent_s_outcome_is_kept_and_setting_up_finishes_once_the_last_is_over() 
         agents_step(&events).unwrap().state,
         StepState::Failed(_)
     ));
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, Event::CreationFinished { .. }))
-    );
-    // Once the panels are, setting up finishes when the agents are over,
-    // and says so, naming the one not made.
-    unit.service
-        .progress(CreationStep::Panels, StepState::Done, None);
-    unit.service
-        .agent_came_out("composer", AgentOutcome::Failed(refused()));
-    let events = unit.events();
     assert!(
         events
             .iter()
@@ -373,11 +362,9 @@ fn each_agent_s_outcome_is_kept_and_setting_up_finishes_once_the_last_is_over() 
 }
 
 #[test]
-fn setting_up_through_its_jobs_carries_on_once_the_agents_are_over() {
+fn with_no_project_agent_conversation_the_agents_end_finishes_nothing() {
     let unit = Rig::new(Vec::new()).unit();
-    let mut record = record_with(&[]);
-    record.jobs_first = true;
-    unit.service.begin_record(record);
+    unit.service.begin_record(record_with(&[]));
     unit.service
         .agents_starting(&[proposed("composer", "Composer")]);
     unit.service.agent_came_out("composer", AgentOutcome::Made);
@@ -408,7 +395,6 @@ fn the_last_agent_s_end_after_the_record_is_gone_does_nothing() {
     let unit = Rig::new(Vec::new()).unit();
     unit.service.agents_over();
     assert!(unit.events().is_empty());
-    assert!(unit.service.failed_setup_agents().is_empty());
     // With no record, finishing says nothing of agents, and is over.
     let home = unit.service.open_conversation();
     unit.events();
@@ -449,48 +435,6 @@ fn try_again_reaches_the_service_as_a_command() {
 }
 
 #[test]
-fn the_gap_review_names_no_agent_setting_up_could_not_make_but_one_still_designed() {
-    // The live run of 2026-11-10: "The agent sprite-artist can be started
-    // from no panel" for an agent that did not exist.
-    let rig = Rig::new(Vec::new());
-    let job = polywright_core::jobs::Job {
-        id: "draw".to_string(),
-        title: "Draw".to_string(),
-        what: "Draw sprites.".to_string(),
-        frequency: polywright_core::jobs::Frequency::Daily,
-        need: polywright_core::jobs::Need::Panel,
-        kinds: Vec::new(),
-        files: Vec::new(),
-        agents: vec!["sprite-artist".to_string(), "game-coder".to_string()],
-        commands: Vec::new(),
-        no_command: String::new(),
-    };
-    let jobs = polywright_core::jobs::Jobs {
-        jobs: vec![job],
-        ..polywright_core::jobs::Jobs::default()
-    };
-    rig.store.inner.save_jobs(&jobs).unwrap();
-    let unit = rig.unit();
-    unit.service.begin_record(record_with(&[
-        (
-            "sprite-artist",
-            kept("Sprite Artist", AgentOutcome::Failed(CLOSED.to_string())),
-        ),
-        ("game-coder", kept("Game Coder", AgentOutcome::Designing)),
-    ]));
-    let gaps = unit.service.panel_gaps();
-    assert!(
-        gaps.iter()
-            .any(|gap| gap == "The agent game-coder can be started from no panel."),
-        "{gaps:?}"
-    );
-    assert!(
-        !gaps.iter().any(|gap| gap.contains("sprite-artist")),
-        "{gaps:?}"
-    );
-}
-
-#[test]
 fn a_starting_agent_ends_made_declined_or_failed() {
     let unit = Rig::new(Vec::new()).unit();
     unit.service.begin_record(record_with(&[]));
@@ -521,10 +465,6 @@ fn a_starting_agent_ends_made_declined_or_failed() {
     assert_eq!(
         outcome("sprite-artist"),
         AgentOutcome::Failed("It broke.".to_string())
-    );
-    assert_eq!(
-        unit.service.failed_setup_agents(),
-        ["composer", "sprite-artist"]
     );
 }
 
@@ -788,74 +728,4 @@ fn only_the_caller_that_marks_setting_up_finished_finishes_it() {
     unit.service.begin_record(record_with(&[]));
     assert!(matches!(unit.service.finish_record(), Some(Some(_))));
     assert_eq!(unit.service.finish_record(), None, "already finished");
-}
-
-#[test]
-fn an_agent_tried_again_once_the_panels_were_planned_brings_the_offer_to_update_them() {
-    use polywright_core::jobs::{Jobs, Seen};
-    let unit = Rig::new(Vec::new()).unit();
-    let home = unit.service.open_conversation();
-    let mut record = record_with(&[(
-        "composer",
-        kept("Composer", AgentOutcome::Failed(refused())),
-    )]);
-    record.agent = Some(home);
-    unit.service.begin_record(record);
-    let offered = |agents: &[&str]| Jobs {
-        offered: Seen {
-            kinds: Vec::new(),
-            agents: agents.iter().map(|id| id.to_string()).collect(),
-        },
-        ..Jobs::default()
-    };
-    let seen = || {
-        unit.rig
-            .store
-            .inner
-            .load_jobs()
-            .unwrap()
-            .unwrap()
-            .offered
-            .agents
-    };
-    // Panels not begun yet wait for it: what the jobs saw is left alone.
-    unit.rig
-        .store
-        .inner
-        .save_jobs(&offered(&["composer", "game-coder"]))
-        .unwrap();
-    unit.service.retry_setup_agent("composer");
-    assert_eq!(seen(), ["composer", "game-coder"]);
-    // Planned while it was failed, the panels have no button for it: it
-    // is taken out of what the jobs saw.
-    unit.service.change_record(&mut |record| {
-        let composer = record.agents.get_mut("composer").unwrap();
-        composer.outcome = AgentOutcome::Failed(refused());
-        record.finished = true;
-    });
-    unit.service.retry_setup_agent("composer");
-    assert_eq!(seen(), ["game-coder"]);
-    // Once it is made, the user is offered to update the panels for it.
-    let composer = polywright_core::specialist::ProjectSpecialist {
-        id: "composer".to_string(),
-        name: "Composer".to_string(),
-        ..crate::tests::kinds::artist()
-    };
-    unit.rig.store.inner.save_specialist(&composer).unwrap();
-    unit.service.offer_panel_update();
-    assert!(unit.service.panel_offer.lock().unwrap().asked.is_some());
-    let asked = unit
-        .events()
-        .into_iter()
-        .any(|event| format!("{event:?}").contains("the project gained the agent composer"));
-    assert!(asked, "the offer names it");
-    // What the jobs saw that can't be saved is said.
-    unit.service.change_record(&mut |record| {
-        let composer = record.agents.get_mut("composer").unwrap();
-        composer.outcome = AgentOutcome::Failed(refused());
-    });
-    unit.rig.store.fail.set("save_jobs");
-    unit.service.retry_setup_agent("composer");
-    unit.rig.store.fail.clear("save_jobs");
-    assert_eq!(seen(), ["game-coder"]);
 }

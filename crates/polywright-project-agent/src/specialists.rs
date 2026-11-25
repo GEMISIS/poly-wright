@@ -250,7 +250,6 @@ impl Service {
             );
             self.emit(Event::Agents(self.agent_summaries()));
             self.agent_panels(&specialist);
-            self.offer_panel_update();
             let how = match accepted {
                 true => "Saved it: the user accepted it with the structure",
                 false => "Saved it as an assumption, as the user's autonomy setting allows",
@@ -330,7 +329,6 @@ impl Service {
         });
         self.emit(Event::Agents(self.agent_summaries()));
         self.agent_panels(&specialist);
-        self.offer_panel_update();
         let output = saved(&specialist, &proposed.routing, "The user accepted it");
         self.answer_proposal(&proposed.caller, output);
     }

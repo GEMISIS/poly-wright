@@ -24,14 +24,12 @@
 //! - **Checked.** An agent's design that makes such a part with no join
 //!   stage for it is refused, the finding saying the fix ([`unjoined`]);
 //!   with one, it passes. A dispatch or a repair by an agent that joins the
-//!   part is not refused for its length, and the gap review says nothing of
-//!   a part some agent joins ([`Service::joins_for`],
-//!   [`Service::joined_by_any`]).
+//!   part is not refused for its length ([`Service::joins_for`]).
 
 use panel_spec::contract::ContractError;
 use polywright_core::capability::limits::{Ceiling, ceiling_of, exceeds, over_limit};
 use polywright_core::kind::contracts::{MOST_SEGMENTS, segments_for};
-use polywright_core::kind::{Contract, KindCatalog, KindDef, KindId, KindRef, PartSlot};
+use polywright_core::kind::{Contract, KindCatalog, KindDef, KindRef, PartSlot};
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::Value;
 
@@ -187,15 +185,6 @@ impl Service {
     pub(crate) fn joins_for(&self, agent: &str, slot: &str) -> bool {
         self.project_specialist(agent)
             .is_some_and(|specialist| joins(&specialist.graph, slot))
-    }
-
-    /// Whether some project agent that makes `kind` joins its part `slot`
-    /// from segments ([`joins`]).
-    pub(crate) fn joined_by_any(&self, kind: &KindId, slot: &str) -> bool {
-        self.project_specialists().iter().any(|specialist| {
-            let makes = specialist.produces.iter().any(|made| made.kind == *kind);
-            makes && joins(&specialist.graph, slot)
-        })
     }
 }
 

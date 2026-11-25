@@ -1,7 +1,6 @@
 //! The binding manifest at work ([`polywright_context::bound::reads`]):
 //! the read sites a coder declares are checked against its code before they
-//! are kept, kept when its change lands, and checked again by the gap
-//! review against the code as it is.
+//! are kept, and kept when its change lands.
 //!
 //! - **When the coder's task ends** ([`Service::keep_code_files`]): each
 //!   read site in its report is checked against its working copy, its items
@@ -11,18 +10,11 @@
 //! - **When its change lands** ([`Service::keep_reads`]): the report's read
 //!   sites join the project's manifest, each replacing the one for its
 //!   item's field.
-//! - **In the gap review** ([`read_gaps`]): a read site that no longer
-//!   reads is a gap, and so is a value bound to the code (in its item's
-//!   values file, or a marked constant) that nothing reads; and only a
-//!   value with a read site that reads, or a constant the code defines
-//!   once, counts as read for the panels ([`crate::tuning::read_fields`]).
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use panel_spec::path::ProjectPath;
-use polywright_context::bound::reads::{Code, CodeReads, ReadSite, verify};
-use polywright_context::bound::{VALUES_SLOT, values_of};
+use polywright_context::bound::reads::{Code, ReadSite, verify};
 use polywright_context::stage::StagedRun;
 use polywright_core::item::ItemRecord;
 use polywright_core::report::TaskReport;
@@ -66,53 +58,6 @@ fn unread_site(site: &ReadSite, why: &str) -> String {
         "{}'s {} is declared read at {}:{}, but {why}",
         site.item, site.field, site.path, site.line
     )
-}
-
-/// The fields `record` binds to the code: the members of its values files
-/// and the fields of its constants, among `fields`.
-fn bound_fields(dir: &Path, record: &ItemRecord, fields: &BTreeSet<String>) -> BTreeSet<String> {
-    let values = record.parts.iter().filter(|part| part.slot == VALUES_SLOT);
-    let members = values.filter_map(|part| {
-        let bytes = std::fs::read(dir.join(part.path.as_str())).ok()?;
-        values_of(&bytes).ok()
-    });
-    let mut bound: BTreeSet<String> = members
-        .flat_map(|members| members.into_iter().map(|(key, _)| key))
-        .collect();
-    bound.extend(record.constants.iter().map(|binding| binding.field.clone()));
-    bound.retain(|field| fields.contains(field));
-    bound
-}
-
-/// The gaps in where the code under `root` (`texts`) reads `record`'s
-/// values, of its kind's `tunable` fields, by `reads`: each read site of it
-/// that no longer reads, and each value bound to the code that nothing
-/// reads ([`crate::tuning::read_fields`]), a line each.
-pub(crate) fn read_gaps(
-    root: &Path,
-    record: &ItemRecord,
-    texts: &[(String, String)],
-    reads: &CodeReads,
-    tunable: &BTreeSet<String>,
-) -> Vec<String> {
-    let key = record.key().to_string();
-    let sites: Vec<ReadSite> = reads.of(&key).cloned().collect();
-    let mut lines: Vec<String> = sites
-        .iter()
-        .zip(checked(root, record, texts, &sites))
-        .filter_map(|(site, read)| {
-            read.err()
-                .map(|why| format!("{}.", unread_site(site, &why)))
-        })
-        .collect();
-    let read = crate::tuning::read_fields(root, record, texts, reads);
-    for field in bound_fields(root, record, tunable).difference(&read) {
-        lines.push(format!(
-            "{key}'s {field} is bound to the code, but nothing reads it: read it where it is used \
-             and name that line in the coder's bindings, or take it out of the item's values."
-        ));
-    }
-    lines
 }
 
 impl Service {
@@ -168,7 +113,7 @@ impl Service {
 
     /// `record`'s report's read sites, kept in the project's binding
     /// manifest now that its change landed. A manifest that can't be read or
-    /// written is said in the log; the gap review finds the values unread.
+    /// written is said in the log.
     pub(crate) fn keep_reads(&self, record: &TaskRecord) {
         let sites = match record
             .result

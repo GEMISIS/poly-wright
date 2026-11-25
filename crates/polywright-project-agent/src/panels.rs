@@ -285,8 +285,6 @@ impl Service {
             gathered.covers.insert(panel.id, panel.jobs);
         }
         self.fence(record, &mut gathered);
-        self.note_covers(&gathered.covers);
-        self.designer_gathered(record, &gathered);
         Some(gathered)
     }
 

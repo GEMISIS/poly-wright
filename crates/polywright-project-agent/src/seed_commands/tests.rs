@@ -133,13 +133,6 @@ fn a_jobs_lines_are_the_steps_of_one_command_named_by_the_job() {
         .collect();
     let again = planned(&jobs, &workflows, &existing, &starts);
     assert_eq!(again, Plan::default());
-    // The gap review finds the job's item by any of its lines.
-    for line in ["cmake --build build", "cmake -S .  -B build"] {
-        assert_eq!(
-            command_for(line, &existing).as_deref(),
-            Some("command/build")
-        );
-    }
 }
 
 #[test]
@@ -186,16 +179,11 @@ fn a_line_that_joins_commands_is_their_steps_and_a_program_a_build_makes_is_made
             vec!["./sign.sh"]
         ]
     );
-    // The gap review finds the job's item by its line as the job gave it.
     let existing: Vec<Known> = plan
         .made
         .iter()
         .map(|(id, spec)| (format!("command/{id}"), spec.clone()))
         .collect();
-    assert_eq!(
-        command_for("cmake -S . -B build && cmake --build build", &existing).as_deref(),
-        Some("command/build")
-    );
     assert_eq!(
         planned(&jobs, &[], &existing, &nothing_built),
         Plan::default()
@@ -403,21 +391,11 @@ fn what_the_project_says_prepares_it_runs_before_its_checks_and_runs() {
 }
 
 #[test]
-fn a_jobs_command_is_found_by_what_it_runs() {
+fn the_commands_say_the_panels_whose_buttons_run_them() {
     let known = vec![
         ("command/test".to_owned(), spec("cargo test")),
         ("command/web".to_owned(), spec("cd web && npm test")),
     ];
-    assert_eq!(
-        command_for("cargo  test", &known).as_deref(),
-        Some("command/test")
-    );
-    assert_eq!(
-        command_for("cd web && npm test", &known).as_deref(),
-        Some("command/web")
-    );
-    assert_eq!(command_for("npm test", &known), None);
-    assert_eq!(command_for("a | b", &known), None);
     // Each says the panels whose buttons run it, or that none does yet.
     let on = BTreeMap::from([(
         "command/test".to_owned(),

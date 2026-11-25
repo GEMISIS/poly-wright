@@ -844,7 +844,7 @@ impl Service {
             .get(panel)
             .map(|known| known.title.clone());
         hosted.unwrap_or_else(|| {
-            crate::gaps::project_panels(&self.project.root)
+            crate::panel_files::project_panels(&self.project.root)
                 .into_iter()
                 .find(|(spec, _)| spec.panel_id == panel)
                 .map_or_else(|| panel.to_owned(), |(spec, _)| spec.title)

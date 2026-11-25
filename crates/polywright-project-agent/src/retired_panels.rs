@@ -5,13 +5,10 @@
 //! writes one with `set_panel`, the panel builder arranges one from a
 //! request ([`crate::panel_build`]), and every kind has one of its own.
 //! The way before that is retired: the proposal window and its Panel
-//! Proposer (deleted), the panel designer
-//! ([`crate::designer`], [`crate::generate`]), setting a project up
-//! through its jobs to a gap review ([`crate::setup_flow`],
-//! [`crate::gaps`]), and the offer to update the panels for a new agent.
-//!
-//! Its code is still here, and is deleted in order after this. Until then
-//! one switch decides whether any of it runs
+//! Proposer, setting a project up through its jobs to a gap review, and
+//! the offer to update the panels for a new agent are deleted; the panel
+//! designer ([`crate::designer`]) is still here, and is deleted next.
+//! Until then one switch decides whether it can be dispatched
 //! ([`Service::legacy_panels`], the catalog's
 //! [`legacy_panels`](polywright_backend::AgentCatalog::legacy_panels)),
 //! and no catalog PolyWright ships turns it on. With it off:
@@ -21,11 +18,10 @@
 //! | accepts a new project's proposal | each kind gets its own panel ([`Service::own_panels`]); no jobs are worked out, no designer runs, nothing is reviewed |
 //! | dispatches or follows up the panel designer | refused, with what to call ([`DESIGNER_GONE`]) |
 //! | opens a project that kept proposals | they stay on disk, unread; none is listed |
-//! | saves an agent after the project's jobs were worked out | no offer to update the panels |
 //!
-//! The Project Agent's own tools no longer include `propose_panel` or
-//! `edit_panel` ([`polywright_agents`]), so a call to either is an unknown
-//! tool.
+//! Setting a project up makes each kind's own panel whatever the switch
+//! says, and so does continuing a setup an older build began through its
+//! jobs.
 
 use std::sync::Arc;
 

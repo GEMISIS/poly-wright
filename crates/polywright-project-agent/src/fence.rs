@@ -23,7 +23,6 @@ use std::collections::BTreeSet;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
 
-use crate::gaps::GAP_TASK;
 use crate::generate::{DESIGN_TASK, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER};
 use crate::service::Service;
@@ -178,15 +177,13 @@ impl Service {
 
     /// The scope of a panel designer task asked for in `texts`, its title,
     /// task and constraints: a new project's starting panels when its task
-    /// is PolyWright's own [`DESIGN_TASK`], even after a restart, and as
-    /// many new panels and no existing one for the gap review's
-    /// [`GAP_TASK`], otherwise
+    /// is PolyWright's own [`DESIGN_TASK`], even after a restart, otherwise
     /// the existing panels `texts` name by id, and as many new panels as
     /// its [`NEW_PANELS_LINE`] names ([`NEW_PANELS`] when it names none, at
     /// most [`MAX_NEW_PANELS`]).
     pub(crate) fn designer_scope(&self, texts: &[&str]) -> Scope {
         let existing = self.existing_panels();
-        if texts.contains(&DESIGN_TASK) || texts.contains(&GAP_TASK) {
+        if texts.contains(&DESIGN_TASK) {
             return Scope {
                 panels: BTreeSet::new(),
                 new: STARTING_PANELS,
@@ -319,12 +316,6 @@ impl Service {
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), workflow),
         ]);
-        // Once the project's jobs are worked out, its panels are planned
-        // from them.
-        launch.context.extend(
-            self.jobs_input()
-                .map(|jobs| (polywright_agents::JOBS_INPUT.to_string(), jobs)),
-        );
     }
 }
 

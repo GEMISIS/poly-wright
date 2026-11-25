@@ -1,7 +1,7 @@
 //! A new project starts blank, end to end with the fake backend: its
 //! proposal is accepted, the scaffolder sets up hello world (and what it
-//! wrote inside a kind's folder is put back), its jobs and panels are
-//! planned, and it opens with no item made. Then one invitation, a notice
+//! wrote inside a kind's folder is put back), each kind gets its own
+//! panel, and it opens with no item made. Then one invitation, a notice
 //! that waits for nothing: a plain request is handled as any request, and
 //! a description of the project gets a structure proposal, with nothing
 //! made until the user approves it.
@@ -19,8 +19,8 @@ use polywright_testkit::wait_until;
 use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
-use super::designer::{finish, with_designer};
-use super::jobs_first::{design, designed, jobs, latest, started};
+use super::designer::finish;
+use super::setup_kit::{latest, started};
 use super::support::*;
 use crate::creator::KIND_FOLDERS;
 use crate::first_step::{AWAITS_ANSWER, FIRST_TASKS, INVITE, START_ONE};
@@ -63,22 +63,17 @@ fn structure() -> Value {
 }
 
 /// Set the game up through to its invitation, with `then` the
-/// Project Agent's scripted turns after it, and the panel designer in the
-/// catalog or not: the harness and its conversation.
-fn set_up(then: Vec<Step>, designer: bool) -> (Harness, ConversationId) {
+/// Project Agent's scripted turns after it: the harness and its
+/// conversation.
+fn set_up(then: Vec<Step>) -> (Harness, ConversationId) {
     let mut steps = vec![calls(vec![call("p", PROPOSE_PROJECT, game())])];
     steps.extend(then);
-    let mut rig = creator_rig(steps).with_lander();
-    rig.catalog = jobs_catalog();
-    if designer {
-        rig = with_designer(rig);
-    }
+    let rig = creator_rig(steps).with_lander();
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A platformer");
     accept_proposal(&mut h, &creator);
-    // The scaffolder starts once the model is in; the jobs wait for what
-    // it writes (issue #308).
+    // The scaffolder starts once the model is in.
     let scaffold = h.task_started();
     // The scaffolder is told the kinds' folders are not its to write in.
     // It writes hello world, and a sprite into the enemies folder.
@@ -116,150 +111,19 @@ fn set_up(then: Vec<Step>, designer: bool) -> (Harness, ConversationId) {
         &[format!("{SCAFFOLD_KIND_NOTE} enemies/slime.png.")],
         "{notes:?}"
     );
-    // Then the jobs are worked out and come in, and the panels and the
-    // review follow, as for any project.
-    let deriver = h.task_started();
-    assert_eq!(started(&h, &deriver).specialist, "job-deriver");
-    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    if designer {
-        let designer = h.task_started();
-        design(
-            &mut h,
-            &designer,
-            &[("enemies", Some("enemy"))],
-            &designed(&[("enemies", &["tune-enemy"])]),
-        );
-    }
-    settle(&mut h);
+    // Then the kind gets its own panel, and setting up ends: no jobs, no
+    // designer, no review.
+    h.next("setting up to finish", &|e| {
+        matches!(e, Event::CreationFinished { .. })
+    });
+    assert!(
+        h.rig
+            .backend
+            .started()
+            .iter()
+            .all(|r| r.specialist == "scaffolder")
+    );
     (h, home)
-}
-
-#[test]
-fn the_jobs_wait_for_the_scaffold_and_the_panels_for_the_jobs() {
-    // A job's commands come from the project's own files, which the
-    // scaffold writes: the jobs are worked out once it is in, in the
-    // Project Agent's conversation, and the panels once the jobs are in.
-    let mut rig = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, game())])]).with_lander();
-    rig.catalog = jobs_catalog();
-    let mut h = with_designer(rig).start();
-    let creator = start_creator(&mut h, CreatorMode::NewProject);
-    h.say(&creator, "A platformer");
-    accept_proposal(&mut h, &creator);
-    let scaffold = h.task_started();
-    assert_eq!(started(&h, &scaffold).specialist, "scaffolder");
-    h.sync();
-    let started_now = h.rig.backend.started();
-    assert!(
-        started_now
-            .iter()
-            .all(|request| request.specialist == "scaffolder"),
-        "nothing else starts before the scaffold is in"
-    );
-    finish(&h, &scaffold, TaskStatus::Succeeded, "Set up.");
-    project_agent_opened(&mut h);
-    let deriver = h.task_started();
-    assert_eq!(started(&h, &deriver).specialist, "job-deriver");
-    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    h.until("the jobs", &|seen| {
-        latest(seen, CreationStep::Jobs)
-            .is_some_and(|progress| progress.state == polywright_core::worker::StepState::Done)
-    });
-    let designer = h.task_started();
-    assert_eq!(started(&h, &designer).specialist, PANEL_DESIGNER);
-    h.stop();
-}
-
-/// The game with one agent the proposal names, accepted: the harness, the
-/// interview and the scaffolder's task.
-fn with_an_agent() -> (Harness, ConversationId, polywright_core::TaskId) {
-    let mut proposal = game();
-    proposal["agents"] = json!([{"id": "tuner", "name": "Tuner",
-        "purpose": "Tunes each enemy's hp.", "consumes": [{"kind": "enemy"}],
-        "produces": [{"kind": "enemy"}], "why": "It balances the game."}]);
-    let mut rig =
-        creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, proposal)])]).with_lander();
-    rig.catalog = jobs_catalog();
-    let mut h = with_designer(rig).start();
-    let creator = start_creator(&mut h, CreatorMode::NewProject);
-    h.say(&creator, "A platformer");
-    accept_proposal(&mut h, &creator);
-    let tasks = [h.task_started(), h.task_started()];
-    let of = |specialist: &str| {
-        let found = tasks
-            .iter()
-            .find(|task| started(&h, task).specialist == specialist);
-        found.cloned().expect(specialist)
-    };
-    let scaffold = of("scaffolder");
-    assert!(
-        tasks.contains(&of("agent-creator")),
-        "the agent is designed beside it"
-    );
-    (h, creator, scaffold)
-}
-
-/// Wait for the job deriver's card, `task`'s, and say where it went.
-fn card_of(h: &mut Harness, task: &polywright_core::TaskId) -> ConversationId {
-    let event = h.next("the job deriver's card", &|e| {
-        matches!(e, Event::MessageAdded { message, .. }
-            if matches!(&message.content, MessageContent::TaskFinished { task: done, .. } if done == task))
-    });
-    match event {
-        Event::MessageAdded { conversation, .. } => conversation,
-        other => unreachable!("{other:?}"),
-    }
-}
-
-#[test]
-fn jobs_in_after_the_scaffold_are_told_in_the_project_agent_s_conversation() {
-    // The interview is over by the time the jobs are in: their card goes to
-    // the Project Agent's conversation, not the closed interview. The agent
-    // the proposal named, still being designed, counts as seen, so it is
-    // never "added" later.
-    let (mut h, creator, scaffold) = with_an_agent();
-    finish(&h, &scaffold, TaskStatus::Succeeded, "Set up.");
-    let (home, _) = project_agent_opened(&mut h);
-    let deriver = h.task_started();
-    assert_eq!(started(&h, &deriver).specialist, "job-deriver");
-    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    let told = card_of(&mut h, &deriver);
-    assert_eq!(told, home);
-    assert_ne!(told, creator);
-    // The card is posted before the jobs are taken in and saved.
-    wait_until("the jobs saved", &mut || {
-        h.rig.store.inner.load_jobs().unwrap().is_some()
-    });
-    let saved = h.rig.store.inner.load_jobs().unwrap().unwrap();
-    assert!(
-        saved.seen.agents.contains(&"tuner".to_string()),
-        "{saved:?}"
-    );
-    assert!(
-        saved.offered.agents.contains(&"tuner".to_string()),
-        "{saved:?}"
-    );
-    h.stop();
-}
-
-/// Wait for setting up to finish, finishing any gap round with no new
-/// panel.
-fn settle(h: &mut Harness) {
-    loop {
-        let event = h.next("setting up to finish, or a gap round", &|e| {
-            matches!(e, Event::CreationFinished { .. })
-                || matches!(e, Event::MessageAdded { message, .. }
-                    if matches!(message.content, MessageContent::TaskStarted { .. }))
-        });
-        match event {
-            Event::CreationFinished { .. } => return,
-            Event::MessageAdded { message, .. } => {
-                if let MessageContent::TaskStarted { task, .. } = message.content {
-                    finish(h, &task, TaskStatus::Succeeded, &designed(&[]));
-                }
-            }
-            other => unreachable!("{other:?}"),
-        }
-    }
 }
 
 /// The result the tool call `call` got, from the model's requests.
@@ -299,13 +163,10 @@ fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
     // The live run of 2026-11-10: setup ended with a free-text question,
     // "Describe what you are making", and in the CLI the user's next
     // request, to make a tile set, was taken as its answer.
-    let (mut h, home) = set_up(
-        vec![
-            calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
-            reply("Started."),
-        ],
-        true,
-    );
+    let (mut h, home) = set_up(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
+        reply("Started."),
+    ]);
     // Blank: no item of its own kind, and no slice was ever planned.
     assert!(own_items(&h).is_empty(), "{:?}", own_items(&h));
     let all = h.all();
@@ -353,22 +214,19 @@ fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
 
 #[test]
 fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
-    let (mut h, home) = set_up(
-        vec![
-            // The description's turn proposes the structure, with a
-            // dispatch before it in the same round, which is refused;
-            // changed once, proposed again, then accepted.
-            calls(vec![
-                call("d", DISPATCH_SPECIALIST, dispatch_args("coder")),
-                call("s1", PROPOSE_STRUCTURE, structure()),
-            ]),
-            calls(vec![call("s2", PROPOSE_STRUCTURE, structure())]),
-            // The Project Agent's reply, and the proposer's first turn.
-            reply("Here is the plan."),
-            reply("Here is the plan."),
-        ],
-        true,
-    );
+    let (mut h, home) = set_up(vec![
+        // The description's turn proposes the structure, with a
+        // dispatch before it in the same round, which is refused;
+        // changed once, proposed again, then accepted.
+        calls(vec![
+            call("d", DISPATCH_SPECIALIST, dispatch_args("coder")),
+            call("s1", PROPOSE_STRUCTURE, structure()),
+        ]),
+        calls(vec![call("s2", PROPOSE_STRUCTURE, structure())]),
+        // The Project Agent's reply, and the proposer's first turn.
+        reply("Here is the plan."),
+        reply("Here is the plan."),
+    ]);
     h.say(&home, "A frog platformer; start with one slime enemy.");
     let proposal = h.question();
     let labels: Vec<&str> = proposal.options.iter().map(|o| o.label.as_str()).collect();
@@ -491,8 +349,8 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     );
     assert_eq!(
         started_now.iter().filter(|s| *s == PANEL_DESIGNER).count(),
-        1,
-        "the starting panels only: the first step's are arranged by the builder: {started_now:?}"
+        0,
+        "the first step's panels are arranged by the builder: {started_now:?}"
     );
     // Its arrangement becomes the panel, under the id it was promised
     // whatever the answer calls it, and shows in the conversation.
@@ -515,15 +373,12 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
 fn a_structure_s_panels_are_arranged_with_no_designer_and_its_items_saved() {
     let mut without_tasks = structure();
     without_tasks["tasks"] = json!([]);
-    let (mut h, home) = set_up(
-        vec![
-            calls(vec![call("s", PROPOSE_STRUCTURE, without_tasks)]),
-            // The Project Agent's reply, and the proposer's first turn.
-            reply("Saved what I could."),
-            reply("Saved what I could."),
-        ],
-        false,
-    );
+    let (mut h, home) = set_up(vec![
+        calls(vec![call("s", PROPOSE_STRUCTURE, without_tasks)]),
+        // The Project Agent's reply, and the proposer's first turn.
+        reply("Saved what I could."),
+        reply("Saved what I could."),
+    ]);
     h.message(
         "the invitation, with no panel",
         &|c| matches!(c, MessageContent::Notice { text, .. } if text == INVITE),
