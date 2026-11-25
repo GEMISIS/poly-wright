@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::tests::{FakeHost, ViewBench, brand_collection, brand_item, item, view_harness};
-use crate::view::ViewNeeds;
+use crate::view::{Reorder, ViewNeeds};
 
 fn size() -> egui::Vec2 {
     egui::vec2(1000.0, 480.0)
@@ -341,4 +341,81 @@ fn a_board_with_nothing_to_show_says_so() {
     let harness = view_harness(Board, ViewBench::new(brand_collection()), size());
     assert!(harness.query_by_label(NONE).is_some());
     assert_eq!(Board.id(), "view.board");
+}
+
+/// Every reorder the view reported.
+fn reorders(harness: &Harness<'static, ViewBench>) -> Vec<Reorder> {
+    let responses = &harness.state().responses;
+    responses.iter().filter_map(|r| r.reorder.clone()).collect()
+}
+
+#[test]
+fn a_card_dropped_on_another_of_its_column_takes_its_place_when_the_kind_keeps_an_order() {
+    let ordered = || {
+        let mut bench = bench();
+        bench.needs.reorder = true;
+        bench
+    };
+    // Buy paint, second of its column, onto the first: the first's place
+    // among the items, and no change of stage.
+    let mut harness = view_harness(Board, ordered(), size());
+    let to = card_at(&harness, "Ask the client");
+    drag(&mut harness, "Buy paint", to);
+    assert_eq!(
+        reorders(&harness),
+        [Reorder {
+            key: "task/b".to_owned(),
+            to: 1,
+        }]
+    );
+    assert!(edits(&harness).is_empty());
+    assert_eq!(harness.state().state, Value::Null);
+    // Onto a card of another column it changes column and keeps its place.
+    let mut harness = view_harness(Board, ordered(), size());
+    let to = card_at(&harness, "Cut the trailer");
+    drag(&mut harness, "Buy paint", to);
+    assert!(reorders(&harness).is_empty());
+    assert_eq!(edits(&harness)[0].value, json!("doing"));
+    // Onto its own column where no card is, nothing.
+    let mut harness = view_harness(Board, ordered(), size());
+    let to = column_at(&harness, "todo") + egui::vec2(0.0, 300.0);
+    drag(&mut harness, "Buy paint", to);
+    assert!(reorders(&harness).is_empty() && edits(&harness).is_empty());
+    // With no pack that arranges, a drop on a card of its column is none.
+    let mut harness = view_harness(Board, bench(), size());
+    let to = card_at(&harness, "Ask the client");
+    drag(&mut harness, "Buy paint", to);
+    assert!(reorders(&harness).is_empty() && edits(&harness).is_empty());
+}
+
+#[test]
+fn a_card_that_only_arranges_changes_no_column_and_a_refused_one_stays_put() {
+    // Arranging, with nothing that edits the stage: it reorders, and a
+    // drop on another column changes nothing.
+    let arranging = || {
+        let mut bench = bench();
+        bench.needs = ViewNeeds {
+            reorder: true,
+            ..ViewNeeds::default()
+        };
+        bench
+    };
+    let mut harness = view_harness(Board, arranging(), size());
+    let to = card_at(&harness, "Ask the client");
+    drag(&mut harness, "Buy paint", to);
+    assert_eq!(reorders(&harness).len(), 1);
+    let mut harness = view_harness(Board, arranging(), size());
+    let to = column_at(&harness, "done");
+    drag(&mut harness, "Buy paint", to);
+    assert!(reorders(&harness).is_empty() && edits(&harness).is_empty());
+    // An item that takes no edit doesn't drag at all.
+    let mut refused = arranging();
+    if let ModelSlice::Collection { items } = &mut refused.slice {
+        items[0].policy = EditPolicy::Locked;
+    }
+    let mut harness = view_harness(Board, refused, size());
+    let to = card_at(&harness, "Ask the client");
+    drag(&mut harness, "Buy paint", to);
+    assert!(reorders(&harness).is_empty());
+    assert_eq!(harness.state().state, Value::Null);
 }

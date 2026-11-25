@@ -468,7 +468,8 @@ pub fn components() -> Vec<ComponentSpec> {
         component(
             "view.board",
             "Items as cards in columns, one for each value of a choice field (by); with \
-             ctl.field_edit a card drags to another column, which sets the field",
+             ctl.field_edit a card drags to another column, which sets the field, and with \
+             ctl.arrange to another place in its own",
             records(),
             object(
                 json!({

@@ -16,6 +16,12 @@
 //! reported edited to the column's value. A drop anywhere else, or on the
 //! column the card is in, changes nothing; nothing is dropped into
 //! [`NONE`]. A card whose item may not be edited doesn't drag.
+//!
+//! With a pack that arranges attached (`ctl.arrange`, when the kind keeps
+//! an order), a card dropped on another card of its own column is
+//! reported as a reorder to that card's place among the items, as a
+//! table's row is: the line over the card under the pointer says where it
+//! would land.
 
 use egui::{Align, CornerRadius, Layout, Margin, Rect, Response, Sense, Stroke, Ui, vec2};
 use panel_spec::schema::humanize;
@@ -25,7 +31,7 @@ use serde_json::Value;
 use crate::fields::json_text;
 use crate::states;
 use crate::theme::Theme;
-use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::view::{ComponentState, FieldEdit, Props, Reorder, ViewComponent, ViewCx, ViewResponse};
 use crate::views::{RUNNING_BADGE, busy_items, cell_text, item_title, running_badge};
 
 /// The least a column is wide.
@@ -313,6 +319,9 @@ impl ViewComponent for Board {
         let mut started = None;
         let mut dropped = None;
         let mut target = None;
+        // The card of the lifted one's own column under the pointer, as
+        // its item's place: where a drop would put the lifted one.
+        let mut beside = None;
         egui::ScrollArea::horizontal()
             .id_salt(cx.id.with("board"))
             .auto_shrink([false, true])
@@ -355,7 +364,13 @@ impl ViewComponent for Board {
                                                 running,
                                             };
                                             let rect = card(ui, theme, &look);
-                                            let sense = match movable(cx, item, by) {
+                                            let ordered = cx.needs.reorder
+                                                && item.policy.permits(MutationKind::SetField);
+                                            let over = pointer.is_some_and(|at| rect.contains(at));
+                                            if over && from == Some(at) && lifted != Some(*place) {
+                                                beside = Some((*place, rect));
+                                            }
+                                            let sense = match movable(cx, item, by) || ordered {
                                                 true => Sense::click_and_drag(),
                                                 false => Sense::click(),
                                             };
@@ -402,7 +417,8 @@ impl ViewComponent for Board {
                 target = pointer
                     .and_then(|at| zones.iter().position(|zone| zone.contains(at)))
                     .filter(|at| from.is_some_and(|from| from != *at))
-                    .filter(|at| columns[*at].value.is_some());
+                    .filter(|at| columns[*at].value.is_some())
+                    .filter(|_| lifted.is_some_and(|place| movable(cx, &items[place], by)));
                 let rounding = CornerRadius::same(theme.radius);
                 for (at, ((back, _), zone)) in backs.iter().zip(&zones).enumerate() {
                     let edge = match target == Some(at) {
@@ -425,7 +441,17 @@ impl ViewComponent for Board {
         if let Some(key) = started {
             *state = serde_json::json!({ "drag": key });
         }
+        // Dropped on a card of its own column, it takes that card's place.
+        let landing = beside.filter(|_| cx.needs.reorder && target.is_none());
+        if let Some((_, rect)) = landing {
+            let line = Stroke::new(2.0, theme.accent);
+            ui.painter().hline(rect.x_range(), rect.top() - 3.0, line);
+        }
         if let Some(key) = dropped {
+            out.reorder = landing.map(|(to, _)| Reorder {
+                key: key.clone(),
+                to,
+            });
             let to = target.and_then(|to| columns[to].value.clone());
             out.edits.extend(to.map(|value| FieldEdit {
                 item: key,

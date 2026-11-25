@@ -36,7 +36,7 @@ fn board_panel() -> String {
         "Tickets",
         "view.board",
         "{ items: [ticket] }",
-        "    props: { by: stage, caption: title, fields: [owner, estimate], order: order }\n    controllers:\n      - { pack: ctl.select, into: ticket }\n      - { pack: ctl.field_edit, fields: [stage] }\n      - { pack: ctl.create, kind: ticket, select: ticket }\nselections:\n  ticket: { kind: ticket, default: first }\n",
+        "    props: { by: stage, caption: title, fields: [owner, estimate], order: order }\n    controllers:\n      - { pack: ctl.select, into: ticket }\n      - { pack: ctl.field_edit, fields: [stage] }\n      - { pack: ctl.create, kind: ticket, select: ticket }\n      - { pack: ctl.arrange, field: order }\nselections:\n  ticket: { kind: ticket, default: first }\n",
     )
 }
 

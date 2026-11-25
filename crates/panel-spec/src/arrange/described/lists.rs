@@ -103,7 +103,9 @@ pub(super) const ENTRIES: [ComponentInfo; 7] = [
     ComponentInfo {
         id: "board",
         group: Group::Many,
-        shows: "Items as cards in columns, one column for each value of a choice piece.",
+        shows: "Items as cards in columns, one column for each value of a choice piece. A click \
+                picks a card; cards drag into another order within a column when the kind has \
+                a number piece named `order`.",
         takes: &[],
         use_for: "Items that move through a fixed set of stages or sorts, where the kind has a \
                   choice piece: a status, a phase, a priority. Dragging a card to another column \

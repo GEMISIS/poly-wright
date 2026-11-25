@@ -287,6 +287,7 @@ pub fn packs() -> Vec<PackSpec> {
                 "view.table",
                 "view.lanes",
                 "view.diagram",
+                "view.board",
             ],
             &[SetField],
             None,

@@ -46,7 +46,10 @@ pub(super) use item::make_label;
 ///   agent's button says where its agent stands. Some of these were
 ///   compiled for a while with no revision written, so those panels read
 ///   as revision 1 and are offered the update too.
-pub const REVISION: u32 = 2;
+/// - 3: a file of rows (CSV, TSV) is a table and a PDF a document to
+///   read, where each was a plain file; a file's part has an Open button;
+///   a board's cards drag into another order within a column.
+pub const REVISION: u32 = 3;
 
 /// Whether `spec`, a panel compiled from an arrangement, was made by an
 /// older compiler than this one, so compiling its arrangement again would
@@ -850,12 +853,13 @@ impl<'a> Build<'a> {
                 ],
             ));
         }
-        // Rows and cards: each offers to duplicate its item, and they drag
-        // into another order when the kind keeps one.
+        // Rows and cards drag into another order when the kind keeps one
+        // (a board's within their column), and a table's and a gallery's
+        // each offer to duplicate their item.
+        if matches!(way, ListWay::Table | ListWay::Gallery | ListWay::Board) && is_ordered(kind) {
+            controllers.push(pack("ctl.arrange", [("field", Some(json!(ORDER)))]));
+        }
         if matches!(way, ListWay::Table | ListWay::Gallery) {
-            if is_ordered(kind) {
-                controllers.push(pack("ctl.arrange", [("field", Some(json!(ORDER)))]));
-            }
             controllers.push(pack(
                 "ctl.copy",
                 [

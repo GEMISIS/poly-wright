@@ -260,7 +260,7 @@ areas:
 const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
 title: Storyboard
 description: Pick a beat, write it, board its shots.
-arranged: 2
+arranged: 3
 layout:
   split:
     a:
@@ -2466,9 +2466,14 @@ fn a_board_is_cards_in_columns_by_a_choice_piece_that_a_drag_sets() {
         json!({"by": "stage", "caption": "title", "fields": ["priority", "owner"],
                "order": "order"})
     );
-    assert_eq!(packs(list), ["ctl.select", "ctl.field_edit", "ctl.create"]);
+    // The kind keeps an order, so its cards drag into another.
+    assert_eq!(
+        packs(list),
+        ["ctl.select", "ctl.field_edit", "ctl.create", "ctl.arrange"]
+    );
     assert_eq!(list.controllers[0].param_str("into"), Some("task"));
     assert_eq!(list.controllers[1].params["fields"], json!(["stage"]));
+    assert_eq!(list.controllers[3].param_str("field"), Some("order"));
     // A board is no narrow list: it shares the row evenly.
     assert_eq!(spec.layout.to_value()["split"]["ratio"], json!(0.5));
 
@@ -2485,7 +2490,7 @@ fn a_board_is_cards_in_columns_by_a_choice_piece_that_a_drag_sets() {
                "order": "order"})
     );
     // Nothing follows its pick, so it picks nothing; a drag still sets.
-    assert_eq!(packs(list), ["ctl.field_edit", "ctl.create"]);
+    assert_eq!(packs(list), ["ctl.field_edit", "ctl.create", "ctl.arrange"]);
 
     // A kind with one choice piece needs no `by`, and one with nothing
     // else short and no order has a card of its name alone.
@@ -2494,6 +2499,11 @@ fn a_board_is_cards_in_columns_by_a_choice_piece_that_a_drag_sets() {
     assert_eq!(
         Value::Object(part(&spec, "note_list").props.clone()),
         json!({"by": "status", "caption": "heading"})
+    );
+    // With no order to write a place into, its cards only change column.
+    assert_eq!(
+        packs(part(&spec, "note_list")),
+        ["ctl.field_edit", "ctl.create"]
     );
     // `by` on any other list is left unread.
     let table = arrangement("{id: notes, title: Notes, areas: [{list: note, by: nothing}]}");
