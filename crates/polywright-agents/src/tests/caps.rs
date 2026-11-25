@@ -6,12 +6,27 @@ use super::*;
 /// The most tokens an evicting region may hold.
 const CAP: u64 = 24_000;
 
+/// Every graph PolyWright ships, as its file: the built-in agents' in
+/// `src/graphs`, and the blocks' templates in the folder under it.
+pub(super) fn graph_files() -> Vec<std::path::PathBuf> {
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/graphs")];
+    let mut files = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("a graphs directory") {
+            let path = entry.expect("an entry").path();
+            match path.is_dir() {
+                true => folders.push(path),
+                false => files.push(path),
+            }
+        }
+    }
+    files
+}
+
 #[test]
 fn every_built_in_graph_caps_its_evicting_regions() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/graphs");
     let mut checked = 0;
-    for entry in std::fs::read_dir(dir).expect("the graphs directory") {
-        let path = entry.expect("an entry").path();
+    for path in graph_files() {
         let source = std::fs::read_to_string(&path).expect("a graph");
         let mut file: Value = toml::from_str(&source).expect("valid TOML");
         let graph = file["graph"].take();

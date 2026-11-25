@@ -214,7 +214,7 @@ fn panel_designer() -> SpecialistDefinition {
 }
 
 /// Seed `graph`'s region `name` with `text`.
-fn seed(graph: &mut Value, name: &str, text: String) {
+pub(crate) fn seed(graph: &mut Value, name: &str, text: String) {
     let region = graph["layout"]["regions"]
         .as_array_mut()
         .expect("a graph has regions")

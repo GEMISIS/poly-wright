@@ -303,3 +303,35 @@ fn the_question_says_what_replacing_does_and_what_changed() {
     assert!(replace_confirm("Coder", BlueprintState::Outdated).contains("newer version"));
     assert!(replace_confirm("Coder", BlueprintState::Foreign).contains("are lost"));
 }
+
+/// A blueprint rendered for the machine is replaced without a question
+/// only where PolyWright wrote the copy that is there.
+#[test]
+fn a_rendered_copy_is_updated_silently_only_when_polywright_last_wrote_it() {
+    let cases = [
+        (BlueprintState::Missing, Upkeep::Install),
+        (BlueprintState::Current, Upkeep::Leave),
+        (BlueprintState::Outdated, Upkeep::Update),
+        (BlueprintState::Modified, Upkeep::Ask),
+        (BlueprintState::Foreign, Upkeep::Ask),
+    ];
+    for (state, upkeep) in cases {
+        assert_eq!(state.rendered_upkeep(), upkeep, "{state:?}");
+    }
+    // The copy PolyWright wrote on a machine whose models have since
+    // changed: its manifest is the recorded one, its graph is not the
+    // rendered one.
+    let rendered = Digests {
+        manifest: "m2",
+        graph: "g2",
+    };
+    let recorded = Digests {
+        manifest: "m1",
+        graph: "g1",
+    };
+    let state = BlueprintState::classify(Some("m1"), rendered, Some(recorded));
+    assert_eq!(state.rendered_upkeep(), Upkeep::Update);
+    // The user edited it since: theirs to keep or replace.
+    let state = BlueprintState::classify(Some("edited"), rendered, Some(recorded));
+    assert_eq!(state.rendered_upkeep(), Upkeep::Ask);
+}

@@ -5200,6 +5200,7 @@ dependencies = [
 name = "polywright-agents"
 version = "0.1.0"
 dependencies = [
+ "leviath-core",
  "panel-spec",
  "pipeui-graph",
  "polywright-backend",

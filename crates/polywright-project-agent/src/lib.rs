@@ -50,6 +50,7 @@ mod arrangements;
 mod attachments;
 mod backend_problem;
 mod bare_names;
+pub mod blocks;
 mod brief;
 mod browse;
 mod budget;
