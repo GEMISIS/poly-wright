@@ -926,12 +926,6 @@ pub enum Event {
         needs: Vec<ContentNeed>,
         /// What the capability check found.
         status: CapabilityStatus,
-        /// The step of setting the project up whose work it holds, while
-        /// that step can't go on without the user's answer; `None` when it
-        /// holds none. A step held so still reads as running, so a terminal
-        /// chat whose input has ended reads this to know that the step
-        /// won't move by itself.
-        holds: Option<CreationStep>,
     },
     /// How long each media model's sound or clip can run, as Models &
     /// media shows it ([`crate::capability::limits::documented`]).

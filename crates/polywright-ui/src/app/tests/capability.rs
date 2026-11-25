@@ -79,7 +79,6 @@ fn needing_for(for_what: &str, status: CapabilityStatus) -> Rig {
         for_what: for_what.to_string(),
         needs: vec![obj_need()],
         status,
-        holds: None,
     });
     rig.harness.run();
     rig
@@ -344,7 +343,6 @@ fn a_sound_effect_with_no_model_says_what_is_missing_and_what_can_be_done() {
             purpose: Some("sound_effect".to_string()),
         }],
         status: CapabilityStatus::Unknown,
-        holds: None,
     });
     rig.harness.run();
     assert!(rig.has_label("Needs a model that can make audio for sound effect"));

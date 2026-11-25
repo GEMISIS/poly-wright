@@ -207,7 +207,6 @@ impl Service {
             for_what,
             needs,
             status,
-            holds: None,
         });
         true
     }
@@ -336,7 +335,6 @@ impl Service {
                 for_what,
                 needs,
                 status,
-                holds: None,
             });
         }
     }

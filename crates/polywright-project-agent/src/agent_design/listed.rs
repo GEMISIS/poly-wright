@@ -11,7 +11,7 @@
 //! block is ([`models_note`]).
 //!
 //! Its page shows it and changes nothing: a hookup has no stage or model
-//! to edit there ([`HOOKED`]).
+//! to edit there.
 
 use leviath_core::mime::MimeRegistry;
 use polywright_core::agent_page::AgentPage;
@@ -24,11 +24,6 @@ use serde_json::Value;
 use crate::capabilities::Snapshot;
 use crate::run::as_specialist;
 use crate::service::Service;
-
-/// What a change made on a hooked-up agent's page is told.
-pub(crate) const HOOKED: &str = "This agent is a hookup of a block PolyWright ships, so it has \
-    no stages or models of its own to change here. Ask the Project Agent to set it up again, \
-    saying what should be different.";
 
 /// Where a hooked-up agent's model would be said: its block picks it.
 pub(crate) fn models_note(hookup: &Hookup) -> String {
@@ -108,7 +103,7 @@ impl Service {
 
     /// The page of `hookup`'s agent, listed as `summary`: what it reads
     /// and makes, and the graph of the blueprint it runs when that can be
-    /// read on this machine. Nothing on it can be changed ([`HOOKED`]).
+    /// read on this machine. Nothing on it can be changed.
     pub(crate) fn hooked_page(&self, hookup: &Hookup, summary: AgentSummary) -> Option<AgentPage> {
         let graph = self.hooked_start(hookup).map(|start| start.graph);
         let read = self.maker(&hookup.id);
@@ -121,11 +116,7 @@ impl Service {
             },
             built_in: false,
             summary,
-            stages: Vec::new(),
-            versions: Vec::new(),
             installed: None,
-            can_save: false,
-            saved_as: None,
         })
     }
 }

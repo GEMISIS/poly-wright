@@ -1,13 +1,12 @@
-//! An agent's page, as the service answers it: the agent's definition,
-//! where it stands, and its versions ([`polywright_core::agent_page`]).
+//! An agent's page, as the service answers it: the agent's definition
+//! and where it stands ([`polywright_core::agent_page`]).
 //!
 //! A project agent is read from its file; a built-in one from the catalog,
 //! and one installed in Leviath from there ([`crate::leviath_agents`]), in
 //! the same shape, so the page reads them alike. Where it stands is the
 //! Agents page's own summary of it.
 //!
-//! **Changes.** A change from the page, or going back to a kept version,
-//! is refused, saying why, and nothing is written: a built-in comes with
+//! Nothing on the page changes the agent: a built-in comes with
 //! PolyWright, a hookup of a block has no stage or model of its own, and
 //! an agent saved in the old format no longer runs, so its page offers to
 //! update or recreate it ([`crate::agent_convert`]).
@@ -16,25 +15,17 @@ use std::sync::Arc;
 
 use polywright_backend::SpecialistDefinition;
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent};
-use polywright_core::agent_versions::{self};
 use polywright_core::clock::Timestamp;
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::worker::Event;
 
 use crate::service::Service;
 
-/// Why a built-in agent's page can't change it.
-pub(crate) const BUILT_IN: &str =
-    "Built-in agents come with PolyWright, so they can't be changed here.";
-
 impl Service {
     /// A request from an agent's page, on its own task.
     pub(crate) fn agent_page(self: &Arc<Self>, command: AgentPageCommand) {
         self.spawn(Box::new(move |service| match command {
             AgentPageCommand::Load(agent) => service.emit_page(&agent),
-            AgentPageCommand::Save { agent, .. } => service.refuse_change(&agent.id),
-            AgentPageCommand::Restore { agent, .. } => service.refuse_change(&agent),
-            AgentPageCommand::Install { agent, .. } => service.install_agent(&agent),
             AgentPageCommand::Uninstall {
                 agent,
                 name,
@@ -55,17 +46,6 @@ impl Service {
         self.emit(Event::AgentPage(event));
     }
 
-    /// Tell the page of the agent `id` why its change wasn't made
-    /// ([`Service::change_agent`]): nothing is written.
-    fn refuse_change(&self, id: &str) {
-        let problems = self.change_agent(id);
-        let event = AgentPageEvent::Refused {
-            agent: id.to_string(),
-            problems,
-        };
-        self.emit(Event::AgentPage(event));
-    }
-
     /// The agent `id`'s page: a built-in agent's, else the project's own,
     /// else one installed in Leviath; that there is no such agent
     /// otherwise.
@@ -82,21 +62,13 @@ impl Service {
                 specialist: built_in(definition),
                 built_in: true,
                 summary,
-                stages: Vec::new(),
-                versions: Vec::new(),
                 installed: None,
-                can_save: false,
-                saved_as: None,
             }),
             (None, Some(specialist)) => summary.map(|summary| AgentPage {
-                stages: Vec::new(),
-                versions: agent_versions::list(&self.project.root, id),
                 specialist,
                 built_in: false,
                 summary,
                 installed: None,
-                can_save: false,
-                saved_as: self.saved_as(id, &listed),
             }),
             (None, None) => match self.hooked(id) {
                 // One hooked up to a block: what its hookup reads and makes.
@@ -105,21 +77,6 @@ impl Service {
             },
         };
         page.ok_or_else(missing)
-    }
-
-    /// A change to the agent `id` from its page, or going back to one of
-    /// its versions: refused, saying why. A built-in comes with PolyWright,
-    /// a hookup of a block has no stage or model of its own to change, and
-    /// one saved in the old format no longer runs, so its page offers to
-    /// update or recreate it instead ([`Service::old_agent_problem`]).
-    fn change_agent(&self, id: &str) -> Vec<String> {
-        if self.catalog.specialist(id).is_some() {
-            return vec![BUILT_IN.to_string()];
-        }
-        if self.hooked(id).is_some() {
-            return vec![crate::agent_design::listed::HOOKED.to_string()];
-        }
-        vec![self.old_agent_problem(id).unwrap_or_else(|| gone(id))]
     }
 }
 

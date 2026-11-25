@@ -501,11 +501,7 @@ pub(crate) fn agent_page(
         specialist,
         built_in: false,
         summary,
-        stages: Vec::new(),
-        versions: Vec::new(),
         installed: None,
-        can_save: false,
-        saved_as: None,
     }
 }
 

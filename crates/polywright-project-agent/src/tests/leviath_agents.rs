@@ -2,7 +2,6 @@
 //! the built-ins, shown read-only, dispatched by name with their inputs;
 //! and project agents saved there, and removed, from the agent's page.
 
-use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK};
 use polywright_backend::{BackendError, BlueprintRef};
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent};
@@ -61,14 +60,6 @@ fn rig() -> (Rig, ProjectSpecialist, String) {
 
 fn page_command(command: AgentPageCommand) -> Command {
     Command::AgentPage(command)
-}
-
-fn install(agent: &str, name: &str, replace: Option<&str>) -> Command {
-    page_command(AgentPageCommand::Install {
-        agent: agent.to_string(),
-        name: name.to_string(),
-        replace: replace.map(str::to_string),
-    })
 }
 
 fn uninstall(agent: &str, name: &str, digest: &str) -> Command {
@@ -173,7 +164,7 @@ fn nothing_installed_is_listed_or_offered_without_the_blueprint_api_or_leviath()
     assert!(unit.service.installed_agents().is_empty());
     assert!(unit.service.installed_agent("lint").is_none());
     let page = unit.service.agent_page_now("tidy").unwrap();
-    assert!(!page.can_save && page.saved_as.is_none());
+    assert!(page.installed.is_none());
     // Kept, but unreadable: nothing either.
     unit.rig.backend.inner.keep_blueprints();
     unit.rig
@@ -189,48 +180,29 @@ fn an_installed_agent_s_page_shows_how_it_works_and_that_it_is_installed() {
     let mut h = rig.start();
     h.send(page_command(AgentPageCommand::Load("lint".to_string())));
     let shown = page(&mut h);
-    assert!(!shown.built_in && !shown.can_save && shown.saved_as.is_none());
+    assert!(!shown.built_in);
     let copy = shown.installed.unwrap();
     assert_eq!((copy.name.as_str(), copy.digest), ("lint", digest));
     assert_eq!(shown.specialist.name, "Lint");
     assert_eq!(shown.specialist.graph["stages"][0]["name"], "look");
     assert_eq!(shown.summary.origin(), Origin::Installed);
-    assert!(shown.versions.is_empty() && shown.stages.is_empty());
     h.stop();
 }
 
 #[test]
-fn an_old_agent_is_not_saved_into_leviath_and_its_page_says_what_to_do() {
-    let (rig, _, _) = rig();
-    let mut h = rig.start();
-    h.send(page_command(AgentPageCommand::Load("tidy".to_string())));
-    let before = page(&mut h);
-    assert!(!before.can_save && before.saved_as.is_none());
-    h.send(install("tidy", " tidy-shared ", None));
-    assert!(refused(&mut h).contains("saved in the old format"));
-    h.send(install("ghost", "ghost-shared", None));
-    assert!(refused(&mut h).contains("no agent called \"ghost\""));
-    let installed = h
-        .rig
-        .backend
-        .calls()
-        .into_iter()
-        .any(|call| matches!(call, FakeBackendCall::InstallBlueprint { .. }));
-    assert!(!installed);
-    let rig = h.stop();
-    assert!(settings(&rig).saved_agents.is_empty());
-}
-
-#[test]
-fn a_saved_agent_is_removed_from_its_project_s_page_or_its_own() {
+fn a_saved_agent_is_removed_from_its_page() {
     let (rig, _, digest) = rig();
-    // Saved from the project's own agent before it was refused: its
-    // page is shown again once its copy is gone.
+    // Saved from the project's own agent before saving was refused.
     let recorded = saved_here(&rig, "lint", "tidy", &digest);
     let rig = rig.settings(recorded);
     let mut h = rig.start();
-    h.send(uninstall("tidy", "lint", &digest));
-    assert!(page(&mut h).saved_as.is_none());
+    h.send(uninstall("lint", "lint", &digest));
+    assert_eq!(
+        page_news(&mut h),
+        AgentPageEvent::Removed {
+            agent: "lint".to_string()
+        }
+    );
     let rig = h.stop();
     assert!(settings(&rig).saved_agents.is_empty());
     assert!(
@@ -272,25 +244,6 @@ fn only_what_the_user_saved_is_removed_and_a_refusal_says_why() {
     let rig = h.stop();
     assert!(!settings(&rig).saved_agents.contains_key("ghost"));
     assert!(settings(&rig).saved_agents.contains_key("lint"));
-}
-
-#[test]
-fn a_project_agent_s_page_shows_the_copy_it_was_saved_as() {
-    let (rig, _, digest) = rig();
-    let mut recorded = saved_here(&rig, "lint", "tidy", &digest);
-    recorded.saved_agents.insert(
-        "gone".to_string(),
-        SavedAgent {
-            digest: "g".to_string(),
-            project: "/elsewhere".to_string(),
-            agent: "tidy".to_string(),
-        },
-    );
-    let unit = rig.settings(recorded).unit();
-    let listed = unit.service.leviath_agents();
-    let saved = unit.service.saved_as("tidy", &listed).unwrap();
-    assert_eq!((saved.name.as_str(), saved.saved), ("lint", true));
-    assert!(unit.service.saved_as("other", &listed).is_none());
 }
 
 #[test]

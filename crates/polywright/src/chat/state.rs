@@ -398,10 +398,8 @@ impl ChatState {
                 for_what,
                 needs,
                 status,
-                holds,
             } => {
-                let shown = (for_what, needs, status, holds);
-                let text = self.requests.needed_holding(request, shown);
+                let text = self.requests.needed(request, for_what, needs, status);
                 self.block(text)
             }
             Event::ScoutStarted { request } => {

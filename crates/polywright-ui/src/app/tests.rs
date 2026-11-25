@@ -5,8 +5,6 @@
 //! and region's tests are in `tests/`.
 
 mod about;
-mod agent_advanced;
-mod agent_editing;
 mod agent_page;
 mod agent_updates;
 mod agents;

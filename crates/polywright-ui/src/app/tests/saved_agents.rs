@@ -1,11 +1,9 @@
 //! Agents installed in Leviath for every project: listed in their own
-//! section, their pages read-only, and a project agent saved there (asked
-//! about when its name is taken) or removed, from its page.
+//! section, their pages read-only, and one the user saved removed from its
+//! page; a project agent's page offers no saving.
 
-use eframe::egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent};
-use polywright_core::saved_agents::{LeviathCopy, NameTaken};
+use polywright_core::saved_agents::LeviathCopy;
 use polywright_core::specialist::AgentSummary;
 use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
@@ -13,9 +11,7 @@ use polywright_testkit::tracing_guard;
 use super::Rig;
 use crate::tests::fixtures::{agent, agent_page, video_maker};
 use crate::views::agents::page::REMOVED;
-use crate::views::agents::page::leviath::{
-    INSTALLED_NOTE, NOT_OURS, SAVE, SAVE_INTRO, WORKING, saved_words, taken_words,
-};
+use crate::views::agents::page::leviath::{INSTALLED_NOTE, NOT_OURS, SECTION, WORKING};
 
 fn copy(name: &str, saved: bool) -> LeviathCopy {
     LeviathCopy {
@@ -44,14 +40,6 @@ fn lint_page(saved: bool) -> AgentPage {
         installed: Some(copy("lint", saved)),
         summary: lint(saved),
         ..agent_page(specialist)
-    }
-}
-
-/// The video maker's page, which can be saved into Leviath.
-fn savable() -> AgentPage {
-    AgentPage {
-        can_save: true,
-        ..agent_page(video_maker())
     }
 }
 
@@ -141,99 +129,12 @@ fn an_installed_agent_the_user_saved_is_removed_after_a_confirmation() {
 }
 
 #[test]
-fn a_project_agent_is_saved_under_the_name_typed() {
-    let _trace = tracing_guard();
-    let mut rig = on_page(agent("video-maker", "Video maker"), savable());
-    assert!(rig.has_label(SAVE_INTRO));
-    rig.type_into(Role::TextInput, "Name in Leviath", "-shared");
-    press(&mut rig, SAVE);
-    assert_eq!(
-        rig.commands(),
-        [Command::AgentPage(AgentPageCommand::Install {
-            agent: "video-maker".to_string(),
-            name: "video-maker-shared".to_string(),
-            replace: None,
-        })]
-    );
-    let saved = AgentPage {
-        saved_as: Some(copy("video-maker-shared", true)),
-        ..savable()
-    };
-    rig.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(saved))));
-    rig.harness.run();
-    assert!(rig.has_label(&saved_words("video-maker-shared")));
-    press(&mut rig, "Remove video-maker-shared from Leviath");
-    rig.click("Remove");
-    assert_eq!(
-        rig.commands(),
-        [Command::AgentPage(AgentPageCommand::Uninstall {
-            agent: "video-maker".to_string(),
-            name: "video-maker-shared".to_string(),
-            digest: "d1".to_string(),
-        })]
-    );
-}
-
-#[test]
-fn a_name_taken_is_replaced_after_a_confirmation_kept_or_changed() {
-    let _trace = tracing_guard();
-    let mut rig = on_page(agent("video-maker", "Video maker"), savable());
-    let taken = NameTaken {
-        name: "video-maker".to_string(),
-        digest: "d9".to_string(),
-        saved: false,
-    };
-    let ask = |rig: &mut Rig, taken: &NameTaken| {
-        rig.emit(Event::AgentPage(AgentPageEvent::NameTaken {
-            agent: "video-maker".to_string(),
-            taken: taken.clone(),
-        }));
-        rig.harness.run();
-    };
-    ask(&mut rig, &taken);
-    assert!(rig.has_label(&taken_words(&taken)));
-    press(&mut rig, "Replace it");
-    assert!(rig.has_label("Replace “video-maker” in Leviath?"));
-    rig.click("Replace");
-    assert_eq!(
-        rig.commands(),
-        [Command::AgentPage(AgentPageCommand::Install {
-            agent: "video-maker".to_string(),
-            name: "video-maker".to_string(),
-            replace: Some("d9".to_string()),
-        })]
-    );
-    // Asked again, of one saved before: Keep it asks nothing.
-    let ours = NameTaken {
-        saved: true,
-        ..taken
-    };
-    ask(&mut rig, &ours);
-    assert!(rig.has_label(&taken_words(&ours)));
-    press(&mut rig, "Keep it");
-    assert!(rig.commands().is_empty());
-    assert!(rig.has_label(SAVE_INTRO));
-    // And another name saves under it.
-    ask(&mut rig, &ours);
-    rig.type_into(Role::TextInput, "Name in Leviath", "-2");
-    press(&mut rig, "Save under this name");
-    assert_eq!(
-        rig.commands(),
-        [Command::AgentPage(AgentPageCommand::Install {
-            agent: "video-maker".to_string(),
-            name: "video-maker-2".to_string(),
-            replace: None,
-        })]
-    );
-}
-
-#[test]
-fn a_project_agent_on_a_runner_without_installed_agents_offers_no_saving() {
+fn a_project_agent_s_page_offers_no_place_in_leviath() {
     let _trace = tracing_guard();
     let rig = on_page(
         agent("video-maker", "Video maker"),
         agent_page(video_maker()),
     );
-    assert!(!rig.has_label(SAVE_INTRO));
-    assert!(rig.harness.query_all_by_label(SAVE).next().is_none());
+    assert!(!rig.has_label(SECTION));
+    assert!(!rig.has_label(INSTALLED_NOTE));
 }

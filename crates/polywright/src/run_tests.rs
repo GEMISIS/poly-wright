@@ -1349,7 +1349,6 @@ fn setting_up() -> FakeService {
                         purpose: Some("music".to_string()),
                     }],
                     status: CapabilityStatus::Unknown,
-                    holds: None,
                 },
             ],
             Command::AllowWebResearch { .. } => vec![Event::ScoutStarted {

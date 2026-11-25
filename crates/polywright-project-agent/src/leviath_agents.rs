@@ -102,11 +102,7 @@ impl Service {
             summary: summary(agent, copy.clone()),
             specialist: as_specialist(agent),
             built_in: false,
-            stages: Vec::new(),
-            versions: Vec::new(),
             installed: Some(copy),
-            can_save: false,
-            saved_as: None,
         })
     }
 }

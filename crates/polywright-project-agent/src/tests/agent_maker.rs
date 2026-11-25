@@ -35,7 +35,6 @@ use super::kinds::{muse, with_story};
 use super::media_lands::{ended, passed};
 use super::routing::answer;
 use super::support::*;
-use crate::agent_design::listed::HOOKED;
 use crate::agent_design::{LOST, MAKE_CONTINUES};
 use crate::first_step::{StructureProposal, structure_question};
 use crate::specialists::{ANSWERED, RETRY};
@@ -961,10 +960,7 @@ fn a_hooked_agent_is_proposed_kept_accepted_shown_and_removed_as_any_agent_is() 
         AgentPageEvent::Loaded(loaded) => *loaded,
         other => unreachable!("{other:?}"),
     };
-    assert_eq!(
-        (loaded.built_in, loaded.can_save, loaded.stages.len()),
-        (false, false, 0)
-    );
+    assert!(!loaded.built_in && loaded.installed.is_none());
     assert_eq!(loaded.specialist.name, "Frame artist");
     assert_eq!(
         loaded.summary.models_note.as_deref(),
@@ -972,17 +968,6 @@ fn a_hooked_agent_is_proposed_kept_accepted_shown_and_removed_as_any_agent_is() 
     );
     let graph = &loaded.specialist.graph;
     assert!(graph["stages"].is_array(), "{graph:?}");
-    h.send(Command::AgentPage(AgentPageCommand::Save {
-        agent: Box::new(loaded.specialist.clone()),
-        summary: "Darker".to_string(),
-    }));
-    assert_eq!(
-        page(&mut h),
-        AgentPageEvent::Refused {
-            agent: "frame-artist".to_string(),
-            problems: vec![HOOKED.to_string()],
-        }
-    );
     assert_eq!(hookups(&h), made);
 
     // Removed, it is gone from the project and from the list.

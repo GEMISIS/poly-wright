@@ -68,6 +68,12 @@ pub(crate) struct Waiting {
     /// News for the Project Agent that no conversation of its was open to
     /// take, oldest first.
     news: Vec<String>,
+    /// Work an earlier PolyWright held until the user connected a model,
+    /// by the request that held it, as it was kept. Only an agent saved in
+    /// the old format was held so, and it no longer runs: each is told of
+    /// once ([`held_words`]) and let go, and nothing starts.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    held: BTreeMap<String, serde_json::Value>,
 }
 
 /// A proposal as it is kept: everything answering it needs.
@@ -167,6 +173,17 @@ pub(crate) fn old_design(name: &str) -> String {
     )
 }
 
+/// What the user is told of work an earlier PolyWright held for the agent
+/// `name` until a model was connected: it isn't started, and why.
+pub(crate) fn held_words(name: Option<&str>) -> String {
+    let agent = name.map_or_else(|| "an agent".to_owned(), |name| format!("the {name} agent"));
+    format!(
+        "Work for {agent} waited for a model when PolyWright last closed, and isn't started: \
+         that agent was saved in the old format, which no longer runs. Update it on its page \
+         in Agents, then ask for the work again."
+    )
+}
+
 impl Service {
     /// Keep the proposal `id`, `proposed`, until it is answered, with what
     /// the project holds under its agent's id now.
@@ -217,7 +234,8 @@ impl Service {
     /// Reopening: take back everything kept, before setting up is picked
     /// up, so its agents whose design waits stay waiting. A design kept
     /// from before every agent was a hookup of a block is let go, saying so
-    /// ([`old_design`]). A proposal whose
+    /// ([`old_design`]), and so is work an earlier PolyWright held for a
+    /// model ([`held_words`]): nothing of it starts. A proposal whose
     /// hookup the user's own accept saved counts as answered: a setup agent
     /// is made ([`Service::agents_left_designing`]), and the Project Agent
     /// hears of one it asked for. One whose agent changed otherwise is let
@@ -225,6 +243,17 @@ impl Service {
     pub(crate) fn restore_waiting(&self) {
         if self.kept.ledger.unread() {
             self.warn(UNREAD.to_string());
+        }
+        // Work held for a model was for an agent in the old format: said
+        // once, let go, and never started.
+        if !self.kept.ledger.lock().held.is_empty() {
+            let held = self
+                .kept
+                .change(|waiting| std::mem::take(&mut waiting.held));
+            for entry in held.values() {
+                let name = entry["specialist"]["name"].as_str();
+                self.warn(held_words(name.or_else(|| entry["for_what"].as_str())));
+            }
         }
         let kept = self.kept.ledger.lock().clone();
         for (id, kept) in kept.proposals {

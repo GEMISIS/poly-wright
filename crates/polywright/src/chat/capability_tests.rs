@@ -137,6 +137,13 @@ fn an_unknown_need_offers_the_web_search() {
     );
     assert!(requests.holds_setup());
     assert!(!requests.busy());
+    // What holds setting up names each request, with what it is for when
+    // it says.
+    requests.needed(id("2"), String::new(), music(), CapabilityStatus::Unknown);
+    assert_eq!(
+        requests.waiting(),
+        ["model request 1 (for Music maker)", "model request 2"]
+    );
 }
 
 #[test]

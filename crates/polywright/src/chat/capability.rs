@@ -48,7 +48,7 @@ pub use report::{Build, Confirm, Made, Report};
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelRoute, ProviderOffer, ScoutFinding,
 };
-use polywright_core::{CapabilityRequestId, Command, CreationStep, Secret, SpecialistProposalId};
+use polywright_core::{CapabilityRequestId, Command, Secret, SpecialistProposalId};
 
 /// What a command about a request that is no longer open says.
 pub const NOT_OPEN: &str = "That model request is no longer open; /requests lists them.\n";
@@ -103,18 +103,11 @@ struct Open {
     /// Where it stood when the user's answer was sent, until the service
     /// answers; a refusal goes back to it.
     before: Option<Step>,
-    /// The step of setting up it holds, if any.
-    holds: Option<CreationStep>,
 }
 
 /// A request as the service last showed it: what it is for, its needs,
-/// where it stood, and the step it holds.
-type Shown = (
-    String,
-    Vec<ContentNeed>,
-    CapabilityStatus,
-    Option<CreationStep>,
-);
+/// and where it stood.
+type Shown = (String, Vec<ContentNeed>, CapabilityStatus);
 
 /// What a key read from the next line is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,13 +203,6 @@ impl Requests {
         waiting.into_values().collect()
     }
 
-    /// The steps of setting up that requests waiting for the user's
-    /// answer hold.
-    pub fn held_steps(&self) -> Vec<CreationStep> {
-        let asking = self.open.values().filter(|open| asks_now(open));
-        asking.filter_map(|open| open.holds).collect()
-    }
-
     /// What holds setting up on the user's answer, a phrase each, in
     /// number order: "Game Coder (agent proposal 1)", "model request 2
     /// (for Composer)".
@@ -266,8 +252,10 @@ impl Requests {
         self.open.get_mut(number)
     }
 
-    /// Where a request that holds no step of setting up stands now: what
-    /// to print ([`Requests::needed_holding`]).
+    /// Where request `id` stands now, as the service shows it (what it is
+    /// `for_what`, its `needs` and its `status`): what to print. The service shows every request still open again
+    /// each time a conversation opens: one shown just as it was prints
+    /// nothing and keeps its number and any answer under way.
     pub fn needed(
         &mut self,
         id: CapabilityRequestId,
@@ -275,19 +263,12 @@ impl Requests {
         needs: Vec<ContentNeed>,
         status: CapabilityStatus,
     ) -> String {
-        self.needed_holding(id, (for_what, needs, status, None))
-    }
-
-    /// Where request `id` stands now, as the service shows it (`shown`):
-    /// what to print. The service shows every request still open again
-    /// each time a conversation opens: one shown just as it was prints
-    /// nothing and keeps its number and any answer under way.
-    pub fn needed_holding(&mut self, id: CapabilityRequestId, shown: Shown) -> String {
+        let shown = (for_what, needs, status);
         if self.shown.get(&id) == Some(&shown) {
             return String::new();
         }
         self.shown.insert(id.clone(), shown.clone());
-        let (for_what, needs, status, holds) = shown;
+        let (for_what, needs, status) = shown;
         let number = self.number(&id);
         let serves = self
             .open
@@ -302,7 +283,6 @@ impl Requests {
             step: Step::Research { searched: false },
             serves,
             before: None,
-            holds,
         };
         let mut text = header(&open);
         match status {

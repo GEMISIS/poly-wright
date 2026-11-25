@@ -104,17 +104,14 @@ impl Creation {
         }
     }
 
-    /// The steps that can still move by themselves: those running, but for
-    /// the `held` ones, which a model request holds on the user's answer
-    /// (it names the step it holds, which still reads as running). The
+    /// The steps that can still move by themselves: those running. The
     /// Agents step runs only while an agent is still being designed, and is
     /// done once those left wait for the user's OK.
-    pub fn moving(&self, held: &[CreationStep]) -> Vec<CreationStep> {
+    pub fn moving(&self) -> Vec<CreationStep> {
         self.steps
             .values()
             .filter(|progress| runs(progress))
             .map(|progress| progress.step)
-            .filter(|step| !held.contains(step))
             .collect()
     }
 

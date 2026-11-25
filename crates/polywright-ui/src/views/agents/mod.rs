@@ -78,12 +78,6 @@ pub(crate) struct AgentsUi {
     /// The stage each agent's page shows, by agent, once the user picked
     /// one.
     pub(crate) stages: BTreeMap<String, String>,
-    /// The definition being written on each agent's page that shows it,
-    /// as text, by agent.
-    pub(crate) definitions: BTreeMap<String, String>,
-    /// The name each project agent is to be saved into Leviath as, as
-    /// typed on its page.
-    pub(crate) save_names: BTreeMap<String, String>,
 }
 
 /// How the conversation's list lays items out: whether one came before and

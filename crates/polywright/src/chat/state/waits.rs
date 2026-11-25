@@ -54,16 +54,15 @@ impl ChatState {
     /// answer, any proposal or model request waiting is enough. Once the
     /// input has ended nobody can: setting up is waited for while a step
     /// still runs by itself, and in run 8 the first proposal ended that
-    /// wait while three agents were still being designed. A step a model
-    /// request holds on the user's answer still reads as running; the
-    /// request names it, so it doesn't count as moving.
+    /// wait while three agents were still being designed. A model request
+    /// holds no step: a step running while one waits still moves by itself.
     fn setup_needs_user(&self) -> bool {
         self.requests.holds_setup() && !(self.input_over && !self.moving().is_empty())
     }
 
     /// The steps of setting up that can still move by themselves.
     fn moving(&self) -> Vec<CreationStep> {
-        self.creation.moving(&self.requests.held_steps())
+        self.creation.moving()
     }
 
     /// What the session says, once, when the input ends while setting up

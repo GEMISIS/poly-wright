@@ -1626,7 +1626,6 @@ fn unknown(request: &str) -> Event {
             purpose: Some("music".to_string()),
         }],
         status: polywright_core::capability::CapabilityStatus::Unknown,
-        holds: None,
     }
 }
 
@@ -1762,7 +1761,6 @@ fn a_key_is_read_from_the_line_after_the_command() {
         status: polywright_core::capability::CapabilityStatus::NeedsProvider {
             offer: offer.clone(),
         },
-        holds: None,
     });
     let ask = state.plan(Input::Connect(None));
     assert_eq!(
@@ -2285,36 +2283,22 @@ fn at_the_end_of_the_input_setting_up_is_waited_for_while_it_still_moves() {
     state.apply(step(CreationStep::Jobs, StepState::Running));
     state.input_over = true;
     state.expect(Wait::Settle);
-    let needed = |n: &str, for_what: &str, holds| Event::CapabilityNeeded {
+    let needed = |n: &str, for_what: &str| Event::CapabilityNeeded {
         request: polywright_core::CapabilityRequestId(format!("cap_{n}")),
         for_what: for_what.to_string(),
         needs: Vec::new(),
         status: polywright_core::capability::CapabilityStatus::Unknown,
-        holds,
     };
-    state.apply(needed("1", "Composer", Some(CreationStep::Jobs)));
-    assert!(!state.done(), "the Agents step still moves");
-    assert_eq!(
-        state.going_on(),
-        "The input has ended: waiting while setting up goes on (Agents).\n"
-    );
-    // The step it holds, and the one left, now both wait on the user.
-    state.apply(needed("2", "", Some(CreationStep::Agents)));
-    assert!(state.done(), "every running step is held on the user");
-    assert_eq!(state.going_on(), "");
-    // Shown again as it was, a request changes nothing and prints nothing.
-    assert_eq!(
-        state.apply(needed("1", "Composer", Some(CreationStep::Jobs))),
-        ""
-    );
-    assert!(state.done());
+    state.apply(needed("1", "Composer"));
+    assert!(!state.done(), "the steps still move");
+    let going = state.going_on();
     assert!(
-        state.left_waiting().starts_with(
-            "Setting up waits for you: model request 1 (for Composer), model request 2."
-        ),
-        "{}",
-        state.left_waiting()
+        going.starts_with("The input has ended: waiting while setting up goes on ("),
+        "{going}"
     );
+    // Shown again as it was, a request changes nothing and prints nothing.
+    assert_eq!(state.apply(needed("1", "Composer")), "");
+    assert!(!state.done());
     // Once setting up is over, nothing is left to say. It ends with every
     // step over, as the service ends it.
     state.apply(agents_standing("4 of 4 made"));
@@ -2336,7 +2320,6 @@ fn what_the_service_shows_again_on_open_prints_nothing_and_keeps_answers() {
         for_what: "Composer".to_string(),
         needs: Vec::new(),
         status: polywright_core::capability::CapabilityStatus::Unknown,
-        holds: None,
     };
     let first = state.apply(proposed("1", "game-coder", "Game Coder"));
     assert!(first.starts_with("agent proposal 1: "), "{first}");
@@ -2383,7 +2366,6 @@ fn what_the_service_shows_again_on_open_prints_nothing_and_keeps_answers() {
                 model: "tune-1".to_string(),
             },
         },
-        holds: None,
     };
     let news = state.apply(met);
     assert!(news.starts_with("model request 2, for Composer"), "{news}");
@@ -2400,7 +2382,6 @@ fn an_unanswered_proposal_or_request_does_not_end_a_message_s_wait() {
         for_what: String::new(),
         needs: Vec::new(),
         status: polywright_core::capability::CapabilityStatus::Unknown,
-        holds: None,
     });
     state.expect(Wait::Turn);
     assert!(!state.done(), "the turn has not started");

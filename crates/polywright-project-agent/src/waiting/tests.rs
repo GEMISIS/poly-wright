@@ -333,6 +333,41 @@ fn news_for_the_project_agent_never_answers_a_question_that_waits() {
 }
 
 #[test]
+fn work_held_for_a_model_by_an_earlier_polywright_is_told_once_and_never_started() {
+    let rig = Rig::new(Vec::new());
+    let file = rig.project.root.join(".polywright").join(WAITING_FILE);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let held = json!({"held": {
+        "cap_1": {"for_what": "Composer", "specialist": {"name": "Composer"}, "call": "c"},
+        "cap_2": {"for_what": "Painter"},
+        "cap_3": {},
+    }, "news": ["Kept news."]});
+    std::fs::write(&file, held.to_string()).unwrap();
+    let unit = rig.unit();
+    unit.service.open_conversation();
+    let said = warned(&unit.events());
+    for name in [Some("Composer"), Some("Painter"), None] {
+        assert_eq!(
+            said.iter()
+                .filter(|text| **text == held_words(name))
+                .count(),
+            1,
+            "{said:?}"
+        );
+    }
+    assert!(held_words(None).contains("Work for an agent waited"));
+    assert!(unit.rig.backend.started().is_empty());
+    // What else was kept stays, and the held work is not told again.
+    let kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept.get("held"), None);
+    let unit = unit.reopened();
+    unit.service.open_conversation();
+    let said = warned(&unit.events());
+    assert!(!said.contains(&held_words(Some("Composer"))), "{said:?}");
+}
+
+#[test]
 fn a_design_kept_from_before_every_agent_was_a_hookup_is_let_go_saying_so() {
     let unit = Rig::new(Vec::new()).unit();
     let home = unit.service.open_conversation();

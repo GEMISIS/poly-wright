@@ -319,7 +319,6 @@ fn needed(status: CapabilityStatus) -> Event {
         for_what: String::new(),
         needs: Vec::new(),
         status,
-        holds: None,
     }
 }
 
