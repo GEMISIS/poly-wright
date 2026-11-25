@@ -175,7 +175,9 @@ fn unfinished(status: &TaskStatus, stopped: bool) -> String {
 /// How a saved hookup is run, and what it reads and makes, for whoever
 /// asked for the agent.
 fn hooked_words(hookup: &Hookup) -> String {
-    let reads: Vec<String> = hookup.inputs.values().map(ToString::to_string).collect();
+    // Every piece it reads, each piece of an input filled from several.
+    let reads = hookup.inputs.values().flat_map(|pieces| pieces.pieces());
+    let reads: Vec<String> = reads.map(ToString::to_string).collect();
     let lands: Vec<String> = hookup.outputs.values().map(ToString::to_string).collect();
     format!(
         "It is a hookup of the block {}: give it {} items in `items`, and it reads {} and \

@@ -10,7 +10,7 @@
 //! | From the old file | To the hookup |
 //! |---|---|
 //! | the piece it `produces`, and that piece's contract | `for`, the output, and the block: the one [`crate::agent_design::route`] names for the piece (a set block for a sprite's frames, a tile sheet, many pictures or an over-long sound or clip), else the block that makes the piece's media for what it is for |
-//! | each kind it `consumes` | that kind's file piece, one link away, as the block's `references`; or, of the items that link back, in their order, as the block's first list of files (a clip's `frames`) |
+//! | each kind it `consumes` | that kind's file pieces, one link away, joined in the block's list of `references` in the order the kinds are consumed (a frame's cast and its setting); or, of the items that link back, in their order, as the block's first list of files (a clip's `frames`) |
 //! | its `description` and `focus` | `with.instructions` |
 //!
 //! The hookup is then wired by names and types and held to the check every
@@ -40,14 +40,14 @@ use polywright_backend::tools::CreateSpecialistArgs;
 use polywright_core::capability::Direction;
 use polywright_core::capability::limits::{Ceiling, slot_purpose};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::hookup::{Hookup, InputValue, PieceRef};
+use polywright_core::hookup::{Hookup, InputPieces, InputValue, PieceRef};
 use polywright_core::kind::{KindCatalog, KindDef, KindRef};
 use polywright_core::specialist::{AgentSummary, AgentUpdate, ProjectSpecialist};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
 use crate::agent_design::route::{self, Aim, Whole};
 use crate::hookup::preset::INSTRUCTIONS;
-use crate::hookup::{BlueprintShape, InputKind, check, complete, find, takes};
+use crate::hookup::{BlueprintShape, InputDecl, InputKind, check, complete, find, takes};
 use crate::service::Service;
 use crate::specialists::user_decision;
 
@@ -260,15 +260,18 @@ fn takes_files(input: &InputKind) -> bool {
 }
 
 /// The file inputs of `shape` `old`'s consumed kinds fill, for items of
-/// `kind`: each kind's file pieces in order, each to the first file input
-/// not yet filled that takes it.
+/// `kind`: each kind's file pieces in order. Files of the items that link
+/// back fill the first file input not yet filled that takes them; every
+/// other file is a reference to keep to, and joins the block's list of
+/// references, in the order the old agent consumed the kinds, so a
+/// storyboard frame keeps both its cast's and its setting's pictures.
 fn reads(
     old: &ProjectSpecialist,
     kind: &KindDef,
     shape: &BlueprintShape,
     project: &Project<'_>,
-) -> BTreeMap<String, PieceRef> {
-    let mut wired: BTreeMap<String, PieceRef> = BTreeMap::new();
+) -> BTreeMap<String, InputPieces> {
+    let mut wired: BTreeMap<String, Vec<PieceRef>> = BTreeMap::new();
     for consumed in &old.consumes {
         let Some(other) = project.catalog.get(consumed.kind.as_str()) else {
             continue;
@@ -280,22 +283,30 @@ fn reads(
             found.map(|found| (at, found))
         });
         for (at, found) in found {
-            let free = shape
-                .inputs
-                .iter()
-                .filter(|input| takes_files(&input.kind) && !wired.contains_key(&input.name));
             // Files of the items that link back come in those items'
-            // order, so they fill the first list of files (a clip's
-            // frames); any other file is a reference to keep to.
+            // order, so they fill a list of files of their own (a clip's
+            // frames), never one the references share.
             let ordered = at.back.is_some();
-            let named = free.filter(|input| ordered || input.name == REFERENCES);
-            let mut fits = named.filter(|input| takes(&input.kind, &found, project.registry));
+            let open = |input: &&InputDecl| match (wired.get(&input.name), ordered) {
+                (None, _) => ordered || input.name == REFERENCES,
+                (Some(held), false) => {
+                    let list = matches!(input.kind, InputKind::List(_));
+                    list && input.name == REFERENCES && held.iter().all(|at| at.back.is_none())
+                }
+                (Some(_), true) => false,
+            };
+            let files = shape.inputs.iter().filter(|input| takes_files(&input.kind));
+            let mut fits = files
+                .filter(open)
+                .filter(|input| takes(&input.kind, &found, project.registry));
             if let Some(input) = fits.next() {
-                wired.insert(input.name.clone(), at);
+                wired.entry(input.name.clone()).or_default().push(at);
             }
         }
     }
-    wired
+    let wired = wired.into_iter();
+    let read = |(name, pieces)| (name, InputPieces::new(pieces).expect("one piece at least"));
+    wired.map(read).collect()
 }
 
 /// What `old`, aimed at the piece `aim` it makes, can become: the hookup

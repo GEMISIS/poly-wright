@@ -34,7 +34,7 @@ fn checker(manifest: &str) -> Value {
         "description": "Draws a frame and checks it against the film's rules.",
         "for": "frame",
         "blueprint": format!("{PREFIX}frame-checker"),
-        "inputs": {"references": "frame.cast.portrait"},
+        "inputs": {"references": ["frame.cast.portrait"]},
         "with": {"rules": "No text in the frame."},
         "outputs": {"image": "frame.picture"},
         "manifest": manifest,
@@ -154,6 +154,16 @@ fn a_blueprint_that_holds_is_ready_to_save_as_it_was_written() {
     )
     .unwrap();
     assert_eq!(hookup.name, "Checked frames");
+    // Its list of references may be filled from every linked kind's
+    // pictures, in the order named.
+    let both = changed(&|answer| {
+        answer["inputs"]["references"] = json!(["frame.cast.portrait", "frame.lead.portrait"]);
+    });
+    let (hookup, _) = read(&both).unwrap();
+    assert_eq!(
+        hookup.inputs["references"].to_string(),
+        "[frame.cast.portrait, frame.lead.portrait]"
+    );
 }
 
 #[test]
@@ -246,7 +256,7 @@ fn a_blueprint_whose_roles_don_t_expand_or_that_leviath_refuses_is_refused() {
 fn its_hookup_is_held_to_the_kinds_and_the_pieces_it_was_asked_to_make() {
     let wired = changed(&|answer| {
         answer["inputs"] =
-            json!({"references": "frame.cast", "spec": "frame.picture", "rules": "frame..x"});
+            json!({"references": ["frame.cast"], "spec": ["frame.picture"], "rules": ["frame..x"]});
         answer["with"] = json!({"note": "darker", "task": null});
         answer["outputs"] = json!({"image": "frame.sketch", "poster": "nope"});
     });

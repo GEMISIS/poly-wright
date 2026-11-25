@@ -1,4 +1,4 @@
-use polywright_core::hookup::InputValue;
+use polywright_core::hookup::{InputPieces, InputValue};
 
 use super::*;
 use crate::hookup::tests::{artifact, file, frame_artist, input, kind_id, list, make_image, movie};
@@ -38,7 +38,7 @@ fn a_hookup_for_a_kind_the_project_lacks_says_only_that() {
 #[test]
 fn every_wrong_input_is_said_with_what_is_valid() {
     let mut hookup = frame_artist();
-    let wire = |text: &str| -> PieceRef { text.parse().unwrap() };
+    let wire = |text: &str| -> InputPieces { text.parse::<PieceRef>().unwrap().into() };
     hookup.inputs = [
         ("prompt".to_owned(), wire("frame.shot")),
         ("task".to_owned(), wire("frame.image")),
@@ -72,6 +72,75 @@ fn every_wrong_input_is_said_with_what_is_valid() {
     );
 }
 
+/// The pieces `texts` name, in order.
+fn several(texts: &[&str]) -> InputPieces {
+    let pieces = texts.iter().map(|text| text.parse().unwrap()).collect();
+    InputPieces::new(pieces).unwrap()
+}
+
+#[test]
+fn a_list_input_is_filled_from_several_pieces_each_of_its_item_type() {
+    let mut hookup = frame_artist();
+    // A link to many's pictures, then a link to one's picture: a list of
+    // one, which joins them.
+    hookup.inputs.insert(
+        "references".to_owned(),
+        several(&["frame.characters.reference", "frame.location.reference"]),
+    );
+    assert_eq!(problems(&hookup, &make_image()), Vec::<String>::new());
+    let (wired, _) = resolve(&hookup, &make_image(), &movie(), &MimeRegistry::builtin());
+    let read: Vec<(bool, &str)> = wired.inputs["references"]
+        .iter()
+        .map(|found| (found.listed, found.piece.name.as_str()))
+        .collect();
+    assert_eq!(read, [(true, "reference"), (false, "reference")]);
+    // Each piece is held to the list's item type, and each is named once.
+    hookup.inputs.insert(
+        "references".to_owned(),
+        several(&[
+            "frame.characters.reference",
+            "frame.shot",
+            "frame.characters.reference",
+            "frame.ghost",
+        ]),
+    );
+    assert_eq!(
+        problems(&hookup, &make_image()),
+        [
+            "the input `references` takes a list, each a file (image/*), and `frame.shot` is \
+             long text",
+            "the input `references` names `frame.characters.reference` twice: name each piece \
+             once",
+            "`frame` has no piece `ghost`; it has height, notes, order, seconds, shot, title, \
+             width, beat, characters, location, related, picture, caption",
+        ]
+    );
+    let (wired, _) = resolve(&hookup, &make_image(), &movie(), &MimeRegistry::builtin());
+    assert_eq!(wired.inputs.get("references").map(Vec::len), None);
+}
+
+#[test]
+fn an_input_of_one_value_is_refused_several_pieces_saying_what_is_valid() {
+    let mut hookup = frame_artist();
+    hookup.inputs.insert(
+        "context".to_owned(),
+        several(&["frame.beat.summary", "frame.notes"]),
+    );
+    assert_eq!(
+        problems(&hookup, &make_image()),
+        [
+            "the input `context` takes text, one value, so it is filled from one piece, and \
+             `[frame.beat.summary, frame.notes]` names 2: keep one; only an input that takes a \
+             list (of files, paths, text or records) is filled from several"
+        ]
+    );
+    // The same piece alone, written as a list of one, is the one piece.
+    hookup
+        .inputs
+        .insert("context".to_owned(), several(&["frame.beat.summary"]));
+    assert_eq!(problems(&hookup, &make_image()), Vec::<String>::new());
+}
+
 #[test]
 fn a_required_input_must_be_filled_unless_polywright_fills_it() {
     let mut shape = make_image();
@@ -84,7 +153,7 @@ fn a_required_input_must_be_filled_unless_polywright_fills_it() {
     hookup.inputs.remove("task");
     hookup
         .inputs
-        .insert("made".to_owned(), "frame.picture".parse().unwrap());
+        .insert("made".to_owned(), several(&["frame.picture"]));
     hookup.with.insert("seconds".to_owned(), InputValue::Int(8));
     assert_eq!(
         problems(&hookup, &shape),
@@ -100,7 +169,7 @@ fn a_required_input_must_be_filled_unless_polywright_fills_it() {
     let mut hookup = Hookup::new("a", "A", "bare", kind_id("frame"));
     hookup
         .inputs
-        .insert("task".to_owned(), "frame.shot".parse().unwrap());
+        .insert("task".to_owned(), several(&["frame.shot"]));
     hookup
         .with
         .insert("note".to_owned(), InputValue::Bool(true));

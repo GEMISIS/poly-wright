@@ -60,7 +60,7 @@ fn frame_artist() -> Value {
         "description": "Draws a shot's frame from its title and its cast.",
         "for": "shot",
         "blueprint": IMAGE_BLOCK,
-        "inputs": {"context": "shot.title", "references": "shot.characters.sheet"},
+        "inputs": {"context": ["shot.title"], "references": ["shot.characters.sheet"]},
         "with": {"instructions": "Wide cinematic frames, muted palette."},
         "outputs": {"image": "shot.frame"}
     })
@@ -70,7 +70,7 @@ fn frame_artist() -> Value {
 /// wrong type.
 fn miswired() -> Value {
     let mut answer = frame_artist();
-    answer["inputs"] = json!({"context": "shot.plot", "references": "shot.title"});
+    answer["inputs"] = json!({"context": ["shot.plot"], "references": ["shot.title"]});
     answer
 }
 
@@ -365,7 +365,7 @@ fn a_hookup_refused_every_time_ends_in_a_report_of_each_answer() {
     let (mut h, _, task) = asked(creating(asking()));
     h.rig.backend.started_task(&task);
     let mut unknown = frame_artist();
-    unknown["inputs"] = json!({"context": "shot.plot"});
+    unknown["inputs"] = json!({"context": ["shot.plot"]});
     let mut unwritten = frame_artist();
     unwritten["with"] = json!({});
     // Three answers, each wrong another way: two continuations, no third.
@@ -397,8 +397,9 @@ fn a_hookup_refused_every_time_ends_in_a_report_of_each_answer() {
              polywright-make-speech, polywright-make-sound) as its `blueprint`, is `for` the \
              kind `shot`, lands the block's file on `shot.frame`, fills each input it wires \
              from a piece of that kind written `kind.piece`, `kind.link.piece` or \
-             `kind<other.piece` whose type the input takes, and says how the agent works in \
-             `with.instructions`.\n{RETRY}"
+             `kind<other.piece` whose type the input takes (each input a list of one or \
+             more such pieces, several only for an input that takes a list, put together in \
+             order), and says how the agent works in `with.instructions`.\n{RETRY}"
         )
     );
     // The user hears the same, and nothing was saved or started again.
@@ -442,7 +443,7 @@ fn a_makers_run_that_fails_stops_or_cant_be_continued_says_so() {
     let (mut h, _, task) = asked(rig);
     h.rig.backend.started_task(&task);
     let mut unknown = frame_artist();
-    unknown["inputs"] = json!({"context": "shot.plot"});
+    unknown["inputs"] = json!({"context": ["shot.plot"]});
     answers(&h, &task, &unknown);
     let record = ended(&mut h, &task);
     assert_eq!(

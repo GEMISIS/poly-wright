@@ -11,9 +11,12 @@ use std::collections::BTreeMap;
 use leviath_core::mime::MimeRegistry;
 use panel_spec::piece::{DataType, PieceSource};
 use polywright_core::hookup::{ANSWER, CONVENTIONAL_INPUTS, Hookup, PieceRef};
-use polywright_core::kind::KindCatalog;
+use polywright_core::kind::{KindCatalog, KindId};
 
-use super::{BlueprintShape, Found, find, listing, overlap, picked, takes, takes_fixed, text_file};
+use super::{
+    BlueprintShape, Found, InputDecl, InputKind, find, listing, overlap, picked, takes,
+    takes_fixed, text_file,
+};
 
 /// Everything wrong with `hookup` for the blueprint `shape` describes, in
 /// a project whose kinds are `catalog` and whose mime types `registry`
@@ -24,6 +27,8 @@ use super::{BlueprintShape, Found, find, listing, overlap, picked, takes, takes_
 /// - the kind it is for exists;
 /// - every input it fills is one the blueprint declares, from a piece that
 ///   exists (its own, or one link away) and whose type the input takes;
+///   only an input that takes a list is filled from several pieces, each
+///   named once and each a list of its item type or one value of it;
 /// - every fixed input is declared, of the input's type, and not also
 ///   filled from a piece;
 /// - every required input is filled, or is one PolyWright fills itself
@@ -41,11 +46,39 @@ pub fn check(
     resolve(hookup, shape, catalog, registry).1
 }
 
-/// The piece behind each input a hookup fills from one, by the input's
-/// name: those nothing is wrong with.
+/// The pieces behind each input a hookup fills from pieces, by the input's
+/// name, in the order the hookup names them: those nothing is wrong with.
 #[derive(Debug, Default)]
 pub(crate) struct Wired {
-    pub(crate) inputs: BTreeMap<String, Found>,
+    pub(crate) inputs: BTreeMap<String, Vec<Found>>,
+}
+
+/// The piece `at` names for the input `name` (declared as `input`) of an
+/// agent for `for_kind` items; the message says what is wrong and what is
+/// valid: no such piece, a link rather than a piece, or a piece the input
+/// doesn't take.
+fn piece_for(
+    name: &str,
+    input: &InputDecl,
+    at: &PieceRef,
+    (catalog, for_kind): (&KindCatalog, &KindId),
+    registry: &MimeRegistry,
+) -> Result<Found, String> {
+    let found = find(catalog, for_kind, at)?;
+    if matches!(found.piece.data, DataType::Link { .. }) {
+        return Err(format!(
+            "`{at}` is a link to other items, not a value for `{name}`: name a piece of the \
+             linked items, as `{at}.<piece>`"
+        ));
+    }
+    match takes(&input.kind, &found, registry) {
+        true => Ok(found),
+        false => Err(format!(
+            "the input `{name}` takes {}, and `{at}` is {}",
+            input.kind.said(),
+            found.said()
+        )),
+    }
 }
 
 /// [`check`], with the pieces it resolved on the way.
@@ -66,7 +99,7 @@ pub(crate) fn resolve(
         .iter()
         .map(|input| input.name.clone())
         .collect();
-    for (name, at) in &hookup.inputs {
+    for (name, pieces) in &hookup.inputs {
         let Some(input) = shape.input(name) else {
             problems.push(format!(
                 "`{blueprint}` takes no input `{name}`; it takes {}",
@@ -74,22 +107,32 @@ pub(crate) fn resolve(
             ));
             continue;
         };
-        match find(catalog, &hookup.for_kind, at) {
-            Err(problem) => problems.push(problem),
-            Ok(found) if matches!(found.piece.data, DataType::Link { .. }) => {
+        let many = pieces.pieces().len();
+        if many > 1 && !matches!(input.kind, InputKind::List(_)) {
+            problems.push(format!(
+                "the input `{name}` takes {}, one value, so it is filled from one piece, and \
+                 `{pieces}` names {many}: keep one; only an input that takes a list (of files, \
+                 paths, text or records) is filled from several",
+                input.kind.said()
+            ));
+            continue;
+        }
+        let before = problems.len();
+        let mut found_all = Vec::new();
+        for (n, at) in pieces.pieces().iter().enumerate() {
+            if pieces.pieces()[..n].contains(at) {
                 problems.push(format!(
-                    "`{at}` is a link to other items, not a value for `{name}`: name a piece \
-                     of the linked items, as `{at}.<piece>`"
+                    "the input `{name}` names `{at}` twice: name each piece once"
                 ));
+                continue;
             }
-            Ok(found) if !takes(&input.kind, &found, registry) => problems.push(format!(
-                "the input `{name}` takes {}, and `{at}` is {}",
-                input.kind.said(),
-                found.said()
-            )),
-            Ok(found) => {
-                wired.inputs.insert(name.clone(), found);
+            match piece_for(name, input, at, (catalog, &hookup.for_kind), registry) {
+                Ok(found) => found_all.push(found),
+                Err(problem) => problems.push(problem),
             }
+        }
+        if problems.len() == before {
+            wired.inputs.insert(name.clone(), found_all);
         }
     }
     for (name, value) in &hookup.with {

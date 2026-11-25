@@ -43,16 +43,20 @@ fn verdicts(root: &Path, ceilings: &[Ceiling]) -> Vec<(String, Verdict)> {
 fn line(verdict: &Verdict) -> String {
     match verdict {
         Verdict::Convert(hookup) => {
-            let wired = |map: &BTreeMap<String, PieceRef>| -> String {
-                let pairs = map.iter().map(|(name, at)| format!("{name}={at}"));
+            fn wired(pairs: impl Iterator<Item = (String, String)>) -> String {
+                let pairs = pairs.map(|(name, at)| format!("{name}={at}"));
                 pairs.collect::<Vec<_>>().join(" ")
-            };
+            }
+            let said =
+                |(name, at): (&String, &dyn std::fmt::Display)| (name.clone(), at.to_string());
+            let inputs = hookup.inputs.iter().map(|(n, at)| said((n, at)));
+            let outputs = hookup.outputs.iter().map(|(n, at)| said((n, at)));
             format!(
                 "{} for {} [{}] -> [{}]",
                 hookup.blueprint,
                 hookup.for_kind,
-                wired(&hookup.inputs),
-                wired(&hookup.outputs)
+                wired(inputs),
+                wired(outputs)
             )
         }
         Verdict::Recreate(why) => format!("recreate: {why}"),
@@ -82,13 +86,14 @@ fn the_film_s_four_saved_agents_each_become_a_hookup_of_a_picture_or_video_block
     assert_eq!(
         saved("movie-live6"),
         owned(&[
-            // Filmed through the beat's frames in their order, the cast's
-            // references beside them; the locations' have no list input
-            // left to fill.
+            // Filmed through the beat's frames in their order, with the
+            // cast's references and then the locations' beside them, in the
+            // order the old agent consumed them.
             (
                 "beat-video-generator",
                 "polywright-make-video for beat [frames=beat<frame.picture \
-                 references=beat.characters.reference] -> [video=beat.clip]",
+                 references=[beat.characters.reference, beat.locations.reference]] -> \
+                 [video=beat.clip]",
             ),
             (
                 "character-reference-artist",
@@ -98,12 +103,13 @@ fn the_film_s_four_saved_agents_each_become_a_hookup_of_a_picture_or_video_block
                 "location-reference-artist",
                 "polywright-make-image for location [] -> [image=location.reference]",
             ),
-            // A frame's cast is a list of references; its one location is
-            // a single file, which no list of references takes.
+            // A frame keeps both its cast's pictures and its one location's,
+            // which joins them in the one list of references, so frames
+            // keep to their setting as well as their characters.
             (
                 "storyboard-artist",
-                "polywright-make-image for frame [references=frame.characters.reference] -> \
-                 [image=frame.picture]",
+                "polywright-make-image for frame [references=[frame.characters.reference, \
+                 frame.location.reference]] -> [image=frame.picture]",
             ),
         ])
     );
@@ -129,11 +135,12 @@ fn the_game_s_saved_agents_become_picture_music_frames_and_pieces_hookups_and_it
                 "music-composer",
                 "polywright-make-music for music [] -> [audio=music.audio]",
             ),
-            // The character's own reference is one file, which the
-            // frames block's list of references doesn't take.
+            // The character's own reference is one file, which the frames
+            // block's list of references takes as a list of one.
             (
                 "sprite-animator",
-                "polywright-make-frames for character [] -> [key_pose=character.sprite]",
+                "polywright-make-frames for character [references=character.reference] -> \
+                 [key_pose=character.sprite]",
             ),
             // A tile set reads no other kind's file through a link.
             (
@@ -406,6 +413,22 @@ fn a_file_of_the_items_that_link_back_fills_a_list_of_references_through_the_lin
 }
 
 #[test]
+fn every_consumed_kind_s_pictures_join_one_list_of_references_in_the_order_consumed() {
+    // The cast's portraits (a link to many), then the scene each link to
+    // one leads to: every reference the old agent read is kept.
+    assert_eq!(
+        in_film(&agent(&["shot.frame"], &["character", "scene.board"])),
+        "polywright-make-image for shot [references=[shot.cast.portrait, shot.opens.board, \
+         shot.closes.board]] -> [image=shot.frame]"
+    );
+    assert_eq!(
+        in_film(&agent(&["shot.frame"], &["scene.board", "character"])),
+        "polywright-make-image for shot [references=[shot.opens.board, shot.closes.board, \
+         shot.cast.portrait]] -> [image=shot.frame]"
+    );
+}
+
+#[test]
 fn several_pieces_a_piece_the_kinds_lack_and_pieces_no_block_makes_are_told_apart() {
     assert_eq!(
         in_film(&agent(&["shot.frame", "shot.clip"], &[])),
@@ -459,6 +482,35 @@ fn a_hookup_that_wouldn_t_hold_is_offered_recreate() {
         found.starts_with("recreate: its hookup of a block wouldn't hold: the artifact `joined`"),
         "{found}"
     );
+}
+
+#[test]
+fn references_of_one_file_take_the_first_reference_alone() {
+    let (catalog, registry) = film();
+    let project = Project {
+        catalog: &catalog,
+        registry: &registry,
+        ceilings: &[],
+    };
+    let shape = BlueprintShape {
+        name: "probe".to_owned(),
+        inputs: vec![InputDecl {
+            name: REFERENCES.to_owned(),
+            kind: InputKind::File {
+                accepts: vec!["image/*".to_owned()],
+            },
+            required: false,
+            region: None,
+        }],
+        ..BlueprintShape::default()
+    };
+    let shot = catalog.get("shot").unwrap();
+    let old = agent(&["shot.frame"], &["scene.board"]);
+    let wired = reads(&old, shot, &shape, &project);
+    // One file takes one piece: the scene a shot opens, and not the one
+    // it closes as well.
+    let said: Vec<String> = wired.iter().map(|(n, at)| format!("{n}={at}")).collect();
+    assert_eq!(said, ["references=shot.opens.board"]);
 }
 
 #[test]

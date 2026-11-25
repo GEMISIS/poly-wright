@@ -29,7 +29,12 @@
 //! | `list` of `text` | a list of lines, tags |
 //! | `list` of `record` | rows, data |
 //! | `list` of `file` or `path` | a slot of many files |
-//! | `list` of anything | that piece of the items a link to many gives, or of the items that link to the picked one (`beat<frame.image`) |
+//! | `list` of anything | one piece the list's item takes (a list of one); that piece of the items a link to many gives, or of the items that link to the picked one (`beat<frame.image`) |
+//!
+//! An input that takes a `list` may be filled from several pieces, each one
+//! of the above: their values are put together in the order the hookup
+//! names them, each piece's own in its order. An input of one value is
+//! filled from one piece.
 //!
 //! A `model` or `blueprint` input takes no piece: it is fixed in `[with]`
 //! or left to whoever starts the run. A piece reached through a link to
@@ -496,12 +501,14 @@ pub(crate) fn takes_list(item: &InputKind, data: &DataType) -> bool {
     }
 }
 
-/// Whether an input of `kind` takes what `found` gives.
+/// Whether an input of `kind` takes what `found` gives. A list takes a
+/// piece that is a list of its item type, or one value of it, which gives
+/// a list of one (so `frame.location.reference` joins the pictures of
+/// `frame.characters.reference` in one list of references).
 pub(crate) fn takes(kind: &InputKind, found: &Found, registry: &MimeRegistry) -> bool {
     let data = &found.piece.data;
     match (kind, found.listed) {
-        (InputKind::List(item), true) => takes_one(item, data, registry) || takes_list(item, data),
-        (InputKind::List(item), false) => takes_list(item, data),
+        (InputKind::List(item), _) => takes_one(item, data, registry) || takes_list(item, data),
         (_, true) => false,
         (_, false) => takes_one(kind, data, registry),
     }
