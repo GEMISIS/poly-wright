@@ -260,6 +260,7 @@ areas:
 const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
 title: Storyboard
 description: Pick a beat, write it, board its shots.
+arranged: 2
 layout:
   split:
     a:
@@ -636,6 +637,37 @@ fn examples() -> Vec<(Arrangement, ArrangeModel)> {
 fn the_storyboard_compiles_to_its_spec() {
     let spec = compiled(&arrangement(STORYBOARD), &storyboard());
     assert_eq!(to_canonical_yaml(&spec), STORYBOARD_SPEC);
+}
+
+#[test]
+fn a_compiled_panel_says_which_compiler_made_it() {
+    // Every panel this compiler makes carries its revision, and is no
+    // older than itself.
+    let spec = compiled(&arrangement(STORYBOARD), &storyboard());
+    assert_eq!(spec.arranged, Some(REVISION));
+    assert!(!outdated(&spec));
+    // One an earlier compiler made can be compiled again: one that says
+    // an older revision, and one from before revisions were kept, which
+    // says none.
+    let mut older = spec.clone();
+    older.arranged = Some(REVISION - 1);
+    assert!(outdated(&older));
+    older.arranged = None;
+    assert!(outdated(&older));
+    // A newer build's panel is not this one's to update.
+    older.arranged = Some(REVISION + 1);
+    assert!(!outdated(&older));
+    // The revision is kept with the panel and read back, and a panel
+    // written by hand, which says none, reads as it always did.
+    let yaml = to_canonical_yaml(&spec);
+    assert!(
+        yaml.contains(&format!("\narranged: {REVISION}\n")),
+        "{yaml}"
+    );
+    assert_eq!(parse_panel(&yaml).unwrap().arranged, Some(REVISION));
+    let by_hand = parse_panel("panel_id: p\ntitle: P\nlayout: a\n").unwrap();
+    assert_eq!(by_hand.arranged, None);
+    assert!(!to_canonical_yaml(&by_hand).contains("arranged"));
 }
 
 #[test]

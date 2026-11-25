@@ -85,6 +85,9 @@ pub(crate) struct Panels {
     pub(crate) approvals: BTreeMap<String, Vec<RunAsk>>,
     /// Approvals answered that the worker has not closed yet.
     pub(crate) answering: BTreeSet<(String, u64)>,
+    /// The panels asked to be updated that the worker has not listed
+    /// again, or refused, yet.
+    pub(crate) updating: BTreeSet<String>,
     /// Runs going, by panel, with their titles.
     pub(crate) running: BTreeMap<String, BTreeMap<u64, String>>,
     /// Where each panel's buttons' work stands, as the worker last said,
@@ -161,6 +164,8 @@ impl Panels {
                 self.running.retain(|id, _| ids.contains(id.as_str()));
                 self.actions.retain(|id, _| ids.contains(id.as_str()));
                 self.answering.retain(|(id, _)| ids.contains(id.as_str()));
+                // A panel listed again was updated, or can't be.
+                self.updating.clear();
                 self.listed = panels;
                 self.changed = true;
             }
@@ -179,6 +184,7 @@ impl Panels {
                 self.model_changed = true;
             }
             PanelEvent::Refused { panel, errors } => {
+                self.updating.remove(&panel);
                 self.refused.insert(panel.clone());
                 self.say(panel, errors);
             }
@@ -342,10 +348,17 @@ impl Panels {
     }
 
     /// Show the pending state of `command`: an answered approval shows as
-    /// answering until the worker closes it.
+    /// answering until the worker closes it, and a panel asked to be
+    /// updated as updating until it is listed again.
     pub(crate) fn sent(&mut self, command: &PanelCommand) {
-        if let PanelCommand::Approve { panel, run, .. } = command {
-            self.answering.insert((panel.clone(), *run));
+        match command {
+            PanelCommand::Approve { panel, run, .. } => {
+                self.answering.insert((panel.clone(), *run));
+            }
+            PanelCommand::Recompile { panel } => {
+                self.updating.insert(panel.clone());
+            }
+            _ => {}
         }
     }
 

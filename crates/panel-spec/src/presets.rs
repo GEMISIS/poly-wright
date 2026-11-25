@@ -127,6 +127,7 @@ impl BundleExpansion {
             panel_id: panel_id.to_owned(),
             title: title.to_owned(),
             description: None,
+            arranged: None,
             layout: self.layout,
             selections: self.selections,
             bindings: self.bindings,

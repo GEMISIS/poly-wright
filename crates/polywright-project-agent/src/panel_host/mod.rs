@@ -670,6 +670,9 @@ impl Service {
             } => self.spawn(Box::new(move |service| {
                 service.edit_prompt(&panel, &instance, pack, &template);
             })),
+            PanelCommand::Recompile { panel } => {
+                self.spawn(Box::new(move |service| service.update_panel(&panel)));
+            }
             PanelCommand::CheckAgents { agents, .. } => {
                 self.spawn(Box::new(move |service| service.check_agents(Some(&agents))));
             }

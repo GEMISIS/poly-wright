@@ -393,3 +393,152 @@ fn a_kept_arrangement_is_compiled_as_this_build_would_with_nothing_saved() {
     unit.rig.store.fail.set("load_kinds");
     assert!(panel("shots").unwrap().unwrap_err().contains("kinds"));
 }
+
+/// Rewrite the panel `id`'s file as an older compiler left it: with no
+/// revision. The file's text after.
+fn as_an_older_compiler_left_it(unit: &Unit, id: &str) -> String {
+    use polywright_core::panel::{PanelStorage, panel_path};
+    let path = panel_path(&unit.service.project.root, PanelStorage::Committed, id);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let older: String = text
+        .lines()
+        .filter(|line| !line.starts_with("arranged:"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(older, text, "the panel said its revision");
+    std::fs::write(&path, &older).unwrap();
+    older
+}
+
+/// Whether the panel `id` is listed as one that can be updated, as the
+/// window is told when the panels are listed.
+fn can_update(unit: &Unit, id: &str) -> bool {
+    use polywright_core::worker::{Event, PanelEvent};
+    unit.service.sync_panels();
+    let hosted = unit.service.panels.hosted.lock().unwrap();
+    let listed = hosted.get(id).expect("the panel is listed").can_update;
+    drop(hosted);
+    // What the window hears is the same.
+    for event in unit.events() {
+        if let Event::Panel(PanelEvent::Listed(panels)) = event {
+            let told = panels.iter().find(|panel| panel.id == id);
+            assert_eq!(told.map(|panel| panel.can_update), Some(listed));
+        }
+    }
+    listed
+}
+
+/// What the panel `id` was last refused, each as its message.
+fn refused(unit: &Unit) -> Vec<String> {
+    use polywright_core::worker::{Event, PanelEvent};
+    unit.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors),
+            _ => None,
+        })
+        .flatten()
+        .map(|error| error.message)
+        .collect()
+}
+
+#[test]
+fn a_panel_an_older_compiler_made_is_updated_only_when_asked_and_can_be_put_back() {
+    use polywright_core::panel_versions;
+    use polywright_core::worker::PanelCommand;
+    let unit = story();
+    let root = unit.service.project.root.clone();
+    unit.service
+        .save_arrangement(&shots(), ChangedBy::Agent, "made")
+        .unwrap();
+    // What this build compiled is as new as it gets.
+    assert!(!can_update(&unit, "shots"));
+
+    // A panel kept from an older build: listing it says it can be
+    // updated, and does nothing else. Its file and its versions are as
+    // they were however often the project is read.
+    let older = as_an_older_compiler_left_it(&unit, "shots");
+    let versions = panel_versions::list(&root, "shots").len();
+    assert!(can_update(&unit, "shots"));
+    assert!(can_update(&unit, "shots"));
+    let state = unit.service.panel_state("shots").unwrap();
+    assert_eq!(state.panel, older, "listing wrote nothing");
+    assert_eq!(panel_versions::list(&root, "shots").len(), versions);
+
+    // The person asks: it is compiled again, as theirs, and the panel as
+    // it was is kept among its versions.
+    unit.service.panel(PanelCommand::Recompile {
+        panel: "shots".to_owned(),
+    });
+    assert_eq!(refused(&unit), Vec::<String>::new());
+    let state = unit.service.panel_state("shots").unwrap();
+    let revision = format!("arranged: {}", panel_spec::arrange::REVISION);
+    assert!(state.panel.contains(&revision), "{}", state.panel);
+    assert!(!can_update(&unit, "shots"));
+    let kept = panel_versions::list(&root, "shots");
+    let newest = kept.iter().max_by_key(|version| version.seq).unwrap();
+    assert_eq!(newest.summary, super::UPDATED);
+    assert_eq!(newest.by, ChangedBy::You);
+    let before = kept
+        .iter()
+        .filter(|version| version.seq < newest.seq)
+        .max_by_key(|version| version.seq)
+        .expect("the panel before is kept");
+    let was = panel_versions::load(&root, "shots", before.seq).unwrap();
+    assert_eq!(was.panel, older);
+
+    // Put back, the workspace holds the older panel again, which can be
+    // updated again.
+    unit.service
+        .restore_panel("shots", before.seq, ChangedBy::You)
+        .unwrap();
+    let workspace = unit.service.store.load_workspace().unwrap();
+    let view = workspace.views.iter().find(|view| view.id == "shots");
+    let doc = view.unwrap().doc.clone();
+    let spec: panel_spec::PanelSpec = serde_json::from_value(doc).unwrap();
+    assert_eq!(spec.arranged, None);
+    assert!(panel_spec::arrange::outdated(&spec));
+}
+
+#[test]
+fn a_panel_with_nothing_to_compile_it_from_is_left_as_it_was_and_says_why() {
+    let unit = story();
+    let mut picked = shots();
+    picked.areas[1].show = Some(vec!["title".to_owned()]);
+    unit.service
+        .save_arrangement(&picked, ChangedBy::Agent, "made")
+        .unwrap();
+    // Its kind lost the piece it shows: the arrangement compiles no more.
+    unit.service
+        .set_kind(&SetKindArgs {
+            remove: vec!["title".to_owned()],
+            drop_values: true,
+            ..SetKindArgs {
+                kind: "shot".to_owned(),
+                ..SetKindArgs::default()
+            }
+        })
+        .unwrap();
+    let older = as_an_older_compiler_left_it(&unit, "shots");
+    unit.events();
+    unit.service.update_panel("shots");
+    let said = refused(&unit);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("The panel \"shots\" was left as it was: "),
+        "{said:?}"
+    );
+    assert!(said[0].contains("no piece `title`"), "{said:?}");
+    assert_eq!(unit.service.panel_state("shots").unwrap().panel, older);
+
+    // A panel the project keeps no arrangement for is not one to update,
+    // however old, and asking says so.
+    let source = super::arrangement_path(&unit.service.project.root, "shots");
+    std::fs::remove_file(source).unwrap();
+    assert!(!can_update(&unit, "shots"));
+    unit.service.update_panel("shots");
+    let said = refused(&unit);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("keeps no arrangement for it"), "{said:?}");
+    assert_eq!(unit.service.panel_state("shots").unwrap().panel, older);
+}

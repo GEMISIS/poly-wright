@@ -309,6 +309,7 @@ fn owned() -> Rig {
         spec: Some(Arc::new(spec)),
         errors: Vec::new(),
         saved: None,
+        can_update: false,
     }])));
     rig.emit(Event::FileOwner {
         path: PICTURE.to_owned(),
@@ -351,6 +352,7 @@ fn a_part_no_panel_shows_is_named_without_a_link() {
         spec,
         errors: Vec::new(),
         saved: None,
+        can_update: false,
     };
     let listed = vec![
         panel("broken", None),

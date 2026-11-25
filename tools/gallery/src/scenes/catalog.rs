@@ -36,6 +36,7 @@
 //! | `view-web` | `view.web` | `ctl.web_bridge` |
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
+//! | `panel-can-update` | `view.table` in a panel an older build compiled from its arrangement: the notice that it can be updated, with its one button | — |
 //! | `make-status` | `view.table` under an agent's button that says where its agent stands (`status: true`, as an arrangement's `action` area compiles): working on a task the button did not start | `ctl.invoke` (header), `ctl.select` |
 //! | `view-gallery-tiles` | `view.gallery` (one tile set's sheet, as its tiles) | — |
 //! | `view-gallery-items` | `view.gallery` (tile sets as a list: one card each, the sheet whole over its name) | — |
@@ -145,6 +146,28 @@ fields:
             "    controllers: [ctl.field_edit]\n",
         );
         kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// A panel compiled from its arrangement by an older build, as the
+/// worker lists it: it says it can be updated, and does nothing until its
+/// button is pressed.
+fn can_update() -> Scene {
+    Scene::script("panel-can-update", |stage| {
+        use polywright_core::worker::{HostedPanel, PanelEvent};
+        let yaml = single(
+            "assets-older",
+            "Brand assets",
+            "view.table",
+            "{ items: [brand_asset] }",
+            "    props: { columns: [title] }\n",
+        );
+        kit::open(stage, studio::model(), &[&yaml]);
+        let older = HostedPanel {
+            can_update: true,
+            ..studio::model().hosted(&yaml)
+        };
+        stage.emit(polywright_core::Event::Panel(PanelEvent::Listed(vec![older])));
     })
 }
 
@@ -459,6 +482,7 @@ pub fn scenes() -> Vec<Scene> {
         ),
         tile_sets(),
         make_status(),
+        can_update(),
         scene(
             "view-tile-grid",
             single(

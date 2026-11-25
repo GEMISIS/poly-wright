@@ -206,6 +206,7 @@ fn panel(saved: Option<ViewState>) -> (Rig, Vec<String>) {
         spec: Some(Arc::new(spec)),
         errors: Vec::new(),
         saved,
+        can_update: false,
     }])));
     steps(&mut rig);
     rig.click(crate::screens::project::drawer::CLOSE);

@@ -13,10 +13,18 @@
 //!
 //! A kind made here gets a panel at once ([`Service::automatic_panel`]): a
 //! list of its items beside the selected one, with no agent run.
+//!
+//! A compiled panel says which revision of the compiler made it
+//! ([`panel_spec::arrange::REVISION`]). When this build's is newer, the
+//! panel is listed as one that can be updated, and a person's click
+//! compiles it again ([`Service::update_panel`]): the panel before is kept
+//! as a version, so the update can be undone. Opening, loading or
+//! refreshing a project never does it.
 
 use std::path::{Path, PathBuf};
 
 use panel_spec::arrange::{self, Area, ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement};
+use panel_spec::{ErrorCode, PanelError, Where};
 use polywright_backend::tools::SetPanelArgs;
 use polywright_core::kind::{COMMAND, KindCatalog, KindId};
 use polywright_core::panel::{PanelFile, PanelStorage};
@@ -28,6 +36,16 @@ use polywright_core::worker::Event;
 use polywright_core::workspace::ViewSpec;
 
 use crate::service::Service;
+
+/// What the version an update leaves is summarized as.
+pub(crate) const UPDATED: &str = "updated to how panels are made now";
+
+/// Where the arrangement `id` of the project at `root` is kept.
+pub(crate) fn arrangement_path(root: &Path, id: &str) -> PathBuf {
+    root.join(MARKER_DIR)
+        .join(ARRANGEMENTS_DIR)
+        .join(format!("{id}.yaml"))
+}
 
 /// The folder, under `.polywright/`, arrangements are kept in.
 pub(crate) const ARRANGEMENTS_DIR: &str = "arrangements";
@@ -103,11 +121,7 @@ pub fn arranged_panel(
     store: &dyn StateStore,
     id: &str,
 ) -> Option<Result<panel_spec::PanelSpec, String>> {
-    let path = root
-        .join(MARKER_DIR)
-        .join(ARRANGEMENTS_DIR)
-        .join(format!("{id}.yaml"));
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = std::fs::read_to_string(arrangement_path(root, id)).ok()?;
     let compiled = panel_spec::yaml::from_yaml::<Arrangement>(&text)
         .map_err(|error| error.to_string())
         .and_then(|arrangement| {
@@ -130,11 +144,7 @@ impl Service {
 
     /// Where the arrangement `id` is kept.
     fn arrangement_path(&self, id: &str) -> PathBuf {
-        self.project
-            .root
-            .join(MARKER_DIR)
-            .join(ARRANGEMENTS_DIR)
-            .join(format!("{id}.yaml"))
+        arrangement_path(&self.project.root, id)
     }
 
     /// Every arrangement the project keeps that reads, by id.
@@ -263,6 +273,38 @@ impl Service {
             .flat_map(|made| self.rearrange(made.kind.as_str()))
             .collect();
         tracing::debug!(agent = %agent.id, ?left, "the panels of an agent's kinds were compiled again");
+    }
+
+    /// The user asked for the panel `panel` to be updated: compile its
+    /// arrangement again, as this build compiles one, and keep the result
+    /// as a new version of the panel (the one before stays among its
+    /// versions, so it can be put back). A panel the project keeps no
+    /// arrangement for, or whose arrangement no longer compiles, is left as
+    /// it was, and the panel is told why.
+    pub(crate) fn update_panel(&self, panel: &str) {
+        let kept = self
+            .arrangements()
+            .into_iter()
+            .find(|kept| kept.id == panel);
+        let done = match kept {
+            Some(kept) => self.save_arrangement(&kept, ChangedBy::You, UPDATED),
+            None => Err(format!(
+                "the project keeps no arrangement for it under .polywright/{ARRANGEMENTS_DIR}, so \
+                 there is nothing to make it from again"
+            )),
+        };
+        match done {
+            Ok(()) => tracing::info!(%panel, "a panel was compiled again from its arrangement"),
+            Err(why) => {
+                let message = format!("The panel \"{panel}\" was left as it was: {why}");
+                let error = PanelError::new(ErrorCode::OutOfScope, message)
+                    .at(Where::new().panel(panel))
+                    .expected(
+                        "an arrangement that compiles against the project's kinds as they are",
+                    );
+                self.refused(panel, vec![error]);
+            }
+        }
     }
 
     /// set_panel: compile the arrangement `args` gives and keep it as the

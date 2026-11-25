@@ -274,6 +274,9 @@ fn nothing_is_done_for_a_draft_but_looking() {
                 pack: 0,
                 template: "Go".to_owned(),
             },
+            PanelCommand::Recompile {
+                panel: panel.clone(),
+            },
             PanelCommand::SaveViewState {
                 panel: panel.clone(),
                 state: ViewState::default(),

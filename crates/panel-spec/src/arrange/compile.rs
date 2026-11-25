@@ -28,6 +28,33 @@ mod item;
 #[cfg(test)]
 pub(super) use item::make_label;
 
+/// The revision of this compiler, written into every panel it makes
+/// ([`PanelSpec::arranged`]). It goes up by one whenever the same
+/// arrangement over the same kinds would compile to a panel that draws or
+/// behaves differently, so a panel kept from before can be told apart
+/// ([`outdated`]) and offered to be compiled again. Nothing compiles one
+/// again because of it: a person asks.
+///
+/// - 1: the compiler as it first kept arrangements. It wrote no revision,
+///   so a panel that says none is one of its.
+/// - 2: a list is one card for each item; a sprite is one part, its sheet
+///   over its frames played; a tile set is its named tiles; a piece that
+///   feeds a file's spec stands with its file; a button says what it
+///   makes; a form is told the component each piece chose; a diagram's
+///   source is written in place; rows drag into order and duplicate; an
+///   agent's button says where its agent stands. Some of these were
+///   compiled for a while with no revision written, so those panels read
+///   as revision 1 and are offered the update too.
+pub const REVISION: u32 = 2;
+
+/// Whether `spec`, a panel compiled from an arrangement, was made by an
+/// older compiler than this one, so compiling its arrangement again would
+/// change it. A panel that says no revision was compiled before revisions
+/// were kept.
+pub fn outdated(spec: &PanelSpec) -> bool {
+    spec.arranged.unwrap_or(1) < REVISION
+}
+
 /// The share of a row a list takes beside anything that is no list.
 const LIST_SHARE: f64 = 0.28;
 
@@ -153,6 +180,7 @@ pub fn compile(
             panel_id: arrangement.id.clone(),
             title: arrangement.title.clone(),
             description: arrangement.description.clone(),
+            arranged: Some(REVISION),
             layout: top.layout,
             selections: build.selections,
             bindings: BTreeMap::new(),

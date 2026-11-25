@@ -60,6 +60,17 @@ pub(crate) const PROBLEMS: &str = "This panel has problems; what can be shown is
 /// The button that sends a panel's problems to the Project Agent.
 pub(crate) const ASK_FIX: &str = "Ask to fix";
 
+/// What a panel made by an older build of PolyWright says above itself.
+pub(crate) const CAN_UPDATE: &str = "This panel can be updated";
+
+/// What updating a panel does, behind the notice's Details.
+pub(crate) const UPDATE_DETAILS: &str = "PolyWright shows panels like this one differently now. \
+     Updating makes it again from how it is arranged, with nothing of the project changed but \
+     the panel. The panel as it is now is kept as a version, so you can go back to it.";
+
+/// The button that updates a panel that can be.
+pub(crate) const UPDATE: &str = "Update panel";
+
 /// The Spec drawer's title.
 pub(crate) const SPEC: &str = "Spec";
 
@@ -615,6 +626,25 @@ pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
 /// refused, the runs waiting for approval, and the runs going.
 fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
     let id = panel.id.as_str();
+    // Made by an older build: said, and done only on this click.
+    if panel.can_update {
+        banner(
+            ui,
+            Banner::new(Tone::Info, CAN_UPDATE).details(Some(UPDATE_DETAILS)),
+        );
+        ui.add_space(space::S8);
+        let updating = ctx.model.panels.updating.contains(id);
+        let update = Button::secondary(UPDATE)
+            .size(Size::Small)
+            .loading(updating)
+            .enabled(!updating);
+        if update.show(ui).clicked() {
+            ctx.outbox.push(Command::Panel(PanelCommand::Recompile {
+                panel: id.to_owned(),
+            }));
+        }
+        ui.add_space(space::S12);
+    }
     if !panel.errors.is_empty() {
         let lead = match panel.spec {
             Some(_) => (Tone::Warning, PROBLEMS),
