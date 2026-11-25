@@ -11,13 +11,23 @@ const FORMAT: OptionInfo = OptionInfo {
     default: "markdown",
 };
 
+/// How tall a box of text is.
+const ROWS: OptionInfo = OptionInfo {
+    name: "rows",
+    about: "How many lines tall its box is, written {\"min\": 3, \"max\": 12}: it starts at \
+            the least and grows with the text to the most, then scrolls.",
+    kind: OptionKind::Range,
+    choices: &[],
+    default: "4 to 14 lines",
+};
+
 /// The language of a piece of code.
 const LANGUAGE: OptionInfo = OptionInfo {
     name: "language",
-    about: "The language it is written in, such as rust, json or gdscript.",
-    kind: OptionKind::Text,
-    choices: &[],
-    default: "",
+    about: "The language it is written in, which it is colored by; text for none of these.",
+    kind: OptionKind::Choice,
+    choices: &crate::catalog::CODE_LANGUAGES,
+    default: "text",
 };
 
 /// The text components. A long text with none chosen gets the first that
@@ -44,7 +54,7 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
         not_for: "Text someone writes at length and rereads (text.doc), or text a program reads \
                   (text.code).",
         empty: FIELD_EMPTY,
-        options: &[],
+        options: &[ROWS],
         edits: true,
         draws: FORM,
     },
@@ -57,14 +67,14 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
         not_for: "A sentence or two (text.area).",
         empty: "Its label, the piece's hint where the text goes, and \"Nothing written yet\" \
                 when read.",
-        options: &[FORMAT],
+        options: &[FORMAT, ROWS],
         edits: true,
         draws: "view.text_doc",
     },
     ComponentInfo {
         id: "text.code",
         group: Group::Piece,
-        shows: "Source text in a fixed-width face.",
+        shows: "Source text in a fixed-width face, colored by its language.",
         takes: &[Takes::LongText],
         use_for: "Text a program reads: code, a config, a query, a shader.",
         not_for: "Prose (text.doc).",
@@ -76,13 +86,13 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
     ComponentInfo {
         id: "text.diagram",
         group: Group::Piece,
-        shows: "A flowchart drawn from Mermaid text.",
+        shows: "A flowchart drawn from Mermaid text, with its source to write.",
         takes: &[Takes::LongText],
         use_for: "A text piece that holds a Mermaid diagram.",
         not_for: "Any text that is not a Mermaid diagram.",
-        empty: "\"Nothing to draw yet\".",
+        empty: "Its source box, saying how a chart is written, and \"Nothing to draw yet\".",
         options: &[],
-        edits: false,
+        edits: true,
         draws: "view.diagram",
     },
     ComponentInfo {

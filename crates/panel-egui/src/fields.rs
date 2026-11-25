@@ -10,6 +10,7 @@
 //! not have its tiles entered, its form showed them as an empty line and
 //! the agent then refused the set for having none.
 
+use panel_spec::piece::{DataType, Shown};
 pub use panel_spec::schema::start::row_noun;
 use panel_spec::schema::{LINK_MARK, WHERE_MARK, WHERE_PROBLEM_MARK};
 pub use panel_spec::schema::{humanize, plural};
@@ -28,6 +29,16 @@ pub enum FieldKind {
     Integer,
     /// True or false.
     Bool,
+    /// A day, typed as `2026-11-24`; with `time`, a day and a time of day
+    /// (a string whose `format` is `date` or `date-time`).
+    Date {
+        /// Whether it has a time of day.
+        time: bool,
+    },
+    /// A color, as `#3366cc` (a string whose `format` is `color`).
+    Color,
+    /// A web address (a string whose `format` is `uri`).
+    Url,
     /// A list of strings.
     Strings,
     /// Any number of these values, picked as chips (a list whose items are
@@ -74,12 +85,15 @@ impl Field {
 
 impl FieldKind {
     /// Whether a value of this kind is edited in one cell of a row: text,
-    /// a choice, a number, a toggle or a list of strings or chips, not an
-    /// item, an object or more rows.
+    /// a date, a color, a web address, a choice, a number, a toggle or a
+    /// list of strings or chips, not an item, an object or more rows.
     pub fn is_cell(&self) -> bool {
         matches!(
             self,
             Self::Text
+                | Self::Date { .. }
+                | Self::Color
+                | Self::Url
                 | Self::Choice(_)
                 | Self::Number
                 | Self::Integer
@@ -136,6 +150,67 @@ pub struct Field {
     /// a column of a list of rows ([`panel_spec::schema::INHERITS_MARK`]):
     /// a state with no frame rate of its own plays at the sprite's.
     pub inherits: Option<String>,
+    /// The component its piece chose, with its options, when the form was
+    /// told one it draws ([`choose`]); `None` for a field drawn by what its
+    /// schema says alone.
+    pub shown: Option<Shown>,
+}
+
+/// The components a form draws a field as, by the id a piece chooses: every
+/// described component that is a field of its item's form.
+pub const FORM_COMPONENTS: [&str; 13] = [
+    "text.line",
+    "text.area",
+    "text.list",
+    "choice",
+    "tags",
+    "number",
+    "toggle",
+    "date",
+    "color",
+    "url",
+    "link",
+    "rows",
+    "data",
+];
+
+/// Tell `fields` the component each one's piece chose: `shown` is a form's
+/// [`panel_spec::catalog::FIELDS_SHOWN`] prop, the choices by field name. A
+/// field it leaves out, or whose choice is no component a form draws
+/// ([`FORM_COMPONENTS`]), stays as its schema says.
+pub fn choose(fields: &mut [Field], shown: Option<&Value>) {
+    let Some(shown) = shown.and_then(Value::as_object) else {
+        return;
+    };
+    for field in fields {
+        let chosen = shown
+            .get(&field.key)
+            .and_then(|chosen| serde_json::from_value::<Shown>(chosen.clone()).ok())
+            .filter(|chosen| FORM_COMPONENTS.contains(&chosen.component.as_str()));
+        if let Some(chosen) = chosen {
+            field.choose(chosen);
+        }
+    }
+}
+
+impl Field {
+    /// Draw the field as the component `shown`, which its piece chose: text
+    /// is a line or a box of several by the component, whatever its schema
+    /// would have got, and the component's options are kept for its
+    /// control ([`Self::option`]).
+    pub fn choose(&mut self, shown: Shown) {
+        match (shown.component.as_str(), &self.kind) {
+            ("text.line", FieldKind::Text) => self.multiline = false,
+            ("text.area", FieldKind::Text) => self.multiline = true,
+            _ => {}
+        }
+        self.shown = Some(shown);
+    }
+
+    /// The option `name` of the component the field's piece chose.
+    pub fn option(&self, name: &str) -> Option<&Value> {
+        self.shown.as_ref()?.options.get(name)
+    }
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -175,6 +250,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             required: false,
             schema: None,
             inherits: None,
+            shown: None,
         })
         .collect()
 }
@@ -240,6 +316,7 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 pointer: at,
+                shown: None,
             }
         })
         .collect()
@@ -389,7 +466,7 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
         return FieldKind::Rows(columns);
     }
     match type_name {
-        Some("string") => FieldKind::Text,
+        Some("string") => text_kind(property),
         Some("number") => FieldKind::Number,
         Some("integer") => FieldKind::Integer,
         Some("boolean") => FieldKind::Bool,
@@ -398,6 +475,17 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
         }
         Some("object") if depth == 0 => FieldKind::Object(object_fields(property, pointer, 1)),
         _ => FieldKind::Unsupported,
+    }
+}
+
+/// What a string property edits: a date, a color or a web address when
+/// its `format` says so ([`panel_spec::piece::FORMATS`]), else text.
+fn text_kind(property: &Value) -> FieldKind {
+    match panel_spec::piece::data_type(property) {
+        DataType::Date { time } => FieldKind::Date { time },
+        DataType::Color => FieldKind::Color,
+        DataType::Url => FieldKind::Url,
+        _ => FieldKind::Text,
     }
 }
 

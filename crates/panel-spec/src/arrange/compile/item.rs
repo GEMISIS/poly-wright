@@ -32,7 +32,7 @@
 //!   900 points down. Its plain values, its pictures, sounds and clips
 //!   come first; its documents follow.
 
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use super::super::shown::{self, Draw, Surface, Takes};
 use super::super::{Area, ArrangeAgent, ArrangeKind};
@@ -40,11 +40,11 @@ use super::{Build, ITEM_VIEWS, MAIN_SHARE, Node, called_by, named_by, pack, shar
 use crate::binding::{Binding, ItemRef, Source};
 use crate::catalog::Catalog;
 use crate::catalog::{
-    SECTION, SECTION_FIRST, SECTION_HEADED, SECTION_LABEL, SECTION_NEXT, SECTION_TITLE,
+    FIELDS_SHOWN, SECTION, SECTION_FIRST, SECTION_HEADED, SECTION_LABEL, SECTION_NEXT,
+    SECTION_TITLE,
 };
 use crate::contract::Contract;
 use crate::piece::{DataType, Piece};
-use crate::pointer;
 use crate::spec::{ComponentInstance, Direction, Layout, PackRef};
 
 /// The view an item's plain values share that names the item itself: a
@@ -69,6 +69,9 @@ const CONTRACTED: [(Contract, &str); 3] = [
     (Contract::TileSheet, "tile set"),
     (Contract::TileMap, "map"),
 ];
+
+/// The pack that edits a text field in place.
+const TEXT_EDIT: &str = "ctl.text_edit";
 
 /// What the part of an animated picture that shows its sheet is named
 /// after, beside the one that plays it.
@@ -135,6 +138,18 @@ struct Part {
     fields: Option<Vec<String>>,
 }
 
+/// The pieces of an item's area that share one form.
+#[derive(Default)]
+struct Group {
+    /// Their names, in order.
+    fields: Vec<String>,
+    /// The buttons of the agents that make them.
+    buttons: Vec<PackRef>,
+    /// The component each chose, by name, for the ones that chose one
+    /// ([`shown::in_form`]).
+    shown: Map<String, Value>,
+}
+
 /// What the button of an agent that makes `piece` says: `Generate` what
 /// its file is, by its contract when that says more than its type (a
 /// sprite sheet, a tile set, a map), else by its type (a picture, sound,
@@ -185,14 +200,18 @@ impl Build<'_> {
         let selection = self.selection(kind);
         let item = Binding::new(Source::Item(ItemRef::Selection(selection.clone())));
         let mut parts: Vec<Part> = Vec::new();
-        let mut open: Option<(Vec<String>, Vec<PackRef>)> = None;
+        let mut open: Option<Group> = None;
         for piece in shown {
             let buttons = self.makers(kind, &selection, piece);
             match shown::draw(piece, &self.catalog) {
                 Draw::Form => {
-                    let (fields, makers) = open.get_or_insert_with(Default::default);
-                    fields.push(piece.name.clone());
-                    makers.extend(buttons);
+                    let group = open.get_or_insert_with(Default::default);
+                    group.fields.push(piece.name.clone());
+                    group.buttons.extend(buttons);
+                    let chosen = shown::in_form(piece);
+                    group
+                        .shown
+                        .extend(chosen.map(|chosen| (piece.name.clone(), chosen)));
                 }
                 Draw::Surface(surface) => {
                     let group = open.take();
@@ -239,15 +258,18 @@ impl Build<'_> {
     /// A form of the picked item's `fields`, edited in place, with the
     /// `buttons` of the agents that make them; every field when it is told
     /// none.
-    fn form(
-        view: &str,
-        selection: &str,
-        item: &Binding,
-        (fields, buttons): (Vec<String>, Vec<PackRef>),
-    ) -> Part {
+    fn form(view: &str, selection: &str, item: &Binding, group: Group) -> Part {
+        let Group {
+            fields,
+            buttons,
+            shown,
+        } = group;
         let named = (!fields.is_empty()).then(|| json!(fields));
         let mut props = Map::new();
         props.extend(named.clone().map(|fields| ("fields".to_owned(), fields)));
+        if !shown.is_empty() {
+            props.insert(FIELDS_SHOWN.to_owned(), Value::Object(shown));
+        }
         let mut controllers = vec![pack("ctl.field_edit", [("fields", named)])];
         controllers.extend(buttons);
         Part {
@@ -297,11 +319,9 @@ impl Build<'_> {
                 told = Some(name);
                 captioned = false;
             }
-            Takes::TextValue => {
-                bind.source = Source::Field {
-                    item: picked,
-                    path: pointer::push("", &piece.name),
-                };
+            Takes::DrawnText => {
+                props.insert("field".to_owned(), name.clone());
+                told = Some(name);
             }
         }
         // A file told another name is called that.
@@ -330,7 +350,11 @@ impl Build<'_> {
         let mut controllers: Vec<PackRef> = surface
             .packs
             .iter()
-            .map(|id| pack(id, [("field", told.clone())]))
+            .map(|id| {
+                // Only the pack that edits the text is told which it is.
+                let field = told.clone().filter(|_| *id == TEXT_EDIT);
+                pack(id, [("field", field)])
+            })
             .collect();
         controllers.extend(buttons);
         let main = Part {

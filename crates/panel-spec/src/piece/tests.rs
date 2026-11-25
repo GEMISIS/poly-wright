@@ -214,6 +214,10 @@ fn a_data_type_says_what_it_is() {
         },
         DataType::Rows,
         DataType::Data,
+        DataType::Date { time: false },
+        DataType::Date { time: true },
+        DataType::Color,
+        DataType::Url,
         file(&["image/png", "image/*"], false),
         file(&["audio/*"], true),
         file(&["image/*", "video/*"], false),
@@ -238,6 +242,10 @@ fn a_data_type_says_what_it_is() {
             "link",
             "rows",
             "data",
+            "date",
+            "date and time",
+            "color",
+            "web address",
             "image file",
             "audio files",
             "any file",
@@ -259,4 +267,32 @@ fn a_piece_is_built_described_and_noted() {
     assert_eq!(text["data"]["type"], "long_text");
     assert_eq!(text["source"], "part");
     assert!(Note::default().is_empty());
+}
+
+#[test]
+fn a_string_s_format_says_it_is_a_day_a_color_or_a_web_address() {
+    let held = |format: &str| data_type(&json!({"type": "string", "format": format}));
+    assert_eq!(held("date"), DataType::Date { time: false });
+    assert_eq!(held("date-time"), DataType::Date { time: true });
+    assert_eq!(held("color"), DataType::Color);
+    assert_eq!(held("uri"), DataType::Url);
+    // Each is written with the format it is read by, and no other data is.
+    for (format, data) in FORMATS {
+        assert_eq!(format_of(&data), Some(format));
+        assert_eq!(held(format), data);
+    }
+    assert_eq!(format_of(&DataType::ShortText), None);
+    // Any other format is text, long when it says so; a ref is a link
+    // whatever else it says.
+    assert_eq!(held("email"), DataType::ShortText);
+    assert_eq!(held("textarea"), DataType::LongText);
+    assert_eq!(
+        data_type(&json!({"type": "string", "format": 5})),
+        DataType::ShortText
+    );
+    // Only a string is read by its format.
+    assert_eq!(
+        data_type(&json!({"type": "number", "format": "date"})),
+        DataType::Number { whole: false }
+    );
 }

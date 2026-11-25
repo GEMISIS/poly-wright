@@ -11,7 +11,7 @@
 //! [`ViewResponse`], never written here.
 
 use egui::{Id, Margin, Ui, vec2};
-use panel_spec::catalog::{SECTION, SECTION_NEXT};
+use panel_spec::catalog::{FIELDS_SHOWN, SECTION, SECTION_NEXT};
 use panel_spec::length;
 use panel_spec::schema::plain::plain;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
@@ -68,7 +68,7 @@ impl ViewComponent for FieldGrid {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
-        let mut fields = fields_of(cx, item);
+        let mut fields = fields_of(cx, item, props);
         let asked = props.strings("fields");
         pick(&mut fields, &asked);
         // Fields that leave the item's name out say whose they are (live
@@ -112,7 +112,7 @@ impl ViewComponent for ItemCard {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
-        let mut fields = fields_of(cx, item);
+        let mut fields = fields_of(cx, item, props);
         let asked = props.strings("fields");
         if asked.is_empty() {
             // The title is the header already; the rest, a few of them.
@@ -160,12 +160,16 @@ fn card_head(ui: &mut Ui, cx: &ViewCx<'_>, item: &SliceItem) {
     ui.add_space(theme.field_gap);
 }
 
-/// The fields of `item`: its kind's schema, or its own values' shape.
-fn fields_of(cx: &ViewCx<'_>, item: &SliceItem) -> Vec<Field> {
-    match cx.host.kind_schema(&item.kind) {
+/// The fields of `item`: its kind's schema, or its own values' shape, each
+/// drawn as the component its piece chose where `props` say one
+/// ([`FIELDS_SHOWN`]).
+fn fields_of(cx: &ViewCx<'_>, item: &SliceItem, props: &Props<'_>) -> Vec<Field> {
+    let mut fields = match cx.host.kind_schema(&item.kind) {
         Some(schema) => from_schema(&schema),
         None => from_values(&item.fields),
-    }
+    };
+    crate::fields::choose(&mut fields, props.value(FIELDS_SHOWN));
+    fields
 }
 
 /// Keep only the fields named, in the order named.
@@ -370,11 +374,18 @@ impl Grid<'_> {
     }
 
     /// What is wrong with `value`, typed into `field`, in words for the
-    /// person typing ([`plain`]): text or a number its own rules refuse.
+    /// person typing ([`plain`]): text or a number its own rules refuse,
+    /// and a date, a color or a web address that is none
+    /// ([`crate::values::problem`]).
     /// `None` when it fits, when the field has no schema, and for nothing
     /// (a field left empty is not a value) or any other kind of field,
     /// whose control only offers what fits.
     fn problem(field: &Field, value: &Value) -> Option<String> {
+        // A date, a color or a web address that is none says how one is
+        // written.
+        if let Some(why) = crate::values::problem(&field.kind, value) {
+            return Some(why);
+        }
         let typed = matches!(
             field.kind,
             FieldKind::Text | FieldKind::Number | FieldKind::Integer
@@ -413,7 +424,9 @@ impl Grid<'_> {
     /// One field: an input when editable, else its label and value.
     fn field(&mut self, ui: &mut Ui, field: &Field) {
         let theme = self.cx.theme;
-        if let FieldKind::Object(children) = &field.kind {
+        if let FieldKind::Object(children) = &field.kind
+            && !children.is_empty()
+        {
             ui.label(egui::RichText::new(&field.label).strong().color(theme.text));
             egui::Frame::NONE
                 .inner_margin(Margin {
@@ -433,14 +446,29 @@ impl Grid<'_> {
             // What is typed and doesn't fit is said here, in words, and
             // held: never an error over the panel for a mistyped value.
             if let Some(why) = Self::problem(field, &current) {
+                // Only what was typed here is held back: a value the item
+                // already holds is saved, wrong as it is.
+                let said = match current == stored(self.item, field) {
+                    true => why,
+                    false => format!("{why} {HELD}"),
+                };
                 ui.label(
-                    egui::RichText::new(format!("{why} {HELD}"))
+                    egui::RichText::new(said)
                         .size(theme.caption_size)
                         .color(theme.error),
                 );
             }
         } else {
             self.read_only(ui, field, &current);
+            // A stored date, color or web address that is none is shown
+            // as it is, and says what is wrong: never dropped.
+            if let Some(why) = crate::values::problem(&field.kind, &current) {
+                ui.label(
+                    egui::RichText::new(why)
+                        .size(theme.caption_size)
+                        .color(theme.error),
+                );
+            }
         }
         // A field that can't be edited now says why, and where it is fixed.
         if let Some(why) = self.item.locked.get(&field.key) {
@@ -507,9 +535,17 @@ impl Grid<'_> {
         ))
     }
 
-    /// A label over the value as text.
+    /// A label over the value as text; a structured value nothing here
+    /// edits (an object, a list of anything but plain rows) as a tree
+    /// that opens level by level, never as a line of brackets.
     fn read_only(&self, ui: &mut Ui, field: &Field, value: &Value) {
         let theme = self.cx.theme;
+        let loose = matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_));
+        if loose && tree::is_tree(value) {
+            let id = self.cx.id.with(&field.pointer).with("tree");
+            tree::show(ui, theme, id, &field.label, value, 0);
+            return;
+        }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = theme.label_gap;
             ui.label(
@@ -517,6 +553,11 @@ impl Grid<'_> {
                     .size(theme.caption_size)
                     .color(theme.text_secondary),
             );
+            // A date reads in words, a color by its swatch, a web address
+            // as a link.
+            if values::read(ui, theme, field, value) {
+                return;
+            }
             let shown = self.shown(field, value);
             let text = if shown.is_empty() {
                 "-".to_owned()
@@ -684,6 +725,8 @@ impl Grid<'_> {
 mod control;
 mod picker;
 mod rows;
+mod tree;
+mod values;
 
 #[cfg(test)]
 mod tests;

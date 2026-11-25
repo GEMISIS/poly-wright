@@ -243,6 +243,10 @@ fn every_field_shape_is_added_as_a_field_and_read_back_the_same() {
         DataType::TextList,
         DataType::Rows,
         DataType::Data,
+        DataType::Date { time: false },
+        DataType::Date { time: true },
+        DataType::Color,
+        DataType::Url,
     ];
     let mut kind = KindDef::new(KindId::new("thing").unwrap(), "Thing");
     for (at, data) in shapes.iter().enumerate() {
@@ -254,6 +258,16 @@ fn every_field_shape_is_added_as_a_field_and_read_back_the_same() {
         assert_eq!(&piece.data, data);
         assert_eq!(piece.source, PieceSource::Field);
     }
+    // A day, a color and a web address are text, told apart by a format.
+    let property =
+        |at: usize| kind.fields.as_ref().unwrap()["properties"][format!("p{at}")].clone();
+    assert_eq!(property(10), json!({"type": "string", "format": "date"}));
+    assert_eq!(
+        property(11),
+        json!({"type": "string", "format": "date-time"})
+    );
+    assert_eq!(property(12), json!({"type": "string", "format": "color"}));
+    assert_eq!(property(13), json!({"type": "string", "format": "uri"}));
     registers(vec![kind]);
 }
 

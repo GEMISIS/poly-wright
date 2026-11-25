@@ -127,6 +127,9 @@ fn property(id: &str) -> Value {
         "tags" => json!({"type": "array", "items": {"enum": ["new", "old"]}}),
         "number" => json!({"type": "number"}),
         "toggle" => json!({"type": "boolean"}),
+        "date" => json!({"type": "string", "format": "date"}),
+        "color" => json!({"type": "string", "format": "color"}),
+        "url" => json!({"type": "string", "format": "uri"}),
         "link" => json!({"type": "string", "format": "ref:note"}),
         "rows" => json!({
             "type": "array",
@@ -142,7 +145,13 @@ fn every_component_drawn_in_the_form_has_a_widget_there() {
     let form = "view.field_grid";
     let pieces = arrange::grouped(Group::Piece);
     let in_form: Vec<_> = pieces.iter().filter(|info| info.draws == form).collect();
-    assert_eq!(in_form.len(), 10);
+    assert_eq!(in_form.len(), 13);
+    // The form knows each by the id a piece chooses, and no other.
+    let mut ids: Vec<&str> = in_form.iter().map(|info| info.id).collect();
+    let mut known = fields::FORM_COMPONENTS.to_vec();
+    ids.sort_unstable();
+    known.sort_unstable();
+    assert_eq!(ids, known);
     for info in in_form {
         let property = property(info.id);
         // The property is data the component is the first to show.
@@ -156,5 +165,11 @@ fn every_component_drawn_in_the_form_has_a_widget_there() {
         let plain = fields[0].kind == FieldKind::Unsupported;
         assert_eq!(plain, info.id == "data", "{}", info.id);
         assert_eq!(fields[0].multiline, info.id == "text.area", "{}", info.id);
+        // Chosen by its id, it is the same widget, told which it is.
+        let mut chosen = fields.clone();
+        fields::choose(&mut chosen, Some(&json!({"piece": {"component": info.id}})));
+        let told = chosen[0].shown.take().map(|shown| shown.component);
+        assert_eq!(told.as_deref(), Some(info.id));
+        assert_eq!(chosen, fields, "{}", info.id);
     }
 }

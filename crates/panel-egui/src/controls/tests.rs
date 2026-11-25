@@ -330,3 +330,85 @@ fn tabs_report_the_one_picked() {
     harness.run_ok();
     assert_eq!(harness.state().changed, 1);
 }
+
+#[test]
+fn a_box_of_text_is_as_tall_as_its_rows_say() {
+    use serde_json::json;
+    assert_eq!(Rows::of(None), Rows::DEFAULT);
+    assert_eq!(
+        Rows::of(Some(&json!({"min": 2, "max": 6}))),
+        Rows { min: 2, max: 6 }
+    );
+    // One end given: the other is the default, never under the least.
+    assert_eq!(
+        Rows::of(Some(&json!({"min": 20}))),
+        Rows { min: 20, max: 20 }
+    );
+    assert_eq!(Rows::of(Some(&json!({"max": 2}))), Rows { min: 2, max: 2 });
+    assert_eq!(Rows::of(Some(&json!({"min": 3}))), Rows { min: 3, max: 14 });
+    // Each end is kept to what a box can be, and nonsense is the default.
+    assert_eq!(
+        Rows::of(Some(&json!({"min": 0, "max": 9000}))),
+        Rows { min: 1, max: 200 }
+    );
+    assert_eq!(Rows::of(Some(&json!({"min": "tall"}))), Rows::DEFAULT);
+    assert_eq!(Rows::of(Some(&json!(7))), Rows::DEFAULT);
+
+    let height = |rows: Rows, text: &str| {
+        let state = State {
+            text: text.to_owned(),
+            ..State::default()
+        };
+        let harness = ui_harness(state, egui::vec2(400.0, 900.0), move |ui, s| {
+            text_area(ui, Id::unique("box"), ("Notes", "Write"), rows, &mut s.text);
+        });
+        harness
+            .get_by_role(Role::MultilineTextInput)
+            .rect()
+            .height()
+    };
+    // Empty, it is its least lines tall.
+    let short = height(Rows { min: 2, max: 6 }, "");
+    let tall = height(Rows { min: 8, max: 12 }, "");
+    assert!(tall > short * 2.5, "{tall} over {short}");
+    // It grows with its text.
+    let long = "line\n".repeat(30);
+    let grown = height(Rows { min: 2, max: 30 }, &long);
+    assert!(grown > tall, "{grown} over {tall}");
+}
+
+#[test]
+fn a_segmented_choice_shows_every_value_and_reports_the_one_picked() {
+    let mut harness = ui_harness(State::default(), size(), |ui, s| {
+        let options = vec!["Draft".to_owned(), "Final".to_owned()];
+        if segmented(
+            ui,
+            Id::unique("status"),
+            "Status",
+            &options,
+            &mut s.selected,
+        )
+        .changed()
+        {
+            s.changed += 1;
+        }
+        // With no label, the segments alone.
+        let mut only = Some(0);
+        segmented(ui, Id::unique("bare"), "", &options[..1], &mut only);
+    });
+    assert_eq!(harness.state().selected, None);
+    assert!(harness.query_by_label("Status").is_some());
+    // Each value is a radio button to a reader, all in view.
+    let values: Vec<String> = harness
+        .query_all_by_role(Role::RadioButton)
+        .map(|node| node.accesskit_node().label().unwrap_or_default())
+        .collect();
+    assert_eq!(values, ["Draft", "Final", "Draft"]);
+    harness.get_by_label("Final").click();
+    harness.run_ok();
+    assert_eq!(harness.state().selected, Some(1));
+    // Picking the one already lit changes nothing.
+    harness.get_by_label("Final").click();
+    harness.run_ok();
+    assert_eq!(harness.state().changed, 1);
+}

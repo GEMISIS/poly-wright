@@ -106,6 +106,9 @@ pub struct Column {
     /// row's key ([`with_said`]): a link's column the names of the items
     /// linked, a length column how long the file runs.
     pub said: BTreeMap<String, String>,
+    /// What its values are read as, by its field's schema: dates, colors
+    /// and web addresses each read their own way ([`with_units`] sets it).
+    pub held: Held,
 }
 
 /// How long `ms` is, as a list says it: `0:31`, `12:05`, `1:02:03`.
@@ -178,6 +181,7 @@ pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
                 unit: field.and_then(|field| field.unit.clone()),
                 default: field.and_then(|field| field.default.clone()),
                 own: field.is_some(),
+                held: field.map_or(Held::Plain, |field| Held::of(&field.kind)),
                 numeric: field.is_some_and(|field| {
                     matches!(field.kind, FieldKind::Number | FieldKind::Integer)
                 }),
@@ -257,6 +261,9 @@ pub fn with_numbers(columns: Vec<Column>, items: &[SliceItem]) -> Vec<Column> {
 /// 10's Godot table listed bare byte counts).
 pub fn shown(item: &SliceItem, column: &Column) -> String {
     let text = cell_of(item, column);
+    if let Some(said) = column.held.said(&text) {
+        return said;
+    }
     let number = item
         .fields
         .get(&column.spec)
@@ -327,6 +334,7 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             lead: false,
             own: false,
             said: BTreeMap::new(),
+            held: Held::Plain,
         })
         .collect();
     let columns = columns
@@ -756,7 +764,9 @@ fn natural_widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Colu
             items
                 .iter()
                 .take(200)
-                .map(|item| fit::natural(ui, &shown(item, column), font.clone()))
+                .map(|item| {
+                    fit::natural(ui, &shown(item, column), font.clone()) + cells::lead(item, column)
+                })
                 .fold(heading, f32::max)
                 .max(MIN_COLUMN - 2.0 * PAD)
                 + 2.0 * PAD
@@ -1008,14 +1018,20 @@ fn row(
             Some((at, room)) if at == place => right_gutter(columns, place) + room,
             _ => right_gutter(columns, place),
         };
-        let room = width - 2.0 * PAD - gutter;
+        // A color's cell starts with its swatch.
+        let lead = cells::lead(item, column);
+        let room = width - 2.0 * PAD - gutter - lead;
         let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), room);
         if short {
             cut.push(place);
         }
         let top = rect.center().y - galley.size().y / 2.0;
-        let x = aligned(column, left, *width, galley.size().x, gutter);
-        ui.painter().galley(pos2(x, top), galley, theme.text);
+        let x = aligned(column, left, *width, galley.size().x + lead, gutter);
+        if let Some(rgb) = cells::swatch_of(item, column) {
+            cells::paint_swatch(ui, theme, rgb, x, rect.center().y);
+        }
+        let tint = cells::tint(theme, item, column);
+        ui.painter().galley(pos2(x + lead, top), galley, tint);
         left += width;
     }
     let mut label = columns
@@ -1044,6 +1060,9 @@ fn row(
         None => response,
     }
 }
+
+mod cells;
+pub use cells::Held;
 
 #[cfg(test)]
 mod tests;

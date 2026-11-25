@@ -8,7 +8,7 @@
 use egui::{Id, Response, Ui};
 use serde_json::Value;
 
-use crate::controls::{self, NumberSpec, settled};
+use crate::controls::{self, NumberSpec, Rows, settled};
 use crate::fields::{Field, FieldKind, json_text, number_json, slider_step};
 
 /// Where a control is drawn.
@@ -24,7 +24,7 @@ pub enum Place<'a> {
 impl Place<'_> {
     /// The label drawn with the control: the field's in a form, none in a
     /// cell.
-    fn label<'f>(&self, field: &'f Field) -> &'f str {
+    pub(super) fn label<'f>(&self, field: &'f Field) -> &'f str {
         match self {
             Place::Form => &field.label,
             Place::Cell(_) => "",
@@ -42,7 +42,7 @@ impl Place<'_> {
 
     /// Give a cell's control its name for screen readers; a form's is
     /// named by its label already.
-    fn name(&self, ui: &Ui, response: &Response) {
+    pub(super) fn name(&self, ui: &Ui, response: &Response) {
         if let Place::Cell(name) = self {
             named(ui, response, name);
         }
@@ -68,7 +68,7 @@ pub struct Edit {
 
 impl Edit {
     /// An edit when the control `changed` or settled (`commit`), else none.
-    fn when(value: Value, changed: bool, commit: bool) -> Option<Self> {
+    pub(super) fn when(value: Value, changed: bool, commit: bool) -> Option<Self> {
         (changed || commit).then_some(Self {
             value,
             changed,
@@ -92,6 +92,9 @@ pub fn control(
             let labels: Vec<String> = options.iter().map(json_text).collect();
             let mut selected = options.iter().position(|option| option == current);
             let response = match place {
+                Place::Form if segmented(field, options.len()) => {
+                    controls::segmented(ui, id, &field.label, &labels, &mut selected)
+                }
                 Place::Form => controls::select(ui, id, &field.label, &labels, &mut selected),
                 Place::Cell(_) => {
                     let width = ui.available_width();
@@ -131,22 +134,40 @@ pub fn control(
             chips(ui, field, id, place, (&labels, options), chosen)
         }
         FieldKind::Strings => strings(ui, field, id, place, current),
+        FieldKind::Date { .. } | FieldKind::Color | FieldKind::Url => {
+            super::values::control(ui, field, id, place, current)
+        }
         _ => text(ui, field, id, place, current),
     }
 }
 
-/// A text input, committed when it settles. In a cell too narrow for its
-/// text, the whole text shows on hover.
+/// The most values a choice offers as a row of segments when its
+/// component doesn't say how: more are a dropdown.
+pub const SEGMENTED_UP_TO: usize = 4;
+
+/// Whether a choice of `count` values is a row of segments in a form: as
+/// its component's `as` option says, else for few values
+/// ([`SEGMENTED_UP_TO`]) when its piece's component is known. A field the
+/// form was told no component for (a panel file written by hand, or saved
+/// before a form was told) stays a dropdown.
+fn segmented(field: &Field, count: usize) -> bool {
+    match field.option("as").and_then(Value::as_str) {
+        Some("segmented") => true,
+        Some("dropdown") => false,
+        _ => field.shown.is_some() && count <= SEGMENTED_UP_TO,
+    }
+}
+
+/// A text input, committed when it settles: a box of several lines for
+/// prose, as tall as its component's `rows` option says. In a cell too
+/// narrow for its text, the whole text shows on hover.
 pub fn text(ui: &mut Ui, field: &Field, id: Id, place: Place<'_>, current: &Value) -> Option<Edit> {
     let mut text = json_text(current);
-    let response = controls::text_field(
-        ui,
-        id,
-        place.label(field),
-        place.hint(field),
-        field.multiline,
-        &mut text,
-    );
+    let named = (place.label(field), place.hint(field));
+    let response = match field.multiline {
+        true => controls::text_area(ui, id, named, Rows::of(field.option("rows")), &mut text),
+        false => controls::text_field(ui, id, named.0, named.1, false, &mut text),
+    };
     place.name(ui, &response);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let room = response.rect.width() - ui.spacing().button_padding.x * 2.0;

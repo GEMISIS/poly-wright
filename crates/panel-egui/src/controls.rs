@@ -211,9 +211,47 @@ fn rail_width(ui: &Ui, spec: &NumberSpec<'_>, values: [f64; 3], unit: &str) -> f
 /// How many lines a multiline text field grows to before it scrolls.
 pub const TEXT_ROWS: f32 = 14.0;
 
+/// How many lines tall a box of text is: it starts at `min` and grows
+/// with its text to `max`, then scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rows {
+    /// The lines it shows at least.
+    pub min: usize,
+    /// The lines it grows to.
+    pub max: usize,
+}
+
+impl Rows {
+    /// What a box of text is when nothing says: four lines, growing to
+    /// [`TEXT_ROWS`].
+    pub const DEFAULT: Self = Self {
+        min: 4,
+        max: TEXT_ROWS as usize,
+    };
+    /// The most lines a box is ever asked to be.
+    pub const MOST: u64 = 200;
+
+    /// The rows a component's `rows` option asks for (`{"min": 3, "max":
+    /// 12}`, either end left out), each end kept between 1 and
+    /// [`Self::MOST`] and the least no more than the most; the default for
+    /// an end it leaves out, and for no option at all.
+    pub fn of(option: Option<&serde_json::Value>) -> Self {
+        let end = |name: &str| {
+            let asked = option?.get(name)?.as_u64()?;
+            Some(asked.clamp(1, Self::MOST) as usize)
+        };
+        let min = end("min").unwrap_or(Self::DEFAULT.min);
+        let max = end("max").unwrap_or(Self::DEFAULT.max.max(min));
+        Self {
+            min: min.min(max),
+            max,
+        }
+    }
+}
+
 /// A text field; `changed` on every edit, `lost_focus` on commit. Several
 /// lines when `multiline`, growing with its text up to a cap
-/// ([`TEXT_ROWS`]).
+/// ([`Rows::DEFAULT`]).
 pub fn text_field(
     ui: &mut Ui,
     id: Id,
@@ -222,33 +260,89 @@ pub fn text_field(
     multiline: bool,
     text: &mut String,
 ) -> Response {
-    field(ui, id, (label, placeholder), multiline, text, false)
+    let rows = multiline.then_some(Rows::DEFAULT);
+    field(ui, id, (label, placeholder), rows, text, false, None)
+}
+
+/// A box of several lines of text, `rows` tall; `changed` on every edit,
+/// `lost_focus` on commit.
+pub fn text_area(
+    ui: &mut Ui,
+    id: Id,
+    (label, placeholder): (&str, &str),
+    rows: Rows,
+    text: &mut String,
+) -> Response {
+    field(ui, id, (label, placeholder), Some(rows), text, false, None)
+}
+
+/// What lays out the text of a box in its own colors: given the text and
+/// the width to wrap it to.
+pub type Painter<'a> =
+    dyn FnMut(&Ui, &dyn egui::TextBuffer, f32) -> std::sync::Arc<egui::Galley> + 'a;
+
+/// A box of code, unlabelled, laid out by `painter` (its colors): `rows`
+/// tall, or with `fill` the height left in `ui`. Empty, it says
+/// `placeholder`.
+pub fn code_area(
+    ui: &mut Ui,
+    id: Id,
+    placeholder: &str,
+    (rows, fill): (Rows, bool),
+    text: &mut String,
+    painter: &mut Painter<'_>,
+) -> Response {
+    field(
+        ui,
+        id,
+        ("", placeholder),
+        Some(rows),
+        text,
+        fill,
+        Some(painter),
+    )
 }
 
 /// A text area, unlabelled, that fills the height left in `ui` (a code
 /// editor in its pane), scrolling past it; [`text_field`]'s cap where
 /// that is less. Empty, it says `placeholder`.
 pub fn text_area_filling(ui: &mut Ui, id: Id, placeholder: &str, text: &mut String) -> Response {
-    field(ui, id, ("", placeholder), true, text, true)
+    field(
+        ui,
+        id,
+        ("", placeholder),
+        Some(Rows::DEFAULT),
+        text,
+        true,
+        None,
+    )
 }
 
-/// [`text_field`], filling the height left in `ui` when `fill`.
+/// [`text_field`], several lines when it has `rows`, filling the height
+/// left in `ui` when `fill`, and laid out by `painter` when it has one.
 fn field(
     ui: &mut Ui,
     id: Id,
     (label, placeholder): (&str, &str),
-    multiline: bool,
+    rows: Option<Rows>,
     text: &mut String,
     fill: bool,
+    painter: Option<&mut Painter<'_>>,
 ) -> Response {
+    let multiline = rows.is_some();
+    let rows = rows.unwrap_or(Rows::DEFAULT);
     ui.vertical(|ui| {
         let name = (!label.is_empty()).then(|| ui.label(label));
         let edit = match multiline {
-            true => egui::TextEdit::multiline(text).desired_rows(4),
+            true => egui::TextEdit::multiline(text).desired_rows(rows.min),
             false => egui::TextEdit::singleline(text),
         };
+        let edit = match painter {
+            Some(painter) => edit.layouter(painter),
+            None => edit,
+        };
         let row = ui.text_style_height(&egui::TextStyle::Body);
-        let cap = row * TEXT_ROWS;
+        let cap = row * rows.max as f32;
         // Filling, it is as tall as what is left, never less than its cap.
         let room = ui.available_height().max(cap);
         let edit = edit
@@ -404,16 +498,56 @@ pub fn chips(
 /// A row of tabs, each a tab to a reader; `changed` when the user picked
 /// one.
 pub fn tabs(ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Response {
+    let mut open = Some(*selected);
+    let response = segments(ui, id, labels, &mut open, egui::Role::Tab);
+    *selected = open.unwrap_or(*selected);
+    response
+}
+
+/// One of a few `options` as a row of segments to press, all in view,
+/// under its `label`; `changed` when the user picked another. None is lit
+/// while `selected` is none. Each segment is a radio button to a reader.
+pub fn segmented(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    options: &[String],
+    selected: &mut Option<usize>,
+) -> Response {
+    ui.vertical(|ui| {
+        if !label.is_empty() {
+            ui.label(label);
+        }
+        egui::Frame::NONE
+            .fill(ui.visuals().extreme_bg_color)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(6)
+            .inner_margin(egui::Margin::same(2))
+            .show(ui, |ui| {
+                segments(ui, id, options, selected, egui::Role::RadioButton)
+            })
+            .inner
+    })
+    .inner
+}
+
+/// A row of `labels` to press, the `selected` one lit, each a `role` to a
+/// reader; `changed` when the user picked another.
+fn segments(
+    ui: &mut Ui,
+    id: Id,
+    labels: &[String],
+    selected: &mut Option<usize>,
+    role: egui::Role,
+) -> Response {
     let shown = ui.push_id(id, |ui| {
         // Onto more lines when they don't fit on one.
         ui.horizontal_wrapped(|ui| {
             let mut picked = None;
             for (at, label) in labels.iter().enumerate() {
-                let open = *selected == at;
+                let open = *selected == Some(at);
                 let tab = ui.selectable_label(open, label);
-                tab.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Tab, true, open, label.clone())
-                });
+                tab.widget_info(|| egui::WidgetInfo::selected(role, true, open, label.clone()));
                 if tab.clicked() {
                     picked = Some(at);
                 }
@@ -422,8 +556,8 @@ pub fn tabs(ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Res
         })
     });
     let mut response = shown.response;
-    if let Some(at) = shown.inner.inner.filter(|at| at != selected) {
-        *selected = at;
+    if let Some(at) = shown.inner.inner.filter(|at| Some(*at) != *selected) {
+        *selected = Some(at);
         response.mark_changed();
     }
     response
