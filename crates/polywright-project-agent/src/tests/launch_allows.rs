@@ -116,7 +116,6 @@ fn attached(definition: &SpecialistDefinition) -> (Value, Vec<String>) {
         graph = crate::bugs::filer_graph(&graph, &github());
         allow = crate::bugs::filer_tools(&github());
     }
-    crate::context_mcp::unmark(&mut graph);
     (graph, allow)
 }
 

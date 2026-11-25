@@ -31,7 +31,7 @@ use polywright_core::task::ItemPlan;
 use serde_json::Value;
 
 use super::{Asked, Handed, Item, Job, Ran, record};
-use crate::context_mcp::JOINED;
+use crate::outputs::JOINED;
 use crate::service::Service;
 
 /// The segments of the piece `asked` names, aimed `at` its item, with

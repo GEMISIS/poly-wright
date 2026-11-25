@@ -502,8 +502,8 @@ fn in_segments(seconds: f64, limit: f64) -> String {
     let count = segments_for(seconds, limit);
     format!(
         "make it in {count} segments of at most {limit} s and join them: the agent that makes it \
-         needs a stage that makes the segments one after another, each told how the last one \
-         ended, and a join stage that calls items__media_join with them and names this part"
+         must make long sounds or clips in segments, each told how the last one ended, which \
+         PolyWright joins into this part"
     )
 }
 

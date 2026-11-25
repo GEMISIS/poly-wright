@@ -585,7 +585,7 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         let spells = |access: Access| -> BTreeSet<String> {
             tool_names(access).into_iter().map(tool_name).collect()
         };
-        let access = [Access::Read, Access::Propose, Access::Slice]
+        let access = [Access::Read, Access::Propose]
             .into_iter()
             .find(|access| items.is_empty() || spells(*access) == items)
             .expect("a dispatch grants the context tools of one access");
@@ -595,7 +595,6 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         };
         with_context_tools(&mut shipped, program, &site, access);
     }
-    crate::context_mcp::unmark(&mut shipped);
     shipped
 }
 
@@ -2125,34 +2124,6 @@ pub(crate) fn block_staged(unit: &Unit, task: &str) {
     std::fs::create_dir_all(&staged).unwrap();
     // Read, it holds nothing; written, it refuses.
     std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o555)).unwrap();
-}
-
-/// Answer the made request for `made` in the staged folder `dir` as the
-/// service would, once it is asked: `bytes` as the file, or `error` as why
-/// there is none. An answer left before the ask is cleared by it, so a
-/// test plays the service from another thread.
-pub(crate) fn serve_when_asked(
-    dir: PathBuf,
-    made: &str,
-    bytes: Option<Vec<u8>>,
-    error: Option<String>,
-) {
-    use crate::made_desk::{MadeAnswer, request_id, requests, write_answer};
-    let made = made.to_owned();
-    std::thread::spawn(move || {
-        let id = request_id(&made);
-        for _ in 0..10_000 {
-            if requests(&dir).iter().any(|(asked, _)| *asked == id) {
-                let answer = MadeAnswer {
-                    made: made.clone(),
-                    error,
-                };
-                write_answer(&dir, &id, &answer, bytes.as_deref());
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    });
 }
 
 /// The hookup of a block an agent designed as `design` is saved as: the

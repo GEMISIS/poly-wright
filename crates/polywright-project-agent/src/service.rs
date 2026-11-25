@@ -122,8 +122,6 @@ pub(crate) struct State {
     /// ([`crate::starting::Service::format_advice`]): the second proposal
     /// is the creator's last word.
     pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
-    /// The readers of each live task's desks ([`crate::readers`]).
-    pub(crate) readers: crate::readers::Readers,
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,
@@ -221,10 +219,6 @@ pub(crate) struct Service {
     /// How long one look at a sheet's pictures may take, asking the
     /// vision model, in milliseconds ([`crate::sheet_look::LOOK_BUDGET_MS`]).
     pub(crate) look_budget_ms: AtomicU64,
-    /// How often a running task's made desk is read for the files its
-    /// check stage asks to measure, in milliseconds
-    /// ([`crate::made_desk`]).
-    pub(crate) made_poll_ms: AtomicU64,
     /// Held while a panel changes, from its state before to its state after
     /// ([`Service::panel_change`]).
     pub(crate) versioning: Mutex<()>,
@@ -328,7 +322,6 @@ impl Service {
             answers: crate::answered::Answers::default(),
             browser,
             look_budget_ms: AtomicU64::new(crate::sheet_look::LOOK_BUDGET_MS),
-            made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             given_paths: Mutex::new(BTreeSet::new()),

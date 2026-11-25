@@ -1,5 +1,5 @@
 //! Agents: the specialists the Project Agent hands work to, and the cards
-//! the conversation shows when the agent creator proposes one or a task
+//! the conversation shows when a new one is set up for the user's OK or a task
 //! needs a model that can handle some content.
 //!
 //! The Agents page ([`show`]) lists the project's own specialists, then

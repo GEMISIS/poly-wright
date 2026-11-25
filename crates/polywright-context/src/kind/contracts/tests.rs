@@ -344,7 +344,10 @@ fn a_length_past_one_request_says_how_to_make_it_in_segments() {
             .starts_with("make it in 2 segments of at most 30.8 s and join them"),
         "{sound}"
     );
-    assert!(sound.fix.contains("items__media_join"), "{sound}");
+    assert!(
+        sound.fix.contains("PolyWright joins into this part"),
+        "{sound}"
+    );
     assert!(
         sound.fix.contains("lower seconds to 30.8 or less"),
         "{sound}"
@@ -370,8 +373,8 @@ fn a_length_under_the_least_a_model_makes_is_out_of_its_reach() {
 /// The fix's first answer when segments help: what [`over_limit`] says
 /// of making 45 s from segments of at most 30.8 s.
 const SEGMENTS: &str = "make it in 2 segments of at most 30.8 s and join them: the agent that \
-    makes it needs a stage that makes the segments one after another, each told how the last one \
-    ended, and a join stage that calls items__media_join with them and names this part";
+    makes it must make long sounds or clips in segments, each told how the last one ended, which \
+    PolyWright joins into this part";
 
 #[test]
 fn a_length_between_what_the_models_make_offers_segments_and_the_lengths_they_make() {

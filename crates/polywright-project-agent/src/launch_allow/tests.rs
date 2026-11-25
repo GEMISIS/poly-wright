@@ -39,16 +39,10 @@ fn a_launch_allows_the_store_s_reads_a_stage_is_given_and_keeps_what_it_was_aske
         {"mode": "output"},
     ]}));
     let allow = allows(&graph, vec!["write_file".into(), "items__read_item".into()]);
-    // A proposal nothing marks goes with the reads: it lands with its task
-    // and is undone with it.
+    // A proposal nothing marks asks.
     assert_eq!(
         allow,
-        [
-            "write_file",
-            "items__read_item",
-            "items__find_items",
-            "items__propose_create"
-        ]
+        ["write_file", "items__read_item", "items__find_items"]
     );
     assert_eq!(allows(&json!({}), Vec::new()), Vec::<String>::new());
 }
@@ -122,27 +116,6 @@ fn a_read_that_checks_a_stage_s_output_goes_even_where_it_is_marked_to_ask() {
 }
 
 #[test]
-fn a_seeded_store_tool_goes_unasked_as_the_graph_marks_it_at_every_stage() {
-    let graph = served(json!({
-        "tool_permissions": {"items__propose_annotate": "allow"},
-        "layout": {"regions": [
-            {"name": "notes", "seed": {"tools": {"calls": [{"tool": "items__propose_annotate"}]}}},
-            {"name": "plain"},
-        ]},
-        "stages": [{"tools": ["read_file"]}, {"tools": ["submit_output"]}],
-    }));
-    assert_eq!(allows(&graph, Vec::new()), ["items__propose_annotate"]);
-    // A seed runs as each stage starts, so a stage that asks keeps it out,
-    // and one with no stage to start in is never let through.
-    let mut asking = graph.clone();
-    asking["stages"][0]["tool_permissions"] = json!({"items__propose_annotate": "ask"});
-    assert_eq!(allows(&asking, Vec::new()), Vec::<String>::new());
-    let mut bare = graph;
-    bare["stages"] = json!([]);
-    assert_eq!(allows(&bare, Vec::new()), Vec::<String>::new());
-}
-
-#[test]
 fn nothing_goes_unasked_that_is_not_polywright_s_own_or_that_the_graph_does_not_allow() {
     let marks = json!({
         "items__not_a_tool": "allow",
@@ -186,7 +159,6 @@ fn the_item_writer_s_launch_lets_its_own_proposals_through_without_asking() {
         run: "r".to_owned(),
     };
     with_context_tools(&mut graph, Path::new(PROGRAM), &site, Access::Propose);
-    crate::context_mcp::unmark(&mut graph);
     // As the service launches it at the default settings: nothing asked for
     // beyond what the graph itself lets go.
     assert!(!polywright_core::settings::UserSettings::default().run_without_asking);

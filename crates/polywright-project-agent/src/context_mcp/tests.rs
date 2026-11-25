@@ -1,12 +1,11 @@
 //! The context MCP server: what a run reads, what it proposes and what is
-//! refused at once, and the panels it may write.
+//! refused at once.
 
 use std::path::Path;
 
-use panel_spec::slice::Region;
 use polywright_context::item::{ItemRecord, PartRef};
 use polywright_context::kind::KindDef;
-use polywright_context::stage::{SliceScope, Staged};
+use polywright_context::stage::Staged;
 use polywright_context::testing::Seed;
 use polywright_context::{Actor, Origin, RunScope};
 use serde_json::{Value, json};
@@ -182,7 +181,7 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
          {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}\n\
          {\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"nope\"}}\n\
          {\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"what\"}\n\
-         {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"describe_catalog\",\"arguments\":{}}}\n\
+         {\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"check_model\",\"arguments\":{\"model\":{\"kinds\":[]}}}}\n\
          not json\n",
     );
     assert_eq!(answers.len(), 7, "a notification is not answered");
@@ -201,21 +200,13 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
     assert_eq!(answers[3]["error"]["code"], -32602);
     assert_eq!(answers[4]["error"]["code"], -32601);
     assert_eq!(answers[6]["error"]["code"], -32700);
-    // A slice run is given its reads and its one write.
-    f.desk(|desk| {
-        desk.slice = Some(SliceScope {
-            item: "shot/opening".to_owned(),
-            slot: None,
-            field: Some("/title".to_owned()),
-            region: Region::TextRange { start: 0, end: 1 },
-            halo: None,
-        });
-    });
+    // A run that may change something proposes too.
+    f.desk(|_| {});
     let listed = rpc(
         &f.site,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
     );
-    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 10);
     assert_eq!(tool_names(Access::Read), READ_TOOLS);
     // Its tools are named as a stage lists them.
     assert_eq!(tool_name("read_item"), "items__read_item");
@@ -246,7 +237,7 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
     };
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Read);
     assert_eq!(graph["mcp_servers"][0]["name"], SERVER);
-    assert_eq!(graph["stages"][0]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(graph["stages"][0]["tools"].as_array().unwrap().len(), 6);
     assert_eq!(
         graph["stages"][1]["tools"],
         json!([]),
@@ -268,53 +259,17 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
         planned["stages"][0]["tools"],
         json!(["read_file", "items__find_items"])
     );
-    assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 6);
     // Attached again, the server takes the place of the one before.
-    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
-    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 1);
-    assert_eq!(tool_specs(Access::Slice).len(), 11);
-}
-
-#[test]
-fn a_stage_marked_to_keep_its_own_tools_gets_none_of_the_store_s() {
-    // Live run 6: an animation's keep step, given the store's tools beside
-    // its two, read the catalog and items for ten turns instead of saving
-    // its frame.
-    let mut graph = json!({
-        "stages": [
-            {"name": "plan", "tools": ["read_file"]},
-            {"name": "keep", "tools": ["context_list", "context_export"], OWN_TOOLS: true},
-            {"name": "out", "mode": "output", "tools": ["submit_output"], OWN_TOOLS: true}
-        ]
-    });
-    let site = ContextSite {
-        project: "/p".into(),
-        run: "r".to_owned(),
-    };
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Propose);
-    assert!(graph["stages"][0]["tools"].as_array().unwrap().len() > 1);
-    assert_eq!(
-        graph["stages"][1]["tools"],
-        json!(["context_list", "context_export"])
-    );
-    // The mark is PolyWright's alone: Leviath is never sent it.
-    for stage in graph["stages"].as_array().unwrap() {
-        assert!(stage.get(OWN_TOOLS).is_none(), "{stage}");
-    }
-    let mut marked = json!({"stages": [{"name": "a", OWN_TOOLS: true}, "not a stage"]});
-    unmark(&mut marked);
-    assert_eq!(marked, json!({"stages": [{"name": "a"}, "not a stage"]}));
-    let mut none = json!({});
-    unmark(&mut none);
-    assert_eq!(none, json!({}));
+    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 1);
+    assert_eq!(tool_specs(Access::Propose).len(), 10);
 }
 
 #[test]
 fn reads_describe_find_and_pin_what_the_run_saw() {
     let f = fixture();
     f.desk(|_| {});
-    let (catalog, _) = f.call("describe_catalog", json!({}));
-    assert!(catalog["components"].is_array() || catalog.is_object());
     let (registry, error) = f.call("describe_registry", json!({}));
     assert!(!error);
     assert!(
@@ -343,33 +298,6 @@ fn reads_describe_find_and_pin_what_the_run_saw() {
         "BindingUnresolvable"
     );
     assert_eq!(f.refused("read_item", json!({})), "SchemaViolation");
-    // A picture as the run sees it, or its layers.
-    let answer = call(
-        &f.site,
-        "read_asset",
-        &json!({"item": "character/mira", "slot": "sheet"}),
-    );
-    assert_eq!(answer["content"][1]["type"], "image");
-    assert_eq!(answer["content"][1]["mimeType"], "image/png");
-    let (layers, _) = f.call(
-        "read_asset",
-        json!({"item": "character/mira", "slot": "sheet", "layers": true}),
-    );
-    assert_eq!(layers["layers"], json!([]));
-    assert_eq!(
-        f.refused(
-            "read_asset",
-            json!({"item": "shot/opening", "slot": "frame"})
-        ),
-        "AssetUnavailable"
-    );
-    assert_eq!(
-        f.refused(
-            "read_asset",
-            json!({"item": "shot/ghost", "slot": "frame", "layers": true})
-        ),
-        "BindingUnresolvable"
-    );
 }
 
 #[test]
@@ -496,36 +424,11 @@ fn proposals_are_judged_at_once_and_staged_with_their_base() {
 #[test]
 fn every_propose_tool_builds_its_mutation() {
     let f = fixture();
-    f.desk(|desk| {
-        desk.scope.mutate_kinds.insert("note".to_owned());
-        desk.placement = Placement::Review;
-    });
-    std::fs::create_dir_all(f.workspace.path().join("art")).unwrap();
-    std::fs::write(f.workspace.path().join("art/opening.png"), png(2, 2)).unwrap();
+    f.desk(|desk| desk.placement = Placement::Review);
     let calls = [
-        (
-            "propose_set_asset",
-            json!({"item": "shot/opening", "slot": "frame", "path": "art/opening.png"}),
-        ),
         (
             "propose_unlink",
             json!({"from": "shot/opening", "link": "cast", "to": "character/mira"}),
-        ),
-        (
-            "propose_annotate",
-            json!({"item": "shot/opening", "note": "too dark"}),
-        ),
-        (
-            "propose_annotate",
-            json!({"item": "shot/opening", "note": "here", "region": {"shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1}}),
-        ),
-        (
-            "propose_layer",
-            json!({"item": "shot/opening", "slot": "frame", "layer": {"id": "l1", "kind": "strokes", "payload": {"ops": []}}}),
-        ),
-        (
-            "register_type",
-            json!({"kind": "note", "definition": {"id": "note", "name": "Note", "internal": true}}),
         ),
         (
             "propose_create",
@@ -555,19 +458,9 @@ fn every_propose_tool_builds_its_mutation() {
         .collect();
     assert_eq!(
         ops,
-        [
-            "SetAsset",
-            "RemoveLink",
-            "Annotate",
-            "Annotate",
-            "AddEditLayer",
-            "RegisterType",
-            "CreateItem",
-            "CreateItem",
-            "CreateItem"
-        ]
+        ["RemoveLink", "CreateItem", "CreateItem", "CreateItem"]
     );
-    let choices: Vec<OnDuplicate> = staged[6..]
+    let choices: Vec<OnDuplicate> = staged[1..]
         .iter()
         .map(|staged| match staged {
             Staged::Proposal { envelope, .. } => envelope.on_duplicate,
@@ -583,20 +476,6 @@ fn every_propose_tool_builds_its_mutation() {
                 rel: polywright_context::store::Relation::VariantOf
             }
         ]
-    );
-    assert_eq!(
-        f.refused(
-            "propose_annotate",
-            json!({"item": "shot/opening", "note": "x", "region": 5})
-        ),
-        "SchemaViolation"
-    );
-    assert_eq!(
-        f.refused(
-            "propose_layer",
-            json!({"item": "shot/opening", "slot": "frame", "layer": 5})
-        ),
-        "SchemaViolation"
     );
 }
 
@@ -659,45 +538,6 @@ fn staging_that_cant_be_written_or_read_is_refused() {
 }
 
 #[test]
-fn a_slice_run_replaces_its_selection_and_nothing_else() {
-    let f = fixture();
-    f.desk(|desk| {
-        desk.scope = RunScope {
-            mutate_items: ["shot/opening".to_owned()].into(),
-            ..RunScope::default()
-        };
-        desk.slice = Some(SliceScope {
-            item: "shot/opening".to_owned(),
-            slot: None,
-            field: Some("/title".to_owned()),
-            region: Region::TextRange { start: 0, end: 4 },
-            halo: Some(0.2),
-        });
-    });
-    assert_eq!(
-        f.refused(
-            "propose_set_field",
-            json!({"item": "shot/opening", "path": "/title", "value": "X"})
-        ),
-        "OutOfScope"
-    );
-    let (note, error) = f.call(
-        "propose_annotate",
-        json!({"item": "shot/opening", "note": "ok"}),
-    );
-    assert!(!error, "{note}");
-    let (replaced, error) = f.call(REPLACE_TOOL, json!({"text": "Clos"}));
-    assert!(!error, "{replaced}");
-    assert_eq!(f.staged().len(), 3, "the note, the field and its mark");
-    // A second replacement would splice the same part over the first.
-    assert_eq!(
-        f.refused(REPLACE_TOOL, json!({"text": "Late"})),
-        "OutOfScope"
-    );
-    assert_eq!(f.staged().len(), 3);
-}
-
-#[test]
 fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() {
     let f = fixture();
     let artist = crate::tests::animation::animator("sprite");
@@ -730,16 +570,11 @@ fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() 
 fn every_tool_names_the_argument_it_is_missing() {
     let f = fixture();
     f.desk(|_| {});
-    let tools: [(&str, &[&str]); 9] = [
+    let tools: [(&str, &[&str]); 4] = [
         ("propose_create", &["kind"]),
         ("propose_set_field", &["item", "path"]),
-        ("propose_set_asset", &["item", "slot", "path"]),
         ("propose_link", &["from", "link", "to"]),
         ("propose_unlink", &["from", "link", "to"]),
-        ("propose_annotate", &["item", "note"]),
-        ("propose_layer", &["item", "slot"]),
-        ("register_type", &["kind"]),
-        ("read_asset", &["item", "slot"]),
     ];
     for (tool, fields) in tools {
         for missing in fields {
@@ -801,48 +636,6 @@ fn items_and_kinds_that_cannot_be_read_are_reported_not_guessed() {
 }
 
 #[test]
-fn a_replacement_that_cannot_be_judged_or_staged_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
-    let f = fixture();
-    f.desk(|desk| {
-        desk.scope = RunScope {
-            mutate_items: ["shot/opening".to_owned()].into(),
-            ..RunScope::default()
-        };
-        desk.slice = Some(SliceScope {
-            item: "shot/opening".to_owned(),
-            slot: None,
-            field: Some("/title".to_owned()),
-            region: Region::TextRange { start: 0, end: 4 },
-            halo: Some(0.2),
-        });
-    });
-    // Blocked: nowhere to write what it stages.
-    let dir = StagedRun::new(f.root(), "task_1").dir().to_path_buf();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let blocked = f.refused(REPLACE_TOOL, json!({"text": "Clos"}));
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(blocked, "MutationNotPermitted");
-    // A run that may not change the item has its replacement refused
-    // when it is judged, and nothing is staged.
-    f.desk(|desk| {
-        desk.slice = Some(SliceScope {
-            item: "shot/opening".to_owned(),
-            slot: None,
-            field: Some("/title".to_owned()),
-            region: Region::TextRange { start: 0, end: 4 },
-            halo: Some(0.2),
-        });
-        desk.scope = RunScope::default();
-    });
-    assert_eq!(
-        f.refused(REPLACE_TOOL, json!({"text": "Clos"})),
-        "OutOfScope"
-    );
-    assert!(f.staged().is_empty());
-}
-
-#[test]
 fn a_run_is_answered_only_the_tools_its_access_gives() {
     let f = fixture();
     // A read-only specialist's desk changes nothing: it is listed and
@@ -870,49 +663,7 @@ fn a_run_is_answered_only_the_tools_its_access_gives() {
         &f.site,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
     );
-    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 9);
-}
-
-#[test]
-fn a_slot_is_pointed_only_at_a_file_the_run_wrote() {
-    let f = fixture();
-    f.desk(|_| {});
-    let set = |path: &str| json!({"item": "shot/opening", "slot": "frame", "path": path});
-    // The project's own file, which the run's copy holds unchanged.
-    std::fs::create_dir_all(f.workspace.path().join("art")).unwrap();
-    std::fs::write(f.workspace.path().join("art/mira.png"), png(2, 2)).unwrap();
-    assert_eq!(
-        f.refused("propose_set_asset", set("art/mira.png")),
-        "OutOfScope"
-    );
-    // One the project has and the copy doesn't, or a path out of it.
-    std::fs::write(f.root().join(".env"), "SECRET=1").unwrap();
-    assert_eq!(f.refused("propose_set_asset", set(".env")), "OutOfScope");
-    assert_eq!(
-        f.refused("propose_set_asset", set("../outside.png")),
-        "SchemaViolation"
-    );
-    // A link in the copy is not a file it wrote.
-    #[cfg(unix)]
-    {
-        let link = f.workspace.path().join("art/link.png");
-        std::os::unix::fs::symlink(f.root().join("art/mira.png"), link).unwrap();
-        assert_eq!(
-            f.refused("propose_set_asset", set("art/link.png")),
-            "OutOfScope"
-        );
-    }
-    // The same file changed by the run is its own.
-    std::fs::write(f.workspace.path().join("art/mira.png"), png(3, 3)).unwrap();
-    let (answer, error) = f.call("propose_set_asset", set("art/mira.png"));
-    assert!(!error, "{answer}");
-    // With no copy, nothing was written.
-    f.desk(|desk| desk.workspace = None);
-    assert_eq!(
-        f.refused("propose_set_asset", set("art/mira.png")),
-        "OutOfScope"
-    );
-    assert!(f.staged().len() == 1);
+    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 5);
 }
 
 #[test]

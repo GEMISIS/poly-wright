@@ -33,22 +33,18 @@ fn a_guessed_key_is_refused_with_the_one_meant() {
         typo.expected.as_deref().unwrap().contains("on_duplicate"),
         "{typo:?}"
     );
-    // Inside a nested object too: the layer's keys.
+    // Inside a nested object too: a copy's renames.
     let nested = checked(
-        "propose_layer",
-        json!({"item": "a/b", "slot": "s", "layer": {"id": "l", "kind": "image", "visble": true}}),
+        "propose_copy",
+        json!({"from": "a/b", "map": {"feilds": {}}}),
     )
     .unwrap_err();
-    assert_eq!(nested.suggestions, ["visible"]);
-    // And in a list's members: a kind's parts.
-    let part = checked(
-        "register_type",
-        json!({"kind": "hero", "definition": {"name": "Hero", "parts": [{"name": "s", "accepts": [], "contrat": "image@1"}]}}),
-    )
-    .unwrap_err();
-    assert_eq!(part.suggestions, ["contract"]);
+    assert_eq!(nested.suggestions, ["fields"]);
+    // And in a list's members: the names of the fields a copy carries.
+    let member = checked("propose_copy", json!({"from": "a/b", "fields": [1]})).unwrap_err();
+    assert!(member.message.contains("/fields/0"), "{member:?}");
     // A key nothing is near is refused all the same.
-    let far = checked("read_asset", json!({"item": "a/b", "slot": "s", "zzz": 1})).unwrap_err();
+    let far = checked("describe_part", json!({"slot": "s", "zzz": 1})).unwrap_err();
     assert_eq!(far.suggestions, Vec::<String>::new());
     assert_eq!(far.actual.as_deref(), Some("zzz"));
 }
@@ -136,7 +132,6 @@ fn each_tool_reads_its_arguments_whole_or_refuses_them() {
     let run = Run::open(&f.site).unwrap();
     let junk = json!({"junk": true});
     let code = |result: Result<Value, PanelError>| result.unwrap_err().code;
-    assert_eq!(code(read_asset(&run, &junk)), ErrorCode::SchemaViolation);
     assert_eq!(
         code(parts::describe_part(&run, &json!({"item": "shot/opening"}))),
         ErrorCode::SchemaViolation
@@ -154,9 +149,9 @@ fn each_tool_reads_its_arguments_whole_or_refuses_them() {
     assert!(error, "{item}");
     let (found, error) = f.call("find_items", json!({"id": ""}));
     assert!(error, "{found}");
-    // No arguments are none; a catalog asked with some is refused.
+    // No arguments are none; a model check asked with others is refused.
     let none = call(&f.site, "describe_registry", &Value::Null);
     assert_eq!(none["isError"], false, "{none}");
-    let (catalog, error) = f.call("describe_catalog", json!({"x": 1}));
-    assert!(error, "{catalog}");
+    let (checked, error) = f.call("check_model", json!({"x": 1}));
+    assert!(error, "{checked}");
 }

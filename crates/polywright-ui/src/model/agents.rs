@@ -1,4 +1,4 @@
-//! The project's agents, the specialists the agent creator proposes, and the
+//! The project's agents, the specialists set up for the user's OK, and the
 //! requests for a model that can handle some content.
 //!
 //! The Agents page reads [`Agents::list`]. The drawer's conversation shows
@@ -33,7 +33,7 @@ pub(crate) struct Agents {
     /// The project agents being updated to the new kind of agent, or put
     /// back, by id, until the worker lists the agents again.
     pub(crate) updating: BTreeSet<String>,
-    /// The specialists the agent creator proposed, oldest first.
+    /// The specialists set up for the user's OK, oldest first.
     pub(crate) proposals: Vec<Proposal>,
     /// The requests for a capable model, oldest first.
     pub(crate) requests: Vec<Request>,
@@ -41,7 +41,7 @@ pub(crate) struct Agents {
     urls: Vec<String>,
 }
 
-/// A specialist the agent creator designed, for the user to accept or
+/// A specialist the agent maker set up, for the user to accept or
 /// decline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Proposal {
@@ -202,7 +202,7 @@ impl Agents {
         }
     }
 
-    /// The agent creator proposed `specialist`, after `after` messages. The
+    /// `specialist` was set up for the user's OK, after `after` messages. The
     /// worker shows every proposal still waiting each time a conversation
     /// opens: one the shell already holds keeps its card, its place and
     /// where the user's decision stands, taking only its design again.

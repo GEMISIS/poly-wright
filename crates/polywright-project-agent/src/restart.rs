@@ -157,7 +157,7 @@ impl Service {
         };
         let task = record.id.clone();
         self.relive(record, true);
-        self.spawn_watcher(task, begin);
+        self.watch(task, begin);
     }
 
     /// Show `record`'s task as running again, as an activity that can be

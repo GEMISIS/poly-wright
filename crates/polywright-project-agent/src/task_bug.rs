@@ -1,5 +1,5 @@
 //! A bug in PolyWright while it follows a task: the task's watcher caught
-//! the panic ([`Service::spawn_watcher`]), and the task fails here, with its
+//! the panic ([`Service::watch`]), and the task fails here, with its
 //! run in Leviath stopped so it doesn't go on spending for a task no one
 //! follows.
 

@@ -1,42 +1,35 @@
-//! `context-mcp`: the model store, served to an agent's run over MCP.
+//! `context-mcp`: the model store, served to a built-in agent's run over
+//! MCP.
 //!
-//! A run that works on the project's items reaches them through this
-//! server, which its graph declares ([`with_context_tools`]): PolyWright's
-//! own program, started by Leviath as
-//! `polywright context-mcp --project <dir> --run <run>`, speaking MCP over
-//! stdio ([`serve`]). What the run may
-//! do is its desk ([`polywright_context::stage::RunDesk`]), which the app
-//! writes in `.polywright/local/staged/<run>/` before the run starts.
+//! The item writer and the model designer reach the project's items
+//! through this server, which their graphs get at launch
+//! ([`with_context_tools`]): PolyWright's own program, started by Leviath
+//! as `polywright context-mcp --project <dir> --run <run>`, speaking MCP
+//! over stdio ([`serve`]). What the run may do is its desk
+//! ([`polywright_context::stage::RunDesk`]), which the app writes in
+//! `.polywright/local/staged/<run>/` before the run starts. A project
+//! agent's run gets no server: it is handed its pieces as typed inputs.
 //!
-//! - **Read:** `describe_registry`, `describe_catalog`, `find_items`,
-//!   `read_item`, `read_asset` (the composite picture, or its layer stack),
-//!   `describe_part` (a part's contract and spec), `check_made` (a file the
-//!   run's own media stage made, measured and held to a part's contract,
-//!   through the made desk), `check_part` (a file the run wrote, held so) and
-//!   `check_model` (the
+//! - **Read:** `describe_registry`, `find_items`, `read_item`,
+//!   `describe_part` (a part's contract and spec) and `check_model` (the
 //!   kind design check, for the model designer).
 //!   Reading an item pins the version the run saw: what it proposes about
 //!   the item is held if the item changes after.
-//! - **Propose:** `propose_create`, `propose_set_field`, `propose_set_asset`,
-//!   `propose_link`, `propose_unlink`, `propose_annotate`, `propose_layer`,
-//!   `register_type`, `media_join` (segments joined into a part's file in
-//!   the run's copy: `join`), and in a slice run `propose_replacement`
-//!   (PolyWright's slice dispatch). Nothing is written: each proposal is
-//!   judged at once against the run's scope and the kinds' schemas,
-//!   rehearsed on top of the run's earlier proposals
+//! - **Propose:** `propose_create`, `propose_copy`, `propose_set_field`,
+//!   `propose_link` and `propose_unlink`, the item writer's. Nothing is
+//!   written: each proposal is judged at once against the run's scope and
+//!   the kinds' schemas, rehearsed on top of the run's earlier proposals
 //!   ([`polywright_context::store::rehearse`]), so an `OutOfScope` or a
 //!   `SchemaViolation` comes back as a structured error the agent can act
-//!   on (a JSON part's file is held to its contract first); one that passes is staged with its base version pinned, and
+//!   on; one that passes is staged with its base version pinned, and
 //!   placed when the run is over.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use base64::Engine as _;
-use panel_spec::catalog::describe_catalog;
 use panel_spec::error::{ErrorCode, PanelError};
-use panel_spec::slice::{Mutation, Region};
+use panel_spec::slice::Mutation;
 use polywright_context::item::ItemKey;
 use polywright_context::registry::FindQuery;
 use polywright_context::stage::{Placement, RunDesk, Staged, StagedRun};
@@ -66,33 +59,22 @@ pub const COMMAND: &str = "context-mcp";
 pub const SERVER: &str = "items";
 
 /// The tools that read.
-pub const READ_TOOLS: [&str; 9] = [
+pub const READ_TOOLS: [&str; 5] = [
     "describe_registry",
-    "describe_catalog",
     "find_items",
     "read_item",
-    "read_asset",
     "describe_part",
-    "check_made",
-    "check_part",
     "check_model",
 ];
 
 /// The tools that stage a proposal.
-pub const PROPOSE_TOOLS: [&str; 9] = [
+pub const PROPOSE_TOOLS: [&str; 5] = [
     "propose_create",
     "propose_copy",
     "propose_set_field",
-    "propose_set_asset",
     "propose_link",
     "propose_unlink",
-    "propose_annotate",
-    "propose_layer",
-    "register_type",
 ];
-
-/// The slice run's one write.
-pub const REPLACE_TOOL: &str = "propose_replacement";
 
 /// Where the server is pointed: the project and the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,41 +110,15 @@ pub enum Access {
     Read,
     /// Read it and propose changes.
     Propose,
-    /// Read it and replace its selection.
-    Slice,
 }
 
 /// Every tool the server serves a run with `access`.
 pub fn tool_names(access: Access) -> Vec<&'static str> {
     let mut names: Vec<&str> = READ_TOOLS.to_vec();
-    match access {
-        Access::Read => {}
-        Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
-        Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&[JOIN_TOOL])),
+    if access == Access::Propose {
+        names.extend(PROPOSE_TOOLS);
     }
     names
-}
-
-/// The key a stage of a graph PolyWright builds itself sets (`true`) to
-/// keep exactly the tools it lists: [`with_context_tools`] gives it none of
-/// the store's. For a step its prompt defines in full, such as an
-/// animation's frame loop, where the store's tools are
-/// only something to wander off into: live run 6's keep step spent its
-/// turns reading the catalog and items "looking for the loop-back edge".
-/// Leviath knows no such key, so it is taken off before the graph is sent
-/// ([`unmark`]).
-pub const OWN_TOOLS: &str = "polywright_own_tools";
-
-/// `graph` without the [`OWN_TOOLS`] marks: what Leviath is sent.
-pub fn unmark(graph: &mut Value) {
-    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
-    for stage in stages
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object_mut)
-    {
-        stage.remove(OWN_TOOLS);
-    }
 }
 
 /// `graph` declaring `server` in its `mcp_servers`, in place of any server
@@ -183,10 +139,9 @@ fn attach_server(graph: &mut Value, server: Value) {
 /// started as `program` for `site`, in place of any of its name the graph
 /// declares; each tool
 /// given to every stage that already calls tools (which may go without
-/// asking is the launch's to say: `launch_allow`), but an output stage and one marked to
-/// keep its own ([`OWN_TOOLS`], a mark taken off here). A stage given no
-/// tools (a media model's, which takes none) stays as it is. A stage that
-/// names some of the store's tools gets only those of them.
+/// asking is the launch's to say: `launch_allow`), but an output stage. A
+/// stage given no tools stays as it is. A stage that names some of the
+/// store's tools gets only those of them.
 pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite, access: Access) {
     let server = json!({
         "name": SERVER,
@@ -196,14 +151,12 @@ pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite,
     attach_server(graph, server);
     let names: Vec<String> = tool_names(access).into_iter().map(tool_name).collect();
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
-    let open = |stage: &&mut Value| stage["mode"] != "output" && stage[OWN_TOOLS] != true;
-    for stage in stages.filter(open) {
+    for stage in stages.filter(|stage| stage["mode"] != "output") {
         let tools = stage.get_mut("tools").and_then(Value::as_array_mut);
         if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
             give(tools, &names);
         }
     }
-    unmark(graph);
 }
 
 /// A stage's `tools` with the store's tools `names` (those the run was
@@ -373,15 +326,14 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
     let args = if args.is_null() { &none } else { args };
     let schema = specs::input_schema(name).unwrap_or_default();
     let fits = || args::check(name, &schema, args);
-    if name == "describe_catalog" || name == "check_model" {
+    if name == "check_model" {
         // The model designer's desk says the most the models connected
         // make of a sound or clip; a check with no desk holds to none.
         let (ceilings, kept) = Run::open(site)
             .map(|run| (run.desk.ceilings, run.desk.kinds))
             .unwrap_or_default();
-        let answer = fits().and_then(|()| match name == "check_model" {
-            true => args::parse(args).map(|asked| model::check_model(&asked, &ceilings, &kept)),
-            false => Ok(describe_catalog()),
+        let answer = fits().and_then(|()| {
+            args::parse(args).map(|asked| model::check_model(&asked, &ceilings, &kept))
         });
         return answer.map_or_else(|error| refused(&error), answered);
     }
@@ -401,15 +353,9 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "describe_registry" => run.store.describe_registry().map(answered).map_err(failed),
         "find_items" => find_items(&run, args),
         "read_item" => read_item(&mut run, args),
-        "read_asset" => read_asset(&run, args),
         "describe_part" => parts::describe_part(&run, args),
-        "check_made" => parts::check_made(&run, args, crate::made_desk::MADE_WAIT),
-        "check_part" => parts::check_part(&run, args),
-        JOIN_TOOL => join::media_join(&run, args, crate::made_desk::MADE_WAIT),
-        REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
-            .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
         _ => mutation(&run, name, args).and_then(|(mutation, on_duplicate, placement, note)| {
-            stage(&run, mutation, on_duplicate, placement, note, None)
+            stage(&run, mutation, on_duplicate, placement, note)
         }),
     };
     outcome.unwrap_or_else(|error| refused(&error))
@@ -599,36 +545,11 @@ fn find_items(run: &Run, args: &Value) -> Result<Value, PanelError> {
     Ok(answered(found))
 }
 
-/// read_asset: the composite as a PNG picture, or the layer stack.
-fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
-    let args::ReadAsset { item, slot, layers } = args::parse(args)?;
-    if layers {
-        return run
-            .store
-            .layers(&item, &slot)
-            .map(|layers| answered(json!({"layers": layers})))
-            .map_err(|refusal| refusal.panel_error());
-    }
-    let picture = run
-        .store
-        .composite(&item, &slot)
-        .map_err(|refusal| refusal.panel_error())?;
-    let png = polywright_context::working::encode(&picture, &[]);
-    // Shown smaller when it is too large for one answer ([`seen`]).
-    let (png, shown) = seen::fitting(png, seen::MOST);
-    let shown = seen::said(shown);
-    let data = base64::engine::general_purpose::STANDARD.encode(png);
-    Ok(json!({"content": [
-        {"type": "text", "text": format!("{item}'s {slot}, {}x{}{shown}", picture.width, picture.height)},
-        {"type": "image", "data": data, "mimeType": "image/png"}
-    ], "isError": false}))
-}
-
 /// `mutation` as the run proposes it: by its agent, from it, guarded by
 /// the version it saw of what it changes, within its scope.
-pub(crate) fn envelope(run: &Run, mutation: Mutation, on_duplicate: OnDuplicate) -> Envelope {
+fn envelope(run: &Run, mutation: Mutation, on_duplicate: OnDuplicate) -> Envelope {
     let base = match &mutation {
-        Mutation::CreateItem { .. } | Mutation::RegisterType { .. } => None,
+        Mutation::CreateItem { .. } => None,
         // A copy into a new item changes none there is: the item copied
         // is only read.
         Mutation::CopyItem { onto: None, .. } => None,
@@ -649,7 +570,6 @@ fn stage(
     on_duplicate: OnDuplicate,
     placement: Placement,
     note: String,
-    selection: Option<Region>,
 ) -> Result<Value, PanelError> {
     let envelope = envelope(run, mutation, on_duplicate);
     let Judged { warning, copied } = judge(run, std::slice::from_ref(&envelope))?;
@@ -657,7 +577,7 @@ fn stage(
         envelope: Box::new(envelope),
         placement,
         note,
-        selection,
+        selection: None,
     };
     run.staged.stage(&staged).map_err(failed)?;
     let mut answer = json!({"staged": true, "placement": placement, "warning": warning});
@@ -674,32 +594,6 @@ struct Judged {
     warning: Option<String>,
     /// For a copy, what it carried and what it left out, in words.
     copied: Option<String>,
-}
-
-/// Stage each of `mutations` (one slice replacement), directly.
-fn stage_all(
-    run: &Run,
-    mutations: Vec<Mutation>,
-    selection: Option<Region>,
-    note: String,
-) -> Result<Value, PanelError> {
-    let envelopes: Vec<Envelope> = mutations
-        .into_iter()
-        .map(|mutation| envelope(run, mutation, OnDuplicate::Ask))
-        .collect();
-    judge(run, &envelopes)?;
-    for envelope in envelopes {
-        let staged = Staged::Proposal {
-            envelope: Box::new(envelope),
-            placement: Placement::Direct,
-            note: note.clone(),
-            selection: selection.clone(),
-        };
-        run.staged.stage(&staged).map_err(failed)?;
-    }
-    Ok(answered(
-        json!({"staged": true, "placement": Placement::Direct}),
-    ))
 }
 
 /// Rehearse `new` after the run's staged proposals: an error when one of
@@ -757,13 +651,9 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Judged, PanelError> {
 }
 
 /// What the run at `desk` may do, which both what the server lists and
-/// what it answers follow: a slice run replaces its selection, a run that
-/// may change nothing only reads (a read-only specialist's), and any other
-/// proposes.
+/// what it answers follow: a run that may change nothing only reads (the
+/// model designer's), and any other proposes (the item writer's).
 fn access(desk: &RunDesk) -> Access {
-    if desk.slice.is_some() {
-        return Access::Slice;
-    }
     match desk.scope == polywright_context::RunScope::default() {
         true => Access::Read,
         false => Access::Propose,
@@ -771,13 +661,10 @@ fn access(desk: &RunDesk) -> Access {
 }
 
 mod args;
-mod join;
 mod model;
 mod parts;
 mod propose;
-mod seen;
 mod specs;
-pub(crate) use join::{JOIN_TOOL, JOINED};
 use propose::mutation;
 pub use specs::{is_proposal_tool, is_read_tool, is_two_way_tool};
 

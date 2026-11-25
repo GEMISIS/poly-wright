@@ -1,5 +1,6 @@
-//! The "New specialist" card: the agent creator's proposal, for the user to
-//! accept or decline.
+//! The "New specialist" card: an agent set up for the project (the agent
+//! maker chose its block, pieces and instructions), for the user to accept
+//! or decline.
 //!
 //! ```text
 //! ┌ [✦] NEW SPECIALIST                                  [changes files] ┐

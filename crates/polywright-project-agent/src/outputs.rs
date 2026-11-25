@@ -102,21 +102,9 @@ pub(crate) use contract::packed;
 use file_edit::Held;
 pub(crate) use file_edit::enlarged;
 pub(crate) use hooked::clear_copies;
+pub(crate) use joined::JOINED;
 pub(crate) use pictures::redraw;
 use pictures::{draw, made_to_fit, piece_fitted, piece_to_fit, still};
-
-/// `bytes`, a still picture of the type `mime`, as landing keeps it under
-/// its part's `rules`: cut out and scaled to them, with the type it is
-/// kept as. A run's own check holds what it made the same way
-/// ([`crate::context_mcp`]).
-pub(crate) fn as_landed(
-    bytes: &[u8],
-    rules: &polywright_core::kind::ImageSpec,
-    mime: &MimeType,
-) -> Result<(Vec<u8>, MimeType), String> {
-    let kept = still(mime);
-    made_to_fit(bytes, rules, &kept).map(|fitted| (fitted, kept))
-}
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";

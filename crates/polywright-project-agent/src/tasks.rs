@@ -491,10 +491,7 @@ impl Service {
             self.model_desk(&task, &workdir, &mut graph);
         }
         tracker.note(&graph, why::DESK);
-        // However its context tools went, Leviath is sent no mark of
-        // PolyWright's own.
-        crate::context_mcp::unmark(&mut graph);
-        // And every model by its bare name, so Leviath picks the provider,
+        // Every model goes by its bare name, so Leviath picks the provider,
         // in the user's order: an agent saved before designs were held to
         // that may still name one.
         crate::bare_names::bare_models(&mut graph);
@@ -527,7 +524,7 @@ impl Service {
             blueprint: None,
             inputs: handed.inputs,
         };
-        self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
+        self.watch(task.clone(), Begin::Start(Box::new(request)));
         Ok(task)
     }
 
@@ -544,15 +541,7 @@ impl Service {
     }
 
     /// Follow the live task `task` on its own blocking task, beginning with
-    /// `begin`, its made desk read meanwhile ([`Service::poll_made`]). A bug
-    /// in following it fails just the task.
-    pub(crate) fn spawn_watcher(self: &Arc<Self>, task: TaskId, begin: Begin) {
-        self.poll_made(&task);
-        self.watch(task, begin);
-    }
-
-    /// [`Service::spawn_watcher`], for a task whose made desk is read
-    /// already: one that waited for its agent's installed copy.
+    /// `begin`. A bug in following it fails just the task.
     pub(crate) fn watch(self: &Arc<Self>, task: TaskId, begin: Begin) {
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {
@@ -730,7 +719,6 @@ impl Service {
             .remove(task)
             .expect("a watched task stays live until it finishes");
         state.targets.remove(&live.activity);
-        crate::readers::stop_readers(&mut state, task);
         live
     }
 

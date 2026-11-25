@@ -44,9 +44,9 @@ pub const VERDICT_SCOPE: &str = "The verdict judges the part the task asked for,
     picture, sound or clip misses (a gesture, a prop, the light): when what was made is the \
     thing asked for and usable, pass and list each miss in `findings`, so the user gets it to \
     judge, since a take thrown away costs them the run and leaves the part empty. Only a take \
-    that is unusable, or of something else, fails. A part items__check_made says holds, holds \
-    its contract as it will land: its size, format or channels as its model made it are never \
-    a finding.";
+    that is unusable, or of something else, fails. PolyWright holds a part to its contract as \
+    it lands, and fits a picture to its size there: its size, format or channels as its model \
+    made it are never a finding.";
 
 /// What a task's run reported, in fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

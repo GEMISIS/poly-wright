@@ -1,4 +1,5 @@
-//! The Agents page and the agent creator's "New specialist" card.
+//! The Agents page and the "New specialist" card of an agent set up for the
+//! user's OK.
 
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::capability::{

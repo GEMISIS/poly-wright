@@ -179,7 +179,7 @@ fn a_usable_take_that_misses_a_detail_passes_with_the_miss_listed() {
         "details of the request that a picture, sound or clip misses",
         "pass and list each miss in `findings`",
         "Only a take that is unusable, or of something else, fails.",
-        "A part items__check_made says holds, holds its contract as it will land",
+        "PolyWright holds a part to its contract as it lands",
         "its size, format or channels as its model made it are never a finding",
     ] {
         assert!(

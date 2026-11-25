@@ -637,7 +637,7 @@ fn proposed_agent() -> Value {
         "properties": {
             "id": text("kebab-case, at most 40 characters, such as \"sprite-artist\"."),
             "name": text("Two or three words."),
-            "purpose": text("What it does, what it works from and what it hands back, for the agent creator that designs it."),
+            "purpose": text("What it does, what it works from and what it hands back, for the agent maker that sets it up."),
             "consumes": kind_refs("The kinds it works from, by id, such as the items that keep its pictures consistent."),
             "produces": kind_refs("The kinds it makes: what its run hands back becomes items of these."),
             "read_only": {"type": "boolean", "description": "true when it only reads and reports."},
@@ -751,13 +751,13 @@ pub(crate) fn kind_refs(description: &str) -> Value {
 fn create_specialist() -> ToolSpec {
     spec(
         CREATE_SPECIALIST,
-        "Have the agent creator design a specialist for this project, when no specialist in your \
-         list fits the work, or the work needs content they cannot handle. It reads the project \
-         and designs one; PolyWright checks its declared model choices and capabilities, then \
-         shows it to the user, who accepts or declines it. Leviath executes the ordered choices \
-         in the graph. The result says which, with the \
-         new specialist's id to dispatch it by. Call it on its own, as the last call of your \
-         turn.",
+        "Have a specialist set up for this project, when no specialist in your list fits the \
+         work, or the work needs content they cannot handle. PolyWright sets it up as one of \
+         the blocks it ships, with the pieces it works from and its standing instructions (the \
+         agent maker chooses them), checks it against the project's kinds and what the block \
+         declares, then saves it or shows it to the user, who accepts or declines it; work no \
+         block can do is refused at once with the reason. The result says which, with the new \
+         specialist's id to dispatch it by. Call it on its own, as the last call of your turn.",
         json!({
             "type": "object",
             "properties": {

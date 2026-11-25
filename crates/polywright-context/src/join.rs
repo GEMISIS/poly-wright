@@ -2,8 +2,8 @@
 //! than its model makes in one request is made ("a music model makes 30 s
 //! a request; the level's track is 90 s"). The agent that makes it asks
 //! its model for the segments one after another, each told how the last
-//! one ended, and hands them here, through the `media_join` tool PolyWright
-//! serves its runs; the joined file is the part.
+//! one ended, and PolyWright joins them here when its run ends; the joined
+//! file is the part.
 //!
 //! The rules, the same for every agent:
 //!

@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 
-use super::{ITEM_FORMS, JOIN_TOOL, READ_TOOLS, REPLACE_TOOL, tool_name};
+use super::{ITEM_FORMS, READ_TOOLS, tool_name};
 
 /// What `find_items`'s `kind` names.
 const KIND_OR_ITEM: &str = "A kind (\"level\"), or with id one item";
@@ -50,86 +50,6 @@ fn named(description: &str) -> Value {
 /// A key, `kind/id`, for the tools that take only that form.
 fn key() -> Value {
     json!({"type": "string", "description": "The item, kind/id."})
-}
-
-/// A region of an item: one of the region shapes, closed.
-fn region() -> Value {
-    let shape = |name: &str, fields: Value, required: &[&str]| {
-        let mut properties = fields;
-        properties["shape"] = json!({"const": name});
-        let mut all = vec!["shape"];
-        all.extend(required);
-        object(properties, &all)
-    };
-    let number = || json!({"type": "number"});
-    let whole = || json!({"type": "integer", "minimum": 0});
-    let strings = || json!({"type": "array", "items": {"type": "string"}});
-    json!({"oneOf": [
-        shape("rect", json!({"x": number(), "y": number(), "w": number(), "h": number()}), &["x", "y", "w", "h"]),
-        shape("mask", json!({"width": whole(), "height": whole(), "runs": {"type": "array", "items": whole()}}), &["width", "height", "runs"]),
-        shape("cell_range", json!({"row0": whole(), "col0": whole(), "row1": whole(), "col1": whole()}), &["row0", "col0", "row1", "col1"]),
-        shape("text_range", json!({"start": whole(), "end": whole()}), &["start", "end"]),
-        shape("time_range", json!({"start_ms": whole(), "end_ms": whole()}), &["start_ms", "end_ms"]),
-        shape("subset", json!({"items": strings()}), &["items"]),
-        shape("node_set", json!({"nodes": strings()}), &["nodes"]),
-    ]})
-}
-
-/// An edit layer, closed: its payload is the layer kind's own.
-fn layer() -> Value {
-    object(
-        json!({
-            "id": {"type": "string"},
-            "kind": {"enum": ["strokes", "image", "mask", "transform_op"]},
-            "payload": {"type": "object", "description": "An image layer's is {base64, x, y, region}."},
-            "visible": {"type": "boolean"}
-        }),
-        &["id", "kind"],
-    )
-}
-
-/// A kind's definition as `register_type` takes it, closed at every level
-/// a kind's file is: its parts' and links' keys too.
-pub(super) fn definition() -> Value {
-    let strings = json!({"type": "array", "items": {"type": "string"}});
-    let part = object(
-        json!({
-            "name": {"type": "string"},
-            "accepts": strings,
-            "many": {"type": "boolean"},
-            "description": {"type": "string"},
-            "purpose": {"type": "string"},
-            "contract": {"type": "string", "description": "<id>@<version>, such as tile_sheet@1."},
-            "spec": {"type": "object", "description": "The contract's spec values every item shares."}
-        }),
-        &["name", "accepts"],
-    );
-    let link = object(
-        json!({
-            "name": {"type": "string"},
-            "kind": {"type": "string"},
-            "many": {"type": "boolean"},
-            "description": {"type": "string"},
-            "where": {"type": "object", "description": "Which of the kind's items it takes: field name to a value, or to a list meaning any one of them (a list field holding any one)."}
-        }),
-        &["name"],
-    );
-    object(
-        json!({
-            "id": {"type": "string"},
-            "name": {"type": "string"},
-            "description": {"type": "string"},
-            "extends": {"type": "string"},
-            "fields": {"type": "object", "description": "Its fields, as a JSON Schema. A string with a `pattern` also gives `x-pattern-hint`: what fits it, in a sentence for the person typing, such as \"Use a date like 2026-01-31.\"; a form shows them that, never the pattern, and a pattern without one is refused. A field a row of a list must hold, whose rules a blank value breaks, gives a `default` that fits, or no row can be added."},
-            "parts": {"type": "array", "items": part},
-            "refs": {"type": "array", "items": link},
-            "layout": {"type": "object"},
-            "identity": strings,
-            "policy": {"enum": ["authored", "derived", "referenced", "locked"]},
-            "internal": {"type": "boolean"}
-        }),
-        &[],
-    )
 }
 
 /// Whether the tool `name` only reads: it describes, finds, reads or
@@ -189,16 +109,12 @@ fn every_spec() -> Vec<Value> {
     let link = || proposal(json!({"from": key(), "link": {"type": "string"}, "to": key()}));
     vec![
         json!({"name": "describe_registry", "description": "The project's kinds (fields, files, links, identity, policy, how many items) and the shape of the link graph.", "inputSchema": object(json!({}), &[])}),
-        json!({"name": "describe_catalog", "description": "The panel components and controller packs there are, each with what it accepts and its props.", "inputSchema": object(json!({}), &[])}),
         json!({"name": "find_items", "description": "Search the items: by kind, field values, a name like this, or a file's SHA-256. Best first, each with its key and version.", "inputSchema": object(json!({
             "kind": named(KIND_OR_ITEM), "id": {"type": "string"}, "item": named("The item"), "identity": {"type": "object"},
             "name_like": {"type": "string"}, "sha256": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}
         }), &[])}),
         json!({"name": "read_item", "description": "One item whole: its version, fields, files and links. Your proposals about it are held if it changes after you read it.", "inputSchema": object(json!({"item": named("The item"), "kind": {"type": "string"}, "id": {"type": "string"}}), &[])}),
-        json!({"name": "read_asset", "description": "An item's file in a slot as it shows now, its working copy's visible layers on top, as a picture; with layers true, the layer stack instead.", "inputSchema": object(json!({"item": key(), "slot": slot(), "layers": {"type": "boolean"}}), &["item", "slot"])}),
-        json!({"name": "describe_part", "description": "The contract an item's part holds to, as one JSON object: its spec (what to make, exactly), its file's JSON Schema and, for a tile map, its tile set's tiles by name. Read it before you make or write the part; a file you point the part at is checked against it.", "inputSchema": object(json!({"item": named("The item"), "kind": {"type": "string"}, "id": {"type": "string"}, "slot": slot()}), &["slot"])}),
-        json!({"name": "check_made", "description": "Measure a file this run's own media stage made (a made entry, by the name you were shown, stand-in names included, or its sha256; works while the run is still going) and hold it to the contract of an item's part: what the file is (its size, its length) and every problem landing will refuse it for, with how to fix it. What it can't measure (whether a sound loops) it says so of; you judge that by ear. `set_by` says who sets each spec value a problem is held to: the item's own field, or the kind. Neither is this run's to change on an item it did not make, so never offer changing one as an answer to a question: report the shortfall.", "inputSchema": object(json!({"made": {"type": "string", "description": "The made entry: its name, or its sha256."}, "item": key(), "slot": slot()}), &["made", "item", "slot"])}),
-        json!({"name": "check_part", "description": "Hold a file this run wrote in its copy of the project (a data part such as a map, a table or a values file, or any part's file) to the contract of an item's part, with the same check a proposal and landing make, against the item as your proposals so far leave it: what the file is, the spec it was held to, whether it holds, what is wrong and every problem, each with how to fix it. Run it on the file before you hand it back or judge it; a file outside the run's copy is refused. `set_by` says who sets each spec value a problem is held to: the item's own field, or the kind. Neither is this run's to change on an item it did not make, so never offer changing one as an answer to a question: report the shortfall.", "inputSchema": object(json!({"path": {"type": "string", "description": "The file you wrote, by its path from the project's top."}, "item": key(), "slot": slot()}), &["path", "item", "slot"])}),
+        json!({"name": "describe_part", "description": "The contract an item's part holds to, as one JSON object: its spec (what to make, exactly), its file's JSON Schema and, for a tile map, its tile set's tiles by name. Read it before you make or write the part; its file is checked against it when it lands.", "inputSchema": object(json!({"item": named("The item"), "kind": {"type": "string"}, "id": {"type": "string"}, "slot": slot()}), &["slot"])}),
         json!({"name": "check_model", "description": "Run PolyWright's kind design check on a model, {\"kinds\": [...]} with each kind as a proposal writes it: every problem, a line each. As a validator, `submission` is the model designer's whole answer.", "inputSchema": object(json!({
             "model": object(json!({"kinds": {"type": "array", "items": {"type": "object"}}}), &["kinds"]),
             "submission": {"type": "string"}
@@ -214,16 +130,8 @@ fn every_spec() -> Vec<Value> {
             "set": {"type": "object"}
         })), &["from"])}),
         json!({"name": "propose_set_field", "description": "Propose a new value for one field, by JSON Pointer (/title). A field that sets a value an item's part is held to is the asker's: changing one on an item you did not make is refused.", "inputSchema": object(proposal(json!({"item": key(), "path": {"type": "string"}, "value": {"description": "Any JSON value; the kind's schema for the field checks it."}})), &["item", "path", "value"])}),
-        json!({"name": "propose_set_asset", "description": "Propose pointing an item's slot at a file you wrote, by its project path.", "inputSchema": object(proposal(json!({"item": key(), "slot": slot(), "path": {"type": "string"}})), &["item", "slot", "path"])}),
         json!({"name": "propose_link", "description": "Propose a link from one item to another.", "inputSchema": object(link(), &["from", "link", "to"])}),
         json!({"name": "propose_unlink", "description": "Propose removing a link.", "inputSchema": object(link(), &["from", "link", "to"])}),
-        json!({"name": "propose_annotate", "description": "Propose a note on an item, optionally about one region of it.", "inputSchema": object(proposal(json!({"item": key(), "note": {"type": "string"}, "region": region()})), &["item", "note"])}),
-        json!({"name": "propose_layer", "description": "Propose an edit layer on an item's picture: {id, kind: strokes|image|mask|transform_op, payload}. An image layer's payload is {base64, x, y, region}. The file is untouched until the user saves it.", "inputSchema": object(proposal(json!({"item": key(), "slot": slot(), "layer": layer()})), &["item", "slot", "layer"])}),
-        json!({"name": "register_type", "description": "Propose a new kind, or a change to one you may change: its definition as describe_registry shows kinds.", "inputSchema": object(proposal(json!({"kind": {"type": "string"}, "definition": definition()})), &["kind", "definition"])}),
-        json!({"name": REPLACE_TOOL, "description": "Hand back the replacement for the selection, the same shape as it: a picture of exactly the selected rectangle ({base64}), the text for the selected characters ({text}), or the rows of the selected cells ({rows}).", "inputSchema": object(json!({
-            "base64": {"type": "string"}, "text": {"type": "string"}, "rows": {"type": "array"}, "note": {"type": "string"}
-        }), &[])}),
-        json!({"name": JOIN_TOOL, "description": "Join the segments this run made of an item's sound or clip (each by its sha256, in order, as context_list lists the segments region) into the part's one file, at the length its spec asks: a sound as one WAV with a short crossfade at each seam, a clip cut to cut. The joined file lands as the part when the run ends. Answers each segment's length and each seam.", "inputSchema": object(json!({"item": key(), "slot": slot(), "segments": {"type": "array", "items": {"type": "string"}, "description": "Each segment's sha256, in the order they play."}}), &["item", "slot", "segments"])}),
     ]
 }
 

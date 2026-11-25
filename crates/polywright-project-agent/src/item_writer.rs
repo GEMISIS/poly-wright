@@ -30,7 +30,7 @@ use polywright_core::TaskId;
 use serde_json::Value;
 
 use crate::context_mcp::Access;
-use crate::feed::{ContextSpec, feed};
+use crate::feed::feed;
 use crate::service::Service;
 
 impl Service {
@@ -46,12 +46,8 @@ impl Service {
         graph: &mut Value,
     ) {
         let named: Vec<String> = args.items.iter().chain(&args.target).cloned().collect();
-        let ids = named.iter().chain(&args.copy).cloned().collect();
-        let spec = ContextSpec {
-            ids,
-            ..ContextSpec::default()
-        };
-        let fed = feed(self.model(), &spec);
+        let ids: Vec<String> = named.iter().chain(&args.copy).cloned().collect();
+        let fed = feed(self.model(), &ids);
         let kinds = self.store.load_kinds().unwrap_or_default();
         let scope = RunScope {
             create_kinds: kinds.iter().map(|kind| kind.id.to_string()).collect(),

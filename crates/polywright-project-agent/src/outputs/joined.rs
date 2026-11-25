@@ -1,9 +1,9 @@
-//! A part made in segments and joined, landed ([`crate::context_mcp`]'s
-//! `media_join`).
+//! A part made in segments and joined, landed (the long blocks' runs:
+//! [`crate::run`]).
 //!
 //! The join writes the part's one file in the run's copy, in [`JOINED`],
 //! under the item it is for and named for its part
-//! (`.pw-joined/level/one/music.wav`), only for an item the run may change.
+//! (`.pw-joined/level/one/music.wav`).
 //! Each lands on that item's part, read straight from the copy rather than
 //! fetched from the run ([`staged`]): held to the part's contract, moved to
 //! where the kind keeps the part, the item recorded
@@ -18,9 +18,14 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::task::RunOutput;
 
 use super::{Landing, record};
-use crate::context_mcp::JOINED;
 use crate::mend::Checked;
 use crate::service::Service;
+
+/// Where, in a run's copy, a joined part is written, under its item and
+/// named for its slot (`.pw-joined/level/one/music.wav`): never a project
+/// file of its own, since landing moves it to where its kind keeps the
+/// part.
+pub(crate) const JOINED: &str = ".pw-joined";
 
 /// The type a joined file named `name` is: a WAV, a QuickTime movie, else
 /// an MPEG-4 clip, as the join writes them.

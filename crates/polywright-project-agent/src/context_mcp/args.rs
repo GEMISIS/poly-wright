@@ -7,7 +7,6 @@
 
 use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::schema;
-use panel_spec::slice::{EditLayer, Region};
 use panel_spec::suggest;
 use polywright_context::stage::Placement;
 use polywright_context::store::{OnDuplicate, Relation};
@@ -155,24 +154,6 @@ pub(super) struct SetField {
     pub note: String,
 }
 
-/// `propose_set_asset`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SetAsset {
-    /// The item.
-    pub item: String,
-    /// Its slot.
-    pub slot: String,
-    /// The project path of the file the run wrote.
-    pub path: String,
-    /// Where it goes.
-    #[serde(default)]
-    pub placement: Option<Placement>,
-    /// What it is.
-    #[serde(default)]
-    pub note: String,
-}
-
 /// `propose_link` and `propose_unlink`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,40 +164,6 @@ pub(super) struct Link {
     pub link: String,
     /// The item linked to.
     pub to: String,
-    /// Where it goes.
-    #[serde(default)]
-    pub placement: Option<Placement>,
-    /// What it is.
-    #[serde(default)]
-    pub note: String,
-}
-
-/// `propose_annotate`: its note is the annotation.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Annotate {
-    /// The item.
-    pub item: String,
-    /// The note.
-    pub note: String,
-    /// The region it is about.
-    #[serde(default)]
-    pub region: Option<Region>,
-    /// Where it goes.
-    #[serde(default)]
-    pub placement: Option<Placement>,
-}
-
-/// `propose_layer`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Layer {
-    /// The item.
-    pub item: String,
-    /// The picture's slot.
-    pub slot: String,
-    /// The layer.
-    pub layer: EditLayer,
     /// Where it goes.
     #[serde(default)]
     pub placement: Option<Placement>,
@@ -263,22 +210,6 @@ pub(super) struct Copy {
     pub note: String,
 }
 
-/// `register_type`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RegisterType {
-    /// The kind.
-    pub kind: String,
-    /// Its definition.
-    pub definition: Value,
-    /// Where it goes.
-    #[serde(default)]
-    pub placement: Option<Placement>,
-    /// What it is.
-    #[serde(default)]
-    pub note: String,
-}
-
 /// `find_items`: one item or a kind may be named in any of the forms
 /// [`super::named`] reads, so those stay values here.
 #[derive(Debug, Deserialize)]
@@ -305,56 +236,6 @@ pub(super) struct Find {
     /// At most this many.
     #[serde(default)]
     pub limit: Option<usize>,
-}
-
-/// `read_asset`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ReadAsset {
-    /// The item.
-    pub item: String,
-    /// Its slot.
-    pub slot: String,
-    /// Whether the layer stack is wanted rather than the picture.
-    #[serde(default)]
-    pub layers: bool,
-}
-
-/// `check_made`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CheckMade {
-    /// The made entry: its name, or its sha256.
-    pub made: String,
-    /// The item whose part it is for.
-    pub item: String,
-    /// The part.
-    pub slot: String,
-}
-
-/// `check_part`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CheckPart {
-    /// The file the run wrote, by its path in the run's copy of the
-    /// project.
-    pub path: String,
-    /// The item whose part it is for.
-    pub item: String,
-    /// The part.
-    pub slot: String,
-}
-
-/// `media_join`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct MediaJoin {
-    /// The item whose part the segments are of.
-    pub item: String,
-    /// The part.
-    pub slot: String,
-    /// The segments, in order: made entries, by name or sha256.
-    pub segments: Vec<String>,
 }
 
 /// `check_model`: a model, or the model designer's whole answer.

@@ -1,10 +1,10 @@
 //! Every tool's input schema is one the checker reads, closed at every
-//! object, and names every key a kind's definition holds.
+//! object.
 
 use panel_spec::schema;
 use serde_json::{Value, json};
 
-use super::{all_specs, definition, input_schema, is_read_tool, is_two_way_tool};
+use super::{all_specs, input_schema, is_read_tool, is_two_way_tool};
 
 /// Every object schema inside `schema`, at its pointer.
 fn objects<'a>(schema: &'a Value, at: &str, out: &mut Vec<(String, &'a Value)>) {
@@ -49,30 +49,6 @@ fn every_input_schema_is_checkable_and_closed() {
         assert_eq!(input_schema(name).as_ref(), Some(input));
     }
     assert_eq!(input_schema("no_such_tool"), None);
-}
-
-#[test]
-fn a_definition_takes_every_key_a_kinds_file_does() {
-    // A kind with every key set: each must be one the schema names, so a
-    // key added to a kind is never refused as a guess.
-    let kind = json!({
-        "id": "hero", "name": "Hero", "description": "d", "extends": "file",
-        "fields": {"type": "object"}, "identity": ["name"], "policy": "locked", "internal": true,
-        "layout": {"folder": "heroes", "file": "{id}.json"},
-        "parts": [{"name": "sprite", "accepts": ["image/*"], "many": true, "description": "d",
-                   "purpose": "sprite", "contract": "image@1", "spec": {"width": 8, "height": 8}}],
-        "refs": [{"name": "friends", "kind": "hero", "many": true, "description": "d"}]
-    });
-    let def: polywright_context::kind::KindDef = serde_json::from_value(kind.clone()).unwrap();
-    let written = serde_json::to_value(&def).unwrap();
-    assert_eq!(written, kind, "the example holds every key a kind writes");
-    assert_eq!(schema::validate(&definition(), &kind), vec![]);
-    let typo = schema::validate(&definition(), &json!({"name": "Hero", "identiy": ["name"]}));
-    assert_eq!(typo.len(), 1);
-    assert!(
-        typo[0].message.contains("did you mean \"identity\""),
-        "{typo:?}"
-    );
 }
 
 #[test]

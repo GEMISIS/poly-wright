@@ -391,9 +391,8 @@ fn a_dispatch_between_what_two_recorded_models_make_is_refused_with_both_lengths
         "Not started, so nothing was spent: level/pond-hop's music at /seconds: expected a sound \
          of at most 30.8 s or of at least 54.9 s: no model connected that makes it makes a length \
          between, found 45 s. make it in 2 segments of at most 30.8 s and join them: the agent \
-         that makes it needs a stage that makes the segments one after another, each told how \
-         the last one ended, and a join stage that calls items__media_join with them and names \
-         this part; or change seconds to 30.8 or less or to 54.9 or more, or connect a model \
+         that makes it must make long sounds or clips in segments, each told how the last one \
+         ended, which PolyWright joins into this part; or change seconds to 30.8 or less or to 54.9 or more, or connect a model \
          that makes a sound that long. lyria-3-clip-preview makes up to 30.8 s; lyria-002 makes \
          54.9 s or more."
     );

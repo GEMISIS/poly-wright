@@ -1263,7 +1263,7 @@ fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
 
 /// Write a joined file of `bytes` for `key`'s `name` in the copy at `dir`.
 fn joined_file(dir: &Path, key: &str, name: &str, bytes: &[u8]) {
-    let folder = dir.join(crate::context_mcp::JOINED).join(key);
+    let folder = dir.join(crate::outputs::JOINED).join(key);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join(name), bytes).unwrap();
 }
@@ -1271,7 +1271,7 @@ fn joined_file(dir: &Path, key: &str, name: &str, bytes: &[u8]) {
 #[test]
 fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
     let (unit, dir) = hop_rig();
-    let joined = crate::context_mcp::JOINED;
+    let joined = crate::outputs::JOINED;
     let bytes = crate::tests::wrong_files::wav(60.0);
     joined_file(&dir, "level/one", "music.wav", &bytes);
     // A second item's join in the same run lands on that item, not this
