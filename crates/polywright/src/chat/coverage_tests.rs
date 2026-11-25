@@ -48,8 +48,9 @@
 //! | `ContinueSetup` | `/continue` |
 //! | `ResolveConflict` | `/resolve` |
 //! | `Panel` (`Approve`, a job's approval) | `/run once`, `/run always`, `/run deny` |
+//! | `Panel` (`Build`, a panel asked for) | `/panel` |
 //! | `AcceptView`, `RemoveView` | `/accept`, `/decline` |
-//! | `Proposal` (`Start`, `Build`, `Park`) | `/panel`, `/build`, `/later` |
+//! | `Proposal` (`Build`, `Park`) | `/build`, `/later` |
 //! | loads, `ReadWorkspace`, `SendMessage`, `StopTurn`, `Cancel` | sent by the chat |
 //! | every other command | not acted on |
 
@@ -222,7 +223,7 @@ fn command_role(command: &Command) -> Role {
             RunVerdict::Always => "/run always",
             RunVerdict::Deny => "/run deny",
         }),
-        Command::Proposal(ProposalCommand::Start { .. }) => Role::Answers("/panel"),
+        Command::Panel(PanelCommand::Build { .. }) => Role::Answers("/panel"),
         Command::Proposal(ProposalCommand::Build(_)) => Role::Answers("/build"),
         Command::Proposal(ProposalCommand::Park(_)) => Role::Answers("/later"),
         Command::AcceptView(_) => Role::Answers("/accept"),
@@ -276,7 +277,9 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadHistory
         | Command::LoadWorkspace
         | Command::Panel(_)
-        | Command::Proposal(ProposalCommand::Open(_) | ProposalCommand::Discard(_))
+        | Command::Proposal(
+            ProposalCommand::Start { .. } | ProposalCommand::Open(_) | ProposalCommand::Discard(_),
+        )
         | Command::RenameView { .. }
         | Command::MoveView { .. }
         | Command::MovePanel { .. }

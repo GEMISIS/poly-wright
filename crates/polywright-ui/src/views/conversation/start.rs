@@ -10,7 +10,7 @@
 //! Everything here is drawn from what the shell already knows: the look
 //! through the folder is a scan, which no model reads. Each thing that
 //! does start work starts it from the user's own click: adding a
-//! suggestion opens that panel's proposal, Look deeper has the explorer
+//! suggestion has the panel builder arrange that panel, Look deeper has the explorer
 //! read the project, and Plan it with me starts the Project Creator's
 //! interview in this same chat, while the rest of the window stays usable.
 //! Once the user has written something and the project is still blank,
@@ -27,7 +27,7 @@ use eframe::egui::{self, Align, Layout, Ui};
 use polywright_core::Command;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::suggestion::{Found, Reading, Suggestion};
-use polywright_core::worker::ProposalCommand;
+use polywright_core::worker::PanelCommand;
 
 use super::super::messages::icon_tile;
 use super::super::{Out, UiState};
@@ -136,7 +136,7 @@ pub(crate) fn keep_state(model: &Model, outbox: &mut Vec<Command>) {
     let agent = model.conversation.kind == ConversationKind::ProjectAgent;
     let needs = |command: &Command| match command {
         Command::SendMessage { .. } | Command::AskAboutFile { .. } => agent,
-        Command::Proposal(ProposalCommand::Start { .. }) => true,
+        Command::Panel(PanelCommand::Build { .. }) => true,
         _ => false,
     };
     if let Some(at) = outbox.iter().position(needs)
@@ -286,9 +286,9 @@ fn rows_of(ui: &mut Ui, rows: &[&Suggestion], out: &mut Out<'_>) -> Option<Strin
         ui.add_space(space::S8);
         match row(ui, suggestion) {
             Some(Did::Add) => {
-                out.outbox.push(Command::Proposal(ProposalCommand::Start {
-                    words: suggestion.request.clone(),
-                    reworks: None,
+                out.outbox.push(Command::Panel(PanelCommand::Build {
+                    request: suggestion.request.clone(),
+                    panel: None,
                 }));
                 settled = Some(suggestion.id.clone());
             }

@@ -101,7 +101,7 @@ pub enum Input {
         /// The answer.
         verdict: RunVerdict,
     },
-    /// `/panel TEXT`: propose a panel for what TEXT asks.
+    /// `/panel TEXT`: have a panel arranged for what TEXT asks.
     Panel(String),
     /// `/proposal TEXT`: tell the proposer what to change in the latest
     /// proposal.

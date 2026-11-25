@@ -14,11 +14,15 @@
 //! └──────────────────────────────────────────────────────────────┘
 //! ```
 //!
-//! It opens two ways, both the user's gesture: "New panel", which first
-//! asks what the panel is for ([`ProposalUi::asking`]) and starts a
-//! proposal with their words; and a proposal that waits, from the panel
-//! list. The window never opens itself and starts nothing: the proposer
-//! works when the user writes to it. Closing it keeps the proposal as it
+//! It opens for a proposal that waits, from the panel list, and only by
+//! the user's gesture. The window never opens itself and starts nothing:
+//! the proposer works when the user writes to it.
+//!
+//! "New panel" starts no proposal any more. It asks what the panel is for
+//! ([`ProposalUi::asking`]) and sends their words to the panel builder
+//! ([`PanelCommand::Build`]), which arranges the panel from the project's
+//! kinds: its task shows in the chat, and the panel is shown when it is
+//! made. Closing it keeps the proposal as it
 //! is, to come back to; "Not now" sets it aside; "Build it" has the panel
 //! designer build the panel from the draft as it is drawn, and is off
 //! until a draft passed the check and the proposer has stopped working.
@@ -27,7 +31,7 @@ use eframe::egui::{self, Align, Align2, Id, Layout, Margin, Stroke, Ui, vec2};
 use polywright_core::Command;
 use polywright_core::conversation::{MessageContent, Role};
 use polywright_core::panel_proposal::{PanelProposal, ProposalBrief, ProposalId, ProposalState};
-use polywright_core::worker::ProposalCommand;
+use polywright_core::worker::{PanelCommand, ProposalCommand};
 
 use super::Ctx;
 use super::panels::draft;
@@ -42,13 +46,12 @@ use crate::widgets::{Button, Size, dialog_close, segmented, skeleton};
 /// The window's title while it asks what a new panel is for.
 pub(crate) const NEW_PANEL: &str = "New panel";
 /// What it says under that title.
-pub(crate) const NEW_PANEL_ABOUT: &str = "Say what you want to do in it. PolyWright proposes the \
-    panel and shows you a draft with your project's own items, and builds nothing until you \
-    say so.";
+pub(crate) const NEW_PANEL_ABOUT: &str = "Say what you want to do in it. PolyWright arranges the \
+    panel from what your project keeps and shows it to you; how it is going shows in the chat.";
 /// What the field says while it is empty, and what it is called.
 pub(crate) const NEW_PANEL_HINT: &str = "A place to…";
-/// The button that starts the proposal.
-pub(crate) const PROPOSE: &str = "Propose it";
+/// The button that has the panel made.
+pub(crate) const CREATE: &str = "Create";
 /// The way out of asking.
 pub(crate) const CANCEL: &str = "Cancel";
 /// Who the user talks to in the window.
@@ -242,7 +245,7 @@ fn asking(ui: &Ui, ctx: &mut Ctx<'_>) {
             ui.add_space(space::S20);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let ready = !words.trim().is_empty();
-                propose |= Button::primary(PROPOSE).enabled(ready).show(ui).clicked();
+                propose |= Button::primary(CREATE).enabled(ready).show(ui).clicked();
                 cancel |= Button::ghost(CANCEL).size(Size::Small).show(ui).clicked();
             });
             let dialog = ui.min_rect().expand(space::S24);
@@ -251,9 +254,9 @@ fn asking(ui: &Ui, ctx: &mut Ctx<'_>) {
     cancel |= response.should_close();
     let asked = words.trim().to_owned();
     if propose && !asked.is_empty() {
-        ctx.outbox.push(Command::Proposal(ProposalCommand::Start {
-            words: asked,
-            reworks: None,
+        ctx.outbox.push(Command::Panel(PanelCommand::Build {
+            request: asked,
+            panel: None,
         }));
     } else if !cancel {
         ctx.ui_state.proposal.asking = Some(words);

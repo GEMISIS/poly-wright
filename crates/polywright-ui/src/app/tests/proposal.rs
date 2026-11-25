@@ -1,5 +1,5 @@
 //! A panel proposal's window: New panel asks what the panel is for and
-//! starts a proposal; the window shows the proposal, its draft drawn to be
+//! has the panel builder make it; the window shows a proposal that waits, its draft drawn to be
 //! looked at, and its own conversation; and it only ever does what the
 //! user asks of it.
 
@@ -18,9 +18,9 @@ use super::Rig;
 use crate::model::proposals::tests::{of_set, opened, proposal};
 use crate::screens::project::drawer::CLOSE as CLOSE_DRAWER;
 use crate::screens::project::proposal::{
-    ASSUMED, BEING_BUILT, BUILD, BUILD_SET, CANCEL, CANT, DISCARD, DRAFTING, HOLDS, LEFT,
+    ASSUMED, BEING_BUILT, BUILD, BUILD_SET, CANCEL, CANT, CREATE, DISCARD, DRAFTING, HOLDS, LEFT,
     LEFT_ABOUT, NEEDS, NEW_PANEL, NEW_PANEL_ABOUT, NO_DRAFT, NOT_NOW, NOTHING_ADDED,
-    NOTHING_ADDED_SET, PROPOSE, PROPOSER, PROPOSING, REMOVE_PANEL,
+    NOTHING_ADDED_SET, PROPOSER, PROPOSING, REMOVE_PANEL,
 };
 use crate::tests::fixtures::text;
 
@@ -96,20 +96,21 @@ fn proposal_commands(rig: &Rig) -> Vec<ProposalCommand> {
 }
 
 #[test]
-fn new_panel_asks_what_it_is_for_and_starts_a_proposal_with_those_words() {
+fn new_panel_asks_what_it_is_for_and_has_it_built_from_those_words() {
     let mut rig = rig();
     rig.click("New panel");
     frames(&mut rig);
     assert!(rig.has_label(NEW_PANEL_ABOUT), "the asking step");
-    // Nothing to propose until something is said.
-    assert!(rig.control(PROPOSE).accesskit_node().is_disabled());
-    assert!(proposal_commands(&rig).is_empty());
+    // Nothing to make until something is said.
+    assert!(rig.control(CREATE).accesskit_node().is_disabled());
+    assert!(rig.commands().is_empty());
     // Cancelled, nothing was asked of the worker.
     rig.click(CANCEL);
     frames(&mut rig);
     assert!(!rig.has_label(NEW_PANEL_ABOUT));
-    assert!(proposal_commands(&rig).is_empty());
-    // Asked again and said, the proposal starts with the user's own words.
+    assert!(rig.commands().is_empty());
+    // Asked again and said, the panel builder is given the user's own
+    // words: no proposal is started, and the Project Agent is sent nothing.
     rig.click("New panel");
     frames(&mut rig);
     rig.type_into(
@@ -117,14 +118,14 @@ fn new_panel_asks_what_it_is_for_and_starts_a_proposal_with_those_words() {
         NEW_PANEL,
         "  A place to work on the game ",
     );
-    rig.click(PROPOSE);
+    rig.click(CREATE);
     frames(&mut rig);
     assert_eq!(
-        proposal_commands(&rig),
-        [ProposalCommand::Start {
-            words: "A place to work on the game".to_owned(),
-            reworks: None,
-        }]
+        rig.commands(),
+        [Command::Panel(PanelCommand::Build {
+            request: "A place to work on the game".to_owned(),
+            panel: None,
+        })]
     );
     assert!(!rig.has_label(NEW_PANEL_ABOUT), "the step is over");
     assert_eq!(rig.project_screen().ui_state.proposal.asking, None);

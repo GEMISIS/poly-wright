@@ -171,9 +171,9 @@ fn the_commands_act_on_the_latest_proposal_being_discussed() {
         (Vec::new(), PROPOSAL_USAGE.to_owned())
     );
     // /panel starts one with the user's own words.
-    let start = Command::Proposal(ProposalCommand::Start {
-        words: "a place to tune the game".to_owned(),
-        reworks: None,
+    let start = Command::Panel(PanelCommand::Build {
+        request: "a place to tune the game".to_owned(),
+        panel: None,
     });
     assert_eq!(
         sent(state.plan(parse("/panel  a place to tune the game "))),
