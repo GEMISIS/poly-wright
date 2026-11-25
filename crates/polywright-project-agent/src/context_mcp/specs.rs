@@ -189,7 +189,7 @@ fn every_spec() -> Vec<Value> {
     let link = || proposal(json!({"from": key(), "link": {"type": "string"}, "to": key()}));
     vec![
         json!({"name": "describe_registry", "description": "The project's kinds (fields, files, links, identity, policy, how many items) and the shape of the link graph.", "inputSchema": object(json!({}), &[])}),
-        json!({"name": "describe_catalog", "description": "The panel components, controller packs and transforms there are, each with what it accepts and its props.", "inputSchema": object(json!({}), &[])}),
+        json!({"name": "describe_catalog", "description": "The panel components and controller packs there are, each with what it accepts and its props.", "inputSchema": object(json!({}), &[])}),
         json!({"name": "find_items", "description": "Search the items: by kind, field values, a name like this, or a file's SHA-256. Best first, each with its key and version.", "inputSchema": object(json!({
             "kind": named(KIND_OR_ITEM), "id": {"type": "string"}, "item": named("The item"), "identity": {"type": "object"},
             "name_like": {"type": "string"}, "sha256": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}

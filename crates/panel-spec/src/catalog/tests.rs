@@ -209,7 +209,15 @@ fn hosts_extend_and_describe() {
     assert_eq!(table["selectors"], json!(["subset"]));
     let describe = describe_catalog();
     assert_eq!(describe["packs"].as_array().unwrap().len(), 15);
-    assert_eq!(describe["transforms"].as_array().unwrap().len(), 7);
+    assert!(
+        describe.get("transforms").is_none(),
+        "no transform is offered"
+    );
+    assert_eq!(
+        Catalog::builtin().transforms.len(),
+        7,
+        "a saved one still checks"
+    );
     let pixel = describe["packs"]
         .as_array()
         .unwrap()
