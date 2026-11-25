@@ -1,0 +1,348 @@
+# A PolyWright block: films one clip, from words and from an ordered list of
+# frame pictures when it is given one, and hands it back as the artifact
+# `video`. Rendered as `polywright-make-video` (`crate::blocks`).
+#
+# prepare -> film -> check -> hand_back
+#    ^                 |
+#    +---- redo -------+   (at most twice)
+#
+# A block owns its regions, tools, routing and models. Whoever starts it (a
+# hooked-up project agent, or a stage of another blueprint that hands it
+# work) gives it typed inputs and reads its artifact; nothing reaches into
+# PolyWright from inside the run.
+#
+# Frames and references are two things, in two regions. Leviath sends a
+# video model the pictures its stage reads: the first as the clip's opening
+# frame and, when there are two or more and the model takes one, the last
+# as its closing frame; a model that takes no frames is sent them all as
+# references. So `film` reads `frames` and no other region that holds
+# pictures: a reference picture (a character's, a place's) never reaches
+# it, where it would open or close the clip. `prepare` reads both and puts
+# what the references show into the brief, in words.
+#
+# The frames keep the caller's order. Leviath keeps a region's attachments
+# in the order they were attached, so PolyWright, starting the block
+# itself, attaches each frame first to last with its region set to
+# `frames` and names them in `frames` (a file named in a list lands where
+# its attachment says; the input's region gets the names, as text, which
+# no model that films reads: its prompt is the brief). A parent stage cannot
+# attach a file to a fan-out item, so it names files of the shared working
+# directory in `frame_paths`, and `prepare` attaches them one at a time in
+# the order listed. References come the same two ways.
+#
+# The clip's length is said in the brief, from `seconds`. No input can set
+# a model's own `duration` parameter on an installed blueprint, so a model
+# that reads its length from that parameter alone films at its default:
+# PolyWright measures the clip against its part's contract when it lands,
+# and that check is the authority.
+#
+# `film` names a purpose, not models: PolyWright renders its list on each
+# machine from the models connected for video, bare names only. The `model`
+# input puts the caller's pick first for one run. `check` runs on the
+# connected models that take video and call tools; on a machine with none
+# it runs on its role's list, sees a stand-in for the clip, and passes it
+# unwatched (`watching` says which, seeded as the block is rendered).
+
+[graph]
+title = "PolyWright make video"
+description = "Films one clip from a task and its frames, checks it, and hands it back"
+entry = "prepare"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`. The block reads the
+# files it is pointed at and writes none: its clip is handed back as an
+# artifact.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to film: what happens in the clip, start to end, and anything it must show."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the clip should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the clip is kept as: its length, its size in pixels and its format."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of an earlier clip found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "frames"
+type = { kind = "list", item = { kind = "file", accepts = ["image/*"] }, max = 8 }
+description = "The pictures the clip is filmed from, first to last, each an attachment whose region is `frames`, attached in this order: the first opens the clip and the last can close it."
+binds = [{ region = "frames" }]
+
+[[graph.inputs]]
+name = "frame_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 8 }
+description = "The same, as files of the working directory, first to last, for a caller that cannot attach one: each is attached in this order before the clip is planned."
+binds = [{ region = "frame_paths" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "file", accepts = ["image/*"] }, max = 8 }
+description = "Pictures of who and what is in the clip, to describe in the brief, each an attachment whose region is `references`. The video model never sees them."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "reference_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 8 }
+description = "The same, as files of the working directory, for a caller that cannot attach one."
+binds = [{ region = "reference_paths" }]
+
+[[graph.inputs]]
+name = "seconds"
+type = { kind = "int", min = 1 }
+description = "How long the clip is, in whole seconds, from its part's spec."
+binds = [{ region = "seconds" }]
+
+[[graph.inputs]]
+name = "model"
+type = "model"
+description = "The model to film with first, by its bare name. The block's own list stays behind it."
+binds = [{ stage_model = "film" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what to film.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "2%", volatility = "stable", description = "What the clip is kept as. PolyWright measures the clip against it when it lands.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "seconds", kind = "pinned", budget = "1%", volatility = "stable", description = "How long the clip is, in whole seconds.", describe_in_prompt = true },
+    # Whether this machine's `check` can watch a clip, which PolyWright
+    # seeds as it renders the block.
+    { name = "watching", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "frame_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `frames`, in this order, before planning.", describe_in_prompt = true },
+    { name = "reference_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `references` before planning.", describe_in_prompt = true },
+    # The one region of pictures `film` reads.
+    { name = "frames", kind = "pinned", budget = "15%", volatility = "stable", accepts = ["image/*", "text/*"], description = "The pictures the clip is filmed from, first to last: the first opens the clip and the last can close it.", describe_in_prompt = true },
+    { name = "references", kind = "pinned", budget = "15%", volatility = "stable", accepts = ["image/*", "text/*"], description = "Pictures of who and what is in the clip. The video model never sees them.", describe_in_prompt = true },
+    # The prompt the clip is filmed from, and nothing else.
+    { name = "brief", kind = "pinned", budget = "5%", accepts = ["text/*"] },
+    # What the check found, its first line `pass` or `fail`.
+    { name = "verdict", kind = "pinned", budget = "3%", accepts = ["text/*"] },
+    # The newest clip only: a clip filmed again replaces the one it corrects.
+    { name = "made", kind = { kind = "sliding_window", max_items = 1 }, budget = { percent = "15%", max = 24000 }, accepts = ["video/*"] },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20, eviction = { bulk = 10 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Prepare ────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "prepare"
+description = "Attach the frames and references and write the prompt for the clip"
+model_role = "vision"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_attach", "context_write"]
+hide = ["made", "watching"]
+reset = ["conversation"]
+max_iterations = 24
+max_revisits = 2
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, preparing one clip for a model that films it from
+your words and from the pictures in `frames`. `task` says what to film,
+`instructions` how this agent always works, `context` what else is known,
+`spec` what the clip is kept as, `seconds` how long it is, and `note` what
+to change this time.
+
+1. `frame_paths`, when it holds any, lists files of the working directory,
+   first to last: put each one not yet in `frames` there with
+   context_attach ({"region": "frames", "path": <the path>, "key": <the
+   path>}), one call at a time, in the order listed, never two in one
+   turn: the order they are attached in is the order of the clip.
+2. `reference_paths`, when it holds any, lists more: put each one not yet
+   in `references` there the same way ({"region": "references", ...}),
+   once each. A file that cannot be attached is left out: say so in the
+   brief's last line and carry on. Never search for other files, and never
+   put a file in a region its list does not name.
+3. Look at the pictures. `frames` holds what the clip is filmed from, in
+   order: the video model opens the clip on the first and can close it on
+   the last, and may be sent no picture in between. `references` shows who
+   and what is in the clip; the video model never sees them, so everything
+   they show that the clip needs (a face, a costume, a place, a palette)
+   goes into the brief in words.
+4. Write to `brief` with context_write the prompt for the clip, whole, as
+   one entry under the key "brief": its length in seconds, from `seconds`
+   (else from `spec`; say none when neither gives one); what happens, in
+   order, with the time each part takes, so the parts add up to the
+   length; the movement of the camera; who and what is seen, described
+   from the references; the style and light; and the sound, when `task`
+   asks for any. With frames, the clip starts as the first frame shows and
+   moves toward what the last shows: describe what happens between them,
+   and never describe a start or an end that contradicts them. With no
+   frame, the clip is filmed from the brief alone. Describe; never ask for
+   text, a caption or a border unless `task` does.
+
+Leviath sends the frames itself, from what the film stage reads. No stage
+sees that request, so never try to verify which picture was sent as which
+frame, and never stop for want of proof.
+
+When `verdict` holds a failed check, this is a second try: the clip it
+judged was filmed from the brief you see. Rewrite the brief so it fixes
+exactly what the check found, keeping what it did not fault.
+
+You are done when every listed file is attached and the brief is written.
+Never ask anything."""
+
+# ─── Stage 2: Film ───────────────────────────────────────────────────────────
+# A model that makes media reads one prompt and takes no tools: the brief,
+# with the frames beside it and no other picture. What it makes goes to
+# `made`. A clip is filmed as a job and waited for, so the request may take
+# minutes.
+[[graph.stages]]
+name = "film"
+description = "Film the clip from the brief and the frames"
+model_purpose = { mime = "video/*", purpose = "video" }
+model = { allow_user_default = false, request_timeout_secs = 900 }
+tools = []
+max_iterations = 3
+prompt_regions = ["brief"]
+hide = ["task", "instructions", "context", "spec", "note", "seconds", "watching", "frame_paths", "reference_paths", "references", "verdict", "made", "error_report", "conversation"]
+reset = ["conversation"]
+output_routing = { "video/*" = "made" }
+
+# ─── Stage 3: Check ──────────────────────────────────────────────────────────
+# PolyWright renders this stage on the connected models that take video and
+# call tools, and on its role's list where there are none.
+[[graph.stages]]
+name = "check"
+description = "Judge the clip against what was asked"
+model_reads = { mime = "video/*", says = "watching" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_write"]
+hide = ["frame_paths", "reference_paths", "note"]
+reset = ["conversation"]
+max_iterations = 6
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "verdict" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, checking one clip another model just filmed. It
+is the clip in `made`. `task` says what was asked for, `instructions` how
+this agent always works, `brief` the prompt it was filmed from, `frames`
+the pictures it was filmed from, first to last, and `references` who and
+what is in it. `watching` says whether you can watch the clip: do exactly
+what it says.
+
+When you can watch it, judge only what you can see and hear in it:
+
+- it shows what `task` asks for, and nothing that contradicts it;
+- with frames, it opens as the first frame shows;
+- who and what is in it looks as the frames and `references` show.
+
+Never judge its length, its size in pixels or its file format: PolyWright
+measures those against `spec` when the clip lands. A clip that is the
+thing asked for and usable passes, with each detail it misses (a gesture,
+a prop, the light) left for the user to judge; only a clip that is
+unusable or of something else fails. Taste alone never fails one.
+
+Write your judgement to `verdict` with context_write, whole, as one entry
+under the key "verdict": the first line is the one word `pass` or `fail`,
+then, for a fail, one line per problem saying what is wrong and what would
+fix it. Then take the edge that fits. Never ask anything."""
+
+# ─── Stage 4: Hand back ──────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "hand_back"
+description = "Hand the clip back with the check's verdict"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output", "context_list"]
+hide = ["context", "note", "watching", "frame_paths", "reference_paths", "frames", "references", "brief"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, handing back the clip this run filmed. It is the
+one clip in `made`: context_list with {"region": "made"} gives its file
+name. `verdict` holds what the check of it came to.
+
+Call submit_output once:
+
+- `artifacts` is [{"name": "video", "path": <the clip's file name, exactly
+  as listed>}]: the clip itself, never a description of it;
+- `content` is one JSON object, written whole as text: `verdict` is the
+  first line of the `verdict` region (`pass` when that region is empty:
+  the check did not run, which never fails a clip by itself, and `report`
+  says so); `findings` has one entry per problem the check listed, its
+  `part` "video", and is empty on a pass; `report` is one or two sentences
+  on what the clip shows and whether it was watched; `beyond_focus` is
+  always [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema, with the clip named in `artifacts` as `video`."
+artifacts = [{ name = "video", mime_type = "video/*", required = true, description = "The clip that was made." }]
+
+[[graph.edges]]
+name = "film"
+from = "prepare"
+to = "film"
+hint = "The frames and references are attached and the brief is written"
+gate = { require_region_updated = "brief", max_attempts = 3, message = "Write the prompt for the clip to `brief` with context_write before it is filmed." }
+
+[[graph.edges]]
+name = "check"
+from = "film"
+to = "check"
+hint = "The clip is filmed"
+gate = { require_region_updated = "made", message = "Film the clip from the brief." }
+
+# Offered while `prepare` has a revisit left; after two, only `hand_back`
+# is, and the clip goes back with the check's failing verdict for whoever
+# started the run to act on.
+[[graph.edges]]
+name = "redo"
+from = "check"
+to = "prepare"
+hint = "The verdict is fail: the clip has a problem a new brief can fix"
+gate = { require_region_updated = "verdict", message = "Write your judgement to `verdict` with context_write first." }
+
+[[graph.edges]]
+name = "hand_back"
+from = "check"
+to = "hand_back"
+hint = "The verdict is pass, or the clip is the best this run will make"
+gate = { require_region_updated = "verdict", message = "Write your judgement to `verdict` with context_write first." }
+
+# A check that cannot go on never loses the clip: it is handed back
+# unchecked, and says so.
+[[graph.edges]]
+name = "hand_back_error"
+from = "check"
+to = "hand_back"
+when = "error"
+
+[[graph.edges]]
+name = "hand_back_dead_end"
+from = "check"
+to = "hand_back"
+when = "dead_end"

@@ -47,3 +47,120 @@ Inputs:
 - `made_path` (path in the working directory): The same, as a file of the working directory, for a caller that cannot attach one.
 
 Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+
+## polywright-make-text
+
+Writes one text from words and the files it is given to read: prose, a script, a table, or a data file in the shape its piece keeps, such as a map. It reads its references and the project's files, asks the user only what they alone can answer, and hands the text back as its answer. Also the block for work that only reads and reports.
+
+Inputs:
+- `task` (text, required): What to write: what the text is, what it is for, and anything it must say.
+- `instructions` (text): The standing instructions of the agent this run works as: its voice and style, and what it always or never does.
+- `context` (text): What else is known that the text should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the text is kept as: its contract, its fields or its file's shape, and what a data file may refer to (such as the tiles a map is painted from).
+- `note` (text): What to change this time: the user's note, or what a check of an earlier text found.
+- `references` (list of file (text/*, application/*, image/*)): Files to work from (the text as it is now, other texts, data, pictures), each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the text is written.
+- `format` (text): The format the text is written in, in a word or two, such as `markdown`, `json`, `yaml` or `plain text`. Without it, `task` and `spec` say.
+
+Hands back the text itself as its answer, and nothing else. A caller that sends an output schema with the run gets a JSON answer held to it.
+
+## polywright-make-video
+
+Films one clip from words and, when it is given them, an ordered list of frame pictures: the first opens the clip and the last can close it. Reference pictures are described to the video model, never shown to it. It plans the prompt, films, watches the result where a connected model can, and films again at most twice. One clip a run, as long as one request of its model makes.
+
+Inputs:
+- `task` (text, required): What to film: what happens in the clip, start to end, and anything it must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the clip should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the clip is kept as: its length, its size in pixels and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier clip found.
+- `frames` (list of file (image/*)): The pictures the clip is filmed from, first to last, each an attachment whose region is `frames`, attached in this order: the first opens the clip and the last can close it.
+- `frame_paths` (list of path in the working directory): The same, as files of the working directory, first to last, for a caller that cannot attach one: each is attached in this order before the clip is planned.
+- `references` (list of file (image/*)): Pictures of who and what is in the clip, to describe in the brief, each an attachment whose region is `references`. The video model never sees them.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one.
+- `seconds` (int): How long the clip is, in whole seconds, from its part's spec.
+- `model` (model): The model to film with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `video` (video/*): The clip that was made.
+
+## polywright-make-music
+
+Composes one piece of music from words: a theme, a loop, a jingle. It plans the prompt, makes the music, listens to it where a connected model can, and makes it again at most twice. Music only: speech and sound effects have blocks of their own.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for; for speech, the words to say.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the sound should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the sound is kept as: its length, whether it loops, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier sound found.
+- `seconds` (int): How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words.
+- `references` (list of file (audio/*)): Sounds to stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned.
+- `model` (model): The model to make the sound with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `audio` (audio/*): The sound that was made.
+
+## polywright-make-speech
+
+Speaks one line or passage in one voice, from the words to say, or from what the line should say when the words are left to it. It runs as long as its words. Speech only: music and sound effects have blocks of their own.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for; for speech, the words to say.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the sound should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the sound is kept as: its length, whether it loops, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier sound found.
+- `seconds` (int): How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words.
+- `references` (list of file (audio/*)): Sounds to stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned.
+- `model` (model): The model to make the sound with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `audio` (audio/*): The sound that was made.
+
+## polywright-make-sound
+
+Makes one sound effect from words: a single sound such as a hit, a door or a chime. It plans the prompt, makes the sound, listens to it where a connected model can, and makes it again at most twice. One sound a run; music and speech have blocks of their own.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for; for speech, the words to say.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the sound should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the sound is kept as: its length, whether it loops, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier sound found.
+- `seconds` (int): How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words.
+- `references` (list of file (audio/*)): Sounds to stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned.
+- `model` (model): The model to make the sound with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `audio` (audio/*): The sound that was made.
+
+## polywright-make-code
+
+Makes one bounded change to the project's code, as PolyWright's coder: it reads the project, plans the change, makes it with the tests that prove it, runs them and reports what changed. It hands back no file: its changes are what it leaves in the run's working directory. Each shell command it runs, such as its test command, waits for the user to approve it.
+
+Inputs:
+- `task` (text, required): The one bounded change to make, and why.
+- `instructions` (text): The standing instructions of the agent this run works as: how it always works, and what it always or never does.
+- `context` (text): What else is known that the change should fit: the item it is for, its other pieces and the items it links to, in words.
+- `spec` (text): What the code's piece is kept as: where its file lives and what it must hold to.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier change found.
+- `constraints` (text): What the change must not do, one per line.
+- `acceptance` (text): How to tell the change is done, one criterion per line.
+- `project` (text): The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences.
+- `request` (text): The user's latest messages, for intent. The task says what to do.
+- `maintained` (text): The files PolyWright's panels show, one per line as 'path - what it shows', kept current by the tasks that change what they describe.
+- `live_view_protocol` (text): The PolyWright live view protocol, for a task that adds or fixes the client an app uses to render live into a panel; how to run its check, `surface-test`, comes first.
+- `media` (text): Which models make and read the project's media (pictures, audio, video, 3D), which agents make each kind's media, and the rule never to make media as text or code.
+- `autonomy` (text): How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about.
+- `items` (text): The project's items this task works on (their kind, id and what they hold), one per line. Their files are attached, in `attachments`.
+- `panel` (text): The title of the panel the user started this task from, when they did. Empty otherwise.
+- `selection` (text): The region of the one item a panel's button was pressed on, with its halo, as JSON: the part to change; what is around it is there to read. Empty when the task is on whole items.
+- `scope` (text): The one part of the one item a panel's button fixes this task to, in words: change only that. Empty otherwise.
+- `focus` (text): What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.
+- `project_map` (text): Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.
+
+Hands back a JSON answer (`outcome`, `files`, `verified`, `caveats`). Its changes are the files it leaves changed in the working directory.

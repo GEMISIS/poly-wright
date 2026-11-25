@@ -9,19 +9,27 @@
 //! blueprint whose stages hand work to blocks.
 //!
 //! Each block is a template beside this file (`graphs/blocks/*.toml`) in
-//! the format of a blueprint's `[graph]` table, with two keys Leviath does
-//! not have, because Leviath has no model roles: a stage names
-//! `model_role` (a text role, as the built-in agents do) or
-//! `model_purpose` (`{ mime, purpose }`, what a media stage makes).
-//! [`Block::render`] turns both into the stage's `models` for one machine:
+//! the format of a blueprint's `[graph]` table, with three keys Leviath
+//! does not have, because Leviath has no model roles: a stage names
+//! `model_role` (a text role, as the built-in agents do), `model_purpose`
+//! (`{ mime, purpose }`, what a media stage makes) or `model_reads`
+//! (`{ mime, says }`, what a stage that judges media must take).
+//! [`Block::render`] turns them into the stage's `models` for one machine:
 //!
 //! - a role becomes its ranked list
 //!   ([`polywright_core::capability::roles`]);
 //! - a purpose becomes the connected models that make the type for it, as
 //!   [`find_models`](polywright_core::capability::lookup::find_models)
-//!   ranks them over Leviath's catalog: unfit ones left out, at most
-//!   [`PER_MAKER`] of one maker and [`MAX_MODELS`] in all, so a provider
-//!   that stops serving its models leaves the stage somewhere to go.
+//!   ranks them over Leviath's catalog: unfit ones left out, those not
+//!   known to be made for the purpose used only where no connected one is,
+//!   at most [`PER_MAKER`] of one maker and [`MAX_MODELS`] in all, so a
+//!   provider that stops serving its models leaves the stage somewhere to
+//!   go;
+//! - what a stage reads becomes the connected models that take the type
+//!   and call tools, capped the same way. Where there are none, the stage
+//!   keeps the role it names beside it, and the region `says` names is
+//!   seeded with which of the two holds: a check that cannot hear a sound
+//!   passes it unheard, and says so, since PolyWright measures what lands.
 //!
 //! Every name is bare: the route is Leviath's, by the user's provider
 //! order. A block whose media stage has no connected model cannot be
@@ -35,15 +43,22 @@
 //! One template may be rendered under several names where only the models
 //! and a seeded `rules` region differ: a stage's models cannot be chosen by
 //! an input, so pictures and sprites are two blocks ([`MAKE_IMAGE_ID`],
-//! [`MAKE_SPRITE_ID`]). A block's `model` input still puts the caller's
-//! pick first for one run.
+//! [`MAKE_SPRITE_ID`]), and music, speech and sound effects three
+//! ([`MAKE_MUSIC_ID`], [`MAKE_SPEECH_ID`], [`MAKE_SOUND_ID`]). A block's
+//! `model` input still puts the caller's pick first for one run.
+//!
+//! What a block answers with is one of three things: most hand back a
+//! verdict on what they made, beside the file; the text block's answer is
+//! the text itself, in the shape its caller asks for; and the code block
+//! ([`MAKE_CODE_ID`]) is PolyWright's coder under a block's name, which
+//! reports its change.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use polywright_backend::{ShippedBlueprint, SpecialistDefinition};
 use polywright_core::blueprints;
-use polywright_core::capability::lookup::{Answer, MakerOption, ModelSnapshot, Query};
+use polywright_core::capability::lookup::{Answer as Found, MakerOption, ModelSnapshot, Query};
 use polywright_core::capability::roles;
 use polywright_core::capability::{Direction, Fitness};
 use polywright_core::report::CheckedReport;
@@ -51,8 +66,16 @@ use serde_json::{Value, json};
 
 use crate::specialists::{seed, set_schema};
 
+mod coder;
+mod rules;
+
+use rules::Rules;
+
 const MAKE_IMAGE: &str = include_str!("graphs/blocks/make_image.toml");
 const CHECK: &str = include_str!("graphs/blocks/check.toml");
+const MAKE_TEXT: &str = include_str!("graphs/blocks/make_text.toml");
+const MAKE_VIDEO: &str = include_str!("graphs/blocks/make_video.toml");
+const MAKE_AUDIO: &str = include_str!("graphs/blocks/make_audio.toml");
 
 /// The block that makes one picture: a whole scene, a cut-out or a tile.
 pub const MAKE_IMAGE_ID: &str = "make-image";
@@ -61,6 +84,20 @@ pub const MAKE_IMAGE_ID: &str = "make-image";
 pub const MAKE_SPRITE_ID: &str = "make-sprite";
 /// The block that judges one made picture or text.
 pub const CHECK_ID: &str = "check";
+/// The block that writes one text: prose, a script, a table or a data
+/// file.
+pub const MAKE_TEXT_ID: &str = "make-text";
+/// The block that films one clip, from an ordered list of frame pictures
+/// when it is given one.
+pub const MAKE_VIDEO_ID: &str = "make-video";
+/// The block that composes one piece of music.
+pub const MAKE_MUSIC_ID: &str = "make-music";
+/// The block that speaks one line or passage.
+pub const MAKE_SPEECH_ID: &str = "make-speech";
+/// The block that makes one sound effect.
+pub const MAKE_SOUND_ID: &str = "make-sound";
+/// The block that changes the project's code: PolyWright's coder.
+pub const MAKE_CODE_ID: &str = "make-code";
 
 /// The most models a media stage is rendered with.
 pub const MAX_MODELS: usize = 4;
@@ -70,55 +107,9 @@ pub const PER_MAKER: usize = 2;
 
 /// The stage key that names what a media stage makes, in a template.
 const PURPOSE_KEY: &str = "model_purpose";
-
-/// What holds for every picture: PolyWright lays out sheets and scales
-/// pictures itself.
-const ONE_PICTURE: &str = "Never a sheet, grid or set of several in one picture, even when \
-     asked for several things: draw the one `task` asks for, and say in the brief which others \
-     are left to draw. PolyWright scales each picture to its size, so never draw it small, and \
-     never ask for a size in pixels.";
-
-/// How a cut-out is drawn: one subject on a flat background PolyWright
-/// removes.
-const CUTOUT: &str = "one subject, whole, centered and filling most of the frame, in the \
-     proportions of the size `spec` gives, on a plain flat single-color background that the \
-     subject does not use: no checkerboard or transparency pattern, gradient, shadow, ground, \
-     border or text, since PolyWright removes the background";
-
-/// How [`MAKE_IMAGE_ID`] draws.
-fn image_rules() -> String {
-    format!(
-        "How a picture is drawn here.\n\n\
-         - A picture whose `spec` names no transparent background is a whole scene: draw \
-         everything its words describe (the place, the light, who and what is in it), filling \
-         the picture edge to edge in the proportions of the size `spec` gives, with no border, \
-         margin, caption or text unless its words ask for one.\n\
-         - A picture whose `spec` names a transparent background is {CUTOUT}.\n\
-         - A picture `task` or `spec` calls a fill, a surface a set repeats side by side \
-         (ground, dirt, stone, water, sky), covers its whole picture edge to edge and tiles \
-         seamlessly, with no frame, border, outline or margin, whatever its background.\n\
-         - {ONE_PICTURE}"
-    )
-}
-
-/// How [`MAKE_SPRITE_ID`] draws.
-fn sprite_rules() -> String {
-    format!(
-        "How a sprite is drawn here.\n\n\
-         - A sprite is {CUTOUT}.\n\
-         - Pixel art is asked for in words, never by a size: crisp pixels with hard edges, a \
-         dark outline, flat shading with a single highlight, a small palette, no anti-aliasing, \
-         blur or soft glow. PolyWright scales the picture down to the frame's size, so shapes \
-         are bold and readable small.\n\
-         - The view and the way the subject faces are named in words (a side view, facing \
-         right), and kept: never turned to face the viewer unless `task` says so.\n\
-         - When a reference is the subject's key pose, or the frame before this one: the same \
-         subject, seen from the same view and facing the same way, in its colors, the same size \
-         and place on the same plain background, changed only by the pose `task` gives this \
-         frame.\n\
-         - {ONE_PICTURE} PolyWright lays out a sheet from one picture a frame."
-    )
-}
+/// The stage key that names what a stage that judges media must take, and
+/// the region that is told whether its model does, in a template.
+const READS_KEY: &str = "model_reads";
 
 /// One block PolyWright ships.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,36 +120,58 @@ pub struct Block {
     pub name: &'static str,
     /// What it does and when to use it, for whoever picks a block.
     pub description: &'static str,
-    /// Its template: a blueprint's `[graph]` table.
-    template: &'static str,
+    /// Where its graph comes from.
+    source: Source,
     /// The purpose its media stages are rendered for, in place of the one
     /// the template names.
     purpose: Option<&'static str>,
     /// What its `rules` region is seeded with, when it has one.
     rules: Option<Rules>,
+    /// What it answers with.
+    answer: Answer,
 }
 
-/// Which drawing rules a block's `rules` region is seeded with.
+/// Where a block's graph comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Rules {
-    /// [`image_rules`].
-    Image,
-    /// [`sprite_rules`].
-    Sprite,
+enum Source {
+    /// A template beside this file: a blueprint's `[graph]` table.
+    Template(&'static str),
+    /// The built-in coder's graph ([`coder::definition`]).
+    Coder,
 }
 
-impl Rules {
-    /// The rules, as the region holds them.
-    fn words(self) -> String {
+/// What a block answers with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// A verdict on what it made, held to [`CheckedReport`]'s schema.
+    Checked,
+    /// The text it wrote, in the shape its caller asks for.
+    Text,
+    /// The coder's report of its change.
+    Code,
+}
+
+impl Answer {
+    /// What it hands back, for whoever picks a block.
+    fn words(self) -> &'static str {
         match self {
-            Self::Image => image_rules(),
-            Self::Sprite => sprite_rules(),
+            Self::Checked => {
+                "Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`)."
+            }
+            Self::Text => {
+                "Hands back the text itself as its answer, and nothing else. A caller that \
+                 sends an output schema with the run gets a JSON answer held to it."
+            }
+            Self::Code => {
+                "Hands back a JSON answer (`outcome`, `files`, `verified`, `caveats`). Its \
+                 changes are the files it leaves changed in the working directory."
+            }
         }
     }
 }
 
 /// Every block, in the order they are described.
-const BLOCKS: [Block; 3] = [
+const BLOCKS: [Block; 9] = [
     Block {
         id: MAKE_IMAGE_ID,
         name: "Make image",
@@ -166,9 +179,10 @@ const BLOCKS: [Block; 3] = [
             storyboard frame, a background, concept art), a single subject to cut out, or one \
             tile. It plans the prompt, draws, looks at the result and redraws at most twice. \
             One picture a run, never a sheet.",
-        template: MAKE_IMAGE,
+        source: Source::Template(MAKE_IMAGE),
         purpose: None,
         rules: Some(Rules::Image),
+        answer: Answer::Checked,
     },
     Block {
         id: MAKE_SPRITE_ID,
@@ -177,9 +191,10 @@ const BLOCKS: [Block; 3] = [
             a prop) on a plain background PolyWright cuts out, such as one frame of an \
             animation drawn from its key pose. It plans the prompt, draws, looks at the result \
             and redraws at most twice. One picture a run: PolyWright lays out sheets.",
-        template: MAKE_IMAGE,
+        source: Source::Template(MAKE_IMAGE),
         purpose: Some("sprite"),
         rules: Some(Rules::Sprite),
+        answer: Answer::Checked,
     },
     Block {
         id: CHECK_ID,
@@ -188,9 +203,84 @@ const BLOCKS: [Block; 3] = [
             model that looks at it, and hands back pass or fail with what is wrong and what \
             would fix it. It judges content only: sizes, lengths and formats are measured by \
             PolyWright when the file lands.",
-        template: CHECK,
+        source: Source::Template(CHECK),
         purpose: None,
         rules: None,
+        answer: Answer::Checked,
+    },
+    Block {
+        id: MAKE_TEXT_ID,
+        name: "Make text",
+        description: "Writes one text from words and the files it is given to read: prose, a \
+            script, a table, or a data file in the shape its piece keeps, such as a map. It \
+            reads its references and the project's files, asks the user only what they alone \
+            can answer, and hands the text back as its answer. Also the block for work that \
+            only reads and reports.",
+        source: Source::Template(MAKE_TEXT),
+        purpose: None,
+        rules: None,
+        answer: Answer::Text,
+    },
+    Block {
+        id: MAKE_VIDEO_ID,
+        name: "Make video",
+        description: "Films one clip from words and, when it is given them, an ordered list \
+            of frame pictures: the first opens the clip and the last can close it. Reference \
+            pictures are described to the video model, never shown to it. It plans the prompt, \
+            films, watches the result where a connected model can, and films again at most \
+            twice. One clip a run, as long as one request of its model makes.",
+        source: Source::Template(MAKE_VIDEO),
+        purpose: None,
+        rules: None,
+        answer: Answer::Checked,
+    },
+    Block {
+        id: MAKE_MUSIC_ID,
+        name: "Make music",
+        description: "Composes one piece of music from words: a theme, a loop, a jingle. It \
+            plans the prompt, makes the music, listens to it where a connected model can, and \
+            makes it again at most twice. Music only: speech and sound effects have blocks of \
+            their own.",
+        source: Source::Template(MAKE_AUDIO),
+        purpose: Some("music"),
+        rules: Some(Rules::Music),
+        answer: Answer::Checked,
+    },
+    Block {
+        id: MAKE_SPEECH_ID,
+        name: "Make speech",
+        description: "Speaks one line or passage in one voice, from the words to say, or \
+            from what the line should say when the words are left to it. It runs as long as \
+            its words. Speech only: music and sound effects have blocks of their own.",
+        source: Source::Template(MAKE_AUDIO),
+        purpose: Some("speech"),
+        rules: Some(Rules::Speech),
+        answer: Answer::Checked,
+    },
+    Block {
+        id: MAKE_SOUND_ID,
+        name: "Make sound",
+        description: "Makes one sound effect from words: a single sound such as a hit, a \
+            door or a chime. It plans the prompt, makes the sound, listens to it where a \
+            connected model can, and makes it again at most twice. One sound a run; music \
+            and speech have blocks of their own.",
+        source: Source::Template(MAKE_AUDIO),
+        purpose: Some("sound_effect"),
+        rules: Some(Rules::Sound),
+        answer: Answer::Checked,
+    },
+    Block {
+        id: MAKE_CODE_ID,
+        name: "Make code",
+        description: "Makes one bounded change to the project's code, as PolyWright's coder: \
+            it reads the project, plans the change, makes it with the tests that prove it, \
+            runs them and reports what changed. It hands back no file: its changes are what \
+            it leaves in the run's working directory. Each shell command it runs, such as its \
+            test command, waits for the user to approve it.",
+        source: Source::Coder,
+        purpose: None,
+        rules: None,
+        answer: Answer::Code,
     },
 ];
 
@@ -251,7 +341,10 @@ impl Unrendered {
     pub fn words(&self) -> String {
         let mut words = format!(
             "No connected model makes {} for {}, which the {} block's {} stage needs.",
-            self.mime, self.purpose, self.block, self.stage
+            self.mime,
+            self.purpose.replace('_', " "),
+            self.block,
+            self.stage
         );
         if !self.makers.is_empty() {
             let makers: Vec<String> = self
@@ -275,11 +368,16 @@ impl Block {
         blueprints::blueprint_name(self.id)
     }
 
-    /// Its `[graph]` table as the template writes it, with the keys
-    /// Leviath does not have.
+    /// Its `[graph]` table as its source writes it: a template's with the
+    /// keys Leviath does not have, the coder's as the built-in runs it.
     fn template_graph(&self) -> Value {
-        let mut file: Value = toml::from_str(self.template).expect("a block is valid TOML");
-        file["graph"].take()
+        match self.source {
+            Source::Template(template) => {
+                let mut file: Value = toml::from_str(template).expect("a block is valid TOML");
+                file["graph"].take()
+            }
+            Source::Coder => coder::definition().graph,
+        }
     }
 
     /// The inputs it declares, in order.
@@ -316,9 +414,11 @@ impl Block {
             .collect()
     }
 
-    /// The block for the machine `models` describes: every stage's role or
-    /// purpose turned into its bare model names, its `rules` seeded, and
-    /// its answer held to [`CheckedReport`]'s schema.
+    /// The block for the machine `models` describes: every stage's role,
+    /// purpose or reading turned into its bare model names, its `rules`
+    /// seeded, and, for a block that answers with a verdict, its answer
+    /// held to [`CheckedReport`]'s schema. The code block is the coder as
+    /// the built-in runs it, on any machine.
     ///
     /// # Errors
     ///
@@ -327,35 +427,68 @@ impl Block {
         let mut graph = self.template_graph();
         graph["title"] = json!(format!("PolyWright {}", self.name.to_lowercase()));
         graph["description"] = json!(self.description);
+        if self.source == Source::Coder {
+            return Ok(SpecialistDefinition {
+                id: self.id.to_string(),
+                name: self.name.to_string(),
+                description: self.description.to_string(),
+                graph,
+                ..coder::definition()
+            });
+        }
         if let Some(rules) = self.rules {
             seed(&mut graph, "rules", rules.words());
         }
+        let take = |stage: &mut Value, key: &str| stage.as_object_mut().and_then(|s| s.remove(key));
+        let listed = |names: &[String]| -> Value {
+            names.iter().map(|name| json!({ "model": name })).collect()
+        };
+        // Each region that is told whether its check stage perceives.
+        let mut said: Vec<(String, String)> = Vec::new();
         let stages = graph["stages"].as_array_mut().into_iter().flatten();
         for stage in stages {
-            let Some(wanted) = stage.as_object_mut().and_then(|s| s.remove(PURPOSE_KEY)) else {
-                continue;
-            };
-            let mime = text(&wanted["mime"]);
-            let purpose = self
-                .purpose
-                .map_or_else(|| text(&wanted["purpose"]), str::to_string);
-            let (names, makers) = purpose_models(models, &mime, &purpose);
-            if names.is_empty() {
-                return Err(Unrendered {
-                    block: self.id.to_string(),
-                    stage: text(&stage["name"]),
-                    mime,
-                    purpose,
-                    makers,
-                });
+            if let Some(wanted) = take(stage, PURPOSE_KEY) {
+                let mime = text(&wanted["mime"]);
+                let purpose = self
+                    .purpose
+                    .map_or_else(|| text(&wanted["purpose"]), str::to_string);
+                let (names, makers) = connected(models, &making(&mime, &purpose));
+                if names.is_empty() {
+                    return Err(Unrendered {
+                        block: self.id.to_string(),
+                        stage: text(&stage["name"]),
+                        mime,
+                        purpose,
+                        makers,
+                    });
+                }
+                stage["model"]["models"] = listed(&names);
             }
-            stage["model"]["models"] = names.iter().map(|name| json!({ "model": name })).collect();
+            if let Some(wanted) = take(stage, READS_KEY) {
+                let mime = text(&wanted["mime"]);
+                let (names, _) = connected(models, &reading(&mime));
+                let words = match names.is_empty() {
+                    true => rules::unperceived(&mime),
+                    false => {
+                        // Its own list, in place of the role's.
+                        take(stage, "model_role");
+                        stage["model"]["models"] = listed(&names);
+                        rules::perceived(&mime)
+                    }
+                };
+                said.push((text(&wanted["says"]), words));
+            }
+        }
+        for (region, words) in said {
+            seed(&mut graph, &region, words);
         }
         let roles = roles::expand(&mut graph).expect("a block's roles expand");
-        set_schema(&mut graph, CheckedReport::schema());
-        let stages = graph["stages"].as_array_mut().into_iter().flatten();
-        for stage in stages.filter(|stage| stage["mode"] == "output") {
-            stage["output"]["example"] = json!(CheckedReport::example());
+        if self.answer == Answer::Checked {
+            set_schema(&mut graph, CheckedReport::schema());
+            let stages = graph["stages"].as_array_mut().into_iter().flatten();
+            for stage in stages.filter(|stage| stage["mode"] == "output") {
+                stage["output"]["example"] = json!(CheckedReport::example());
+            }
         }
         Ok(SpecialistDefinition {
             id: self.id.to_string(),
@@ -407,33 +540,55 @@ fn type_words(declared: &Value) -> String {
     }
 }
 
-/// The bare names of the connected models that make `mime` for `purpose`
-/// on the machine `models` describes, best first, at most [`PER_MAKER`] of
-/// one maker and [`MAX_MODELS`] in all, the unfit left out; and the
-/// providers made for the purpose that are not connected.
-fn purpose_models(
-    models: &ModelSnapshot,
-    mime: &str,
-    purpose: &str,
-) -> (Vec<String>, Vec<MakerOption>) {
-    let query = Query {
+/// What a stage that makes `mime` for `purpose` asks of the catalog.
+fn making(mime: &str, purpose: &str) -> Query {
+    Query {
         mime: mime.to_string(),
         direction: Direction::Write,
         purpose: Some(purpose.to_string()),
         needs_tools: false,
         family: None,
-    };
-    let Answer::Candidates {
+    }
+}
+
+/// What a stage that judges `mime` asks of the catalog: a model that takes
+/// the type and calls tools.
+fn reading(mime: &str) -> Query {
+    Query {
+        mime: mime.to_string(),
+        direction: Direction::Read,
+        purpose: None,
+        needs_tools: true,
+        family: None,
+    }
+}
+
+/// The bare names of the connected models that answer `query` on the
+/// machine `models` describes, best first, at most [`PER_MAKER`] of one
+/// maker and [`MAX_MODELS`] in all, the unfit left out, and those not known
+/// to be made for its purpose too unless no connected one is; and the
+/// providers made for its purpose that are not connected.
+fn connected(models: &ModelSnapshot, query: &Query) -> (Vec<String>, Vec<MakerOption>) {
+    let Found::Candidates {
         candidates, makers, ..
-    } = models.find(&query)
+    } = models.find(query)
     else {
         return (Vec::new(), Vec::new());
     };
     let mut names: Vec<String> = Vec::new();
     let mut by_maker: BTreeMap<String, usize> = BTreeMap::new();
-    let usable = candidates
+    let usable: Vec<_> = candidates
         .into_iter()
-        .filter(|candidate| candidate.configured && candidate.fitness != Fitness::Unfit);
+        .filter(|candidate| candidate.configured && candidate.fitness != Fitness::Unfit)
+        .collect();
+    // A model not known to be made for the purpose is used only where no
+    // connected one is: a music model never stands behind one that speaks.
+    let verified = usable
+        .iter()
+        .any(|candidate| candidate.fitness == Fitness::Verified);
+    let usable = usable
+        .into_iter()
+        .filter(|candidate| !verified || candidate.fitness == Fitness::Verified);
     for candidate in usable {
         // A model set up on two providers is two candidates of one name.
         if names.len() == MAX_MODELS || names.contains(&candidate.name) {
@@ -452,8 +607,7 @@ fn purpose_models(
 
 /// Every block as whoever builds an agent from them reads it: its
 /// installed name and what it is for, then each input and each file it
-/// hands back. Every block also answers with a JSON object of `verdict`
-/// (`pass` or `fail`), `findings` and `report`.
+/// hands back, its answer first.
 pub fn describe() -> String {
     let mut words = String::new();
     for block in all() {
@@ -474,10 +628,7 @@ pub fn describe() -> String {
                 input.name, input.kind, input.description
             );
         }
-        let _ = writeln!(
-            words,
-            "\nHands back a JSON answer (`verdict`: pass or fail, `findings`, `report`)."
-        );
+        let _ = writeln!(words, "\n{}", block.answer.words());
         for artifact in block.artifacts() {
             let _ = writeln!(
                 words,

@@ -23,6 +23,63 @@ fn image_model(provider: &str, id: &str) -> ModelInfo {
     }
 }
 
+/// A connected model of `provider` that takes text and makes `makes`
+/// (`audio/*`, `video/*`), and calls no tools.
+fn maker(provider: &str, id: &str, makes: &str) -> ModelInfo {
+    ModelInfo {
+        input_types: vec!["text/*".to_string(), "image/*".to_string()],
+        output_types: vec![makes.to_string()],
+        ..image_model(provider, id)
+    }
+}
+
+/// A connected text model of `provider` that takes pictures, sound and
+/// video, and calls tools.
+fn listener(provider: &str, id: &str) -> ModelInfo {
+    ModelInfo {
+        input_types: ["text/*", "image/*", "audio/*", "video/*"]
+            .map(str::to_string)
+            .to_vec(),
+        output_types: vec!["text/*".to_string()],
+        supports_tools: true,
+        ..image_model(provider, id)
+    }
+}
+
+/// A machine where every block but the sound effects one renders: a maker
+/// of pictures, of music, of speech and of video, and a model that hears
+/// and watches.
+fn studio() -> ModelSnapshot {
+    machine(vec![
+        image_model("meta", "muse-image-1.0"),
+        maker("google", "lyria-3", "audio/*"),
+        maker("openai", "gpt-6-mini-tts", "audio/*"),
+        maker("google", "veo-4", "video/*"),
+        listener("google", "gemini-4-argon"),
+    ])
+}
+
+/// The stage `name` of `graph`.
+fn stage_of<'a>(graph: &'a Value, name: &str) -> &'a Value {
+    let stages = graph["stages"].as_array().unwrap();
+    stages.iter().find(|stage| stage["name"] == name).unwrap()
+}
+
+/// The region `name` of `graph`.
+fn region_of<'a>(graph: &'a Value, name: &str) -> &'a Value {
+    let regions = graph["layout"]["regions"].as_array().unwrap();
+    regions
+        .iter()
+        .find(|region| region["name"] == name)
+        .unwrap()
+}
+
+/// The names in the list `value` holds.
+fn names_in(value: &Value) -> Vec<&str> {
+    let listed = value.as_array().into_iter().flatten();
+    listed.filter_map(Value::as_str).collect()
+}
+
 /// `model`, its provider not set up.
 fn unconnected(mut model: ModelInfo) -> ModelInfo {
     model.configured = false;
@@ -60,16 +117,29 @@ fn machine(models: Vec<ModelInfo>) -> ModelSnapshot {
 
 /// The bare names `stage` of `graph` lists.
 fn models_of(graph: &Value, stage: &str) -> Vec<String> {
-    let stages = graph["stages"].as_array().unwrap();
-    let stage = stages.iter().find(|s| s["name"] == stage).unwrap();
-    let models = stage["model"]["models"].as_array().unwrap();
+    let models = stage_of(graph, stage)["model"]["models"]
+        .as_array()
+        .unwrap();
     models.iter().map(|entry| text(&entry["model"])).collect()
 }
 
 #[test]
 fn the_blocks_are_found_by_id_and_installed_under_polywrights_prefix() {
     let ids: Vec<&str> = all().iter().map(|block| block.id).collect();
-    assert_eq!(ids, [MAKE_IMAGE_ID, MAKE_SPRITE_ID, CHECK_ID]);
+    assert_eq!(
+        ids,
+        [
+            MAKE_IMAGE_ID,
+            MAKE_SPRITE_ID,
+            CHECK_ID,
+            MAKE_TEXT_ID,
+            MAKE_VIDEO_ID,
+            MAKE_MUSIC_ID,
+            MAKE_SPEECH_ID,
+            MAKE_SOUND_ID,
+            MAKE_CODE_ID,
+        ]
+    );
     assert_eq!(
         block("make-sprite").map(|block| block.name),
         Some("Make sprite")
@@ -81,7 +151,13 @@ fn the_blocks_are_found_by_id_and_installed_under_polywrights_prefix() {
         [
             "polywright-make-image",
             "polywright-make-sprite",
-            "polywright-check"
+            "polywright-check",
+            "polywright-make-text",
+            "polywright-make-video",
+            "polywright-make-music",
+            "polywright-make-speech",
+            "polywright-make-sound",
+            "polywright-make-code",
         ]
     );
 }
@@ -313,9 +389,17 @@ fn the_two_picture_blocks_differ_in_their_rules_and_both_answer_with_a_verdict()
         assert!(rules.contains("Never a sheet, grid or set of several in one picture"));
         assert!(rules.contains("never ask for a size in pixels"));
     }
-    for block in all() {
-        let id = block.id;
-        let rendered = block.render(&models).unwrap();
+    let models = studio();
+    let checked = [
+        MAKE_IMAGE_ID,
+        MAKE_SPRITE_ID,
+        CHECK_ID,
+        MAKE_VIDEO_ID,
+        MAKE_MUSIC_ID,
+        MAKE_SPEECH_ID,
+    ];
+    for id in checked {
+        let rendered = block(id).unwrap().render(&models).unwrap();
         let stages = rendered.graph["stages"].as_array().unwrap();
         let output: Vec<&Value> = stages.iter().filter(|s| s["mode"] == "output").collect();
         assert_eq!(output.len(), 1, "{id}");
@@ -375,24 +459,439 @@ fn a_block_renders_the_same_on_the_same_machine_and_differs_with_its_models() {
     assert_ne!(first.graph_digest, other.graph_digest);
 }
 
-/// Writes every block's manifest, rendered for a machine with one picture
-/// maker, as `<dir>/<name>/agent.toml`, and the description list, for
+/// The name, type in words and whether it is required of each input `id`
+/// declares.
+fn inputs_of(id: &str) -> Vec<(String, String, bool)> {
+    let inputs = block(id).unwrap().inputs().into_iter();
+    inputs
+        .map(|input| (input.name, input.kind, input.required))
+        .collect()
+}
+
+/// One input as [`inputs_of`] lists it.
+fn input(name: &str, kind: &str, required: bool) -> (String, String, bool) {
+    (name.to_string(), kind.to_string(), required)
+}
+
+/// The five inputs every block takes, as [`inputs_of`] lists them.
+fn common() -> Vec<(String, String, bool)> {
+    vec![
+        input("task", "text", true),
+        input("instructions", "text", false),
+        input("context", "text", false),
+        input("spec", "text", false),
+        input("note", "text", false),
+    ]
+}
+
+/// The text block's answer is the text: it hands back no file and holds
+/// its answer to no schema or format of its own, so the caller's `format`
+/// and the schema it sends with a run decide both.
+#[test]
+fn the_text_block_answers_with_the_text_in_the_callers_shape() {
+    let mut expected = common();
+    expected.extend([
+        input(
+            "references",
+            "list of file (text/*, application/*, image/*)",
+            false,
+        ),
+        input(
+            "reference_paths",
+            "list of path in the working directory",
+            false,
+        ),
+        input("format", "text", false),
+    ]);
+    assert_eq!(inputs_of(MAKE_TEXT_ID), expected);
+    let text_block = block(MAKE_TEXT_ID).unwrap();
+    assert_eq!(text_block.artifacts(), []);
+    // It renders where nothing is connected: it makes no media.
+    let rendered = text_block.render(&ModelSnapshot::default()).unwrap();
+    let graph = &rendered.graph;
+    let format = graph["inputs"].as_array().unwrap().last().unwrap();
+    assert_eq!(format["binds"], json!(["output_format"]));
+    let write = stage_of(graph, "write");
+    assert_eq!(write["mode"], "output");
+    assert_eq!(write["tools"], json!(["submit_output"]));
+    let output = write["output"].as_object().unwrap();
+    let keys: Vec<&String> = output.keys().collect();
+    assert_eq!(keys, ["instructions"]);
+    assert_eq!(graph.get("output"), None);
+    for stage in ["gather", "write"] {
+        assert_eq!(
+            models_of(graph, stage),
+            roles::table().names(roles::Role::Defined)
+        );
+    }
+    // It reads the project and asks the user, and writes nothing.
+    let gather = names_in(&stage_of(graph, "gather")["tools"]);
+    for tool in ["read_file", "context_attach", "ask_user_choice"] {
+        assert!(gather.contains(&tool), "{tool}: {gather:?}");
+    }
+    for tool in ["write_file", "edit_file", "shell"] {
+        assert_eq!(graph["tool_permissions"][tool], "deny", "{tool}");
+    }
+}
+
+/// The frames are a region of their own, filled in the caller's order, and
+/// the one region of pictures the video model reads: Leviath opens the clip
+/// on the first picture its stage reads and can close it on the last.
+#[test]
+fn the_video_block_films_from_its_frames_in_order_and_never_from_a_reference() {
+    let mut expected = common();
+    let paths = "list of path in the working directory";
+    expected.extend([
+        input("frames", "list of file (image/*)", false),
+        input("frame_paths", paths, false),
+        input("references", "list of file (image/*)", false),
+        input("reference_paths", paths, false),
+        input("seconds", "int", false),
+        input("model", "model", false),
+    ]);
+    assert_eq!(inputs_of(MAKE_VIDEO_ID), expected);
+    let video = block(MAKE_VIDEO_ID).unwrap();
+    assert_eq!(
+        video.artifacts(),
+        [BlockArtifact {
+            name: "video".to_string(),
+            mime: "video/*".to_string(),
+            required: true,
+            description: "The clip that was made.".to_string(),
+        }]
+    );
+    let rendered = video.render(&studio()).unwrap();
+    let graph = &rendered.graph;
+    let film = stage_of(graph, "film");
+    assert_eq!(models_of(graph, "film"), ["veo-4"]);
+    // A media stage names no tools and takes its prompt from the brief.
+    assert_eq!(film["tools"], json!([]));
+    assert_eq!(film["prompt_regions"], json!(["brief"]));
+    assert_eq!(film["output_routing"], json!({"video/*": "made"}));
+    // A clip is a job that is waited for; its length is never a setting.
+    assert_eq!(film["model"]["request_timeout_secs"], 900);
+    assert_eq!(film["model"].get("params"), None);
+    // Of the regions that take pictures, it reads the frames alone.
+    let hidden = names_in(&film["hide"]);
+    let regions = graph["layout"]["regions"].as_array().unwrap();
+    let pictures: Vec<&str> = regions
+        .iter()
+        .filter(|region| names_in(&region["accepts"]).contains(&"image/*"))
+        .filter_map(|region| region["name"].as_str())
+        .collect();
+    assert_eq!(pictures, ["frames", "references"]);
+    let read: Vec<&str> = pictures
+        .into_iter()
+        .filter(|name| !hidden.contains(name))
+        .collect();
+    assert_eq!(read, ["frames"]);
+    // Each list of files is bound to the region its files go in, where
+    // PolyWright places them; `prepare` attaches the paths, and reads both
+    // regions.
+    let binds: Vec<(&str, &str)> = graph["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|input| {
+            Some((
+                input["name"].as_str()?,
+                input["binds"][0]["region"].as_str()?,
+            ))
+        })
+        .filter(|(name, _)| name.starts_with("frame") || name.starts_with("reference"))
+        .collect();
+    assert_eq!(
+        binds,
+        [
+            ("frames", "frames"),
+            ("frame_paths", "frame_paths"),
+            ("references", "references"),
+            ("reference_paths", "reference_paths"),
+        ]
+    );
+    let prepare = stage_of(graph, "prepare");
+    assert!(names_in(&prepare["tools"]).contains(&"context_attach"));
+    let unseen = names_in(&prepare["hide"]);
+    assert!(!unseen.contains(&"frames") && !unseen.contains(&"references"));
+    let prompt = text(&prepare["system_prompt"]);
+    for said in [
+        "one call at a time, in the order listed",
+        "the video model never sees them",
+        "never try to verify which picture was sent",
+    ] {
+        assert!(prompt.contains(said), "{said}");
+    }
+    assert_eq!(binds_model(graph), "film");
+}
+
+/// The stage a block's `model` input puts the caller's pick first on.
+fn binds_model(graph: &Value) -> String {
+    let inputs = graph["inputs"].as_array().unwrap();
+    let model = inputs
+        .iter()
+        .find(|input| input["name"] == "model")
+        .unwrap();
+    text(&model["binds"][0]["stage_model"])
+}
+
+/// A check stage runs on the connected models that take what was made and
+/// call tools, and is told it can perceive it; where there are none it runs
+/// on its role's list and is told to pass what it cannot perceive.
+#[test]
+fn a_check_of_a_sound_or_clip_runs_on_a_model_that_takes_it_where_one_is_connected() {
+    let seeded = |graph: &Value, region: &str| text(&region_of(graph, region)["seed"]["literal"]);
+    let with = studio();
+    let mut without = studio();
+    without
+        .models
+        .retain(|model| model.model != "gemini-4-argon");
+    // A model that takes the type and calls no tools cannot run the stage.
+    let mut deaf = listener("openai", "gpt-6-hears");
+    deaf.supports_tools = false;
+    without.models.push(deaf);
+    for (id, says, mime) in [
+        (MAKE_VIDEO_ID, "watching", "video/*"),
+        (MAKE_MUSIC_ID, "hearing", "audio/*"),
+        (MAKE_SPEECH_ID, "hearing", "audio/*"),
+    ] {
+        let block = block(id).unwrap();
+        let perceiving = block.render(&with).unwrap();
+        assert_eq!(models_of(&perceiving.graph, "check"), ["gemini-4-argon"]);
+        let told = seeded(&perceiving.graph, says);
+        assert_eq!(
+            told,
+            format!(
+                "This stage's model takes {mime}: the file in `made` is in front of you. Watch \
+                 or listen to it, whole, and judge it."
+            )
+        );
+        // Its own list is no role's: only the other text stages have one.
+        let roled: Vec<&str> = perceiving
+            .roles
+            .iter()
+            .map(|role| role.stage.as_str())
+            .collect();
+        assert_eq!(roled, ["prepare", "hand_back"], "{id}");
+        let blind = block.render(&without).unwrap();
+        assert_eq!(
+            models_of(&blind.graph, "check"),
+            roles::table().names(roles::Role::Fast),
+            "{id}"
+        );
+        let told = seeded(&blind.graph, says);
+        assert!(
+            told.starts_with(&format!(
+                "No model connected on this machine takes {mime} and calls tools"
+            )),
+            "{told}"
+        );
+        assert!(
+            told.contains("write the verdict `pass`, then the line `not checked: "),
+            "{told}"
+        );
+        for rendered in [&perceiving, &blind] {
+            for stage in rendered.graph["stages"].as_array().unwrap() {
+                assert_eq!(stage.get(READS_KEY), None);
+                assert_eq!(stage.get("model_role"), None);
+            }
+            // A check that cannot go on never loses what was made.
+            let edges = rendered.graph["edges"].as_array().unwrap();
+            let kept = edges.iter().any(|edge| {
+                edge["from"] == "check" && edge["to"] == "hand_back" && edge["when"] == "error"
+            });
+            assert!(kept, "{id}");
+        }
+    }
+}
+
+/// One template, three blocks: each on the models made for its purpose,
+/// with its own rules, the same inputs and the same artifact.
+#[test]
+fn the_three_audio_blocks_differ_in_their_models_and_rules() {
+    let mut expected = common();
+    expected.extend([
+        input("seconds", "int", false),
+        input("references", "list of file (audio/*)", false),
+        input(
+            "reference_paths",
+            "list of path in the working directory",
+            false,
+        ),
+        input("model", "model", false),
+    ]);
+    let models = studio();
+    let rendered = |id: &str| block(id).unwrap().render(&models).unwrap().graph;
+    let (music, speech) = (rendered(MAKE_MUSIC_ID), rendered(MAKE_SPEECH_ID));
+    // A model that speaks never composes, and the other way round.
+    assert_eq!(models_of(&music, "make"), ["lyria-3"]);
+    assert_eq!(models_of(&speech, "make"), ["gpt-6-mini-tts"]);
+    assert_eq!(music["title"], "PolyWright make music");
+    assert_eq!(speech["title"], "PolyWright make speech");
+    for id in [MAKE_MUSIC_ID, MAKE_SPEECH_ID, MAKE_SOUND_ID] {
+        assert_eq!(inputs_of(id), expected, "{id}");
+        assert_eq!(
+            block(id).unwrap().artifacts(),
+            [BlockArtifact {
+                name: "audio".to_string(),
+                mime: "audio/*".to_string(),
+                required: true,
+                description: "The sound that was made.".to_string(),
+            }],
+            "{id}"
+        );
+    }
+    for graph in [&music, &speech] {
+        let make = stage_of(graph, "make");
+        assert_eq!(make["tools"], json!([]));
+        assert_eq!(make["prompt_regions"], json!(["brief"]));
+        assert_eq!(make["output_routing"], json!({"audio/*": "made"}));
+        assert_eq!(make["model"].get("params"), None);
+        assert_eq!(binds_model(graph), "make");
+    }
+    let rules = |graph: &Value| text(&region_of(graph, "rules")["seed"]["literal"]);
+    let composed = rules(&music);
+    for said in [
+        "How music is made here",
+        "instrumental, no vocals",
+        "the end leads straight back into the start",
+        "The brief says the length in seconds, from `seconds`",
+        "never a word such as short, long or draft",
+    ] {
+        assert!(composed.contains(said), "{said}: {composed}");
+    }
+    let spoken = rules(&speech);
+    for said in [
+        "How a line is spoken here",
+        "The model speaks every word of its prompt",
+        "A spoken line runs as long as its words",
+        "`seconds` is not a target",
+    ] {
+        assert!(spoken.contains(said), "{said}: {spoken}");
+    }
+}
+
+/// No family of models is known to be made for sound effects, and one that
+/// composes or speaks is known not to make them: the block is not rendered,
+/// and says so plainly. A connected model nothing is known of is used,
+/// since nothing better is connected.
+#[test]
+fn the_sound_block_is_not_rendered_where_only_music_and_speech_models_are_connected() {
+    let sound = block(MAKE_SOUND_ID).unwrap();
+    let refused = sound.shipped(&studio(), "1.0.0").unwrap_err();
+    assert_eq!(
+        (
+            refused.block.as_str(),
+            refused.stage.as_str(),
+            refused.mime.as_str(),
+            refused.purpose.as_str()
+        ),
+        ("make-sound", "make", "audio/*", "sound_effect")
+    );
+    assert_eq!(refused.makers, []);
+    assert_eq!(
+        refused.words(),
+        "No connected model makes audio/* for sound effect, which the make-sound block's make \
+         stage needs."
+    );
+    let mut models = studio();
+    models
+        .models
+        .push(maker("openai", "sound-maker-1", "audio/*"));
+    let rendered = sound.render(&models).unwrap();
+    assert_eq!(models_of(&rendered.graph, "make"), ["sound-maker-1"]);
+    let rules = text(&region_of(&rendered.graph, "rules")["seed"]["literal"]);
+    assert!(
+        rules.starts_with("How a sound effect is made here"),
+        "{rules}"
+    );
+    assert!(rules.contains("One sound a run"), "{rules}");
+    // Where a model made for the purpose is connected, one that is only
+    // not known to be unfit stays out of the list.
+    let music = block(MAKE_MUSIC_ID).unwrap().render(&models).unwrap();
+    assert_eq!(models_of(&music.graph, "make"), ["lyria-3"]);
+}
+
+/// The code block is the coder as the built-in runs it, under a block's
+/// name, with the four inputs every block takes beside its task.
+#[test]
+fn the_code_block_is_the_coder_with_a_blocks_inputs() {
+    use polywright_core::report::CodeReport;
+    let coder = crate::specialists::all()
+        .into_iter()
+        .find(|built_in| built_in.id == crate::CODER_ID)
+        .unwrap();
+    let code = block(MAKE_CODE_ID).unwrap();
+    assert_eq!(code.artifacts(), []);
+    let inputs = inputs_of(MAKE_CODE_ID);
+    assert_eq!(inputs[..5], common());
+    let own = coder.graph["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), own.len() + 4);
+    // It renders where nothing is connected, and the same on any machine.
+    let rendered = code.render(&ModelSnapshot::default()).unwrap();
+    assert_eq!(rendered, code.render(&studio()).unwrap());
+    assert_eq!(
+        (rendered.id.as_str(), rendered.name.as_str()),
+        ("make-code", "Make code")
+    );
+    assert_eq!(rendered.description, code.description);
+    assert!(!rendered.read_only);
+    assert_eq!(rendered.roles, coder.roles);
+    let graph = &rendered.graph;
+    assert_eq!(graph["title"], "PolyWright make code");
+    assert_eq!(graph["description"], code.description);
+    assert_eq!(graph["stages"], coder.graph["stages"]);
+    assert_eq!(graph["edges"], coder.graph["edges"]);
+    assert_eq!(
+        stage_of(graph, "summary")["output"]["schema"],
+        CodeReport::schema()
+    );
+    // Each added input has a region of its own that every stage is told
+    // about, with the other inputs.
+    let regions = graph["layout"]["regions"].as_array().unwrap();
+    let first: Vec<&str> = regions[..5]
+        .iter()
+        .filter_map(|region| region["name"].as_str())
+        .collect();
+    assert_eq!(first, ["task", "instructions", "context", "spec", "note"]);
+    for name in ["instructions", "context", "spec", "note"] {
+        let region = region_of(graph, name);
+        assert_eq!(region["describe_in_prompt"], true, "{name}");
+        assert_eq!(region["volatility"], "stable", "{name}");
+        let declared = graph["inputs"].as_array().unwrap();
+        let input = declared.iter().find(|input| input["name"] == name).unwrap();
+        assert_eq!(input["binds"], json!([{"region": name}]), "{name}");
+        assert_eq!(input["description"], region["description"], "{name}");
+    }
+    let shipped = code.shipped(&ModelSnapshot::default(), "1.2.3").unwrap();
+    assert_eq!(shipped.name, "polywright-make-code");
+}
+
+/// Writes every block's manifest that renders on a machine with a maker of
+/// pictures, music, speech and video (no connected model makes sound
+/// effects), as `<dir>/<name>/agent.toml`, and the description list, for
 /// checking them with the real CLI:
 ///
 /// ```text
 /// POLYWRIGHT_BLOCKS_OUT=<dir> cargo test -p polywright-agents write_block_manifests -- --ignored
 /// LEVIATH_HOME=<a throwaway directory> lev validate <dir>/polywright-make-image
 /// ```
+///
+/// With `POLYWRIGHT_BLOCKS_SOUND` set, the machine also has a maker of
+/// sound effects, so that block is written too.
 #[test]
 #[ignore = "writes files for `lev validate`; set POLYWRIGHT_BLOCKS_OUT"]
 fn write_block_manifests() {
     let out = std::path::PathBuf::from(std::env::var("POLYWRIGHT_BLOCKS_OUT").unwrap());
-    let models = machine(vec![
-        image_model("openai", "gpt-image-2"),
-        image_model("meta", "muse-image-1.0"),
-    ]);
+    let mut models = studio();
+    if std::env::var("POLYWRIGHT_BLOCKS_SOUND").is_ok() {
+        models
+            .models
+            .push(maker("openai", "sound-maker-1", "audio/*"));
+    }
     for block in all() {
-        let shipped = block.shipped(&models, "0.0.0").unwrap();
+        let Ok(shipped) = block.shipped(&models, "0.0.0") else {
+            continue;
+        };
         let dir = out.join(&shipped.name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("agent.toml"), &shipped.manifest).unwrap();

@@ -1,0 +1,312 @@
+# A PolyWright block: makes one sound, and hands it back as the artifact
+# `audio`. Rendered three times (`crate::blocks`), each on the models
+# connected for its purpose and with its own `rules`: as
+# `polywright-make-music`, `polywright-make-speech` and
+# `polywright-make-sound` (sound effects). A stage's models cannot be chosen
+# by an input, and a model that speaks cannot compose and neither makes a
+# sound effect, so one block cannot serve all three.
+#
+# prepare -> make -> check -> hand_back
+#    ^                 |
+#    +---- redo -------+   (at most twice)
+#
+# A block owns its regions, tools, routing and models. Whoever starts it (a
+# hooked-up project agent, or a stage of another blueprint that hands it
+# work) gives it typed inputs and reads its artifact; nothing reaches into
+# PolyWright from inside the run.
+#
+# Files reach it two ways. PolyWright, starting it itself, attaches each
+# reference and names it in `references`, with the attachment's region set
+# to `references` (Leviath places only a top-level file input in its bound
+# region; a file named in a list lands where its attachment says). A parent
+# stage cannot attach a file to a fan-out item, so it names files of the
+# shared working directory in `reference_paths`, and `prepare` attaches
+# them.
+#
+# The sound's length is said in the brief, from `seconds`. No input can set
+# a model's own `duration` parameter on an installed blueprint, so a model
+# that reads its length from that parameter alone makes its default:
+# PolyWright measures the sound against its part's contract when it lands,
+# and that check is the authority. A spoken line runs as long as its words.
+#
+# `make` names a purpose, not models: PolyWright renders its list on each
+# machine from the models connected for that purpose, bare names only, and
+# does not render the block at all where there are none. The `model` input
+# puts the caller's pick first for one run. `check` runs on the connected
+# models that take audio and call tools; on a machine with none it runs on
+# its role's list, sees a stand-in for the sound, and passes it unheard
+# (`hearing` says which, seeded as the block is rendered).
+
+[graph]
+title = "PolyWright make audio"
+description = "Makes one sound from a task, checks it, and hands it back"
+entry = "prepare"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`. The block reads the
+# files it is pointed at and writes none: its sound is handed back as an
+# artifact.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to make: what the sound is and what it is for; for speech, the words to say."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the sound should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the sound is kept as: its length, whether it loops, and its format."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of an earlier sound found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "seconds"
+type = { kind = "int", min = 1 }
+description = "How long the sound is, in whole seconds, from its part's spec. Speech takes none: a spoken line runs as long as its words."
+binds = [{ region = "seconds" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "file", accepts = ["audio/*"] }, max = 4 }
+description = "Sounds to stay consistent with, each an attachment whose region is `references`."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "reference_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 4 }
+description = "The same, as files of the working directory, for a caller that cannot attach one: each is attached before the sound is planned."
+binds = [{ region = "reference_paths" }]
+
+[[graph.inputs]]
+name = "model"
+type = "model"
+description = "The model to make the sound with first, by its bare name. The block's own list stays behind it."
+binds = [{ stage_model = "make" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what sound to make.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "2%", volatility = "stable", description = "What the sound is kept as. PolyWright measures the sound against it when it lands.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "seconds", kind = "pinned", budget = "1%", volatility = "stable", description = "How long the sound is, in whole seconds.", describe_in_prompt = true },
+    # How this block's sounds are made, which PolyWright seeds as it renders
+    # the block: the one text that differs between its three names.
+    { name = "rules", kind = "pinned", budget = "3%", volatility = "stable" },
+    # Whether this machine's `check` can hear a sound, which PolyWright
+    # seeds as it renders the block.
+    { name = "hearing", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "reference_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `references` before planning.", describe_in_prompt = true },
+    { name = "references", kind = "pinned", budget = "15%", volatility = "stable", accepts = ["audio/*", "text/*"], description = "Sounds the new one must stay consistent with.", describe_in_prompt = true },
+    # The prompt the sound is made from, and nothing else.
+    { name = "brief", kind = "pinned", budget = "5%", accepts = ["text/*"] },
+    # What the check found, its first line `pass` or `fail`.
+    { name = "verdict", kind = "pinned", budget = "3%", accepts = ["text/*"] },
+    # The newest sound only: one made again replaces the one it corrects.
+    { name = "made", kind = { kind = "sliding_window", max_items = 1 }, budget = { percent = "15%", max = 24000 }, accepts = ["audio/*"] },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20, eviction = { bulk = 10 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Prepare ────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "prepare"
+description = "Attach the references and write the prompt for the sound"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_attach", "context_write"]
+hide = ["made", "hearing"]
+reset = ["conversation"]
+max_iterations = 14
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { context_attach = "references" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, preparing one sound for a model that makes it
+from your words. `task` says what to make, `instructions` how this agent
+always works, `context` what else is known, `spec` what the sound is kept
+as, `seconds` how long it is, `note` what to change this time, and `rules`
+how sounds are made here: the rules hold whatever the rest says.
+
+1. `reference_paths`, when it holds any, lists files of the working
+   directory: put each one not yet in `references` there with
+   context_attach ({"region": "references", "path": <the path>, "key": <the
+   path>}), once each. A file that cannot be attached is left out and the
+   work carries on. Never search for other files.
+2. `references` holds sounds the new one stays consistent with. You may
+   see a stand-in for a sound you cannot hear: the model that makes the
+   sound is given the references themselves, so write only what the text
+   inputs say about them.
+3. Write to `brief` with context_write the prompt for the sound, whole, as
+   one entry under the key "brief", exactly as `rules` says a brief is
+   written. The model reads the brief and nothing else, and takes every
+   word of it as the prompt: never add a note to it, a heading, or a
+   remark about a file.
+
+When `verdict` holds a failed check, this is a second try: the sound it
+judged was made from the brief you see. Rewrite the brief so it fixes
+exactly what the check found, keeping what it did not fault.
+
+You are done when every listed file is attached and the brief is written.
+Never ask anything."""
+
+# ─── Stage 2: Make ───────────────────────────────────────────────────────────
+# A model that makes media reads one prompt and takes no tools: a music
+# model sent a tool definition answers with text and no audio. Its prompt
+# is the brief, with the references beside it. What it makes goes to `made`.
+[[graph.stages]]
+name = "make"
+description = "Make the sound from the brief"
+model_purpose = { mime = "audio/*", purpose = "music" }
+model = { allow_user_default = false }
+tools = []
+max_iterations = 3
+prompt_regions = ["brief"]
+hide = ["task", "instructions", "context", "spec", "note", "seconds", "rules", "hearing", "reference_paths", "verdict", "made", "error_report", "conversation"]
+reset = ["conversation"]
+output_routing = { "audio/*" = "made" }
+
+# ─── Stage 3: Check ──────────────────────────────────────────────────────────
+# PolyWright renders this stage on the connected models that take audio and
+# call tools, and on its role's list where there are none.
+[[graph.stages]]
+name = "check"
+description = "Judge the sound against what was asked"
+model_reads = { mime = "audio/*", says = "hearing" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_write"]
+hide = ["reference_paths", "note"]
+reset = ["conversation"]
+max_iterations = 6
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "verdict" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, checking one sound another model just made. It is
+the sound in `made`. `task` says what was asked for, `instructions` how
+this agent always works, `rules` how sounds are made here, `brief` the
+prompt it was made from, and `references` the sounds it must stay
+consistent with. `hearing` says whether you can hear the sound: do exactly
+what it says.
+
+When you can hear it, judge only what you can hear in it:
+
+- it is what `task` asks for, and nothing that contradicts it;
+- it keeps every rule of `rules` that can be heard;
+- when `spec` says it loops, its end leads back into its start.
+
+Never judge its length, its loudness in numbers or its file format:
+PolyWright measures those against `spec` when the sound lands. A sound
+that is the thing asked for and usable passes, with each detail it misses
+left for the user to judge; only a sound that is unusable or of something
+else fails. Taste alone never fails one.
+
+Write your judgement to `verdict` with context_write, whole, as one entry
+under the key "verdict": the first line is the one word `pass` or `fail`,
+then, for a fail, one line per problem saying what is wrong and what would
+fix it. Then take the edge that fits. Never ask anything."""
+
+# ─── Stage 4: Hand back ──────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "hand_back"
+description = "Hand the sound back with the check's verdict"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output", "context_list"]
+hide = ["context", "note", "rules", "hearing", "reference_paths", "references", "brief"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, handing back the sound this run made. It is the
+one sound in `made`: context_list with {"region": "made"} gives its file
+name. `verdict` holds what the check of it came to.
+
+Call submit_output once:
+
+- `artifacts` is [{"name": "audio", "path": <the sound's file name,
+  exactly as listed>}]: the sound itself, never a description of it;
+- `content` is one JSON object, written whole as text: `verdict` is the
+  first line of the `verdict` region (`pass` when that region is empty:
+  the check did not run, which never fails a sound by itself, and `report`
+  says so); `findings` has one entry per problem the check listed, its
+  `part` "audio", and is empty on a pass; `report` is one or two sentences
+  on what the sound is and whether it was heard; `beyond_focus` is always
+  [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema, with the sound named in `artifacts` as `audio`."
+artifacts = [{ name = "audio", mime_type = "audio/*", required = true, description = "The sound that was made." }]
+
+[[graph.edges]]
+name = "make"
+from = "prepare"
+to = "make"
+hint = "The references are attached and the brief is written"
+gate = { require_region_updated = "brief", max_attempts = 3, message = "Write the prompt for the sound to `brief` with context_write before it is made." }
+
+[[graph.edges]]
+name = "check"
+from = "make"
+to = "check"
+hint = "The sound is made"
+gate = { require_region_updated = "made", message = "Make the sound from the brief." }
+
+# Offered while `prepare` has a revisit left; after two, only `hand_back`
+# is, and the sound goes back with the check's failing verdict for whoever
+# started the run to act on.
+[[graph.edges]]
+name = "redo"
+from = "check"
+to = "prepare"
+hint = "The verdict is fail: the sound has a problem a new brief can fix"
+gate = { require_region_updated = "verdict", message = "Write your judgement to `verdict` with context_write first." }
+
+[[graph.edges]]
+name = "hand_back"
+from = "check"
+to = "hand_back"
+hint = "The verdict is pass, or the sound is the best this run will make"
+gate = { require_region_updated = "verdict", message = "Write your judgement to `verdict` with context_write first." }
+
+# A check that cannot go on never loses the sound: it is handed back
+# unchecked, and says so.
+[[graph.edges]]
+name = "hand_back_error"
+from = "check"
+to = "hand_back"
+when = "error"
+
+[[graph.edges]]
+name = "hand_back_dead_end"
+from = "check"
+to = "hand_back"
+when = "dead_end"
