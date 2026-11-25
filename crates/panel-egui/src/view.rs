@@ -263,6 +263,9 @@ pub struct ViewNeeds {
     pub transport: bool,
     /// A click on an item is taken (it is picked): items look clickable.
     pub pick: bool,
+    /// Each item's own menu (a right click on its row or card) offers to
+    /// duplicate it, and the choice is reported.
+    pub duplicate: bool,
 }
 
 /// What a view is given besides the slice.
@@ -605,6 +608,9 @@ pub struct ViewResponse {
     pub file_edits: Vec<FileEdit>,
     /// A drag to reorder, when it is wanted.
     pub reorder: Option<Reorder>,
+    /// The key of the item whose own menu was asked to duplicate it, when
+    /// that is wanted.
+    pub duplicate: Option<String>,
     /// The pan the user dragged, in points, when navigation is wanted.
     pub pan: Option<[f32; 2]>,
     /// The zoom factor the user asked for this frame (1.0 is none).

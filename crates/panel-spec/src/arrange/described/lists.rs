@@ -13,7 +13,8 @@ pub(super) const ENTRIES: [ComponentInfo; 5] = [
     ComponentInfo {
         id: "table",
         group: Group::Many,
-        shows: "Items as rows, their pieces as columns.",
+        shows: "Items as rows, their pieces as columns. A click picks a row; rows drag into \
+                another order when the kind has a number piece named `order`.",
         takes: &[],
         use_for: "Many items told apart and compared by a few short pieces: a name, a status, a \
                   number, a link. What a kind with no picture gets when `as` is left out.",
@@ -34,7 +35,8 @@ pub(super) const ENTRIES: [ComponentInfo; 5] = [
     ComponentInfo {
         id: "gallery",
         group: Group::Many,
-        shows: "Items as thumbnails, one card each, with a caption.",
+        shows: "Items as thumbnails, one card each, with a caption. A click picks a card; \
+                cards drag into another order when the kind has a number piece named `order`.",
         takes: &[],
         use_for: "A kind with an image file piece, picked by eye. What a kind with a picture \
                   gets when `as` is left out.",

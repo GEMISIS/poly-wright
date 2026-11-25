@@ -1,4 +1,5 @@
-//! `ctl.copy`: a "Duplicate" button for an item.
+//! `ctl.copy`: a "Duplicate" button for an item, or with `rows: true` on
+//! a list, Duplicate in each row's own menu.
 //!
 //! It emits one `CopyItem` for each item its `item` names (a key, or what
 //! a `$selection` holds): into a new item, or onto the one `onto` names.
@@ -8,9 +9,17 @@
 //! `select` selection once the host confirms it
 //! ([`crate::PanelView::item_created`]); an item copied onto is selected
 //! at once.
+//!
+//! On a list's rows it draws no button: it asks the view for a menu on
+//! each row ([`ViewNeeds::duplicate`]) and copies the item whose menu was
+//! used ([`ViewResponse::duplicate`]) into a new one, selected the same
+//! way. A kind that takes no new items says so in the panel's banner,
+//! where a button would be off with the reason beside it.
 
 use egui::Ui;
+use panel_spec::catalog::COPY_ROWS;
 use panel_spec::slice::{CopyMap, ModelSlice, Mutation, MutationKind, SelectionValue, ViewState};
+use panel_spec::{ErrorCode, PackRef, PanelError, Where};
 use serde_json::{Map, Value};
 
 use crate::controls::{self, ButtonStyle};
@@ -19,6 +28,7 @@ use crate::pack::{ControllerPack, PackCx, PackOutput, PendingCreate, SelectionWr
 use crate::packs::invoke::select_first;
 use crate::packs::reason;
 use crate::prompt;
+use crate::view::{ViewNeeds, ViewResponse};
 
 /// `ctl.copy`.
 pub struct Copy;
@@ -41,13 +51,73 @@ fn names(cx: &PackCx<'_>, list: &str) -> Option<Vec<String>> {
     Some(names.map(str::to_owned).collect())
 }
 
+/// Whether `attached` offers Duplicate in each row's menu, in place of a
+/// button.
+fn in_rows(attached: &PackRef) -> bool {
+    attached.params.get(COPY_ROWS) == Some(&Value::Bool(true))
+}
+
+/// The copy of `from` the pack of `cx` makes: onto `onto`, else into a
+/// new item, carrying what its params say.
+fn copy_of(cx: &PackCx<'_>, from: &str, onto: Option<&String>) -> Mutation {
+    let map = cx.attached.params.get("map").cloned();
+    let map: CopyMap = map
+        .and_then(|map| serde_json::from_value(map).ok())
+        .unwrap_or_default();
+    Mutation::CopyItem {
+        from: from.to_owned(),
+        onto: onto.cloned(),
+        kind: cx.attached.param_str("kind").map(str::to_owned),
+        id: None,
+        fields: names(cx, "fields"),
+        parts: names(cx, "parts"),
+        links: names(cx, "links"),
+        map,
+        set: Map::new(),
+    }
+}
+
 impl ControllerPack for Copy {
     fn id(&self) -> &'static str {
         "ctl.copy"
     }
 
-    fn has_affordances(&self, _cx: &PackCx<'_>, _slice: &ModelSlice) -> bool {
-        true
+    fn configure(&self, attached: &PackRef, needs: &mut ViewNeeds) {
+        needs.duplicate |= in_rows(attached);
+    }
+
+    fn has_affordances(&self, cx: &PackCx<'_>, _slice: &ModelSlice) -> bool {
+        !in_rows(cx.attached)
+    }
+
+    fn handle_input(
+        &self,
+        cx: &PackCx<'_>,
+        _state: &mut ViewState,
+        _slice: &ModelSlice,
+        response: &ViewResponse,
+    ) -> PackOutput {
+        let mut out = PackOutput::default();
+        let asked = response.duplicate.as_ref().filter(|_| in_rows(cx.attached));
+        let Some(from) = asked else {
+            return out;
+        };
+        let kind = cx.attached.param_str("kind").unwrap_or(kind_of(from));
+        let policy = cx.host.kind_policy(kind);
+        if let Some(why) = refusal(policy, MutationKind::CreateItem, &humanize(kind)) {
+            let at = Where::new().component(cx.instance).pack(self.id());
+            let error = PanelError::new(ErrorCode::MutationNotPermitted, why)
+                .at(at)
+                .expected("a kind that takes new items");
+            out.errors.push(error);
+            return out;
+        }
+        out.mutations.push(copy_of(cx, from, None));
+        out.pending_create = Some(PendingCreate {
+            kind: kind.to_owned(),
+            select: cx.attached.param_str("select").map(str::to_owned),
+        });
+        out
     }
 
     fn affordances(
@@ -93,22 +163,8 @@ impl ControllerPack for Copy {
             if !(press.clicked() && missing.is_none()) {
                 return;
             }
-            let map = cx.attached.params.get("map").cloned();
-            let map: CopyMap = map
-                .and_then(|map| serde_json::from_value(map).ok())
-                .unwrap_or_default();
             for from in &items {
-                out.mutations.push(Mutation::CopyItem {
-                    from: from.clone(),
-                    onto: onto.clone(),
-                    kind: kind.map(str::to_owned),
-                    id: None,
-                    fields: names(cx, "fields"),
-                    parts: names(cx, "parts"),
-                    links: names(cx, "links"),
-                    map: map.clone(),
-                    set: Map::new(),
-                });
+                out.mutations.push(copy_of(cx, from, onto.as_ref()));
             }
             let select = cx.attached.param_str("select").map(str::to_owned);
             match (&onto, select) {

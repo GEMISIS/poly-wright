@@ -26,7 +26,8 @@
 //! and under each. A caption too long for its card runs onto a second
 //! line, and one cut even so reads whole on hover. The selected cards are
 //! highlighted, a click is reported (the item's key), and with
-//! `ctl.arrange` a card drags to a new place.
+//! `ctl.arrange` a card drags to a new place. With `ctl.copy` on its rows,
+//! a card's own menu (a right click) offers to duplicate its item.
 
 use egui::{Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::catalog::{CARDS_ITEMS, GALLERY_CARDS};
@@ -40,7 +41,8 @@ use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::{
-    RUNNING_BADGE, busy_items, drag_item, item_title, running_badge, thumbnail, thumbnail_shape,
+    RUNNING_BADGE, busy_items, drag_item, item_menu, item_title, running_badge, thumbnail,
+    thumbnail_shape,
 };
 
 /// The least a tile is wide.
@@ -327,6 +329,7 @@ impl ViewComponent for Gallery {
                                 out.hovered = Some(item.key.clone());
                             }
                             drag_item(ui, cx, state, &item.key, at, &response, &mut out);
+                            item_menu(cx, &item.key, &response, &mut out);
                         }
                     });
                     ui.add_space(gap);

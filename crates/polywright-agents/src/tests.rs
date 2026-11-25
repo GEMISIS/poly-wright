@@ -5431,7 +5431,8 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // place: view.diagram's `field` and what it says of ctl.text_edit,
     // which now sits on it as it does on a document.
     // And two hundred bytes for the two views a sprite and a tile set
-    // have of their own: an animation's `show`, and view.tile_set.
+    // have of their own (an animation's `show`, and view.tile_set), and
+    // for a copy offered in each row's own menu.
     assert!(guide.len() < 29_000, "{} bytes", guide.len());
     assert!(guide.contains("A screenplay takes `format: screenplay`"));
     assert!(guide.contains("`{items: [frame, {beat: $beat}]}` keeps the frames whose `beat`"));

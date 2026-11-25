@@ -9,11 +9,11 @@
 //! | `view-field-grid-unset-cells` | `view.field_grid` (rows leaving a number, a number with a default and a tick box unset) | `ctl.field_edit` |
 //! | `view-field-grid-where` | `view.field_grid` (links that take only some items: none held, two, one flagged) | `ctl.field_edit` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
-//! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
+//! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange`, `ctl.copy` (in each row's menu) |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
 //! | `view-table-unnamed` | `view.table` (themes led by a name none holds; defaults for unset fields) | — |
 //! | `view-table-files` | `view.table` (the project's files: path and size) | — |
-//! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
+//! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange`, `ctl.copy` (in each card's menu) |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
 //! | `view-text-doc-formats` | `view.text_doc` (a screenplay, Markdown and plain text, each headed by its field) | — |
 //! | `view-text-doc-empty` | `view.text_doc` (the same three with nothing written: the hint to write by, and the empty page) | `ctl.text_edit` |
@@ -370,7 +370,7 @@ pub fn scenes() -> Vec<Scene> {
         ),
         scene(
             "view-table-long",
-            "panel_id: issues\ntitle: \"Issues\"\nlayout: { single: list }\nselections:\n  issue: { kind: issue, cardinality: one, default: first }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [issue] }\n    props: { columns: [title, status, owner, points] }\n    controllers: [{ pack: ctl.select, into: issue }, ctl.arrange]\n".to_owned(),
+            "panel_id: issues\ntitle: \"Issues\"\nlayout: { single: list }\nselections:\n  issue: { kind: issue, cardinality: one, default: first }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [issue] }\n    props: { columns: [title, status, owner, points] }\n    controllers: [{ pack: ctl.select, into: issue }, ctl.arrange, { pack: ctl.copy, rows: true, select: issue }]\n".to_owned(),
         ),
         scene(
             "view-table-caption",
@@ -388,7 +388,7 @@ pub fn scenes() -> Vec<Scene> {
                 "Brand gallery",
                 "view.gallery",
                 "{ items: [brand_asset] }",
-                "    props: { asset: content, caption: title }\n    controllers: [ctl.arrange]\n",
+                "    props: { asset: content, caption: title }\n    controllers: [ctl.arrange, { pack: ctl.copy, rows: true }]\n",
             ),
         ),
         scene(

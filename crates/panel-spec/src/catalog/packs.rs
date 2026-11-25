@@ -403,37 +403,48 @@ pub fn packs() -> Vec<PackSpec> {
             "A Duplicate button, with no agent run: copies an item (item: a key or a $selection) \
              with its fields, links and its parts' files into a new item of its own name, selected \
              into select; onto: copies onto an item there is; kind: the new item's kind, when \
-             another; fields, parts, links: carry only those; map: their names on the target",
+             another; fields, parts, links: carry only those; map: their names on the target; \
+             rows: true, on a table or a gallery, puts it in each row's menu instead",
             &[],
             &[CopyItem],
             None,
-            object(
-                json!({
-                    "item": {
-                        "type": "string",
-                        "description": "The item copied: a key (kind/id) or a $selection"
-                    },
-                    "onto": {
-                        "type": "string",
-                        "description": "The item copied onto, a key or a $selection; a new \
-                                        item is made without it"
-                    },
-                    "kind": {
-                        "type": "string",
-                        "description": "The new item's kind, when it is not the copied item's"
-                    },
-                    "fields": carried("The fields carried"),
-                    "parts": carried("The parts carried, by slot"),
-                    "links": carried("The links carried"),
-                    "map": object(
-                        json!({"fields": renames(), "parts": renames(), "links": renames()}),
-                        &[],
-                    ),
-                    "select": {"type": "string"},
-                    "label": label
-                }),
-                &["item"],
-            ),
+            copy_params(json!({
+                "item": {
+                    "type": "string",
+                    "description": "The item copied: a key (kind/id) or a $selection"
+                },
+                super::COPY_ROWS: {
+                    "enum": [true],
+                    "description": "In place of item: each row's own menu (a right click) \
+                                    offers Duplicate for that row"
+                },
+                "onto": {
+                    "type": "string",
+                    "description": "The item copied onto, a key or a $selection; a new \
+                                    item is made without it"
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "The new item's kind, when it is not the copied item's"
+                },
+                "fields": carried("The fields carried"),
+                "parts": carried("The parts carried, by slot"),
+                "links": carried("The links carried"),
+                "map": object(
+                    json!({"fields": renames(), "parts": renames(), "links": renames()}),
+                    &[],
+                ),
+                "select": {"type": "string"},
+                "label": label
+            })),
         ))),
     ]
+}
+
+/// The copy pack's params schema over `properties`: what it copies is
+/// named one way, by `item` or by `rows`.
+fn copy_params(properties: Value) -> Value {
+    let mut schema = object(properties, &[]);
+    schema["anyOf"] = json!([{"required": ["item"]}, {"required": [super::COPY_ROWS]}]);
+    schema
 }

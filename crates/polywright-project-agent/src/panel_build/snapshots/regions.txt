@@ -60,9 +60,9 @@ areas:
 
 === components ===
 Many items, a list's `as`:
-- table: Items as rows, their pieces as columns. Use for: Many items told apart and compared by a few short pieces: a name, a status, a number, a link. What a kind with no picture gets when `as` is left out. Not for: Items best recognised by a picture (gallery), or filed under paths (tree).
+- table: Items as rows, their pieces as columns. A click picks a row; rows drag into another order when the kind has a number piece named `order`. Use for: Many items told apart and compared by a few short pieces: a name, a status, a number, a link. What a kind with no picture gets when `as` is left out. Not for: Items best recognised by a picture (gallery), or filed under paths (tree).
   Option show: The pieces shown as columns, in order. A file piece's column says whether the file is made, and a link's the names of the items linked. The piece that names the items leads the row when it is not among them.
-- gallery: Items as thumbnails, one card each, with a caption. Use for: A kind with an image file piece, picked by eye. What a kind with a picture gets when `as` is left out. Not for: A kind with no picture, or items compared by several values (table).
+- gallery: Items as thumbnails, one card each, with a caption. A click picks a card; cards drag into another order when the kind has a number piece named `order`. Use for: A kind with an image file piece, picked by eye. What a kind with a picture gets when `as` is left out. Not for: A kind with no picture, or items compared by several values (table).
   Option show: The first image file piece named is the thumbnail, and the first piece named that is no file is the caption.
 - tree: Items nested in folders that fold, by a path. Use for: Items filed under slash-separated paths, such as docs/guide/intro: files, sections of an outline, anything kept in folders. Not for: Items with no path, which would all sit at the top (table).
   Option show: The first text piece named holds each item's path.
@@ -79,6 +79,7 @@ Buttons:
 - command: A button that runs one of the project's commands, written `action: <command id>`. It sits above the panel, says "Run" and the command's name, and shows how the run went. Use for: Something the project runs: a build, a test, an export. Not for: Work an agent does (make).
   Option action: The id of the command, as the project's commands list it.
 - new: A button that makes a new item of a list's kind ("New note") and picks it. Every list has one without it being written; on a list `of` another kind the new item is linked to the picked item of that kind. Use for: Nothing to write: it comes with each list area. Not for: Making an item's content, which is an agent's work (make).
+- duplicate: Duplicate, in the menu of each row of a table and each card of a gallery (a right click): a new item like that one, with its values, its files and its links, picked once it is made. No agent runs. Use for: Nothing to write: it comes with each table and gallery. Not for: Making an item from nothing (new), or making its content, which is an agent's work (make).
 The project itself, each an area of its own:
 - live: The project running, as it is now. Written as the word `live`. Use for: A project that runs and can be watched: an app, a site, a simulation. Not for: One item's file (an item area shows it), or a page the project keeps (web).
 - web: A web page the project already has, written `web: <path>`. Use for: Something no other component shows, which the project has a page for: a report, a custom viewer, a dashboard. Not for: Anything a list or an item area can show. No page is made for it: the path must be a page that is there.

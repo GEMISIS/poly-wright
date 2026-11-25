@@ -283,6 +283,10 @@ pub const FRAMES_SHEET: &str = "sheet";
 /// The [`FRAMES_SHOW`] of the sheet over the frames played.
 pub const FRAMES_BOTH: &str = "both";
 
+/// The copy pack's param that puts Duplicate on each row of the list it
+/// is attached to, in the row's own menu, in place of a button.
+pub const COPY_ROWS: &str = "rows";
+
 /// The gallery prop saying what a card of a gallery bound to items is.
 pub const GALLERY_CARDS: &str = "cards";
 

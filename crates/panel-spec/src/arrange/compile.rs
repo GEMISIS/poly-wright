@@ -12,7 +12,9 @@ use serde_json::{Map, Value, json};
 use super::shown;
 use super::{Area, ArrangeKind, ArrangeModel, ArrangeProblem, Arrangement, LAYOUTS, NESTING};
 use crate::binding::{Binding, ItemRef, LogFilter, Source};
-use crate::catalog::{CARDS_ITEMS, Catalog, GALLERY_CARDS, LEAD_COLUMN, PART_LENGTH_COLUMN};
+use crate::catalog::{
+    CARDS_ITEMS, COPY_ROWS, Catalog, GALLERY_CARDS, LEAD_COLUMN, PART_LENGTH_COLUMN,
+};
 use crate::path;
 use crate::piece::{DataType, Piece, PieceSource};
 use crate::schema::{humanize, plural};
@@ -47,6 +49,19 @@ const NAMES: [&str; 2] = ["title", "name"];
 /// reads an item's title: with one of these (or its key) among its
 /// columns it puts no title in front.
 const TITLES: [&str; 4] = ["title", "name", "label", "summary"];
+
+/// The piece a kind keeps its items' places in: a number named this. The
+/// store lists a kind's items by it, so a list whose kind has it can be
+/// dragged into another order, and one whose kind has none can't.
+pub(super) const ORDER: &str = "order";
+
+/// Whether `kind` keeps its items' places: it has a number among its
+/// fields named [`ORDER`].
+fn is_ordered(kind: &ArrangeKind) -> bool {
+    kind.piece(ORDER).is_some_and(|piece| {
+        piece.source == PieceSource::Field && matches!(piece.data, DataType::Number { .. })
+    })
+}
 
 /// How a list is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -763,6 +778,20 @@ impl<'a> Build<'a> {
                     ("kind", Some(json!(kind.id))),
                     ("select", Some(json!(selection))),
                     (how.unwrap_or("link"), to),
+                ],
+            ));
+        }
+        // Rows and cards: each offers to duplicate its item, and they drag
+        // into another order when the kind keeps one.
+        if matches!(way, ListWay::Table | ListWay::Gallery) {
+            if is_ordered(kind) {
+                controllers.push(pack("ctl.arrange", [("field", Some(json!(ORDER)))]));
+            }
+            controllers.push(pack(
+                "ctl.copy",
+                [
+                    (COPY_ROWS, Some(json!(true))),
+                    ("select", Some(json!(selection))),
                 ],
             ));
         }

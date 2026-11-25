@@ -328,6 +328,9 @@ components:
       - pack: ctl.create
         kind: beat
         select: beat
+      - pack: ctl.copy
+        rows: true
+        select: beat
   - slot: beat_form
     component: view.field_grid
     bind:
@@ -379,6 +382,11 @@ components:
         kind: frame
         links:
           beat: $beat
+        select: frame
+      - pack: ctl.arrange
+        field: order
+      - pack: ctl.copy
+        rows: true
         select: frame
   - slot: frame_image
     component: view.image_canvas
@@ -1021,7 +1029,7 @@ fn a_list_picks_only_when_something_follows_its_pick() {
         &arrangement("{id: a, title: A, areas: [{list: beat}]}"),
         &model,
     );
-    assert_eq!(packs(part(&alone, "beat_list")), ["ctl.create"]);
+    assert_eq!(packs(part(&alone, "beat_list")), ["ctl.create", "ctl.copy"]);
     // A button that works on the picked frame follows it.
     let worked = compiled(
         &arrangement("{id: a, title: A, areas: [{list: frame}, {action: frame-artist}]}"),
@@ -1029,7 +1037,7 @@ fn a_list_picks_only_when_something_follows_its_pick() {
     );
     assert_eq!(
         packs(part(&worked, "frame_list")),
-        ["ctl.select", "ctl.create"]
+        ["ctl.select", "ctl.create", "ctl.arrange", "ctl.copy"]
     );
     // An item with no list of its kind is the first one.
     let item = compiled(
@@ -1040,6 +1048,79 @@ fn a_list_picks_only_when_something_follows_its_pick() {
         item.selections["frame"].default,
         crate::spec::SelectionDefault::First
     );
+}
+
+#[test]
+fn rows_drag_into_order_only_when_the_kind_keeps_one() {
+    let model = storyboard();
+    let listed = |model: &ArrangeModel, kind: &str, way: &str| {
+        let yaml =
+            format!("{{id: a, title: A, areas: [{{list: {kind}, as: {way}}}, {{item: {kind}}}]}}");
+        let spec = compiled(&arrangement(&yaml), model);
+        part(&spec, &format!("{kind}_list")).clone()
+    };
+    // A frame has a number named `order`: its table and its gallery drag,
+    // and what the drag writes is that piece.
+    for way in ["table", "gallery"] {
+        let frames = listed(&model, "frame", way);
+        assert_eq!(
+            packs(&frames),
+            ["ctl.select", "ctl.create", "ctl.arrange", "ctl.copy"],
+            "{way}"
+        );
+        assert_eq!(
+            frames.controllers[2].to_value(),
+            json!({"pack": "ctl.arrange", "field": "order"})
+        );
+    }
+    // A beat has none: nothing to drag by, so no drag.
+    for way in ["table", "gallery"] {
+        let beats = listed(&model, "beat", way);
+        assert_eq!(packs(&beats), ["ctl.select", "ctl.create", "ctl.copy"]);
+    }
+    // A piece named `order` that is no number, or a link, keeps no place.
+    let mut worded = storyboard();
+    worded.kinds[1].pieces[3] = text("order");
+    assert!(!packs(&listed(&worded, "frame", "table")).contains(&"ctl.arrange"));
+    let mut linked = storyboard();
+    linked.kinds[1].pieces[3] = link("order", "beat", false);
+    assert!(!packs(&listed(&linked, "frame", "table")).contains(&"ctl.arrange"));
+    // A tree, a timeline and a graph place their items by something else.
+    for way in ["tree", "timeline", "graph"] {
+        assert_eq!(
+            packs(&listed(&model, "frame", way)),
+            ["ctl.select", "ctl.create"],
+            "{way}"
+        );
+    }
+}
+
+#[test]
+fn each_row_of_a_table_or_a_gallery_offers_to_duplicate_its_item() {
+    let model = storyboard();
+    // Two lists of one kind each have their rows' menu, and the panel
+    // still passes its check: a row's menu is no second button.
+    let spec = compiled(
+        &arrangement(
+            "{id: a, title: A, layout: tabs, areas: [{list: beat}, {list: beat, as: gallery}, \
+             {item: beat}]}",
+        ),
+        &model,
+    );
+    for slot in ["beat_list", "beat_list_2"] {
+        let copy = part(&spec, slot).controllers.last().unwrap();
+        assert_eq!(
+            copy.to_value(),
+            json!({"pack": "ctl.copy", "rows": true, "select": "beat"}),
+            "{slot}"
+        );
+    }
+    // It names no selection to read, so it alone keeps no list picking.
+    let alone = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: beat}]}"),
+        &model,
+    );
+    assert!(!packs(part(&alone, "beat_list")).contains(&"ctl.select"));
 }
 
 #[test]
@@ -1099,7 +1180,7 @@ fn a_list_of_a_picked_item_lists_what_points_at_it_and_links_what_it_makes() {
     // The list follows the picked beat, so the beats' list picks.
     assert_eq!(
         packs(part(&spec, "beat_list")),
-        ["ctl.select", "ctl.create"]
+        ["ctl.select", "ctl.create", "ctl.copy"]
     );
     // A kind may point at its own: the beats under the picked one.
     let mut nested = storyboard();
