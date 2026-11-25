@@ -143,7 +143,6 @@ fn built_ins() -> Vec<SpecialistDefinition> {
         catalog.bug_filer,
         catalog.conflict_resolver,
         catalog.project_explorer,
-        catalog.job_deriver,
         catalog.model_designer,
     ]);
     all

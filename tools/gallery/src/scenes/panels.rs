@@ -57,8 +57,8 @@ components:
     controllers: [ctl.field_edit]
 "#;
 
-/// A diagram panel bound to a document under `docs/`, as a panel
-/// designer writes one: the document's fenced `mermaid` block drawn.
+/// A diagram panel bound to a document under `docs/`: the document's
+/// fenced `mermaid` block drawn.
 const DIAGRAM_DOC: &str = r#"
 panel_id: architecture-doc
 title: "Architecture"

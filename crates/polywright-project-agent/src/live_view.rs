@@ -33,8 +33,8 @@ pub(crate) const CODER: &str = "coder";
 /// waits for it.
 pub(crate) const LIVE_VIEW_CALL: &str = "live_view";
 
-/// The input that carries the protocol: the coder, investigator, scaffolder
-/// and panel designer declare it, and a project agent's graph gets it
+/// The input that carries the protocol: the coder, investigator, scaffolder,
+/// and item writer declare it, and a project agent's graph gets it
 /// declared when a task sends it.
 pub(crate) const LIVE_VIEW_PROTOCOL: &str = "live_view_protocol";
 
@@ -111,7 +111,6 @@ impl Service {
             live_view: true,
             items: Vec::new(),
             target: None,
-            new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
             animation: None,

@@ -74,8 +74,7 @@ pub(crate) fn agents(model: &Model) -> u32 {
 }
 
 /// Who is running, for the pill's tooltip, such as `Project Agent · coder
-/// (+2 sub-agents) · investigator`, with a panel designer's countdown
-/// (`panel_designer (+3 sub-agents), 2 of 4 panels left`).
+/// (+2 sub-agents) · investigator`.
 pub(crate) fn breakdown(turn_running: bool, tasks: &Tasks) -> String {
     let turn = turn_running.then(|| "Project Agent".to_string());
     let tasks = tasks

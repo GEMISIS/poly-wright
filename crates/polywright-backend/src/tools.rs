@@ -287,10 +287,6 @@ pub struct DispatchArgs {
     /// never after the words of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    /// For the panel designer: the ids of the new panels the task asks
-    /// for, which it may create; one new panel when there are none.
-    #[serde(default)]
-    pub new_panels: Vec<String>,
     /// What this task centres on, in words about the work ("the save
     /// dialog's layout"), beside the agent's own focus. Never folders, and
     /// never a fence: the agent still changes what the task needs.
@@ -393,9 +389,6 @@ pub struct FollowUpTaskArgs {
     /// [`DispatchArgs::live_view`].
     #[serde(default)]
     pub live_view: bool,
-    /// The new panels it asks for, as for [`DispatchArgs::new_panels`].
-    #[serde(default)]
-    pub new_panels: Vec<String>,
     /// For an agent installed in Leviath, inputs that replace the earlier
     /// task's of the same name; the rest carry on.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1278,7 +1271,6 @@ mod tests {
                 constraints: vec![],
                 acceptance: vec![],
                 live_view: false,
-                new_panels: Vec::new(),
                 inputs: Default::default(),
             }
         );
@@ -1501,7 +1493,6 @@ mod tests {
                 live_view: false,
                 items: vec![],
                 target: None,
-                new_panels: Vec::new(),
                 focus: None,
                 ambiguous: false,
                 animation: None,
@@ -1726,7 +1717,6 @@ mod tests {
             live_view: true,
             items: vec!["shot/opening".to_string()],
             target: Some("shot/opening".to_string()),
-            new_panels: vec!["level-editor".to_string()],
             focus: None,
             ambiguous: true,
             animation: Some(polywright_core::kind::animation::job::AnimationAsk {

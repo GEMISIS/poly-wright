@@ -19,8 +19,7 @@
 //! PolyWright never rewrites a project specialist's declared list except to
 //! append media fallbacks and re-partition a declared review stage.
 //!
-//! The stages that decide how the work goes (the panel designer's plan, the
-//! coder's discover and plan, project setup's plan, the agent creator's
+//! The stages that decide how the work goes (the coder's discover and plan, project setup's plan, the agent creator's
 //! study, the conflict resolver's resolve and review, and the investigator
 //! for a scope question) may ask the user with Leviath's `ask_user_choice`,
 //! `ask_user_text` and `ask_user_confirm`, under the ask policy in their
@@ -39,11 +38,6 @@
 //! held, its check held it to the plan's narrower rule, and the report
 //! called the build's rule a mistake and left the user a choice nobody
 //! asked them.
-//!
-//! The panel designer plans which panels serve the project's jobs, then
-//! fans out to one writer per panel, each a stage of its own graph, so
-//! nothing has to be installed for it either. Its writers' answers and its
-//! summary are checked against the schemas PolyWright adds here.
 //!
 //! Every output stage submits once and then ends its turn without a tool
 //! call: a model that keeps calling `submit_output` would otherwise keep the

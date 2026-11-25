@@ -110,6 +110,7 @@ pub(super) fn listed() -> AgentSummary {
     let agent = video_maker();
     AgentSummary {
         models_note: None,
+        update: None,
         id: agent.id,
         name: agent.name,
         description: agent.description,
@@ -224,6 +225,7 @@ fn built_in(stage: &mut Stage) {
     };
     let summary = AgentSummary {
         models_note: None,
+        update: None,
         id: "coder".to_string(),
         name: "Coder".to_string(),
         description: coder.description.clone(),

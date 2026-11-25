@@ -69,6 +69,7 @@ fn reviewer_listed() -> AgentSummary {
     let agent = reviewer();
     AgentSummary {
         models_note: None,
+        update: None,
         id: agent.id,
         name: agent.name,
         description: agent.description,
@@ -85,6 +86,7 @@ fn reviewer_listed() -> AgentSummary {
 fn coder() -> AgentSummary {
     AgentSummary {
         models_note: None,
+        update: None,
         id: "coder".to_string(),
         name: "Coder".to_string(),
         description: "Makes one code change with tests, on its own branch.".to_string(),

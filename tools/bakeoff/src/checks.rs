@@ -7,7 +7,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use panel_spec::arrange::context::{agents_text, kinds_text, panels_text};
-use panel_spec::arrange::{ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement, compile, decision};
+use panel_spec::arrange::{
+    ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement, compile, decision,
+};
 use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use serde_json::{Map, Value};
 
@@ -409,7 +411,11 @@ pub fn arrangement_model() -> ArrangeModel {
             piece(
                 "status",
                 DataType::Choice {
-                    values: vec!["to read".to_owned(), "reading".to_owned(), "read".to_owned()],
+                    values: vec![
+                        "to read".to_owned(),
+                        "reading".to_owned(),
+                        "read".to_owned(),
+                    ],
                 },
             ),
             piece("summary", DataType::LongText),
@@ -616,7 +622,7 @@ mod tests {
             options: Map::new(),
         };
         let found = check_component_choice(
-            r#"{"component": "text.code", "options": {"language": "sh"}}"#,
+            r#"{"component": "text.code", "options": {"language": "bash"}}"#,
             &DataType::LongText,
             &plain,
         );
@@ -698,7 +704,10 @@ mod tests {
         let model = arrangement_model();
         for kind in &model.kinds {
             let automatic = panel_spec::arrange::automatic(kind, &model);
-            let answer = format!("```json\n{}\n```", serde_json::to_string(&automatic).unwrap());
+            let answer = format!(
+                "```json\n{}\n```",
+                serde_json::to_string(&automatic).unwrap()
+            );
             let result = check_arrangement(&answer);
             assert_eq!(result.score, 1.0, "{}", result.detail);
         }
@@ -710,7 +719,10 @@ mod tests {
         assert!(check_arrangement("not json").failure.is_some());
         assert!(check_arrangement("{\"nothing\": 1}").failure.is_some());
         let listing = arrangement_listing();
-        assert!(listing.contains("source") && listing.contains("summarizer"), "{listing}");
+        assert!(
+            listing.contains("source") && listing.contains("summarizer"),
+            "{listing}"
+        );
     }
 
     #[test]

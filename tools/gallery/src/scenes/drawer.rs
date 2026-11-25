@@ -588,27 +588,27 @@ fn tasks_needs_you(stage: &mut Stage) {
     task_approval(stage);
 }
 
-/// The preview task, as the owner's example started it.
-fn preview_started(minutes_ago: u64) -> Message {
+/// The dark mode task, as the chat started it.
+fn dark_mode_started(minutes_ago: u64) -> Message {
     fixtures::message(
         Role::System,
         MessageContent::TaskStarted {
             task: TaskId("t5".to_string()),
-            specialist: "panel_designer".to_string(),
-            title: "App preview panel".to_string(),
+            specialist: "coder".to_string(),
+            title: "Dark mode".to_string(),
         },
         minutes_ago,
     )
 }
 
-/// The deploy task the user asked for while the preview was running.
+/// The deploy task the user asked for while dark mode was being added.
 fn deploy_started(minutes_ago: u64) -> Message {
     fixtures::message(
         Role::System,
         MessageContent::TaskStarted {
             task: TaskId("t6".to_string()),
-            specialist: "panel_designer".to_string(),
-            title: "AWS deploy panel".to_string(),
+            specialist: "coder".to_string(),
+            title: "AWS deploy script".to_string(),
         },
         minutes_ago,
     )
@@ -618,45 +618,41 @@ fn deploy_started(minutes_ago: u64) -> Message {
 /// runs, and gets an answer, and a second task, at once.
 fn chat_task_started(stage: &mut Stage) {
     let messages = vec![
-        text(
-            Role::User,
-            "Make a panel that previews the app while I work.",
-            6,
-        ),
+        text(Role::User, "Add a dark mode to the app.", 6),
         text(
             Role::Agent,
-            "Started a task for that: the panel designer is building an **App preview** panel \
-             that runs `npm run dev` and shows the page. I’ll keep you posted here, and you can \
+            "Started a task for that: the coder is adding a **Dark mode** that follows the \
+             system setting, with a switch in Settings. I’ll keep you posted here, and you can \
              keep going meanwhile.",
             6,
         ),
-        preview_started(6),
+        dark_mode_started(6),
         text(
             Role::User,
-            "Make a panel that lets me deploy to an AWS account.",
+            "Add a script that deploys the app to an AWS account.",
             2,
         ),
         text(
             Role::Agent,
-            "That’s separate from the preview, so it can run alongside it. I started an **AWS \
-             deploy** panel too; it won’t touch your AWS credentials without asking you first.",
+            "That’s separate from dark mode, so it can run alongside it. I started an **AWS \
+             deploy script** too; it won’t touch your AWS credentials without asking you first.",
             1,
         ),
         deploy_started(1),
     ];
-    let preview = fixtures::task(
+    let dark_mode = fixtures::task(
         "t5",
-        "App preview panel",
-        "panel_designer",
+        "Dark mode",
+        "coder",
         TaskStatus::Running {
-            stage: Some("Building the panel".to_string()),
+            stage: Some("Implementing".to_string()),
         },
         6,
     );
     let deploy = fixtures::task(
         "t6",
-        "AWS deploy panel",
-        "panel_designer",
+        "AWS deploy script",
+        "coder",
         TaskStatus::Running {
             stage: Some("Planning".to_string()),
         },
@@ -666,7 +662,7 @@ fn chat_task_started(stage: &mut Stage) {
         stage,
         Startup {
             messages,
-            tasks: vec![preview, deploy],
+            tasks: vec![dark_mode, deploy],
             workspace: fixtures::workspace(),
             ..Startup::default()
         },

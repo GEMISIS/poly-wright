@@ -9,8 +9,8 @@
 //! its links, its fields' schemas. A model handed back for revising is
 //! taken as it is: PolyWright tells the user what the review found and goes
 //! no further with it. A sound's or clip's length is held to `ceilings`,
-//! the most the models connected were seen to make, which the designer's
-//! desk carries ([`crate::limits`]). A model that adds kinds to a project
+//! the most the models connected were seen to make, which the model
+//! designer's desk carries ([`crate::limits`]). A model that adds kinds to a project
 //! that keeps some holds only the new ones, checked beside the project's,
 //! which the desk carries too ([`model_problems_beside`]).
 

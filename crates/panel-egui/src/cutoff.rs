@@ -6,9 +6,9 @@
 //! scrolling their own rows (tables, logs, trees, documents and code
 //! editors filling their room) never report: that is how they are meant to
 //! read. What is left is cut off, and [`cut_off`] lists it for the last
-//! frame drawn, with no model involved: tests assert it is empty, the
-//! gallery fails a scene that has any, and the designer's look step is
-//! told it in words ([`Cut::words`]).
+//! frame drawn, with no model involved: tests assert it is empty, and the
+//! gallery fails a scene that has any, saying each in words
+//! ([`Cut::words`]).
 //!
 //! A layout is sized by what its parts measured the frame before, so it
 //! settles over a few frames; each measure that moves says so, and

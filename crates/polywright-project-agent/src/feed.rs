@@ -329,8 +329,7 @@ impl Service {
     }
 
     /// Write `desk` for its run and declare the context tools on `graph`
-    /// for a run with `access`. What the panel designer's runs use too,
-    /// with their panels on the desk.
+    /// for a run with `access`.
     pub(crate) fn open_desk(
         &self,
         desk: &RunDesk,

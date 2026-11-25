@@ -193,7 +193,6 @@ fn a_follow_up_carries_its_inputs_and_takes_none_of_the_rest() {
         constraints: Vec::new(),
         acceptance: Vec::new(),
         live_view: false,
-        new_panels: Vec::new(),
         inputs: [("topic".to_string(), "spacing".to_string())].into(),
     };
     let conversation = unit

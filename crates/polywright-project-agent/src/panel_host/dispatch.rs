@@ -316,7 +316,6 @@ impl Service {
                 .as_ref()
                 .and(ask.slot.as_ref())
                 .and(ask.items.first().cloned()),
-            new_panels: Vec::new(),
             focus: None,
             ambiguous: false,
             animation: None,

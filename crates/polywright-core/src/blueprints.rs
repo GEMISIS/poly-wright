@@ -50,7 +50,7 @@ pub const SAVED_HEADER: &str = "# Saved from a PolyWright project agent. PolyWri
 pub const SHORT_DIGEST: usize = 12;
 
 /// The name the built-in specialist `id` is installed under, such as
-/// `polywright-coder` or `polywright-panel-designer`: Leviath takes
+/// `polywright-coder` or `polywright-panel-builder`: Leviath takes
 /// letters, digits, `.`, `_` and `-`, and PolyWright writes ids with `-`.
 pub fn blueprint_name(id: &str) -> String {
     let id: String = id

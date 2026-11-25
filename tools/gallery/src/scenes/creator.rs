@@ -39,7 +39,6 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             workspace_paused_for_starting_setup,
         ),
-        Scene::app("setup-panels", Launch::Creator, creation_panels),
         Scene::app("start-no-model", Launch::Project, no_key),
         Scene::app("planning-plan-parts", Launch::Creator, plan_parts),
         Scene::app("start-welcome", Launch::Creator, welcome),
@@ -422,36 +421,6 @@ fn failed(stage: &mut Stage) {
     stage.settle();
 }
 
-/// The panel designer fanning out after the scaffold landed: the Panels
-/// step building three panels in parallel, and the bar counting the designer
-/// and its builders.
-fn creation_panels(stage: &mut Stage) {
-    proposal(stage);
-    let mut designer = fixtures::task(
-        "t_panels",
-        "Design the starting panels",
-        "panel_designer",
-        polywright_core::TaskStatus::Running {
-            stage: Some("build".to_string()),
-        },
-        1,
-    );
-    designer.sub_agents = 3;
-    stage.emit(Event::TaskUpdated(Box::new(designer)));
-    progress(
-        stage,
-        vec![
-            (CreationStep::SaveConfig, StepState::Done, None),
-            (CreationStep::Scaffold, StepState::Done, None),
-            (
-                CreationStep::Panels,
-                StepState::Running,
-                Some("Building 3 panels"),
-            ),
-        ],
-    );
-}
-
 fn finished(stage: &mut Stage) {
     generating(stage);
     progress(
@@ -472,37 +441,25 @@ fn finished(stage: &mut Stage) {
 /// what was done, what is left, and the one action that carries it on.
 fn paused(stage: &mut Stage) {
     common::answer(stage, Startup::default());
-    resumed(stage, StepState::Pending);
+    resumed(stage);
     // Its panels had not started: they are withheld, and it pauses there.
     stage.emit(Event::CreationPaused(SetupPause::ReadBack));
     stage.settle();
 }
 
-/// A project opened again with its panel designer still running, and
-/// opened past the card: when the designer ends, the review after it
-/// waits, and the workspace says setting up is paused, with the action.
+/// A project opened again before its panels were made, and opened past
+/// the card: the workspace says setting up is paused, with the action.
 fn workspace_paused(stage: &mut Stage) {
     common::answer(stage, Startup::default());
-    resumed(stage, StepState::Running);
+    resumed(stage);
     stage.click("Open the project");
-    stage.emit(Event::CreationProgress(CreationProgress {
-        step: CreationStep::Panels,
-        state: StepState::Done,
-        detail: Some("4 panels".to_string()),
-        retries: Vec::new(),
-    }));
     stage.emit(Event::CreationPaused(SetupPause::ReadBack));
     stage.settle();
 }
 
-/// What the Jobs step says while a starting setup whose copy was kept is
-/// not in the project.
-const JOBS_LANDABLE: &str = "Land the starting setup's kept copy from its task if you want it, \
-    then continue setting up to work the commands out.";
-
 /// A new project whose scaffolder failed in this session (issue #326):
-/// setting up stops before the project's commands, says why, and offers
-/// Continue setting up; the Jobs step says how it goes on.
+/// setting up stops before the project's panels, says why, and offers
+/// Continue setting up.
 fn paused_for_starting_setup(stage: &mut Stage) {
     generating(stage);
     progress(
@@ -518,8 +475,7 @@ fn paused_for_starting_setup(stage: &mut Stage) {
                 ),
                 Some("failed"),
             ),
-            (CreationStep::Jobs, StepState::Pending, Some(JOBS_LANDABLE)),
-            (CreationStep::GapReview, StepState::Pending, None),
+            (CreationStep::Panels, StepState::Pending, None),
         ],
     );
     stage.emit(Event::CreationPaused(SetupPause::StartingSetup));
@@ -541,9 +497,7 @@ fn workspace_paused_for_starting_setup(stage: &mut Stage) {
             Some("4 of 6 made; still designing Composer, Sprite Artist"),
         ),
         (CreationStep::Scaffold, StepState::Done, Some(landing)),
-        (CreationStep::Jobs, StepState::Pending, Some(JOBS_LANDABLE)),
         (CreationStep::Panels, StepState::Pending, None),
-        (CreationStep::GapReview, StepState::Pending, None),
     ];
     stage.emit(Event::CreationResumed {
         mode: CreatorMode::NewProject,
@@ -565,16 +519,14 @@ fn workspace_paused_for_starting_setup(stage: &mut Stage) {
     stage.settle();
 }
 
-/// Setting up picked back up after PolyWright closed, its panels at
-/// `panels`.
-fn resumed(stage: &mut Stage, panels: StepState) {
+/// Setting up picked back up after PolyWright closed, its panels not yet
+/// made.
+fn resumed(stage: &mut Stage) {
     let steps = [
         (CreationStep::SaveConfig, StepState::Done, None),
         (CreationStep::Agents, StepState::Done, Some("6 agents")),
         (CreationStep::Scaffold, StepState::Done, None),
-        (CreationStep::Jobs, StepState::Done, Some("5 jobs")),
-        (CreationStep::Panels, panels, None),
-        (CreationStep::GapReview, StepState::Pending, None),
+        (CreationStep::Panels, StepState::Pending, None),
     ];
     stage.emit(Event::CreationResumed {
         mode: CreatorMode::NewProject,

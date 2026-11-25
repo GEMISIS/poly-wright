@@ -125,8 +125,8 @@ fn rows() -> Vec<AgentBlueprint> {
             false,
         ),
         agent(
-            "polywright-panel-designer",
-            "Panel designer",
+            "polywright-panel-builder",
+            "Panel builder",
             BlueprintState::Outdated,
             false,
         ),

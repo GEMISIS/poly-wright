@@ -19,7 +19,7 @@ use polywright_testkit::wait_until;
 use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
-use super::designer::finish;
+use super::following::finish;
 use super::setup_kit::{latest, started};
 use super::support::*;
 use crate::creator::KIND_FOLDERS;
@@ -360,7 +360,7 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         "id": "enemies", "title": "Bestiary", "layout": "columns",
         "areas": [{"list": "enemy"}, {"item": "enemy"}]
     });
-    crate::tests::designer::finish(&h, &build, TaskStatus::Succeeded, &answer.to_string());
+    crate::tests::following::finish(&h, &build, TaskStatus::Succeeded, &answer.to_string());
     let made = h.message("the panel's card", &|content| {
         matches!(content, MessageContent::PanelMade(_))
     });

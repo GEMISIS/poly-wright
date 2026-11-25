@@ -33,7 +33,7 @@ use crate::panel_host::tests::wait_for;
 use crate::pieces::tests::sprite_artist;
 use crate::tasks::Caller;
 use crate::tests::animation::animator;
-use crate::tests::designer::{finish, record};
+use crate::tests::following::{finish, record};
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 

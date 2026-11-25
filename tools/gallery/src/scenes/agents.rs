@@ -90,6 +90,7 @@ fn route() -> ModelRoute {
 fn built_in() -> Vec<AgentSummary> {
     let agent = |id: &str, name: &str, description: &str, read_only: bool| AgentSummary {
         models_note: None,
+        update: None,
         stages: Vec::new(),
         id: id.to_string(),
         name: name.to_string(),
@@ -133,6 +134,7 @@ pub(super) const PICKED: &str = "Picked for each file from the models you set up
 pub(super) fn media_editor() -> AgentSummary {
     AgentSummary {
         models_note: Some(PICKED.to_string()),
+        update: None,
         stages: Vec::new(),
         id: "media-editor".to_string(),
         name: "Media editor".to_string(),
@@ -156,6 +158,7 @@ fn made() -> Vec<AgentSummary> {
     vec![
         AgentSummary {
             models_note: None,
+            update: None,
             stages: Vec::new(),
             id: "mesh-checker".to_string(),
             name: "Mesh checker".to_string(),
@@ -171,6 +174,7 @@ fn made() -> Vec<AgentSummary> {
         },
         AgentSummary {
             models_note: None,
+            update: None,
             stages: Vec::new(),
             id: "thumbnailer".to_string(),
             name: "Thumbnail maker".to_string(),

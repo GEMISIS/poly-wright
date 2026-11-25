@@ -41,7 +41,7 @@ fn with_panel(unit: &Unit, id: &str) {
     let root = &unit.rig.project.root;
     let path = panel::panel_path(root, panel::PanelStorage::Committed, id);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, crate::tests::designer::spec(id, id)).unwrap();
+    std::fs::write(path, crate::tests::following::spec(id, id)).unwrap();
 }
 
 #[test]

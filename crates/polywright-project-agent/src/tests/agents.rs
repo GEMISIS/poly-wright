@@ -12,7 +12,7 @@ use polywright_core::store::StateStore;
 use polywright_core::{Command, Event, Subject, TaskId};
 use serde_json::json;
 
-use super::designer::running_in;
+use super::following::running_in;
 use super::support::*;
 use crate::agents::NOT_STOPPED;
 

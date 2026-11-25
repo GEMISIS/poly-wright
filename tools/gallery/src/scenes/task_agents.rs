@@ -1,4 +1,4 @@
-//! A task's Agents tree, in its details in the drawer: a panel designer's
+//! A task's Agents tree, in its details in the drawer: a project agent's
 //! Planner and Builder, the Builder's workers and theirs, one worker open
 //! on what it handed in and the end of its log.
 
@@ -81,8 +81,8 @@ fn tree_scene(stage: &mut Stage) {
     let task = TaskId("t1".to_string());
     let mut record = fixtures::task(
         "t1",
-        "Panels for magic-game-demo",
-        "panel_designer",
+        "Docs pages for the release",
+        "docs-writer",
         TaskStatus::Running {
             stage: Some("build".to_string()),
         },
@@ -102,12 +102,12 @@ fn tree_scene(stage: &mut Stage) {
     });
     stage.settle();
     stage.click("Tasks, 1 running");
-    stage.click("Panels for magic-game-demo");
+    stage.click("Docs pages for the release");
     stage.click("roadmap");
     let log = [
-        "read_files src/panels/roadmap.json",
-        "checking bindings against roadmap.csv",
-        "3 columns bound: status, owner, due",
+        "read_files docs/roadmap.md",
+        "checking its links against roadmap.csv",
+        "3 sections written: status, owner, due",
         "verify: schema check started",
     ]
     .join("\n");
@@ -124,7 +124,7 @@ fn tree_scene(stage: &mut Stage) {
         task,
         run: "w1".to_string(),
         detail: Ok(AgentDetail {
-            output: Some("Built **Roadmap**: a board of milestones by status.".to_string()),
+            output: Some("Wrote **Roadmap**: the milestones by status.".to_string()),
             output_cut: false,
             log,
         }),

@@ -3,7 +3,6 @@
 //! else runs, and every way into the proposal window or the panel designer
 //! is closed.
 
-use polywright_backend::AgentCatalog;
 use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
@@ -16,7 +15,7 @@ use super::*;
 use crate::tests::creator::{
     accept_proposal, creator_rig, finished, progress, start_creator, step,
 };
-use crate::tests::designer::finish;
+use crate::tests::following::finish;
 use crate::tests::kinds::with_story;
 use crate::tests::support::*;
 
@@ -71,12 +70,7 @@ fn a_new_project_s_kinds_each_get_their_own_panel_and_nothing_else_runs() {
                    "fields": [{"name": "title", "type": "string"}],
                    "folder": "enemies"}]
     });
-    let mut rig = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, game)])]).with_lander();
-    // A job deriver in the catalog changes nothing: no jobs are worked out.
-    rig.catalog = AgentCatalog {
-        job_deriver: jobs_catalog().job_deriver,
-        ..catalog()
-    };
+    let rig = creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, game)])]).with_lander();
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A platformer");
@@ -214,11 +208,7 @@ fn a_setup_begun_through_its_jobs_is_carried_on_without_them() {
     // Its kinds get their panels once the user continues, and it ends.
     let mut record = crate::tests::resume::handed_over(None, true);
     record.jobs_first = true;
-    let mut rig = crate::tests::resume::resumable(&record, &[], Vec::new());
-    rig.catalog = AgentCatalog {
-        job_deriver: jobs_catalog().job_deriver,
-        ..catalog()
-    };
+    let rig = crate::tests::resume::resumable(&record, &[], Vec::new());
     with_story(&rig);
     let mut h = rig.start();
     crate::tests::resume::reopen(&mut h);
