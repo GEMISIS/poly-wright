@@ -1,19 +1,28 @@
 //! The components that show a value that is no text and no file. Each is
 //! a field of its item's form.
 
-use super::{ComponentInfo, FIELD_EMPTY, FORM, Group, Takes};
+use super::{ComponentInfo, FIELD_EMPTY, FORM, Group, OptionInfo, OptionKind, Takes};
+
+/// How a choice's values are offered.
+const AS: OptionInfo = OptionInfo {
+    name: "as",
+    about: "Whether its values are a row of segments to press, all in view, or a dropdown.",
+    kind: OptionKind::Choice,
+    choices: &["segmented", "dropdown"],
+    default: "segmented for up to four values, a dropdown for more",
+};
 
 /// The value components.
-pub(super) const ENTRIES: [ComponentInfo; 7] = [
+pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "choice",
         group: Group::Piece,
-        shows: "One of a fixed set of values, as a dropdown.",
+        shows: "One of a fixed set of values: a row of segments for a few, a dropdown for more.",
         takes: &[Takes::Choice],
         use_for: "A status, a category, a type.",
         not_for: "Several values at once (tags).",
-        empty: FIELD_EMPTY,
-        options: &[],
+        empty: "Its values with none picked.",
+        options: &[AS],
         edits: true,
         draws: FORM,
     },
@@ -54,6 +63,42 @@ pub(super) const ENTRIES: [ComponentInfo; 7] = [
         draws: FORM,
     },
     ComponentInfo {
+        id: "date",
+        group: Group::Piece,
+        shows: "A day, or a day and a time, typed as year-month-day and read in words.",
+        takes: &[Takes::Date],
+        use_for: "When something is due, happened, was recorded or goes out.",
+        not_for: "A length of time or a place in an order (number).",
+        empty: FIELD_EMPTY,
+        options: &[],
+        edits: true,
+        draws: FORM,
+    },
+    ComponentInfo {
+        id: "color",
+        group: Group::Piece,
+        shows: "A color: a swatch that opens a picker, beside its hex value.",
+        takes: &[Takes::Color],
+        use_for: "A color something is drawn, lit, printed or marked in.",
+        not_for: "One of a few named values (choice).",
+        empty: FIELD_EMPTY,
+        options: &[],
+        edits: true,
+        draws: FORM,
+    },
+    ComponentInfo {
+        id: "url",
+        group: Group::Piece,
+        shows: "A web address that opens when pressed.",
+        takes: &[Takes::Url],
+        use_for: "A page, a source, a reference or a listing on the web.",
+        not_for: "An item of the project (link), or a file the project keeps (file).",
+        empty: FIELD_EMPTY,
+        options: &[],
+        edits: true,
+        draws: FORM,
+    },
+    ComponentInfo {
         id: "link",
         group: Group::Piece,
         shows: "The items of another kind this one points at, picked from that kind's items.",
@@ -80,7 +125,7 @@ pub(super) const ENTRIES: [ComponentInfo; 7] = [
     ComponentInfo {
         id: "data",
         group: Group::Piece,
-        shows: "A structured value, shown as it is.",
+        shows: "A structured value, read as a tree that opens level by level.",
         takes: &[Takes::Data],
         use_for: "A value no other component edits.",
         not_for: "Anything a person edits by hand.",

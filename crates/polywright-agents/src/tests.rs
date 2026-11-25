@@ -451,6 +451,10 @@ fn every_project_agent_tool_matches_its_argument_type() {
         polywright_backend::tools::PieceType::List,
         polywright_backend::tools::PieceType::Rows,
         polywright_backend::tools::PieceType::Data,
+        polywright_backend::tools::PieceType::Date,
+        polywright_backend::tools::PieceType::DateTime,
+        polywright_backend::tools::PieceType::Color,
+        polywright_backend::tools::PieceType::Url,
         polywright_backend::tools::PieceType::Link,
         polywright_backend::tools::PieceType::File,
     ]);
@@ -5423,7 +5427,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // each frame's `beat`) with the button that makes one; a gallery of
     // one item's tiles; and a view for a file no other view shows, which
     // was left off the panel.
-    assert!(guide.len() < 28_600, "{} bytes", guide.len());
+    // And two hundred bytes for a diagram whose source is written in
+    // place: view.diagram's `field` and what it says of ctl.text_edit,
+    // which now sits on it as it does on a document.
+    assert!(guide.len() < 28_800, "{} bytes", guide.len());
     assert!(guide.contains("A screenplay takes `format: screenplay`"));
     assert!(guide.contains("`{items: [frame, {beat: $beat}]}` keeps the frames whose `beat`"));
     assert!(guide.contains("`{pack: ctl.create, kind: frame, links: {beat: $beat}}`"));

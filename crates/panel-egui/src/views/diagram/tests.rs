@@ -1,5 +1,5 @@
 use egui::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 use super::*;
@@ -277,4 +277,157 @@ fn empty_pending_and_wrong_slices_say_so() {
             .query_by_label("view.diagram cannot show a list of items")
             .is_some()
     );
+}
+
+/// A plan whose `flow` field holds `source`, with a pack that edits it.
+fn written(source: &str) -> ViewBench {
+    let slice = ModelSlice::Item {
+        item: item("note", "plan", json!({"name": "Plan", "flow": source})),
+    };
+    let mut bench = ViewBench::new(slice).props(json!({"field": "flow"}));
+    bench.needs = ViewNeeds {
+        edits: true,
+        text_field: Some("flow".to_owned()),
+        ..ViewNeeds::default()
+    };
+    bench
+}
+
+type Bench = egui_kittest::Harness<'static, ViewBench>;
+
+fn node(harness: &Bench, label: &str) -> bool {
+    harness
+        .query_by_role_and_label(Role::Button, label)
+        .is_some()
+}
+
+fn edits(harness: &Bench) -> Vec<crate::view::FieldEdit> {
+    harness
+        .state()
+        .responses
+        .iter()
+        .flat_map(|response| response.edits.clone())
+        .collect()
+}
+
+const TWO: &str = "flowchart TD\nA[Alpha] --> B[Beta]";
+
+#[test]
+fn a_diagram_that_can_be_written_has_its_drawing_and_its_source_on_two_tabs() {
+    use crate::tests::Inputs;
+    let mut harness = view_harness(Diagram, written(TWO), wide());
+    let tabs: Vec<String> = harness
+        .query_all_by_role(Role::Tab)
+        .map(|tab| tab.accesskit_node().label().unwrap_or_default())
+        .collect();
+    assert_eq!(tabs, MODES);
+    // It opens drawn, with no box.
+    assert!(node(&harness, "Alpha") && node(&harness, "Beta"));
+    assert!(harness.text_input(TWO).is_none());
+    // Its source is a box to write in, the drawing under it.
+    harness.get_by_role_and_label(Role::Tab, "Source").click();
+    harness.run_ok();
+    harness.run_ok();
+    assert!(harness.text_input(TWO).is_some());
+    assert!(node(&harness, "Alpha"));
+    // What is typed is drawn before it is saved.
+    harness.get_text_input(TWO).focus();
+    harness.run_ok();
+    harness.get_text_input(TWO).type_text("\nB --> C[Gamma]");
+    harness.run_ok();
+    assert!(node(&harness, "Gamma"));
+    assert!(edits(&harness).is_empty());
+    // Leaving the box commits it, once.
+    harness.get_by_role_and_label(Role::Tab, "Diagram").click();
+    harness.run_ok();
+    harness.run_ok();
+    let made = edits(&harness);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].item, "note/plan");
+    assert_eq!(made[0].path, "/flow");
+    assert_eq!(made[0].value, json!(format!("{TWO}\nB --> C[Gamma]")));
+}
+
+#[test]
+fn a_source_that_stops_being_a_chart_says_why_and_keeps_the_last_drawing() {
+    use crate::tests::Inputs;
+    let mut bench = written(TWO);
+    bench.state = json!({"mode": 1});
+    let mut harness = view_harness(Diagram, bench, wide());
+    assert!(node(&harness, "Alpha"));
+    harness.get_text_input(TWO).focus();
+    harness.run_ok();
+    harness.get_text_input(TWO).type_text("\nB --> ");
+    harness.run_ok();
+    // What is wrong is said under the box, and the chart that could be
+    // drawn stays under that.
+    assert!(harness.query_by_label_contains(CANT_DRAW).is_some());
+    assert!(harness.query_by_label(LAST_GOOD).is_some());
+    assert!(node(&harness, "Alpha") && node(&harness, "Beta"));
+    // Finished, it is drawn again and nothing is said.
+    let broken = format!("{TWO}\nB --> ");
+    harness.get_text_input(&broken).type_text("C[Gamma]");
+    harness.run_ok();
+    assert!(harness.query_by_label_contains(CANT_DRAW).is_none());
+    assert!(harness.query_by_label(LAST_GOOD).is_none());
+    assert!(node(&harness, "Gamma"));
+
+    // A stored source that is no chart, with none drawn before it, says
+    // why and draws nothing, on either tab.
+    for mode in [0, 1] {
+        let mut bench = written("not a diagram at all");
+        bench.state = json!({"mode": mode});
+        let harness = view_harness(Diagram, bench, wide());
+        assert!(
+            harness.query_by_label_contains(CANT_DRAW).is_some(),
+            "{mode}"
+        );
+        assert!(harness.query_by_label(LAST_GOOD).is_none(), "{mode}");
+    }
+}
+
+#[test]
+fn an_empty_diagram_opens_on_its_source_and_says_how_one_is_written() {
+    let harness = view_harness(Diagram, written(""), wide());
+    assert!(harness.query_by_label(NO_DIAGRAM).is_some());
+    let painted = harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == SOURCE_HINT)
+    });
+    assert!(painted);
+    // What its piece says to write comes first.
+    let bench = written("").props(json!({"field": "flow", "hint": "Draw the level's flow"}));
+    let harness = view_harness(Diagram, bench, wide());
+    let painted = harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == "Draw the level's flow")
+    });
+    assert!(painted);
+    // Moving to another item's diagram drops the first one's draft and its
+    // last drawing, and keeps the tab.
+    let mut state = json!({"mode": 1, "base": {"key": "note/other", "field": "flow"}, "good": TWO});
+    crate::views::text_doc::rebase(&mut state, &json!({"key": "note/plan", "field": "flow"}));
+    assert_eq!(
+        state,
+        json!({"mode": 1, "base": {"key": "note/plan", "field": "flow"}})
+    );
+}
+
+#[test]
+fn a_diagram_nothing_edits_or_that_may_not_change_is_only_drawn() {
+    // No pack that edits: no tabs.
+    let mut bench = written(TWO);
+    bench.needs = ViewNeeds::default();
+    let harness = view_harness(Diagram, bench, wide());
+    assert!(node(&harness, "Alpha"));
+    assert_eq!(harness.query_all_by_role(Role::Tab).count(), 0);
+    // An item that may not be edited: the same.
+    let mut item = item("note", "plan", json!({"flow": TWO}));
+    item.policy = panel_spec::EditPolicy::Locked;
+    let mut bench = ViewBench::new(ModelSlice::Item { item }).props(json!({"field": "flow"}));
+    bench.needs = ViewNeeds {
+        edits: true,
+        ..ViewNeeds::default()
+    };
+    let harness = view_harness(Diagram, bench, wide());
+    assert!(node(&harness, "Alpha"));
+    assert_eq!(harness.query_all_by_role(Role::Tab).count(), 0);
 }

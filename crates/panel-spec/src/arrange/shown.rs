@@ -27,8 +27,9 @@ use crate::shape::{self, Shape};
 pub(super) enum Takes {
     /// The item, told which text field to show (`field`), and editing it.
     TextField,
-    /// The text field's value alone.
-    TextValue,
+    /// The item, told which text field to draw (`field`) and editing it,
+    /// under what the piece is called.
+    DrawnText,
     /// The file in the piece's slot.
     File,
     /// The file in the piece's slot, told what the piece is called
@@ -57,7 +58,7 @@ impl Surface {
     /// Whether it shows text someone writes at length: a document or a
     /// diagram, of a text field.
     pub(super) fn is_document(self) -> bool {
-        matches!(self.takes, Takes::TextField | Takes::TextValue)
+        matches!(self.takes, Takes::TextField | Takes::DrawnText)
     }
 }
 
@@ -78,11 +79,11 @@ const DOC: Surface = Surface {
     over: None,
 };
 
-/// A diagram drawn from a text field.
+/// A diagram drawn from a text field, its source written in place.
 const DIAGRAM: Surface = Surface {
     view: "view.diagram",
-    takes: Takes::TextValue,
-    packs: &["ctl.navigate"],
+    takes: Takes::DrawnText,
+    packs: &["ctl.text_edit", "ctl.navigate"],
     over: None,
 };
 
@@ -153,7 +154,7 @@ const MODEL: Surface = Surface {
 };
 
 /// Every component a piece may choose, with what draws it.
-pub(super) const COMPONENTS: [(&str, Draw); 21] = [
+pub(super) const COMPONENTS: [(&str, Draw); 24] = [
     ("text.line", Draw::Form),
     ("text.area", Draw::Form),
     ("text.doc", Draw::Surface(DOC)),
@@ -171,6 +172,9 @@ pub(super) const COMPONENTS: [(&str, Draw); 21] = [
     ("tags", Draw::Form),
     ("number", Draw::Form),
     ("toggle", Draw::Form),
+    ("date", Draw::Form),
+    ("color", Draw::Form),
+    ("url", Draw::Form),
     ("link", Draw::Form),
     ("rows", Draw::Form),
     ("text.list", Draw::Form),
@@ -250,7 +254,7 @@ fn listed(table: &[(&str, Surface)], name: &str) -> Option<Surface> {
 /// file surface a file its view takes.
 fn fits(surface: Surface, piece: &Piece, catalog: &Catalog) -> bool {
     match (surface.takes, &piece.data) {
-        (Takes::TextField | Takes::TextValue, _) => is_text_field(piece),
+        (Takes::TextField | Takes::DrawnText, _) => is_text_field(piece),
         (Takes::MapFile, DataType::File { .. }) => true,
         (Takes::File | Takes::NamedFile, DataType::File { accepts, .. }) => {
             let file = Shape::asset(first_type(accepts));
@@ -287,10 +291,53 @@ pub(super) fn draw(piece: &Piece, catalog: &Catalog) -> Draw {
     Draw::Surface(fitting.unwrap_or(FILE))
 }
 
+/// The component a piece drawn as a field of its item's form is shown by,
+/// with its options: the one it chose, when that is a form's and can show
+/// the piece's data ([`super::described::check`]), else the one its data
+/// gets when nobody chooses. It is what the form is told
+/// ([`crate::catalog::FIELDS_SHOWN`]), so it draws that component and not
+/// what the field's schema alone would get. `None` only for data no
+/// component of a form shows.
+pub(super) fn in_form(piece: &Piece) -> Option<Value> {
+    let form = |id: &str| COMPONENTS.contains(&(id, Draw::Form));
+    let chosen = piece.shown.as_ref().filter(|shown| {
+        form(&shown.component) && super::described::check(&piece.data, shown).is_ok()
+    });
+    if let Some(shown) = chosen {
+        return Some(serde_json::json!(shown));
+    }
+    let fitting = super::described::candidates(&piece.data);
+    let default = fitting.iter().find(|info| form(info.id));
+    default.map(|info| serde_json::json!({"component": info.id}))
+}
+
+/// The component whose text is code, and the view's prop that says which
+/// language it is in.
+const CODE: (&str, &str) = ("text.code", "language");
+/// The language of code that says none: plain text, in the fixed-width
+/// face, with nothing coloured.
+pub const NO_LANGUAGE: &str = "text";
+
 /// The options `piece` set for its component that `view` takes as props:
 /// the ones the view declares, whose value fits, and that name nothing of
-/// the kind (compiling sets those itself). Any other is dropped.
+/// the kind (compiling sets those itself). Any other is dropped. Code that
+/// names no language is told it has none ([`NO_LANGUAGE`]): a view told no
+/// language at all reads its text as prose.
 pub(super) fn options(piece: &Piece, view: &str, catalog: &Catalog) -> Map<String, Value> {
+    let mut props = declared_options(piece, view, catalog);
+    let code = piece
+        .shown
+        .as_ref()
+        .is_some_and(|shown| shown.component == CODE.0);
+    if code && view == DOC.view {
+        let language = props.entry(CODE.1.to_owned());
+        language.or_insert_with(|| Value::from(NO_LANGUAGE));
+    }
+    props
+}
+
+/// The options of `piece` that `view` declares as props.
+fn declared_options(piece: &Piece, view: &str, catalog: &Catalog) -> Map<String, Value> {
     let declared = catalog
         .component(view)
         .and_then(|view| view.props.get("properties"))

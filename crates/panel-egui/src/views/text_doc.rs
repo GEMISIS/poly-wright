@@ -20,12 +20,13 @@
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
-use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
+use egui::{Margin, Rect, Stroke, Ui, vec2};
+use panel_spec::arrange::NO_LANGUAGE;
 use panel_spec::catalog::SECTION;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem, SlicePart};
 use serde_json::{Value, json};
 
-use crate::controls::{self, settled};
+use crate::controls::{self, Rows, settled};
 use crate::fields::{humanize, lookup};
 use crate::mdparse::{self, Block, Span};
 use crate::states;
@@ -61,20 +62,20 @@ pub fn open_mode(text: &str, writing: bool) -> u64 {
 pub struct TextDoc;
 
 /// The text to show, and where it lives, if it can be edited.
-struct Source {
+pub(crate) struct Source {
     /// The text.
-    text: String,
+    pub(crate) text: String,
     /// The item and JSON Pointer to edit, when it is a field of an item.
-    target: Option<(String, String)>,
+    pub(crate) target: Option<(String, String)>,
     /// The field it is, by name, when it is one.
     field: Option<String>,
     /// The kind of the item it is a field of, when the slice says.
     kind: Option<String>,
     /// Whether the item's edit policy permits editing it.
-    permitted: bool,
+    pub(crate) permitted: bool,
     /// Identifies where the text lives, so a draft is dropped when the
     /// view moves to another item or field.
-    base: Value,
+    pub(crate) base: Value,
     /// For a project file read as an item, the SHA-256 of the file as it
     /// is now: an edit saves its whole text, from that version.
     file: Option<String>,
@@ -107,58 +108,65 @@ fn file_sha(item: &SliceItem) -> Option<String> {
 /// The extensions of files that are prose, shown as Markdown.
 pub const PROSE: [&str; 7] = ["md", "markdown", "mdx", "txt", "text", "rst", "adoc"];
 
-/// Whether `slice` is a project file of code (or data): one read as an
-/// item (`file/<path>`) whose name has an extension, not prose's
-/// ([`PROSE`]).
-fn is_code_file(slice: &ModelSlice) -> bool {
-    let Some(path) = file_path(slice) else {
-        return false;
-    };
+/// The extension of the project file of code (or data) `slice` is: one
+/// read as an item (`file/<path>`) whose name has an extension, not
+/// prose's ([`PROSE`]). `None` for anything else.
+fn code_extension(slice: &ModelSlice) -> Option<String> {
+    let path = file_path(slice)?;
     let name = path.rsplit('/').next().unwrap_or(path);
-    let ext = name
-        .rsplit_once('.')
-        .map(|(stem, ext)| (stem, ext.to_ascii_lowercase()));
-    ext.is_some_and(|(stem, ext)| !stem.is_empty() && !PROSE.contains(&ext.as_str()))
+    let (stem, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    (!stem.is_empty() && !PROSE.contains(&ext.as_str())).then_some(ext)
 }
 
-/// How a document reads (code, or what its `format` prop says).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The language `slice`'s text is code in, which it is colored by
+/// ([`crate::highlight`]): what its `language` prop says, else the
+/// extension of a file of code. `None` for text that is no code.
+fn language_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
+    let said = props.str("language").map(str::to_owned);
+    said.or_else(|| code_extension(slice))
+}
+
+/// How a document reads: as code, or in the format its `format` prop
+/// names ([`formats`]).
+#[derive(Debug, Clone, Copy)]
 pub enum Format {
     /// Code, as written, in mono on a well.
     Code,
-    /// Markdown (the default).
-    Markdown,
-    /// As written, wrapped.
-    Plain,
-    /// Plain screenplay text, laid out as a script page
-    /// ([`crate::screenplay`]).
-    Screenplay,
+    /// Text laid out by one of the formats a document can be read in:
+    /// Markdown (the default), plain text, a screenplay, or one a host
+    /// added.
+    Text(TextFormat),
 }
 
 impl Format {
     /// How `slice` reads with `props`: code with a `language` or for a
     /// file of code, else as `format` says.
     fn of(slice: &ModelSlice, props: &Props<'_>) -> Self {
-        if props.str("language").is_some() || is_code_file(slice) {
+        if language_of(slice, props).is_some() {
             return Self::Code;
         }
-        match props.str("format") {
-            Some("plain") => Self::Plain,
-            Some("screenplay") => Self::Screenplay,
-            _ => Self::Markdown,
-        }
+        Self::Text(formats::of(props.str("format")))
     }
 
-    /// Whether it is written in mono: code, and a screenplay, whose
-    /// lines are told apart by where they stand.
+    /// Whether it is code.
+    fn is_code(self) -> bool {
+        matches!(self, Self::Code)
+    }
+
+    /// Whether it is written in mono: code, and a format whose lines are
+    /// told apart by where they stand (a screenplay).
     fn mono(self) -> bool {
-        matches!(self, Self::Code | Self::Screenplay)
+        match self {
+            Self::Code => true,
+            Self::Text(format) => format.mono,
+        }
     }
 }
 
 /// Where `slice` keeps its text, or `None` if it has none; of an item,
 /// in `field` when it names one.
-fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
+pub(crate) fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
     match slice {
         ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => {
             let field = field
@@ -216,9 +224,17 @@ fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
     }
 }
 
-/// The text `slice` holds (for a view that shows it another way).
-pub fn text_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
-    source(slice, props.str("field")).map(|source| source.text)
+/// Start `state` again when the view moved to the text at `base` (another
+/// item or field): its draft is that text's alone. The tab chosen is the
+/// view's, and is kept.
+pub(crate) fn rebase(state: &mut ComponentState, base: &Value) {
+    let chosen = state.get("mode").and_then(Value::as_u64);
+    if state.get("base") != Some(base) {
+        *state = json!({"base": base});
+        if let Some(chosen) = chosen {
+            state["mode"] = json!(chosen);
+        }
+    }
 }
 
 /// What a text's kind says of it.
@@ -316,19 +332,15 @@ impl ViewComponent for TextDoc {
         let editable = cx.needs.edits && source.permitted && source.target.is_some();
         // The tab chosen is the view's, kept through a save and from one
         // item to the next; a draft is its item's and field's.
+        rebase(state, &source.base);
         let chosen = state.get("mode").and_then(Value::as_u64);
-        if state.get("base") != Some(&source.base) {
-            *state = json!({"base": source.base});
-            if let Some(chosen) = chosen {
-                state["mode"] = json!(chosen);
-            }
-        }
         // With no tab chosen, a piece of an item's area that has something
         // is read and an empty one written; one being written here stays
         // so once saved. Code, and a document a panel places by itself,
         // open where they are written.
         let format = Format::of(slice, props);
-        let piece = props.str(SECTION).is_some() && format != Format::Code;
+        let language = language_of(slice, props);
+        let piece = props.str(SECTION).is_some() && !format.is_code();
         let writing = state.get(WRITING).is_some() || !piece;
         let mode = chosen.unwrap_or(open_mode(&source.text, writing));
         if editable || label.is_some() {
@@ -355,7 +367,13 @@ impl ViewComponent for TextDoc {
             // run 13's Godot Build & Code).
             let rows = ui.text_style_height(&egui::TextStyle::Monospace) * controls::TEXT_ROWS;
             crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + rows);
-            let look = (format.mono(), hint.unwrap_or(WRITE_HERE));
+            let look = Look {
+                mono: format.mono(),
+                placeholder: hint.unwrap_or(WRITE_HERE),
+                rows: Rows::of(props.value("rows")),
+                language: language.as_deref(),
+                fill: cx.fill,
+            };
             return edit(ui, cx, &source, target, look, state);
         }
         if source.text.trim().is_empty() {
@@ -363,10 +381,11 @@ impl ViewComponent for TextDoc {
             return ViewResponse::default();
         }
         let read = |ui: &mut Ui| match format {
-            Format::Code => code_block(ui, cx.theme, &source.text),
-            Format::Markdown => markdown(ui, cx.theme, &source.text),
-            Format::Plain => plain(ui, cx.theme, &source.text),
-            Format::Screenplay => script::screenplay(ui, cx.theme, &source.text),
+            Format::Code => {
+                let language = language.as_deref().unwrap_or(NO_LANGUAGE);
+                code_in(ui, cx.theme, &source.text, language);
+            }
+            Format::Text(format) => (format.draw)(ui, cx, &source.text),
         };
         // Filling its pane, a document grows: it needs a few lines and
         // scrolls its own past the pane's height.
@@ -398,16 +417,22 @@ impl ViewComponent for TextDoc {
 /// shown), while a save of its own landing under a newer draft leaves
 /// the draft be; and, for a file, once the file moved under a draft no
 /// longer being typed into: that draft was saved and refused, and what
-/// was refused is kept by the host to settle. With `mono` it is edited
-/// in mono, and empty it says `placeholder`.
-fn edit(
+/// was refused is kept by the host to settle. How it looks is `look`'s.
+pub(crate) fn edit(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     source: &Source,
     (item, path): (String, String),
-    (mono, placeholder): (bool, &str),
+    look: Look<'_>,
     state: &mut ComponentState,
 ) -> ViewResponse {
+    let Look {
+        mono,
+        placeholder,
+        rows,
+        language,
+        fill,
+    } = look;
     let mut out = ViewResponse::default();
     let id = cx.id.with("edit");
     let typing = ui.memory(|memory| memory.has_focus(id));
@@ -435,10 +460,21 @@ fn edit(
     if mono {
         ui.style_mut().override_font_id = Some(cx.theme.mono());
     }
-    // In a slot of its own, the editor is the slot's height.
-    let response = match cx.fill {
-        true => controls::text_area_filling(ui, id, placeholder, &mut text),
-        false => controls::text_field(ui, id, "", placeholder, true, &mut text),
+    // In a slot of its own, the editor is the slot's height. Code is
+    // colored as it is typed, as it is where it is read.
+    let response = match (language, fill) {
+        (Some(language), fill) => {
+            let theme = cx.theme;
+            let mut painter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
+                let laid = crate::highlight::layout(ui.ctx(), text.as_str(), language, theme);
+                let mut job = (*laid).clone();
+                job.wrap.max_width = width;
+                ui.fonts_mut(|fonts| fonts.layout_job(job))
+            };
+            controls::code_area(ui, id, placeholder, (rows, fill), &mut text, &mut painter)
+        }
+        (None, true) => controls::text_area_filling(ui, id, placeholder, &mut text),
+        (None, false) => controls::text_area(ui, id, ("", placeholder), rows, &mut text),
     };
     if response.changed() {
         if state.get("draft").is_none() {
@@ -468,8 +504,28 @@ fn edit(
     out
 }
 
+/// How the box a document is written in looks.
+pub(crate) struct Look<'a> {
+    /// Whether it is written in mono.
+    pub(crate) mono: bool,
+    /// What it says while it is empty.
+    pub(crate) placeholder: &'a str,
+    /// How tall it is, where it does not fill its pane.
+    pub(crate) rows: Rows,
+    /// The language it is colored by as it is typed, when it is code.
+    pub(crate) language: Option<&'a str>,
+    /// Whether it takes the height left in its pane.
+    pub(crate) fill: bool,
+}
+
 /// Source in mono, on the inset background, wrapped to the room.
 pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
+    code_in(ui, theme, code, NO_LANGUAGE);
+}
+
+/// Source in `language`, in mono on the inset background, each part in
+/// the color of what it is ([`crate::highlight`]), wrapped to the room.
+pub fn code_in(ui: &mut Ui, theme: &Theme, code: &str, language: &str) {
     egui::Frame::NONE
         .fill(theme.inset)
         .stroke(Stroke::new(1.0, theme.hairline))
@@ -477,10 +533,8 @@ pub fn code_block(ui: &mut Ui, theme: &Theme, code: &str) {
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let text = egui::RichText::new(code)
-                .font(theme.mono())
-                .color(theme.text);
-            ui.add(egui::Label::new(text).wrap());
+            let laid = crate::highlight::layout(ui.ctx(), code, language, theme);
+            ui.add(egui::Label::new(laid).wrap());
         });
 }
 
@@ -492,8 +546,10 @@ pub fn plain(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.add(egui::Label::new(text).wrap());
 }
 
-/// Rendered Markdown.
-pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
+/// Rendered Markdown, for the view drawing with `cx`: a fenced `mermaid`
+/// block is drawn as the chart it is ([`fenced_diagram`]).
+pub fn markdown(ui: &mut Ui, cx: &ViewCx<'_>, source: &str) {
+    let theme = cx.theme;
     let blocks = parsed(ui.ctx(), source);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -502,7 +558,7 @@ pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
             if index > 0 && matches!(block, Block::Heading(..)) {
                 ui.add_space(theme.gap);
             }
-            ui.push_id(index, |ui| self::block(ui, theme, block));
+            ui.push_id(index, |ui| self::block(ui, cx, index, block));
         }
     });
 }
@@ -529,8 +585,51 @@ pub fn parsed(ctx: &egui::Context, source: &str) -> Arc<Vec<Block>> {
     })
 }
 
-/// One block.
-fn block(ui: &mut Ui, theme: &Theme, block: &Block) {
+/// The tallest a chart is drawn in the flow of a document; a taller one
+/// scrolls in that.
+pub const FENCE_MOST: f32 = 360.0;
+
+/// A fenced `mermaid` block of a document, drawn as its chart in the flow
+/// of the text, no taller than [`FENCE_MOST`]; as its source, like any
+/// other fenced block, when it is no chart that can be drawn. `index` is
+/// its place among the document's blocks: each chart pans by itself.
+fn fenced_diagram(ui: &mut Ui, cx: &ViewCx<'_>, index: usize, code: &str) {
+    let Ok(chart) = pipeui_graph::parse(code) else {
+        code_block(ui, cx.theme, code);
+        return;
+    };
+    let id = cx.id.with(("fence", index));
+    let needs = crate::view::ViewNeeds::default();
+    let inner = ViewCx {
+        theme: cx.theme,
+        host: cx.host,
+        id,
+        needs: &needs,
+        selected: &[],
+        empty_hint: cx.empty_hint,
+        region: None,
+        playback: cx.playback,
+        linked: None,
+        fill: false,
+        alone: false,
+        screen: None,
+        kind: cx.kind,
+    };
+    // Where it is panned to is kept while the panel is open, not saved.
+    let mut state: Value = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+    let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(FENCE_MOST)
+        .show(ui, |ui| {
+            crate::views::flow::draw(ui, &inner, &chart, &keys, &mut state);
+        });
+    ui.data_mut(|data| data.insert_temp(id, state));
+}
+
+/// One block, the `index`th of its document.
+fn block(ui: &mut Ui, cx: &ViewCx<'_>, index: usize, block: &Block) {
+    let theme = cx.theme;
     let body = theme.font(theme.body_size);
     match block {
         Block::Paragraph(spans) => runs(ui, theme, spans, &body),
@@ -544,7 +643,8 @@ fn block(ui: &mut Ui, theme: &Theme, block: &Block) {
         }
         Block::Bullet(spans) => item(ui, theme, "-", spans),
         Block::Numbered(number, spans) => item(ui, theme, number, spans),
-        Block::Code(code) | Block::Diagram(code) => code_block(ui, theme, code),
+        Block::Code(code) => code_block(ui, theme, code),
+        Block::Diagram(code) => fenced_diagram(ui, cx, index, code),
         Block::Quote(spans) => {
             let shown = egui::Frame::NONE
                 .inner_margin(Margin {
@@ -670,7 +770,7 @@ fn job(
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
     for span in spans {
-        let mut format = TextFormat::simple(font.clone(), theme.text);
+        let mut format = egui::TextFormat::simple(font.clone(), theme.text);
         let text = match span {
             Span::Code(code) => {
                 format.font_id = egui::FontId::monospace(font.size - 1.0);
@@ -698,7 +798,10 @@ fn job(
     job
 }
 
+pub mod formats;
 mod script;
+
+pub use formats::TextFormat;
 
 #[cfg(test)]
 mod tests;

@@ -263,6 +263,9 @@ fn property_of(data: &DataType) -> Map<String, Value> {
         DataType::TextList => json!({"type": "array", "items": {"type": "string"}}),
         DataType::Rows => json!({"type": "array", "items": {"type": "object"}}),
         DataType::Data => json!({"type": "object"}),
+        DataType::Date { .. } | DataType::Color | DataType::Url => {
+            json!({"type": "string", "format": piece::format_of(data)})
+        }
         _ => json!({"type": "string"}),
     };
     property.as_object().cloned().unwrap_or_default()

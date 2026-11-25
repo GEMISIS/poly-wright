@@ -116,6 +116,7 @@ pub use described::{
     BUILDER_GROUPS, ComponentInfo, Group, OptionInfo, OptionKind, Takes, candidates,
     candidates_text, check, choices_text, component, components_text, described, drawn, grouped,
 };
+pub use shown::NO_LANGUAGE;
 
 /// The layouts an arrangement, or an area that nests, may have.
 pub const LAYOUTS: [&str; 3] = ["columns", "rows", "tabs"];

@@ -149,6 +149,41 @@ pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
     }
 }
 
+/// The languages a piece of code may say it is written in, each one the
+/// renderer colors but the first, which is no language: plain text in the
+/// fixed-width face. (A project file is read by its extension, whatever
+/// that is.)
+pub const CODE_LANGUAGES: [&str; 24] = [
+    "text",
+    "bash",
+    "c",
+    "cpp",
+    "csharp",
+    "css",
+    "diff",
+    "gdscript",
+    "go",
+    "haskell",
+    "html",
+    "java",
+    "javascript",
+    "json",
+    "lua",
+    "makefile",
+    "markdown",
+    "php",
+    "python",
+    "ruby",
+    "rust",
+    "sql",
+    "xml",
+    "yaml",
+];
+
+/// The prop of a form (`view.field_grid`, `view.item_card`) that says which
+/// component each of its fields' pieces chose.
+pub const FIELDS_SHOWN: &str = "shown";
+
 /// The ways `view.text_doc` reads its text (its `format` prop), the
 /// default first.
 pub const TEXT_FORMATS: [&str; 3] = ["markdown", "plain", "screenplay"];
@@ -158,7 +193,24 @@ pub fn components() -> Vec<ComponentSpec> {
     let none = empty_object_schema;
     let fields = || {
         object(
-            json!({"fields": named_list("field", "The fields shown, of the bound kind")}),
+            json!({
+                "fields": named_list("field", "The fields shown, of the bound kind"),
+                FIELDS_SHOWN: {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                            "component": {"type": "string", "minLength": 1},
+                            "options": {"type": "object"}
+                        },
+                        "required": ["component"],
+                        "additionalProperties": false
+                    },
+                    "description": "Set by an arrangement's item area: the component each \
+                                    field's piece chose, by the field's name, with its options. \
+                                    A field it leaves out is drawn by what its schema says"
+                }
+            }),
             &[],
         )
     };
@@ -268,6 +320,17 @@ pub fn components() -> Vec<ComponentSpec> {
                         "maxLength": 200,
                         "description": "What its empty text says to write (default: the \
                                         field's own hint in its kind)"
+                    },
+                    "rows": {
+                        "type": "object",
+                        "properties": {
+                            "min": {"type": "integer", "minimum": 1},
+                            "max": {"type": "integer", "minimum": 1}
+                        },
+                        "additionalProperties": false,
+                        "description": "How many lines tall the box it is written in is, \
+                                        where it has no pane of its own to fill: it starts at \
+                                        min and grows to max, then scrolls (default 4 to 14)"
                     }
                 }),
                 &[],
@@ -350,9 +413,12 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.diagram",
-            "A Mermaid diagram",
-            one_of(vec![Shape::Document, Shape::asset("text/*")]),
-            none(),
+            "A Mermaid diagram, drawn; with ctl.text_edit, its source to write beside it",
+            one_of(vec![Shape::Document, record(), Shape::asset("text/*")]),
+            object(
+                json!({"field": named("field:text", "The text field drawn")}),
+                &[],
+            ),
             &[NodeSet],
             true,
         ),

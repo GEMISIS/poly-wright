@@ -406,12 +406,12 @@ fn a_piece_is_shown_by_what_it_chose_when_that_can_show_it() {
             "script",
             "",
             Some(1),
-            vec![shown(long(), "text.code", json!({"language": 3}))],
+            vec![shown(long(), "text.area", json!({"rows": {"min": 3}}))],
         )],
         ..ArrangeModel::default()
     };
     assert_eq!(
         kinds_text(&model),
-        "script (1 item)\n  body: long text -> text.code (language: 3)"
+        "script (1 item)\n  body: long text -> text.area (rows: {\"min\":3})"
     );
 }

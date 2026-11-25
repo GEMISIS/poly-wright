@@ -71,6 +71,10 @@ fn a_new_kind_is_made_with_every_shape_of_piece() {
                 piece("ideas", PieceType::List),
                 piece("table", PieceType::Rows),
                 piece("extra", PieceType::Data),
+                piece("shoot_day", PieceType::Date),
+                piece("call_time", PieceType::DateTime),
+                piece("grade", PieceType::Color),
+                piece("reference_page", PieceType::Url),
                 PieceArg {
                     kind: Some("character".to_owned()),
                     many: true,
@@ -94,7 +98,8 @@ fn a_new_kind_is_made_with_every_shape_of_piece() {
         said,
         "Made the kind Beat. Its pieces: name (short text), screenplay (long text), minutes \
          (number), order (whole number), done (yes or no), act (choice), moods (tags), ideas \
-         (list of lines), table (rows), extra (data), cast (links), reference (any file), \
+         (list of lines), table (rows), extra (data), shoot_day (date), call_time (date and \
+         time), grade (color), reference_page (web address), cast (links), reference (any file), \
          mood_board (image file). It has a panel of its own, \"beat\"."
     );
     let beat = kind_of(&unit, "beat");

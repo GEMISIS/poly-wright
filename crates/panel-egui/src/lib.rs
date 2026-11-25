@@ -40,6 +40,7 @@ pub mod cutoff;
 pub mod enforce;
 pub mod fields;
 pub mod fit;
+pub mod highlight;
 pub mod host;
 pub mod mdparse;
 pub mod media;
@@ -54,6 +55,7 @@ pub mod selection;
 pub mod states;
 pub mod texture;
 pub mod theme;
+pub mod values;
 pub mod view;
 pub mod views;
 

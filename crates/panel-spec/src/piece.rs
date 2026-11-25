@@ -80,6 +80,16 @@ pub enum DataType {
     Rows,
     /// Any other structured value.
     Data,
+    /// A day, kept as text (`2026-11-24`); with `time`, a day and a time
+    /// of day (`2026-11-24T14:30`).
+    Date {
+        /// Whether it has a time of day.
+        time: bool,
+    },
+    /// A color, kept as text (`#3366cc`).
+    Color,
+    /// A web address, kept as text.
+    Url,
     /// A file.
     File {
         /// The mime patterns the file may have, such as `image/*`.
@@ -113,6 +123,10 @@ impl DataType {
             Self::Link { many: false, .. } => "link".to_owned(),
             Self::Rows => "rows".to_owned(),
             Self::Data => "data".to_owned(),
+            Self::Date { time: false } => "date".to_owned(),
+            Self::Date { time: true } => "date and time".to_owned(),
+            Self::Color => "color".to_owned(),
+            Self::Url => "web address".to_owned(),
             Self::File { accepts, many, .. } => {
                 let family = file_family(accepts);
                 match many {
@@ -331,10 +345,11 @@ pub fn data_type(property: &Value) -> DataType {
     let type_name = property.get("type").and_then(Value::as_str);
     let items = property.get("items");
     match type_name {
-        Some("string") => match ref_kind(property) {
-            Some(kind) => DataType::Link { kind, many: false },
-            None if is_long(property) => DataType::LongText,
-            None => DataType::ShortText,
+        Some("string") => match (ref_kind(property), formatted(property)) {
+            (Some(kind), _) => DataType::Link { kind, many: false },
+            (None, Some(data)) => data,
+            (None, None) if is_long(property) => DataType::LongText,
+            (None, None) => DataType::ShortText,
         },
         Some("number") => DataType::Number { whole: false },
         Some("integer") => DataType::Number { whole: true },
@@ -362,6 +377,35 @@ pub fn data_type(property: &Value) -> DataType {
         }
         _ => DataType::Data,
     }
+}
+
+/// The `format` a string property has for each shape of data that is kept
+/// as text in one set way: a day, a day and a time, a color, a web
+/// address. A kind's schema is written with them, and read by them.
+pub const FORMATS: [(&str, DataType); 4] = [
+    ("date", DataType::Date { time: false }),
+    ("date-time", DataType::Date { time: true }),
+    ("color", DataType::Color),
+    ("uri", DataType::Url),
+];
+
+/// The shape of data a string property's `format` says it holds
+/// ([`FORMATS`]); `None` for any other format, and for none.
+fn formatted(property: &Value) -> Option<DataType> {
+    let format = property.get("format").and_then(Value::as_str)?;
+    FORMATS
+        .iter()
+        .find(|(known, _)| *known == format)
+        .map(|(_, data)| data.clone())
+}
+
+/// The `format` a string property that holds `data` is written with
+/// ([`FORMATS`]); `None` for data that is kept another way.
+pub fn format_of(data: &DataType) -> Option<&'static str> {
+    FORMATS
+        .iter()
+        .find(|(_, known)| known == data)
+        .map(|(format, _)| *format)
 }
 
 /// The kind a `format` of `ref:<kind>` names: `Some(None)` for a ref to any
