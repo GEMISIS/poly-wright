@@ -20,7 +20,7 @@ use super::kinds::{artist_graph, brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
 use crate::panels::PANEL_DESIGNER;
-use crate::starting::{AGENTS_HEADING, FIX_PROPOSAL, NOTHING_CAN};
+use crate::starting::{FIX_PROPOSAL, NOTHING_CAN};
 
 /// A model on `acme`, not set up, that speaks.
 fn voice() -> ModelInfo {
@@ -171,7 +171,7 @@ fn accepted_story() -> (Harness, String) {
 }
 
 #[test]
-fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_them() {
+fn a_story_project_keeps_its_kinds_and_designs_its_agents() {
     let (mut h, prompt) = accepted_story();
 
     // The creator heard which content a model the user can reach makes.
@@ -286,8 +286,7 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
         narrator.instructions
     );
 
-    // The panel designer waits for the agents: one it planned a button for
-    // before it was saved would be rejected.
+    // No panel designer runs: each kind has a panel of its own.
     h.sync();
     assert!(of(&h, PANEL_DESIGNER).is_empty());
     let artist = designing(&h, "Storyboard artist");
@@ -308,54 +307,8 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
         };
         answer(&h, &designing(&h, name), failed, "");
     }
-    h.rig.backend.wait_started(5);
-
-    // Once they are made or could not be, it plans from the kinds, the
-    // agents and the workflow, with room for an editor per stage.
-    let designer = &of(&h, PANEL_DESIGNER)[0];
-    let kinds = input(designer, "kinds");
-    assert!(kinds.contains("- shot fields: {"), "{kinds}");
-    assert!(kinds.contains(AGENTS_HEADING), "{kinds}");
-    // The agent it plans buttons for is saved, no longer being set up.
-    assert!(
-        kinds.contains(
-            "- storyboard-artist (Storyboard artist): consumes character; produces shot (its \
-             frame)"
-        ),
-        "{kinds}"
-    );
-    assert!(!kinds.contains("(being set up)"), "{kinds}");
-    let workflow = input(designer, "workflow");
-    assert!(workflow.contains("- export the cut: timeline -> timeline, by a command: ffmpeg"));
-    // The agents in the workflow stand as they do now: the one made plainly,
-    // the ones that failed as not available, with the steps they were to do.
-    assert!(
-        workflow.contains(
-            "- storyboard-artist (Storyboard artist): consumes character; produces shot (its \
-             frame): Draws each shot's frame."
-        ),
-        "{workflow}"
-    );
-    assert!(
-        workflow.contains(
-            "- drafter (Drafter): consumes shot; produces clip (its video) (not available: its \
-             setup failed): Drafts each clip."
-        ),
-        "{workflow}"
-    );
-    assert!(
-        workflow.contains(
-            "- draft each clip: shot -> clip, by the agent drafter (not available: its setup \
-             failed)"
-        ),
-        "{workflow}"
-    );
-    assert!(
-        workflow.contains("- draw each shot: character -> shot, by the agent storyboard-artist\n"),
-        "{workflow}"
-    );
-    assert!(!workflow.contains("being set up"), "{workflow}");
-    assert!(input(designer, "scope").contains("at most 6"));
+    h.sync();
+    assert!(of(&h, PANEL_DESIGNER).is_empty());
     h.stop();
 }
 

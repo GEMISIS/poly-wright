@@ -179,6 +179,16 @@ fn merge_question(args: &MergeItemsArgs) -> Question {
 /// names no text type of its own.
 pub(crate) const TEXT_TYPES: [&str; 2] = ["text/markdown", "text/plain"];
 
+/// The application types PolyWright's editor edits as text.
+pub(crate) const APP_TEXT_TYPES: [&str; 6] = [
+    "application/json",
+    "application/toml",
+    "application/xml",
+    "application/yaml",
+    "application/x-yaml",
+    "application/javascript",
+];
+
 /// The Project Agent, as the actor of the changes its tools make.
 pub(crate) fn project_agent() -> Actor {
     Actor::Agent {
@@ -478,8 +488,7 @@ impl Service {
             return Err(format!("A {kind} has no part {:?}.", text.slot));
         };
         let own = slot.accepts.iter().filter(|pattern| {
-            let text =
-                pattern.starts_with("text/") || crate::gaps::TEXT_TYPES.contains(&pattern.as_str());
+            let text = pattern.starts_with("text/") || APP_TEXT_TYPES.contains(&pattern.as_str());
             text && !pattern.ends_with('*')
         });
         // The slot's own text type (a data format such as JSON is one),

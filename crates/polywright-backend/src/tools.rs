@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 mod batch;
 mod kind;
-mod proposal;
+mod suggest_panel;
 pub use batch::*;
 pub use kind::*;
-pub use proposal::*;
+pub use suggest_panel::*;
 
 /// Read a file inside the project.
 pub const READ_FILE: &str = "read_file";
@@ -802,25 +802,6 @@ pub struct CopyNames {
     pub links: BTreeMap<String, String>,
 }
 
-/// Change a panel's spec in place, by a diff: attach a pack, rebind a
-/// component, retitle it. Checked against the catalog and the model before
-/// it is saved, and kept as a version, so it can be undone.
-pub const EDIT_PANEL: &str = "edit_panel";
-
-/// Arguments of [`EDIT_PANEL`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EditPanelArgs {
-    /// The panel's id.
-    pub id: String,
-    /// A JSON Merge Patch of its spec: each key replaces the spec's, a
-    /// null removes one, an object merges into the one there.
-    #[serde(default)]
-    pub patch: Option<serde_json::Value>,
-    /// What the change is, in a few words, for its version.
-    #[serde(default)]
-    pub summary: String,
-}
-
 /// Propose where an output waiting in the inbox goes: the item it belongs
 /// to. The user still accepts it.
 pub const PLACE_OUTPUT: &str = "place_output";
@@ -1255,10 +1236,6 @@ mod tests {
 
     #[test]
     fn the_model_tools_take_their_arguments() {
-        let edit: EditPanelArgs =
-            serde_json::from_value(json!({"id": "p", "patch": {"title": "T"}})).unwrap();
-        assert_eq!(edit.patch, Some(json!({"title": "T"})));
-        assert_eq!(edit.summary, "");
         let place: PlaceOutputArgs =
             serde_json::from_value(json!({"entry": "e", "target": "a/b"})).unwrap();
         assert_eq!(place.why, "");
@@ -1273,10 +1250,10 @@ mod tests {
                 ..FindItemsArgs::default()
             }
         );
-        for args in [json!(edit), json!(place), json!(merge), json!(find)] {
+        for args in [json!(place), json!(merge), json!(find)] {
             assert!(args.is_object());
         }
-        for name in [EDIT_PANEL, PLACE_OUTPUT, MERGE_ITEMS, FIND_ITEMS] {
+        for name in [PLACE_OUTPUT, MERGE_ITEMS, FIND_ITEMS] {
             assert!(name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
         }
     }

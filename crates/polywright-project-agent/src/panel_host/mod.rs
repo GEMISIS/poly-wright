@@ -48,7 +48,6 @@ mod availability;
 mod bindings;
 mod chat_runs;
 mod dispatch;
-mod drafts;
 pub(crate) mod frames;
 mod fresh;
 mod heavy;
@@ -139,8 +138,6 @@ pub(crate) struct PanelHost {
     /// The parts being repaired for breaking their contract, and those
     /// that could not be ([`crate::mend`]).
     pub(crate) repairs: crate::mend::Repairs,
-    /// The panel proposals being discussed ([`crate::proposals`]).
-    pub(crate) proposals: crate::proposals::Proposals,
     /// The dispatches waiting on a plan of their item's values
     /// ([`crate::spec_first`]).
     pub(crate) spec_plans: crate::spec_first::Plans,
@@ -208,7 +205,6 @@ impl PanelHost {
             repairs: crate::mend::Repairs::new(root),
             spec_plans: crate::spec_first::Plans::new(root),
             chains: crate::chains::Chains::new(root),
-            proposals: crate::proposals::Proposals::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
             texts: texts::Texts::new(root),
@@ -598,10 +594,6 @@ impl Service {
         if !run_only {
             self.start_panels();
         }
-        // A proposal's draft is only looked at ([`drafts`]).
-        if drafts::refused_for_draft(&command) {
-            return tracing::warn!("a request to act for a proposal's draft was dropped");
-        }
         match command {
             PanelCommand::Resolve { panel, requests } => {
                 self.spawn(Box::new(move |service| {
@@ -852,7 +844,7 @@ impl Service {
             .get(panel)
             .map(|known| known.title.clone());
         hosted.unwrap_or_else(|| {
-            crate::gaps::project_panels(&self.project.root)
+            crate::panel_files::project_panels(&self.project.root)
                 .into_iter()
                 .find(|(spec, _)| spec.panel_id == panel)
                 .map_or_else(|| panel.to_owned(), |(spec, _)| spec.title)

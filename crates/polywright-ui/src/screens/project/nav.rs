@@ -61,26 +61,6 @@ pub(crate) const RESIZE_FILES: &str = "Resize Files";
 /// How wide a panel's menus are.
 pub(crate) const MENU_WIDTH: f32 = 220.0;
 
-/// The proposals that wait for the user, each with what its row says:
-/// those being discussed whose window is not open.
-fn waiting(ctx: &Ctx<'_>) -> Vec<(polywright_core::panel_proposal::ProposalId, String)> {
-    ctx.model
-        .proposals
-        .waiting()
-        .map(|proposal| {
-            let said = format!("{}: {}", super::proposal::WAITING, proposal.title());
-            (proposal.id.clone(), said)
-        })
-        .collect()
-}
-
-/// Open the proposal `id`'s window: the worker answers with its
-/// conversation and its draft, and starts nothing.
-fn open_proposal(ctx: &mut Ctx<'_>, id: polywright_core::panel_proposal::ProposalId) {
-    let open = polywright_core::worker::ProposalCommand::Open(id);
-    ctx.outbox.push(Command::Proposal(open));
-}
-
 /// A panel being renamed in place: which, and the name being written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Renaming {
@@ -326,17 +306,6 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ctx.ui_state.page = page;
         }
     }
-    for (id, said) in waiting(ctx) {
-        let item = NavItem {
-            label: "",
-            icon: Some(Icon::Sparkle),
-            subtle: true,
-            ..NavItem::default()
-        };
-        if nav_row(ui, item).on_hover_text(&said).clicked() {
-            open_proposal(ctx, id);
-        }
-    }
     let add = NavItem {
         label: "",
         icon: Some(Icon::Plus),
@@ -344,7 +313,7 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         ..NavItem::default()
     };
     if nav_row(ui, add).on_hover_text("New panel").clicked() {
-        ctx.ui_state.proposal.ask();
+        ctx.ui_state.new_panel.ask();
     }
 }
 
@@ -397,19 +366,6 @@ fn panel_list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             for index in 0..count {
                 panel_row(ui, ctx, index, count);
             }
-            // A proposal being discussed waits here until it is built,
-            // set aside or thrown away.
-            for (id, said) in waiting(ctx) {
-                let item = NavItem {
-                    label: &said,
-                    icon: Some(Icon::Sparkle),
-                    subtle: true,
-                    ..NavItem::default()
-                };
-                if nav_row(ui, item).clicked() {
-                    open_proposal(ctx, id);
-                }
-            }
             let new_panel = NavItem {
                 label: "New panel",
                 icon: Some(Icon::Plus),
@@ -417,7 +373,7 @@ fn panel_list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 ..NavItem::default()
             };
             if nav_row(ui, new_panel).clicked() {
-                ctx.ui_state.proposal.ask();
+                ctx.ui_state.new_panel.ask();
             }
         });
     edge_fade(ui, &output, colors(ui).sidebar);

@@ -513,7 +513,7 @@ fn project_start_s_dashed_card_asks_for_a_new_panel_and_cards_say_what_changed()
         .click_accesskit();
     rig.harness.step();
     assert_eq!(
-        rig.project_screen().ui_state.proposal.asking.as_deref(),
+        rig.project_screen().ui_state.new_panel.asking.as_deref(),
         Some("")
     );
 }

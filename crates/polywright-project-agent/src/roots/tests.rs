@@ -43,7 +43,7 @@ fn the_prefix_is_the_one_the_codes_paths_resolve_with() {
 }
 
 #[test]
-fn the_setting_wins_then_the_one_way_the_code_shows_then_the_user_is_asked() {
+fn the_setting_wins_then_the_one_way_the_code_shows() {
     let dir = project();
     let root = dir.path();
     let one = code("load(\"asset://art/hero.png\")");
@@ -51,24 +51,14 @@ fn the_setting_wins_then_the_one_way_the_code_shows_then_the_user_is_asked() {
     manifest.root_prefix = Some("game:".to_owned());
     assert_eq!(roots(Some(&manifest), root, &one), Roots::of("game:"));
     assert_eq!(roots(None, root, &one), Roots::of("asset://"));
-    assert_eq!(roots(None, root, &one).ask(), None);
     let none = roots(None, root, &code("load(\"art/hero.png\")"));
     assert_eq!(none, Roots::default());
-    assert_eq!(none.strip("asset://art/hero.png"), None);
-    assert_eq!(none.ask(), None);
     let two = roots(
         None,
         root,
         &code("a = \"asset://art/hero.png\"\nb = \"/art/hero.png\""),
     );
     assert_eq!(two.prefix, None);
-    assert_eq!(
-        two.ask().unwrap(),
-        "The project's code names its files from the root as \"/\" and \"asset://\": say \
-         which its root is (root_prefix in .polywright/project.toml), so the files it names \
-         are checked."
-    );
-    assert_eq!(Roots::of("asset://").strip("asset://a.png"), Some("a.png"));
 }
 
 #[test]

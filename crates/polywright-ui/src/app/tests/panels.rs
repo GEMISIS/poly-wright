@@ -1674,6 +1674,16 @@ fn a_panel_made_in_the_chat_is_drawn_to_be_looked_at_and_opens() {
         resolve || matches!(command, PanelCommand::LoadPicture { .. })
     };
     assert_eq!(asked.iter().filter(reads).count(), asked.len(), "{asked:?}");
+    // The appearance changed while only the card draws it: the card
+    // draws it in the new theme.
+    let dark = rig.harness.ctx.global_style().visuals.dark_mode;
+    let other = match dark {
+        true => egui::Theme::Light,
+        false => egui::Theme::Dark,
+    };
+    rig.harness.ctx.set_theme(other);
+    settle(&mut rig);
+    assert_eq!(rig.label_count("Logo"), once, "drawn in its card, retinted");
 
     // Changed again, the card before says so and the new one draws it.
     panel_made(&mut rig, "brand", "Brand Assets", true);

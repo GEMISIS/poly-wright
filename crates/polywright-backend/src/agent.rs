@@ -51,10 +51,6 @@ pub struct AgentCatalog {
     /// The Project Creator for a codebase that already exists: it reads the
     /// code first, and proposes PolyWright's configuration with no scaffold.
     pub existing_project_creator: AgentDefinition,
-    /// The Panel Proposer: says what a panel would be and drafts it, in a
-    /// conversation of its own with the user, before anything is built
-    /// ([`polywright_core::panel_proposal`]).
-    pub panel_proposer: AgentDefinition,
     /// The specialists the Project Agent can dispatch.
     pub specialists: Vec<SpecialistDefinition>,
     /// The agent creator: designs a specialist for one project, when no
@@ -254,7 +250,6 @@ mod tests {
             project_agent: agent("project-agent"),
             project_creator: agent("project-creator"),
             existing_project_creator: agent("project-creator"),
-            panel_proposer: agent("panel-proposer"),
             specialists: vec![specialist("coder", false), specialist("investigator", true)],
             agent_creator: specialist("agent-creator", true),
             provider_scout: specialist("provider-scout", true),

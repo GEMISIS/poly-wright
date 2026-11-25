@@ -102,14 +102,8 @@ pub(crate) struct State {
     pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,
     /// The requests the user said no to this session ([`crate::declined`]).
     pub(crate) declined: Vec<crate::declined::Declined>,
-    /// What a new project's panel designer is to be asked, from the proposal
-    /// the user accepted, until the Project Agent's conversation opens.
-    pub(crate) starting_panels: Option<String>,
     /// The setup waiting on the model designer ([`crate::model_design`]).
     pub(crate) pending_model: Option<crate::model_design::PendingModel>,
-    /// A new project's panel designer task, while it makes the starting
-    /// panels.
-    pub(crate) starting_task: Option<TaskId>,
     /// The agents the accepted proposal sets up, by id, while they are
     /// designed or wait for the user ([`crate::starting`]).
     pub(crate) starting_agents: BTreeMap<String, polywright_backend::tools::ProposedAgent>,
@@ -271,17 +265,10 @@ pub(crate) struct Service {
     /// tasks landing in one slot at once never take one name
     /// ([`crate::outputs`]).
     pub(crate) given_paths: Mutex<BTreeSet<String>>,
-    /// Held while setting up decides and starts its next part
-    /// ([`crate::setup_flow`]), so two parts ending at once never start
-    /// the same one twice.
-    pub(crate) advancing: Mutex<()>,
     /// Whether setting up, read back after a restart, withholds the
     /// steps that had not started until the user continues it
     /// ([`crate::setup_pause`]).
     pub(crate) pause: Mutex<crate::setup_pause::Pause>,
-    /// The question offering to update the panels for kinds and agents
-    /// added since they were planned, while it waits ([`crate::gaps`]).
-    pub(crate) panel_offer: Mutex<crate::gaps::Offer>,
     /// How long a Project Agent turn may work inline before it is told to
     /// hand the rest to a task, in milliseconds.
     pub(crate) inline_ms: AtomicU64,
@@ -380,9 +367,7 @@ impl Service {
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             given_paths: Mutex::new(BTreeSet::new()),
-            advancing: Mutex::new(()),
             pause: Mutex::default(),
-            panel_offer: Mutex::new(crate::gaps::Offer::default()),
             inline_ms: AtomicU64::new(INLINE_MS),
             known_models: Mutex::new(None),
             leviath_mime: Mutex::new(None),
@@ -670,7 +655,6 @@ impl Service {
                 self.send_attached(&conversation, text, None, Some(file), attachments);
             }
             Command::Panel(command) => self.panel(command),
-            Command::Proposal(command) => self.proposal_command(command),
             Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
             Command::UndoEntry { seq, force } => {
                 self.spawn(Box::new(move |service| service.undo_entry(seq, force)));
@@ -695,12 +679,15 @@ impl Service {
     /// The agent a conversation of `kind` runs.
     pub(crate) fn agent(&self, kind: ConversationKind) -> &AgentDefinition {
         match kind {
-            ConversationKind::ProjectAgent => &self.catalog.project_agent,
+            // A conversation of the retired Panel Proposer is started by
+            // nothing any more, and is the Project Agent's if one is read.
+            ConversationKind::ProjectAgent | ConversationKind::PanelProposal => {
+                &self.catalog.project_agent
+            }
             ConversationKind::Creator(CreatorMode::NewProject) => &self.catalog.project_creator,
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
                 &self.catalog.existing_project_creator
             }
-            ConversationKind::PanelProposal => &self.catalog.panel_proposer,
         }
     }
 

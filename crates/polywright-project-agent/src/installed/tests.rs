@@ -150,3 +150,30 @@ fn a_command_item_s_program_is_named_and_one_given_by_its_path_is_not() {
     }
     assert_eq!(unit.service.named_programs(), [("godot".to_owned(), true)]);
 }
+
+#[test]
+fn a_kept_job_s_command_names_its_program_once() {
+    use polywright_core::store::StateStore;
+    // The manifest names it too: it is named once, as run.
+    let mut manifest = ProjectManifest::named("demo");
+    manifest.tools = vec!["Cargo".to_string()];
+    let rig = Rig::new(Vec::new()).manifest(manifest);
+    let jobs = polywright_core::jobs::Jobs {
+        jobs: vec![polywright_core::jobs::Job {
+            id: "test".to_string(),
+            title: "Run the tests".to_string(),
+            what: String::new(),
+            frequency: polywright_core::jobs::Frequency::Daily,
+            need: polywright_core::jobs::Need::Panel,
+            kinds: Vec::new(),
+            files: Vec::new(),
+            agents: Vec::new(),
+            commands: vec!["cargo test".to_string()],
+            no_command: String::new(),
+        }],
+        ..polywright_core::jobs::Jobs::default()
+    };
+    rig.store.inner.save_jobs(&jobs).unwrap();
+    let unit = rig.unit();
+    assert_eq!(unit.service.named_programs(), [("cargo".to_owned(), true)]);
+}

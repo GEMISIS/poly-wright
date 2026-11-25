@@ -17,7 +17,6 @@
 //! debounces it into the session file). Nothing here reads the disk.
 
 pub(crate) mod bridge;
-pub(crate) mod draft;
 pub(crate) mod file_page;
 pub(crate) mod frames;
 pub(crate) mod host;
@@ -195,9 +194,6 @@ pub(crate) struct PanelViews {
     pub(crate) live: LiveFrames,
     /// The picture, sound or video the file page shows, when it shows one.
     pub(crate) file: Option<file_page::FilePage>,
-    /// The open proposal's draft the pages were last put in step with: the
-    /// id its page is under, and which draft that was ([`draft`]).
-    draft: Option<(String, u64)>,
 }
 
 impl Default for PanelViews {
@@ -207,7 +203,6 @@ impl Default for PanelViews {
             catalog: Arc::new(Catalog::builtin()),
             live: LiveFrames::default(),
             file: None,
-            draft: None,
         }
     }
 }
@@ -300,11 +295,9 @@ impl PanelViews {
     /// state), and drop the rest.
     fn listed(&mut self, panels: &[HostedPanel]) {
         self.pages.retain(|id, _| {
-            // A proposal's draft is no listed panel, and stays.
-            polywright_core::panel_proposal::proposal_of_draft(id).is_some()
-                || panels
-                    .iter()
-                    .any(|panel| &panel.id == id && panel.spec.is_some())
+            panels
+                .iter()
+                .any(|panel| &panel.id == id && panel.spec.is_some())
         });
         for panel in panels {
             let Some(spec) = &panel.spec else {

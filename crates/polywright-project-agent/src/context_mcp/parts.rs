@@ -6,7 +6,7 @@
 //! contract, its spec (its size, its entity kinds), its file's JSON Schema
 //! and the tiles of the tile set it is drawn from, by name. When it points
 //! the slot at the file it wrote, the file is measured and checked against
-//! all of it ([`files::check_file`], the check landing and the gap review
+//! all of it ([`files::check_file`], the check landing and a repair
 //! make too); a file that breaks it, a picture of the wrong size or a
 //! track of the wrong length as much as a map naming a tile its set lacks,
 //! is refused with each problem (where, what was expected, what was there,
@@ -317,8 +317,8 @@ fn held(
         });
     }
     // Pointing the part at a file makes it the part's only file, so a set
-    // of pictures that file doesn't complete is refused, as landing and the
-    // gap review say it.
+    // of pictures that file doesn't complete is refused, as landing says
+    // it.
     let mut alone = record.clone();
     alone.parts.retain(|part| part.slot != slot);
     match files::check_pieces(catalog, &alone, slot, &[path]) {

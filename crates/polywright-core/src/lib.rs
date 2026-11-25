@@ -35,7 +35,6 @@ pub mod launcher;
 pub mod manifest;
 pub mod open_targets;
 pub mod panel;
-pub mod panel_proposal;
 pub mod panel_versions;
 pub mod plan;
 pub mod process;

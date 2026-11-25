@@ -287,7 +287,7 @@ fn panels(
         ui_state.page = Page::Panel(id);
     }
     if new_panel {
-        ui_state.proposal.ask();
+        ui_state.new_panel.ask();
     }
 }
 

@@ -251,8 +251,6 @@ pub struct ChatState {
     creation: Creation,
     /// The open model requests.
     requests: Requests,
-    /// The panel proposals.
-    proposals: super::panel_proposals::Proposals,
     /// The kinds with pieces nobody chose a component for.
     undecided: super::shown::Undecided,
     /// A model request asked for a key: the next line is it.
@@ -321,10 +319,6 @@ impl ChatState {
                 // A held reply the turn ended without a full message for
                 // (a stopped turn, say) is printed as it stands.
                 self.stream.close()
-            }
-            Event::Proposal(event) => {
-                let said = self.proposals.apply(event);
-                self.block(said)
             }
             Event::Undecided(kinds) => {
                 let said = self.undecided.apply(kinds);
@@ -935,19 +929,7 @@ impl ChatState {
                 self.act(act)
             }
             Input::Panel(words) => {
-                let act = self.proposals.start(&words);
-                self.act(act)
-            }
-            Input::Proposal(text) => {
-                let act = self.proposals.reply(&text);
-                self.act(act)
-            }
-            Input::Build => {
-                let act = self.proposals.build();
-                self.act(act)
-            }
-            Input::Later => {
-                let act = self.proposals.later();
+                let act = super::new_panel::start(&words);
                 self.act(act)
             }
             Input::Resolve { conflict, mine } => {

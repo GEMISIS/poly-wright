@@ -129,7 +129,7 @@ impl Service {
     /// counts.
     fn panel_running(&self, command: &str) -> Option<String> {
         let specs = self.button_panels();
-        let on = crate::gaps::run_panels(&specs);
+        let on = crate::panel_files::run_panels(&specs);
         on.get(command)?.first().map(|spec| spec.panel_id.clone())
     }
 

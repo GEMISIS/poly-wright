@@ -35,7 +35,7 @@ pub struct Suggestion {
     pub title: String,
     /// What it shows, in a sentence.
     pub why: String,
-    /// What the panel's proposal is asked for when the user adds it.
+    /// What the panel builder is asked for when the user adds it.
     pub request: String,
 }
 

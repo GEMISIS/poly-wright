@@ -233,8 +233,8 @@ pub(crate) struct UiState {
     pub(crate) asks: BTreeMap<String, String>,
     /// The versions dialog of a panel, while it is open.
     pub(crate) versions: Option<versions::VersionsDialog>,
-    /// What a panel proposal's window remembers.
-    pub(crate) proposal: crate::screens::project::proposal::ProposalUi,
+    /// What New panel's dialog remembers.
+    pub(crate) new_panel: crate::screens::project::new_panel::NewPanelUi,
     /// Whether the user hid the nav, from View > Hide Panels.
     pub(crate) nav_hidden: bool,
     /// Whether the project navigation is reduced to its icons.

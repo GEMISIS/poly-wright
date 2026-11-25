@@ -11,13 +11,9 @@
 //! it), said after the part: `level/pond-hop's tilemap at /grid/3/7:
 //! expected null or one of the tile set's tiles ...`.
 //!
-//! The check runs where a data part is made and where it is reviewed:
-//!
-//! - **save_item** ([`crate::item_tools`]): such a text part is refused,
-//!   with each problem.
-//! - **The gap review** ([`crate::gaps`]): a part that breaks its contract
-//!   is a gap, every part of every contract in one pass, media measured
-//!   ([`problems_of`], [`Service::layout_gaps`]).
+//! The check runs where a data part is made: save_item
+//! ([`crate::item_tools`]) refuses such a text part, with each problem;
+//! and where a part is repaired ([`findings_of`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -32,31 +28,6 @@ use polywright_core::kind::contracts::findings::{self, Files};
 use serde_json::Value;
 
 use crate::service::Service;
-
-/// The problems of `record`'s parts (those of `only`, or every slot) as
-/// its files are at `root`: one pass over every part holding each to its
-/// contract with the one check ([`files::check_file`]), so a picture of
-/// the wrong size, a sheet that isn't its grid, a sound or clip of the
-/// wrong length, a map naming a tile its set lacks, a values file with a
-/// field its kind lacks, and an index missing a state or a frame are each
-/// a line, said after the part. A sprite's pictures are placed by its
-/// index: the sheet it names is held to the grid and gives the index its
-/// size, and the key pose and frame files beside it are the index's to
-/// place. A part whose file can't be read is not checked: the gap review
-/// says when a part has no file.
-pub(crate) fn problems_of(
-    root: &Path,
-    catalog: &KindCatalog,
-    record: &ItemRecord,
-    only: Option<&str>,
-    load: files::Lookup<'_>,
-) -> Vec<String> {
-    let key = record.key();
-    findings_of(root, catalog, record, only, load)
-        .iter()
-        .map(|(slot, errors)| said(&format!("{key}'s {slot}"), errors))
-        .collect()
-}
 
 /// [`problems_of`], with each problem as the check found it: each slot of
 /// `record` (those of `only`, or every slot) whose files break their
@@ -141,29 +112,6 @@ impl Service {
     pub(crate) fn part_context(&self, record: &ItemRecord, slot: &str) -> Option<Value> {
         let (catalog, _) = self.kinds().ok()?;
         files::part_context(&catalog, record, slot, &|key| self.lookup(key))?.ok()
-    }
-
-    /// The problems of `record`'s parts, read from the project
-    /// ([`problems_of`]): a line each, said after the part.
-    pub(crate) fn part_problems(&self, catalog: &KindCatalog, record: &ItemRecord) -> Vec<String> {
-        problems_of(&self.project.root, catalog, record, None, &|key| {
-            self.lookup(key)
-        })
-    }
-
-    /// The gaps in the project's parts, a line each: every part of an
-    /// item of its own kinds that breaks its contract.
-    pub(crate) fn layout_gaps(&self) -> Vec<String> {
-        let Ok((catalog, _)) = self.kinds() else {
-            return Vec::new();
-        };
-        let own = self.seen().kinds;
-        let items = self.store.load_all_items().unwrap_or_default();
-        items
-            .into_iter()
-            .filter(|item| item.tombstone.is_none() && own.contains(&item.kind.to_string()))
-            .flat_map(|item| self.part_problems(&catalog, &item))
-            .collect()
     }
 }
 

@@ -20,9 +20,8 @@
 //! - **Holding to** ([`Service::ceilings`]): the models set up that could
 //!   make each media type for each purpose have a ceiling once every one
 //!   was seen to fall short. The design check refuses a kind's spec over
-//!   it (the proposal's, the model designer's through its desk), the gap
-//!   review says which unmade part is over it
-//!   ([`Service::over_limit_parts_of`]), and a dispatch of such a part is
+//!   it (the proposal's, the model designer's through its desk), and a
+//!   dispatch of a part over it is
 //!   refused before it starts ([`Service::length_refusal`]): the Project
 //!   Agent's and a panel button's. Each says the one finding
 //!   ([`over_limit`]), whose fix is segments and a join: a part an agent
@@ -32,14 +31,12 @@
 //!   known to miss, some making less and some more ([`limits::reach`]),
 //!   is no ceiling, so only a dispatch refuses it, with what each model
 //!   makes ([`between_models`], or [`under_least`] when every one makes
-//!   more). The design check and the gap review hold
-//!   to the ceiling alone.
+//!   more). The design check holds to the ceiling alone.
 
-use panel_spec::contract::ContractError;
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
 use polywright_context::measure;
 use polywright_core::capability::limits::{
-    self, Ceiling, Reach, between_models, ceiling_of, exceeds, makers_for, over_limit, under_least,
+    self, Ceiling, Reach, between_models, makers_for, over_limit, under_least,
 };
 use polywright_core::capability::overlaps;
 use polywright_core::capability::resolve::{Catalog, bare_id};
@@ -116,21 +113,6 @@ pub(crate) fn asked_length(
 /// it is a sound or clip.
 fn made_length(bytes: &[u8], mime: &str) -> Option<f64> {
     measure::facts(bytes, mime).ok()?.seconds()
-}
-
-/// The problem with the part `part` of `record`, of the kind `def`, when
-/// its spec asks for a longer sound or clip than `ceilings` say any model
-/// that could make it was seen to make ([`over_limit`]); `None` when it
-/// asks within, asks no length, or nothing is known to be short.
-pub(crate) fn over_limit_part(
-    ceilings: &[Ceiling],
-    catalog: &KindCatalog,
-    record: &ItemRecord,
-    (def, part): (&KindDef, &PartSlot),
-) -> Option<ContractError> {
-    let (contract, seconds) = asked_length(catalog, record, &part.name)?;
-    let limit = ceiling_of(ceilings, def, part)?;
-    exceeds(seconds, limit).then(|| over_limit(contract, seconds, limit))
 }
 
 impl Service {
@@ -269,39 +251,6 @@ impl Service {
             held: feeds::held_params(errors.iter().map(|error| error.params.as_slice())),
             set_by: feeds::told(def, (&item, &part.name), &errors, Reader::Asker),
         })
-    }
-
-    /// Each sound or clip of the items of `kind` not made yet whose spec
-    /// asks for more than `ceilings` say can be made, a line each
-    /// ([`over_limit_part`]), as the gap review says a part that breaks
-    /// its contract.
-    pub(crate) fn over_limit_parts_of(
-        &self,
-        ceilings: &[Ceiling],
-        catalog: &KindCatalog,
-        kind: &KindDef,
-    ) -> Vec<String> {
-        if ceilings.is_empty() {
-            return Vec::new();
-        }
-        let items = self.model().backend().load_items(&kind.id);
-        let items = items.unwrap_or_default().into_iter();
-        let live = items.filter(|item| item.tombstone.is_none());
-        let mut lines = Vec::new();
-        for item in live {
-            let unmade = kind
-                .parts
-                .iter()
-                .filter(|part| !item.parts.iter().any(|held| held.slot == part.name))
-                .filter(|part| !self.joined_by_any(&kind.id, &part.name));
-            for part in unmade {
-                if let Some(error) = over_limit_part(ceilings, catalog, &item, (kind, part)) {
-                    let named = format!("{}'s {}", item.key(), part.name);
-                    lines.push(said(&named, &[error]));
-                }
-            }
-        }
-        lines
     }
 
     /// Keep what landing learned of `task`'s model from `bytes` (a file of

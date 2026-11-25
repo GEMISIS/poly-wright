@@ -199,33 +199,19 @@ fn saved(unit: &Unit, content: &str) -> ItemRecord {
     record
 }
 
-#[test]
-fn the_gap_review_says_a_part_that_breaks_its_contract() {
-    let rig = rig();
-    let unit = rig.unit();
-    let record = saved(&unit, STUB);
-    let problems = unit.service.part_problems(&catalog(), &record);
-    // The map, and the byte that stands in for its music: every part is
-    // measured and held to its contract, a values file that is gone passed
-    // over.
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    assert!(
-        problems[0].starts_with("level/pond-hop's tilemap at"),
-        "{problems:?}"
-    );
-    assert!(
-        problems[1].contains("music at the whole: expected a file audio@1 takes"),
-        "{problems:?}"
-    );
-    let subjects = unit.service.subjects();
-    assert_eq!(subjects.stubs, problems);
-    // Once it is laid out, the gap is gone.
-    saved(&unit, REAL);
-    let stubs = unit.service.subjects().stubs;
-    assert!(
-        !stubs.iter().any(|stub| stub.contains("tilemap")),
-        "{stubs:?}"
-    );
+/// What the pass over `record`'s parts finds, a line each, as said.
+fn problems_of(
+    root: &Path,
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    only: Option<&str>,
+    load: files::Lookup<'_>,
+) -> Vec<String> {
+    let key = record.key();
+    findings_of(root, catalog, record, only, load)
+        .iter()
+        .map(|(slot, errors)| said(&format!("{key}'s {slot}"), errors))
+        .collect()
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use polywright_context::testing::Seed;
 use polywright_core::capability::limits::{Limits, note_take};
 use polywright_core::clock::Timestamp;
-use polywright_core::kind::KindDef;
+use polywright_core::kind::{KindDef, KindId};
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
 use serde_json::json;
@@ -243,12 +243,6 @@ fn an_agent_that_joins_a_part_is_never_refused_its_length() {
     assert!(unit.service.joins_for("composer", "music"));
     assert!(!unit.service.joins_for("composer", "cover"));
     assert!(!unit.service.joins_for("nobody", "music"));
-    assert!(unit.service.joined_by_any(&level, "music"));
-    assert!(
-        !unit
-            .service
-            .joined_by_any(&KindId::new("other").unwrap(), "music")
-    );
     let pond = polywright_core::item::ItemRecord::new(
         level.clone(),
         polywright_core::ItemId("pond-hop".to_owned()),
@@ -259,7 +253,6 @@ fn an_agent_that_joins_a_part_is_never_refused_its_length() {
             .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
     );
-    assert!(unit.service.subjects().stubs.is_empty());
     // Another agent with no join is still refused.
     let refused = unit
         .service

@@ -188,7 +188,7 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
     // A task the Project Agent dispatched changes the panels it names in
     // place and adds none. PolyWright's line saying so names no panel:
     // only the task's own words do.
-    let line = crate::proposals::IN_PLACE;
+    let line = crate::designer_route::IN_PLACE;
     let in_place = service.designer_scope(&["Retitle the roadmap", line]);
     assert_eq!(
         in_place,

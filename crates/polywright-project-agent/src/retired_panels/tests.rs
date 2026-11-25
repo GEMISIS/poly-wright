@@ -9,7 +9,7 @@ use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskStatus;
-use polywright_core::worker::{CreationProgress, Event, ProposalCommand, SetupPause};
+use polywright_core::worker::{CreationProgress, Event, SetupPause};
 use serde_json::json;
 
 use super::*;
@@ -142,7 +142,7 @@ fn the_panels_are_made_once_for_the_setup_s_own_conversation() {
     // nothing to do.
     unit.service.own_panels(&home());
     assert_eq!(listed(&unit).len(), 3);
-    assert!(!unit.service.legacy_panels() && !unit.service.jobs_first());
+    assert!(!unit.service.legacy_panels());
     let mut bare = Rig::new(Vec::new());
     bare.catalog = shipped();
     let bare = bare.unit();
@@ -209,7 +209,7 @@ fn a_setup_read_back_makes_its_panels_only_once_continued() {
 }
 
 #[test]
-fn the_panel_designer_is_not_dispatched_and_proposals_are_gone() {
+fn the_panel_designer_is_not_dispatched() {
     let unit = handed_over();
     let dispatch = |specialist: &str| -> DispatchArgs {
         serde_json::from_value(dispatch_args(specialist)).unwrap()
@@ -219,28 +219,6 @@ fn the_panel_designer_is_not_dispatched_and_proposals_are_gone() {
         DESIGNER_GONE
     );
     assert!(unit.service.routed(dispatch("coder")).is_ok());
-
-    // A proposal command opens nothing, and says what to do instead.
-    unit.events();
-    unit.service.proposal_command(ProposalCommand::Start {
-        words: "A board".to_owned(),
-        reworks: None,
-    });
-    let events = unit.events();
-    let said = events
-        .iter()
-        .any(|event| matches!(event, Event::Notice { text, .. } if text == PROPOSALS_GONE));
-    assert!(said, "{events:?}");
-    let kept = crate::proposals::Proposals::new(&unit.rig.project.root);
-    assert!(kept.all().is_empty());
-    // The proposals a project kept are not read, and none is listed.
-    unit.service.list_proposals();
-    unit.service.offer_panel_update();
-    let listed = unit
-        .events()
-        .into_iter()
-        .any(|event| matches!(event, Event::Proposal(_) | Event::MessageAdded { .. }));
-    assert!(!listed);
 }
 
 #[test]
@@ -264,6 +242,6 @@ fn a_setup_begun_through_its_jobs_is_carried_on_without_them() {
     assert_eq!(workspace.views.len(), 3);
     assert!(h.rig.backend.started().is_empty());
     let kept = h.rig.store.inner.load_creation().unwrap().unwrap();
-    assert!(kept.finished && !kept.jobs_first);
+    assert!(kept.finished);
     h.stop();
 }

@@ -1,7 +1,7 @@
 //! What landing holds a file to by its part's contract, before anything
 //! is made of it: the one check every path shares
 //! ([`files::check_file`]), so a file landing refuses is the one a
-//! proposal and the gap review refuse, with the same words.
+//! proposal refuses, with the same words.
 
 use panel_spec::contract::{Contract, ContractError, FileFacts};
 use polywright_core::item::{ItemKey, ItemRecord};

@@ -40,7 +40,7 @@ pub mod creation;
 pub mod help;
 pub mod input;
 pub mod keyboard;
-pub mod panel_proposals;
+pub mod new_panel;
 pub mod render;
 pub mod reply;
 pub mod shown;
