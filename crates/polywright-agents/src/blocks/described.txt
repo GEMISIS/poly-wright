@@ -1,0 +1,33 @@
+## polywright-make-image
+
+Makes one picture from words and reference pictures: a whole scene (a storyboard frame, a background, concept art), a single subject to cut out, or one tile. It plans the prompt, draws, looks at the result and redraws at most twice. One picture a run, never a sheet.
+
+Inputs:
+- `task` (text, required): What to draw: the subject, and anything about it that this picture must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the picture should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the picture is kept as: its size in pixels and whether its background is transparent.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier picture found.
+- `references` (list of file (image/*)): Pictures to keep the look consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the picture is planned.
+- `model` (model): The model to draw with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `image` (image/*): The picture that was made.
+
+## polywright-make-sprite
+
+Makes one sprite picture: a single game subject (a character, an enemy, a prop) on a plain background PolyWright cuts out, such as one frame of an animation drawn from its key pose. It plans the prompt, draws, looks at the result and redraws at most twice. One picture a run: PolyWright lays out sheets.
+
+Inputs:
+- `task` (text, required): What to draw: the subject, and anything about it that this picture must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the picture should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the picture is kept as: its size in pixels and whether its background is transparent.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier picture found.
+- `references` (list of file (image/*)): Pictures to keep the look consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the picture is planned.
+- `model` (model): The model to draw with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `image` (image/*): The picture that was made.
