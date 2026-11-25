@@ -52,12 +52,15 @@ use serde_json::{Value, json};
 use crate::specialists::{seed, set_schema};
 
 const MAKE_IMAGE: &str = include_str!("graphs/blocks/make_image.toml");
+const CHECK: &str = include_str!("graphs/blocks/check.toml");
 
 /// The block that makes one picture: a whole scene, a cut-out or a tile.
 pub const MAKE_IMAGE_ID: &str = "make-image";
 /// The block that makes one sprite picture: a subject on a plain
 /// background, such as one frame of an animation.
 pub const MAKE_SPRITE_ID: &str = "make-sprite";
+/// The block that judges one made picture or text.
+pub const CHECK_ID: &str = "check";
 
 /// The most models a media stage is rendered with.
 pub const MAX_MODELS: usize = 4;
@@ -155,7 +158,7 @@ impl Rules {
 }
 
 /// Every block, in the order they are described.
-const BLOCKS: [Block; 2] = [
+const BLOCKS: [Block; 3] = [
     Block {
         id: MAKE_IMAGE_ID,
         name: "Make image",
@@ -177,6 +180,17 @@ const BLOCKS: [Block; 2] = [
         template: MAKE_IMAGE,
         purpose: Some("sprite"),
         rules: Some(Rules::Sprite),
+    },
+    Block {
+        id: CHECK_ID,
+        name: "Check",
+        description: "Judges one made picture or text against what was asked for, with a \
+            model that looks at it, and hands back pass or fail with what is wrong and what \
+            would fix it. It judges content only: sizes, lengths and formats are measured by \
+            PolyWright when the file lands.",
+        template: CHECK,
+        purpose: None,
+        rules: None,
     },
 ];
 

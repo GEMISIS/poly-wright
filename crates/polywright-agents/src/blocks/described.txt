@@ -31,3 +31,19 @@ Inputs:
 
 Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
 Hands back the file `image` (image/*): The picture that was made.
+
+## polywright-check
+
+Judges one made picture or text against what was asked for, with a model that looks at it, and hands back pass or fail with what is wrong and what would fix it. It judges content only: sizes, lengths and formats are measured by PolyWright when the file lands.
+
+Inputs:
+- `task` (text, required): What was asked for: the task the made file answers.
+- `instructions` (text): The standing instructions of the agent that made it: its style, and what it always or never does.
+- `context` (text): What else is known that the made file should fit, in words.
+- `spec` (text): What the made file is kept as. PolyWright measures it against this itself; it is here as background.
+- `note` (text): What this check should look at most closely, when something is in doubt.
+- `criteria` (text): What the made file must show to pass, one point per line. Without it, `task` is the measure.
+- `made` (file (image/*, text/*)): The picture or text to judge, as an attachment.
+- `made_path` (path in the working directory): The same, as a file of the working directory, for a caller that cannot attach one.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).

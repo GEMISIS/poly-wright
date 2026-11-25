@@ -69,14 +69,21 @@ fn models_of(graph: &Value, stage: &str) -> Vec<String> {
 #[test]
 fn the_blocks_are_found_by_id_and_installed_under_polywrights_prefix() {
     let ids: Vec<&str> = all().iter().map(|block| block.id).collect();
-    assert_eq!(ids, [MAKE_IMAGE_ID, MAKE_SPRITE_ID]);
+    assert_eq!(ids, [MAKE_IMAGE_ID, MAKE_SPRITE_ID, CHECK_ID]);
     assert_eq!(
         block("make-sprite").map(|block| block.name),
         Some("Make sprite")
     );
     assert_eq!(block("make-song"), None);
     let names: Vec<String> = all().iter().map(Block::blueprint_name).collect();
-    assert_eq!(names, ["polywright-make-image", "polywright-make-sprite"]);
+    assert_eq!(
+        names,
+        [
+            "polywright-make-image",
+            "polywright-make-sprite",
+            "polywright-check"
+        ]
+    );
 }
 
 #[test]
@@ -119,6 +126,30 @@ fn a_block_says_what_it_takes_and_what_it_hands_back() {
     let sprite = block(MAKE_SPRITE_ID).unwrap();
     assert_eq!(sprite.inputs(), image.inputs());
     assert_eq!(sprite.artifacts(), image.artifacts());
+}
+
+/// The check hands back its verdict alone, and takes the made file either
+/// way a caller can give it.
+#[test]
+fn the_check_takes_the_made_file_attached_or_by_path_and_hands_back_no_file() {
+    let check = block(CHECK_ID).unwrap();
+    assert_eq!(check.artifacts(), []);
+    let kinds: Vec<(String, String)> = check
+        .inputs()
+        .into_iter()
+        .filter(|input| input.name.starts_with("made"))
+        .map(|input| (input.name, input.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("made".to_string(), "file (image/*, text/*)".to_string()),
+            (
+                "made_path".to_string(),
+                "path in the working directory".to_string()
+            ),
+        ]
+    );
 }
 
 /// The list whoever builds an agent reads, word for word.
@@ -299,6 +330,32 @@ fn the_two_picture_blocks_differ_in_their_rules_and_both_answer_with_a_verdict()
             "{id}"
         );
     }
+}
+
+#[test]
+fn a_block_with_no_media_stage_renders_on_any_machine() {
+    let shipped = block(CHECK_ID)
+        .unwrap()
+        .shipped(&ModelSnapshot::default(), "1.2.3")
+        .unwrap();
+    assert_eq!(shipped.name, "polywright-check");
+    assert_eq!(
+        (shipped.specialist.as_str(), shipped.agent.as_str()),
+        ("check", "Check")
+    );
+    assert_eq!(shipped.digest, blueprints::digest(&shipped.manifest));
+    let stages: Vec<&str> = shipped
+        .stages
+        .iter()
+        .map(|stage| stage.name.as_str())
+        .collect();
+    assert_eq!(stages, ["judge", "verdict"]);
+    // The manifest is the blueprint Leviath reads: its head, then the
+    // graph, with nothing of the template's own keys.
+    let file: toml::Table = toml::from_str(&shipped.manifest).unwrap();
+    assert_eq!(file["blueprint"]["name"].as_str(), Some("polywright-check"));
+    assert_eq!(file["blueprint"]["version"].as_str(), Some("1.2.3"));
+    assert!(!shipped.manifest.contains("model_role"));
 }
 
 /// The machine a block's digest is for: the same machine renders the same
