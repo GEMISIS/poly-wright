@@ -9,7 +9,8 @@
 //!
 //! | From the old file | To the hookup |
 //! |---|---|
-//! | the piece it `produces`, and that piece's contract | `for`, the output, and the block: the one [`crate::agent_design::route`] names for the piece (a set block for a sprite's frames, a tile sheet, many pictures or an over-long sound or clip), else the block that makes the piece's media for what it is for |
+//! | the piece it `produces`, and that piece's contract | `for`, the output, and the block: the one [`crate::agent_design::route`] names for the piece (a set block for a sprite's frames, a tile sheet, many pictures or an over-long sound or clip; the data or text block, whose answer lands, for a map, data, text or code), else the block that makes the piece's media for what it is for |
+//! | no piece it `produces` | an agent for the whole project: the text block's when it only reads, the code block's when it changes files |
 //! | each kind it `consumes` | that kind's file pieces, one link away, joined in the block's list of `references` in the order the kinds are consumed (a frame's cast and its setting); or, of the items that link back, in their order, as the block's first list of files (a clip's `frames`) |
 //! | its `description` and `focus` | `with.instructions` |
 //!
@@ -25,9 +26,8 @@
 //!   out of it by code: it makes several pieces, names a piece the
 //!   project's kinds lack, or its hookup doesn't hold. The Project Agent
 //!   can set it up again from what it is for.
-//! - **Stays**: no block makes what it makes (it only reads, changes code,
-//!   or makes a map, data or text): it keeps running as it is, and nothing
-//!   is offered.
+//! - **Stays**: no block makes what it makes (a 3D model, say): it keeps
+//!   running as it is, and nothing is offered.
 //!
 //! The stage prompts of the old graph are not carried over: they speak of
 //! regions and tools a block doesn't have.
@@ -40,16 +40,21 @@ use polywright_backend::tools::CreateSpecialistArgs;
 use polywright_core::capability::Direction;
 use polywright_core::capability::limits::{Ceiling, slot_purpose};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::hookup::{Hookup, InputPieces, InputValue, PieceRef};
+use polywright_core::hookup::{ANSWER, Hookup, InputPieces, InputValue, PieceRef};
 use polywright_core::kind::{KindCatalog, KindDef, KindRef};
 use polywright_core::specialist::{AgentSummary, AgentUpdate, ProjectSpecialist};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
-use crate::agent_design::route::{self, Aim, Whole};
+use crate::agent_design::project as whole_project;
+use crate::agent_design::route::{self, Aim, Routed, Whole};
 use crate::hookup::preset::INSTRUCTIONS;
 use crate::hookup::{BlueprintShape, InputDecl, InputKind, check, complete, find, takes};
 use crate::service::Service;
 use crate::specialists::user_decision;
+
+/// What an agent for the whole project is said to make, where an agent's
+/// update says the piece it makes.
+pub(crate) const WHOLE_PROJECT: &str = "no piece (it works on the project as a whole)";
 
 /// What an old agent can become.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,8 +78,7 @@ impl Verdict {
                     .outputs
                     .values()
                     .next()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                    .map_or_else(|| WHOLE_PROJECT.to_owned(), ToString::to_string),
             }),
             Self::Recreate(why) => Some(AgentUpdate::Recreate { why: why.clone() }),
             Self::Stays(_) => None,
@@ -99,8 +103,8 @@ fn asked(old: &ProjectSpecialist, produces: Vec<KindRef>) -> CreateSpecialistArg
         purpose: old.description.clone(),
         needs: Vec::new(),
         // An old agent marked as only reading may still hand back media:
-        // what it makes decides.
-        read_only: false,
+        // what it makes decides, and only one that makes nothing reads.
+        read_only: old.read_only && produces.is_empty(),
         consumes: old.consumes.clone(),
         produces,
         focus: old.focus.clone(),
@@ -109,18 +113,27 @@ fn asked(old: &ProjectSpecialist, produces: Vec<KindRef>) -> CreateSpecialistArg
 
 /// What the old agent `old` can become in `project`.
 pub(crate) fn convert(old: &ProjectSpecialist, project: &Project<'_>) -> Verdict {
-    if old.produces.is_empty() {
-        return Verdict::Stays(
-            "it makes no piece: it reads and reports, or changes the project's code".to_owned(),
-        );
-    }
     let routed = |produces: Vec<KindRef>| {
         let args = asked(old, produces);
-        route::route((&args, None), project.catalog, project.ceilings, &[])
+        route::route(&args, project.catalog, project.ceilings)
     };
     match routed(old.produces.clone()) {
-        Ok(aim) => aimed(old, &aim, project),
-        Err(several @ Whole::Several(_)) => {
+        Ok(Routed::Piece(aim)) => aimed(old, &aim, project),
+        Ok(Routed::Project(work)) => {
+            let made = whole_project::made(
+                &asked(old, Vec::new()),
+                work,
+                (&old.id, &old.name),
+                (project.catalog, project.registry),
+            );
+            let mut hookup = made.hookup;
+            // Its own words, as an agent made from a piece is given.
+            old.description.trim().clone_into(&mut hookup.description);
+            let instructions = InputValue::Text(instructions(old));
+            hookup.with.insert(INSTRUCTIONS.to_owned(), instructions);
+            Verdict::Convert(Box::new(hookup))
+        }
+        Err(Whole::Several(named)) => {
             // Each piece alone, as an agent of the new kind makes one.
             let made = old.produces.iter().flat_map(|named| {
                 let slots = named.slots(project.catalog).into_iter();
@@ -130,13 +143,13 @@ pub(crate) fn convert(old: &ProjectSpecialist, project: &Project<'_>) -> Verdict
                 })
             });
             let pieces: Vec<KindRef> = made.collect();
-            let why = several.why();
+            let why = format!("it makes more than one piece ({})", named.join(", "));
             match pieces.into_iter().any(|piece| routed(vec![piece]).is_ok()) {
                 true => Verdict::Recreate(format!(
-                    "{why}; an agent of the new kind makes one piece, so it is set up again as \
-                     one for each"
+                    "{why}, and an agent of the new kind makes one piece, so it is set up again \
+                     as one for each"
                 )),
-                false => Verdict::Stays(why),
+                false => Verdict::Stays(format!("{why}, and no block makes any of them")),
             }
         }
         Err(unknown @ Whole::Unknown(_)) => Verdict::Recreate(unknown.why()),
@@ -159,8 +172,8 @@ fn block_for(
     aim: &Aim,
     catalog: &KindCatalog,
 ) -> Result<&'static Block, String> {
-    if let Some(set) = aim.set {
-        return Ok(blocks::block(set).expect("the router names a set block PolyWright ships"));
+    if let Some(only) = aim.block() {
+        return Ok(blocks::block(only).expect("the router names a block PolyWright ships"));
     }
     let slot = catalog
         .slot(aim.kind.as_str(), &aim.piece)
@@ -228,13 +241,15 @@ fn instructions(old: &ProjectSpecialist) -> String {
 /// piece of the items each link of it to `other` leads to, and that piece
 /// of the `other` items that link back to it.
 fn reached(kind: &KindDef, other: &KindDef, piece: &str) -> Vec<PieceRef> {
+    // A file piece a field of its kind shares its name with is the file's.
+    let file = crate::hookup::shadowed(other, piece);
     let mut at = Vec::new();
     if kind.id == other.id {
-        at.push(PieceRef::own(&kind.id, piece));
+        at.push(PieceRef::own(&kind.id, piece).as_file(file));
     }
     let links = kind.refs.iter();
     let links = links.filter(|link| link.kind.as_ref() == Some(&other.id));
-    at.extend(links.map(|link| PieceRef::linked(&kind.id, &link.name, piece)));
+    at.extend(links.map(|link| PieceRef::linked(&kind.id, &link.name, piece).as_file(file)));
     let back: Vec<&str> = other
         .refs
         .iter()
@@ -245,7 +260,7 @@ fn reached(kind: &KindDef, other: &KindDef, piece: &str) -> Vec<PieceRef> {
     let several = back.len() > 1;
     at.extend(back.iter().map(|link| {
         let named = several.then_some(*link);
-        PieceRef::linking(&kind.id, &other.id, named, piece)
+        PieceRef::linking(&kind.id, &other.id, named, piece).as_file(file)
     }));
     at
 }
@@ -333,9 +348,13 @@ fn hookup(
     let shape = BlueprintShape::of_graph(&blueprint, &block.declared());
     let mut hookup = Hookup::new(&old.id, &old.name, &blueprint, aim.kind.clone());
     old.description.trim().clone_into(&mut hookup.description);
-    let lands = PieceRef::own(&aim.kind, &aim.piece);
+    let lands = aim.piece_ref();
     for artifact in &shape.artifacts {
         hookup.outputs.insert(artifact.name.clone(), lands.clone());
+    }
+    // A block whose answer is the piece lands its answer.
+    if block.writes_answer() {
+        hookup.outputs.insert(ANSWER.to_owned(), lands);
     }
     let instructions = InputValue::Text(instructions(old));
     hookup.with.insert(INSTRUCTIONS.to_owned(), instructions);
@@ -450,8 +469,8 @@ impl Service {
             Verdict::Recreate(why) | Verdict::Stays(why) => {
                 return Err(format!(
                     "The {name} agent can't be updated by itself: {why}. Agents that make one \
-                     picture, sound or clip, a sprite's frames, a tile set or a long sound or \
-                     clip can."
+                     piece a block makes (a picture, sound or clip, a sprite's frames, a tile \
+                     set, a long sound or clip, a map or other data, a text) or none can."
                 ));
             }
         };

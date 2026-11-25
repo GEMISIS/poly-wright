@@ -348,51 +348,6 @@ fn a_failure_that_is_not_every_route_gone_is_left_as_it_is() {
     h.stop();
 }
 
-#[test]
-fn a_new_sora_only_design_is_saved_with_grok_fallbacks_and_says_so() {
-    use super::media_routing::{asked, designing, game, saved};
-    let rig = game(asked("video-maker", &[], &[]), AutonomyLevel::Autonomous);
-    rig.backend.inner.on_models(Ok(catalog(true)));
-    let providers = vec![
-        provider("meta", "Meta", true),
-        provider("openai", "OpenAI", true),
-        provider("grok", "xAI Grok", true),
-    ];
-    let order = ["meta", "openai", "grok"].map(String::from).to_vec();
-    rig.backend.inner.on_providers(Ok((providers, order)));
-    let maker = video_maker();
-    let draft = serde_json::json!({
-        "id": "video-maker",
-        "name": maker.name,
-        "description": maker.description,
-        "read_only": false,
-        "needs": maker.needs,
-        "model_reason": maker.model_reason,
-        "graph": maker.graph,
-    });
-    let mut h = designing(rig, &draft);
-    let saved = saved(&mut h, "video-maker");
-    assert_eq!(
-        generate_models(&saved.graph),
-        [
-            "sora-2",
-            "sora-2-pro",
-            "grok-imagine-video-1.5",
-            "grok-imagine-video-1.5-lite",
-            "grok-imagine-video",
-        ]
-    );
-    assert!(
-        saved.model_reason.ends_with(
-            "PolyWright added grok-imagine-video-1.5, grok-imagine-video-1.5-lite, \
-             grok-imagine-video to the generate stage as fallbacks from another provider."
-        ),
-        "{}",
-        saved.model_reason
-    );
-    h.stop();
-}
-
 /// [`dispatching`] with Grok, where OpenAI shows no name.
 fn nameless_openai() -> Rig {
     let rig = dispatching(true);

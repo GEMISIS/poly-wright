@@ -14,8 +14,9 @@
 //! and what the block declares.
 //!
 //! It names no model, region, tool or stage: the block it chooses owns
-//! those. The older agent creator (`graphs/agent_creator.toml`), which
-//! writes a whole graph, still makes every agent no one block serves.
+//! those. An agent that makes no piece (one that only reads the project,
+//! or one that changes its files) needs no maker: PolyWright hooks it up
+//! to the text or code block itself.
 //!
 //! When one block can't do what was asked (the agent makes more than one
 //! piece, or its work needs a step a block doesn't take, such as a check
@@ -104,8 +105,9 @@ agent makes.
 - `blueprint`: one block's name, exactly as `blocks` heads it: the one whose description fits \
 the piece. Where `kinds` says what a piece is made for, take the block made for that.
 - `outputs`: the block's file, under the name `blocks` gives it, on the piece `request` says \
-the agent makes, such as {\"image\": \"frame.picture\"}. Nothing else lands, so name nothing \
-else.
+the agent makes, such as {\"image\": \"frame.picture\"}. A block whose answer is the piece it \
+wrote (text, or a data file such as a map) lands it under the name `answer`, such as \
+{\"answer\": \"level.map\"}. Nothing else lands, so name nothing else.
 - `inputs`: for each input of the block pieces should fill, the pieces. Each input is a list \
 of piece references, one or more, such as {\"task\": [\"frame.shot\"], \"references\": \
 [\"frame.cast.portrait\", \"frame.set.picture\"]}. An input that takes one value names one \
@@ -128,6 +130,10 @@ as `frame.cast.portrait`. A link to many items gives a list.
 - `kind<other.piece`: that piece of every `other` item that links to the picked one, in \
 their order, such as `beat<frame.picture`. It is always a list.
 
+Where a kind has a field and a file piece of the same name, the name alone is the field's; \
+`:file` after it names the file piece, such as `tileset.tiles:file`. `kinds` says which pieces \
+are written so.
+
 What a piece holds must fit the input (`kinds` says what each holds): a text input takes \
 one text piece; a file input one file piece of a type it accepts; a list of files takes a \
 piece of many linked items, a piece that keeps many files, or one file piece, and a list of \
@@ -143,9 +149,9 @@ consistent with or is made from.
 Name only kinds, pieces and links that `kinds` lists, spelled exactly as they are there.";
 
 /// The agent maker's `blocks` region: each block an agent that makes one
-/// file piece can be ([`blocks::file_makers`]), as it describes itself.
+/// piece can be ([`blocks::piece_makers`]), as it describes itself.
 pub fn blocks_text() -> String {
-    blocks::describe_these(blocks::file_makers())
+    blocks::describe_these(blocks::piece_makers())
 }
 
 /// The blocks a stage of an agent's own blueprint may hand work to: every
@@ -160,7 +166,7 @@ pub fn workers() -> Vec<&'static Block> {
 /// The agent maker's `own` region: [`OWN_ROLE`], with the [`EXAMPLE`]
 /// and the blocks a stage may hand work to that `blocks` doesn't list.
 pub fn own_text() -> String {
-    let listed = blocks::file_makers();
+    let listed = blocks::piece_makers();
     let others = workers()
         .into_iter()
         .filter(|block| !listed.contains(block));
@@ -231,7 +237,7 @@ pub fn hookup_schema() -> Value {
             "additionalProperties": { "type": "string" }
         })
     };
-    let names: Vec<String> = blocks::file_makers()
+    let names: Vec<String> = blocks::piece_makers()
         .into_iter()
         .map(Block::blueprint_name)
         .collect();

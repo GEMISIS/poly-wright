@@ -173,10 +173,11 @@ pub(crate) struct Handed {
 }
 
 impl Handed {
-    /// The task's landing, holding its plan and the file it changes in
-    /// place; `None` with neither.
+    /// The task's landing, holding its plan, the file it changes in place
+    /// and how a hooked-up agent's run was started; `None` with none.
     pub(crate) fn landing(&self) -> Option<TaskLanding> {
-        (self.plan.is_some() || self.edit.is_some()).then(|| TaskLanding {
+        let held = self.plan.is_some() || self.edit.is_some() || self.hooked.is_some();
+        held.then(|| TaskLanding {
             items: self.plan.clone(),
             edit: self.edit.clone(),
             hookup: self.hooked.clone(),
@@ -302,7 +303,7 @@ impl Service {
         // A hooked-up agent is aimed at an item of the kind it is for,
         // whatever of it it fills ([`crate::run`]).
         let hooked = self.hooked(&args.specialist);
-        let picked = hooked.is_some_and(|hookup| hookup.for_kind == key.kind);
+        let picked = hooked.is_some_and(|hookup| hookup.for_kind.as_ref() == Some(&key.kind));
         if !picked && !produces.iter().any(|kind| kind.kind == key.kind) {
             return Err(format!(
                 "The {} specialist doesn't make {} items, so its output can't fill {key}. \

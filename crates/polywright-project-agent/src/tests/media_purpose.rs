@@ -703,44 +703,6 @@ fn a_refusal_that_cannot_read_the_catalog_or_has_no_conversation_still_says_so()
 }
 
 #[test]
-fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_around_the_gate() {
-    use super::media_routing::{asked, designing, game, saved};
-    let rig = game(asked("music-maker", &[], &[]), AutonomyLevel::Autonomous);
-    let maker = music_maker();
-    let draft = json!({
-        "id": "music-maker",
-        "name": maker.name,
-        "description": maker.description,
-        "read_only": false,
-        "needs": [{"mime": "audio/*", "direction": "write", "why": "it makes the tracks"}],
-        "consumes": [],
-        "produces": [],
-        "model_reason": "Lyria is the declared music model.",
-        "graph": maker.graph,
-    });
-    let mut h = designing(rig, &draft);
-    let saved = saved(&mut h, "music-maker");
-    // The purpose is inferred from the words and kept with the need.
-    let made = saved
-        .needs
-        .iter()
-        .find(|need| need.mime == "audio/*" && need.direction == Direction::Write)
-        .unwrap();
-    assert_eq!(made.purpose.as_deref(), Some("music"));
-    assert_eq!(saved.model_reason, "Lyria is the declared music model.");
-    let render = &saved.graph["stages"][1];
-    assert_eq!(render["prompt_regions"], json!(["brief"]));
-    assert!(render["hide"].as_array().unwrap().contains(&json!("items")));
-    let edges = saved.graph["edges"].as_array().unwrap();
-    assert_eq!(edges.len(), 2, "{edges:?}");
-    assert!(edges[0].get("gate").is_some());
-    // At its limit the planner hands on the seeded brief, ungated.
-    assert_eq!(edges[1]["when"], "max_iterations");
-    assert_eq!(edges[1].get("gate"), None);
-    h.stop();
-}
-
-#[test]
 fn only_wording_about_what_a_model_supports_counts_as_a_refusal() {
     use crate::media_refusal::{Refusal, refusal};
     for yes in [
@@ -901,41 +863,4 @@ fn a_repaired_media_stage_passes_leviath_s_graph_checks_with_its_prompt_regions(
     ghost["stages"][1]["prompt_regions"] = json!(["ghost"]);
     let parsed: RunGraph = serde_json::from_value(ghost).expect("Leviath reads the graph");
     assert!(parsed.validate(&SpecPath::root().field("graph")).is_err());
-}
-
-#[test]
-fn a_design_whose_declared_purpose_is_not_what_its_stage_makes_goes_back() {
-    // A stage's words ("Makes the music and sound effects") once decided
-    // its purpose; now its declaration does, and one that says pictures for
-    // a stage that makes audio goes back to be fixed.
-    use super::media_routing::{asked, designing, game};
-    let rig = game(asked("audio-maker", &[], &[]), AutonomyLevel::Autonomous);
-    let maker = music_maker();
-    let draft = json!({
-        "id": "audio-maker",
-        "name": "Audio maker",
-        "description": "Makes the game's audio.",
-        "read_only": false,
-        "needs": [],
-        "consumes": [],
-        "produces": [],
-        "model_reason": "Lyria makes music.",
-        "stages": [
-            {"name": "compose", "role": "plan", "purpose": "prose", "outputs": []},
-            {"name": "render", "role": "make", "purpose": "sprite", "outputs": ["audio/*"]}
-        ],
-        "graph": maker.graph,
-    });
-    let h = designing(rig, &draft);
-    let fix = h.rig.backend.wait_started(2)[1].clone();
-    assert_eq!(fix.title, "Fix the agent design");
-    assert!(
-        fix.instructions.contains(
-            "- Stage 'render' is for sprite, which is image/*, but it makes audio/*: one \
-             purpose per stage, of the family it makes."
-        ),
-        "{}",
-        fix.instructions
-    );
-    h.stop();
 }

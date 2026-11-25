@@ -53,6 +53,7 @@ use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA, needs_a_
 use polywright_core::store::StoreError;
 use serde_json::{Map, Value, json};
 
+use crate::agent_design::SetUp;
 use crate::capabilities::{Snapshot, stage_status};
 use crate::service::{Service, State};
 use crate::specialists::{creator_task, describe_kinds, describe_needs};
@@ -345,10 +346,10 @@ impl Service {
         starting_task(agent, &needs)
     }
 
-    /// Have each of `agents` set up on its own task, for the proposal
-    /// `call` in the conversation `id`: one a single block serves is hooked
-    /// up to it by the agent maker ([`crate::agent_design`]), and the agent
-    /// creator designs the rest. One that can't start is warned about, and
+    /// Have each of `agents` set up, for the proposal `call` in the
+    /// conversation `id` ([`crate::agent_design`]): one that makes a piece
+    /// on the agent maker's task, one for the whole project by PolyWright
+    /// at once. One that can't be set up is warned about, saying why, and
     /// the rest go on.
     pub(crate) fn start_agents(
         self: &Arc<Self>,
@@ -356,7 +357,6 @@ impl Service {
         call: &str,
         agents: &[ProposedAgent],
     ) {
-        let creator = self.catalog.agent_creator.clone();
         self.agents_starting(agents);
         for agent in agents {
             self.state()
@@ -364,28 +364,33 @@ impl Service {
                 .insert(agent.id.clone(), agent.clone());
             let after = After::Starting(Box::new(agent.clone()));
             let asked = agent.create_args();
-            let one_block = self.one_block(&asked, Some(&agent.id));
-            let started = match (self.run_problem(), one_block) {
-                (Some(problem), _) => Err(problem),
-                (None, Some(one_block)) => {
-                    let named = Some((agent.id.as_str(), agent.name.as_str()));
-                    self.begin_maker((id, call), after, (&asked, named), one_block)
-                }
-                (None, None) => {
-                    let title = format!("Design the {} agent", agent.name);
-                    let brief = self.starting_brief(agent);
-                    let args = crate::setup_flow::setup_args(&creator.id, &title, brief);
-                    self.begin_call(id, call, args, after, creator.clone())
-                }
+            let named = Some((agent.id.as_str(), agent.name.as_str()));
+            let started = match self.run_problem() {
+                Some(problem) => Err(problem),
+                None => match self.set_up(&asked, named) {
+                    SetUp::Maker(one_block) => self
+                        .begin_maker((id, call), after, (&asked, named), one_block)
+                        .map(drop),
+                    SetUp::Project(made) => {
+                        let caller = Caller {
+                            conversation: id.clone(),
+                            call: call.to_owned(),
+                            after,
+                        };
+                        self.hooked_up(&caller, *made);
+                        Ok(())
+                    }
+                    SetUp::Refused(why) => Err(format!("No block can do what it is for: {why}.")),
+                },
             };
             if let Err(problem) = started {
                 self.state().starting_agents.remove(&agent.id);
                 self.warn(format!(
-                    "The {} agent couldn't be designed: {problem} Ask the Project Agent to \
-                     design it when you're ready.",
+                    "The {} agent couldn't be set up: {problem} Ask the Project Agent to set it \
+                     up when you're ready.",
                     agent.name
                 ));
-                let why = format!("its agent creator couldn't start: {problem}");
+                let why = format!("it couldn't be set up: {problem}");
                 self.agent_came_out(&agent.id, AgentOutcome::Failed(why));
             }
         }

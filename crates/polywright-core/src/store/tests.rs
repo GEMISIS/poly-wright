@@ -1023,8 +1023,8 @@ fn memory_specialists_are_listed_by_id_and_survive_a_poisoned_lock() {
 
 fn hookup(id: &str) -> Hookup {
     let frame = KindId::new("frame").unwrap();
+    let piece = crate::hookup::PieceRef::own(&frame, "picture");
     let mut hookup = Hookup::new(id, &format!("The {id}"), "polywright-make-image", frame);
-    let piece = crate::hookup::PieceRef::own(&hookup.for_kind, "picture");
     hookup.outputs.insert("image".to_string(), piece);
     hookup
 }

@@ -83,6 +83,7 @@ use naming::{fill_title, without_strays};
 
 pub(crate) mod alike;
 mod animation;
+pub(crate) mod answered;
 mod contract;
 mod cutout;
 mod file_edit;
@@ -209,6 +210,12 @@ impl Service {
         status: &TaskStatus,
         result: &mut TaskResult,
     ) -> Kept {
+        // A piece a run wrote as its answer never lands as a file of its
+        // own, however this ends: its folder goes when this returns.
+        let copy = self.lander.find(&record.id);
+        let _answered = copy
+            .as_ref()
+            .map(|copy| answered::Cleared(copy.dir.as_path()));
         // A hooked-up agent's run hands back what its hookup lands.
         self.hooked_outputs(record, status, result);
         // The media editor's change goes where its file is first.
@@ -499,8 +506,10 @@ impl Service {
             let fetched = self.runtime.block_on(fetched);
             fetched.map_err(|error| format!("PolyWright couldn't fetch it: {error}"))
         };
-        // A joined part is in the copy already.
-        let joined = joined::staged(&landing.workspace.dir, output);
+        // A joined part, and an answer written as a piece, are in the copy
+        // already.
+        let dir = &landing.workspace.dir;
+        let joined = joined::staged(dir, output).or_else(|| answered::staged(dir, output));
         let fetched = joined.is_none();
         let edited = landing
             .edited

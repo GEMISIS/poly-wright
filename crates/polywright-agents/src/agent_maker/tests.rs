@@ -99,11 +99,11 @@ fn what_never_changes_is_sent_first_then_the_project_then_the_run() {
     }
 }
 
-/// The blocks an agent can be are the ones that hand back a file, each as
-/// it describes itself, word for word: a change to a block's description
-/// or inputs shows here.
+/// The blocks an agent can be are the ones that hand back a file or whose
+/// answer is the piece, each as it describes itself, word for word: a
+/// change to a block's description or inputs shows here.
 #[test]
-fn the_blocks_region_lists_each_block_that_hands_back_a_file() {
+fn the_blocks_region_lists_each_block_that_makes_a_piece() {
     let text = blocks_text();
     assert_eq!(text, include_str!("blocks.txt"));
     let named: Vec<&str> = text
@@ -115,6 +115,8 @@ fn the_blocks_region_lists_each_block_that_hands_back_a_file() {
         [
             "polywright-make-image",
             "polywright-make-sprite",
+            "polywright-make-text",
+            "polywright-make-data",
             "polywright-make-video",
             "polywright-make-music",
             "polywright-make-speech",
@@ -246,7 +248,7 @@ fn the_own_region_says_how_a_blueprint_of_an_agent_s_own_is_written() {
         .lines()
         .filter_map(|line| line.strip_prefix("## "))
         .collect();
-    assert_eq!(more, ["polywright-check", "polywright-make-text"]);
+    assert_eq!(more, ["polywright-check"]);
     let workers: Vec<&str> = workers().iter().map(|block| block.id).collect();
     assert_eq!(
         workers,
@@ -255,6 +257,7 @@ fn the_own_region_says_how_a_blueprint_of_an_agent_s_own_is_written() {
             "make-sprite",
             "check",
             "make-text",
+            "make-data",
             "make-video",
             "make-music",
             "make-speech",

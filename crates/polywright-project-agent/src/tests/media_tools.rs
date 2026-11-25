@@ -8,7 +8,7 @@ use leviath_runtime::spec::graph::RunGraph;
 use leviath_runtime::spec::issues::SpecPath;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_context::testing::Seed;
-use polywright_core::capability::{Direction, ModelInfo};
+use polywright_core::capability::ModelInfo;
 use polywright_core::clock::Timestamp;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
@@ -19,7 +19,6 @@ use polywright_core::task::MADE_REGION;
 use serde_json::{Value, json};
 
 use super::kinds::{kind, muse};
-use super::media_routing::{asked, designing, saved};
 use super::support::*;
 
 /// The Sound Designer's graph as its creator designed it, its prompts
@@ -197,54 +196,5 @@ fn a_saved_sound_designer_s_music_stage_is_sent_with_no_tools_and_its_audio_aske
     let parsed: RunGraph = serde_json::from_value(sent).expect("Leviath reads the graph");
     let checked = parsed.validate(&SpecPath::root().field("graph"));
     assert!(checked.is_ok(), "{checked:?}");
-    h.stop();
-}
-
-#[test]
-fn a_designed_sound_designer_is_saved_with_its_music_stage_repaired_and_its_need() {
-    let rig = Rig::new(vec![
-        calls(vec![call(
-            "c",
-            polywright_backend::tools::CREATE_SPECIALIST,
-            asked("sound-designer", &[], &["spell", "level"]),
-        )]),
-        reply("Done."),
-    ])
-    .settings(UserSettings {
-        autonomy: AutonomyLevel::Autonomous,
-        ..UserSettings::default()
-    });
-    let rig = with_audio_kinds(rig);
-    let draft = json!({
-        "id": "sound-designer",
-        "name": "Sound Designer",
-        "description": "Makes spell sound effects and level music themes.",
-        "read_only": true,
-        "needs": [],
-        "consumes": [],
-        "produces": produces(),
-        "model_reason": "Lyria makes music.",
-        "stages": [
-            {"name": "brief", "role": "plan", "purpose": "prose", "outputs": []},
-            {"name": "music", "role": "make", "purpose": "music", "outputs": ["audio/*"],
-             "kind": {"kind": "level", "slot": "music"}},
-            {"name": "spell_sound", "role": "work", "purpose": "prose", "outputs": []},
-            {"name": "verify", "role": "report", "purpose": "prose", "outputs": []}
-        ],
-        "graph": graph(),
-    });
-    let mut h = designing(rig, &draft);
-    let agent = saved(&mut h, "sound-designer");
-    assert_music_is_held_to_its_brief(&agent.graph);
-    // What its music stage makes is a need, so its model is checked and a
-    // missing one offered.
-    assert!(
-        agent
-            .needs
-            .iter()
-            .any(|need| need.mime == "audio/*" && need.direction == Direction::Write),
-        "{:?}",
-        agent.needs
-    );
     h.stop();
 }

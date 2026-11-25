@@ -95,9 +95,10 @@ image = "frame.picture"
 #[test]
 fn the_request_says_the_purpose_the_piece_and_what_it_works_from() {
     let (catalog, _) = studio();
-    let aim =
-        crate::agent_design::route::route((&asking(&["frame.picture"]), None), &catalog, &[], &[])
-            .unwrap();
+    let routed = crate::agent_design::route::route(&asking(&["frame.picture"]), &catalog, &[]);
+    let Ok(crate::agent_design::route::Routed::Piece(aim)) = routed else {
+        unreachable!("a picture is one block's")
+    };
     let mut args = asking(&["frame.picture"]);
     assert_eq!(
         request_for(&args, std::slice::from_ref(&aim), None),

@@ -48,8 +48,9 @@ use panel_spec::piece::{Piece, PieceSource};
 use polywright_context::ItemStore;
 use polywright_context::query::ORDER_FIELD;
 use polywright_core::MARKER_DIR;
-use polywright_core::hookup::{Hookup, InputPieces, InputValue, PieceRef};
+use polywright_core::hookup::{ANSWER, Hookup, InputPieces, InputValue, PieceRef};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::contracts::files::{self, Lookup};
 use polywright_core::kind::{KindCatalog, KindId};
 use serde_json::Value;
 
@@ -178,10 +179,17 @@ pub fn fill(
     if !problems.is_empty() {
         return Err(problems);
     }
-    if !catalog.is_a(target.kind.as_str(), hookup.for_kind.as_str()) {
+    let Some(for_kind) = &hookup.for_kind else {
         return Err(vec![format!(
-            "the agent `{}` works on `{}` items, and {target} is a `{}`",
-            hookup.id, hookup.for_kind, target.kind
+            "the agent `{}` works on the project as a whole, so it is started on no item, and \
+             {target} was named",
+            hookup.id
+        )]);
+    };
+    if !catalog.is_a(target.kind.as_str(), for_kind.as_str()) {
+        return Err(vec![format!(
+            "the agent `{}` works on `{for_kind}` items, and {target} is a `{}`",
+            hookup.id, target.kind
         )]);
     }
     let item = match project.store.load_item(target) {
@@ -205,7 +213,9 @@ pub fn fill(
             None => {
                 let wired = at.zip(wired.inputs.get(name));
                 let read = wired.and_then(|(at, found)| filler.read(input, at, found, &item));
-                read.or_else(|| conventional(input, hookup, shape, catalog, &item, asked))
+                let load = |key: &ItemKey| project.store.load_item(key).ok().flatten();
+                let held = (catalog, &item, &load as Lookup<'_>);
+                read.or_else(|| conventional(input, (hookup, shape), held, asked))
             }
         };
         match (value, at) {
@@ -243,6 +253,50 @@ pub fn fill(
     }
 }
 
+/// What a run of `hookup`, an agent for the whole project
+/// ([`Hookup::for_kind`] is `None`), is given: its fixed inputs, and the
+/// conventional ones `asked` says, with `context` (the items it was handed,
+/// in words) for a `context` input. It is checked first, as [`fill`]
+/// checks; the problems, each a sentence, when it doesn't hold or a
+/// required input has no value.
+pub fn fill_project(
+    hookup: &Hookup,
+    shape: &BlueprintShape,
+    asked: &Asked<'_>,
+    context: Option<&str>,
+) -> Result<Filled, Vec<String>> {
+    let mut problems = super::check::project_check(hookup, shape);
+    let mut inputs = Vec::new();
+    for input in &shape.inputs {
+        let name = input.name.as_str();
+        let own = match (name, &input.kind) {
+            ("task", InputKind::Text) => said(asked.task),
+            ("note", InputKind::Text) => said(asked.note),
+            ("focus", InputKind::Text) => said(asked.focus),
+            ("context", InputKind::Text) => said(context),
+            _ => None,
+        };
+        match hookup.with.get(name).cloned().or(own) {
+            Some(value) => inputs.push(FilledInput {
+                name: name.to_owned(),
+                value,
+            }),
+            None if input.required => problems.push(format!(
+                "the required input `{name}` has no value for this run: say it in the task's \
+                 words, or set it in [with]"
+            )),
+            None => {}
+        }
+    }
+    match problems.is_empty() {
+        true => Ok(Filled {
+            inputs,
+            ..Filled::default()
+        }),
+        false => Err(problems),
+    }
+}
+
 /// That the item `key` couldn't be read, and why.
 fn unread(key: &ItemKey, error: &dyn std::fmt::Display) -> String {
     format!("PolyWright couldn't read the item {key}: {error}")
@@ -258,10 +312,8 @@ fn said(text: Option<&str>) -> Option<InputValue> {
 /// the type that value has.
 fn conventional(
     input: &InputDecl,
-    hookup: &Hookup,
-    shape: &BlueprintShape,
-    catalog: &KindCatalog,
-    item: &ItemRecord,
+    (hookup, shape): (&Hookup, &BlueprintShape),
+    (catalog, item, load): (&KindCatalog, &ItemRecord, Lookup<'_>),
     asked: &Asked<'_>,
 ) -> Option<InputValue> {
     match (input.name.as_str(), &input.kind) {
@@ -269,6 +321,16 @@ fn conventional(
         ("note", InputKind::Text) => said(asked.note),
         ("focus", InputKind::Text) => said(asked.focus),
         ("spec", InputKind::Record) => spec(hookup, shape, catalog, item),
+        // A text written whole as the answer is told its part whole: its
+        // file's schema too, and for a map the tiles it is painted from.
+        ("spec", InputKind::Text) if let Some(at) = hookup.outputs.get(ANSWER) => {
+            let told = files::part_context(catalog, item, &at.piece, load);
+            let told = told
+                .and_then(Result::ok)
+                .as_ref()
+                .map(serde_json::to_string_pretty);
+            told.and_then(Result::ok).map(InputValue::Text)
+        }
         ("spec", InputKind::Text) => {
             let record = spec(hookup, shape, catalog, item)?;
             // A record of text and plain values always writes as JSON.

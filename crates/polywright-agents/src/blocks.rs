@@ -47,9 +47,11 @@
 //! ([`MAKE_MUSIC_ID`], [`MAKE_SPEECH_ID`], [`MAKE_SOUND_ID`]). A block's
 //! `model` input still puts the caller's pick first for one run.
 //!
-//! What a block answers with is one of three things: most hand back a
+//! What a block answers with is one of four things: most hand back a
 //! verdict on what they made, beside the file; the text block's answer is
-//! the text itself, in the shape its caller asks for; and the code block
+//! the text itself, and the data block's ([`MAKE_DATA_ID`]) the data file
+//! itself, held to its part's spec, each landed on its piece by PolyWright;
+//! and the code block
 //! ([`MAKE_CODE_ID`]) is PolyWright's coder under a block's name, which
 //! reports its change.
 
@@ -79,6 +81,7 @@ const MAKE_AUDIO: &str = include_str!("graphs/blocks/make_audio.toml");
 const MAKE_FRAMES: &str = include_str!("graphs/blocks/make_frames.toml");
 const MAKE_PIECES: &str = include_str!("graphs/blocks/make_pieces.toml");
 const MAKE_LONG: &str = include_str!("graphs/blocks/make_long.toml");
+const MAKE_DATA: &str = include_str!("graphs/blocks/make_data.toml");
 
 /// The block that makes one picture: a whole scene, a cut-out or a tile.
 pub const MAKE_IMAGE_ID: &str = "make-image";
@@ -90,6 +93,9 @@ pub const CHECK_ID: &str = "check";
 /// The block that writes one text: prose, a script, a table or a data
 /// file.
 pub const MAKE_TEXT_ID: &str = "make-text";
+/// The block that writes one data file to its part's contract: a level's map,
+/// an item's values, any JSON a part keeps.
+pub const MAKE_DATA_ID: &str = "make-data";
 /// The block that films one clip, from an ordered list of frame pictures
 /// when it is given one.
 pub const MAKE_VIDEO_ID: &str = "make-video";
@@ -220,11 +226,13 @@ impl Long {
 
 /// What a block answers with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Answer {
+pub enum Answer {
     /// A verdict on what it made, held to [`CheckedReport`]'s schema.
     Checked,
     /// The text it wrote, in the shape its caller asks for.
     Text,
+    /// The data file it wrote, one JSON value held to its part's spec.
+    Data,
     /// The coder's report of its change.
     Code,
 }
@@ -237,8 +245,13 @@ impl Answer {
                 "Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`)."
             }
             Self::Text => {
-                "Hands back the text itself as its answer, and nothing else. A caller that \
-                 sends an output schema with the run gets a JSON answer held to it."
+                "Hands back the text itself as its answer, and nothing else: PolyWright lands \
+                 it on the piece it is for, under the output name `answer`."
+            }
+            Self::Data => {
+                "Hands back the file itself as its answer, one JSON value and nothing else: \
+                 PolyWright lands it on the piece it is for, under the output name `answer`, \
+                 and holds it to the piece's contract."
             }
             Self::Code => {
                 "Hands back a JSON answer (`outcome`, `files`, `verified`, `caveats`). Its \
@@ -277,7 +290,7 @@ const fn long(
 }
 
 /// Every block, in the order they are described.
-const BLOCKS: [Block; 15] = [
+const BLOCKS: [Block; 16] = [
     Block {
         id: MAKE_IMAGE_ID,
         name: "Make image",
@@ -321,14 +334,29 @@ const BLOCKS: [Block; 15] = [
         id: MAKE_TEXT_ID,
         name: "Make text",
         description: "Writes one text from words and the files it is given to read: prose, a \
-            script, a table, or a data file in the shape its piece keeps, such as a map. It \
-            reads its references and the project's files, asks the user only what they alone \
-            can answer, and hands the text back as its answer. Also the block for work that \
-            only reads and reports.",
+            script, a document, notes or a source file. It reads its references and the \
+            project's files, asks the user only what they alone can answer, and hands the text \
+            back as its answer, which lands on the piece it is for. Also the block for work \
+            that only reads the project and reports.",
         source: Source::Template(MAKE_TEXT),
         purpose: None,
         rules: None,
         answer: Answer::Text,
+        workers: None,
+    },
+    Block {
+        id: MAKE_DATA_ID,
+        name: "Make data",
+        description: "Writes one data file to its piece's contract: a level's map painted from \
+            its tile set with the things placed on it, an item's values, or any JSON a piece \
+            keeps. It is told the piece's whole spec (its file's schema, and a map's tiles), \
+            reads its references and the project's files, and hands the file back as its \
+            answer; PolyWright holds it to the contract where it lands, and a file that breaks \
+            it comes back to the same run with what was found.",
+        source: Source::Template(MAKE_DATA),
+        purpose: None,
+        rules: None,
+        answer: Answer::Data,
         workers: None,
     },
     Block {
@@ -631,6 +659,18 @@ impl Block {
         self.workers
     }
 
+    /// What it answers with: a verdict, the text or data file it wrote, or
+    /// the coder's report.
+    pub fn answer(&self) -> Answer {
+        self.answer
+    }
+
+    /// Whether its answer is the piece it wrote, whole: the text and data
+    /// blocks', which land on the piece under the output name `answer`.
+    pub fn writes_answer(&self) -> bool {
+        matches!(self.answer, Answer::Text | Answer::Data)
+    }
+
     /// The inputs it declares, in order.
     pub fn inputs(&self) -> Vec<BlockInput> {
         let graph = self.template_graph();
@@ -915,6 +955,14 @@ pub fn describe() -> String {
 /// an agent that makes one file piece is a preset of.
 pub fn file_makers() -> Vec<&'static Block> {
     let makes = |block: &&Block| !block.artifacts().is_empty();
+    all().iter().filter(makes).collect()
+}
+
+/// The blocks an agent that makes one piece can be, in the order they are
+/// described: those that hand back a file, and those whose answer is the
+/// piece they wrote ([`Block::writes_answer`]).
+pub fn piece_makers() -> Vec<&'static Block> {
+    let makes = |block: &&Block| !block.artifacts().is_empty() || block.writes_answer();
     all().iter().filter(makes).collect()
 }
 

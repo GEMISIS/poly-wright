@@ -44,7 +44,7 @@
 //! are.
 
 use leviath_core::mime::{MimeRegistry, MimeType};
-use panel_spec::piece::{DataType, Piece};
+use panel_spec::piece::{DataType, Piece, PieceSource};
 use polywright_core::graph_inputs::{self, InputType};
 use polywright_core::hookup::{InputValue, PieceRef};
 use polywright_core::kind::{KindCatalog, KindDef, KindId};
@@ -60,7 +60,7 @@ pub use check::check;
 pub use derive::{complete, derive};
 pub use fill::{
     Asked, FileContent, Filled, FilledFile, FilledInput, LeftOut, MAX_BYTES, MAX_FILES, Project,
-    fill,
+    fill, fill_project,
 };
 pub use preset::{Preset, preset};
 
@@ -341,15 +341,38 @@ pub(crate) fn picked<'a>(
     })
 }
 
-/// The piece `name` of `kind`; the message lists the pieces it has.
-fn piece_of(kind: &KindDef, name: &str) -> Result<Piece, String> {
-    kind.piece(name).ok_or_else(|| {
+/// The piece `name` of `kind`: its file piece of that name when `file`
+/// says so ([`polywright_core::hookup::FILE_MARK`]), else the first of
+/// that name, a field before a file piece. The message lists the pieces it
+/// has.
+fn piece_of(kind: &KindDef, name: &str, file: bool) -> Result<Piece, String> {
+    if !file {
+        return kind.piece(name).ok_or_else(|| {
+            format!(
+                "`{}` has no piece `{name}`; it has {}",
+                kind.id,
+                listing(&piece_names(kind), "no pieces")
+            )
+        });
+    }
+    let pieces = kind.pieces().into_iter();
+    let mut files = pieces.filter(|piece| piece.source == PieceSource::Part);
+    files.find(|piece| piece.name == name).ok_or_else(|| {
+        let files: Vec<String> = kind.parts.iter().map(|slot| slot.name.clone()).collect();
         format!(
-            "`{}` has no piece `{name}`; it has {}",
+            "`{}` has no file piece `{name}`; its file pieces are {}",
             kind.id,
-            listing(&piece_names(kind), "no pieces")
+            listing(&files, "none")
         )
     })
+}
+
+/// Whether a field of `kind` has the name of its file piece `name`, so
+/// that piece is named with [`polywright_core::hookup::FILE_MARK`].
+pub(crate) fn shadowed(kind: &KindDef, name: &str) -> bool {
+    kind.piece(name)
+        .is_some_and(|first| first.source != PieceSource::Part)
+        && kind.parts.iter().any(|slot| slot.name == name)
 }
 
 /// The piece `at` names for an agent that picks items of `for_kind`; the
@@ -369,13 +392,13 @@ pub(crate) fn find(
     if let Some(from) = &at.back {
         let (other, link) = back_link(catalog, kind, (at, from))?;
         return Ok(Found {
-            piece: piece_of(other, &at.piece)?,
+            piece: piece_of(other, &at.piece, at.file)?,
             listed: true,
             back: Some((from.clone(), link)),
         });
     }
     let Some(link) = &at.link else {
-        let piece = piece_of(kind, &at.piece)?;
+        let piece = piece_of(kind, &at.piece, at.file)?;
         return Ok(Found {
             piece,
             listed: false,
@@ -397,7 +420,7 @@ pub(crate) fn find(
         ));
     };
     Ok(Found {
-        piece: piece_of(linked, &at.piece)?,
+        piece: piece_of(linked, &at.piece, at.file)?,
         listed: def.many,
         back: None,
     })

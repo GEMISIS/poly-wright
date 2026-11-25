@@ -15,7 +15,7 @@ use polywright_core::{Command, Event, TaskId};
 use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
-use super::kinds::{artist_graph, brush, muse};
+use super::kinds::{brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
 use crate::starting::{FIX_PROPOSAL, NOTHING_CAN};
@@ -243,65 +243,30 @@ fn a_story_project_keeps_its_kinds_and_designs_its_agents() {
     let record = h.rig.store.inner.load_creation().unwrap().unwrap();
     assert!(record.workflow.unwrap().contains("- export the cut"));
 
-    // One agent creator task per agent, each with what it consumes and
-    // produces and the id the panels name it by.
-    let creators = of(&h, "agent-creator");
-    assert_eq!(creators.len(), 4);
-    let artist = creators
+    // One agent maker task per agent, each with the piece it makes, what
+    // it consumes, and the id the panels name it by. The storyboard artist
+    // was said to only read, but it makes a frame: what it makes decides.
+    let makers = of(&h, polywright_agents::AGENT_MAKER_ID);
+    assert_eq!(makers.len(), 4);
+    let artist = makers
         .iter()
-        .find(|request| request.title == "Design the Storyboard artist agent")
+        .find(|request| request.title == "Set up the Storyboard artist agent")
         .unwrap();
+    let asked = input(artist, "request");
     for part in [
-        "Draws each shot's frame.\n\nWhy it needs an agent of its own: Meta's models can't draw.",
-        "It only reads: yes",
-        "Kinds it consumes: character.\nKinds it produces: shot (its frame).",
-        "Give it the id \"storyboard-artist\" and the name \"Storyboard artist\"",
+        "Draws each shot's frame.",
+        "It makes: shot.frame, on the item it is started on.",
+        "It works from: character.",
+        "Its id is \"storyboard-artist\" and its name \"Storyboard artist\"",
     ] {
-        assert!(
-            artist.instructions.contains(part),
-            "{}",
-            artist.instructions
-        );
+        assert!(asked.contains(part), "{part}\n{asked}");
     }
-    assert!(input(artist, "kinds").contains("- shot (Shot): One framed moment."));
-    // Each hears the media its kinds say it makes, whether or not a model
-    // the user has set up makes it yet: a brief that says "nothing beyond
-    // text" designs an agent with no media stage.
-    assert!(
-        artist
-            .instructions
-            .contains("Content its model must handle: write image/* (it makes a shot's frame)."),
-        "{}",
-        artist.instructions
-    );
-    let narrator = creators
-        .iter()
-        .find(|request| request.title == "Design the Narrator agent")
-        .unwrap();
-    assert!(
-        narrator
-            .instructions
-            .contains("Content its model must handle: write audio/wav (it makes a line's audio)."),
-        "{}",
-        narrator.instructions
-    );
+    assert!(input(artist, "kinds").contains("shot: One framed moment."));
 
     // No panel designer runs: each kind has a panel of its own.
     h.sync();
     assert!(of(&h, PANEL_DESIGNER).is_empty());
-    let artist = designing(&h, "Storyboard artist");
-    h.rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
-    answer(
-        &h,
-        &artist,
-        TaskStatus::Succeeded,
-        &artist_draft("frame-maker"),
-    );
-    let (proposal, _, _) = proposed(&mut h);
-    h.sync();
-    assert!(of(&h, PANEL_DESIGNER).is_empty(), "a design awaits the OK");
-    h.send(Command::AcceptSpecialist(proposal));
-    for name in ["Drafter", "Renderer", "Narrator"] {
+    for name in ["Storyboard artist", "Drafter", "Renderer", "Narrator"] {
         let failed = TaskStatus::Failed {
             message: "no".to_string(),
         };
@@ -312,9 +277,9 @@ fn a_story_project_keeps_its_kinds_and_designs_its_agents() {
     h.stop();
 }
 
-/// The task of the agent creator designing `name`.
+/// The task of the agent maker setting up `name`.
 fn designing(h: &Harness, name: &str) -> TaskId {
-    let title = format!("Design the {name} agent");
+    let title = format!("Set up the {name} agent");
     let records: Vec<TaskRecord> = h.rig.store.inner.load_tasks().unwrap();
     records
         .into_iter()
@@ -323,33 +288,20 @@ fn designing(h: &Harness, name: &str) -> TaskId {
         .id
 }
 
-/// Wait for the next proposed specialist; returns its proposal, its id and
-/// what is wrong with it.
-fn proposed(h: &mut Harness) -> (polywright_core::SpecialistProposalId, String, Vec<String>) {
-    match h.next("a proposal", &|e| {
-        matches!(e, Event::SpecialistProposed { .. })
-    }) {
-        Event::SpecialistProposed {
-            proposal,
-            specialist,
-            issues,
-        } => (proposal, specialist.id, issues),
-        other => unreachable!("{other:?}"),
-    }
-}
-
-/// The storyboard artist's design: it draws on the model that draws.
-fn artist_draft(id: &str) -> String {
-    super::routing::declared(json!({
+/// The storyboard artist's hookup, as the maker answers it under `id`:
+/// the picture block, landing on a shot's frame.
+fn artist_hookup(id: &str) -> String {
+    json!({
         "id": id,
         "name": "Storyboard artist",
         "description": "Draws frames.",
-        "read_only": false,
-        "model_reason": "It draws.",
-        "consumes": [{"kind": "character"}],
-        "produces": [{"kind": "shot", "slot": "frame"}],
-        "graph": artist_graph()
-    }))
+        "for": "shot",
+        "blueprint": "polywright-make-image",
+        "inputs": {},
+        "with": {"instructions": "Clean line art."},
+        "outputs": {"image": "shot.frame"},
+        "manifest": null
+    })
     .to_string()
 }
 
@@ -357,28 +309,38 @@ fn artist_draft(id: &str) -> String {
 fn the_story_s_agents_are_saved_under_their_proposed_ids_or_say_why_not() {
     let (mut h, _) = accepted_story();
 
-    // A design that can run is proposed under the id the proposal gave it,
-    // and accepting it saves it.
+    // A hookup that holds is proposed under the id the proposal gave it,
+    // whatever id the maker answered with, and accepting it saves it.
     let artist = designing(&h, "Storyboard artist");
     h.rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
     answer(
         &h,
         &artist,
         TaskStatus::Succeeded,
-        &artist_draft("frame-maker"),
+        &artist_hookup("frame-maker"),
     );
-    let (proposal, id, issues) = proposed(&mut h);
-    assert_eq!(id, "storyboard-artist");
-    assert!(issues.is_empty(), "{issues:?}");
+    let proposal = match h.next("a proposal", &|e| {
+        matches!(e, Event::SpecialistProposed { .. })
+    }) {
+        Event::SpecialistProposed {
+            proposal,
+            specialist,
+            ..
+        } => {
+            assert_eq!(specialist.id, "storyboard-artist");
+            proposal
+        }
+        other => unreachable!("{other:?}"),
+    };
     h.send(Command::AcceptSpecialist(proposal));
     h.next(
         "the agents",
         &|e| matches!(e, Event::Agents(list) if list.iter().any(|a| a.id == "storyboard-artist")),
     );
-    let saved = h.rig.store.inner.load_specialists().unwrap();
+    let saved = h.rig.store.inner.load_hookups().unwrap();
     assert_eq!(saved[0].id, "storyboard-artist");
 
-    // One whose creator failed says so in the Project Agent's conversation.
+    // One whose maker failed says so in the Project Agent's conversation.
     let drafter = designing(&h, "Drafter");
     let failed = TaskStatus::Failed {
         message: "no".to_string(),
@@ -386,24 +348,11 @@ fn the_story_s_agents_are_saved_under_their_proposed_ids_or_say_why_not() {
     answer(&h, &drafter, failed, "");
     let notice = h.notice_message();
     assert!(
-        notice.starts_with("The Drafter agent couldn't be set up: The agent creator"),
-        "{notice}"
-    );
-
-    // One the user declines is left out, and the conversation says so.
-    let renderer = designing(&h, "Renderer");
-    h.rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
-    answer(&h, &renderer, TaskStatus::Succeeded, &artist_draft("x"));
-    let (proposal, id, issues) = proposed(&mut h);
-    assert_eq!((id.as_str(), issues.len()), ("renderer", 0));
-    h.send(Command::DeclineSpecialist(proposal));
-    let notice = h.notice_message();
-    assert!(
-        notice.starts_with("You declined the Storyboard artist agent, so it wasn't added."),
+        notice.starts_with("The Drafter agent couldn't be set up: The agent maker's run failed"),
         "{notice}"
     );
     h.sync();
-    assert_eq!(h.rig.store.inner.load_specialists().unwrap().len(), 1);
+    assert_eq!(h.rig.store.inner.load_hookups().unwrap().len(), 1);
 
     // None of them answered the proposal's call again.
     let creator = h
@@ -487,11 +436,13 @@ fn a_game_that_exists_keeps_its_kinds_where_its_files_are_and_its_panels_edit_th
     let kinds = h.rig.store.inner.load_kinds().unwrap();
     assert_eq!(kinds.len(), 3);
     assert!(!h.rig.project.root.join("levels").exists());
-    let creators = h.rig.backend.wait_started(1);
+    let makers = h.rig.backend.wait_started(1);
+    let asked = input(&makers[0], "request");
     assert!(
-        creators[0]
-            .instructions
-            .contains("Kinds it consumes: level.\nKinds it produces: sprite.")
+        asked.contains(
+            "It makes: sprite.content, on the item it is started on.\nIt works from: level."
+        ),
+        "{asked}"
     );
 
     // The Project Agent never makes the panels: only the panel designer
@@ -592,8 +543,8 @@ fn agents_that_can_t_be_designed_and_folders_that_can_t_be_made_are_warned_about
     );
     let agent = h.notice();
     assert!(
-        agent.starts_with("The Sprite artist agent couldn't be designed: ")
-            && agent.ends_with("Ask the Project Agent to design it when you're ready."),
+        agent.starts_with("The Sprite artist agent couldn't be set up: ")
+            && agent.ends_with("Ask the Project Agent to set it up when you're ready."),
         "{agent}"
     );
     project_agent_opened(&mut h);

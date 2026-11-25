@@ -474,9 +474,12 @@ fn a_finished_setup_with_agents_it_could_not_make_comes_back_to_try_them_again()
     };
     assert!(finished, "it stays over");
     // Its Try again works: the record is loaded and its conversation open.
+    // The composer makes no piece, so PolyWright hooks it up itself.
     h.send(Command::RetrySetupAgent("composer".to_string()));
-    let started = h.rig.backend.wait_started(1);
-    assert_eq!(started[0].title, "Design the Composer agent");
+    h.next("the proposal", &|e| {
+        matches!(e, Event::SpecialistProposed { specialist, .. } if specialist.id == "composer")
+    });
+    assert!(h.rig.backend.started().is_empty());
     h.stop();
 }
 

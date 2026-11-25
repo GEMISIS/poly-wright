@@ -217,7 +217,7 @@ image = "frame.picture"
     assert_eq!(
         hooked_words(&hookup),
         "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
-         and it reads frame.cast.portrait, frame.shot and lands its file on frame.picture."
+         and it reads frame.cast.portrait, frame.shot and lands what it makes on frame.picture."
     );
     // Each piece of an input filled from several is said.
     let pieces = ["frame.cast.portrait", "frame.lead.portrait"];
@@ -227,13 +227,21 @@ image = "frame.picture"
     assert_eq!(
         hooked_words(&hookup),
         "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
-         and it reads frame.cast.portrait, frame.lead.portrait, frame.shot and lands its file \
-         on frame.picture."
+         and it reads frame.cast.portrait, frame.lead.portrait, frame.shot and lands what it \
+         makes on frame.picture."
     );
     hookup.inputs.clear();
     assert_eq!(
         hooked_words(&hookup),
         "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
-         and it reads the words it is started with and lands its file on frame.picture."
+         and it reads the words it is started with and lands what it makes on frame.picture."
+    );
+    // An agent for the whole project is run with no target.
+    let whole = Hookup::for_project("reviewer", "Reviewer", "polywright-make-text");
+    assert_eq!(
+        hooked_words(&whole),
+        "It is a hookup of the block polywright-make-text: it works on the project as a whole, \
+         so run it with no target, saying what to do in the task; any items you name are told \
+         to it in words."
     );
 }

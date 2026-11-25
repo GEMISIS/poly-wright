@@ -28,7 +28,7 @@ fn a_sound_hookup_has_no_problems() {
 #[test]
 fn a_hookup_for_a_kind_the_project_lacks_says_only_that() {
     let mut hookup = frame_artist();
-    hookup.for_kind = kind_id("shot");
+    hookup.for_kind = Some(kind_id("shot"));
     assert_eq!(
         problems(&hookup, &make_image()),
         ["this project has no kind `shot`; its kinds are beat, character, frame, location"]
@@ -301,5 +301,70 @@ fn an_answer_lands_on_a_field_or_a_text_file_and_an_artifact_on_a_file_that_take
             "`answer` is text or data from the answer, and `character.poses` is image files: land \
           it on a text or data piece, or a text file"
         ]
+    );
+}
+
+#[test]
+fn an_agent_for_the_whole_project_reads_and_lands_no_piece() {
+    let mut whole = Hookup::for_project("reviewer", "Reviewer", "polywright-make-image");
+    // Nothing wired: only the picture block's file it can't land is wrong.
+    assert_eq!(
+        problems(&whole, &make_image()),
+        [
+            "`polywright-make-image` must hand back the file `image`, and an agent for the \
+             whole project lands no file: hook up a block that hands back none, or give the \
+             agent a kind in `for`"
+        ]
+    );
+    let shot: PieceRef = "frame.shot".parse().unwrap();
+    whole.inputs.insert("task".to_owned(), shot.clone().into());
+    whole.outputs.insert("summary".to_owned(), shot);
+    whole
+        .with
+        .insert("model".to_owned(), InputValue::Bool(true));
+    let mut shape = make_image();
+    shape.artifacts.clear();
+    assert_eq!(
+        problems(&whole, &shape),
+        [
+            "the input `task` reads `frame.shot`, and an agent for the whole project picks no \
+             item to read a piece of: leave it out, or set it in [with]",
+            "the output `summary` lands on `frame.shot`, and an agent for the whole project \
+             picks no item to land on: leave it out, or give the agent a kind in `for`",
+            "the input `model` takes a model's name, and [with] sets it to true or false",
+        ]
+    );
+}
+
+#[test]
+fn a_field_that_shares_a_file_piece_s_name_is_said_with_the_file_s_mark() {
+    let (catalog, registry) = crate::agent_design::tests::studio();
+    let tileset = kind_id("tileset");
+    let mut hookup = Hookup::new("tiler", "Tiler", "polywright-make-image", tileset.clone());
+    hookup
+        .outputs
+        .insert("image".to_owned(), PieceRef::own(&tileset, "tiles"));
+    let mut shape = make_image();
+    shape.inputs.retain(|input| !input.required);
+    let found = check(&hookup, &shape, &catalog, &registry);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].ends_with(
+            "(`tileset.tiles` names a field; the file piece of that name is `tileset.tiles:file`)"
+        ),
+        "{found:?}"
+    );
+    let sheet = PieceRef::own(&tileset, "tiles").as_file(true);
+    hookup.outputs.insert("image".to_owned(), sheet);
+    assert_eq!(
+        check(&hookup, &shape, &catalog, &registry),
+        Vec::<String>::new()
+    );
+    // A file piece of a name no file piece has is said so.
+    let none = PieceRef::own(&tileset, "tile_size").as_file(true);
+    hookup.outputs.insert("image".to_owned(), none);
+    assert_eq!(
+        check(&hookup, &shape, &catalog, &registry),
+        ["`tileset` has no file piece `tile_size`; its file pieces are tiles"]
     );
 }

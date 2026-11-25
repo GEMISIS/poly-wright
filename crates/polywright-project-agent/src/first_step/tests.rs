@@ -887,10 +887,10 @@ fn accepting_a_structure_has_its_agents_designed_as_ones_the_user_accepted() {
     let question = structure_question(&proposal, "Story");
     unit.service
         .structure_accepted(&home(), "s", &question, proposal, "Create it");
-    // The agent creator designs it, on a task of its own.
+    // The agent maker sets it up, on a task of its own.
     let started = unit.rig.backend.wait_started(1);
-    assert_eq!(started[0].title, "Design the Painter agent");
-    assert_eq!(started[0].specialist, unit.service.catalog.agent_creator.id);
+    assert_eq!(started[0].title, "Set up the Painter agent");
+    assert_eq!(started[0].specialist, unit.service.catalog.agent_maker.id);
     // Accepting the structure accepted it: its design is saved with no
     // second question, whatever the user's autonomy would ask.
     assert!(unit.service.state().accepted_agents.contains("painter"));

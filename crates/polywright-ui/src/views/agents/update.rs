@@ -20,8 +20,8 @@ use crate::widgets::{Button, CardOpts, Size, card, spinner};
 /// What the Agents page's card says about updating, under its title.
 pub(crate) const ALL_NOTE: &str = "PolyWright turns each into a hookup of a block it ships, from \
     what the agent makes and reads, with what it is for as its instructions. Each one's old file \
-    is kept, so you can undo it on its page. Agents that only read, change code, or make a map, \
-    data or text stay as they are.";
+    is kept, so you can undo it on its page. An agent that makes nothing becomes one that works \
+    on the whole project, reading it or changing its files.";
 
 /// What an agent's page says once it was updated.
 pub(crate) const UPDATED: &str = "This agent was updated to the new kind of agent, a hookup of a \

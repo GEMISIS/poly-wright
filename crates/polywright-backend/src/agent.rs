@@ -328,7 +328,7 @@ mod tests {
         let mut catalog = catalog();
         catalog.specialists[1].graph = serde_json::json!({"nodes": [null]});
         let shipped = catalog.blueprints("1.2.3");
-        assert_eq!(shipped.len(), 9);
+        assert_eq!(shipped.len(), 8);
         let coder = catalog.shipped("coder", "1.2.3").expect("the coder ships");
         assert_eq!(coder.name, "polywright-coder");
         assert_eq!(coder.agent, "coder");

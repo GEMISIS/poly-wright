@@ -1060,3 +1060,65 @@ fn the_pieces_of_the_items_that_link_to_the_picked_one_come_in_the_items_order()
         "{problems:?}"
     );
 }
+
+#[test]
+fn an_agent_for_the_whole_project_is_filled_from_words_alone() {
+    let mut whole = Hookup::for_project("reviewer", "Reviewer", "polywright-make-image");
+    whole.with.insert(
+        "instructions".to_owned(),
+        InputValue::Text("Be brief.".to_owned()),
+    );
+    let mut shape = make_image();
+    shape.artifacts.clear();
+    shape.inputs.push(input("focus", InputKind::Text, false));
+    let asked = Asked {
+        task: Some("Read it"),
+        note: Some("Only the first act"),
+        focus: Some("the pacing"),
+    };
+    let filled = fill_project(&whole, &shape, &asked, Some("The items: beat/one")).unwrap();
+    let said: Vec<(&str, &InputValue)> = filled
+        .inputs
+        .iter()
+        .map(|input| (input.name.as_str(), &input.value))
+        .collect();
+    let text = |said: &str| InputValue::Text(said.to_owned());
+    assert_eq!(
+        said,
+        [
+            ("task", &text("Read it")),
+            ("instructions", &text("Be brief.")),
+            ("context", &text("The items: beat/one")),
+            ("note", &text("Only the first act")),
+            ("focus", &text("the pacing")),
+        ]
+    );
+    assert_eq!((filled.files.len(), filled.left_out.len()), (0, 0));
+    // With no words for its task, and a piece wired, it says each.
+    whole.inputs.insert(
+        "context".to_owned(),
+        "frame.shot".parse::<PieceRef>().unwrap().into(),
+    );
+    let problems = fill_project(&whole, &shape, &Asked::default(), None).unwrap_err();
+    assert_eq!(
+        problems,
+        [
+            "the input `context` reads `frame.shot`, and an agent for the whole project picks \
+             no item to read a piece of: leave it out, or set it in [with]",
+            "the required input `task` has no value for this run: say it in the task's words, \
+             or set it in [with]",
+        ]
+    );
+    // Started on an item, it is refused, saying it takes none.
+    whole.inputs.clear();
+    let world = World::new();
+    let key = ItemKey::parse("frame/one").unwrap();
+    let problems = fill(&whole, &shape, &world.project(), &key, &asked).unwrap_err();
+    assert_eq!(
+        problems,
+        [
+            "the agent `reviewer` works on the project as a whole, so it is started on no item, \
+          and frame/one was named"
+        ]
+    );
+}

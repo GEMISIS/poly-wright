@@ -27,7 +27,7 @@ impl Service {
         if self.read_plan(record, status, result) || *status == TaskStatus::Cancelled {
             return;
         }
-        if record.specialist == CODER {
+        if record.specialist == CODER || crate::run::codes(record) {
             return read_code(result);
         }
         // A block answers in the same fields ([`crate::run::reports`]).

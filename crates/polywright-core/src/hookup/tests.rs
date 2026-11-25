@@ -105,6 +105,24 @@ fn a_bare_hookup_leaves_its_empty_tables_out() {
 }
 
 #[test]
+fn an_agent_for_the_whole_project_picks_no_kind() {
+    let mut hookup = Hookup::for_project("reviewer", "Reviewer", "polywright-make-text");
+    hookup.with = [(
+        "instructions".to_owned(),
+        InputValue::Text("Read the levels.".to_owned()),
+    )]
+    .into();
+    assert_eq!(hookup.for_kind, None);
+    let text = hookup.to_toml();
+    assert_eq!(
+        text,
+        "schema = 2\nid = \"reviewer\"\nname = \"Reviewer\"\nblueprint = \
+         \"polywright-make-text\"\n\n[with]\ninstructions = \"Read the levels.\"\n"
+    );
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
+}
+
+#[test]
 fn fixed_inputs_keep_their_types() {
     let mut hookup = frame_artist();
     let extra = InputValue::Record(
@@ -136,9 +154,13 @@ fn a_hookup_that_does_not_fit_says_why() {
     let unknown = format!("{FRAME_ARTIST}\n[extra]\na = 1\n");
     let error = SavedAgent::parse(&unknown).unwrap_err();
     assert!(error.contains("unknown field `extra`"), "{error}");
+    // With no kind it reads as an agent for the whole project; whether it
+    // may wire pieces then is the check's to say.
     let no_kind = FRAME_ARTIST.replace("for = \"frame\"\n", "");
-    let error = SavedAgent::parse(&no_kind).unwrap_err();
-    assert!(error.contains("missing field `for`"), "{error}");
+    let Ok(SavedAgent::Hooked(whole)) = SavedAgent::parse(&no_kind) else {
+        unreachable!("it reads")
+    };
+    assert_eq!(whole.for_kind, None);
     let deep = FRAME_ARTIST.replace("frame.beat.summary", "frame.beat.act.summary");
     let error = SavedAgent::parse(&deep).unwrap_err();
     assert!(
@@ -210,6 +232,12 @@ fn a_piece_is_named_by_its_kind_and_at_most_one_link() {
         "Beat<frame.image",
         "beat<Frame.image",
         "beat <frame.image",
+        // The file mark ends a piece, once, and nothing else.
+        ":file",
+        "frame:file",
+        "frame.shot:file:file",
+        "frame.shot:files",
+        "frame:file.shot",
     ] {
         let error = bad.parse::<PieceRef>().unwrap_err();
         assert_eq!(
@@ -218,11 +246,44 @@ fn a_piece_is_named_by_its_kind_and_at_most_one_link() {
                 "`{bad}` doesn't name a piece: write kind.piece, such as frame.shot; \
                  kind.link.piece for a piece one link away, such as frame.beat.summary; or \
                  kind<other.piece for that piece of every item of another kind that links to \
-                 this one, such as beat<frame.image"
+                 this one, such as beat<frame.image; end any of them in :file to name the file \
+                 piece where a field of its kind has the same name, such as tileset.tiles:file"
             )
         );
     }
     assert!(PieceRef::try_from("nope".to_owned()).is_err());
+}
+
+#[test]
+fn a_file_piece_a_field_shares_its_name_with_is_written_with_its_mark() {
+    let (tileset, level) = (kind("tileset"), kind("level"));
+    let sheet: PieceRef = "tileset.tiles:file".parse().unwrap();
+    assert_eq!(sheet, PieceRef::own(&tileset, "tiles").as_file(true));
+    assert!(sheet.file);
+    assert_eq!(sheet.to_string(), "tileset.tiles:file");
+    // Unmarked, the same name is the field's, as it always was.
+    let field: PieceRef = "tileset.tiles".parse().unwrap();
+    assert_eq!(field, sheet.clone().as_file(false));
+    assert_ne!(field, sheet);
+    // One link away, and from the items that link back, too.
+    let linked: PieceRef = "level.tileset.tiles:file".parse().unwrap();
+    assert_eq!(
+        linked,
+        PieceRef::linked(&level, "tileset", "tiles").as_file(true)
+    );
+    assert_eq!(String::from(linked), "level.tileset.tiles:file");
+    let back: PieceRef = "tileset<level.map:file".parse().unwrap();
+    assert_eq!(
+        back,
+        PieceRef::linking(&tileset, &level, None, "map").as_file(true)
+    );
+    assert_eq!(back.to_string(), "tileset<level.map:file");
+    // It is kept in a hookup's file as it is written.
+    let mut hookup = Hookup::new("tiler", "Tiler", "polywright-make-pieces", tileset);
+    hookup.outputs = [("image".to_owned(), sheet)].into();
+    let text = hookup.to_toml();
+    assert!(text.contains("image = \"tileset.tiles:file\"\n"), "{text}");
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
 }
 
 #[test]

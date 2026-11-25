@@ -98,8 +98,15 @@ fn opening_hop_run15_and_listing_its_agents_converts_nothing_and_offers_what_eac
         matches!(&recreate, Some(AgentUpdate::Recreate { why }) if why.starts_with("it makes more than one piece")),
         "{recreate:?}"
     );
-    assert_eq!(offered(&list, "level-designer"), None);
-    assert_eq!(offered(&list, "godot-developer"), None);
+    // A map is the data block's, and work on the code the code block's.
+    assert_eq!(
+        offered(&list, "level-designer"),
+        convert("polywright-make-data", "level.map")
+    );
+    assert_eq!(
+        offered(&list, "godot-developer"),
+        convert("polywright-make-code", crate::agent_convert::WHOLE_PROJECT)
+    );
     // Built-in agents are offered nothing.
     assert_eq!(offered(&list, "coder"), None);
     // Each page says the same, and reading it writes nothing either.
@@ -194,19 +201,17 @@ fn what_can_t_be_updated_is_refused_saying_why_and_nothing_is_written() {
     let rig = seeded(&hop_run15());
     let before = rig.store.inner.load_specialists().unwrap();
     let mut h = rig.start();
-    let ids = ["level-designer", "sprite-artist", "nobody"].map(str::to_owned);
+    let ids = ["sprite-artist", "nobody"].map(str::to_owned);
     h.send(Command::UpdateAgents(ids.to_vec()));
     let refused = h.refused(&Subject::Settings);
     assert_eq!(
         refused,
-        "The Level Designer agent can't be updated by itself: level.map is kept as tile_map, \
-         which no block makes. Agents that make one picture, sound or clip, a sprite's frames, \
-         a tile set or a long sound or clip can. The Sprite Artist agent can't be updated by \
-         itself: it makes more than one piece (hero.sprite, enemy.sprite, tileset.sheet), and \
-         a block hands back one file; an agent of the new kind makes one piece, so it is set \
-         up again as one for each. Agents that make one picture, sound or clip, a sprite's \
-         frames, a tile set or a long sound or clip can. There's no agent \"nobody\" saved \
-         with a graph of its own in this project, so there is nothing to update."
+        "The Sprite Artist agent can't be updated by itself: it makes more than one piece \
+         (hero.sprite, enemy.sprite, tileset.sheet), and an agent of the new kind makes one \
+         piece, so it is set up again as one for each. Agents that make one piece a block makes \
+         (a picture, sound or clip, a sprite's frames, a tile set, a long sound or clip, a map \
+         or other data, a text) or none can. There's no agent \"nobody\" saved with a graph of \
+         its own in this project, so there is nothing to update."
     );
     // The kinds can't be read: nothing is updated.
     h.rig.store.fail.set("load_kinds");

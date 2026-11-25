@@ -76,4 +76,5 @@ pub(crate) mod task_tools;
 mod tasks;
 mod unattended;
 mod waiting_on_user;
+mod written_agents;
 pub(crate) mod wrong_files;

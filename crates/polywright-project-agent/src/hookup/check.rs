@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use leviath_core::mime::MimeRegistry;
+use panel_spec::contract::{Contract, ContractRef};
 use panel_spec::piece::{DataType, PieceSource};
 use polywright_core::hookup::{ANSWER, CONVENTIONAL_INPUTS, Hookup, PieceRef};
 use polywright_core::kind::{KindCatalog, KindId};
@@ -89,16 +90,16 @@ pub(crate) fn resolve(
     registry: &MimeRegistry,
 ) -> (Wired, Vec<String>) {
     let mut wired = Wired::default();
-    if let Err(problem) = picked(catalog, &hookup.for_kind) {
+    // An agent for the whole project reads and lands no piece.
+    let Some(for_kind) = &hookup.for_kind else {
+        return (wired, project_check(hookup, shape));
+    };
+    if let Err(problem) = picked(catalog, for_kind) {
         return (wired, vec![problem]);
     }
     let mut problems = Vec::new();
     let blueprint = &shape.name;
-    let declared: Vec<String> = shape
-        .inputs
-        .iter()
-        .map(|input| input.name.clone())
-        .collect();
+    let declared = declared(shape);
     for (name, pieces) in &hookup.inputs {
         let Some(input) = shape.input(name) else {
             problems.push(format!(
@@ -126,7 +127,7 @@ pub(crate) fn resolve(
                 ));
                 continue;
             }
-            match piece_for(name, input, at, (catalog, &hookup.for_kind), registry) {
+            match piece_for(name, input, at, (catalog, for_kind), registry) {
                 Ok(found) => found_all.push(found),
                 Err(problem) => problems.push(problem),
             }
@@ -135,6 +136,61 @@ pub(crate) fn resolve(
             wired.inputs.insert(name.clone(), found_all);
         }
     }
+    problems.extend(fixed_problems(hookup, shape));
+    check_outputs((hookup, for_kind), shape, catalog, registry, &mut problems);
+    (wired, problems)
+}
+
+/// The names of the inputs `shape` declares, in order.
+fn declared(shape: &BlueprintShape) -> Vec<String> {
+    let inputs = shape.inputs.iter();
+    inputs.map(|input| input.name.clone()).collect()
+}
+
+/// Everything wrong with `hookup`, an agent for the whole project
+/// ([`Hookup::for_kind`] is `None`), for the blueprint `shape` describes:
+/// [`check`] for such an agent, which needs no kinds.
+pub(crate) fn project_check(hookup: &Hookup, shape: &BlueprintShape) -> Vec<String> {
+    let mut problems = project_problems(hookup, shape);
+    problems.extend(fixed_problems(hookup, shape));
+    problems
+}
+
+/// What is wrong with `hookup`, an agent for the whole project
+/// ([`Hookup::for_kind`] is `None`): any piece it reads or lands on, since
+/// it picks no item to read one from or land one on, and any file the
+/// blueprint `shape` describes must hand back, which nothing could keep.
+fn project_problems(hookup: &Hookup, shape: &BlueprintShape) -> Vec<String> {
+    let reads = hookup.inputs.iter();
+    let reads = reads.map(|(name, at)| {
+        format!(
+            "the input `{name}` reads `{at}`, and an agent for the whole project picks no item \
+             to read a piece of: leave it out, or set it in [with]"
+        )
+    });
+    let lands = hookup.outputs.iter().map(|(name, at)| {
+        format!(
+            "the output `{name}` lands on `{at}`, and an agent for the whole project picks no \
+             item to land on: leave it out, or give the agent a kind in `for`"
+        )
+    });
+    let required = shape.artifacts.iter().filter(|artifact| artifact.required);
+    let made = required.map(|artifact| {
+        format!(
+            "`{}` must hand back the file `{}`, and an agent for the whole project lands no \
+             file: hook up a block that hands back none, or give the agent a kind in `for`",
+            shape.name, artifact.name
+        )
+    });
+    reads.chain(lands).chain(made).collect()
+}
+
+/// What is wrong with `hookup`'s fixed inputs, for the blueprint `shape`
+/// describes, and which required input nothing fills.
+fn fixed_problems(hookup: &Hookup, shape: &BlueprintShape) -> Vec<String> {
+    let mut problems = Vec::new();
+    let blueprint = &shape.name;
+    let declared = declared(shape);
     for (name, value) in &hookup.with {
         let Some(input) = shape.input(name) else {
             problems.push(format!(
@@ -169,13 +225,13 @@ pub(crate) fn resolve(
             ));
         }
     }
-    check_outputs(hookup, shape, catalog, registry, &mut problems);
-    (wired, problems)
+    problems
 }
 
-/// The part of [`check`] about outputs, added to `problems`.
+/// The part of [`check`] about outputs of `hookup`, for `for_kind`
+/// items, added to `problems`.
 fn check_outputs(
-    hookup: &Hookup,
+    (hookup, for_kind): (&Hookup, &KindId),
     shape: &BlueprintShape,
     catalog: &KindCatalog,
     registry: &MimeRegistry,
@@ -201,11 +257,11 @@ fn check_outputs(
             problems.push(format!(
                 "the output `{name}` can't land on `{at}`: an output lands on a piece of the \
                  picked item, written `{}.<piece>`",
-                hookup.for_kind
+                for_kind
             ));
             continue;
         }
-        let found = match find(catalog, &hookup.for_kind, at) {
+        let found = match find(catalog, for_kind, at) {
             Ok(found) => found,
             Err(problem) => {
                 problems.push(problem);
@@ -226,13 +282,21 @@ fn check_outputs(
                 Some(artifact) => format!("the artifact `{name}` is {}", artifact.mime),
                 None => format!("`{name}` is text or data from the answer"),
             };
+            // A field may share its name with the file piece meant.
+            let file = at.clone().as_file(true);
+            let field = found.piece.source != PieceSource::Part;
+            let shared = field && find(catalog, for_kind, &file).is_ok();
+            let shared = shared.then(|| {
+                format!(" (`{at}` names a field; the file piece of that name is `{file}`)")
+            });
             problems.push(format!(
-                "{what}, and `{at}` is {}: {}",
+                "{what}, and `{at}` is {}: {}{}",
                 found.said(),
                 match artifact {
                     Some(_) => "land it on a file piece that accepts its type",
                     None => "land it on a text or data piece, or a text file",
-                }
+                },
+                shared.unwrap_or_default()
             ));
         }
     }
@@ -241,7 +305,7 @@ fn check_outputs(
             problems.push(format!(
                 "the artifact `{}` ({}) lands on no piece: name a file piece of `{}` for it in \
                  [outputs]",
-                artifact.name, artifact.mime, hookup.for_kind
+                artifact.name, artifact.mime, for_kind
             ));
         }
     }
@@ -257,16 +321,32 @@ pub(crate) fn holds(found: &Found, mime: &str) -> bool {
 }
 
 /// Whether the piece `found` takes an answer, or a field of one: a field
-/// of the item, or a slot for one text file.
+/// of the item, or a slot for one text file, or for one file kept as a
+/// contract whose file is written whole as text ([`written`]: a map, data,
+/// text or code).
 fn holds_answer(found: &Found, registry: &MimeRegistry) -> bool {
     match &found.piece.data {
         DataType::File {
             accepts,
             many: false,
+            contract,
             ..
-        } => text_file(accepts, registry),
+        } => {
+            let kept = contract.as_deref().map(ContractRef::parse);
+            let kept = kept.and_then(Result::ok);
+            text_file(accepts, registry) || kept.is_some_and(|kept| written(kept.contract))
+        }
         _ => found.piece.source == PieceSource::Field,
     }
+}
+
+/// Whether a file kept as `contract` is written whole as text, so a run's
+/// answer can be it: a map, an item's values, other data, text or code.
+pub(crate) fn written(contract: Contract) -> bool {
+    matches!(
+        contract,
+        Contract::TileMap | Contract::Values | Contract::Data | Contract::Text | Contract::Code
+    )
 }
 
 #[cfg(test)]

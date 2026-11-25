@@ -9,13 +9,15 @@
 
 use std::fmt::Write as _;
 
-use panel_spec::piece::{DataType, Piece, file_family};
+use panel_spec::piece::{DataType, Piece, PieceSource, file_family};
 use polywright_backend::tools::CreateSpecialistArgs;
 use polywright_core::capability::limits::slot_purpose;
+use polywright_core::hookup::FILE_MARK;
 use polywright_core::kind::{KindCatalog, KindDef};
 use polywright_core::specialist::ProjectSpecialist;
 
 use super::route::Aim;
+use crate::hookup::shadowed;
 use crate::specialists::describe_kinds;
 
 /// What the `kinds` region says of a project with no kind of its own.
@@ -117,8 +119,15 @@ pub(crate) fn kinds_text(catalog: &KindCatalog) -> String {
         let _ = writeln!(text, "{}:{}", kind.id, sentence(&kind.description));
         let pieces = kind.pieces();
         for piece in &pieces {
+            // A file piece a field shares its name with is written marked.
+            let file = piece.source == PieceSource::Part && shadowed(kind, &piece.name);
+            let mark = if file { FILE_MARK } else { "" };
             let (name, what) = (&piece.name, holds(kind, piece));
-            let _ = writeln!(text, "- {name}: {what}.{}", sentence(&piece.description));
+            let _ = writeln!(
+                text,
+                "- {name}{mark}: {what}.{}",
+                sentence(&piece.description)
+            );
         }
         if pieces.is_empty() {
             let _ = writeln!(text, "  (no pieces)");
@@ -193,6 +202,18 @@ pub(crate) fn request_for(
             "\nIt makes a set, which its block hands out a worker an item: its `blueprint` is \
              `{}`.",
             set.blueprint_name()
+        );
+    }
+    // A piece written whole is its block's answer.
+    let writes = aims.first().and_then(|aim| aim.writes);
+    let writes = writes.and_then(polywright_agents::blocks::block);
+    if let Some(writes) = writes {
+        let _ = write!(
+            text,
+            "\nIt is written whole, as `{}`'s answer: its `blueprint` is that block, and \
+             `outputs` lands `answer` on {}.",
+            writes.blueprint_name(),
+            super::own::said(aims)
         );
     }
     let focus = args.focus.as_deref().map(str::trim).unwrap_or_default();

@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
+use polywright_backend::tools::CreateSpecialistArgs;
 use polywright_core::agent_versions::AgentChange;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
@@ -36,6 +36,7 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{ConversationId, DecisionId, SpecialistProposalId};
 use serde_json::{Map, Value, json};
 
+use crate::agent_design::SetUp;
 use crate::calls::agent_decision;
 use crate::capabilities::catalog_text;
 use crate::designing::stage_status_declared;
@@ -133,37 +134,24 @@ impl Service {
         if self.stopped(id) {
             return Err(STOPPED.to_string());
         }
-        // An agent one block serves is hooked up to it by the agent maker
-        // ([`crate::agent_design`]); the agent creator designs the rest.
-        if let Some(asked) = self.one_block(&args, None) {
-            let after = After::Design(Box::new(args.clone()));
-            let begun = self.begin_maker((id, call), after, (&args, None), asked);
-            return begun.map(|_| None);
+        // Every agent is a hookup of a block ([`crate::agent_design`]).
+        let after = After::Design(Box::new(args.clone()));
+        match self.set_up(&args, None) {
+            SetUp::Maker(asked) => {
+                let begun = self.begin_maker((id, call), after, (&args, None), asked);
+                begun.map(|_| None)
+            }
+            SetUp::Project(made) => {
+                let caller = Caller {
+                    conversation: id.clone(),
+                    call: call.to_owned(),
+                    after,
+                };
+                self.hook_up_later(caller, *made);
+                Ok(None)
+            }
+            SetUp::Refused(why) => Err(format!("No agent can be set up for this: {why}. {RETRY}")),
         }
-        let creator = self.catalog.agent_creator.clone();
-        let task = DispatchArgs {
-            copy: Vec::new(),
-            repairing: None,
-            specialist: creator.id.clone(),
-            title: "Design a specialist".to_string(),
-            task: creator_task(&args),
-            constraints: Vec::new(),
-            acceptance: Vec::new(),
-            live_view: false,
-            items: Vec::new(),
-            target: None,
-            focus: None,
-            ambiguous: false,
-            animation: None,
-            slot: None,
-            count: None,
-            missing: false,
-            file: None,
-            inputs: Default::default(),
-        };
-        let after = After::Design(Box::new(args));
-        self.begin_call(id, call, task, after, creator)
-            .map(|_| None)
     }
 
     /// The agent creator's own inputs, for its launch: the project's kinds,
@@ -248,6 +236,11 @@ impl Service {
             Some(hookup) => {
                 if let Some(manifest) = manifest {
                     self.keep_own(hookup, manifest)?;
+                }
+                // An agent saved with a graph of its own, set up again under
+                // its id, is kept as a converted one is: Go back undoes it.
+                if let Some(old) = self.project_specialist(&hookup.id) {
+                    self.store.keep_old_agent(&old)?;
                 }
                 self.store.save_hookup(hookup)
             }

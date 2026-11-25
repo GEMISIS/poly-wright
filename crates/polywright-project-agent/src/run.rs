@@ -39,7 +39,7 @@
 //! - what a broken contract does ([`shortfall`]): the same run goes on
 //!   with the findings, where a whole-graph agent is sent a repair task.
 
-use polywright_agents::blocks::{self, Block};
+use polywright_agents::blocks::{self, Answer, Block};
 use polywright_core::clock::Timestamp;
 use polywright_core::hookup::{Hookup, InputPieces, PieceRef};
 use polywright_core::kind::{KindCatalog, KindRef};
@@ -50,6 +50,7 @@ use crate::service::Service;
 
 pub(crate) mod begin;
 pub(crate) mod params;
+pub(crate) mod project;
 pub(crate) mod sets;
 pub(crate) mod shortfall;
 pub(crate) mod tool;
@@ -72,13 +73,27 @@ pub(crate) fn is_hooked(record: &TaskRecord) -> bool {
     landing.is_some_and(|landing| landing.hookup.is_some())
 }
 
+/// What `record`'s run answers with, when it is a hooked-up agent's whose
+/// blueprint is a block ([`Block::answer`]).
+fn answers(record: &TaskRecord) -> Option<Answer> {
+    let landing = record.landing.as_ref();
+    let hooked = landing.and_then(|landing| landing.hookup.as_ref())?;
+    block_named(&hooked.blueprint).map(Block::answer)
+}
+
 /// Whether `record`'s run answers with a verdict on its own work
 /// ([`polywright_core::report::CheckedReport`]): a hooked-up agent's whose
-/// blueprint is a block, each of which does.
+/// blueprint is a block that does. The text and data blocks answer with
+/// what they wrote, and the code block as the coder does ([`codes`]).
 pub(crate) fn reports(record: &TaskRecord) -> bool {
-    let landing = record.landing.as_ref();
-    let hooked = landing.and_then(|landing| landing.hookup.as_ref());
-    hooked.is_some_and(|hooked| block_named(&hooked.blueprint).is_some())
+    answers(record) == Some(Answer::Checked)
+}
+
+/// Whether `record`'s run answers as the coder does
+/// ([`polywright_core::report::CodeReport`]): a hooked-up agent's whose
+/// blueprint is the code block.
+pub(crate) fn codes(record: &TaskRecord) -> bool {
+    answers(record) == Some(Answer::Code)
 }
 
 /// The kind and piece `at` reads or fills, as the parts of PolyWright that
@@ -105,7 +120,8 @@ fn named(at: &PieceRef, catalog: &KindCatalog) -> Option<KindRef> {
 /// `hookup` as the parts of PolyWright that ask only what an agent works
 /// from and makes see an agent ([`crate::prereqs`], [`crate::items`]): it
 /// consumes the pieces its inputs read and produces the pieces its outputs
-/// land on. It has no graph: nothing runs this.
+/// land on, and it only reads when it is the text block's for the whole
+/// project. It has no graph: nothing runs this.
 pub(crate) fn as_specialist(hookup: &Hookup, catalog: &KindCatalog) -> ProjectSpecialist {
     let named = |pieces: &mut dyn Iterator<Item = &PieceRef>| -> Vec<KindRef> {
         let mut found: Vec<KindRef> = Vec::new();
@@ -116,12 +132,15 @@ pub(crate) fn as_specialist(hookup: &Hookup, catalog: &KindCatalog) -> ProjectSp
         }
         found
     };
+    // An agent for the whole project that only reads and reports.
+    let reads = blocks::block(blocks::MAKE_TEXT_ID).map(Block::blueprint_name);
+    let reads = hookup.for_kind.is_none() && reads.as_ref() == Some(&hookup.blueprint);
     ProjectSpecialist {
         schema: SPECIALIST_SCHEMA,
         id: hookup.id.clone(),
         name: hookup.name.clone(),
         description: hookup.description.clone(),
-        read_only: false,
+        read_only: reads,
         focus: None,
         needs: Vec::new(),
         // Every piece of every input, an input filled from several too.

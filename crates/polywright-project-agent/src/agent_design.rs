@@ -2,20 +2,22 @@
 //! task, from the ask to an agent saved in `.polywright/agents/` with
 //! `schema = 2` ([`polywright_core::hookup`]).
 //!
-//! Two creators stand side by side. The agent creator designs a whole
-//! graph ([`crate::designing`]). The agent maker
-//! ([`polywright_agents::agent_maker`]) writes no graph at all: it chooses
-//! one block PolyWright ships, names the pieces that fill its inputs and
-//! writes its standing instructions. Which of the two an ask goes to is
-//! decided by what the agent is asked to make, in code ([`route`]): one
-//! block serves an agent that makes one picture, sound or clip of one
-//! request's length, and every other agent is designed whole, as before.
+//! Every agent is a hookup of a block, and nothing writes a graph. Which
+//! block serves an ask is decided by what the agent is asked to make, in
+//! code ([`route`]). One that makes a piece goes to the agent maker
+//! ([`polywright_agents::agent_maker`]), which chooses the block, names the
+//! pieces that fill its inputs and writes its standing instructions. One
+//! that makes no piece (it reads the project and reports, or changes its
+//! files) is hooked up by PolyWright itself ([`project`]). One no block
+//! serves is refused, saying why.
 //!
 //! ```mermaid
 //! flowchart TD
-//!   ask["create_specialist, or an agent of an accepted structure"] --> rule{"does one block make its piece?"}
-//!   rule -->|no| creator["the agent creator designs a whole graph, as before"]
-//!   rule -->|yes| maker["the agent maker answers with a hookup"]
+//!   ask["create_specialist, or an agent of an accepted structure"] --> rule{"which block serves it?"}
+//!   rule -->|none| refused["refused, saying why and what is valid"]
+//!   rule -->|"work on the whole project"| project["hooked up by PolyWright to the text or code block"]
+//!   project --> save
+//!   rule -->|"a block for its piece"| maker["the agent maker answers with a hookup"]
 //!   maker --> check["read and checked against the kinds and the block"]
 //!   check -->|holds| save["saved, or proposed to the user, as any new agent is"]
 //!   check -->|refused| cap{"continued twice already?"}
@@ -64,12 +66,26 @@ use crate::tasks::{After, Caller, Launch, LiveTask};
 
 pub(crate) mod listed;
 pub(crate) mod own;
+pub(crate) mod project;
 pub(crate) mod route;
 pub(crate) mod shape;
 pub(crate) mod told;
 pub(crate) mod validate;
 
-use route::Aim;
+use route::{Aim, Routed};
+
+/// How an agent asked for is set up ([`Service::set_up`]).
+#[derive(Debug, Clone)]
+pub(crate) enum SetUp {
+    /// By the agent maker, as a hookup of the block that makes its piece,
+    /// or with a blueprint of its own.
+    Maker(OneBlock),
+    /// By PolyWright, as this hookup for work on the whole project
+    /// ([`project`]).
+    Project(Box<Made>),
+    /// Not at all, for this reason.
+    Refused(String),
+}
 
 /// The most times the agent maker's run is continued with what was wrong
 /// with its hookup.
@@ -175,64 +191,100 @@ fn unfinished(status: &TaskStatus, stopped: bool) -> String {
 /// How a saved hookup is run, and what it reads and makes, for whoever
 /// asked for the agent.
 fn hooked_words(hookup: &Hookup) -> String {
+    let Some(for_kind) = &hookup.for_kind else {
+        return format!(
+            "It is a hookup of the block {}: it works on the project as a whole, so run it \
+             with no target, saying what to do in the task; any items you name are told to it \
+             in words.",
+            hookup.blueprint
+        );
+    };
     // Every piece it reads, each piece of an input filled from several.
     let reads = hookup.inputs.values().flat_map(|pieces| pieces.pieces());
     let reads: Vec<String> = reads.map(ToString::to_string).collect();
     let lands: Vec<String> = hookup.outputs.values().map(ToString::to_string).collect();
     format!(
-        "It is a hookup of the block {}: give it {} items in `items`, and it reads {} and \
-         lands its file on {}.",
+        "It is a hookup of the block {}: give it {for_kind} items in `items`, and it reads {} \
+         and lands what it makes on {}.",
         hookup.blueprint,
-        hookup.for_kind,
         crate::hookup::listing(&reads, "the words it is started with"),
         lands.join(", ")
     )
 }
 
 impl Service {
-    /// The agent `args` asks for, when one block serves it and the agent
-    /// maker sets it up ([`route::route`]); `None` when the agent creator
-    /// designs it whole, which is also what an agent gets when the
-    /// project's kinds can't be read (the creator says so itself) and in a
-    /// catalog whose agent maker has no graph. `id` is the id it was
-    /// proposed under, when it was.
-    pub(crate) fn one_block(
-        &self,
-        args: &CreateSpecialistArgs,
-        id: Option<&str>,
-    ) -> Option<OneBlock> {
-        if self.catalog.agent_maker.graph.is_null() {
-            return None;
-        }
-        let kinds = self.kinds().ok()?;
-        let saved = self.project_specialists().into_iter();
-        let graphs: Vec<String> = saved.map(|agent| agent.id).collect();
+    /// How the agent `args` asks for, under `named` (the id and name a
+    /// structure proposed it with) when it was, is set up
+    /// ([`route::route`]): by the agent maker when a block makes the piece
+    /// it makes, or several pieces of one kind a blueprint of its own
+    /// hands to blocks; by PolyWright itself when it makes no piece; and
+    /// not at all, saying why, when no block serves it or the project's
+    /// kinds can't be read.
+    pub(crate) fn set_up(&self, args: &CreateSpecialistArgs, named: Option<(&str, &str)>) -> SetUp {
+        let kinds = match self.kinds() {
+            Ok(kinds) => kinds,
+            Err(problem) => {
+                return SetUp::Refused(format!("the project's kinds can't be read: {problem}"));
+            }
+        };
         let ceilings = self.ceilings();
-        match route::route((args, id), &kinds.0, &ceilings, &graphs) {
-            Ok(aim) => Some(OneBlock {
-                aim,
-                others: Vec::new(),
-                kinds: Arc::new(kinds),
-                graphs,
-            }),
+        let aims = match route::route(args, &kinds.0, &ceilings) {
+            Ok(Routed::Piece(aim)) => vec![aim],
+            Ok(Routed::Project(work)) => {
+                let (id, name) = match named {
+                    Some((id, name)) => (id.to_owned(), name.to_owned()),
+                    None => {
+                        let name = project::name_of(&args.purpose);
+                        let taken = |id: &str| self.id_problem(id).is_some() || self.taken(id);
+                        (project::id_of(&name, &taken), name)
+                    }
+                };
+                let made = project::made(args, work, (&id, &name), (&kinds.0, &kinds.1));
+                return SetUp::Project(Box::new(made));
+            }
             // Several pieces a block each makes: a blueprint of its own.
             Err(route::Whole::Several(_))
-                if let Some(mut aims) = own::several((args, id), &kinds.0, &ceilings, &graphs) =>
+                if let Some(aims) = own::several(args, &kinds.0, &ceilings) =>
             {
-                let aim = aims.remove(0);
-                Some(OneBlock {
-                    aim,
-                    others: aims,
-                    kinds: Arc::new(kinds),
-                    graphs,
-                })
+                aims
             }
-            Err(whole) => {
-                let why = whole.why();
-                tracing::debug!(%why, "no one block serves this agent: the agent creator designs it");
-                None
-            }
+            Err(whole) => return SetUp::Refused(whole.why()),
+        };
+        let saved = self.project_specialists().into_iter();
+        let graphs: Vec<String> = saved.map(|agent| agent.id).collect();
+        let mut aims = aims.into_iter();
+        let aim = aims
+            .next()
+            .expect("an agent the maker sets up makes a piece");
+        SetUp::Maker(OneBlock {
+            aim,
+            others: aims.collect(),
+            kinds: Arc::new(kinds),
+            graphs,
+        })
+    }
+
+    /// Whether `id` is one of the project's own agents already.
+    fn taken(&self, id: &str) -> bool {
+        self.makers().iter().any(|agent| agent.id == id)
+    }
+
+    /// Save or propose the agent `made`, set up by PolyWright itself, for
+    /// `caller`, the create_specialist call that waits for it: once that
+    /// call is held as waiting, as a maker's task holds it, so its answer
+    /// comes as any agent's does.
+    pub(crate) fn hook_up_later(self: &Arc<Self>, caller: Caller, made: Made) {
+        {
+            let mut state = self.state();
+            let conversation = crate::turn::conversation(&mut state, &caller.conversation);
+            conversation
+                .outstanding
+                .push(crate::conversation::Outstanding {
+                    call: caller.call.clone(),
+                    asked: None,
+                });
         }
+        self.spawn(Box::new(move |service| service.hooked_up(&caller, made)));
     }
 
     /// Start the agent maker on the agent `asked` describes, which `args`
@@ -467,7 +519,7 @@ impl Service {
     /// Save or propose the agent `made` hooks up, for `caller`, as a
     /// designed agent is ([`Service::propose_as`]), saying how it is run
     /// and, when its block has no model to run on yet, that too.
-    fn hooked_up(self: &Arc<Self>, caller: &Caller, made: Made) {
+    pub(crate) fn hooked_up(self: &Arc<Self>, caller: &Caller, made: Made) {
         let Made {
             hookup,
             shown,
@@ -484,4 +536,4 @@ impl Service {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

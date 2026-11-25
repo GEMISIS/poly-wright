@@ -9,7 +9,6 @@ use polywright_backend::tools::{ASK_USER, PROPOSE_PROJECT};
 use polywright_core::conversation::{
     Answer, ConversationKind, CreatorMode, Message, MessageContent, Question, Role,
 };
-use polywright_core::creation::AgentOutcome;
 use polywright_core::plan::{LeftOut, PlanParts};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::worker::{CreationStep, StepState};
@@ -156,11 +155,15 @@ fn a_plan_accepted_without_an_agent_sets_up_the_others_and_says_it_is_not_wanted
         .accept_plan(&creator, &question.id, &without(&["artist"]));
     let events = unit.events();
     assert_eq!(refusals(&events), Vec::<String>::new());
-    // Only the agent the user kept is designed.
-    let started = unit.rig.backend.wait_started(1);
-    let titles: Vec<&str> = started.iter().map(|task| task.title.as_str()).collect();
-    assert_eq!(titles, ["Design the Writer agent"]);
-    assert_eq!(unit.service.state().tasks.len(), 1);
+    // Only the agent the user kept is set up. It makes no piece, so it is
+    // hooked up by PolyWright at once, with no task, and waits for the
+    // user's OK as any new agent of a plan does.
+    let proposed = events.iter().filter_map(|event| match event {
+        Event::SpecialistProposed { specialist, .. } => Some(specialist.id.as_str()),
+        _ => None,
+    });
+    assert_eq!(proposed.collect::<Vec<_>>(), ["writer"]);
+    assert!(unit.service.state().tasks.is_empty());
     // The record keeps the one left out apart: it is no agent of setting
     // up, so the Agents step neither counts it nor offers to try it again.
     let record = unit.rig.store.load_creation().unwrap().unwrap();
@@ -169,26 +172,18 @@ fn a_plan_accepted_without_an_agent_sets_up_the_others_and_says_it_is_not_wanted
     assert_eq!(work.left_out, ["artist"]);
     assert_eq!(work.steps.len(), 2, "its step is kept");
     assert_eq!(record.agents.keys().collect::<Vec<_>>(), ["writer"]);
-    let agents = record.step(CreationStep::Agents).unwrap();
-    assert_eq!(agents.state, StepState::Running);
-    assert_eq!(
-        agents.detail.as_deref(),
-        Some("0 of 1 made; still designing Writer")
-    );
-    assert!(agents.retries.is_empty());
     // The words kept beside the work say so too, and whoever reads the
     // workflow hears it of the step it was to do.
     let said = "by the agent artist (not wanted: left out of the plan)";
-    assert!(record.workflow.unwrap().contains(said));
+    assert!(record.workflow.as_deref().unwrap().contains(said));
+    let agents = record.step(CreationStep::Agents).unwrap();
     assert_eq!(
-        unit.service.workflow_input(),
-        "- draw the icons:  -> , by the agent artist (not wanted: left out of the plan)\n\
-         - write the copy:  -> , by the agent writer\n\
-         - writer (Writer): consumes none named; produces none named (being set up): Writes \
-         the copy."
+        agents.detail.as_deref(),
+        Some("0 of 1 made; waiting for your OK: Writer")
     );
     // Made, the other is the step's only agent: nothing failed.
-    unit.service.agent_came_out("writer", AgentOutcome::Made);
+    unit.service
+        .agent_came_out("writer", polywright_core::creation::AgentOutcome::Made);
     let events = unit.events();
     let agents = progress(&events);
     let agents = agents
@@ -332,7 +327,11 @@ fn a_plan_asked_before_a_restart_waits_again_and_is_accepted_with_a_part_left_ou
         (work.agents, work.left_out),
         (vec!["writer".to_string()], vec!["artist".to_string()])
     );
-    assert_eq!(unit.rig.backend.wait_started(1).len(), 1);
+    // The writer makes no piece: it is hooked up at once, with no task,
+    // and waits for the user's OK.
+    let proposed = |event: &Event| matches!(event, Event::SpecialistProposed { .. });
+    assert_eq!(events.iter().filter(|event| proposed(event)).count(), 1);
+    assert!(unit.rig.backend.started().is_empty());
     // The call got the answer's result: it was never closed as interrupted.
     assert_eq!(
         result(&unit, &creator, "p"),

@@ -54,7 +54,10 @@ fn line(verdict: &Verdict) -> String {
             format!(
                 "{} for {} [{}] -> [{}]",
                 hookup.blueprint,
-                hookup.for_kind,
+                hookup
+                    .for_kind
+                    .as_ref()
+                    .map_or_else(|| "the project".to_owned(), ToString::to_string),
                 wired(inputs),
                 wired(outputs)
             )
@@ -116,8 +119,7 @@ fn the_film_s_four_saved_agents_each_become_a_hookup_of_a_picture_or_video_block
 }
 
 #[test]
-fn the_game_s_saved_agents_become_picture_music_frames_and_pieces_hookups_and_its_map_maker_stays()
-{
+fn the_game_s_saved_agents_become_picture_music_frames_pieces_and_data_hookups() {
     assert_eq!(
         saved("magic-live2"),
         owned(&[
@@ -125,10 +127,12 @@ fn the_game_s_saved_agents_become_picture_music_frames_and_pieces_hookups_and_it
                 "character-artist",
                 "polywright-make-image for character [] -> [image=character.reference]",
             ),
-            // A map is data, which no block makes yet.
+            // A map is data, which the data block writes as its answer, from
+            // the pictures of its tile set and its characters.
             (
                 "level-designer",
-                "stays: level.map is kept as data, which no block makes",
+                "polywright-make-data for level [references=[level.tileset.sheet, \
+                 level.characters.reference, level.characters.sprite]] -> [answer=level.map]",
             ),
             // Its need says music; the block made for it.
             (
@@ -152,7 +156,7 @@ fn the_game_s_saved_agents_become_picture_music_frames_and_pieces_hookups_and_it
 }
 
 #[test]
-fn hop_run15_s_five_agents_convert_are_offered_recreate_or_stay_and_nothing_is_written() {
+fn hop_run15_s_five_agents_convert_or_are_offered_recreate_and_nothing_is_written() {
     let before = std::fs::read_dir(hop_run15().join(".polywright/agents")).unwrap();
     let before: Vec<_> = before.map(|entry| entry.unwrap().path()).collect();
     let texts = |paths: &[std::path::PathBuf]| -> Vec<String> {
@@ -171,13 +175,15 @@ fn hop_run15_s_five_agents_convert_are_offered_recreate_or_stay_and_nothing_is_w
                 "composer",
                 "polywright-make-music for level [] -> [audio=level.music]",
             ),
+            // It makes no piece: it changes the project's files.
             (
                 "godot-developer",
-                "stays: it makes no piece: it reads and reports, or changes the project's code",
+                "polywright-make-code for the project [] -> []",
             ),
             (
                 "level-designer",
-                "stays: level.map is kept as tile_map, which no block makes",
+                "polywright-make-data for level [references=level.tileset.sheet] -> \
+                 [answer=level.map]",
             ),
             // What its kind's words say it is for.
             (
@@ -187,8 +193,8 @@ fn hop_run15_s_five_agents_convert_are_offered_recreate_or_stay_and_nothing_is_w
             (
                 "sprite-artist",
                 "recreate: it makes more than one piece (hero.sprite, enemy.sprite, \
-                 tileset.sheet), and a block hands back one file; an agent of the new kind makes \
-                 one piece, so it is set up again as one for each",
+                 tileset.sheet), and an agent of the new kind makes one piece, so it is set up \
+                 again as one for each",
             ),
         ])
     );
@@ -229,7 +235,7 @@ fn an_agent_s_instructions_are_what_it_is_for_and_what_its_work_centres_on() {
 /// A film's kinds made for the table's rules: shots with a picture, a
 /// clip and a sound, characters with a portrait, and scenes whose shots
 /// open and close them through two links.
-const FILM: [&str; 3] = [
+const FILM: [&str; 4] = [
     r#"
 id = "character"
 name = "Character"
@@ -288,6 +294,18 @@ spec = { schema = { type = "object" } }
 [[parts]]
 name = "script"
 accepts = ["text/markdown"]
+"#,
+    r#"
+id = "prop"
+name = "Prop"
+[[parts]]
+name = "mesh"
+accepts = ["model/*"]
+contract = "model3d@1"
+[[parts]]
+name = "collider"
+accepts = ["model/*"]
+contract = "model3d@1"
 "#,
 ];
 
@@ -430,37 +448,81 @@ fn every_consumed_kind_s_pictures_join_one_list_of_references_in_the_order_consu
 
 #[test]
 fn several_pieces_a_piece_the_kinds_lack_and_pieces_no_block_makes_are_told_apart() {
+    let several = |pieces: &str| {
+        format!(
+            "recreate: it makes more than one piece ({pieces}), and an agent of the new kind \
+             makes one piece, so it is set up again as one for each"
+        )
+    };
     assert_eq!(
         in_film(&agent(&["shot.frame", "shot.clip"], &[])),
-        "recreate: it makes more than one piece (shot.frame, shot.clip), and a block hands back \
-         one file; an agent of the new kind makes one piece, so it is set up again as one for \
-         each"
+        several("shot.frame, shot.clip")
     );
     assert_eq!(
         in_film(&agent(&["scene.notes", "character.portrait"], &[])),
-        "recreate: it makes more than one piece (scene.notes, character.portrait), and a block \
-         hands back one file; an agent of the new kind makes one piece, so it is set up again \
-         as one for each"
+        several("scene.notes, character.portrait")
     );
     assert_eq!(
         in_film(&agent(&["scene"], &[])),
-        "recreate: it makes more than one piece (scene.board, scene.notes, scene.script), and a \
-         block hands back one file; an agent of the new kind makes one piece, so it is set up \
-         again as one for each"
+        several("scene.board, scene.notes, scene.script")
     );
+    // Data and text are each a block's now.
     assert_eq!(
         in_film(&agent(&["scene.notes", "scene.script"], &[])),
-        "stays: it makes more than one piece (scene.notes, scene.script), and a block hands \
-         back one file"
+        several("scene.notes, scene.script")
+    );
+    assert_eq!(
+        in_film(&agent(&["prop"], &[])),
+        "stays: it makes more than one piece (prop.mesh, prop.collider), and no block makes \
+         any of them"
+    );
+    assert_eq!(
+        in_film(&agent(&["prop.mesh"], &[])),
+        "stays: prop.mesh is kept as model3d, which no block makes"
     );
     assert_eq!(
         in_film(&agent(&["ghost.frame"], &[])),
         "recreate: it names ghost.frame, which the project's kinds lack"
     );
+}
+
+#[test]
+fn an_agent_that_makes_no_piece_becomes_a_reader_or_an_editor_of_the_whole_project() {
+    // One that changes files is the code block's.
+    let mut editor = agent(&[], &["shot"]);
+    editor.read_only = false;
     assert_eq!(
-        in_film(&agent(&[], &["shot"])),
-        "stays: it makes no piece: it reads and reports, or changes the project's code"
+        in_film(&editor),
+        "polywright-make-code for the project [] -> []"
     );
+    // One that only reads is the text block's, with its own words.
+    let mut reader = agent(&[], &["shot"]);
+    reader.focus = Some("the opening".to_owned());
+    let (catalog, registry) = film();
+    let project = Project {
+        catalog: &catalog,
+        registry: &registry,
+        ceilings: &[],
+    };
+    let Verdict::Convert(hookup) = convert(&reader, &project) else {
+        unreachable!("a reader converts")
+    };
+    assert_eq!(
+        (hookup.blueprint.as_str(), hookup.for_kind.as_ref()),
+        ("polywright-make-text", None)
+    );
+    assert_eq!(hookup.description, reader.description);
+    assert_eq!(
+        hookup.with[INSTRUCTIONS],
+        InputValue::Text(format!(
+            "{}\n\nWhat its work centres on: the opening",
+            reader.description
+        ))
+    );
+    // A reader that makes a piece is that piece's.
+    let drawing = agent(&["shot.frame"], &[]);
+    assert!(drawing.read_only);
+    assert!(in_film(&drawing).starts_with("polywright-make-image for shot"));
 }
 
 #[test]
@@ -476,6 +538,8 @@ fn a_hookup_that_wouldn_t_hold_is_offered_recreate() {
         kind: KindId::new("shot").unwrap(),
         piece: "frame".to_owned(),
         set: Some(blocks::MAKE_LONG_MUSIC_ID),
+        writes: None,
+        file: false,
     };
     let found = line(&aimed(&agent(&["shot.frame"], &[]), &aim, &project));
     assert!(
@@ -527,15 +591,10 @@ fn only_inputs_of_files_take_a_consumed_kind_s_file() {
 
 #[test]
 fn each_verdict_offers_what_the_user_can_do() {
-    let mut hookup = Hookup::new(
-        "a",
-        "A",
-        "polywright-make-image",
-        KindId::new("shot").unwrap(),
-    );
-    hookup
-        .outputs
-        .insert("image".to_owned(), PieceRef::own(&hookup.for_kind, "frame"));
+    let shot = KindId::new("shot").unwrap();
+    let frame = PieceRef::own(&shot, "frame");
+    let mut hookup = Hookup::new("a", "A", "polywright-make-image", shot);
+    hookup.outputs.insert("image".to_owned(), frame);
     assert_eq!(
         Verdict::Convert(Box::new(hookup)).update(),
         Some(AgentUpdate::Convert {

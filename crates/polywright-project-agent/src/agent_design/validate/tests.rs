@@ -28,6 +28,8 @@ fn aim(said: &str) -> Aim {
         kind: KindId::new(kind).unwrap(),
         piece: piece.to_owned(),
         set: None,
+        writes: None,
+        file: false,
     }
 }
 
@@ -35,6 +37,11 @@ fn aim(said: &str) -> Aim {
 /// the id and name `named` when a structure proposed it, with an agent
 /// "mapper" saved with its graph.
 fn read(answer: &Value, piece: &str, named: Option<(&str, &str)>) -> Result<Hookup, Vec<String>> {
+    read_for(answer, &aim(piece), named)
+}
+
+/// [`read`], for an agent aimed at `aim`.
+fn read_for(answer: &Value, aim: &Aim, named: Option<(&str, &str)>) -> Result<Hookup, Vec<String>> {
     let (catalog, registry) = studio();
     let graphs = ["mapper".to_owned()];
     let held = Held {
@@ -46,9 +53,53 @@ fn read(answer: &Value, piece: &str, named: Option<(&str, &str)>) -> Result<Hook
             spaced.then(|| format!("its id \"{id}\" is not kebab-case."))
         },
     };
-    let aim = aim(piece);
-    let asked = Asked { aim: &aim, named };
+    let asked = Asked { aim, named };
     hookup_of(&answer.to_string(), &asked, &held)
+}
+
+#[test]
+fn a_piece_written_whole_takes_the_block_that_writes_it_and_lands_its_answer() {
+    let map = Aim {
+        writes: Some(blocks::MAKE_DATA_ID),
+        ..aim("level.map")
+    };
+    let designer = json!({
+        "id": "level-designer",
+        "name": "Level designer",
+        "description": "Lays a level out from its tile set.",
+        "for": "level",
+        "blueprint": "polywright-make-data",
+        "inputs": {},
+        "with": {"instructions": "Open levels."},
+        "outputs": {"answer": "level.map"}
+    });
+    let hookup = read_for(&designer, &map, None).unwrap();
+    assert_eq!(hookup.outputs["answer"].to_string(), "level.map");
+    // The text block writes text, not this map.
+    let mut texted = designer.clone();
+    texted["blueprint"] = json!("polywright-make-text");
+    assert_eq!(
+        read_for(&texted, &map, None).unwrap_err(),
+        [
+            "`level.map` is written whole as data, which `polywright-make-data` writes as its \
+          answer: `blueprint` is that block, and `outputs` lands `answer` on the piece"
+        ]
+    );
+    // And a script, the data block.
+    let script = Aim {
+        writes: Some(blocks::MAKE_TEXT_ID),
+        ..aim("beat.script")
+    };
+    let mut scripted = designer;
+    scripted["for"] = json!("beat");
+    scripted["outputs"] = json!({"answer": "beat.script"});
+    assert_eq!(
+        read_for(&scripted, &script, None).unwrap_err(),
+        [
+            "`beat.script` is written whole as text, which `polywright-make-text` writes as its \
+          answer: `blueprint` is that block, and `outputs` lands `answer` on the piece"
+        ]
+    );
 }
 
 /// What is wrong with `answer` for the frame's picture.
@@ -133,7 +184,9 @@ fn a_list_input_may_name_several_pieces_and_one_value_only_one() {
             "the input `references`: `frame cast` doesn't name a piece: write kind.piece, such \
              as frame.shot; kind.link.piece for a piece one link away, such as \
              frame.beat.summary; or kind<other.piece for that piece of every item of another \
-             kind that links to this one, such as beat<frame.image",
+             kind that links to this one, such as beat<frame.image; end any of them in :file \
+             to name the file piece where a field of its kind has the same name, such as \
+             tileset.tiles:file",
             "the input `task` takes text, one value, so it is filled from one piece, and \
              `[frame.shot, frame.beat.summary]` names 2: keep one; only an input that takes a \
              list (of files, paths, text or records) is filled from several",
@@ -245,7 +298,7 @@ fn an_id_a_name_and_a_description_it_cant_be_saved_under_are_refused() {
 #[test]
 fn a_blueprint_that_is_no_block_is_refused_with_the_blocks_there_are() {
     let whole = changed(&|answer| {
-        answer["blueprint"] = json!("polywright-make-text");
+        answer["blueprint"] = json!("polywright-check");
         answer["name"] = json!("");
         // Nothing past the block is read without one.
         answer["inputs"] = json!({"task": ["no piece"]});
@@ -254,7 +307,7 @@ fn a_blueprint_that_is_no_block_is_refused_with_the_blocks_there_are() {
         refused(&whole),
         [
             "`name` is empty: name the agent in two or three words",
-            "`polywright-make-text` is no block an agent can be: `blueprint` is one of \
+            "`polywright-check` is no block an agent can be: `blueprint` is one of \
              polywright-make-image, polywright-make-sprite, polywright-make-video, \
              polywright-make-music, polywright-make-speech, polywright-make-sound",
         ]
@@ -367,8 +420,8 @@ fn only_the_blocks_file_lands_and_only_on_the_piece_asked_for() {
         refused(&elsewhere),
         [
             "the agent makes `frame.picture`, so `image` lands there, not on `frame.sketch`",
-            "`report` is no file `polywright-make-image` hands back, and only its file lands on \
-             a piece: `outputs` names only image",
+            "`report` is nothing `polywright-make-image` hands back to land, and only that lands \
+             on a piece: `outputs` names only image",
         ]
     );
     let unwritten = changed(&|answer| answer["outputs"] = json!({"image": "the picture"}));

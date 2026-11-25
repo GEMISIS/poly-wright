@@ -536,12 +536,16 @@ fn a_starting_agent_ends_made_declined_or_failed() {
 #[test]
 fn try_again_designs_a_failed_agent_from_the_same_brief_and_refuses_anything_else() {
     let unit = Rig::new(Vec::new()).unit();
+    crate::tests::kinds::with_story(&unit.rig);
     let home = unit.service.open_conversation();
+    // The composer makes a shot's frame: the agent maker sets it up.
+    let composer = SetupAgent {
+        proposal: json!({"id": "composer", "name": "Composer", "purpose": "p", "why": "w",
+                         "produces": [{"kind": "shot", "slot": "frame"}]}),
+        ..kept("Composer", AgentOutcome::Failed(refused()))
+    };
     let mut record = record_with(&[
-        (
-            "composer",
-            kept("Composer", AgentOutcome::Failed(refused())),
-        ),
+        ("composer", composer),
         ("game-coder", kept("Game Coder", AgentOutcome::Made)),
     ]);
     record.agent = Some(home);

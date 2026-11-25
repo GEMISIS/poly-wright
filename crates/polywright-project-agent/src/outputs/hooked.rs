@@ -23,10 +23,11 @@ use std::path::Path;
 
 use panel_spec::path::ProjectPath;
 use polywright_backend::RunArtifact;
+use polywright_core::hookup::ANSWER;
 use polywright_core::kind::{KindRef, PartSlot};
 use polywright_core::task::{RunOutput, TaskRecord, TaskResult, TaskStatus};
 
-use super::Landing;
+use super::{Landing, answered};
 use crate::service::Service;
 
 /// Remove from the task's copy at `copy` each of `artifacts` its run wrote
@@ -79,7 +80,34 @@ impl Service {
         else {
             return;
         };
+        // An agent for the whole project lands on no piece: what it changed
+        // lands as the coder's changes do, and its answer is its report.
+        if hooked.outputs.is_empty() {
+            return result.outputs.clear();
+        }
         result.outputs.clear();
+        // A piece written as the answer is the answer ([`super::answered`]).
+        let workspace = self.lander.find(&record.id);
+        let answer = hooked.outputs.get(ANSWER);
+        let plan = landing.and_then(|landing| landing.items.as_ref());
+        let target = plan.and_then(|plan| plan.target.as_ref());
+        if let (Some(piece), Some(workspace), Some(target)) = (answer, &workspace, target) {
+            let slot = self.kinds().ok();
+            let slot = slot
+                .as_ref()
+                .and_then(|(catalog, _)| catalog.slot(target.kind.as_str(), piece).cloned());
+            let staged = slot.ok_or_else(|| format!("{target} has no piece `{piece}` any more."));
+            let staged = staged
+                .and_then(|slot| answered::stage(&workspace.dir, (ANSWER, &slot), &result.summary));
+            match staged {
+                Ok(output) => result.outputs.push(output),
+                Err(problem) => result.notes.push(problem),
+            }
+        }
+        // Nothing more lands when the answer was all of it.
+        if hooked.outputs.keys().all(|name| name == ANSWER) {
+            return;
+        }
         let read = self.backend.run_outputs(run.clone());
         let handed = match self.runtime.block_on(read) {
             Ok(handed) => handed,
@@ -88,18 +116,17 @@ impl Service {
                 return result.notes.push(problem);
             }
         };
-        let workspace = self.lander.find(&record.id);
         workspace.iter().for_each(|workspace| {
             clear_copies(&workspace.dir, &self.project.root, &handed.artifacts);
         });
         // A set block's files are its workers' ([`crate::run::sets`]).
-        let plan = landing.and_then(|landing| landing.items.as_ref());
         let workers = crate::run::sets::workers(&hooked.blueprint);
         if let (Some(workers), Some(workspace), Some(plan)) = (workers, &workspace, plan) {
             let task = (workspace.dir.as_path(), plan, hooked);
             return self.set_outputs(task, (run, &handed), workers, &mut result.notes);
         }
-        for (name, piece) in &hooked.outputs {
+        let files = hooked.outputs.iter().filter(|(name, _)| *name != ANSWER);
+        for (name, piece) in files {
             let Some(file) = handed.artifact(name) else {
                 result.notes.push(format!(
                     "The run handed back no file named `{name}`, which is what fills the \

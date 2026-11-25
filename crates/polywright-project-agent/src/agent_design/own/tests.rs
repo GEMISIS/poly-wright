@@ -18,6 +18,8 @@ fn aim(said: &str) -> Aim {
         kind: KindId::new(kind).unwrap(),
         piece: piece.to_owned(),
         set: None,
+        writes: None,
+        file: false,
     }
 }
 
@@ -85,7 +87,7 @@ fn changed(change: &dyn Fn(&mut Value)) -> Value {
 #[test]
 fn several_pieces_of_one_kind_a_block_each_makes_need_a_blueprint() {
     let (catalog, _) = studio();
-    let routed = |produces: &[&str]| several((&asking(produces), None), &catalog, &[], &[]);
+    let routed = |produces: &[&str]| several(&asking(produces), &catalog, &[]);
     assert_eq!(
         routed(&["frame.picture", "frame.sketch"]),
         Some(vec![aim("frame.picture"), aim("frame.sketch")])
@@ -99,6 +101,8 @@ fn several_pieces_of_one_kind_a_block_each_makes_need_a_blueprint() {
     assert_eq!(routed(&["frame.picture"]), None);
     assert_eq!(routed(&["frame.picture", "beat.clip"]), None);
     assert_eq!(routed(&["frame.picture", "frame.boards"]), None);
+    // Nor one written whole as a block's answer: a worker hands back no file.
+    assert_eq!(routed(&["beat.clip", "beat.script"]), None);
     assert_eq!(routed(&[]), None);
     // A piece that is a set (here a theme longer than one request makes)
     // is its set block's alone.
@@ -108,8 +112,8 @@ fn several_pieces_of_one_kind_a_block_each_makes_need_a_blueprint() {
         seconds: 10.0,
     }];
     let long = asking(&["beat.clip", "beat.theme"]);
-    assert_eq!(several((&long, None), &catalog, &ceilings, &[]), None);
-    assert!(several((&long, None), &catalog, &[], &[]).is_some());
+    assert_eq!(several(&long, &catalog, &ceilings), None);
+    assert!(several(&long, &catalog, &[]).is_some());
 }
 
 #[test]

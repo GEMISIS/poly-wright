@@ -26,9 +26,9 @@ use std::sync::Arc;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{BlueprintRef, SpecialistDefinition, TaskRequest, VERSION};
 use polywright_core::capability::lookup::ModelSnapshot;
-use polywright_core::hookup::{HookedRun, Hookup};
+use polywright_core::hookup::{ANSWER, HookedRun, Hookup};
 use polywright_core::item::ItemKey;
-use polywright_core::kind::KindCatalog;
+use polywright_core::kind::{KindCatalog, KindId};
 use polywright_core::task::ItemPlan;
 use polywright_core::{ConversationId, TaskId, blueprints, graph_inputs};
 use serde_json::{Value, json};
@@ -95,7 +95,7 @@ struct Aim {
 /// declared artifacts land on, and what a run of it owes. The message says
 /// what is wrong and what is valid.
 fn aim(
-    hookup: &Hookup,
+    (hookup, target_kind): (&Hookup, &KindId),
     args: &DispatchArgs,
     shape: &BlueprintShape,
     catalog: &KindCatalog,
@@ -107,7 +107,7 @@ fn aim(
         return Err(format!(
             "\"{id}\" is hooked up to the pieces of a `{}` item, so it takes a target, a task in \
              words and a focus, not {}: its hookup says what it reads.",
-            hookup.for_kind,
+            target_kind,
             not_taken.join(", ")
         ));
     }
@@ -115,23 +115,35 @@ fn aim(
     let Some(target) = plan.target.clone() else {
         return Err(format!(
             "\"{id}\" works on one `{kind}` item: name it in target, as {kind}/<id>.",
-            kind = hookup.for_kind
+            kind = target_kind
         ));
     };
-    // Each declared artifact the hookup lands, on its piece of the target.
+    // Each declared artifact the hookup lands, on its piece of the target,
+    // with the type it is; and the answer, when it is a piece written
+    // whole, with the type its piece keeps.
     let declared = shape.artifacts.iter();
     let landed = declared.filter_map(|artifact| {
         let at = hookup.outputs.get(&artifact.name)?;
-        Some((artifact, at.piece.clone()))
+        Some((
+            artifact.name.clone(),
+            family(&artifact.mime),
+            at.piece.clone(),
+        ))
+    });
+    let answered = hookup.outputs.get(ANSWER).map(|at| {
+        let slot = catalog.slot(target_kind.as_str(), &at.piece);
+        let first = slot.and_then(|slot| slot.accepts.first());
+        let mime = first.map_or("text/*", String::as_str);
+        (ANSWER.to_owned(), family(mime), at.piece.clone())
     });
     let fills = |piece: &String| args.slot.as_ref().is_none_or(|slot| slot == piece);
     let (mut outputs, mut makes, mut pieces) =
         (HookedRun::default().outputs, BTreeSet::new(), Vec::new());
-    for (artifact, piece) in landed {
+    for (name, family, piece) in landed.chain(answered) {
         pieces.push(piece.clone());
         if fills(&piece) {
-            makes.insert(family(&artifact.mime));
-            outputs.insert(artifact.name.clone(), piece);
+            makes.insert(family);
+            outputs.insert(name, piece);
         }
     }
     if let (Some(slot), true) = (&args.slot, outputs.is_empty()) {
@@ -164,7 +176,7 @@ fn aim(
 
 /// What stops `hookup`'s agent starting on an item, as its refusal says
 /// it: every problem, each a sentence.
-fn refusal(hookup: &Hookup, on: &str, problems: &[String]) -> String {
+pub(super) fn refusal(hookup: &Hookup, on: &str, problems: &[String]) -> String {
     format!(
         "The agent \"{}\" can't start{on}:\n- {}",
         hookup.id,
@@ -244,7 +256,11 @@ impl Service {
         if !problems.is_empty() {
             return Err(refusal(hookup, "", &problems));
         }
-        let aim = aim(hookup, args, shape, &catalog)?;
+        let for_kind = hookup
+            .for_kind
+            .as_ref()
+            .expect("a hookup of the whole project is prepared apart");
+        let aim = aim((hookup, for_kind), args, shape, &catalog)?;
         let project = Project {
             catalog: &catalog,
             registry: &registry,
@@ -271,6 +287,10 @@ impl Service {
     /// knows what a plan's earlier steps make.
     pub(crate) fn hooked_problem(&self, hookup: &Hookup, args: &DispatchArgs) -> Option<String> {
         let start = self.hooked_start(hookup);
+        if hookup.for_kind.is_none() {
+            let prepared = start.and_then(|start| self.prepare_project(hookup, args, &start.shape));
+            return prepared.err();
+        }
         let prepared = start.and_then(|start| self.prepare(hookup, args, &start.shape));
         let unfilled = match prepared {
             // A set block's job is planned too: what it is asked to make
@@ -298,6 +318,10 @@ impl Service {
         (graph, copy): (&Value, &Path),
     ) -> Result<Handed, String> {
         let shape = BlueprintShape::of_graph(&hookup.blueprint, graph);
+        if hookup.for_kind.is_none() {
+            let filled = self.prepare_project(hookup, args, &shape)?;
+            return Ok(self.hand_project(hookup, &shape, (&filled, copy)));
+        }
         let (mut aim, filled) = self.prepare(hookup, args, &shape)?;
         let filled = filled?;
         if !filled.left_out.is_empty() {

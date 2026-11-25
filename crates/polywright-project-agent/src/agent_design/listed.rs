@@ -96,7 +96,7 @@ impl Service {
             name: shown.name,
             description: shown.description,
             built_in: false,
-            read_only: false,
+            read_only: shown.read_only,
             needs: shown.needs,
             route,
             status,

@@ -5,6 +5,8 @@
 //! hooked-up agent is listed, shown, proposed and removed as any agent is.
 
 use polywright_backend::BackendError;
+
+use crate::agent_design::SetUp;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{
     CREATE_SPECIALIST, DISPATCH_SPECIALIST, ProposeStructureArgs, ProposedAgent,
@@ -242,8 +244,8 @@ fn an_agent_one_block_serves_is_hooked_up_by_the_maker_and_then_runs() {
         "Saved it as an assumption, as the user's autonomy setting allows: the specialist \
          \"Frame artist\" is saved for this project. Run it with run and the agent \
          \"frame-artist\". It is a hookup of the block polywright-make-image: give it shot \
-         items in `items`, and it reads shot.title, shot.characters.sheet and lands its \
-         file on shot.frame."
+         items in `items`, and it reads shot.title, shot.characters.sheet and lands what it \
+         makes on shot.frame."
     );
     let made = hookups(&h);
     assert_eq!(made.len(), 1);
@@ -498,41 +500,74 @@ fn a_makers_run_that_fails_stops_or_cant_be_continued_says_so() {
 }
 
 #[test]
-fn an_agent_no_one_block_serves_is_designed_by_the_agent_creator() {
-    // A set of stills, a reader, and a kind the project lacks: each goes
-    // to the agent creator, with its whole brief, as before.
+fn an_agent_no_block_serves_is_refused_and_nothing_starts() {
+    // A set of stills with no contract, and a kind the project lacks: no
+    // block makes either, and the call says why.
     let boards = json!({"purpose": "Draw a shot's boards", "read_only": false,
                         "produces": [{"kind": "shot", "slot": "boards"}]});
-    let mut reader = asking();
-    reader["read_only"] = json!(true);
     let unknown = json!({"purpose": "Draw posters", "read_only": false,
                          "produces": [{"kind": "poster"}]});
-    for args in [boards, reader, unknown] {
-        let (h, _, task) = asked(creating(args));
-        let request = h.rig.backend.started_task(&task);
-        assert_eq!(request.specialist, "agent-creator");
-        assert!(
-            request
-                .instructions
-                .starts_with("Design a specialist for this purpose:\n"),
-            "{}",
-            request.instructions
+    let said = [
+        "shot.boards keeps many files, and a block hands back one: only a part kept as \
+         image@1 is made as a set, a picture a piece",
+        "it names poster, which the project's kinds lack",
+    ];
+    for (args, why) in [boards, unknown].into_iter().zip(said) {
+        let mut h = creating(args).start();
+        let conversation = h.open();
+        h.say(&conversation, "Make one");
+        let (text, is_error) = result(&mut h);
+        assert!(is_error, "{text}");
+        assert_eq!(
+            text,
+            format!(
+                "No agent can be set up for this: {why}. Call create_specialist again with a \
+                 clearer purpose, or carry on with the specialists you have."
+            )
         );
-        assert_eq!(request.title, "Design a specialist");
+        assert!(h.rig.backend.started().is_empty());
         h.stop();
     }
-    // A level's map, and a tile set whose sheet a field of its kind shares
-    // a name with (no hookup can name that file), are the creator's too:
-    // read from the piece's contract and the kind.
-    for slot in [("level", "map"), ("tileset", "tiles")] {
+}
+
+#[test]
+fn a_map_and_a_tile_set_whose_sheet_a_field_shares_its_name_with_go_to_the_maker() {
+    // A level's map, and a tile set whose sheet a field of its kind
+    // shares a name with: the maker hooks each up, told how to name it.
+    let wanted = [
+        (
+            "level",
+            "map",
+            "It is written whole, as `polywright-make-data`'s answer",
+        ),
+        (
+            "tileset",
+            "tiles",
+            "It makes: tileset.tiles:file, on the item",
+        ),
+    ];
+    for (kind, slot, told) in wanted {
         let rig = creating(json!({"purpose": "Make it", "read_only": false,
-                                  "produces": [{"kind": slot.0, "slot": slot.1}]}));
+                                  "produces": [{"kind": kind, "slot": slot}]}));
         for kind in super::wrong_files::hop_kinds() {
             rig.store.inner.save_kind(&kind).unwrap();
         }
         let (h, _, task) = asked(rig);
         let request = h.rig.backend.started_task(&task);
-        assert_eq!(request.specialist, "agent-creator", "{slot:?}");
+        assert_eq!(request.specialist, MAKER, "{kind}.{slot}");
+        let request_text = request
+            .inputs
+            .iter()
+            .find(|input| input.name == "request")
+            .map(|input| format!("{:?}", input.value))
+            .or_else(|| {
+                let mut context = request.context.iter();
+                context
+                    .find(|(name, _)| name == "request")
+                    .map(|(_, text)| text.clone())
+            })
+            .unwrap_or_default();
+        assert!(request_text.contains(told), "{request_text}");
         h.stop();
     }
 }
@@ -687,8 +722,8 @@ fn a_set_block_for_a_piece_of_one_file_is_refused() {
     let told = wait_continued(&h, 1);
     assert!(
         told[0].0.contains(
-            "- `polywright-make-pieces` hands its work out a worker an item, for a set, and \
-             `shot.frame` keeps one file: use one of polywright-make-image, \
+            "- `polywright-make-pieces` doesn't hand back the one file `shot.frame` keeps: use \
+             one of polywright-make-image, \
              polywright-make-sprite, polywright-make-video, polywright-make-music, \
              polywright-make-speech, polywright-make-sound"
         ),
@@ -755,7 +790,7 @@ fn finished(unit: &Unit, task: &TaskId, summary: &str) {
 }
 
 #[test]
-fn an_accepted_structures_agents_each_go_to_the_creator_that_serves_them() {
+fn an_accepted_structures_agents_are_each_set_up_or_said_to_be_unserved() {
     let (unit, home) = setting_up();
     let proposal = StructureProposal {
         args: ProposeStructureArgs {
@@ -771,13 +806,12 @@ fn an_accepted_structures_agents_each_go_to_the_creator_that_serves_them() {
     unit.service
         .structure_accepted(&home, "s", &question, proposal, "Create it");
     // The painter makes one picture: the agent maker hooks it up. The
-    // board artist makes a set: the agent creator designs it.
-    let started = unit.rig.backend.wait_started(2);
-    let of = |specialist: &str| {
-        let found = started.iter().find(|r| r.specialist == specialist);
-        found.cloned().expect(specialist)
-    };
-    let (making, designing) = (of(MAKER), of("agent-creator"));
+    // board artist makes a set of stills no block makes: it is not set up,
+    // and the setup says why.
+    let started = unit.rig.backend.wait_started(1);
+    let making = started.iter().find(|r| r.specialist == MAKER).cloned();
+    let making = making.expect("the maker starts");
+    assert_eq!(started.len(), 1);
     assert_eq!(making.title, "Set up the Painter agent");
     assert!(
         making.instructions.ends_with(
@@ -788,18 +822,19 @@ fn an_accepted_structures_agents_each_go_to_the_creator_that_serves_them() {
         "{}",
         making.instructions
     );
-    assert_eq!(designing.title, "Design the Board artist agent");
-    assert!(
-        designing
-            .instructions
-            .contains("Give it the id \"board-artist\""),
-        "{}",
-        designing.instructions
-    );
     unit.events();
-    // Both wait in the project's setup, and neither can run yet.
+    let record = unit.service.creation_record().unwrap();
+    assert_eq!(
+        record.agents["board-artist"].outcome,
+        AgentOutcome::Failed(
+            "it couldn't be set up: No block can do what it is for: shot.boards keeps many \
+             files, and a block hands back one: only a part kept as image@1 is made as a set, a \
+             picture a piece."
+                .to_owned()
+        )
+    );
+    // The painter waits in the project's setup, and can't run yet.
     assert!(unit.service.not_ready("painter").is_some());
-    assert!(unit.service.not_ready("board-artist").is_some());
 
     // The maker answers under another id and name: the painter keeps the
     // ones the structure gave it. Accepted with the structure, it is saved
@@ -824,10 +859,6 @@ fn an_accepted_structures_agents_each_go_to_the_creator_that_serves_them() {
     assert!(unit.service.not_ready("painter").is_none());
     let record = unit.service.creation_record().unwrap();
     assert_eq!(record.agents["painter"].outcome, AgentOutcome::Made);
-    assert_eq!(
-        record.agents["board-artist"].outcome,
-        AgentOutcome::Designing
-    );
     // It is one of the project's agents wherever they are listed: what a
     // later structure may name.
     let agents = unit.service.makers();
@@ -972,7 +1003,7 @@ fn a_hooked_agent_whose_block_has_no_model_yet_is_saved_and_said_to_wait() {
     let (text, is_error) = result(&mut h);
     assert!(!is_error, "{text}");
     assert!(
-        text.contains("lands its file on shot.frame. It can't run yet: "),
+        text.contains("lands what it makes on shot.frame. It can't run yet: "),
         "{text}"
     );
     let notices = notices(&h.all());
@@ -1004,17 +1035,23 @@ fn a_maker_that_cant_start_holds_nothing_and_unread_kinds_go_to_the_creator() {
     let record = unit.service.creation_record().unwrap();
     assert!(
         matches!(&record.agents["painter"].outcome, AgentOutcome::Failed(why)
-            if why.starts_with("its agent creator couldn't start: ")),
+            if why.starts_with("it couldn't be set up: ")),
         "{:?}",
         record.agents["painter"].outcome
     );
-    // Kinds that can't be read leave the agent to the agent creator,
-    // which says so itself.
+    // Kinds that can't be read set no agent up, saying so.
     let asked: polywright_backend::tools::CreateSpecialistArgs =
         serde_json::from_value(asking()).unwrap();
-    assert!(unit.service.one_block(&asked, None).is_some());
+    assert!(matches!(unit.service.set_up(&asked, None), SetUp::Maker(_)));
     unit.rig.store.fail.set("load_kinds");
-    assert!(unit.service.one_block(&asked, None).is_none());
+    let refused = match unit.service.set_up(&asked, None) {
+        SetUp::Refused(why) => why,
+        other => format!("{other:?}"),
+    };
+    assert!(
+        refused.starts_with("the project's kinds can't be read: "),
+        "{refused}"
+    );
 }
 
 #[test]

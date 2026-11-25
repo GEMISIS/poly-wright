@@ -1,0 +1,217 @@
+# A PolyWright block: writes one data file (a level's map, an item's
+# values, any JSON a part keeps) to its part's contract, and hands it back
+# as its answer. Rendered as `polywright-make-data` (`crate::blocks`).
+#
+# gather -> write
+#
+# A block owns its regions, tools, routing and models. Whoever starts it (a
+# hooked-up project agent, or a stage of another blueprint that hands it
+# work) gives it typed inputs and reads its answer; nothing reaches into
+# PolyWright from inside the run.
+#
+# The answer is the file itself: one JSON value, whole. PolyWright writes
+# it where the part keeps its file and holds it to the part's contract
+# when it lands, with the contract's own checks (a map's tiles, size and
+# entities, and for a map an agent laid out now, how full it is and that
+# every kind of thing is placed). That check is the authority: a file that
+# breaks it comes back to this same run, told what was expected and what
+# was found.
+#
+# `spec` is what the file is kept as, in full: its contract, the values its
+# spec gives, its file's JSON Schema and, for a map, the tile set it is
+# painted from with its tiles by name. `write` holds to it exactly.
+#
+# Files reach it as they reach the text block: PolyWright attaches each
+# reference and names it in `references`; a parent stage names files of
+# the shared working directory in `reference_paths`, and `gather` attaches
+# them. `gather` may also read the project's files: the run's working
+# directory is the task's copy of the project.
+#
+# It reads and writes no file: nothing it does changes the project.
+
+[graph]
+title = "PolyWright make data"
+description = "Writes one data file to its part's contract and hands it back as its answer"
+entry = "gather"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to write: what the file is for, and anything it must hold."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: how its files are laid out, and what they always or never hold."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the file should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the file is kept as, as JSON: its contract, its spec's values, its file's JSON Schema and, for a map, the tiles it is painted from."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of an earlier file found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "file", accepts = ["text/*", "application/*", "image/*"] }, max = 12 }
+description = "Files to work from (the file as it is now, other data, pictures), each an attachment whose region is `references`."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "reference_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 12 }
+description = "The same, as files of the working directory, for a caller that cannot attach one: each is attached before the file is written."
+binds = [{ region = "reference_paths" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what to write.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "10%", volatility = "stable", description = "What the file is kept as. PolyWright holds the file to it when it lands.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "reference_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `references` before writing.", describe_in_prompt = true },
+    { name = "references", kind = "pinned", budget = "18%", volatility = "stable", accepts = ["text/*", "application/*", "image/*"], description = "Files the data is written from.", describe_in_prompt = true },
+    # What `gather` learned that the inputs do not say, for `write`.
+    { name = "notes", kind = "pinned", budget = "6%", accepts = ["text/*"] },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    # What `gather` read of the project.
+    { name = "files", kind = "compacting", budget = { percent = "15%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 15 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Gather ─────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "gather"
+description = "Attach the references, read what the file must agree with and settle what only the user can"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_attach", "context_write", "context_read"]
+max_iterations = 14
+allow_blocking_tools = true
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "files", read_files = "files", list_dir = "files", context_attach = "references", context_write = "notes" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, getting ready to write one data file. `task` says
+what it is for, `instructions` how this agent always works, `context` what
+else is known, `spec` what the file is kept as (its contract, the values
+its spec gives, its file's JSON Schema and, for a map, the tiles it is
+painted from), and `note` what to change this time. Another stage writes
+the file, from what is in front of it and your notes. You write none of it.
+
+1. `reference_paths`, when it holds any, lists files of the working
+   directory: put each one not yet in `references` there with
+   context_attach ({"region": "references", "path": <the path>, "key": <the
+   path>}), once each. A file that cannot be attached is left out: say so
+   in your notes and carry on.
+2. Read what is in `references`. When one is the file as it is now, the
+   task is to change it: note what must stay.
+3. Read files of the working directory (read_file, read_files, list_dir)
+   only for what `task` needs and the inputs do not say: the ids the file
+   refers to, and how the project reads it. A folder or file that is not
+   there means there is nothing to read: never keep looking. This is not
+   an audit; stop after a few reads.
+4. Ask the user (ask_user_choice with 2-4 short options, ask_user_text for
+   an open answer, ask_user_confirm for a yes or no) only for what the
+   inputs and the files cannot answer and the file cannot be written
+   without: one focused question at a time. With no answer, decide, and
+   say in your notes what you assumed.
+
+Then write your notes to `notes` with context_write, whole, as one entry
+under the key "notes": each fact the file must agree with and where it
+comes from (an id, a name, a size), what must stay the same, what the user
+answered, and what you assumed. Say "nothing beyond the inputs" when that
+is so.
+
+You are done when every listed file is attached and the notes are
+written."""
+
+# ─── Stage 2: Write ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "write"
+description = "Write the file to its spec and hand it back"
+model_role = "defined"
+model = { allow_user_default = false, effort = "medium" }
+mode = "output"
+tools = ["submit_output"]
+hide = ["reference_paths"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, writing one data file. `task` says what it is
+for, `instructions` how this agent always works, `context` what else is
+known, `spec` what the file is kept as, `note` what to change this time,
+`references` the files it is written from, `files` what was read of the
+project, and `notes` what the stage before you established.
+
+Write the file and hand it back with submit_output, once: its `content` is
+the file itself, one JSON value, whole, and nothing else. No preamble, no
+closing remark and no code fence around it: every character of `content`
+is kept as the file.
+
+- Hold to `spec` exactly: the shape its file schema gives, every field it
+  requires and none it does not name, the sizes and values its spec gives.
+  Never fix a shape of your own.
+- Refer to another thing by its id as `spec` or `context` gives it, and
+  never copy a value in that is kept elsewhere: a value the user tunes
+  lives in one place.
+- A map paints only what a level is built of (ground, walls, water,
+  scenery) with the tiles `spec` names, and lists each thing the game
+  places, collects or moves where it starts, never as a tile. Fill it as
+  full as `spec` asks, and place every kind of thing it lists.
+- When a reference is the file as it is now, change what `task` and
+  `note` ask and keep the rest as it is.
+- When `note` holds what a check found, fix exactly that, and keep the
+  rest.
+- Never leave a placeholder or a part to be filled in later: the file is
+  used as it is.
+
+A submission that is refused comes back with what is wrong: fix exactly
+that and submit the whole file again. When submit_output is accepted you
+are done: end your turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "The file itself: one JSON value, whole, held to `spec`, and nothing else."
+
+[[graph.edges]]
+name = "write"
+from = "gather"
+to = "write"
+hint = "The references are attached and the notes are written"
+gate = { require_region_updated = "notes", max_attempts = 3, message = "Write what you learned to `notes` with context_write before the file is written; \"nothing beyond the inputs\" when that is so." }
+
+# A gather that cannot go on still ends in the file, written from the
+# inputs alone.
+[[graph.edges]]
+name = "write_error"
+from = "gather"
+to = "write"
+when = "error"
+
+[[graph.edges]]
+name = "write_dead_end"
+from = "gather"
+to = "write"
+when = "dead_end"

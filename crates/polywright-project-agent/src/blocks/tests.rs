@@ -13,6 +13,7 @@ const IMAGE: &str = "polywright-make-image";
 const SPRITE: &str = "polywright-make-sprite";
 const CHECK: &str = "polywright-check";
 const TEXT: &str = "polywright-make-text";
+const DATA: &str = "polywright-make-data";
 const CODE: &str = "polywright-make-code";
 const FRAMES: &str = "polywright-make-frames";
 const PIECES: &str = "polywright-make-pieces";
@@ -172,10 +173,10 @@ fn missing_blocks_are_installed_once_and_then_left_alone() {
         ]
     );
     // The blocks this machine renders: it makes pictures, and the blocks
-    // that write text and code need no media model. It makes no sound and
+    // that write text, data and code need no media model. It makes no sound and
     // no video, so those blocks are not installed, nor the blocks that
     // hand their work to them.
-    let names = [IMAGE, SPRITE, CHECK, TEXT, CODE, FRAMES, PIECES]
+    let names = [IMAGE, SPRITE, CHECK, TEXT, DATA, CODE, FRAMES, PIECES]
         .map(str::to_string)
         .to_vec();
     let installs: Vec<String> = names.iter().map(|name| format!("install {name}")).collect();
@@ -240,6 +241,7 @@ fn a_block_no_connected_model_can_make_is_left_out_and_the_rest_installed() {
             "make-sprite: no image/* for sprite",
             "check: ready",
             "make-text: ready",
+            "make-data: ready",
             "make-video: no video/* for video",
             "make-music: no audio/* for music",
             "make-speech: no audio/* for speech",
@@ -258,6 +260,7 @@ fn a_block_no_connected_model_can_make_is_left_out_and_the_rest_installed() {
         [
             format!("install {CHECK}"),
             format!("install {TEXT}"),
+            format!("install {DATA}"),
             format!("install {CODE}")
         ]
     );
@@ -303,9 +306,9 @@ fn polywright_s_own_copy_follows_the_machine_without_asking() {
     let second = ensure(&backend, &two, &mut settings);
     let old = blueprints::short(&digests(&first)[0].1).to_string();
     let old_sprite = blueprints::short(&digests(&first)[1].1).to_string();
-    let old_frames = blueprints::short(&digests(&first)[9].1).to_string();
+    let old_frames = blueprints::short(&digests(&first)[10].1).to_string();
     assert_eq!(
-        writes(&backend).split_off(7),
+        writes(&backend).split_off(8),
         [
             format!("update {IMAGE}@{old}"),
             format!("update {SPRITE}@{old_sprite}"),

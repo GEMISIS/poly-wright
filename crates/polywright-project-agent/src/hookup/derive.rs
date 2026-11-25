@@ -49,7 +49,8 @@ pub fn derive(
 ///   are two sequences, and which the input wants is a choice);
 /// - an artifact that lands nowhere takes the picked kind's file piece of
 ///   the same name, when it accepts the artifact's type; else the only
-///   file piece that does and that no other output lands on.
+///   file piece that does and that no other output lands on, named with
+///   its file mark when a field shares its name.
 ///
 /// An input left unfilled is PolyWright's to fill when it is one of
 /// [`polywright_core::hookup::CONVENTIONAL_INPUTS`], and a problem
@@ -61,7 +62,8 @@ pub fn complete(
     registry: &MimeRegistry,
 ) -> Hookup {
     let mut out = hookup.clone();
-    let Some(kind) = catalog.get(hookup.for_kind.as_str()) else {
+    let kind = hookup.for_kind.as_ref();
+    let Some(kind) = kind.and_then(|kind| catalog.get(kind.as_str())) else {
         return out;
     };
     for input in &shape.inputs {
@@ -140,10 +142,12 @@ fn artifact_piece(
     if takes(&own) && free(&own) {
         return Some(own);
     }
+    // A file piece a field shares its name with is named as the file's.
+    let file = |name: &str| PieceRef::own(&kind.id, name).as_file(super::shadowed(kind, name));
     let mut fitting = kind
         .parts
         .iter()
-        .map(|slot| PieceRef::own(&kind.id, &slot.name))
+        .map(|slot| file(&slot.name))
         .filter(|at| takes(at) && free(at));
     let first = fitting.next()?;
     fitting.next().is_none().then_some(first)

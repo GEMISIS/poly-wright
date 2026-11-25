@@ -45,5 +45,5 @@ note:
 tileset:
 - tile_size: whole number. A tile's side in pixels (tiles are square).
 - tiles: rows. The tiles, in sheet order: each a name, its shape and its look.
-- tiles: one image file (image/*), kept as tile_sheet@1.
+- tiles:file: one image file (image/*), kept as tile_sheet@1.
   Each level links here through its `tileset`: `tileset<level.<piece>` is that piece of every one that does.

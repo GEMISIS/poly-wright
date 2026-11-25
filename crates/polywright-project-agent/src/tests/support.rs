@@ -1556,23 +1556,18 @@ pub(crate) fn catalog() -> AgentCatalog {
         },
         // A stand-in: a launch is checked against the graph it ships with.
         panel_builder: specialist(polywright_agents::PANEL_BUILDER_ID, true),
-        // No graph: the agent creator designs every agent, unless a test
-        // has the agent maker hook up those one block serves
-        // ([`maker_catalog`]).
+        // A stand-in: a launch is checked against the graph it ships with.
         agent_maker: SpecialistDefinition {
-            graph: Value::Null,
+            graph: json!({"stages": ["wire"]}),
             ..specialist(polywright_agents::AGENT_MAKER_ID, true)
         },
     }
 }
 
-/// [`catalog`], with the agent maker: an agent one block serves is hooked
-/// up to it, as in the app. Its graph is a stand-in: a launch is checked
-/// against the graph it ships with.
+/// [`catalog`], whose agent maker hooks up every agent that makes a piece,
+/// as in the app.
 pub(crate) fn maker_catalog() -> AgentCatalog {
-    let mut catalog = catalog();
-    catalog.agent_maker.graph = json!({"stages": ["wire"]});
-    catalog
+    catalog()
 }
 
 // ── Rigs ────────────────────────────────────────────────────────────────

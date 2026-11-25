@@ -1,8 +1,8 @@
 //! What waits on the user keeps its promise: a held dispatch kept across a
 //! close starts once a model is connected, an answer given before any
 //! conversation opens still reaches the Project Agent, a failure to start
-//! is shown to the user, a proposal that redesigns an agent survives a
-//! reopen, a setup agent whose accept was saved is made, a setup proposal
+//! is shown to the user, a proposal beside an agent saved with its graph
+//! survives a reopen, a setup agent whose accept was saved is made, a setup proposal
 //! with no setting up to go back to is an ordinary one, every open shows
 //! what still waits, and nothing PolyWright writes answers a question.
 
@@ -17,7 +17,6 @@ use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{StateStore, TranscriptRecord};
-use polywright_core::task::TaskStatus;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{Command, ConversationId, Event, QuestionId, Secret, SpecialistProposalId};
 use serde_json::json;
@@ -69,14 +68,12 @@ fn asking(replies: &[&str]) -> Rig {
     Rig::new(steps).settings(guide_me())
 }
 
-/// Ask for the fixer and finish its design: the harness and the proposal.
+/// Ask for the fixer, which PolyWright hooks up to the code block itself:
+/// the harness and the proposal.
 fn proposing(rig: Rig) -> (Harness, ConversationId, SpecialistProposalId) {
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Fix my meshes");
-    let task = h.task_started();
-    let design = draft("mesh-fixer", false, &["read_file", "write_file"]);
-    answer(&h, &task, TaskStatus::Succeeded, &design);
     let proposal = proposed(&mut h);
     (h, conversation, proposal)
 }
@@ -200,11 +197,11 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_so_in_the_conversation()
 }
 
 #[test]
-fn a_proposal_that_redesigns_an_agent_survives_a_reopen() {
+fn a_proposal_beside_an_agent_saved_with_its_graph_survives_a_reopen() {
     let rig = asking(&["It waits for your answer."]);
     rig.store
         .inner
-        .save_specialist(&mine("mesh-fixer", vec![], false))
+        .save_specialist(&mine("check-the-game-s-meshes", vec![], false))
         .unwrap();
     let (h, conversation, proposal) = proposing(rig);
     let rig = h.stop();

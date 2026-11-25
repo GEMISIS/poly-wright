@@ -50,7 +50,7 @@ Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
 
 ## polywright-make-text
 
-Writes one text from words and the files it is given to read: prose, a script, a table, or a data file in the shape its piece keeps, such as a map. It reads its references and the project's files, asks the user only what they alone can answer, and hands the text back as its answer. Also the block for work that only reads and reports.
+Writes one text from words and the files it is given to read: prose, a script, a document, notes or a source file. It reads its references and the project's files, asks the user only what they alone can answer, and hands the text back as its answer, which lands on the piece it is for. Also the block for work that only reads the project and reports.
 
 Inputs:
 - `task` (text, required): What to write: what the text is, what it is for, and anything it must say.
@@ -62,7 +62,22 @@ Inputs:
 - `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the text is written.
 - `format` (text): The format the text is written in, in a word or two, such as `markdown`, `json`, `yaml` or `plain text`. Without it, `task` and `spec` say.
 
-Hands back the text itself as its answer, and nothing else. A caller that sends an output schema with the run gets a JSON answer held to it.
+Hands back the text itself as its answer, and nothing else: PolyWright lands it on the piece it is for, under the output name `answer`.
+
+## polywright-make-data
+
+Writes one data file to its piece's contract: a level's map painted from its tile set with the things placed on it, an item's values, or any JSON a piece keeps. It is told the piece's whole spec (its file's schema, and a map's tiles), reads its references and the project's files, and hands the file back as its answer; PolyWright holds it to the contract where it lands, and a file that breaks it comes back to the same run with what was found.
+
+Inputs:
+- `task` (text, required): What to write: what the file is for, and anything it must hold.
+- `instructions` (text): The standing instructions of the agent this run works as: how its files are laid out, and what they always or never hold.
+- `context` (text): What else is known that the file should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the file is kept as, as JSON: its contract, its spec's values, its file's JSON Schema and, for a map, the tiles it is painted from.
+- `note` (text): What to change this time: the user's note, or what a check of an earlier file found.
+- `references` (list of file (text/*, application/*, image/*)): Files to work from (the file as it is now, other data, pictures), each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the file is written.
+
+Hands back the file itself as its answer, one JSON value and nothing else: PolyWright lands it on the piece it is for, under the output name `answer`, and holds it to the piece's contract.
 
 ## polywright-make-video
 

@@ -64,7 +64,7 @@ pub const ANSWER: &str = "answer";
 /// direction.
 ///
 /// It is written one of four ways, each starting with the kind an item is
-/// picked from:
+/// picked from, and any of them may end in [`FILE_MARK`]:
 ///
 /// | Written | Read as |
 /// |---|---|
@@ -79,6 +79,12 @@ pub const ANSWER: &str = "answer";
 /// form says it all. A piece reached that way is always a list, since any
 /// number of items may link to one: the items that say where they come
 /// (their `order` field) first, by it, then the others by id.
+///
+/// A kind may keep a field and a file piece under one name (a tile set's
+/// `tiles`, the list of its tile names, and `tiles`, the sheet itself).
+/// Written plainly, the name is the field's; with [`FILE_MARK`] after it
+/// (`tileset.tiles:file`) it is the file piece's, so a hookup can name
+/// either.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct PieceRef {
@@ -94,7 +100,14 @@ pub struct PieceRef {
     pub link: Option<String>,
     /// The piece: a field, a file slot, or (never usable as a value) a link.
     pub piece: String,
+    /// Whether it names the file piece `piece`, where a field of the same
+    /// name would otherwise be meant: written with [`FILE_MARK`].
+    pub file: bool,
 }
+
+/// What a piece's name is followed by to name the file piece of that name,
+/// where a field of its kind shares it: `tileset.tiles:file`.
+pub const FILE_MARK: &str = ":file";
 
 impl PieceRef {
     /// The piece `piece` of `kind` itself.
@@ -104,6 +117,7 @@ impl PieceRef {
             back: None,
             link: None,
             piece: piece.to_owned(),
+            file: false,
         }
     }
 
@@ -114,6 +128,7 @@ impl PieceRef {
             back: None,
             link: Some(link.to_owned()),
             piece: piece.to_owned(),
+            file: false,
         }
     }
 
@@ -126,7 +141,14 @@ impl PieceRef {
             back: Some(from.clone()),
             link: link.map(str::to_owned),
             piece: piece.to_owned(),
+            file: false,
         }
+    }
+
+    /// The same piece, naming the file piece of its name ([`FILE_MARK`])
+    /// when `file` says so.
+    pub fn as_file(self, file: bool) -> Self {
+        Self { file, ..self }
     }
 }
 
@@ -141,18 +163,25 @@ impl FromStr for PieceRef {
                 "`{text}` doesn't name a piece: write kind.piece, such as frame.shot; \
                  kind.link.piece for a piece one link away, such as frame.beat.summary; or \
                  kind<other.piece for that piece of every item of another kind that links to \
-                 this one, such as beat<frame.image"
+                 this one, such as beat<frame.image; end any of them in {FILE_MARK} to name the \
+                 file piece where a field of its kind has the same name, such as \
+                 tileset.tiles{FILE_MARK}"
             )
+        };
+        // `...:file`: the file piece of that name.
+        let (named, file) = match text.strip_suffix(FILE_MARK) {
+            Some(named) => (named, true),
+            None => (text, false),
         };
         // `picked<other...`: what follows is read from the items that link
         // to the picked one.
-        let (picked, path) = match text.split_once('<') {
+        let (picked, path) = match named.split_once('<') {
             Some((picked, path)) => (Some(picked), path),
-            None => (None, text),
+            None => (None, named),
         };
         let names: Vec<&str> = path.split('.').collect();
         let bad =
-            |name: &&str| name.trim() != *name || name.is_empty() || name.contains(['<', '.']);
+            |name: &&str| name.trim() != *name || name.is_empty() || name.contains(['<', '.', ':']);
         if picked.iter().chain(&names).any(bad) {
             return Err(refused());
         }
@@ -171,6 +200,7 @@ impl FromStr for PieceRef {
             back,
             link,
             piece: (*piece).to_owned(),
+            file,
         })
     }
 }
@@ -194,7 +224,8 @@ impl fmt::Display for PieceRef {
         let back = self.back.as_ref().map(|back| format!("<{back}"));
         let link = self.link.as_ref().map(|link| format!(".{link}"));
         let (back, link) = (back.unwrap_or_default(), link.unwrap_or_default());
-        write!(f, "{}{back}{link}.{}", self.kind, self.piece)
+        let file = if self.file { FILE_MARK } else { "" };
+        write!(f, "{}{back}{link}.{}{file}", self.kind, self.piece)
     }
 }
 
@@ -400,9 +431,12 @@ pub struct Hookup {
     /// The installed blueprint it runs: a building block
     /// (`polywright-make-image`), or this project's own.
     pub blueprint: String,
-    /// The kind an item is picked from.
-    #[serde(rename = "for")]
-    pub for_kind: KindId,
+    /// The kind an item is picked from; `None` for an agent that works on
+    /// the project as a whole and makes no piece: one that reads it and
+    /// reports, or one that changes its files. Such an agent wires no piece
+    /// and lands nothing on one.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub for_kind: Option<KindId>,
     /// The piece, or pieces in order, that fill each input, by the input's
     /// name ([`InputPieces`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -428,7 +462,23 @@ impl Hookup {
             name: name.to_owned(),
             description: String::new(),
             blueprint: blueprint.to_owned(),
-            for_kind,
+            for_kind: Some(for_kind),
+            inputs: BTreeMap::new(),
+            with: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+        }
+    }
+
+    /// A hookup of `blueprint` for work on the project as a whole, picking
+    /// no item ([`Hookup::for_kind`]), with nothing wired yet.
+    pub fn for_project(id: &str, name: &str, blueprint: &str) -> Self {
+        Self {
+            schema: HOOKUP_SCHEMA,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            description: String::new(),
+            blueprint: blueprint.to_owned(),
+            for_kind: None,
             inputs: BTreeMap::new(),
             with: BTreeMap::new(),
             outputs: BTreeMap::new(),

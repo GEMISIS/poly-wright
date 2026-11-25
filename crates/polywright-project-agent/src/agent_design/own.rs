@@ -33,7 +33,7 @@ use polywright_core::kind::{KindCatalog, KindId, KindRef};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::route::{Aim, route};
+use super::route::{Aim, Routed, route};
 use super::shape::{self, Allowed};
 use super::validate::{Held, pieces_of};
 use crate::hookup::{BlueprintShape, check, complete, listing};
@@ -62,12 +62,12 @@ struct Written {
 /// The pieces the agent `args` asks for makes, when there are several,
 /// all of one kind, and a block that hands back one file makes each of
 /// them ([`route`]): an agent for a blueprint of its own. `None` when any
-/// piece is one no block makes, or a set, which its set block makes.
+/// piece is one no block makes, a set, which its set block makes, or one
+/// written as a block's answer, which a worker hands back as no file.
 pub(crate) fn several(
-    (args, id): (&CreateSpecialistArgs, Option<&str>),
+    args: &CreateSpecialistArgs,
     catalog: &KindCatalog,
     ceilings: &[Ceiling],
-    graphs: &[String],
 ) -> Option<Vec<Aim>> {
     let mut aims: Vec<Aim> = Vec::new();
     for named in &args.produces {
@@ -79,10 +79,12 @@ pub(crate) fn several(
                 }],
                 ..args.clone()
             };
-            let aim = route((&one, id), catalog, ceilings, graphs).ok()?;
+            let Ok(Routed::Piece(aim)) = route(&one, catalog, ceilings) else {
+                return None;
+            };
             // A set is planned and assembled by PolyWright around its own
             // block's run, never a worker's.
-            if aim.set.is_some() {
+            if aim.block().is_some() {
                 return None;
             }
             if !aims.contains(&aim) {
@@ -226,10 +228,7 @@ fn wired(
 /// to make `aims`: a file on a piece it wasn't asked to make, or a piece
 /// it was asked to make that gets none.
 fn landing_problems(hookup: &Hookup, aims: &[Aim]) -> Vec<String> {
-    let wanted: Vec<PieceRef> = aims
-        .iter()
-        .map(|aim| PieceRef::own(&aim.kind, &aim.piece))
-        .collect();
+    let wanted: Vec<PieceRef> = aims.iter().map(Aim::piece_ref).collect();
     let mut problems = Vec::new();
     for (output, at) in &hookup.outputs {
         if !wanted.contains(at) {

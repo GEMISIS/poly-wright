@@ -13,7 +13,7 @@
 //! 2. its id can name an agent and takes no saved agent's place, and it
 //!    has a name and a description;
 //! 3. its blueprint is a block that hands back a file
-//!    ([`polywright_agents::blocks::file_makers`]);
+//!    or whose answer is the piece ([`polywright_agents::blocks::piece_makers`]);
 //! 4. it is for the kind of the piece it was asked to make;
 //! 5. every piece it names is written as a piece (each input a list of
 //!    them, one or more; several only for an input that takes a list),
@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 
 use leviath_core::mime::MimeRegistry;
 use polywright_agents::blocks::{self, Block};
-use polywright_core::hookup::{Hookup, InputPieces, InputValue, PieceRef, WrittenPieces};
+use polywright_core::hookup::{ANSWER, Hookup, InputPieces, InputValue, PieceRef, WrittenPieces};
 use polywright_core::kind::{KindCatalog, KindId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -93,33 +93,40 @@ pub(crate) struct Held<'a> {
 }
 
 /// The blocks an agent that makes `aim` can be, by the names they are
-/// installed under: the set block it needs, else every block that hands
-/// back one file.
+/// installed under: the one block it needs (its set block, or the block
+/// whose answer it is), else every block that hands back one file.
 fn block_names(aim: &Aim) -> Vec<String> {
-    let blocks = blocks::file_makers().into_iter();
-    let fits = |block: &&Block| match aim.set {
-        Some(set) => block.id == set,
-        None => block.workers().is_none(),
+    let blocks = blocks::piece_makers().into_iter();
+    let fits = |block: &&Block| match aim.block() {
+        Some(only) => block.id == only,
+        None => block.workers().is_none() && !block.writes_answer(),
     };
     blocks.filter(fits).map(Block::blueprint_name).collect()
 }
 
-/// What is wrong with the block `chosen` for `aim`: it is not the set
-/// block the piece needs, or it is a set block and the piece keeps one
-/// file.
+/// What is wrong with the block `chosen` for `aim`: it is not the one
+/// block the piece needs, or the piece keeps one file a block hands back
+/// and `chosen` is a set block or one whose answer is its piece.
 fn wrong_set(chosen: &Block, aim: &Aim) -> Option<String> {
     let (piece, blueprint) = (aim.said(), chosen.blueprint_name());
-    match (aim.set, chosen.workers()) {
+    let only = |id: &str| blocks::block(id).map(Block::blueprint_name);
+    match (aim.set, aim.writes) {
         (Some(set), _) if chosen.id != set => Some(format!(
             "`{piece}` is a set, which only `{}` makes, a worker an item: `blueprint` is that \
              block",
-            blocks::block(set)
-                .map(Block::blueprint_name)
-                .unwrap_or_default()
+            only(set).unwrap_or_default()
         )),
-        (None, Some(_)) => Some(format!(
-            "`{blueprint}` hands its work out a worker an item, for a set, and `{piece}` keeps \
-             one file: use one of {}",
+        (_, Some(writes)) if chosen.id != writes => Some(format!(
+            "`{piece}` is written whole as {}, which `{}` writes as its answer: `blueprint` is \
+             that block, and `outputs` lands `{ANSWER}` on the piece",
+            match writes == blocks::MAKE_DATA_ID {
+                true => "data",
+                false => "text",
+            },
+            only(writes).unwrap_or_default()
+        )),
+        (None, None) if chosen.workers().is_some() || chosen.writes_answer() => Some(format!(
+            "`{blueprint}` doesn't hand back the one file `{piece}` keeps: use one of {}",
             block_names(aim).join(", ")
         )),
         _ => None,
@@ -185,7 +192,7 @@ pub(crate) fn hookup_of(
             "`description` is empty: say in one sentence what it makes and from what".to_owned(),
         );
     }
-    let makers = blocks::file_makers();
+    let makers = blocks::piece_makers();
     let named = |block: &&&Block| block.blueprint_name() == written.blueprint.trim();
     let Some(block) = makers.iter().find(named) else {
         problems.push(format!(
@@ -246,13 +253,17 @@ pub(crate) fn hookup_of(
              stay the same from item to item, what the user asked for)"
         ));
     }
-    let files: Vec<String> = block.artifacts().into_iter().map(|a| a.name).collect();
-    let lands = PieceRef::own(&aim.kind, &aim.piece);
+    // What lands: the block's file, or its answer when that is the piece.
+    let files: Vec<String> = match block.writes_answer() {
+        true => vec![ANSWER.to_owned()],
+        false => block.artifacts().into_iter().map(|a| a.name).collect(),
+    };
+    let lands = aim.piece_ref();
     for (output, at) in &written.outputs {
         if !files.contains(output) {
             problems.push(format!(
-                "`{output}` is no file `{blueprint}` hands back, and only its file lands on a \
-                 piece: `outputs` names only {}",
+                "`{output}` is nothing `{blueprint}` hands back to land, and only that lands on \
+                 a piece: `outputs` names only {}",
                 listing(&files, "nothing")
             ));
         } else if at.parse::<PieceRef>().ok().as_ref() != Some(&lands) {

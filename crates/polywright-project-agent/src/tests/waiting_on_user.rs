@@ -18,7 +18,6 @@ use polywright_core::decision::{AutonomyLevel, DecisionStatus};
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::StateStore;
-use polywright_core::task::TaskStatus;
 use polywright_core::{Command, Event, SpecialistProposalId, Subject};
 use serde_json::json;
 
@@ -62,13 +61,8 @@ fn told(h: &mut Harness, index: usize) -> String {
     }
 }
 
-/// A design that changes files, which Guide me always proposes.
-fn fixer() -> String {
-    draft("mesh-fixer", false, &["read_file", "write_file"])
-}
-
-/// Ask for a specialist in a new conversation and finish its design:
-/// the harness, the conversation, and the proposal.
+/// Ask for an agent that changes files, which Guide me always proposes, in
+/// a new conversation: the harness, the conversation, and the proposal.
 fn proposing(
     rig: Rig,
 ) -> (
@@ -80,8 +74,7 @@ fn proposing(
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Fix my meshes");
-    let task = h.task_started();
-    answer(&h, &task, TaskStatus::Succeeded, &fixer());
+    // It changes files: PolyWright hooks it up to the code block itself.
     let (proposal, specialist) = proposed(&mut h);
     (h, conversation, proposal, specialist)
 }
@@ -103,8 +96,8 @@ fn a_message_sent_while_a_proposal_waits_gets_a_turn_and_the_answer_comes_later(
     assert!(!is_error);
     assert_eq!(
         text,
-        "Proposed the specialist \"Mesh checker\" (id \"mesh-fixer\") to the user, who accepts \
-         or declines it on its card. It is not saved yet, so don't dispatch it. Their answer \
+        "Proposed the specialist \"Check the game's meshes\" (id \"check-the-game-s-meshes\") to \
+         the user, who accepts or declines it on its card. It is not saved yet, so don't dispatch it. Their answer \
          comes to you as a message: until then, tell them it waits for their answer, and carry \
          on with anything that doesn't need it."
     );
@@ -125,13 +118,13 @@ fn a_message_sent_while_a_proposal_waits_gets_a_turn_and_the_answer_comes_later(
     assert!(
         note.starts_with(
             "About the specialist you proposed with create_specialist: The user accepted it: the \
-             specialist \"Mesh checker\" is saved for this project."
+             specialist \"Check the game's meshes\" is saved for this project."
         ),
         "{note}"
     );
     assert_eq!(
-        h.rig.store.inner.load_specialists().unwrap()[0].id,
-        "mesh-fixer"
+        h.rig.store.inner.load_hookups().unwrap()[0].id,
+        "check-the-game-s-meshes"
     );
     h.stop();
 }
@@ -149,17 +142,17 @@ fn a_decline_comes_later_as_a_message_too() {
     h.send(Command::DeclineSpecialist(proposal));
     let notice = h.notice_message();
     assert!(
-        notice.starts_with("You declined the Mesh checker agent"),
+        notice.starts_with("You declined the Check the game's meshes agent"),
         "{notice}"
     );
     said(&mut h, "What would you like instead?");
     assert_eq!(
         told(&mut h, 2),
         "About the specialist you proposed with create_specialist: The user declined the \
-         specialist \"Mesh checker\", so it was not saved. Don't dispatch it; ask what they want \
+         specialist \"Check the game's meshes\", so it was not saved. Don't dispatch it; ask what they want \
          instead."
     );
-    assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
+    assert!(h.rig.store.inner.load_hookups().unwrap().is_empty());
     h.stop();
 }
 
@@ -174,7 +167,7 @@ fn a_proposal_is_kept_across_a_close_and_proposed_again_as_it_was() {
     let (mut h, conversation, proposal, specialist) = proposing(rig);
     said(&mut h, "It waits for your answer.");
     let rig = h.stop();
-    assert!(rig.store.inner.load_specialists().unwrap().is_empty());
+    assert!(rig.store.inner.load_hookups().unwrap().is_empty());
     let designs = rig.backend.started().len();
     // Reopened: the same proposal is shown again, and nothing is
     // designed again.
@@ -194,8 +187,8 @@ fn a_proposal_is_kept_across_a_close_and_proposed_again_as_it_was() {
     let note = told(&mut h, 2);
     assert!(note.contains("The user accepted it"), "{note}");
     assert_eq!(
-        h.rig.store.inner.load_specialists().unwrap()[0].id,
-        "mesh-fixer"
+        h.rig.store.inner.load_hookups().unwrap()[0].id,
+        "check-the-game-s-meshes"
     );
     // Answered, it is no longer kept: the next open proposes nothing.
     let rig = h.stop();
