@@ -205,9 +205,6 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         gathered.polish["shots"],
         ["`main`: Say Shots, not Items. Fix: Fix it."]
     );
-    // The jobs keep which panel covers which.
-    let jobs = unit.rig.store.inner.load_jobs().unwrap().unwrap();
-    assert_eq!(jobs.covers, gathered.covers);
     // What may not land went back.
     assert_eq!(
         gathered.reverted,

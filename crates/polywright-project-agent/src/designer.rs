@@ -21,10 +21,9 @@ use std::sync::atomic::Ordering;
 
 use polywright_backend::StageTime;
 use polywright_context::stage::{Placement, RunDesk};
-use polywright_core::conversation::ConversationKind;
+use polywright_core::TaskId;
 use polywright_core::landing::FileChange;
 use polywright_core::panel::{self, PanelStorage};
-use polywright_core::{ConversationId, TaskId};
 use serde_json::Value;
 
 use crate::context_mcp::Access;
@@ -49,29 +48,10 @@ pub(crate) struct PanelTask {
 }
 
 impl Service {
-    /// Track a panel designer task that just started in the conversation
-    /// `owner`. One started while a new project is set up (from the
-    /// creator's conversation, or for its generation, unasked) makes the
-    /// starting panels.
-    pub(crate) fn track_designer(
-        &self,
-        state: &mut State,
-        task: &TaskId,
-        specialist: &str,
-        owner: &ConversationId,
-        asked: bool,
-    ) {
+    /// Track a panel designer task that just started.
+    pub(crate) fn track_designer(&self, state: &mut State, task: &TaskId, specialist: &str) {
         if specialist != PANEL_DESIGNER {
             return;
-        }
-        let conversation = state.conversations.get(owner);
-        let creating = conversation
-            .is_some_and(|conversation| matches!(conversation.kind, ConversationKind::Creator(_)));
-        let generating = conversation
-            .and_then(|conversation| conversation.generation.as_ref())
-            .is_some();
-        if creating || (generating && !asked) {
-            state.starting_task = Some(task.clone());
         }
         let Some(record) = state.tasks.get(task).map(|live| &live.record) else {
             return;

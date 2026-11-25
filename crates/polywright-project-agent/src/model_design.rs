@@ -197,8 +197,6 @@ impl Service {
         if step == CreationStep::DesignModel {
             self.progress(CreationStep::ReviewModel, StepState::Skipped, None);
         }
-        self.change_record(&mut |record| record.jobs_first = false);
-        self.state().starting_panels = None;
         let name = &pending.proposal.args.name;
         let notice = format!(
             "{name}'s model wasn't approved, so nothing was made from it yet: {why}\n\n{detail}\n\n\

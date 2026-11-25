@@ -12,19 +12,15 @@ use std::sync::Arc;
 
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
-    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, DispatchCall, EDIT_PANEL,
-    EditPanelArgs, FIND_ITEMS, FOLLOW_UP_TASK, FindItemsArgs, KEEP_ATTACHMENT, KeepAttachmentArgs,
-    LIST_DIR, MERGE_ITEMS, MESSAGE_TASK, MergeItemsArgs, PANEL_VERSIONS, PLACE_OUTPUT,
-    PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs, PlaceOutputArgs, READ_FILE, READ_PANEL,
+    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, DispatchCall, FIND_ITEMS,
+    FOLLOW_UP_TASK, FindItemsArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, MERGE_ITEMS,
+    MESSAGE_TASK, MergeItemsArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
+    PROPOSE_VERSION_CONTROL, PanelIdArgs, PlaceOutputArgs, READ_FILE, READ_PANEL,
     RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
 use polywright_backend::tools::{
     COPY_ITEM, CopyItemArgs, SET_KIND, SET_PANEL, SetKindArgs, SetPanelArgs,
-};
-use polywright_backend::tools::{
-    DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL, DescribeCatalogArgs, DraftPanelArgs, DropPanelArgs,
-    PROPOSE_PANEL, ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::clock::Timestamp;
@@ -195,9 +191,6 @@ impl Service {
             READ_PANEL => tools::parse(name, args, schema)
                 .and_then(|args: PanelIdArgs| self.read_panel(&args))
                 .map(Some),
-            EDIT_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: EditPanelArgs| self.edit_panel(&args))
-                .map(Some),
             PANEL_VERSIONS => tools::parse(name, args, schema)
                 .map(|args: PanelIdArgs| Some(self.panel_versions_call(&args))),
             RESTORE_PANEL => tools::parse(name, args, schema)
@@ -214,23 +207,9 @@ impl Service {
                 .map(|_| Some(self.check_environment())),
             PROPOSE_VERSION_CONTROL => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_version_control(id, &call.id, args)),
-            PROPOSE_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: ProposePanelArgs| self.propose_panel(id, &args))
-                .map(Some),
             polywright_backend::tools::SUGGEST_PANEL => tools::parse(name, args, schema)
                 .and_then(|args| self.suggest_panel(&args))
                 .map(Some),
-            SET_PROPOSAL => tools::parse(name, args, schema)
-                .and_then(|args: SetProposalArgs| self.set_proposal(id, args))
-                .map(Some),
-            DROP_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: DropPanelArgs| self.drop_panel(id, &args))
-                .map(Some),
-            DRAFT_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: DraftPanelArgs| self.draft_panel(id, &args))
-                .map(Some),
-            DESCRIBE_CATALOG => tools::parse::<DescribeCatalogArgs>(name, args, schema)
-                .map(|_| Some(panel_spec::catalog::describe_catalog().to_string())),
             _ => Err(unknown_tool(name, agent)),
         }
     }

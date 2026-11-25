@@ -488,7 +488,6 @@ fn the_interview_ends_in_a_fresh_conversation_when_the_one_beside_it_is_busy() {
     assert_eq!(state.current, Some(fresh));
     assert_eq!(state.conversations.len(), 3);
     assert_eq!(state.conversations[&agent].outstanding.len(), 1);
-    assert!(state.conversations[&agent].generation.is_none());
     drop(state);
     // Its question is still its own to answer.
     unit.service

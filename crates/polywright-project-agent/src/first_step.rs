@@ -18,11 +18,8 @@
 //! some and every one starts an agent the project has. When agents of the
 //! setup could not be made, the set-up notice just before it has named
 //! them and said how to make them again
-//! ([`crate::setup_agents::set_up_notice`]); the invitation adds only what
-//! that leaves out, as a warning: once one is made, the user is offered to
-//! update the panels for it ([`Service::offer_panel_update`]), which needs
-//! the project's jobs to compare against, so it is said only when they are
-//! there.
+//! ([`crate::setup_agents::set_up_notice`]); the invitation adds nothing
+//! to that: once one is made, its button turns up in its kind's panels.
 //!
 //! It was a question once, "Describe what you are making", waiting for a
 //! free-text answer. In a live run (2026-11-10) a setup that made the
@@ -71,15 +68,8 @@ use crate::turn::conversation;
 /// starts an agent the project has.
 pub(crate) const PANEL_BUTTONS: &str = "Your panels' agent buttons start their agents.";
 
-/// What the invitation says when agents of the setup could not be made
-/// and the user will be offered to update the panels for each once it is
-/// made. Which ones, and how to make them, the set-up notice just before
-/// it says.
-pub(crate) const PANELS_OFFERED: &str = "Once an agent that could not be made is made, I'll \
-    offer to add it to the panels.";
-
 /// The invitation a new project gets once it is set up, after
-/// [`PANEL_BUTTONS`] and [`PANELS_OFFERED`] when they are true. Only the proposal waits for the
+/// [`PANEL_BUTTONS`] when that is true. Only the proposal waits for the
 /// user's approval: under Autonomous autonomy a plain request is acted on
 /// at once (in the live run of 2026-11-11 the Project Agent saved a tile
 /// set and started its draw), so the invitation promises nothing more.
@@ -93,7 +83,7 @@ pub(crate) const AWAITS_ANSWER: &str = "The proposal is waiting for the user's a
 
 /// The tools refused while a structure is proposed ([`AWAITS_ANSWER`]):
 /// each creates, changes or starts something.
-pub(crate) const FENCED: [&str; 13] = [
+pub(crate) const FENCED: [&str; 11] = [
     polywright_backend::tools::DISPATCH_SPECIALIST,
     polywright_backend::tools::FOLLOW_UP_TASK,
     polywright_backend::tools::CREATE_SPECIALIST,
@@ -104,9 +94,7 @@ pub(crate) const FENCED: [&str; 13] = [
     polywright_backend::tools::MERGE_ITEMS,
     polywright_backend::tools::PLACE_OUTPUT,
     polywright_backend::tools::KEEP_ATTACHMENT,
-    polywright_backend::tools::EDIT_PANEL,
     polywright_backend::tools::RESTORE_PANEL,
-    polywright_backend::tools::PROPOSE_PANEL,
 ];
 
 /// How the card listing the first tasks starts.
@@ -140,15 +128,8 @@ impl Service {
         if record.mode != CreatorMode::NewProject {
             return;
         }
-        let failed = !record.failed_agents().is_empty();
-        // The offer compares the project with what its jobs saw.
-        let jobs = || self.store.load_jobs().ok().flatten().is_some();
-        let offered = failed && self.legacy_panels() && jobs();
-        let text = invitation(self.panel_buttons(), offered);
-        let tone = match offered {
-            true => NoticeTone::Warning,
-            false => NoticeTone::Success,
-        };
+        let text = invitation(self.panel_buttons());
+        let tone = NoticeTone::Success;
         {
             let mut state = self.state();
             let Some(conversation) = state.conversations.get_mut(home) else {
@@ -167,7 +148,7 @@ impl Service {
     /// own. One naming an agent there is none of starts nothing.
     pub(crate) fn panel_buttons(&self) -> bool {
         let agents = self.button_agents();
-        let panels = crate::gaps::project_panels(&self.project.root);
+        let panels = crate::panel_files::project_panels(&self.project.root);
         let mut started = panels
             .iter()
             .flat_map(|(spec, _)| crate::panel_look::started_agents(spec))
@@ -542,19 +523,12 @@ impl Service {
 }
 
 /// The invitation: [`PANEL_BUTTONS`] when the panels' agent `buttons` all
-/// start the project's agents, [`PANELS_OFFERED`] when agents of the setup
-/// failed and will be `offered` to the panels once made, then [`INVITE`].
-pub(crate) fn invitation(buttons: bool, offered: bool) -> String {
-    let said = [
-        (buttons, PANEL_BUTTONS),
-        (offered, PANELS_OFFERED),
-        (true, INVITE),
-    ];
-    let said: Vec<&str> = said
-        .into_iter()
-        .filter_map(|(true_now, words)| true_now.then_some(words))
-        .collect();
-    said.join(" ")
+/// start the project's agents, then [`INVITE`].
+pub(crate) fn invitation(buttons: bool) -> String {
+    match buttons {
+        true => format!("{PANEL_BUTTONS} {INVITE}"),
+        false => INVITE.to_string(),
+    }
 }
 
 /// The confirmation question for `proposal`, in the project `name`: what

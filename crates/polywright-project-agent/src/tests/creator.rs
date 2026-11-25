@@ -28,7 +28,6 @@ use serde_json::{Value, json};
 use super::support::*;
 use crate::creator::{SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
 use crate::evidence::{GIT_SET_UP, VCS_EFFECT, VCS_TITLE};
-use crate::generate::{NO_DESIGNER, PANELS_FAILED};
 use crate::tasks::NO_COPY;
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -438,8 +437,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         )
     );
 
-    // The carried message is answered, and the starting panels, which only
-    // the panel designer makes, are reported as not made: there is none.
+    // The carried message is answered, and each kind gets its own panel.
     assert_eq!(finished(&mut h), fresh);
     h.until("the carried message's reply", &|seen| {
         seen.iter().any(|e| {
@@ -464,18 +462,6 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         h.rig.store.inner.load_workspace().unwrap(),
         WorkspaceManifest::default()
     );
-    let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
-    assert!(
-        shown.iter().any(|m| m.content
-            == MessageContent::Notice {
-                text: format!(
-                    "The starting panels weren't made: {NO_DESIGNER} Ask the Project Agent for \
-                     them once that is fixed."
-                ),
-                tone: NoticeTone::Warning,
-            }),
-        "{shown:#?}"
-    );
     assert_eq!(
         h.count(&|e| matches!(e, Event::DecisionRecorded(r) if r.decided_by == DecidedBy::Agent)),
         0
@@ -494,11 +480,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
                 Some("Writing index.html")
             ),
             step(CreationStep::Scaffold, StepState::Done, None),
-            step(
-                CreationStep::Panels,
-                StepState::Failed(PANELS_FAILED.to_string()),
-                Some(NO_DESIGNER)
-            ),
+            step(CreationStep::Panels, StepState::Done, Some("0 panels")),
         ]
     );
     // Setting up was recorded as it went, on this machine.
@@ -743,11 +725,7 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
                 StepState::Failed(SCAFFOLD_NOT_STARTED.to_string()),
                 Some(problem)
             ),
-            step(
-                CreationStep::Panels,
-                StepState::Failed(PANELS_FAILED.to_string()),
-                Some(NO_DESIGNER)
-            ),
+            step(CreationStep::Panels, StepState::Done, Some("0 panels")),
         ]
     );
     let fresh = h.rig.store.inner.latest_conversation().unwrap().unwrap();
@@ -832,11 +810,7 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
         progress(&all)[2..],
         [
             step(CreationStep::Scaffold, StepState::Skipped, None),
-            step(
-                CreationStep::Panels,
-                StepState::Failed(PANELS_FAILED.to_string()),
-                Some(NO_DESIGNER)
-            ),
+            step(CreationStep::Panels, StepState::Done, Some("0 panels")),
         ]
     );
     let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
@@ -1146,25 +1120,4 @@ fn an_existing_project_s_kinds_are_never_sent_back_about_formats() {
     let question = h.question();
     assert!(question.prompt.contains("Level: layout (text/markdown)"));
     h.stop();
-}
-
-#[test]
-fn an_interview_that_left_no_request_for_the_panels_says_none_were_made() {
-    use crate::generate::{Designer, NO_PANELS_MADE};
-    let unit = Rig::new(Vec::new()).unit();
-    *unit.service.record.lock().unwrap() =
-        Some(polywright_core::creation::CreationRecord::default());
-    let creator = ConversationId("creator".to_string());
-    let mut state = unit.service.state();
-    state.conversations.insert(
-        creator.clone(),
-        crate::conversation::Conversation::default(),
-    );
-    let done = ("Set up.".to_string(), NoticeTone::Success);
-    let id = unit.service.end_creator(&mut state, &creator, done);
-    let generation = state.conversations[&id].generation.clone().unwrap();
-    assert_eq!(
-        generation.designer,
-        Designer::Ended(NO_PANELS_MADE.to_string())
-    );
 }

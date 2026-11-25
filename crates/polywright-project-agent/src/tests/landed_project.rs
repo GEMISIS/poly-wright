@@ -20,10 +20,8 @@ use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_testkit::projects::hop_run15;
 
 use super::resume::{reopen, resumable, task};
-use super::support::*;
-use crate::data_parts::problems_of;
+use crate::data_parts::findings_of;
 use crate::known_agents::KnownAgents;
-use crate::panels::PANEL_DESIGNER;
 
 /// The landed project's kinds, as the store reads them, in one catalog.
 fn catalog(items: &FsItems) -> KindCatalog {
@@ -52,8 +50,8 @@ fn every_part_of_every_landed_item_is_as_recorded_and_holds_to_its_contract() {
             assert_eq!(detected, *part, "{} as recorded", part.path);
             parts += 1;
         }
-        let problems = problems_of(&root, &catalog, &record, None, &load);
-        assert_eq!(problems, Vec::<String>::new(), "{}", record.key());
+        let found = findings_of(&root, &catalog, &record, None, &load);
+        assert!(found.is_empty(), "{}: {found:?}", record.key());
     }
     assert!(parts >= 8, "{parts} parts");
     let hero = items
@@ -154,7 +152,7 @@ fn the_landed_project_s_setup_record_and_jobs_read_back() {
 /// jobs-first setup does: the jobs are kept and the panel designer starts
 /// with them.
 #[test]
-fn the_landed_project_s_record_resumes_from_its_jobs_step_with_its_jobs() {
+fn the_landed_project_s_record_read_back_at_its_jobs_step_ends_with_its_kinds_panels() {
     let mut record = landed_record();
     let jobs = FsStateStore::new(&hop_run15())
         .load_jobs()
@@ -193,19 +191,21 @@ fn the_landed_project_s_record_resumes_from_its_jobs_step_with_its_jobs() {
         summary: serde_json::to_string(&derived).unwrap(),
         ..TaskResult::default()
     });
-    let mut rig = resumable(&record, &[ended], Vec::new());
-    rig.catalog = jobs_catalog();
-    rig.catalog.specialists.push(super::designer::designer());
+    let rig = resumable(&record, &[ended], Vec::new());
     let mut h = rig.start();
     let (_, steps) = reopen(&mut h);
     assert_eq!(steps.len(), at + 1);
-    // Its panels had not started: they wait for the user to continue.
+    // Begun through its jobs, it is carried on without them: each kind's
+    // own panel waits for the user to continue, then setting up ends.
     super::resume::continue_paused(&mut h);
-    let designer = h.task_started();
-    let request = h.rig.backend.started_task(&designer);
-    assert_eq!(request.specialist, PANEL_DESIGNER);
-    assert!(request.context.iter().any(|(name, _)| name == "jobs"));
-    let kept = h.rig.store.inner.load_jobs().unwrap().unwrap();
-    assert_eq!(kept.jobs.len(), 8);
+    h.next("setting up to finish", &|e| {
+        matches!(e, polywright_core::Event::CreationFinished { .. })
+    });
+    let panels = super::setup_kit::latest(&h.all(), CreationStep::Panels).unwrap();
+    assert_eq!(panels.state, StepState::Done);
+    assert!(
+        h.rig.backend.started().is_empty(),
+        "no deriver, no designer"
+    );
     h.stop();
 }

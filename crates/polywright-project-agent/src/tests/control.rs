@@ -660,8 +660,6 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
                 // That no interview is planning the project.
                 | Event::Planning(false)
                 | Event::CallsSpent(_)
-                // The panel proposals it keeps, listed: none here.
-                | Event::Proposal(_)
         )),
         0
     );

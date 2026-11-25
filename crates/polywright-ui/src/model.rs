@@ -20,7 +20,6 @@ pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod panel_versions;
 pub(crate) mod panels;
-pub(crate) mod proposals;
 pub(crate) mod setup;
 pub(crate) mod task_agents;
 pub(crate) mod tasks;
@@ -100,8 +99,6 @@ pub(crate) struct Model {
     pub(crate) panels: panels::Panels,
     /// The panels' kept versions.
     pub(crate) panel_versions: panel_versions::PanelVersions,
-    /// The project's panel proposals.
-    pub(crate) proposals: proposals::Proposals,
     /// What the worker said about attachments.
     pub(crate) attachments: attachments::Attachments,
     /// The agents' pages the user opened.
@@ -143,7 +140,6 @@ impl Default for Model {
             files: Files::default(),
             browse: browse::Browse::default(),
             panels: panels::Panels::default(),
-            proposals: proposals::Proposals::default(),
             panel_versions: panel_versions::PanelVersions::default(),
             attachments: attachments::Attachments::default(),
             agent_pages: agent_pages::AgentPages::default(),
@@ -156,20 +152,6 @@ impl Default for Model {
 }
 
 impl Model {
-    /// The conversation an event or command about `conversation` is for:
-    /// the open proposal's own when it is that one
-    /// ([`proposals::Proposals::talk`]), else the open conversation, which
-    /// takes only what is about itself.
-    fn talk(
-        &mut self,
-        conversation: &polywright_core::ConversationId,
-    ) -> &mut conversation::Conversation {
-        match self.proposals.talk(conversation) {
-            Some(talk) => talk,
-            None => &mut self.conversation,
-        }
-    }
-
     /// Apply one event from the worker, received at `now`, queueing any cue
     /// it deserves.
     pub(crate) fn apply(&mut self, event: Event, now: f64) {
@@ -254,26 +236,22 @@ impl Model {
             Event::MessageAdded {
                 conversation,
                 message,
-            } => self.talk(&conversation).added(&conversation, message),
+            } => self.conversation.added(&conversation, message),
             Event::TurnStarted { conversation, turn } => {
-                self.talk(&conversation).turn_started(&conversation, turn);
+                self.conversation.turn_started(&conversation, turn);
             }
             Event::ReplyDelta {
                 conversation,
                 turn,
                 text,
-            } => self
-                .talk(&conversation)
-                .reply_delta(&conversation, turn, &text),
+            } => self.conversation.reply_delta(&conversation, turn, &text),
             Event::ThinkingDelta {
                 conversation,
                 turn,
                 text,
-            } => self
-                .talk(&conversation)
-                .thinking_delta(&conversation, turn, &text),
+            } => self.conversation.thinking_delta(&conversation, turn, &text),
             Event::TurnFinished { conversation, turn } => {
-                self.talk(&conversation).turn_finished(&conversation, &turn);
+                self.conversation.turn_finished(&conversation, &turn);
             }
             Event::TaskUpdated(record) => {
                 // Setting up reports its own end; its tasks are part of it.
@@ -343,7 +321,6 @@ impl Model {
             Event::PanelVersionPreview { panel, seq, diff } => {
                 self.panel_versions.previewed(panel, seq, diff.as_deref());
             }
-            Event::Proposal(event) => self.proposals.apply(event),
             Event::Panel(event) => {
                 // What names a file's owner may have changed.
                 let owners = matches!(event, PanelEvent::Model(_) | PanelEvent::Listed(_));
@@ -604,7 +581,6 @@ impl Model {
             | Command::LoadAttachmentPicture { .. }
             | Command::LoadFileMedia { .. }
             | Command::Panel(_)
-            | Command::Proposal(_)
             | Command::Browse(_)
             | Command::AgentPage(_) => {}
         }
@@ -657,9 +633,7 @@ impl Model {
                 let yes = polywright_core::conversation::Answer::Option(0);
                 self.conversation.answering.insert(question.clone(), yes);
             }
-            Command::SendMessage {
-                conversation, text, ..
-            } => self.talk(conversation).outgoing.push(text.clone()),
+            Command::SendMessage { text, .. } => self.conversation.outgoing.push(text.clone()),
             Command::AskAboutFile { text, .. } => {
                 self.conversation.outgoing.push(text.clone());
             }
@@ -673,7 +647,7 @@ impl Model {
             Command::ChangeAssumption { decision, .. } => {
                 self.conversation.changing.insert(decision.clone());
             }
-            Command::StopTurn(conversation) => self.talk(conversation).stopping = true,
+            Command::StopTurn(_) => self.conversation.stopping = true,
             Command::AnswerTask { task, .. } => {
                 self.tasks.answering.insert(task.clone());
             }
@@ -743,9 +717,7 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Panel(command) => self.panels.sent(command),
-            Command::StageAttachment { .. }
-            | Command::LoadFileMedia { .. }
-            | Command::Proposal(_) => {}
+            Command::StageAttachment { .. } | Command::LoadFileMedia { .. } => {}
             Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
             Command::AgentPage(command) => self.agent_pages.sent(command),

@@ -28,7 +28,7 @@ pub(super) fn reworked(run: &Run, file: &PanelFile) -> Option<PanelError> {
             std::fs::read_to_string(panel::panel_path(&root, storage, &file.id)).ok()
         })?;
     let before = panel::from_text(&kept).ok()?;
-    let why = crate::proposals::reworked(&before.doc, &file.doc)?;
+    let why = crate::designer_route::reworked(&before.doc, &file.doc)?;
     let message = format!(
         "this run changes the panel {} in place, and this write reworks it: {why}",
         file.id

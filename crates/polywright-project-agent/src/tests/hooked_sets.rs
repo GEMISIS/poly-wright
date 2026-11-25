@@ -939,8 +939,6 @@ fn a_sound_joined_from_segments_counts_as_made_by_an_agent_that_joins() {
     rig.store.inner.save_hookup(&animator()).unwrap();
     let unit = rig.unit();
     assert!(!unit.service.joins_for("hero-animator", "sprite"));
-    assert!(unit.service.joined_by_any(&kind("sound"), "audio"));
-    assert!(!unit.service.joined_by_any(&kind("sound"), "cover"));
     assert!(unit.service.joins_for("composer", "audio"));
 }
 

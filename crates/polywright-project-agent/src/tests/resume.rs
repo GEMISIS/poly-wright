@@ -16,7 +16,6 @@ use polywright_core::{Command, ConversationId, Event, TaskId};
 use super::creator::{finished, progress, project_agent_opened, step};
 use super::support::*;
 use crate::creator::SET_UP;
-use crate::generate::{NO_DESIGNER, NO_PANELS_MADE, PANELS_FAILED};
 use crate::panels::PANEL_DESIGNER;
 use crate::resume::SCAFFOLD_STOPPED;
 
@@ -356,43 +355,27 @@ fn setting_up_whose_steps_are_all_over_only_says_so() {
 }
 
 #[test]
-fn panels_that_had_not_started_start_once_continued() {
-    // The panel designer was to make them: it isn't in this build, and
-    // nothing else makes panels, so the step fails and the project opens.
-    // With a request kept to start it from, it waits for the user to
-    // continue; with none there is no run left to start, and no pause.
+fn panels_that_had_not_started_are_made_once_continued() {
+    // Each kind's own panel was still to be made, which writes into the
+    // project: it waits for the user to continue, request kept or not.
     for request in [true, false] {
         let record = handed_over(Some(StepState::Pending), request);
         let mut h = resumable(&record, &[], Vec::new()).start();
         reopen(&mut h);
-        let opened = |h: &mut Harness| {
-            h.next("the Project Agent's conversation to open", &|e| {
-                matches!(e, Event::ConversationOpened { conversation, .. } if *conversation == agent())
-            });
-        };
-        if request {
-            // The project opens, and nothing ends setting up until the
-            // user continues it.
-            opened(&mut h);
-            continue_paused(&mut h);
-            assert_eq!(finished(&mut h), agent());
-        } else {
-            // Reopening finishes setting up first, then opens the
-            // conversation (both on the one command), so the conversation
-            // is waited for: it can come after the end was seen.
-            assert_eq!(finished(&mut h), agent());
-            opened(&mut h);
-        }
+        h.next("the Project Agent's conversation to open", &|e| {
+            matches!(e, Event::ConversationOpened { conversation, .. } if *conversation == agent())
+        });
+        continue_paused(&mut h);
+        assert_eq!(finished(&mut h), agent());
         let all = h.all();
         let paused = |e: &&Event| matches!(e, Event::CreationPaused(_));
-        assert_eq!(all.iter().filter(paused).count(), usize::from(request));
+        assert_eq!(all.iter().filter(paused).count(), 1);
         assert_eq!(
             progress(&all).last(),
             Some(&step(
                 CreationStep::Panels,
-                StepState::Failed(PANELS_FAILED.to_string()),
-                // With no request kept to start from, there is nothing to ask.
-                Some(if request { NO_DESIGNER } else { NO_PANELS_MADE })
+                StepState::Done,
+                Some("0 panels")
             ))
         );
         assert!(saved(&h).finished);
@@ -401,7 +384,9 @@ fn panels_that_had_not_started_start_once_continued() {
 }
 
 #[test]
-fn a_panel_designer_that_failed_while_away_fails_the_panels_step() {
+fn a_panel_designer_an_older_build_left_running_is_followed_and_the_kinds_get_their_panels() {
+    // An older build's panel designer task is followed to its end; each
+    // kind's own panel waits for the user to continue.
     let mut record = handed_over(Some(StepState::Running), true);
     record
         .tasks
@@ -416,6 +401,7 @@ fn a_panel_designer_that_failed_while_away_fails_the_panels_step() {
     );
     let mut h = resumable(&record, &[failed], Vec::new()).start();
     reopen(&mut h);
+    continue_paused(&mut h);
     assert_eq!(finished(&mut h), agent());
     assert!(h.rig.backend.followed().is_empty());
     assert!(saved(&h).panels.is_empty());
@@ -424,8 +410,8 @@ fn a_panel_designer_that_failed_while_away_fails_the_panels_step() {
         progress(&all).last(),
         Some(&step(
             CreationStep::Panels,
-            StepState::Failed(PANELS_FAILED.to_string()),
-            Some(NO_PANELS_MADE)
+            StepState::Done,
+            Some("0 panels")
         ))
     );
     h.stop();
@@ -521,4 +507,46 @@ fn a_record_that_cannot_be_saved_says_so() {
         .progress(CreationStep::SaveConfig, StepState::Done, None);
     assert_eq!(unit.service.creation_record(), None);
     assert_eq!(unit.rig.store.inner.load_creation().unwrap(), None);
+}
+
+#[test]
+fn an_older_build_s_job_deriver_that_ended_beside_a_running_scaffolder_starts_nothing() {
+    let mut record = record(
+        CreatorMode::NewProject,
+        &[
+            (CreationStep::SaveConfig, StepState::Done),
+            (CreationStep::Scaffold, StepState::Running),
+        ],
+    );
+    record
+        .tasks
+        .insert(SCAFFOLD_TASK.to_string(), TaskId("s".to_string()));
+    let jobs = polywright_core::creation::JOBS_TASK;
+    record
+        .tasks
+        .insert(jobs.to_string(), TaskId("j".to_string()));
+    let running = task(
+        "s",
+        "scaffolder",
+        TaskStatus::Running { stage: None },
+        Some("run-s"),
+    );
+    let derived = task("j", "job-deriver", TaskStatus::Succeeded, Some("run-j"));
+    let unit = resumable(&record, &[running, derived], Vec::new()).unit();
+    unit.service.open_conversation();
+    unit.events();
+    // The scaffolder is followed; the deriver's end is taken, and nothing
+    // of the jobs is carried on.
+    polywright_testkit::wait_until("the scaffolder to be followed", &mut || {
+        unit.rig.backend.followed() == [(TaskId("s".to_string()), "run-s".to_string())]
+    });
+    assert!(unit.rig.backend.started().is_empty());
+    // A task of an older setup's part that ends with nobody following it
+    // is taken the same way.
+    let ended = task("j", "job-deriver", TaskStatus::Succeeded, Some("run-j"));
+    unit.service.setup_task_ended(&ended);
+    // One that plays no part in setting up is no setup's.
+    let other = task("o", "coder", TaskStatus::Succeeded, None);
+    unit.service.setup_task_ended(&other);
+    assert!(unit.rig.backend.started().is_empty());
 }

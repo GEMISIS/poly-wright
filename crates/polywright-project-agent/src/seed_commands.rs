@@ -30,8 +30,7 @@
 //! The designer, and the Project Agent in its `commands` context, are
 //! told the command items there are and the panels whose buttons run each
 //! ([`commands_text`]), so asked to build, run or test the project the
-//! agent points at the button; the gap review finds a job's command's item
-//! by any of its lines ([`command_for`]).
+//! agent points at the button.
 //!
 //! Setting up, the items are made from the jobs just before the panel
 //! designer starts, and the jobs of a project with a scaffold are worked
@@ -417,19 +416,9 @@ fn what_it_runs(spec: &CommandSpec, others: &[&CommandSpec]) -> String {
     words.join(" ")
 }
 
-/// The key of the item among `known` that runs the command `text`, as
-/// its own or as one of its steps, if one does.
-pub(crate) fn command_for(text: &str, known: &[Known]) -> Option<String> {
-    let spec = workflow::from_text("", text)?;
-    known
-        .iter()
-        .find(|(_, item)| runs_it(item, &spec))
-        .map(|(key, _)| key.clone())
-}
-
 /// What the designer and the Project Agent are told of `known`: a line
 /// each, with the panels whose Run buttons run it, by `on` (each item's
-/// key to its panels, [`crate::gaps::run_buttons`]); `None` for none.
+/// key to its panels, [`crate::panel_files::run_buttons`]); `None` for none.
 pub(crate) fn commands_text(known: &[Known], on: &BTreeMap<String, Vec<String>>) -> Option<String> {
     if known.is_empty() {
         return None;
@@ -465,11 +454,14 @@ impl Service {
         if known.is_empty() {
             return None;
         }
-        commands_text(&known, &crate::gaps::run_buttons(&self.button_panels()))
+        commands_text(
+            &known,
+            &crate::panel_files::run_buttons(&self.button_panels()),
+        )
     }
 
     /// The panels whose Run buttons count now, each with its file's text:
-    /// the panels' files as they read now ([`crate::gaps::project_panels`]),
+    /// the panels' files as they read now ([`crate::panel_files::project_panels`]),
     /// less any the panel host lists as failed (it did not parse, or its
     /// check found problems), which the window cannot show. With no host
     /// started (`polywright chat`) nothing is listed, so every panel that
@@ -482,7 +474,7 @@ impl Service {
             .filter(|hosted| hosted.failed())
             .map(|hosted| hosted.id.clone())
             .collect();
-        crate::gaps::project_panels(&self.project.root)
+        crate::panel_files::project_panels(&self.project.root)
             .into_iter()
             .filter(|(spec, _)| !failed.contains(&spec.panel_id))
             .collect()

@@ -22,19 +22,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use polywright_core::TaskId;
 use polywright_core::conversation::{CreatorMode, NoticeTone};
-use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
+use polywright_core::creation::{CreationRecord, SCAFFOLD_TASK};
 use polywright_core::task::TaskRecord;
 use polywright_core::worker::{CreationStep, Event, StepState};
-use polywright_core::{ConversationId, TaskId};
 
 use crate::conversation::Conversation;
 use crate::creator::SET_UP;
-use crate::generate::{Designer, Generation, NO_PANELS_MADE, Progress};
 use crate::service::Service;
 use crate::setup_agents::saved_notice;
 use crate::tasks::{After, Caller};
-use crate::turn::conversation;
 
 /// The Scaffold step's failure when PolyWright stopped before the
 /// scaffolder started.
@@ -75,8 +73,6 @@ impl Service {
             return None;
         }
         tracing::info!(project = %self.project.name, "picking setting up back up");
-        // One begun through its jobs is carried on without them.
-        record.jobs_first = record.jobs_first && self.legacy_panels();
         self.begin_record(record);
         self.agents_left_designing();
         let record = self.creation_record().unwrap_or_default();
@@ -96,9 +92,6 @@ impl Service {
                 .clone()
                 .unwrap_or_else(|| record.interview.clone());
             state.current = Some(open);
-            if record.agent.is_none() {
-                state.starting_panels.clone_from(&record.panels_request);
-            }
         }
         // Opening the project is no gesture: from here a step that had
         // not started waits for the user to continue
@@ -159,60 +152,18 @@ impl Service {
             let result = SET_UP.to_string();
             return self.close_interview(&record.interview, &record.call, result, false, notice);
         };
-        if record.jobs_first {
-            return self.continue_jobs_first(record, &agent, &ended);
-        }
         if record.settled(CreationStep::Panels) {
             // Every step is over: only the end was not said.
             return self.finish_creation(agent);
         }
-        let designer = match (record.task(PANELS_TASK), &record.panels_request) {
-            (Some(_), _) => Designer::Working(Progress::default()),
-            (None, Some(request)) => Designer::Waiting(request.clone()),
-            (None, None) => Designer::Ended(NO_PANELS_MADE.to_string()),
-        };
+        // Each kind gets its own panel, once the user continues: an older
+        // setup's jobs, panel designer and gap review are not carried on.
         let next = {
             let mut state = self.state();
-            conversation(&mut state, &agent).generation = Some(Generation { designer });
             self.decide(&mut state, &agent)
         };
         self.resume(&agent, next);
-        self.start_designer(&agent);
-        if let Some(finished) = ended.get(PANELS_TASK) {
-            self.designer_finished(finished);
-        }
-    }
-
-    /// Carry setting up through its jobs on in the Project Agent's conversation
-    /// `agent`, from `record`: the panel designer is followed when it was
-    /// running, or held for the jobs; each task of setting up that ended
-    /// while PolyWright was away is taken as if it ended now; then what
-    /// comes next starts.
-    fn continue_jobs_first(
-        self: &Arc<Self>,
-        record: &CreationRecord,
-        agent: &ConversationId,
-        ended: &BTreeMap<String, TaskRecord>,
-    ) {
-        let designing = record.task(PANELS_TASK).is_some() && !record.settled(CreationStep::Panels);
-        let designer = match designing {
-            true => Designer::Working(Progress::default()),
-            false => Designer::Held,
-        };
-        let next = {
-            let mut state = self.state();
-            conversation(&mut state, agent).generation = Some(Generation { designer });
-            self.decide(&mut state, agent)
-        };
-        self.resume(agent, next);
-        for (part, task) in ended {
-            match part.as_str() {
-                PANELS_TASK => self.designer_finished(task),
-                SCAFFOLD_TASK => {}
-                part => self.setup_part_ended(part, task),
-            }
-        }
-        self.advance_setup();
+        self.own_panels(&agent);
     }
 
     /// The tasks of setting up, by their part, that ended while

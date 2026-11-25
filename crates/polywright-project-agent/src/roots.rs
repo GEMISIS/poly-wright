@@ -3,9 +3,8 @@
 //! ([`ProjectManifest::root_prefix`]), never a constant of PolyWright's.
 //!
 //! An engine or a web server reads paths from the project's root in its
-//! own form, and the gap review reads the code's paths as it does (a file
-//! the code names that isn't there, code that reads PolyWright's own
-//! folder). The prefix is the project's setting when it has one; else it is
+//! own form, and PolyWright reads the code's paths as it does (code that
+//! reads PolyWright's own folder). The prefix is the project's setting when it has one; else it is
 //! taken from the evidence of the code ([`detect`]): every quoted string
 //! of the form `<scheme>://<path>` or `/<path>` whose path, from the
 //! project's root, is a file of the project. When one prefix is so, it is
@@ -43,24 +42,6 @@ impl Roots {
             prefix: Some(prefix.to_owned()),
             several: Vec::new(),
         }
-    }
-
-    /// What to ask the user when the code names files from the root in
-    /// several ways: a gap line, with the setting that answers it.
-    pub(crate) fn ask(&self) -> Option<String> {
-        (self.several.len() > 1).then(|| {
-            let ways: Vec<String> = self.several.iter().map(|way| format!("{way:?}")).collect();
-            format!(
-                "The project's code names its files from the root as {}: say which its root is \
-                 (root_prefix in .polywright/project.toml), so the files it names are checked.",
-                ways.join(" and ")
-            )
-        })
-    }
-
-    /// `text`'s path from the root, when it starts with the prefix.
-    pub(crate) fn strip<'a>(&self, text: &'a str) -> Option<&'a str> {
-        text.strip_prefix(self.prefix.as_deref()?)
     }
 }
 

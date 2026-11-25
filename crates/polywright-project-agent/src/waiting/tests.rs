@@ -99,9 +99,12 @@ fn a_setup_agents_design_still_waits_after_a_close_and_accepting_it_makes_the_ag
     let mut record =
         CreationRecord::started(CreatorMode::NewProject, "magic-demo", &interview, "call_p");
     record.agent = Some(home.clone());
-    // Scaffolded; the panels wait for the agents.
+    // Scaffolded, its live view client held: setting up is not over.
     let scaffolded = CreationProgress::new(CreationStep::Scaffold, StepState::Done, None);
     record.progressed(scaffolded);
+    record.live_view = Some("The app's screen.".to_string());
+    let held = CreationProgress::new(CreationStep::LiveView, StepState::Pending, None);
+    record.progressed(held);
     unit.service.begin_record(record);
     let composer = starting("composer", "Composer");
     unit.service

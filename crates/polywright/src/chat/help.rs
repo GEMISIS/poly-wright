@@ -24,9 +24,6 @@ answers it in your own words.
   /keep            keep this project's state in .polywright/
   /continue        carry on setting the project up, when it is paused
   /panel TEXT      make a panel for what TEXT asks, arranged from your kinds
-  /proposal TEXT   say what to change in the proposal being discussed
-  /build           build that proposal's panel from its draft
-  /later           set that proposal aside
   /decide [KIND]   have a small model choose how a kind's pieces are shown,
                    where nobody chose; without KIND, the only such kind
   /stop            stop the Project Agent's turn

@@ -20,19 +20,14 @@
 //!   ([`Service::start_agents`]); its design is checked, routed and saved
 //!   or proposed as the user's preferences say, with no call waiting for
 //!   it.
-//! - **The panels wait for the agents.** The panel designer starts only
-//!   once every agent is made or could not be
-//!   ([`crate::setup_flow::panels_wait`]), so each button it plans names an
-//!   agent that is saved: one planned before was rejected by the button
-//!   check, and the gap review reported it. It plans from the kinds and the
+//! - **Each kind gets its own panel** ([`Service::own_panels`]); an
+//!   agent's button turns up in its kind's panels once the agent is saved.
+//!   What an agent is told of the project comes from the kinds and the
 //!   workflow ([`Service::kinds_input`], [`Service::workflow_input`]), the
-//!   workflow built when it is read, with each agent as it stands then: made,
-//!   still being set up, or not in the project, with why (its setup failed,
-//!   its design was declined, the user left it out of the plan, or it was
-//!   removed). One not in the project
-//!   gets no button and no status view, and the designer reports it as
-//!   left out. Tried again and made after the panels were planned, it brings
-//!   the offer to update the panels ([`crate::gaps`]).
+//!   workflow built when it is read, with each agent as it stands then:
+//!   made, still being set up, or not in the project, with why (its setup
+//!   failed, its design was declined, the user left it out of the plan, or
+//!   it was removed).
 
 use polywright_context::{Actor, Origin};
 use std::collections::{BTreeMap, BTreeSet};

@@ -211,29 +211,7 @@ fn the_invitation_promises_only_buttons_that_are_there() {
 #[test]
 fn after_failed_agents_the_invitation_says_only_what_the_set_up_notice_did_not() {
     // Which agents could not be made, and Try again, the set-up notice just
-    // before it says. With jobs to compare against, a made agent brings the
-    // offer to update the panels, and that is said, as a warning.
-    let jobs = polywright_core::jobs::Jobs::default();
-    let failed = setting_up(CreatorMode::NewProject);
-    with_panel(&failed, "board");
-    composer_failed(&failed);
-    failed.rig.store.inner.save_jobs(&jobs).unwrap();
-    assert_eq!(
-        invited(&failed),
-        (format!("{PANELS_OFFERED} {INVITE}"), NoticeTone::Warning)
-    );
-    let with_buttons = setting_up(CreatorMode::NewProject);
-    with_button(&with_buttons, "board", &builtin());
-    composer_failed(&with_buttons);
-    with_buttons.rig.store.inner.save_jobs(&jobs).unwrap();
-    assert_eq!(
-        invited(&with_buttons),
-        (
-            format!("{PANEL_BUTTONS} {PANELS_OFFERED} {INVITE}"),
-            NoticeTone::Warning
-        )
-    );
-    // With no jobs, no offer comes: nothing more is said.
+    // before it says: the invitation says nothing more of them.
     let unoffered = setting_up(CreatorMode::NewProject);
     composer_failed(&unoffered);
     assert_eq!(invited_ok(&unoffered), INVITE);

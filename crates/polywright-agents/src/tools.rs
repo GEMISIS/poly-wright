@@ -23,11 +23,10 @@ mod jobs;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
-mod proposal;
 mod set_kind;
 mod set_panel;
-pub(crate) use proposal::panel_proposer;
 mod stages;
+mod suggest_panel;
 
 use dispatch::dispatch_specialist;
 use first_step::propose_structure;
@@ -136,7 +135,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         restore_panel(),
         report_bug(),
         propose_structure(),
-        proposal::suggest_panel(),
+        suggest_panel::suggest_panel(),
     ]
 }
 

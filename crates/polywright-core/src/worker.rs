@@ -42,7 +42,6 @@ mod details;
 mod link;
 mod media;
 mod panels;
-mod proposals;
 mod shown;
 mod subject;
 
@@ -53,7 +52,6 @@ pub use panels::{
     ConflictCard, HostedPanel, InvokeAsk, KindView, ModelSnapshot, PanelCommand, PanelEvent, Picks,
     RecordBadge, RunAsk, RunVerdict, SettleOption, SliceRequest, selections_for, slice_key,
 };
-pub use proposals::{ProposalCommand, ProposalEvent};
 pub use shown::UndecidedKind;
 
 /// Wakes the UI so it repaints and drains new events.
@@ -520,8 +518,6 @@ pub enum Command {
     },
     /// A request to the project's panel host, from a panel on screen.
     Panel(PanelCommand),
-    /// A request about a panel proposal ([`crate::panel_proposal`]).
-    Proposal(ProposalCommand),
     /// Read History's timeline; answers with [`Event::Timeline`].
     LoadTimeline,
     /// Undo the timeline entry `seq`: a change to the model, or a task's
@@ -1073,8 +1069,6 @@ pub enum Event {
     AgentPage(AgentPageEvent),
     /// News from the project's panel host.
     Panel(PanelEvent),
-    /// News about the project's panel proposals.
-    Proposal(ProposalEvent),
     /// History's timeline, newest first: every change to the model and
     /// every landing.
     Timeline(Vec<crate::timeline::TimelineEntry>),

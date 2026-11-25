@@ -122,8 +122,8 @@ pub(crate) fn open<'a>(found: &'a Found, start: &StartUi) -> Vec<&'a Suggestion>
 }
 
 /// Have `.polywright/` made before the first thing the user sends or adds
-/// in a folder that has none: a message to the Project Agent, or a panel's
-/// proposal. Looking at a folder writes nothing.
+/// in a folder that has none: a message to the Project Agent, or a panel to
+/// build. Looking at a folder writes nothing.
 pub(crate) fn keep_state(model: &Model, outbox: &mut Vec<Command>) {
     let stateless = model
         .setup

@@ -111,8 +111,8 @@ fn new_panel_asks_what_the_panel_is_for_and_leaves_the_chat_alone() {
     rig.click("New panel");
     rig.harness.run();
     let ui_state = &rig.project_screen().ui_state;
-    // A proposal's own step asks, never the Project Agent's composer.
-    assert_eq!(ui_state.proposal.asking.as_deref(), Some(""));
+    // New panel's own dialog asks, never the Project Agent's composer.
+    assert_eq!(ui_state.new_panel.asking.as_deref(), Some(""));
     assert!(!ui_state.drawer_open);
     assert_eq!(ui_state.composer, "");
 }
