@@ -20,7 +20,6 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::workspace::ViewSpec;
 use polywright_landing::merge;
 
-use crate::fence::PANEL_DIRS;
 use crate::service::Service;
 
 /// What a restore of version `seq`, kept `at`, says it did.
@@ -298,6 +297,9 @@ impl Service {
         Ok(result)
     }
 }
+
+/// Where panel files live, committed and local.
+const PANEL_DIRS: [&str; 2] = [".polywright/panels/", ".polywright/local/panels/"];
 
 /// The panels a task's changes touch, by id: the panel files and the files
 /// in the panels' folders among `paths`.

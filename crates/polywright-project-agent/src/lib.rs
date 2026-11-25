@@ -82,7 +82,6 @@ mod evidence;
 mod explore;
 mod fallbacks;
 mod feed;
-mod fence;
 mod first_step;
 mod focus;
 mod generate;

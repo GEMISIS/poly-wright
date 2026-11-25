@@ -17,9 +17,8 @@
 //!   show are the one exception, as they are in every agent's prompt.
 //!   PolyWright's own item records are written after it, so they land. A
 //!   change it cannot put back, or one made through a link out of the
-//!   project, holds the whole task back: nothing lands. The panel designer
-//!   and the conflict resolver have fences of their own
-//!   ([`crate::fence`], [`crate::resolve`]).
+//!   project, holds the whole task back: nothing lands. The conflict
+//!   resolver has a fence of its own ([`crate::resolve`]).
 //! - **Out of focus is flagged, not blocked.** A finished task lists the
 //!   areas its changes touch, by the project map's structure
 //!   ([`areas`]), and what its answer lists in its `beyond_focus` field
