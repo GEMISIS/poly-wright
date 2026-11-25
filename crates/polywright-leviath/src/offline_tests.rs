@@ -603,3 +603,206 @@ async fn inline_code_is_checked_and_attachments_are_typed() {
         "{refusal}"
     );
 }
+
+/// A machine with one connected picture maker, which every block renders
+/// on.
+fn picture_machine() -> polywright_core::capability::lookup::ModelSnapshot {
+    use polywright_core::capability::lookup::ModelSnapshot;
+    use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
+    ModelSnapshot {
+        models: vec![ModelInfo {
+            provider: "meta".to_string(),
+            model: "muse-image-1.0".to_string(),
+            display_name: None,
+            input_types: vec!["text/*".to_string(), "image/*".to_string()],
+            output_types: vec!["image/*".to_string()],
+            supports_tools: false,
+            context_window: None,
+            configured: true,
+            pricing: None,
+        }],
+        providers: vec![ProviderInfo {
+            id: "meta".to_string(),
+            name: "Meta".to_string(),
+            auth: ProviderAuth::ApiKey,
+            configured: true,
+        }],
+        order: vec!["meta".to_string()],
+        unfit: Vec::new(),
+        mime_rows: ModelSnapshot::rows_of(&MimeRegistry::builtin()),
+    }
+}
+
+/// The block `id` as this machine installs it.
+fn block(id: &str) -> ShippedBlueprint {
+    let block = polywright_agents::blocks::block(id).expect("a block");
+    block
+        .shipped(&picture_machine(), VERSION)
+        .expect("it renders")
+}
+
+/// A start of the block `shipped` by name, with its task and each text
+/// input in `context` it declares.
+fn block_start(shipped: &ShippedBlueprint, workdir: &Path) -> TaskRequest {
+    let declared = polywright_core::graph_inputs::names(&shipped.graph);
+    let context = [
+        "instructions",
+        "context",
+        "spec",
+        "note",
+        "criteria",
+        "model",
+    ]
+    .into_iter()
+    .filter(|name| declared.contains(*name))
+    .map(|name| match name {
+        "model" => (name.to_string(), "muse-image-1.0".to_string()),
+        name => (name.to_string(), format!("the {name} input")),
+    })
+    .collect();
+    TaskRequest {
+        task: TaskId("task_1".into()),
+        specialist: shipped.specialist.clone(),
+        title: "Draw the frog".into(),
+        instructions: "The frog hero, idle, facing right.".into(),
+        constraints: Vec::new(),
+        acceptance: Vec::new(),
+        workdir: workdir.to_path_buf(),
+        graph: shipped.graph.clone(),
+        context,
+        metadata: BTreeMap::new(),
+        unattended: true,
+        run_without_asking: false,
+        allow: Vec::new(),
+        attachments: Vec::new(),
+        blueprint: Some(polywright_backend::BlueprintRef {
+            name: shipped.name.clone(),
+            digest: shipped.digest.clone(),
+        }),
+    }
+}
+
+/// Every block, rendered for a machine and read back from its manifest as
+/// Leviath reads it, starts with its task, its text inputs and the caller's
+/// model: its inputs bind, its regions fit, its stages have their tools and
+/// its artifacts are well declared.
+#[test]
+fn every_block_resolves_as_leviath_reads_its_manifest() {
+    let workdir = tempfile::tempdir().unwrap();
+    let env = OfflineEnv::new(workdir.path());
+    let mut refused = Vec::new();
+    for block in polywright_agents::blocks::all() {
+        let shipped = block
+            .shipped(&picture_machine(), VERSION)
+            .expect("it renders");
+        let file: toml::Table = toml::from_str(&shipped.manifest).expect("valid TOML");
+        let head = file["blueprint"].as_table().expect("a [blueprint] table");
+        let keys: Vec<&str> = head.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["description", "name", "version"], "{}", shipped.name);
+        let graph = serde_json::to_value(&file["graph"]).expect("plain values");
+        assert_eq!(graph, shipped.graph, "{}", shipped.name);
+        let request = block_start(&shipped, workdir.path());
+        if let Err(problem) = check_launch_now(&request, &graph, &env) {
+            refused.push(format!("{}: {problem}", shipped.name));
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n\n"));
+}
+
+/// A blueprint whose fan-out stage hands each item to an installed block.
+fn parent_of(worker: &str) -> Value {
+    let mut graph = graph_with("items", &[], &[]);
+    graph["stages"][0] = json!({
+        "name": "work",
+        "model": {"models": [{"model": "muse-spark-1.3"}], "allow_user_default": false},
+        "mode": {"fan_out": {
+            "stage": "work",
+            "workers_available": [
+                {"name": "frame", "blueprint": worker, "use_for": "Drawing one frame"}
+            ],
+            "merge_stage": "report",
+            "results_region": "notes",
+            "max_items": 8,
+            "split_prompt": "One item per frame."
+        }}
+    });
+    graph
+}
+
+/// A parent that names a block as its fan-out worker resolves on a machine
+/// that has the block, and is refused, at the worker, on one that has not.
+#[tokio::test]
+async fn a_parent_naming_a_block_resolves_where_the_block_is_installed() {
+    use polywright_agents::blocks::MAKE_SPRITE_ID;
+    let workdir = tempfile::tempdir().unwrap();
+    let sprite = block(MAKE_SPRITE_ID);
+    let graph = parent_of(&sprite.name);
+    let request = own_launch(&graph, workdir.path());
+    let with = OfflineEnv::new(workdir.path())
+        .with_blueprint(&sprite)
+        .unwrap();
+    check_launch(&request, &graph, &with).await.unwrap();
+    let refusal = check_launch(&request, &graph, &OfflineEnv::new(workdir.path()))
+        .await
+        .unwrap_err();
+    assert!(
+        refusal.contains("stages.work.mode.fan_out.workers_available[0]"),
+        "{refusal}"
+    );
+    assert!(
+        refusal.contains("no blueprint 'polywright-make-sprite' is installed here"),
+        "{refusal}"
+    );
+}
+
+/// An installed blueprint is loaded by its name, at any revision or the
+/// one it is installed at; another revision is not it.
+#[tokio::test]
+async fn an_installed_blueprint_loads_by_name_and_only_at_its_own_revision() {
+    use polywright_agents::blocks::CHECK_ID;
+    let workdir = tempfile::tempdir().unwrap();
+    let check = block(CHECK_ID);
+    let env = OfflineEnv::new(workdir.path())
+        .with_blueprint(&check)
+        .unwrap();
+    let named = BlueprintRef::parse(&check.name).unwrap();
+    let loaded = env.blueprint(&named).await.unwrap();
+    assert_eq!(loaded.version, VERSION);
+    assert_eq!(loaded.base_dir, workdir.path());
+    assert_eq!(
+        loaded.reference.to_string(),
+        format!("{}@{}", check.name, check.digest)
+    );
+    let pinned = BlueprintRef::parse(&format!("{}@{}", check.name, check.digest)).unwrap();
+    assert_eq!(env.blueprint(&pinned).await.unwrap(), loaded);
+    let other = Digest::of(b"another revision");
+    let stale = BlueprintRef::parse(&format!("{}@{other}", check.name)).unwrap();
+    let refusal = env.blueprint(&stale).await.unwrap_err().to_string();
+    assert!(
+        refusal.contains("is installed here at another revision"),
+        "{refusal}"
+    );
+}
+
+/// A blueprint Leviath would not take is refused as the machine is built:
+/// its name, its digest and its graph are each Leviath's to read.
+#[test]
+fn a_blueprint_leviath_does_not_read_is_not_installed() {
+    use polywright_agents::blocks::CHECK_ID;
+    let check = block(CHECK_ID);
+    let refused = |change: &dyn Fn(&mut ShippedBlueprint)| {
+        let mut shipped = check.clone();
+        change(&mut shipped);
+        let built = OfflineEnv::new("/nowhere").with_blueprint(&shipped);
+        built.err().expect("refused")
+    };
+    let name = refused(&|shipped| shipped.name = "x".repeat(129));
+    assert!(name.contains("128"), "{name}");
+    let digest = refused(&|shipped| shipped.digest = "abc".to_string());
+    assert!(digest.contains("abc"), "{digest}");
+    let graph = refused(&|shipped| shipped.graph = json!({"stages": "none"}));
+    assert!(
+        graph.starts_with("Leviath does not read polywright-check's graph: "),
+        "{graph}"
+    );
+}
