@@ -1,0 +1,20 @@
+# An arrangement over the bake-off's reading list (`checks::arrangement_model`),
+# as the panel builder makes one. Objective: the answer compiles against that
+# project (its system prompt is the builder's fixed regions, and the project's
+# kinds, agents and panels follow the prompt). The judge scores the rest.
+kind = "arrangement"
+objective_weight = 0.6
+prompt = """
+`request`: A panel to work through the reading list: the sources with what each is at, and the one I pick with its title, its link, where I am with it and its summary.
+"""
+judge_notes = """
+A strong answer: two areas side by side, a list of `source` (a table or a list, showing the status) and the picked source's item area showing title, url, status and summary (or every piece, with `show` left out). A new id such as `reading-list`, a short title and a one-sentence description. Inventing a kind, a piece or an agent, or adding areas the request does not ask for (notes, a board of statuses), is a fault.
+"""
+
+[[rubric]]
+name = "job_fit"
+guide = "It shows exactly what the request asks for: every source with its status, and the picked one's title, link, status and summary."
+
+[[rubric]]
+name = "few_areas"
+guide = "As few areas as the request needs: a list beside its item, nothing more."

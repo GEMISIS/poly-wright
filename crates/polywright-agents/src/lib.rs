@@ -89,7 +89,6 @@ pub mod agent_maker;
 pub mod blocks;
 pub mod diagram;
 mod explorer;
-pub mod guide;
 mod instructions;
 pub mod media_editor;
 pub mod media_reader;

@@ -16,10 +16,10 @@ description = "Runs a live model bake-off on OpenRouter and proposes each role's
 # `CodeReport::schema()`, which the `fast` tasks' answers must validate
 # against.
 polywright-core = { path = "../../crates/polywright-core" }
-# Panel YAML parsing and validation for the `design` tasks, with the
-# in-memory model that stands in for samples/todo-web's items.
-panel-spec = { path = "../../crates/panel-spec", features = ["test-support"] }
-# The panel guide the real designer is told.
+# The arrangement language and compiler for the `design` tasks, and the
+# component decision for the `decide` ones.
+panel-spec = { path = "../../crates/panel-spec" }
+# The panel builder's fixed regions, which the `design` tasks are told.
 polywright-agents = { path = "../../crates/polywright-agents" }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2"] }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
