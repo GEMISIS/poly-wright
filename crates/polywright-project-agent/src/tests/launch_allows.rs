@@ -158,7 +158,7 @@ fn built_ins() -> Vec<SpecialistDefinition> {
     all
 }
 
-/// Live run 7 started every agent creator of a fresh setup at the default
+/// Live run 7 started every old agent creator of a fresh setup at the default
 /// settings, and Leviath refused each: its validator was left at ask.
 #[test]
 fn every_built_in_graph_launched_at_the_default_settings_lets_its_own_tools_through() {

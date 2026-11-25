@@ -95,7 +95,7 @@ pub(crate) struct State {
     pub(crate) unfollowed: BTreeMap<TaskId, TaskRecord>,
     /// Decisions made before `.polywright/` existed, saved once it does.
     pub(crate) unsaved: Vec<DecisionRecord>,
-    /// Project specialists the agent creator designed, waiting for the user.
+    /// New project agents proposed to the user, waiting for an answer.
     pub(crate) proposals: BTreeMap<SpecialistProposalId, Proposed>,
     /// Open capability requests.
     pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,

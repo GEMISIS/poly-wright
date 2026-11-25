@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::kind::KindRef;
-use polywright_core::specialist::RegionChoice;
 use serde::{Deserialize, Serialize};
 
 mod batch;
@@ -41,7 +40,7 @@ pub const PANEL_VERSIONS: &str = "panel_versions";
 pub const RESTORE_PANEL: &str = "restore_panel";
 /// Project Creator: propose the new project's definition.
 pub const PROPOSE_PROJECT: &str = "propose_project";
-/// Have the agent creator design a specialist for this project.
+/// Set up an agent for this project: a hookup of one of PolyWright's blocks.
 pub const CREATE_SPECIALIST: &str = "create_specialist";
 /// Check whether a model the user can reach handles some content.
 pub const CHECK_CAPABILITY: &str = "check_capability";
@@ -631,7 +630,7 @@ pub enum StepBy {
     User,
 }
 
-/// An agent a proposal sets up: the brief its agent creator works from.
+/// An agent a proposal sets up: the brief it is set up from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposedAgent {
     /// Its id, kebab-case, which panels and the workflow name it by.
@@ -658,7 +657,7 @@ pub struct ProposedAgent {
 }
 
 impl ProposedAgent {
-    /// The agent creator's request for it.
+    /// The request that sets it up, as `create_specialist` takes it.
     pub fn create_args(&self) -> CreateSpecialistArgs {
         CreateSpecialistArgs {
             purpose: format!(
@@ -855,50 +854,6 @@ pub struct FindItemsArgs {
 pub struct CheckCapabilityArgs {
     /// The content types a model has to read or write.
     pub needs: Vec<ContentNeed>,
-}
-
-/// What the agent creator hands back: a project specialist's definition,
-/// before PolyWright validates it, routes it, and the user accepts it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SpecialistDraft {
-    /// A kebab-case id, such as `mesh-checker`.
-    pub id: String,
-    /// The display name.
-    pub name: String,
-    /// What it is for, for the Project Agent to choose it by.
-    pub description: String,
-    /// Whether it only reads.
-    pub read_only: bool,
-    /// What its work centres on, in words about the work, never folders.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<String>,
-    /// The content types its model has to read or write.
-    #[serde(default)]
-    pub needs: Vec<ContentNeed>,
-    /// Why a stage runs on models other than PolyWright's role lists: the
-    /// user asked for it, or its content needs one. Empty when every stage
-    /// runs on the role lists; PolyWright refuses a design whose text stage
-    /// names another list without one.
-    #[serde(default)]
-    pub model_reason: String,
-    /// The project's kinds it takes in.
-    #[serde(default)]
-    pub consumes: Vec<KindRef>,
-    /// The project's kinds it hands back: what its run hands back becomes
-    /// items of these kinds.
-    #[serde(default)]
-    pub produces: Vec<KindRef>,
-    /// Why each context region is the kind and size it is, and what a
-    /// continued run should do with it.
-    #[serde(default)]
-    pub regions: Vec<RegionChoice>,
-    /// What each stage of its graph is for: its role, purpose and the media
-    /// it makes, one per stage. PolyWright routes, wires and picks models
-    /// from these, and refuses a design that leaves one out.
-    pub stages: Vec<polywright_core::specialist::StageDecl>,
-    /// Its Leviath inline run graph, in the built-in graphs' format.
-    pub graph: serde_json::Value,
 }
 
 /// What the provider scout hands back: what it found, and how to connect it
@@ -1303,28 +1258,7 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_and_a_scout_report_take_their_defaults() {
-        let draft: SpecialistDraft = serde_json::from_value(json!({
-            "id": "mesh-checker",
-            "name": "Mesh checker",
-            "description": "Checks meshes",
-            "read_only": true,
-            "stages": [{"name": "check", "role": "work", "purpose": "prose", "outputs": []}],
-            "graph": {"entry": "check"},
-        }))
-        .unwrap();
-        assert_eq!(draft.needs, vec![]);
-        assert_eq!(draft.stages[0].name, "check");
-        // A draft that declares no stages, or a field of its own, is none.
-        for odd in [
-            json!({"id": "a", "name": "A", "description": "", "read_only": true, "graph": {}}),
-            json!({"id": "a", "name": "A", "description": "", "read_only": true, "stages": [],
-                   "graph": {}, "notes": "x"}),
-        ] {
-            assert!(serde_json::from_value::<SpecialistDraft>(odd).is_err());
-        }
-        assert_eq!(draft.model_reason, "");
-        assert_eq!(draft.graph, json!({"entry": "check"}));
+    fn a_scout_report_takes_its_defaults() {
         let report: ScoutReport =
             serde_json::from_value(json!({"summary": "Nothing fits"})).unwrap();
         assert_eq!(

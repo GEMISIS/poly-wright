@@ -898,7 +898,7 @@ fn each_agent_setting_up_could_not_make_can_be_tried_again_from_the_card() {
     let _trace = tracing_guard();
     let mut rig = workspace();
     let failed = "2 of 6 agents could not be made: Composer (its design was refused 3 times), \
-                  Sprite Artist (Leviath cancelled the agent creator's run).";
+                  Sprite Artist (Leviath cancelled the agent maker's run).";
     rig.emit(Event::CreationProgress(CreationProgress {
         step: CreationStep::Agents,
         state: StepState::Failed(failed.to_string()),

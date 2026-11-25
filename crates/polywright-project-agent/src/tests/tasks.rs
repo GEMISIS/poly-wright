@@ -600,7 +600,7 @@ fn refused_submissions_that_sent_only_content_say_so_plainly() {
 /// A start refused by the backend's answer launched no run: its cost is
 /// known, nothing. A start whose answer was lost, or that the backend
 /// could not take, may have one spending: unknown (the live run of
-/// 2026-11-11 read six refused agent creators as unknown).
+/// 2026-11-11 read six refused old agent creators as unknown).
 #[test]
 fn only_a_start_the_backend_refused_is_known_to_cost_nothing() {
     for (error, free) in [

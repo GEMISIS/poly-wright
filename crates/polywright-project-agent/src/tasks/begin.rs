@@ -100,7 +100,7 @@ impl Service {
     /// answered with a refusal, its record keeps that no run was launched,
     /// so its cost is known to be nothing; any other failure leaves it
     /// unknown, since a run may have started (in the live run of 2026-11-11
-    /// six refused agent creators made the setup's total a floor).
+    /// six refused old agent creators made the setup's total a floor).
     fn start_failed(&self, task: &TaskId, error: &BackendError) -> Begun {
         if error.refused_start() {
             self.never_launched(task);

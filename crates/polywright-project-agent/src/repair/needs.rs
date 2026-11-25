@@ -9,7 +9,7 @@
 //! The needs a design keeps ([`own_needs`]) are only those its stages read
 //! or make: a declared read no stage's regions take is dropped, and so is
 //! one the kinds it consumes already say (their regions bring it, and a
-//! dispatch routes on those), as the agent creator's prompt asks. A
+//! dispatch routes on those). A
 //! declared need survives when a stage reads or makes it, and stands for
 //! that stage's family (`audio/mpeg` for music, over the stage's
 //! `audio/*`), keeping its purpose.

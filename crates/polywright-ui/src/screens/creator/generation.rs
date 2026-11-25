@@ -11,7 +11,7 @@
 //! a scaffold or panels that didn't come together are asked of the Project
 //! Agent. (A configuration that could not be saved is the interview's to
 //! say: it goes on, and proposes again.) The agents step lists each agent that could not be made
-//! with its own Try again, which has the agent creator design it again
+//! with its own Try again, which sets it up again
 //! from the proposal's brief (the live setup run of 2026-11-10 lost three
 //! agents, and the card said nothing of them).
 //!
@@ -183,7 +183,7 @@ pub(crate) fn spend_line(spend: &SetupSpend, finished: bool) -> Option<String> {
 enum Retry {
     /// Ask the Project Agent for this.
     Ask(CreationStep),
-    /// Have the agent creator design this agent, which setting up could
+    /// Set up again this agent, which setting up could
     /// not make, again: its Try again.
     Agent(String),
     /// Open the project's conversation, where a design waiting for the

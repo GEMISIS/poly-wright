@@ -345,7 +345,7 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
     }
 }
 
-/// An agent the agent creator designed: `name`, which changes files, with
+/// An agent saved in the old format: `name`, which changes files, with
 /// a plan stage and a build stage that each name a model, and one kind it
 /// produces.
 pub(crate) fn specialist(id: &str, name: &str) -> polywright_core::specialist::ProjectSpecialist {

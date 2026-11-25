@@ -1,6 +1,6 @@
 //! Routing what a stage's model makes to where PolyWright reads it back.
 //!
-//! An agent creator's design may make its media in a stage of its own and
+//! An agent's graph may make its media in a stage of its own and
 //! end the run in a report stage after it, whose answer is text: the model
 //! makes the file, the report names none, and the run hands nothing back,
 //! so nothing lands. Each stage whose declared model makes a media type

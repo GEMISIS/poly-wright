@@ -1,6 +1,5 @@
 //! Models chosen in code, end to end, on the game project that went wrong:
-//! the agent creator's designs repaired and routed, sent back while they
-//! have problems, the routing tables, every file landing whatever its type,
+//! agents' graphs repaired and routed, sent back while they have problems, the routing tables, every file landing whatever its type,
 //! and spending under each autonomy level.
 
 use polywright_context::testing::Seed;

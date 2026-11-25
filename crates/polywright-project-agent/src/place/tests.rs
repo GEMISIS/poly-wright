@@ -56,7 +56,6 @@ fn propose(unit: &Unit, envelope: Envelope, placement: Placement) {
             envelope: Box::new(envelope),
             placement,
             note: String::new(),
-            selection: None,
         },
     );
 }
@@ -110,7 +109,6 @@ fn direct_proposals_land_and_judgments_wait_in_the_inbox() {
             })),
             placement: Placement::Review,
             note: "the user asked".to_owned(),
-            selection: None,
         },
     );
     let settled = unit.service.place_run(RUN, None);

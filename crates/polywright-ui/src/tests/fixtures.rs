@@ -408,7 +408,7 @@ pub(crate) fn obj_need() -> polywright_core::capability::ContentNeed {
     }
 }
 
-/// The graph of the mesh checker the agent creator designs in tests: it
+/// The graph of the mesh checker the tests' old-format agent has: it
 /// reads files freely, and edits them and runs commands only with approval.
 pub(crate) const MESH_GRAPH: &str = r#"{
   "entry": "check",
@@ -419,7 +419,7 @@ pub(crate) const MESH_GRAPH: &str = r#"{
   ]
 }"#;
 
-/// The mesh checker the agent creator designs in tests, which needs a model
+/// The mesh checker, an agent saved in the old format, which needs a model
 /// that reads OBJ files.
 pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialist {
     polywright_core::specialist::ProjectSpecialist {

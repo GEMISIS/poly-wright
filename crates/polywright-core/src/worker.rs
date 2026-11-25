@@ -357,8 +357,8 @@ pub enum Command {
     AcceptSpecialist(SpecialistProposalId),
     /// Drop a proposed project specialist.
     DeclineSpecialist(SpecialistProposalId),
-    /// Have the agent creator design again, from the proposal's same
-    /// brief, an agent setting the project up could not make, by its id:
+    /// Set up again, from the proposal's same brief, an agent setting the
+    /// project up could not make, by its id:
     /// the setup card's Try again, only ever from the user's own gesture.
     /// Answers with [`Event::CreationProgress`] for
     /// [`CreationStep::Agents`] in which the agent is being designed again
@@ -896,8 +896,7 @@ pub enum Event {
     SummaryLoaded(Result<ProjectSummary, String>),
     /// Every specialist: the built-in ones, then the project's own.
     Agents(Vec<AgentSummary>),
-    /// The agent creator designed a project specialist for the user to accept
-    /// or decline.
+    /// A new project agent was set up for the user to accept or decline.
     SpecialistProposed {
         /// The proposal.
         proposal: SpecialistProposalId,

@@ -206,8 +206,7 @@ pub fn ask_before_dispatch(preferences: &EffectivePreferences, spends: bool) -> 
     }
 }
 
-/// Whether a project specialist the agent creator designed is saved without
-/// asking. Saving one is a two-way door: it can be removed again, and it
+/// Whether a new project agent is saved without asking. Saving one is a two-way door: it can be removed again, and it
 /// works in a private copy of the project whose changes land with undo, so
 /// it is decided as a `code` assumption under the preferences. One that
 /// only reads is low impact; one that can change files or run commands

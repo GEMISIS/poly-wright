@@ -1,7 +1,6 @@
 //! The agent maker end to end on the scripted backend: an agent one block
 //! serves is set up as a hookup and then runs; a hookup that doesn't hold
-//! continues the maker's run, twice at most, then is reported in full; an
-//! agent no one block serves still goes to the agent creator; and a
+//! continues the maker's run, twice at most, then is reported in full; and a
 //! hooked-up agent is listed, shown, proposed and removed as any agent is.
 
 use polywright_backend::BackendError;
@@ -167,7 +166,7 @@ fn an_agent_one_block_serves_is_hooked_up_by_the_maker_and_then_runs() {
         reply("Started."),
     ]);
     let (mut h, conversation, task) = asked(rig);
-    // The agent maker sets it up, not the agent creator: it is given the
+    // The agent maker sets it up: it is given the
     // project, its kinds as pieces, its agents, the prefix its own
     // blueprints are named with and the request, and nothing else, in
     // that order.

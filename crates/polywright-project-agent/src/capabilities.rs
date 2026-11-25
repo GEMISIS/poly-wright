@@ -916,7 +916,7 @@ fn types(needs: &[ContentNeed], direction: Direction) -> Vec<String> {
         .collect()
 }
 
-/// The backend's catalog in words, for the scout and the agent creator:
+/// The backend's catalog in words, for the scout:
 /// the models set up, those that take and make the same and call tools
 /// alike on one line (a catalog of hundreds is otherwise most of every
 /// prompt it is in), then the providers and their order.

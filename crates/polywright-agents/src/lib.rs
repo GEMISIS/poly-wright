@@ -134,9 +134,8 @@ pub const MEDIA_READER_ID: &str = "media-reader";
 /// The media editor's id: changes one picture, sound or video in place
 /// ([`media_editor`]).
 pub const MEDIA_EDITOR_ID: &str = "media-editor";
-/// One more input of the agent creator and the specialists that read the
-/// project (the coder, investigator, item writer and media reader): the
-/// project map the explorer made ([`polywright_core::project_map`]), in words.
+/// One more input of the specialists that read the project (the coder,
+/// investigator, item writer and media reader): the project map the explorer made ([`polywright_core::project_map`]), in words.
 pub const PROJECT_MAP_INPUT: &str = "project_map";
 
 /// The inputs every specialist graph declares, all Leviath `text` inputs. A
@@ -180,21 +179,6 @@ pub const PANEL_INPUT: &str = "panel";
 /// The region, taking files of any media type, where the files of the items
 /// a task works on land, in the graphs items are dispatched to.
 pub const ATTACHMENTS_REGION: &str = "attachments";
-
-/// One more input of the agent creator: the project's kinds, each with its
-/// slots and the file types they take, its links and where its files are
-/// kept, for a specialist that consumes or produces them.
-pub const KINDS_INPUT: &str = "kinds";
-
-/// One more input of the agent creator: the models the user can reach, with
-/// what each takes and makes, and the user's provider order, for choosing
-/// the model of a stage that makes a file.
-pub const MODELS_INPUT: &str = "models";
-
-/// One more input of the agent creator: the model PolyWright finds for
-/// each media type the project's kinds keep, read and made, which its design
-/// uses as evidence.
-pub const RESOLVED_MODELS_INPUT: &str = "resolved_models";
 
 /// One more input of the coder, the investigator, the scaffolder, the item
 /// writer and the media reader: which models make and read the project's media, which

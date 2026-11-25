@@ -2,7 +2,7 @@
 //!
 //! Each call either has its result now, or waits: for the user (ask_user,
 //! Guide me's dispatch confirmation, propose_project), for a model to be
-//! connected (a held dispatch), or for the agent creator
+//! connected (a held dispatch), or for the agent maker
 //! (create_specialist). A dispatched task runs on its own: its call is told
 //! at once that it started. A call the agent was not given, or whose
 //! arguments do not fit, gets an error result saying what was wrong, so the

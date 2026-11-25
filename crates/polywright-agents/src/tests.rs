@@ -2534,7 +2534,7 @@ fn every_name_shown_to_people_is_ascii() {
     }
 }
 
-// ── The agent creator and the provider scout ─────────────────────────────────
+// ── The provider scout ─────────────────────────────────────────────────────────
 
 fn output_spec(name: &str, schema: Value) -> Vec<ToolSpec> {
     vec![ToolSpec {
@@ -3673,8 +3673,8 @@ fn prompt_words(stage: &Value) -> String {
     prompt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Every graph PolyWright sends: the specialists, the agent creator, the
-/// provider scout and the bug filer.
+/// Every graph PolyWright sends: the specialists, the provider scout and
+/// the bug filer.
 fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
     let mut all: Vec<&SpecialistDefinition> = catalog.specialists.iter().collect();
     all.extend([

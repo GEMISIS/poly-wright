@@ -89,9 +89,8 @@ pub struct AgentCatalog {
     /// The agent maker: sets one project agent up as a hookup of a block
     /// PolyWright ships, and answers with the hookup. Not dispatchable
     /// itself: `create_specialist` and an accepted structure start it for
-    /// each agent one block can serve; the agent creator designs the rest.
-    /// A catalog whose agent maker has no graph (`null`) has the agent
-    /// creator design every agent.
+    /// each agent one block can serve. PolyWright sets up an agent that makes
+    /// no piece itself, and refuses one no block can make.
     pub agent_maker: SpecialistDefinition,
 }
 
@@ -102,8 +101,7 @@ impl AgentCatalog {
     }
 
     /// The built-in specialists that run on a backend, each once: the
-    /// dispatchable ones, then the agent creator, the provider scout, the
-    /// limit scout, the bug filer, the conflict resolver, the model
+    /// dispatchable ones, then the provider scout, the limit scout, the bug filer, the conflict resolver, the model
     /// designer, the panel builder and the agent maker. A specialist with no
     /// graph (`null`) is left out, so is one whose models are named for each
     /// task ([`SpecialistDefinition::models_per_task`]), and so is the

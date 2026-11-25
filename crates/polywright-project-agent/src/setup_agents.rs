@@ -2,17 +2,15 @@
 //! ([`CreationStep::Agents`]): which were made, which could not be and
 //! why, and trying a failed one again.
 //!
-//! Once the model is approved, the agent creator designs each agent the
-//! accepted proposal names, all at once, beside the scaffolder and the job
-//! deriver ([`Service::start_agents`]). Each is kept in the creation record
+//! Once the model is approved, each agent the accepted proposal names is
+//! set up, all at once, beside the scaffolder ([`Service::start_agents`]). Each is kept in the creation record
 //! ([`CreationRecord::agents`]) as it comes out, and the step says so: "2
 //! of 6 made" with the names still being designed while they run, "6
 //! agents" once every one is made, and when any could not be, the names
 //! with a short why each, the whole why behind Details, and a Try again
 //! for each ([`StepRetry`]). Try again is only ever the user's own gesture
 //! ([`Command::RetrySetupAgent`](polywright_core::Command::RetrySetupAgent)):
-//! it has the agent creator design that agent again from the proposal's
-//! same brief. Made, its button turns up in its kind's panels.
+//! it sets that agent up again from the proposal's same brief. Made, its button turns up in its kind's panels.
 //!
 //! Setting up is over only once no agent is still being designed and no
 //! design waits for the user's answer (its panels wait for them,
@@ -283,7 +281,7 @@ pub(crate) fn saved_notice(name: &str) -> String {
 
 /// `brief` (an agent's, or a workflow step) as the record keeps it; one
 /// that can't be written down is kept as nothing, and logged, so Try again
-/// and the workflow the agent creator is told say it can't be read back.
+/// and the workflow an agent being set up is told say it can't be read back.
 pub(crate) fn kept_brief<T: serde::Serialize>(brief: &T) -> serde_json::Value {
     serde_json::to_value(brief).unwrap_or_else(|error| {
         tracing::warn!(%error, "part of the accepted proposal could not be kept");
@@ -374,9 +372,8 @@ impl Service {
         self.agent_came_out(&agent.id, outcome);
     }
 
-    /// Try again (the user's own gesture): have the agent creator design
-    /// the agent `id`, which setting up could not make, again from the
-    /// proposal's same brief. Refused, saying why, when there is no such
+    /// Try again (the user's own gesture): set up the agent `id`, which
+    /// setting up could not make, again from the proposal's same brief. Refused, saying why, when there is no such
     /// failed agent, its brief can't be read back, or its conversation is
     /// not open.
     pub(crate) fn retry_setup_agent(self: &Arc<Self>, id: &str) {

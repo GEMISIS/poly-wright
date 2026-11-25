@@ -3,7 +3,7 @@
 //!
 //! A conversation is in one of four places: idle; running a turn; paused on
 //! questions for the user; or waiting on work a call needs before it can go
-//! on (the agent creator's design). A call never waits on the user outside
+//! on (the agent maker's hookup). A call never waits on the user outside
 //! a question: a proposed agent and a dispatch held for a model answer
 //! their call at once, and what the user does about them later comes as a
 //! message ([`Service::tell_later`]). Every

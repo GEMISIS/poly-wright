@@ -4,7 +4,7 @@
 //! own. A proposal is kept with the project until it is answered, so a
 //! close does not throw its design away.
 //!
-//! In live run 8 (2026-11-11, Guide me) the agent creator's design of the
+//! In live run 8 (2026-11-11, Guide me) the old agent creator's design of the
 //! Spell author agent waited for the user, the create_specialist call
 //! waited with it, and a message sent then got no turn for 15 minutes;
 //! `/stop` said nothing was running. The same run's reopen marked four

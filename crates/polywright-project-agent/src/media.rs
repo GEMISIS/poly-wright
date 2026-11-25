@@ -6,8 +6,7 @@
 //! to connect, or nothing), and which of the project's agents make and use
 //! it, with the rule that media is never written as text or code. It is
 //! built from Leviath's catalog in code, small and stable, and given to
-//! the Project Agent (its `media` region), the agent creator and every
-//! specialist run (their `media` input).
+//! the Project Agent (its `media` region) and every specialist run (their `media` input).
 //!
 //!
 //! Nothing here gates landing: every file a task creates or changes lands,

@@ -40,9 +40,8 @@ pub enum CreationStep {
     /// Reviewing the model against the request and the contracts, sending
     /// it back to be designed again until it is approved.
     ReviewModel,
-    /// Setting up the project's agents: the agent creator designs each one
-    /// the proposal names, all at once, beside the scaffolder and the job
-    /// deriver once the model is approved. A failed one can be tried again
+    /// Setting up the project's agents: each one the proposal names is set
+    /// up, all at once, beside the scaffolder once the model is approved. A failed one can be tried again
     /// on its own ([`CreationProgress::retries`]).
     Agents,
     /// The scaffolder setting up a new project's toolchain and, at most,
@@ -151,7 +150,7 @@ pub struct StepRetry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentOutcome {
-    /// The agent creator is designing it.
+    /// It is being set up.
     Designing,
     /// Its design is proposed, and waits for the user's OK: nothing runs
     /// for it, and setting up does not finish waiting for it, but its
@@ -168,8 +167,8 @@ pub enum AgentOutcome {
 pub struct SetupAgent {
     /// Its name.
     pub name: String,
-    /// The proposal's brief for it, as the agent creator was given it, so
-    /// a failed one is tried again with the same brief.
+    /// The proposal's brief for it, as it was set up from, so a failed one
+    /// is tried again with the same brief.
     pub proposal: serde_json::Value,
     /// How it has come out.
     pub outcome: AgentOutcome,
@@ -400,7 +399,7 @@ pub struct CreationRecord {
     /// agents it sets up, in words, as they stood when it was accepted.
     pub workflow: Option<String>,
     /// The work the accepted proposal set out: its workflow steps and the
-    /// order of the agents it sets up. The workflow the agent creator is
+    /// order of the agents it sets up. The workflow an agent being set up is
     /// told is built from it when it is read, with each agent as
     /// [`Self::agents`] has it then, since [`Self::workflow`] says each is
     /// still being set up (issue #215). None in a record written before

@@ -34,7 +34,7 @@ pub struct TurnId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CapabilityRequestId(pub String);
 
-/// Identifies one project specialist the agent creator proposed.
+/// Identifies one new project agent proposed to the user.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SpecialistProposalId(pub String);
 

@@ -11,7 +11,7 @@ use crate::service::Service;
 
 impl Caller {
     /// Whether the call waits for the task's result: the scaffolder's, the
-    /// agent creator's until its design is saved or proposed (never for
+    /// agent maker's until its hookup is saved or proposed (never for
     /// the user's answer to a proposal, which comes later as a message),
     /// and the panel builder's when the Project Agent asked for the panel.
     /// The Project Agent's dispatch was told the task started, and the

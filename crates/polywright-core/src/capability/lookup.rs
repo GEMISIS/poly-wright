@@ -1,6 +1,6 @@
 //! Which models can handle one content type, for an agent that picks them.
 //!
-//! The agent creator names each stage's models itself. A listing of every
+//! A stage that makes a file needs models picked for it. A listing of every
 //! model is not enough for that: a type alone does not say which model
 //! serves (a music model puts out `audio/*` but cannot make a sound
 //! effect), and a text format such as TOML needs no model at all.
@@ -117,7 +117,7 @@ pub enum Answer {
     },
 }
 
-/// What the app writes for the model tools before the agent creator runs:
+/// What the app reads of the machine before a block is rendered for it:
 /// Leviath's catalog, the models a run showed cannot do a purpose, and the
 /// mime registry's rows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

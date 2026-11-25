@@ -1,5 +1,4 @@
-//! The agent creator end to end: create_specialist, the design's checks and
-//! routing, the proposal and the user's answer, and the Agents list.
+//! create_specialist end to end: the design's checks and routing, the proposal and the user's answer, and the Agents list.
 
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
@@ -65,10 +64,8 @@ fn agents(h: &mut Harness) -> Vec<polywright_core::specialist::AgentSummary> {
     }
 }
 
-/// Live run 7, the first at the default settings, had Leviath refuse every
-/// agent creator: its model tools were left at ask, its validator among
-/// them. The creator's launch names all four in its allow, and the spawn's
-/// launch sends them.
+/// Guide me proposes even an agent that only reads, and declining it tells
+/// the Project Agent so and saves nothing.
 #[test]
 fn guide_me_proposes_even_a_reader_and_a_decline_says_so() {
     let rig = create(creating(true, vec![obj_json()])).settings(guide_me());

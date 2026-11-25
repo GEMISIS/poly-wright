@@ -577,7 +577,6 @@ fn stage(
         envelope: Box::new(envelope),
         placement,
         note,
-        selection: None,
     };
     run.staged.stage(&staged).map_err(failed)?;
     let mut answer = json!({"staged": true, "placement": placement, "warning": warning});

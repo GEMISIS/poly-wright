@@ -1,4 +1,4 @@
-//! Shared fixtures for the agent creator and capability routing tests: a
+//! Shared fixtures for the agent and capability routing tests: a
 //! 3D-mesh need, a model and a provider that handle it, designs, and ways to
 //! finish a specialist's task with an answer.
 

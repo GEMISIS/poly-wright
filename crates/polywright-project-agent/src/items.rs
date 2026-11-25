@@ -416,7 +416,7 @@ impl Service {
         out
     }
 
-    /// The project's kinds in words, for the agent creator: each one's
+    /// The project's kinds in words, for the agents that read them: each one's
     /// slots and their types, its links and where its files go. The
     /// project's own kinds come first.
     pub(crate) fn kinds_text(&self) -> String {

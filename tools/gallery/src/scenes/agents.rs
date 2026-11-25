@@ -1,4 +1,4 @@
-//! The agent creator and capability-aware models: the Agents page (full,
+//! The Agents page and capability-aware models: the Agents page (full,
 //! project specialists only built in, loading, failed), the "New
 //! specialist" card in each state, and the model request card in each
 //! state, from a quiet "available" line to a provider script under review.
@@ -280,8 +280,8 @@ fn opening(stage: &mut Stage) {
         ),
         text(
             Role::Agent,
-            "None of the specialists reads 3D models yet, so I asked the agent creator to \
-             design one for Northstar. Here it is.",
+            "None of the specialists reads 3D models yet, so I set up one for Northstar. \
+             Here it is.",
             5,
         ),
     ];

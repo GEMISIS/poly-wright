@@ -28,8 +28,8 @@ fn names_are_namespaced_and_spelled_as_leviath_takes_them() {
         "polywright-conflict-resolver"
     );
     assert_eq!(
-        blueprint_name("Agent Creator/2.0"),
-        "polywright-agent-creator-2.0"
+        blueprint_name("Agent Maker/2.0"),
+        "polywright-agent-maker-2.0"
     );
 }
 

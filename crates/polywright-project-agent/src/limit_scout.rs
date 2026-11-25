@@ -20,7 +20,7 @@
 //! ```
 //!
 //! Nothing waits on it: setting up goes on, and the design check and the
-//! agent creator read whatever ceiling is known when they run
+//! agent maker read whatever ceiling is known when they run
 //! ([`crate::limits`]). It starts from the gesture the rest of the chain
 //! does (the accepted proposal, the kinds accepted, the provider
 //! connected), and only when the web tools the user's consent installed

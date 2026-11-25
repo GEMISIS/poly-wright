@@ -844,7 +844,7 @@ mod tests {
         assert!(line.ends_with("word..."), "{line}");
         let named = r#"{"name": "Only a name"}"#;
         assert_eq!(shown_summary(named).0, "Finished. See Details.");
-        // Live run 6: the agent creator's design came with a stray `}`
+        // Live run 6: the old agent creator's design came with a stray `}`
         // after it, and the chat printed its 11 KB of JSON as the line.
         let stray = r#"{"name": "Sprite Artist", "graph": {"stages": []}}}"#;
         let (line, details) = shown_summary(stray);

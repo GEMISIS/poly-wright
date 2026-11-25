@@ -19,8 +19,8 @@
 //! PolyWright never rewrites a project specialist's declared list except to
 //! append media fallbacks and re-partition a declared review stage.
 //!
-//! The stages that decide how the work goes (the coder's discover and plan, project setup's plan, the agent creator's
-//! study, the conflict resolver's resolve and review, and the investigator
+//! The stages that decide how the work goes (the coder's discover and plan, project setup's plan,
+//! the conflict resolver's resolve and review, and the investigator
 //! for a scope question) may ask the user with Leviath's `ask_user_choice`,
 //! `ask_user_text` and `ask_user_confirm`, under the ask policy in their
 //! prompts and the `autonomy` input: only what the inputs and the files

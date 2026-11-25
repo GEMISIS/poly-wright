@@ -15,10 +15,9 @@
 //! - **Kinds first.** Accepting saves each kind in `.polywright/kinds/`
 //!   with the configuration, and for a new project makes its folder; the
 //!   panels and the agents name them ([`Service::save_kinds`]).
-//! - **Then the agents, each on its own task.** Each agent is designed by
-//!   the agent creator under the id it was proposed with
-//!   ([`Service::start_agents`]); its design is checked, routed and saved
-//!   or proposed as the user's preferences say, with no call waiting for
+//! - **Then the agents, each on its own task.** Each agent is set up under
+//!   the id it was proposed with ([`Service::start_agents`]); its hookup is
+//!   checked and saved or proposed as the user's preferences say, with no call waiting for
 //!   it.
 //! - **Each kind gets its own panel** ([`Service::own_panels`]); an
 //!   agent's button turns up in its kind's panels once the agent is saved.

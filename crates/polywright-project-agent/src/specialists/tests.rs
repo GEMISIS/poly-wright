@@ -44,7 +44,7 @@ fn panel_text(unit: &crate::tests::support::Unit, id: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// A design the agent creator handed back for the agent `id`, one of a
+/// A design handed back for the agent `id`, one of a
 /// structure's, which draws shots' frames: who asked, and the design.
 fn drawn_by(home: &ConversationId, id: &str) -> (crate::tasks::Caller, ProjectSpecialist) {
     let agent: polywright_backend::tools::ProposedAgent =

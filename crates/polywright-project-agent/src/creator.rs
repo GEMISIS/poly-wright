@@ -22,7 +22,7 @@
 //! are still on their way.
 //! That the project is set up is said only once they are all over
 //! ([`crate::setup_agents`]): in the live setup run of 2026-11-10 the
-//! scaffolder's "is set up" came while three agent creators still ran.
+//! scaffolder's "is set up" came while three old agent creators still ran.
 //!
 //! A step that fails after the configuration is saved does not stop the
 //! rest: the project exists by then, so it still opens, with the failure

@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! run.json          the run's desk: its scope, what it was fed at which
-//!                   versions, where its proposals go, its panels, its slice
+//!                   versions, where its proposals go
 //! proposals.jsonl   one staged change per line, in the order made
 //! ```
 //!
@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use panel_spec::slice::{Actor, Origin, Region};
+use panel_spec::slice::{Actor, Origin};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::is_record_id;
@@ -55,25 +55,6 @@ pub enum Placement {
     Review,
 }
 
-/// The part of one item a slice-operate-replace run works on: the
-/// selection is its whole write scope; the halo around it is read-only.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SliceScope {
-    /// The item, `kind/id`.
-    pub item: String,
-    /// The asset slot the region is in, for a file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slot: Option<String>,
-    /// The field (a JSON Pointer) the region is in, for a field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field: Option<String>,
-    /// The selection.
-    pub region: Region,
-    /// The read-only margin around it, as a share of its size.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub halo: Option<f64>,
-}
-
 /// What a run was given: who it is, what it may change, what it was fed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunDesk {
@@ -93,9 +74,6 @@ pub struct RunDesk {
     /// Its copy of the project, where the files it names are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
-    /// For a slice-operate-replace run, the part it replaces.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slice: Option<SliceScope>,
     /// For the model designer, the most the models connected were seen to
     /// make of each media type and purpose ([`Ceiling`]), so its design
     /// check refuses a length none makes.
@@ -140,9 +118,6 @@ pub enum Staged {
         /// What it is, in the agent's words.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         note: String,
-        /// The selection it replaces, for a slice run.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        selection: Option<Region>,
     },
     /// A whole record PolyWright made of the run's output.
     Record {
@@ -431,7 +406,6 @@ mod tests {
             envelope: Box::new(Envelope::new(mutation, desk.actor(), desk.origin()).base(2)),
             placement: Placement::Review,
             note: "a title".to_owned(),
-            selection: None,
         }
     }
 

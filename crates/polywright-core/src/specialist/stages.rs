@@ -1,6 +1,6 @@
 //! What each stage of a project specialist's graph is for, declared in
-//! fields by the agent creator: its role, its purpose and the types it
-//! makes. PolyWright routes, wires and picks models from these, never from
+//! fields when it was designed (by the old agent creator): its role, its
+//! purpose and the types it makes. PolyWright routes, wires and picks models from these, never from
 //! the words of a stage's name or description.
 
 use serde::{Deserialize, Serialize};
@@ -103,7 +103,7 @@ impl Purpose {
     }
 }
 
-/// One stage of a specialist's graph, as the agent creator declares it.
+/// One stage of a specialist's graph, as its design declared it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageDecl {

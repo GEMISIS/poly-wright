@@ -1,7 +1,7 @@
 //! Agents as transforms of the project's kinds, end to end: a dispatch that
 //! hands items and fills one, its run's files landing as an item that
 //! History can undo, the routing rule that keeps formats Muse can't handle
-//! away from it, and the agent creator's designs over kinds.
+//! away from it, and agents' designs over kinds.
 
 use polywright_backend::tools::{CheckCapabilityArgs, DISPATCH_SPECIALIST};
 use polywright_core::ConversationId;

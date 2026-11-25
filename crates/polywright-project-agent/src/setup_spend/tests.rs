@@ -458,7 +458,7 @@ fn a_sweep_that_cannot_be_saved_says_so() {
     );
 }
 
-/// An agent creator the backend refused at spawn, as the live run of
+/// An old agent creator the backend refused at spawn, as the live run of
 /// 2026-11-11 kept each of six: failed, a result with no cost, no run.
 fn refused(id: &str) -> TaskRecord {
     let failed = TaskStatus::Failed {
@@ -473,7 +473,7 @@ fn refused(id: &str) -> TaskRecord {
 #[test]
 fn a_setup_whose_agent_creators_were_refused_says_its_total_exactly() {
     // The live run of 2026-11-11: every call made was priced, and the six
-    // refused agent creators still turned the total into "at least".
+    // refused old agent creators still turned the total into "at least".
     let unit = Rig::new(Vec::new()).unit();
     let mut record = CreationRecord::default();
     record.task_started(&TaskId("a".to_string()), CreationStep::Agents);

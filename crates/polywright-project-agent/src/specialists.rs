@@ -1,11 +1,8 @@
 //! Project specialists: from the Project Agent's `create_specialist` call to
 //! a specialist saved in `.polywright/agents/`, and the Agents page's list.
 //!
-//! The agent creator runs as a task and answers with a
-//! [`SpecialistDraft`] as JSON. PolyWright keeps its shell at "ask", holds
-//! stage choices as declared, and checks the graph with the
-//! backend (a dry run). A design that breaks the model rule is shown with
-//! the problem, and can only be declined.
+//! A new agent is a hookup of one of PolyWright's blocks, set up by the
+//! agent maker or by PolyWright itself ([`crate::agent_design`]).
 //! Saving it is a two-way door: the user's preferences may let the Project
 //! Agent save a specialist that only reads, as a recorded assumption, but
 //! one that can change files or run commands, or one the backend found
@@ -92,9 +89,9 @@ const ACCEPTED_WITH_STRUCTURE: &str = "The user accepted it with the project's s
     removed.";
 
 impl Service {
-    /// create_specialist: run the agent creator as a task. Its design comes
-    /// back to [`Service::designed`], and the call waits until it is saved
-    /// or proposed to the user.
+    /// create_specialist: set the agent up, with the agent maker's task or
+    /// by PolyWright itself; the call is answered once it is saved or
+    /// proposed to the user.
     pub(crate) fn create_specialist(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -238,8 +235,8 @@ impl Service {
         if let After::Starting(agent) = &caller.after {
             self.agent_came_out(&agent.id, AgentOutcome::AwaitingApproval);
         }
-        // A design with problems never gets here: it goes back to the
-        // agent creator, or the user is told it failed.
+        // A hookup with problems never gets here: it goes back to the
+        // agent maker, or the user is told it failed.
         self.emit(Event::SpecialistProposed {
             proposal,
             specialist: specialist.clone(),

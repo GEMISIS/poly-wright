@@ -4,7 +4,7 @@
 //! picked kind holds: an input named `shot` is filled by the kind's `shot`
 //! piece, an `image` artifact lands on its one picture slot. [`complete`]
 //! wires what is settled that way and leaves alone what is already wired,
-//! so whoever proposes a hookup (the agent creator, which knows why it
+//! so whoever proposes a hookup (the agent maker, which knows why it
 //! wanted each input) keeps the last word. What stays unwired is for
 //! [`super::check()`] to say.
 //!

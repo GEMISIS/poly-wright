@@ -1,5 +1,4 @@
-//! Project specialists: agents the agent creator designed for one project,
-//! kept in `.polywright/agents/<id>.toml` and committed with its code.
+//! Project specialists: agents made for one project, kept in `.polywright/agents/<id>.toml` and committed with its code.
 //!
 //! A project specialist is dispatched exactly like a built-in one: its
 //! [`ProjectSpecialist::graph`] is a Leviath inline graph in the same format.

@@ -10,7 +10,7 @@
 //! so reopening the project reads back the same numbers without walking
 //! every task the project has.
 //!
-//! The tasks counted: the model designer, each agent creator (tries again
+//! The tasks counted: the model designer, each agent set up (tries again
 //! included), the scaffolder, and the live view client's coder, and in a
 //! record an older build wrote, its job deriver, panel designer and gap
 //! round; each with the calls PolyWright made for it itself

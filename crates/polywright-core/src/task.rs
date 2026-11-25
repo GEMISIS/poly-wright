@@ -1124,7 +1124,7 @@ mod tests {
 
     #[test]
     fn only_a_task_known_never_to_have_launched_a_run_cost_nothing() {
-        // The live run of 2026-11-11: each agent creator the backend
+        // The live run of 2026-11-11: each old agent creator the backend
         // refused at spawn has a failure as its result, no cost, and no
         // run. Known, and nothing.
         let mut task = record();

@@ -8,8 +8,8 @@
 //! Agent later as a message ([`Service::tell_later`]). So it is kept in
 //! [`WAITING_FILE`] from the moment it is made until it is settled, and
 //! the words its call was given stay true across a close.
-//! The agent creator's run is over by the time its design waits: its task
-//! ended when it handed the design back, so nothing in Leviath waits with
+//! The agent maker's run is over by the time its hookup waits: its task
+//! ended when it handed the hookup back, so nothing in Leviath waits with
 //! it.
 //!
 //! Reopening the project takes each back ([`Service::restore_waiting`],

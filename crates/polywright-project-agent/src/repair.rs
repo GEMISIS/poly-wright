@@ -1,4 +1,4 @@
-//! Repairing an agent creator's design in code, before anything is checked
+//! Repairing an agent's graph in code, before anything is checked
 //! or shown: what a model writes loosely is made exact here, so a design
 //! never fails on what PolyWright can work out itself.
 //!
