@@ -98,6 +98,8 @@ fn whole(template: &Hookup, shape: &BlueprintShape) -> Result<Hookup, Vec<String
     let mut hookup = Hookup::for_project(&template.id, &template.name, &template.blueprint);
     hookup.description.clone_from(&template.description);
     hookup.with.clone_from(&template.with);
+    hookup.inputs.clone_from(&template.inputs);
+    hookup.outputs.clone_from(&template.outputs);
     let problems = project_check(&hookup, shape);
     match problems.is_empty() {
         true => Ok(hookup),

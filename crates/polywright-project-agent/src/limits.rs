@@ -182,7 +182,7 @@ impl Service {
         };
         let makers = makers_for(&cast, &self.unfit_marks(), &timed.mime, timed.purpose);
         let models = makers.iter().map(|maker| bare_id(&maker.model).to_string());
-        self.missed_length((&key, &catalog, part), &limits, models.collect())
+        self.missed_length((&key, &catalog, def, part), &limits, models.collect())
     }
 
     /// Why the media editor's repair of `repair`'s part, on the models of
@@ -206,20 +206,19 @@ impl Service {
         let def = catalog.get(repair.item.kind.as_str())?;
         let part = timed_slot(def, Some(&repair.slot))?;
         let models = crate::capabilities::named_models(graph);
-        self.missed_length((&repair.item, &catalog, part), &limits, models)
+        self.missed_length((&repair.item, &catalog, def, part), &limits, models)
     }
 
-    /// Why a run on `key`'s part `part` (of a kind in `catalog`) can't
+    /// Why a run on `key`'s part `part` (of its kind `def`, in `catalog`) can't
     /// start when it would run on `models`: every one is known to miss the
     /// length the part's spec asks for the item ([`limits::reach`]). `None`
     /// when its spec asks no length, or a model may well make it.
     fn missed_length(
         &self,
-        (key, catalog, part): (&ItemKey, &KindCatalog, &PartSlot),
+        (key, catalog, def, part): (&ItemKey, &KindCatalog, &KindDef, &PartSlot),
         limits: &limits::Limits,
         models: Vec<String>,
     ) -> Option<LengthRefusal> {
-        let def = catalog.get(key.kind.as_str())?;
         let record = self
             .item(key)
             .ok()

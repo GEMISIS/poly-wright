@@ -126,17 +126,17 @@ impl Service {
             }));
         }
         let own = self.own_shipped(hookup)?;
-        Some(self.copy_saving(hookup, own))
+        let named = shared_name(&hookup.id);
+        Some(named.and_then(|name| self.copy_saving((hookup, name), own)))
     }
 
     /// What saving `hookup`'s agent, whose own blueprint renders as `own`,
-    /// writes: a copy of the blueprint under the shared name.
+    /// writes: a copy of the blueprint under the shared name `name`.
     fn copy_saving(
         &self,
-        hookup: &Hookup,
+        (hookup, name): (&Hookup, String),
         own: Result<polywright_backend::ShippedBlueprint, String>,
     ) -> Result<Saving, String> {
-        let name = shared_name(&hookup.id)?;
         let own = own.map_err(|why| format!("Its blueprint can't be read: {why}."))?;
         let mine = worker_names(&own.graph);
         if let Some(agent) = mine.iter().find(|name| block_named(name).is_none()) {
@@ -439,10 +439,12 @@ impl Service {
     }
 }
 
-/// The `[blueprint] version` of `manifest`, or `1` when it says none.
+/// The `[blueprint] version` of `manifest`, a blueprint as rendered, which
+/// always names one ([`crate::own_blueprint::render`]).
 fn version_of(manifest: &str) -> String {
-    let file: Option<toml::Table> = toml::from_str(manifest).ok();
-    let head = file.as_ref().and_then(|file| file.get("blueprint"));
-    let version = head.and_then(|head| head.get("version")?.as_str().map(str::to_owned));
-    version.unwrap_or_else(|| "1".to_owned())
+    let file: toml::Table = toml::from_str(manifest).expect("a rendered blueprint is TOML");
+    let version = file["blueprint"]["version"].as_str();
+    version
+        .expect("a rendered blueprint names its version")
+        .to_owned()
 }

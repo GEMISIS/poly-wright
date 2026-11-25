@@ -10,14 +10,14 @@ use std::sync::Arc;
 use polywright_agents::agent_maker::{EXAMPLE, EXAMPLE_PREFIX};
 use polywright_backend::BackendError;
 use polywright_context::testing::Seed;
-use polywright_core::Event;
-use polywright_core::agent_page::{AgentPage, AgentPageEvent, Fit, Share};
+use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent, Fit, Share};
 use polywright_core::blueprints;
 use polywright_core::hookup::{Hookup, InputValue};
 use polywright_core::kind::KindDef;
 use polywright_core::saved_agents::{NameTaken, Origin, SavedAgent};
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::store::StateStore;
+use polywright_core::{Command, Event};
 
 use super::kinds::with_story;
 use super::support::*;
@@ -415,6 +415,12 @@ fn an_agent_with_its_own_blueprint_is_installed_under_a_shared_name_and_runs_by_
         .replace(PREFIX, "")
         .replace("version = \"1\"", "version = \"7\"");
     let edited = a.rig.backend.inner.seed_blueprint("frame-checker", &edited);
+    // Its page no longer says it is saved: what Leviath has isn't what was.
+    a.service.forget_leviath();
+    let unsaved = Share::Unsaved {
+        name: "frame-checker".to_string(),
+    };
+    assert_eq!(share(&a, "frame-checker"), unsaved);
     a.service.save_shared("frame-checker", None);
     let taken = NameTaken {
         name: "frame-checker".to_string(),
@@ -610,10 +616,112 @@ fn installed_agents_not_saved_from_polywright_offer_no_hookup_and_unknown_blocks
     };
     settings.saved_agents.insert("gone".to_string(), saved);
     let a = a.settings(settings).unit();
+    // Recorded as saved before agents were hookups: no hookup to start from.
+    let lint_digest = blueprints::digest(&manifest);
+    let old = SavedAgent {
+        digest: lint_digest,
+        project: "/elsewhere".to_string(),
+        agent: "lint".to_string(),
+        hookup: None,
+        source: String::new(),
+    };
+    let mut settings = a.rig.settings.inner.load().unwrap();
+    settings.saved_agents.insert("lint".to_string(), old);
+    a.rig.settings.inner.save(&settings).unwrap();
     let page = a.service.agent_page_now("lint").unwrap();
     assert!(page.fits.is_empty());
+    a.service.use_shared("lint", Some("shot"));
+    assert!(refused(&a).contains("no agent called \"lint\""));
     assert!(a.service.agent_summaries().iter().any(|s| s.id == "gone"));
     assert!(a.service.agent_page_now("gone").is_err());
     a.service.use_shared("gone", Some("shot"));
     assert!(refused(&a).contains("no agent called \"gone\""));
+}
+
+/// The next page the worker shows `h`.
+fn next_page(h: &mut Harness) -> AgentPageEvent {
+    match h.next("the page", &|e| matches!(e, Event::AgentPage(_))) {
+        Event::AgentPage(page) => page,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_page_saves_and_uses_an_agent_from_its_own_commands() {
+    let a = project();
+    a.store
+        .inner
+        .save_hookup(&artist("Muted palette."))
+        .unwrap();
+    let b = beside(&a);
+    let mut h = a.start();
+    h.send(Command::AgentPage(AgentPageCommand::Save {
+        agent: "frame-artist".to_string(),
+        replace: None,
+    }));
+    assert!(matches!(next_page(&mut h), AgentPageEvent::Loaded(_)));
+    h.stop();
+    let mut h = b.start();
+    h.send(Command::AgentPage(AgentPageCommand::Use {
+        agent: "frame-artist".to_string(),
+        kind: Some("shot".to_string()),
+    }));
+    assert!(matches!(next_page(&mut h), AgentPageEvent::Loaded(_)));
+    let b = h.stop();
+    assert_eq!(b.store.inner.load_hookups().unwrap().len(), 1);
+}
+
+#[test]
+fn a_preset_saved_over_a_blueprint_installed_in_leviath_removes_it_once_the_user_says() {
+    let a = project();
+    a.backend.inner.keep_blueprints();
+    a.store
+        .inner
+        .save_hookup(&artist("Muted palette."))
+        .unwrap();
+    let there = a.backend.inner.seed_blueprint("frame-artist", "[graph]\n");
+    let a = a.unit();
+    a.service.save_shared("frame-artist", None);
+    let asked = AgentPageEvent::NameTaken {
+        agent: "frame-artist".to_string(),
+        taken: NameTaken {
+            name: "frame-artist".to_string(),
+            digest: there.digest.clone(),
+            saved: false,
+        },
+    };
+    assert_eq!(pages(&a), [asked]);
+    a.service.save_shared("frame-artist", Some(&there.digest));
+    assert!(matches!(shown(&a).share, Some(Share::Saved { .. })));
+    assert!(a.rig.backend.inner.installed_blueprints().is_empty());
+    assert!(record(&a, "frame-artist").unwrap().is_preset());
+}
+
+#[test]
+fn an_agent_for_a_whole_project_that_reads_a_piece_fits_no_project() {
+    let a = project();
+    let mut reader = Hookup::for_project("reader", "Reader", "polywright-make-text");
+    let title = "shot.title"
+        .parse::<polywright_core::hookup::PieceRef>()
+        .unwrap();
+    let pieces = polywright_core::hookup::InputPieces::new(vec![title]).unwrap();
+    reader.inputs.insert("context".to_string(), pieces);
+    let saved = SavedAgent {
+        digest: "r".to_string(),
+        project: "/elsewhere".to_string(),
+        agent: "reader".to_string(),
+        hookup: Some(reader.to_toml()),
+        source: String::new(),
+    };
+    let mut settings = UserSettings::default();
+    settings.saved_agents.insert("reader".to_string(), saved);
+    let a = a.settings(settings).unit();
+    let page = a.service.agent_page_now("reader").unwrap();
+    let [fit] = page.fits.as_slice() else {
+        unreachable!("{:?}", page.fits)
+    };
+    assert!(fit.kind.is_none() && !fit.problems.is_empty());
+    a.service.use_shared("reader", None);
+    assert!(refused(&a).contains("picks no item"));
+    assert!(a.rig.store.inner.load_hookups().unwrap().is_empty());
 }

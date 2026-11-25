@@ -591,6 +591,9 @@ fn an_editor_s_repair_of_a_length_its_models_are_known_to_miss_is_refused() {
     let mut elsewhere = editor_repair("music", &["seconds"]);
     elsewhere.item = polywright_core::item::ItemKey::parse("song/one").unwrap();
     assert_eq!(service.edit_length_refusal(&elsewhere, &graph), None);
+    // The kinds unreadable: nothing to hold it to.
+    unit.rig.store.fail.set("load_kinds");
+    assert_eq!(service.edit_length_refusal(&short, &graph), None);
     // Nothing was ever seen short: nothing is read.
     let unit = project(60, vec![muse(), lyria()], Limits::new());
     assert_eq!(unit.service.edit_length_refusal(&short, &graph), None);
