@@ -9,7 +9,7 @@ const NO_ITEMS: &str = "A line saying the kind has no items yet (\"No notes yet\
 
 /// The ways a list is shown, in the order an arrangement's schema lists
 /// them.
-pub(super) const ENTRIES: [ComponentInfo; 5] = [
+pub(super) const ENTRIES: [ComponentInfo; 6] = [
     ComponentInfo {
         id: "table",
         group: Group::Many,
@@ -99,5 +99,36 @@ pub(super) const ENTRIES: [ComponentInfo; 5] = [
         options: &[],
         edits: false,
         draws: "view.graph",
+    },
+    ComponentInfo {
+        id: "board",
+        group: Group::Many,
+        shows: "Items as cards in columns, one column for each value of a choice piece.",
+        takes: &[],
+        use_for: "Items that move through a fixed set of stages or sorts, where the kind has a \
+                  choice piece: a status, a phase, a priority. Dragging a card to another column \
+                  sets the piece.",
+        not_for: "A kind with no choice piece, or items compared by several values (table).",
+        empty: NO_ITEMS,
+        options: &[
+            OptionInfo {
+                name: "by",
+                about: "The choice piece whose values are the columns, in the order the kind \
+                        lists them. Items with no value yet sit in a last column.",
+                kind: OptionKind::Piece,
+                choices: &[],
+                default: "the kind's choice piece, when it has only one",
+            },
+            OptionInfo {
+                name: "show",
+                about: "The first two short pieces named are shown on each card, under what \
+                        names the item.",
+                kind: OptionKind::Pieces,
+                choices: &[],
+                default: "the first two short pieces",
+            },
+        ],
+        edits: true,
+        draws: "view.board",
     },
 ];

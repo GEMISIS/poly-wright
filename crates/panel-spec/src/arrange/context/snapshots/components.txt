@@ -7,6 +7,9 @@ Many items, a list's `as`:
   Option show: The first text piece named holds each item's path.
 - timeline: Items as clips on named lanes over a time ruler. Use for: Items placed in time, where the kind has the pieces `lane` (text), `start_ms` and `duration_ms` (numbers): clips, sections, scheduled things. Not for: A kind without those three pieces, whose items would all sit at the start of one lane (table).
 - graph: Items as nodes, the links between them as labelled edges. Use for: A kind whose items link to each other, where what matters is how they connect: steps that lead to steps, sources that cite sources. Not for: Items with no links among themselves, which would be loose nodes (table).
+- board: Items as cards in columns, one column for each value of a choice piece. Use for: Items that move through a fixed set of stages or sorts, where the kind has a choice piece: a status, a phase, a priority. Dragging a card to another column sets the piece. Not for: A kind with no choice piece, or items compared by several values (table).
+  Option by: The choice piece whose values are the columns, in the order the kind lists them. Items with no value yet sit in a last column.
+  Option show: The first two short pieces named are shown on each card, under what names the item.
 One item's plain values, an item's `as`:
 - form: The picked item's plain values as a form, a labelled field each. Use for: Reading and editing an item, piece by piece. What an item gets when `as` is left out. Not for: A glance at an item that is mostly its picture and its name (card).
   Option show: The pieces shown, in order. Each is drawn by the component its piece has: plain values together, and a piece with a surface of its own (a document, a picture, a sound) on that surface under them.

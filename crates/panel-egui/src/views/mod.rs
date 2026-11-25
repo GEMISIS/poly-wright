@@ -5,6 +5,7 @@
 //! lanes, audio, video, 3D model, preview frame, web) are in
 //! [`crate::media`] and listed here too.
 
+mod board;
 mod chart;
 mod chart_plot;
 mod diagram;
@@ -29,6 +30,7 @@ use crate::view::{
     ComponentState, FrameRequest, Props, Reorder, SurfaceKind, ViewComponent, ViewCx, ViewResponse,
 };
 
+pub use board::Board;
 pub use chart::Chart;
 pub use diagram::Diagram;
 pub use file::FileView;
@@ -57,6 +59,7 @@ pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
         Box::new(AgentStatus),
         Box::new(Command),
         Box::new(FileView),
+        Box::new(Board),
     ];
     all.extend(crate::media::views());
     all

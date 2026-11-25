@@ -292,7 +292,7 @@ fn the_examples_of_the_format_compile() {
     }
     // Its words are the ones compiling takes.
     assert!(text.contains("layout: columns | rows | tabs."));
-    assert!(text.contains("as: table | gallery | tree | timeline | graph."));
+    assert!(text.contains("as: table | gallery | tree | timeline | graph | board."));
     assert!(text.contains("as: form | card. Left out: form."));
     assert!(text.contains("\n  live | web | history\n"));
     assert!(text.contains("at most 2 levels down"));
@@ -309,7 +309,7 @@ fn a_film_s_project_reads_as_its_snapshots_say() {
     snapshot("movie_current.txt", &current_text(&kept[0]));
     // A try that named what the project lacks, as it is sent back.
     let wrong = arrangement(
-        "{id: Story Board, title: Board, layout: grid, areas: [{list: beat, as: board}, \
+        "{id: Story Board, title: Board, layout: grid, areas: [{list: beat, as: wall}, \
          {item: frame, show: [picture]}, {action: painter}]}",
     );
     let problems = compile(&wrong, &model).unwrap_err();

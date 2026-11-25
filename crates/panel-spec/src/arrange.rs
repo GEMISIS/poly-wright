@@ -15,7 +15,7 @@
 //! layout: columns            # columns | rows | tabs
 //! areas:
 //!   - list: beat             # many items of a kind
-//!     as: table              # table | gallery | tree | timeline | graph
+//!     as: table              # table | gallery | tree | timeline | graph | board
 //!     show: [name, act, status]
 //!   - item: beat             # the selected item of that kind
 //!     show: [summary, screenplay]
@@ -44,7 +44,9 @@
 //!   point at it by a link of their own (each frame's `beat`), or, when
 //!   they have none, the ones it links to (a beat's `frames`); a new one
 //!   is linked the same way. `via: <piece>` names the link, on whichever
-//!   of the two kinds has it, when there is more than one.
+//!   of the two kinds has it, when there is more than one. `by: <piece>`
+//!   names the choice piece a board's columns are the values of (the
+//!   kind's only choice piece when left out).
 //! - `item: <kind>`: the selected item of the kind. `show` names its
 //!   pieces, in order (all of them when left out); `as` is `form` or
 //!   `card` ([`item_ways`]), the component its plain values share.
@@ -207,6 +209,9 @@ pub struct Area {
     /// A list `of` a kind: the link piece that joins the two, on either.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// A board: the choice piece whose values are its columns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// How a list (one of [`list_ways`]) or an item (one of
     /// [`item_ways`]) is shown.
     #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
@@ -447,7 +452,7 @@ fn area_schema(levels: usize) -> Value {
     let mut properties = json!({
         "list": {
             "type": "string",
-            "description": "A kind's id: this area lists its items. Reads as, show, of, via."
+            "description": "A kind's id: this area lists its items. Reads as, show, of, via, by."
         },
         "item": {
             "type": "string",
@@ -472,9 +477,9 @@ fn area_schema(levels: usize) -> Value {
         },
         "as": {
             "enum": ways,
-            "description": "How it is shown. A list: table, gallery, tree, timeline or graph \
-                            (a gallery when the kind has a picture, else a table). An item: \
-                            form or card (form)."
+            "description": "How it is shown. A list: table, gallery, tree, timeline, graph \
+                            or board (a gallery when the kind has a picture, else a table). An \
+                            item: form or card (form)."
         },
         "show": {
             "type": "array",
@@ -497,6 +502,11 @@ fn area_schema(levels: usize) -> Value {
         "title": {
             "type": "string",
             "description": "The area's tab title, under a tabs layout."
+        },
+        "by": {
+            "type": "string",
+            "description": "A list as a board: the name of the choice piece whose values are \
+                            its columns (the kind's only choice piece when left out)."
         }
     });
     match levels.checked_sub(1) {

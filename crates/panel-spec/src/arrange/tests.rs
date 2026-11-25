@@ -1321,12 +1321,12 @@ title: ' '
 layout: grid
 areas:
   - list: scene
-    as: board
+    as: wall
   - list: frame
     show: [picture]
     of: scene
   - item: frame
-    as: board
+    as: wall
     show: [picture, shot]
   - item: scene
   - list: beat
@@ -1354,11 +1354,11 @@ areas:
             "the arrangement needs a `title`, shown in its tab",
             "`layout: grid` is not a layout; use columns, rows or tabs",
             "areas[0]: no kind `scene`; the project has beat, frame",
-            "areas[0]: `as: board` is not a way to show a list; use table, gallery, tree, \
-             timeline or graph",
+            "areas[0]: `as: wall` is not a way to show a list; use table, gallery, tree, \
+             timeline, graph or board",
             "areas[1]: no kind `scene`; the project has beat, frame",
             "areas[1]: `frame` has no piece `picture`; it has beat, shot, image, order",
-            "areas[2]: `as: board` is not a way to show an item; use form or card",
+            "areas[2]: `as: wall` is not a way to show an item; use form or card",
             "areas[2]: `frame` has no piece `picture`; it has beat, shot, image, order",
             "areas[3]: no kind `scene`; the project has beat, frame",
             "areas[4]: an area is one thing, and this one is list and item; give each an area \
@@ -1791,7 +1791,7 @@ fn the_schema_takes_every_example_and_refuses_what_compiling_would() {
         json!({"id": "a", "title": "A", "layout": "rows", "areas": []})
     ));
     assert!(refused(
-        json!({"id": "a", "title": "A", "layout": "rows", "areas": [{"as": "board"}]})
+        json!({"id": "a", "title": "A", "layout": "rows", "areas": [{"as": "wall"}]})
     ));
     // Areas nest two levels, and no third.
     let nested = |inner: Value| {
@@ -2390,4 +2390,124 @@ fn a_document_s_rows_reach_its_view_as_a_least_and_a_most() {
     assert_eq!(given(json!({"min": 0})), json!({}));
     assert_eq!(given(json!({"tall": true})), json!({}));
     assert_eq!(given(json!(9)), json!({}));
+}
+
+/// Tasks that move through stages, with a priority beside the stage.
+fn tasks() -> ArrangeModel {
+    ArrangeModel {
+        kinds: vec![
+            kind(
+                "task",
+                "Task",
+                vec![
+                    text("title"),
+                    choice("stage", &["todo", "doing", "done"]),
+                    choice("priority", &["low", "high"]),
+                    text("owner"),
+                    field("estimate", DataType::Number { whole: false }),
+                    field("notes", DataType::LongText),
+                    field("order", DataType::Number { whole: true }),
+                ],
+            ),
+            kind(
+                "note",
+                "Note",
+                // Its `order` is no number: nothing to order cards by.
+                vec![
+                    text("heading"),
+                    choice("status", &["draft", "final"]),
+                    field("order", DataType::LongText),
+                ],
+            ),
+            kind("page", "Page", vec![text("title"), text("stage")]),
+        ],
+        ..ArrangeModel::default()
+    }
+}
+
+#[test]
+fn a_board_is_cards_in_columns_by_a_choice_piece_that_a_drag_sets() {
+    let board = arrangement(
+        "{id: tasks, title: Tasks, areas: [{list: task, as: board, by: stage}, {item: task}]}",
+    );
+    let spec = compiled(&board, &tasks());
+    let list = part(&spec, "task_list");
+    assert_eq!(list.component.as_deref(), Some("view.board"));
+    // Told to show nothing, a card has the kind's first two short pieces
+    // under its name, and never the piece the columns are, nor its place.
+    assert_eq!(
+        Value::Object(list.props.clone()),
+        json!({"by": "stage", "caption": "title", "fields": ["priority", "owner"],
+               "order": "order"})
+    );
+    assert_eq!(packs(list), ["ctl.select", "ctl.field_edit", "ctl.create"]);
+    assert_eq!(list.controllers[0].param_str("into"), Some("task"));
+    assert_eq!(list.controllers[1].params["fields"], json!(["stage"]));
+    // A board is no narrow list: it shares the row evenly.
+    assert_eq!(spec.layout.to_value()["split"]["ratio"], json!(0.5));
+
+    // The pieces it is told to show, the first two that fit on a card.
+    let told = arrangement(
+        "{id: tasks, title: Tasks, areas: [{list: task, as: board, by: priority, \
+         show: [title, notes, estimate, stage, owner]}]}",
+    );
+    let spec = compiled(&told, &tasks());
+    let list = part(&spec, "task_list");
+    assert_eq!(
+        Value::Object(list.props.clone()),
+        json!({"by": "priority", "caption": "title", "fields": ["estimate", "stage"],
+               "order": "order"})
+    );
+    // Nothing follows its pick, so it picks nothing; a drag still sets.
+    assert_eq!(packs(list), ["ctl.field_edit", "ctl.create"]);
+
+    // A kind with one choice piece needs no `by`, and one with nothing
+    // else short and no order has a card of its name alone.
+    let only = arrangement("{id: notes, title: Notes, areas: [{list: note, as: board}]}");
+    let spec = compiled(&only, &tasks());
+    assert_eq!(
+        Value::Object(part(&spec, "note_list").props.clone()),
+        json!({"by": "status", "caption": "heading"})
+    );
+    // `by` on any other list is left unread.
+    let table = arrangement("{id: notes, title: Notes, areas: [{list: note, by: nothing}]}");
+    let spec = compiled(&table, &tasks());
+    assert_eq!(
+        part(&spec, "note_list").component.as_deref(),
+        Some("view.table")
+    );
+}
+
+#[test]
+fn a_board_with_no_choice_piece_to_go_by_says_which_there_are() {
+    let wrong = |area: &str| {
+        let yaml = format!("{{id: b, title: B, areas: [{area}]}}");
+        problems(&arrangement(&yaml), &tasks())
+    };
+    assert_eq!(
+        wrong("{list: task, as: board}"),
+        [
+            "areas[0]: `as: board` needs `by:` naming the choice piece its columns are the values \
+          of; `task`'s choice pieces are stage, priority"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: task, as: board, by: owner}"),
+        [
+            "areas[0]: `by: owner` is a short text, and a board's columns are the values of a \
+          choice piece; `task`'s choice pieces are stage, priority"
+        ]
+    );
+    assert_eq!(
+        wrong("{list: task, as: board, by: phase}"),
+        ["areas[0]: `task` has no piece `phase`; `task`'s choice pieces are stage, priority"]
+    );
+    assert_eq!(
+        wrong("{list: page, as: board}"),
+        [
+            "areas[0]: `as: board` needs `by:` naming the choice piece its columns are the values \
+          of; `page`'s choice pieces are none: give it one (a status, a stage), or show it `as: \
+          table`"
+        ]
+    );
 }

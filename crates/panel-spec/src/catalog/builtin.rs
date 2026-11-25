@@ -454,6 +454,26 @@ pub fn components() -> Vec<ComponentSpec> {
             false,
         ),
         component(
+            "view.board",
+            "Items as cards in columns, one for each value of a choice field (by); with \
+             ctl.field_edit a card drags to another column, which sets the field",
+            records(),
+            object(
+                json!({
+                    "by": named("field", "The choice field whose values are the columns"),
+                    "caption": named("field", "The field each card is called by (default: its title)"),
+                    "fields": named_list("field", "The fields shown on each card, under its name"),
+                    "order": named(
+                        "field:number",
+                        "The number field the cards of a column are ordered by"
+                    )
+                }),
+                &["by"],
+            ),
+            &[],
+            true,
+        ),
+        component(
             "view.audio",
             "A sound, with its waveform",
             Shape::asset("audio/*"),

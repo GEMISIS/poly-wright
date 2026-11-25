@@ -76,6 +76,7 @@ fn sample(id: &str) -> Option<Sample> {
         "view.field_grid" | "view.item_card" => Sample::of(brand_item("logo")),
         "view.chart" | "view.diagram" | "view.graph" => Sample::of(brand_collection()),
         "view.agent_status" | "view.command" => Sample::of(brand_item("logo")),
+        "view.board" => Sample::of(brand_collection()).props(json!({"by": "type"})),
         "view.log" => Sample::of(ModelSlice::Log {
             entries: (1..=8)
                 .map(|seq| {

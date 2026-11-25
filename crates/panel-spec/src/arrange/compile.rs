@@ -24,6 +24,7 @@ use crate::spec::{
 };
 
 mod item;
+mod many;
 
 #[cfg(test)]
 pub(super) use item::make_label;
@@ -101,15 +102,18 @@ pub(super) enum ListWay {
     Tree,
     /// Anything else: the view takes no props.
     Plain,
+    /// Cards in columns, by a choice piece.
+    Board,
 }
 
 /// The ways a list may be shown, each with its view.
-pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 5] = [
+pub(super) const LIST_VIEWS: [(&str, (ListWay, &str)); 6] = [
     ("table", (ListWay::Table, "view.table")),
     ("gallery", (ListWay::Gallery, "view.gallery")),
     ("tree", (ListWay::Tree, "view.tree")),
     ("timeline", (ListWay::Plain, "view.lanes")),
     ("graph", (ListWay::Plain, "view.graph")),
+    ("board", (ListWay::Board, "view.board")),
 ];
 
 /// The ways an item's plain values may be shown, each with its view.
@@ -728,6 +732,17 @@ impl<'a> Build<'a> {
             }
             None => None,
         };
+        // A board's columns are a choice piece's values.
+        let by = match way {
+            Some((ListWay::Board, _)) => match many::board_by(kind, area.by.as_deref()) {
+                Ok(by) => Some(by),
+                Err(why) => {
+                    self.problem(at, why);
+                    None
+                }
+            },
+            _ => None,
+        };
         if self.problems.len() > before {
             return None;
         }
@@ -795,8 +810,17 @@ impl<'a> Build<'a> {
                 set("path", path.map(|piece| json!(piece.name)));
             }
             ListWay::Plain => {}
+            ListWay::Board => {
+                props.extend(
+                    by.into_iter()
+                        .flat_map(|by| many::board_props(kind, by, &shown)),
+                );
+            }
         }
         let mut controllers = vec![pack("ctl.select", [("into", Some(json!(selection)))])];
+        // Dragging a card to another column sets the piece.
+        controllers
+            .extend(by.map(|by| pack("ctl.field_edit", [("fields", Some(json!([by.name])))])));
         let (how, to) = linked.unzip();
         let made = format!("create {} {}", kind.id, to.clone().unwrap_or_default());
         if self.buttons.insert(made) {
@@ -834,7 +858,8 @@ impl<'a> Build<'a> {
         Some(Node {
             layout: Layout::Single(slot),
             title: plural(&kind.called()),
-            list: true,
+            // A board is as wide as what it stands beside.
+            list: way != ListWay::Board,
         })
     }
 

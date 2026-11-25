@@ -131,6 +131,7 @@ impl Demo {
                     id: kind.id.to_string(),
                     name: kind.name.clone(),
                     pieces: kind.pieces(),
+                    ..ArrangeKind::default()
                 })
                 .collect(),
             agents: self.agents.clone(),
@@ -370,6 +371,7 @@ fn movie(out: &Path) -> Result<()> {
         id: "frame-artist".to_owned(),
         name: "Frame artist".to_owned(),
         makes: vec![("frame".to_owned(), "image".to_owned())],
+        ..ArrangeAgent::default()
     });
     demo.item("beat", "the-date", json!({"name": "The date", "act": "setup", "status": "drafted", "order": 1,
         "summary": "Sam comes home to Mira, who lives on his wall screen. They plan a movie night.", "screenplay": SCENE}), &[])?;
@@ -402,6 +404,16 @@ fn movie(out: &Path) -> Result<()> {
                 {"list": "frame", "of": "beat", "as": "gallery"},
                 {"item": "frame", "show": ["image", "shot"]}
             ]})),
+        ],
+    ))?;
+    demo.panel(&arrangement(
+        "progress",
+        "Progress",
+        "Move each beat along as it is written.",
+        "columns",
+        vec![
+            area(json!({"list": "beat", "as": "board", "by": "status", "show": ["act"]})),
+            area(json!({"item": "beat", "show": ["summary"]})),
         ],
     ))?;
     demo.finish()
@@ -600,11 +612,13 @@ fn atlas(out: &Path) -> Result<()> {
         id: "photographer".to_owned(),
         name: "Photographer".to_owned(),
         makes: vec![("place".to_owned(), "photo".to_owned())],
+        ..ArrangeAgent::default()
     });
     demo.agents.push(ArrangeAgent {
         id: "scribe".to_owned(),
         name: "Scribe".to_owned(),
         makes: vec![("place".to_owned(), "notes".to_owned())],
+        ..ArrangeAgent::default()
     });
     demo.item("place", "arch", json!({"name": "The sea arch", "region": "north", "notes": "", "sightings": ["Seals", "A peregrine"]}), &[])?;
     demo.item("place", "harbour", json!({"name": "Old harbour", "region": "bay", "notes": "Park by the lifeboat station.", "sightings": []}), &[])?;
