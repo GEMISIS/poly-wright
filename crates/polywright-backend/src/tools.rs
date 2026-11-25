@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 mod batch;
 mod kind;
-mod proposal;
+mod suggest_panel;
 pub use batch::*;
 pub use kind::*;
-pub use proposal::*;
+pub use suggest_panel::*;
 
 /// Read a file inside the project.
 pub const READ_FILE: &str = "read_file";

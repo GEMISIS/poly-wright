@@ -132,7 +132,7 @@ fn a_patch_that_reworks_the_panel_is_refused_for_a_proposal() {
         .unwrap_err();
     assert_eq!(
         refused,
-        crate::proposals::rework_refused(
+        crate::designer_route::rework_refused(
             "shots",
             "its main part shows view.table in place of view.field_grid"
         )

@@ -427,10 +427,6 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
              `bestiary`."
         )
     );
-    let opened = h.all().into_iter().any(|event| {
-        matches!(event, Event::Proposal(polywright_core::worker::ProposalEvent::Listed(proposals)) if !proposals.is_empty())
-    });
-    assert!(!opened, "no proposal window");
     let slime = h
         .rig
         .store

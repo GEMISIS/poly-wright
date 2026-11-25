@@ -558,8 +558,6 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
-        // One building a proposal starts from its approved draft.
-        self.seed_build(&task, &args.constraints, &workdir, &mut graph);
         // The item writer proposes through them, within what its task
         // names.
         if args.specialist == polywright_agents::ITEM_WRITER_ID {
@@ -909,8 +907,6 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
-        // Once what it made is in the project, a proposal's build goes on.
-        self.build_ended(&record, &record.status, &result);
         let news = self.failed_task_news((live.caller.as_ref(), live.asked), &record, &checked);
         // A part that breaks its contract is sent for repair once what it
         // made is in the project.

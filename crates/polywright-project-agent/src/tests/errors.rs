@@ -275,7 +275,7 @@ fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
                  dispatch_specialist, follow_up_task, task_status, stop_task, message_task, run_job, \
                  create_specialist, check_capability, keep_attachment, save_item, copy_item, set_kind, set_panel, find_items, \
                  merge_items, place_output, read_panel, edit_panel, panel_versions, restore_panel, \
-                 report_bug, propose_structure, propose_panel, suggest_panel, mystery_tool";
+                 report_bug, propose_structure, suggest_panel, mystery_tool";
     let got = results(
         Rig::new(Vec::new()),
         vec![

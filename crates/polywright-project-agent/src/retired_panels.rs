@@ -5,7 +5,7 @@
 //! writes one with `set_panel`, the panel builder arranges one from a
 //! request ([`crate::panel_build`]), and every kind has one of its own.
 //! The way before that is retired: the proposal window and its Panel
-//! Proposer ([`crate::proposals`]), the panel designer
+//! Proposer (deleted), the panel designer
 //! ([`crate::designer`], [`crate::generate`]), setting a project up
 //! through its jobs to a gap review ([`crate::setup_flow`],
 //! [`crate::gaps`]), and the offer to update the panels for a new agent.
@@ -20,7 +20,6 @@
 //! |---|---|
 //! | accepts a new project's proposal | each kind gets its own panel ([`Service::own_panels`]); no jobs are worked out, no designer runs, nothing is reviewed |
 //! | dispatches or follows up the panel designer | refused, with what to call ([`DESIGNER_GONE`]) |
-//! | sends a proposal command (a build of PolyWright that still could) | refused, with what to do ([`PROPOSALS_GONE`]) |
 //! | opens a project that kept proposals | they stay on disk, unread; none is listed |
 //! | saves an agent after the project's jobs were worked out | no offer to update the panels |
 //!
@@ -34,7 +33,7 @@ use polywright_core::ConversationId;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::creation::CreationRecord;
 use polywright_core::kind::KindCatalog;
-use polywright_core::worker::{CreationStep, NoticeLevel, StepState, Subject};
+use polywright_core::worker::{CreationStep, StepState};
 
 use crate::generate::panels_label;
 use crate::service::Service;
@@ -46,11 +45,6 @@ pub(crate) const DESIGNER_GONE: &str = "The panel designer is no longer dispatch
     arrangement, or give a `request` (and `panel`, the id of the one to change) for the panel \
     builder. Nothing was started.";
 
-/// What a proposal command is told.
-pub(crate) const PROPOSALS_GONE: &str = "Panel proposals are no longer part of PolyWright. Ask \
-    for a panel with New panel, or in the chat: it is arranged from your words and shows there \
-    when it is made.";
-
 /// The Panels step's failure when a kind's own panel could not be made.
 pub(crate) const OWN_PANELS_FAILED: &str = "Some kinds have no panel of their own yet. Ask the \
     Project Agent for a panel of the kind once what kept it is fixed.";
@@ -60,14 +54,6 @@ impl Service {
     /// module docs.
     pub(crate) fn legacy_panels(&self) -> bool {
         self.catalog.legacy_panels
-    }
-
-    /// A proposal command came: say that proposals are gone, and what
-    /// to do instead, where the user is.
-    pub(crate) fn proposals_gone(&self) {
-        let current = self.state().current.clone().unwrap_or_default();
-        let subject = Subject::Conversation(current);
-        self.refuse_with(NoticeLevel::Warning, subject, PROPOSALS_GONE.to_owned());
     }
 
     /// The panels of the setup whose Project Agent conversation is `id`:

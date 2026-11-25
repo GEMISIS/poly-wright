@@ -1417,7 +1417,6 @@ pub(crate) fn catalog() -> AgentCatalog {
                 RESTORE_PANEL,
                 REPORT_BUG,
                 polywright_backend::tools::PROPOSE_STRUCTURE,
-                polywright_backend::tools::PROPOSE_PANEL,
                 polywright_backend::tools::SUGGEST_PANEL,
                 MYSTERY_TOOL,
             ]
@@ -1455,26 +1454,6 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CHECK_ENVIRONMENT,
                 CHECK_CAPABILITY,
                 PROPOSE_VERSION_CONTROL,
-            ]
-            .into_iter()
-            .map(tool)
-            .collect(),
-        },
-        panel_proposer: AgentDefinition {
-            id: "panel-proposer".to_string(),
-            name: "Panel Proposer".to_string(),
-            instructions: "You are the Panel Proposer.".to_string(),
-            tools: [
-                READ_FILE,
-                LIST_DIR,
-                SEARCH_FILES,
-                FIND_ITEMS,
-                READ_PANEL,
-                CHECK_ENVIRONMENT,
-                polywright_backend::tools::DESCRIBE_CATALOG,
-                polywright_backend::tools::SET_PROPOSAL,
-                polywright_backend::tools::DRAFT_PANEL,
-                polywright_backend::tools::DROP_PANEL,
             ]
             .into_iter()
             .map(tool)

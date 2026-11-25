@@ -6,11 +6,14 @@
 //! is filled with its panel's own view, look-only for that draw
 //! ([`panel_egui::PanelView::set_look_only`]): tabs, selections and
 //! scrolling work, what would edit or start something is drawn off, and of
-//! what its frame asks only the reads are sent on, as for a proposal's
-//! draft ([`super::draft::body`]).
+//! what its frame asks only the reads are sent on ([`body`]).
+
+use std::sync::Arc;
 
 use eframe::egui::{Ui, UiBuilder};
+use polywright_core::Command;
 
+use super::UiHost;
 use crate::screens::project::Ctx;
 use crate::theme::{Text, colors, radius};
 
@@ -35,7 +38,7 @@ pub(crate) fn fill(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             });
             continue;
         }
-        super::draft::body(&mut room, ctx, &preview.panel);
+        body(&mut room, ctx, &preview.panel);
         look_only(ctx, &preview.panel, false);
     }
 }
@@ -45,4 +48,50 @@ pub(crate) fn fill(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 fn look_only(ctx: &mut Ctx<'_>, id: &str, on: bool) -> bool {
     let page = ctx.panels.pages.get_mut(id);
     page.map(|page| page.view.set_look_only(on)).is_some()
+}
+
+/// Draw the panel whose page is under `id`, look-only: its view, with only
+/// what it reads asked of the worker.
+fn body(ui: &mut Ui, ctx: &mut Ctx<'_>, id: &str) {
+    let model = Arc::clone(&ctx.model.panels.model);
+    let pages = &mut ctx.panels.pages;
+    let page = pages
+        .get_mut(id)
+        .expect("a panel is drawn only once its page is known to be there");
+    let dark = ui.visuals().dark_mode;
+    if page.dark != Some(dark) {
+        page.view
+            .set_theme(crate::theme::panel::panel_theme_for(ui.visuals()));
+        page.dark = Some(dark);
+    }
+    let place = crate::sound::Place::Panel(id.to_owned());
+    let host = UiHost {
+        panel: id,
+        cache: &page.cache,
+        pictures: &page.pictures,
+        media: &page.media,
+        frames: &page.frames,
+        web_live: false,
+        live: &ctx.panels.live,
+        model: &model,
+        // Nothing runs from a look-only view, so no button of its has work
+        // going.
+        actions: &[],
+        tasks: &ctx.model.tasks.records,
+        sound: crate::sound::here(ui.ctx(), &place),
+    };
+    // What its frame asks beyond reading is left where it is: the view
+    // dropped what would act, and the rest (a state to save, an item to
+    // open) is not a look's.
+    let _ = page.view.show(ui, &host);
+    ctx.outbox
+        .extend(page.cache.take_wanted(id).map(Command::Panel));
+    ctx.outbox.extend(
+        page.pictures
+            .take_wanted(id)
+            .into_iter()
+            .chain(page.media.take_wanted())
+            .chain(page.frames.take_wanted())
+            .map(Command::Panel),
+    );
 }

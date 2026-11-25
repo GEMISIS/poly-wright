@@ -455,7 +455,7 @@ fn a_panel_change_the_user_asks_for_is_written_under_one_card() {
     let task = h.task_started();
     let request = h.rig.backend.started_task(&task);
     // The designer is told it changes the panel in place, by PolyWright.
-    assert_eq!(request.constraints, [crate::proposals::IN_PLACE]);
+    assert_eq!(request.constraints, [crate::designer_route::IN_PLACE]);
     let scope = context(&request, "scope");
     assert!(scope.contains("Existing panels you may change: tests."));
     assert!(scope.contains("New panels you may create: at most 0."));

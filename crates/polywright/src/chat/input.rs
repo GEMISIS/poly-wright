@@ -106,13 +106,6 @@ pub enum Input {
     },
     /// `/panel TEXT`: have a panel arranged for what TEXT asks.
     Panel(String),
-    /// `/proposal TEXT`: tell the proposer what to change in the latest
-    /// proposal.
-    Proposal(String),
-    /// `/build`: build the latest proposal's panel from its draft.
-    Build,
-    /// `/later`: set the latest proposal aside.
-    Later,
     /// A command used wrongly: how to use it.
     Usage(&'static str),
     /// A slash command that does not exist, by name.
@@ -213,9 +206,6 @@ pub fn parse(line: &str) -> Input {
         "report" => report(rest),
         "run" => run_job(rest),
         "panel" => Input::Panel(rest.to_string()),
-        "proposal" => Input::Proposal(rest.to_string()),
-        "build" => Input::Build,
-        "later" => Input::Later,
         other => Input::Unknown(other.to_string()),
     }
 }
@@ -478,9 +468,6 @@ mod tests {
                 Input::Panel("a place to tune".into()),
             ),
             ("/panel", Input::Panel(String::new())),
-            ("/proposal bigger map", Input::Proposal("bigger map".into())),
-            ("/build", Input::Build),
-            ("/later", Input::Later),
             (
                 "/retarget notes/a",
                 Input::Retarget {

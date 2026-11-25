@@ -1,30 +1,22 @@
-//! Which way a panel request goes, held in code rather than left to the
-//! Project Agent's judgement: a new panel, and a change that reworks one,
-//! is agreed with the user as a proposal; only a small change is made in
-//! place.
+//! Which way a request to the retired panel designer goes, held in code
+//! rather than left to the Project Agent's judgement; only a small change
+//! is made in place.
 //!
-//! - `propose_panel` ([`Service::propose_panel`]) opens the proposal, with
-//!   the user's own words and what the Project Agent passed on.
 //! - `edit_panel` is refused a change that reworks the panel
 //!   ([`reworked`], read off the two specs by [`panel_spec::delta`]).
 //! - The Project Agent is refused a panel designer task that makes a new
-//!   panel ([`Service::routed`]): the designer builds what a proposal
-//!   agreed, and what PolyWright itself starts (a setup's panels, a
-//!   proposal's build), neither of which is dispatched by a model's call.
+//!   panel ([`Service::routed`]): the designer builds only what
+//!   PolyWright itself starts (a setup's panels), which no model's call
+//!   dispatches.
 //!   One that names a panel that exists runs in place ([`IN_PLACE`]): it
 //!   adds no panel, and its writes may not rework one
 //!   (`context_mcp::in_place`).
 
-use std::sync::Arc;
-
 use panel_spec::catalog::Catalog;
-use polywright_backend::tools::{DispatchArgs, ProposePanelArgs};
-use polywright_core::ConversationId;
+use polywright_backend::tools::DispatchArgs;
 use serde_json::Value;
 
-use crate::context;
 use crate::service::Service;
-use crate::turn::conversation;
 
 /// Why the Project Agent's dispatch of the panel designer is refused.
 pub(crate) const DESIGNER_REFUSED: &str = "The panel designer isn't dispatched for a new panel: \
@@ -78,32 +70,7 @@ impl Service {
         args.constraints.push(IN_PLACE.to_owned());
         Ok(args)
     }
-
-    /// propose_panel: open a proposal for the panel the user asked for in
-    /// the conversation `id`, with their own words there and what the
-    /// Project Agent passed on. Answers at once: the proposer takes it from
-    /// here, in the proposal's own conversation.
-    pub(crate) fn propose_panel(
-        self: &Arc<Self>,
-        id: &ConversationId,
-        args: &ProposePanelArgs,
-    ) -> Result<String, String> {
-        let words = context::requests(&conversation(&mut self.state(), id).records).latest;
-        let mut passed = format!("What they want it for: {}", args.goal.trim());
-        if let Some(findings) = args.findings.as_deref().map(str::trim) {
-            passed.push_str(&format!("\nWhat it found: {findings}"));
-        }
-        let panel = args.panel.clone().filter(|panel| !panel.trim().is_empty());
-        let what = match &panel {
-            Some(panel) => format!("a rework of the panel \"{panel}\""),
-            None => "a new panel".to_owned(),
-        };
-        self.begin_proposal(Some(id.clone()), &words, panel, Some(&passed), false)?;
-        Ok(format!(
-            "Opened a proposal for {what}. The Panel Proposer is working it out with the user in \
-             the proposal's own window, and nothing is built until they press Build it. Say so \
-             in a sentence and leave the panel to it: don't describe the panel or ask about it \
-             yourself."
-        ))
-    }
 }
+
+#[cfg(test)]
+mod tests;

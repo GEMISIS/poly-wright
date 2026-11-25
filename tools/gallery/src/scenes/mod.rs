@@ -18,7 +18,7 @@
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
 //! | `components_paint.rs` | the components that show a file, as a kind's own panel draws them: a tile map painted and looked at, a picture edited and looked at, each not made yet | panels |
-//! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems, a part out of date | panels |
+//! | `panels.rs` | whole panels: New panel's dialog, Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems, a part out of date | panels |
 //! | `catalog.rs` | one scene per catalog view, with the packs it wears | panels |
 //! | `states.rs` | empty, error, disabled, refused, stale and pending states | panels |
 //! | `buttons.rs` | panels' buttons with their live state: Run, Regenerate, a header row, a header over tabs, a two-button build panel | panels |
@@ -67,7 +67,6 @@ mod onboarding;
 mod panels;
 mod permissions;
 mod project;
-mod proposal;
 mod report;
 mod saved_agents;
 mod settings;
@@ -198,7 +197,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(report::scenes());
     scenes.extend(onboarding::scenes());
     scenes.extend(permissions::scenes());
-    scenes.extend(proposal::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
     scenes.extend(components_paint::scenes());

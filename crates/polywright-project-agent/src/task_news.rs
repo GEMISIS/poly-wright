@@ -36,8 +36,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use polywright_backend::tools::{
-    CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, PROPOSE_PANEL, PROPOSE_PROJECT,
-    PROPOSE_STRUCTURE,
+    CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, PROPOSE_PROJECT, PROPOSE_STRUCTURE,
 };
 use polywright_core::ConversationId;
 use polywright_core::task::{TaskRecord, TaskStatus};
@@ -80,13 +79,12 @@ const SETUP_CALLS: &str = "setup-";
 /// propose what starts one when accepted (the project's scaffolder, the
 /// first step's panels). `run_job` is not here: it refuses every turn the
 /// user's own words did not begin.
-pub(crate) const STARTS_TASKS: [&str; 6] = [
+pub(crate) const STARTS_TASKS: [&str; 5] = [
     DISPATCH_SPECIALIST,
     FOLLOW_UP_TASK,
     CREATE_SPECIALIST,
     PROPOSE_PROJECT,
     PROPOSE_STRUCTURE,
-    PROPOSE_PANEL,
 ];
 
 /// What a tool of [`STARTS_TASKS`] answers in a turn begun by news of a

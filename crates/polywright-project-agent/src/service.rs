@@ -667,7 +667,6 @@ impl Service {
                 self.send_attached(&conversation, text, None, Some(file), attachments);
             }
             Command::Panel(command) => self.panel(command),
-            Command::Proposal(command) => self.proposal_command(command),
             Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
             Command::UndoEntry { seq, force } => {
                 self.spawn(Box::new(move |service| service.undo_entry(seq, force)));
@@ -692,12 +691,15 @@ impl Service {
     /// The agent a conversation of `kind` runs.
     pub(crate) fn agent(&self, kind: ConversationKind) -> &AgentDefinition {
         match kind {
-            ConversationKind::ProjectAgent => &self.catalog.project_agent,
+            // A conversation of the retired Panel Proposer is started by
+            // nothing any more, and is the Project Agent's if one is read.
+            ConversationKind::ProjectAgent | ConversationKind::PanelProposal => {
+                &self.catalog.project_agent
+            }
             ConversationKind::Creator(CreatorMode::NewProject) => &self.catalog.project_creator,
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
                 &self.catalog.existing_project_creator
             }
-            ConversationKind::PanelProposal => &self.catalog.panel_proposer,
         }
     }
 

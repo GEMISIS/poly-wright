@@ -69,7 +69,7 @@ pub(crate) struct Scope {
     /// read-only context.
     pub(crate) existing: BTreeSet<String>,
     /// Whether it changes `panels` in place, reworking none
-    /// ([`crate::proposals::IN_PLACE`]).
+    /// ([`crate::designer_route::IN_PLACE`]).
     pub(crate) in_place: bool,
 }
 
@@ -196,10 +196,10 @@ impl Service {
         }
         // A task the Project Agent dispatched changes panels in place:
         // PolyWright's own line saying so names no panel.
-        let in_place = texts.contains(&crate::proposals::IN_PLACE);
+        let in_place = texts.contains(&crate::designer_route::IN_PLACE);
         let words: BTreeSet<String> = texts
             .iter()
-            .filter(|text| **text != crate::proposals::IN_PLACE)
+            .filter(|text| **text != crate::designer_route::IN_PLACE)
             .flat_map(|text| {
                 text.to_lowercase()
                     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))

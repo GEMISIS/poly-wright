@@ -356,6 +356,12 @@ fn tunes() -> crate::model::Model {
 /// The panels' scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
+        // New panel asks what the panel is for.
+        Scene::script("new-panel-asking", |stage| {
+            kit::open(stage, crate::studio::model(), &[BRAND]);
+            stage.click("New panel");
+            stage.settle();
+        }),
         Scene::script("panel-music-statuses", |stage| {
             kit::open(stage, tunes(), &[MUSIC]);
         }),

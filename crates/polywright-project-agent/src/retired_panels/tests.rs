@@ -9,7 +9,7 @@ use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskStatus;
-use polywright_core::worker::{CreationProgress, Event, ProposalCommand, SetupPause};
+use polywright_core::worker::{CreationProgress, Event, SetupPause};
 use serde_json::json;
 
 use super::*;
@@ -209,7 +209,7 @@ fn a_setup_read_back_makes_its_panels_only_once_continued() {
 }
 
 #[test]
-fn the_panel_designer_is_not_dispatched_and_proposals_are_gone() {
+fn the_panel_designer_is_not_dispatched_and_no_panel_update_is_offered() {
     let unit = handed_over();
     let dispatch = |specialist: &str| -> DispatchArgs {
         serde_json::from_value(dispatch_args(specialist)).unwrap()
@@ -220,27 +220,14 @@ fn the_panel_designer_is_not_dispatched_and_proposals_are_gone() {
     );
     assert!(unit.service.routed(dispatch("coder")).is_ok());
 
-    // A proposal command opens nothing, and says what to do instead.
+    // No offer to update the panels is made.
     unit.events();
-    unit.service.proposal_command(ProposalCommand::Start {
-        words: "A board".to_owned(),
-        reworks: None,
-    });
-    let events = unit.events();
-    let said = events
-        .iter()
-        .any(|event| matches!(event, Event::Notice { text, .. } if text == PROPOSALS_GONE));
-    assert!(said, "{events:?}");
-    let kept = crate::proposals::Proposals::new(&unit.rig.project.root);
-    assert!(kept.all().is_empty());
-    // The proposals a project kept are not read, and none is listed.
-    unit.service.list_proposals();
     unit.service.offer_panel_update();
-    let listed = unit
+    let offered = unit
         .events()
         .into_iter()
-        .any(|event| matches!(event, Event::Proposal(_) | Event::MessageAdded { .. }));
-    assert!(!listed);
+        .any(|event| matches!(event, Event::MessageAdded { .. }));
+    assert!(!offered);
 }
 
 #[test]

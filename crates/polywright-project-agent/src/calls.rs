@@ -22,10 +22,6 @@ use polywright_backend::tools::{
 use polywright_backend::tools::{
     COPY_ITEM, CopyItemArgs, SET_KIND, SET_PANEL, SetKindArgs, SetPanelArgs,
 };
-use polywright_backend::tools::{
-    DESCRIBE_CATALOG, DRAFT_PANEL, DROP_PANEL, DescribeCatalogArgs, DraftPanelArgs, DropPanelArgs,
-    PROPOSE_PANEL, ProposePanelArgs, SET_PROPOSAL, SetProposalArgs,
-};
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{
@@ -214,23 +210,9 @@ impl Service {
                 .map(|_| Some(self.check_environment())),
             PROPOSE_VERSION_CONTROL => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_version_control(id, &call.id, args)),
-            PROPOSE_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: ProposePanelArgs| self.propose_panel(id, &args))
-                .map(Some),
             polywright_backend::tools::SUGGEST_PANEL => tools::parse(name, args, schema)
                 .and_then(|args| self.suggest_panel(&args))
                 .map(Some),
-            SET_PROPOSAL => tools::parse(name, args, schema)
-                .and_then(|args: SetProposalArgs| self.set_proposal(id, args))
-                .map(Some),
-            DROP_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: DropPanelArgs| self.drop_panel(id, &args))
-                .map(Some),
-            DRAFT_PANEL => tools::parse(name, args, schema)
-                .and_then(|args: DraftPanelArgs| self.draft_panel(id, &args))
-                .map(Some),
-            DESCRIBE_CATALOG => tools::parse::<DescribeCatalogArgs>(name, args, schema)
-                .map(|_| Some(panel_spec::catalog::describe_catalog().to_string())),
             _ => Err(unknown_tool(name, agent)),
         }
     }
