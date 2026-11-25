@@ -60,3 +60,18 @@ fn a_frame_that_is_the_one_before_again_is_said_with_the_frame_it_repeats() {
         "draw idle frame 3 again in its own pose, moved on from frame 2"
     );
 }
+
+#[test]
+fn a_finding_about_a_tile_names_it_and_a_repair_s_pictures_are_read_from_its_checks() {
+    assert_eq!(tile_pointer(7), "/drawn/tiles/7");
+    assert_eq!(tile_at("tile_sheet@1 /drawn/tiles/7"), Some(7));
+    assert_eq!(tile_at("tile_sheet@1 /drawn/tiles/seven"), None);
+    assert_eq!(tile_at("tile_sheet@1 the whole file"), None);
+    // A sprite's frames by state and number; a set's tiles under no state.
+    let diffs = [
+        diff("sprite_animation@1 /drawn/frames/run/4"),
+        diff("sprite_animation@1 /states"),
+        diff("tile_sheet@1 /drawn/tiles/2"),
+    ];
+    assert_eq!(redo(&diffs), [("run".to_owned(), 4), (String::new(), 2)]);
+}

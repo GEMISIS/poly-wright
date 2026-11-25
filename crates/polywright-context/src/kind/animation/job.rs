@@ -91,6 +91,9 @@ pub struct AnimationAsk {
     /// state and number from 1, drawn again, keeping the key pose and
     /// every other frame. It is what the repair of frames landing measured
     /// as wrong asks for; a frame the state doesn't have is passed over.
+    /// The repair of a tile sheet's tiles is asked the same way, each tile
+    /// by its number under no state ([`crate::kind::pieces::PiecesJob::only`]):
+    /// a dispatch has no other word for "these pictures of the part".
     #[serde(skip)]
     pub redo: Vec<(String, u32)>,
 }

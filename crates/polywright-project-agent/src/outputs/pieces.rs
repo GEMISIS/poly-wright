@@ -19,6 +19,14 @@
 //! once, at the part's file, exactly the spec's grid. The tiles' names are
 //! the spec's, which named the pieces, so nothing is learnt from the run.
 //!
+//! A cell of at most [`SMALL_TILE`] pixels is cut as pixel art whatever the
+//! spec says, and a pixel-art sheet is given one palette across its tiles
+//! ([`tiles::one_palette`]). The set is then measured as it is kept
+//! ([`tiles::check`]): a tile drawn now that is nearly empty, mostly half
+//! see-through, one flat color, or that does not meet the tile it is named
+//! beside is a finding, so the part's agent is sent to draw that tile
+//! again, and no other, into the sheet ([`crate::mend`]).
+//!
 //! The staging folder is removed, so only the part's files land; a task
 //! that didn't succeed has it removed too ([`clear`]).
 
@@ -28,10 +36,14 @@ use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::ImageSpec;
-use polywright_core::kind::pieces::{Piece, PieceShape, PiecesJob, STAGING, Sheet};
+use polywright_core::kind::pieces::{Piece, PieceShape, PiecesJob, SMALL_TILE, STAGING, Sheet};
 
-use super::{Landing, STILL_FORMATS, cutout, draw, piece_fitted, piece_to_fit, record, redraw};
-use panel_spec::contract;
+use super::{
+    Landing, STILL_FORMATS, cutout, draw, piece_fitted, piece_to_fit, pixels, record, redraw, tiles,
+};
+use crate::mend::{Checked, Finding};
+use panel_spec::contract::tile_sheet::SheetSpec;
+use panel_spec::contract::{self, ContractError};
 use polywright_core::files;
 use polywright_core::kind::contracts::files::check_pieces;
 
@@ -79,7 +91,8 @@ impl Packing {
             width,
             height,
             alpha: spec.is_some_and(|spec| spec.alpha),
-            pixel_art: spec.is_some_and(|spec| spec.pixel_art),
+            // A cell this small is pixel art, said or not.
+            pixel_art: spec.is_some_and(|spec| spec.pixel_art) || width.max(height) <= SMALL_TILE,
         };
         Self {
             sheet,
@@ -101,6 +114,29 @@ impl Packing {
             i64::from(top),
         );
         Ok(())
+    }
+
+    /// What is wrong with the tiles `spec` names, as the sheet holds them
+    /// now ([`tiles::check`]).
+    fn measured(&self, spec: &SheetSpec) -> Vec<ContractError> {
+        let (width, height) = self.sheet.tile;
+        let cells: Vec<tiles::Tile<'_>> = spec
+            .tiles
+            .iter()
+            .zip(1..)
+            .map(|(tile, n)| {
+                let (left, top) = self.sheet.cell(n);
+                let cell = image::imageops::crop_imm(&self.pixels, left, top, width, height);
+                tiles::Tile {
+                    n,
+                    name: &tile.name,
+                    shape: tile.shape,
+                    look: &tile.look,
+                    pixels: cell.to_image(),
+                }
+            })
+            .collect();
+        tiles::check(&cells)
     }
 
     /// The sheet as a PNG.
@@ -128,6 +164,7 @@ impl crate::service::Service {
         landing: &Landing<'_>,
         (job, key): (&PiecesJob, &ItemKey),
         notes: &mut Vec<String>,
+        checked: &mut Checked,
     ) -> Option<Landed> {
         let dir = &landing.workspace.dir;
         let drawn = drawn(dir, job, notes);
@@ -187,7 +224,17 @@ impl crate::service::Service {
                 Err(problem) => notes.push(format!("{called} wasn't kept: {problem}")),
             }
         }
-        if let Some(packing) = packing.filter(|_| !placed.is_empty()) {
+        let mut measured = Vec::new();
+        if let Some(mut packing) = packing.filter(|_| !placed.is_empty()) {
+            // A pixel-art set keeps one palette across its tiles, and is
+            // measured as it is kept.
+            if packing.spec.pixel_art {
+                let most = tiles::colors_for(job.count as usize);
+                tiles::one_palette(&mut packing.pixels, most);
+            }
+            let (kind, fields) = (job.kind.as_str(), &item.fields);
+            let named = landing.catalog.sheet_spec(kind, &job.slot, fields).ok();
+            measured = named.map_or_else(Vec::new, |(spec, _)| packing.measured(&spec));
             let path = packing.path.clone();
             let written = packing
                 .encoded()
@@ -221,6 +268,45 @@ impl crate::service::Service {
                 contract::lines(&errors)
             ));
         }
+        // Of a sheet's tiles, those drawn now that were found wrong, and
+        // those a repair was sent to draw again and didn't.
+        let now: Vec<String> = placed
+            .iter()
+            .map(|piece| pixels::tile_pointer(piece.n))
+            .collect();
+        measured.retain(|error| now.contains(&error.pointer));
+        if landing.plan.repairing.is_some() {
+            let last = self.repairs().get(&key, &job.slot);
+            let last = last.map(|repair| repair.last_diffs()).unwrap_or_default();
+            measured.extend(pixels::carried(&last, &|pointer| {
+                now.iter().any(|drawn| drawn == pointer)
+            }));
+        }
+        let found = match (job.sheet.is_some(), measured.len()) {
+            (false, _) => String::new(),
+            (true, 0) => {
+                checked.sound.push((key.clone(), job.slot.clone()));
+                String::new()
+            }
+            (true, wrong) => {
+                let said = crate::data_parts::said(&format!("{key}'s {}", job.slot), &measured);
+                notes.push(format!(
+                    "{key}'s {} doesn't hold to its contract yet:\n{said}",
+                    job.slot
+                ));
+                let sheet = item.parts.iter().find(|part| part.slot == job.slot);
+                checked.findings.push(Finding {
+                    item: key.clone(),
+                    slot: job.slot.clone(),
+                    errors: std::mem::take(&mut measured),
+                    file: None,
+                    sha256: sheet.map(|part| part.blob.sha256.clone()),
+                });
+                format!(
+                    " {wrong} of its tiles were found wrong, and are sent back to be drawn again."
+                )
+            }
+        };
         let planned = job.pieces.len();
         let missing: Vec<String> = job
             .pieces
@@ -247,7 +333,7 @@ impl crate::service::Service {
         let count = placed.len();
         record(landing, key.clone(), item, notes).then(|| Landed {
             line: format!(
-                "Kept as {key}: {count} of the {planned} pieces planned ({}).{short}",
+                "Kept as {key}: {count} of the {planned} pieces planned ({}).{short}{found}",
                 placed.join(", ")
             ),
             placed: count,

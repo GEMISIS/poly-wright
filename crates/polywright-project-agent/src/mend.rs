@@ -986,11 +986,13 @@ impl Service {
         args.repairing = Some(repair.asked.clone());
         args.file = file;
         // After a change, never the whole part again ([`crate::animate`]).
-        let redo: Vec<(String, u32)> = diffs
-            .iter()
-            .filter_map(|diff| crate::outputs::pixels::frame_at(&diff.check))
-            .collect();
+        let redo = crate::outputs::pixels::redo(&diffs);
+        let again = (spec.is_none() && !redo.is_empty()).then(|| AnimationAsk {
+            redo: redo.clone(),
+            ..AnimationAsk::default()
+        });
         let ask = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref(), redo));
+        let ask = ask.or(again);
         args.animation = self.repair_ask(record, repair, ask)?;
         let conversation: ConversationId = record
             .conversation

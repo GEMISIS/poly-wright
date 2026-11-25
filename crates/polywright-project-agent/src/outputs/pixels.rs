@@ -5,8 +5,8 @@
 //! Each is a [`ContractError`] like any other, so it goes to the part's
 //! agent through the same repair loop ([`crate::mend`]) and ends, when it
 //! can't be fixed, in the same report to whoever asked. Its pointer names
-//! the picture ([`frame_pointer`]), so the repair draws that picture again
-//! and nothing else ([`frame_at`]).
+//! the picture ([`frame_pointer`], [`tile_pointer`]), so the repair draws
+//! that picture again and nothing else ([`frame_at`], [`tile_at`]).
 
 use panel_spec::contract::ContractError;
 
@@ -15,8 +15,34 @@ use crate::mend::RepairDiff;
 /// How the pointer of a finding about one frame begins.
 const FRAME_LEAD: &str = "/drawn/frames/";
 
+/// How the pointer of a finding about one tile of a set begins.
+const TILE_LEAD: &str = "/drawn/tiles/";
+
+/// The pointer of a finding about tile `n` (from 1) of a set.
+pub(crate) fn tile_pointer(n: u32) -> String {
+    format!("{TILE_LEAD}{n}")
+}
+
+/// The tile `check` (a repair's check, which ends with its pointer) is
+/// about, by number; `None` when it is about no one tile.
+pub(crate) fn tile_at(check: &str) -> Option<u32> {
+    let (_, n) = check.split_once(TILE_LEAD)?;
+    n.parse().ok()
+}
+
 /// How the pointer of every finding made here begins.
 const LEAD: &str = "/drawn/";
+
+/// The pictures `diffs`, what a part was found lacking, name to draw
+/// again: a sprite's frames by state and number, a set's tiles by number
+/// under no state.
+pub(crate) fn redo(diffs: &[RepairDiff]) -> Vec<(String, u32)> {
+    let named = |diff: &RepairDiff| {
+        let tile = tile_at(&diff.check).map(|n| (String::new(), n));
+        frame_at(&diff.check).or(tile)
+    };
+    diffs.iter().filter_map(named).collect()
+}
 
 /// The findings among `last`, what a part's last attempt was found
 /// lacking, that are about a picture (a frame, by its pointer) the repair

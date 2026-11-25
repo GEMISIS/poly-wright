@@ -718,3 +718,5 @@ fn a_file_of_no_piece_the_set_holds_is_said_extra_when_pieces_land() {
     assert!(set.contains("another picture of \"title\""), "{set}");
     assert!(!set.contains("found none"), "{set}");
 }
+
+mod sheet_checks;
