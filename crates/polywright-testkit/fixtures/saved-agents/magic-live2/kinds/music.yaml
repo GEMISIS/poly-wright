@@ -1,0 +1,27 @@
+id: music
+name: Music Track
+description: ""
+fields:
+  properties:
+    name:
+      type: string
+    notes:
+      format: textarea
+      type: string
+  type: object
+  x-order:
+    - name
+    - notes
+    - audio
+parts:
+  - name: audio
+    accepts:
+      - "audio/*"
+    many: false
+    description: ""
+    contract: "audio@1"
+    spec:
+      loop: true
+layout:
+  folder: music
+  file: "{id}-{slot}.{ext}"

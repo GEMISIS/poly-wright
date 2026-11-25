@@ -1,0 +1,27 @@
+id: tileset
+name: Tile Set
+description: ""
+fields:
+  properties:
+    name:
+      type: string
+    notes:
+      format: textarea
+      type: string
+  type: object
+  x-order:
+    - name
+    - notes
+    - sheet
+parts:
+  - name: sheet
+    accepts:
+      - "image/*"
+    many: false
+    description: ""
+    contract: "tile_sheet@1"
+    spec:
+      tile_size: 16
+layout:
+  folder: tileset
+  file: "{id}-{slot}.{ext}"

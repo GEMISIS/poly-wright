@@ -390,6 +390,7 @@ pub(crate) fn agent(id: &str, built_in: bool) -> polywright_core::specialist::Ag
         status: None,
         stages: Vec::new(),
         installed: None,
+        update: None,
     }
 }
 

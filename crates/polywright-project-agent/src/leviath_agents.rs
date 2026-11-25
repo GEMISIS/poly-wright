@@ -125,6 +125,7 @@ fn summary(agent: &BlueprintAgent, copy: LeviathCopy) -> AgentSummary {
         status: None,
         stages: Vec::new(),
         installed: Some(copy),
+        update: None,
     }
 }
 

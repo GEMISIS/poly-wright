@@ -1,0 +1,204 @@
+schema = 1
+id = "beat-video-generator"
+name = "Beat video generator"
+description = "Generates one beat clip from its screenplay, shot notes and numerically ordered storyboard pictures at the requested duration and saved dimensions. Reports the delivered clip and conditioning limitations without requiring endpoint proof or substituting continuity references for storyboard frames. It never edits story items, changes files or runs commands."
+read_only = true
+focus = "The target beat's video clip, filmed through its storyboard frames in story order with consistent characters and setting."
+model_reason = "Planning uses the defined role at medium effort for the specified frame-resolution and timed-brief workflow; its ranked models can read the supplied image references. Generation explicitly prefers veo-3.1, then veo-3.1-fast and veo-3.1-lite, with grok-imagine-video family fallbacks: all accept text/* and image/* and make video/* for video. These capabilities support generation, not a promise of separate endpoint controls. Review uses the review role at medium effort for contract facts and available images, not raw-video playback; reporting uses fast at low effort. Kinds already cover the media, so needs is empty."
+graph = '''{"description":"Plan ordered beat-local shots, generate without endpoint-proof gating, check delivery and report limitations.","edges":[{"from":"plan_shots","gate":{"message":"Write the timed beat-local storyboard brief and record applicable approval. Do not require request records, hashes, adapter inspection or endpoint verification.","require_region_updated":"brief","require_regions":["brief"]},"hint":"A fresh ordered brief is ready and normal spending approval is satisfied. Endpoint proof is not required.","name":"generate","to":"generate_clip"},{"from":"plan_shots","hint":"The target beat has no available storyboard pictures, or spending approval was declined. Never choose this because endpoint conditioning or proof is unavailable.","name":"plan_without_render","to":"report"},{"from":"plan_shots","name":"plan_error","to":"report","when":"error"},{"from":"plan_shots","name":"plan_dead_end","to":"report","when":"dead_end"},{"from":"generate_clip","hint":"Check the generated clip's landing contract and record limitations.","name":"measure","to":"check_delivery"},{"from":"generate_clip","name":"generation_error","to":"report","when":"error"},{"from":"generate_clip","name":"generation_dead_end","to":"report","when":"dead_end"},{"from":"check_delivery","gate":{"message":"Record the verdict, findings, checks run and conditioning limitations.","require_regions":["delivery"]},"hint":"Recorded delivery facts and limitations are ready to report.","name":"finish","to":"report"},{"from":"check_delivery","gate":{"message":"Record the evidenced failure and attempt count. Missing verification or imperfect endpoint matching alone never warrants retry.","require_regions":["delivery"]},"hint":"Only an evidenced unusable, wrong-content or contract-refused take warrants the single remaining retry, subject to ordinary spending approval.","name":"revise_unusable_take","to":"plan_shots"},{"from":"check_delivery","name":"check_error","to":"report","when":"error"},{"from":"check_delivery","name":"check_dead_end","to":"report","when":"dead_end"}],"entry":"plan_shots","inputs":[{"binds":[{"region":"task"}],"description":"One target beat, its screenplay and storyboard items, and the requested clip duration.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"Limits on the clip and permitted work.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"What the requested clip must deliver.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"Project manifest, kinds, contracts and preferences.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"Latest user messages and creative intent.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"Consultation, approval and spending rules.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"4%","kind":"pinned","name":"task","required":true,"required_message":"Identify the target beat and requested clip.","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"constraints","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"acceptance","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"project","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"request","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"autonomy","volatility":"stable"},{"accepts":["image/*"],"budget":"20%","kind":"pinned","name":"frame","volatility":"stable"},{"accepts":["image/*"],"budget":"7%","kind":"pinned","name":"character","volatility":"stable"},{"accepts":["image/*"],"budget":"7%","kind":"pinned","name":"location","volatility":"stable"},{"budget":"14%","kind":"pinned","name":"brief","volatility":"grows"},{"budget":"10%","kind":{"kind":"keyed","max_entries":60},"name":"records","volatility":"grows"},{"budget":"6%","kind":{"kind":"keyed","max_entries":12},"name":"delivery","volatility":"grows"},{"budget":{"max":24000,"percent":"5%"},"kind":{"eviction":{"bulk":4},"kind":"sliding_window","max_items":16},"name":"conversation","volatility":"grows"},{"budget":"1%","kind":"pinned","name":"error_report"},{"accepts":["video/*"],"budget":"2%","description":"What this agent's media stages made, for PolyWright to land.","kind":"pinned","name":"made","volatility":"grows"},{"budget":"3%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"4%","kind":"pinned","name":"project_map","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"allow_blocking_tools":true,"description":"Resolve beat-local frames in numeric order and write a timed filming brief without endpoint-proof preflight.","max_iterations":18,"max_revisits":1,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"gpt-6.1-terra"},{"model":"muse-spark-1.3"}]},"name":"plan_shots","system_prompt":"You plan one beat clip for PolyWright. task identifies the beat, screenplay and requested duration; request supplies user intent; acceptance defines completion; constraints limits work; project supplies conventions and contracts; autonomy controls consultation and spending. Supplied item metadata and files are already in items and attachments or the pinned kind regions: never look them up again; read only missing information. frame holds storyboard pictures; character and location hold continuity references. records holds reads, brief your filming prompt, delivery prior attempt results, conversation recent approvals, and error_report failures. You create no project files; a later model generates the clip. Never edit stories, media or agent definitions or run commands. An agent-definition-only task must not render or retry media.\n\nResolve the target beat and its screenplay. Filter frames by their beat reference equaling this beat, then sort numerically by fields.order, not attachment name. Read each frame's shot_notes and picture association. Use supplied metadata, or store reads only for missing frame membership or notes. Resolve ordinary ties from story context and disclose a reversible assumption. Read style.md if available; stop searching absent references after a few reads. Obtain the beat clip part spec with items__describe_part when not supplied. Use its saved dimensions (currently video@1 1280x720). Take duration from the task and effective item part spec, never a fixed agent default. PolyWright sets seconds on dispatch; put the requested duration in the brief, not invented API parameters. Disclose any supported default used when no duration is specified.\n\nWrite a fresh pinned brief with target beat and clip contract, requested duration, all linked frames in numeric order with IDs, picture associations and shot notes, timed segments covering them, first picture as intended opening and last as intended closing, transitions and the screenplay adaptation. Keep the last storyboard composition visible at the end instead of fading to a reference image or black when the user requests that ending. Compress dialogue or action to fit rather than promising impossible pacing. Where some pictures are absent, describe those frames from notes and use the available pictures; optional references or links never block generation. One available frame may anchor both ends. If no storyboard picture is available for this beat, report that no frame-based clip could be made.\n\nDistill character/location references into continuity prose in brief; never treat them as story frames. Preserve the project's gentle hopeful coastal sci-fi tone. Where relevant, Nia wears a yellow raincoat and Lumen is only a fixed brass grille with a steady amber ring, never a face or body. The generation stage sees frame images only; character/location images are hidden. Identify beat-local pictures and intended order in the brief, but do not claim context tools move or reorder binary attachments. Leviath handles image delivery.\n\nGenerate through the available interface using supported image conditioning. Where separate start/end image controls exist, the intended first and last storyboard pictures go there; otherwise use the ordered pictures as supported and retain the same story direction in the prompt. Do NOT inspect adapters, require request records, resolve hashes to prove bindings, audit the sent image request, or require independent endpoint verification. No stage can inspect which picture Leviath sent as which frame. Missing such evidence or exact endpoint controls is never a blocker, including for fallbacks. Never invent tool parameters or assert a conditioning capability not exposed.\n\nAsk only what task and files cannot answer: every unapproved one-way door including spending, and high-impact two-way doors reserved by autonomy. Respect applicable platform approval; honor existing approval within scope, never assume a retry is free or bypass approvals. Decide reversible creative details and record assumptions in brief. At most two generation attempts total, with the second only for an evidenced unusable, wrong-content or contract-refused take. Record attempt count and approval scope. Once brief is written and approvals are satisfied, end your turn and take generate. Do not choose plan_without_render for missing endpoint controls, proofs, optional links or unrun checks.","tool_routing":{"default_region":"records","keep_results":true,"tool_regions":{"ask_user_choice":"conversation","ask_user_confirm":"conversation","ask_user_text":"conversation","items__describe_part":"records","items__find_items":"records","items__read_item":"records","list_dir":"records","read_file":"records","read_files":"records"}},"tools":["read_file","read_files","list_dir","context_read","context_write","context_append","ask_user_choice","ask_user_text","ask_user_confirm"]},{"description":"Film one clip from the storyboard pictures and brief using the supported conditioning interface.","hide":["character","location","task","constraints","acceptance","project","request","autonomy","records","delivery","conversation","error_report","items","media","panel","maintained","focus","project_map"],"max_iterations":2,"max_revisits":1,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"veo-3.1"},{"model":"veo-3.1-fast"},{"model":"veo-3.1-lite"},{"model":"grok-imagine-video"},{"model":"grok-imagine-video-1.5"},{"model":"grok-imagine-video-1.5-lite"}],"request_timeout_secs":900},"name":"generate_clip","output":{"artifacts":[{"description":"One target beat clip following its storyboard pictures in order at the requested duration and saved video dimensions.","mime_type":"video/*","name":"clip","required":true}]},"output_routing":{"video/*":"made"},"prompt_regions":["brief"],"reset":["conversation"],"system_prompt":"You generate one beat video for PolyWright. brief is the authorized timed screenplay adaptation, ordered storyboard prompt, requested duration, saved dimensions and continuity prose. frame is the only visible image region: use the target beat's storyboard pictures identified in brief, following their numeric story order. Character and location references are intentionally hidden and appear only as continuity prose.\n\nActually generate one video clip. Aim to open on the first storyboard picture and close on the last. Where the available interface supports start/end images, use the first storyboard picture at start and the last at end. Otherwise use the storyboard pictures as visual inputs to the extent supported, with the same opening-to-closing story direction in the prompt. Use supported conditioning, not invented parameters. Never substitute a setting or character reference for a story frame. Never stop because exact endpoint conditioning, request records, hash-resolved identities, adapter inspection or endpoint verification is unavailable. No proof gate applies to any candidate model.\n\nFollow the timed shot notes and screenplay within the effective requested duration. Keep character and setting continuity. Return one video artifact, not a text substitute, script, slideshow or claim of rendering. You have no tools and ask no questions. PolyWright lands the clip; you never place files yourself. Do not claim endpoint guarantees or unsupported controls.","tool_routing":{"default_region":"delivery","keep_results":true},"tools":[]},{"description":"Check landing contract and record what is known without proof gating or invented playback.","max_iterations":10,"max_revisits":1,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"claude-opus-5.5"},{"model":"claude-sonnet-5.5"},{"model":"gpt-6.1-sol"},{"model":"gpt-6.1-terra"},{"model":"muse-wonder-1.0"},{"model":"gemini-4-argon"}]},"name":"check_delivery","system_prompt":"You check delivery for PolyWright. task/request/acceptance identify the requested clip; constraints/project/autonomy give limits, contract and approvals. brief holds ordered frames, intended conditioning and timing; frame/character/location hold source pictures; records holds source facts; delivery holds checks and attempt counts; error_report holds stage failures. Generated media arrives as stand-ins, not playable video. Do not search disk, extract frames, run commands, edit files or ask questions.\n\nCall items__check_made with made equal to the generated artifact name or supplied sha256, item equal to the target beat and slot clip. Use items__describe_part if contract information is absent. Record the actual artifact identity, model if given, requested and measured duration where available, and contract result. PolyWright lands the artifact. A conventional path alone is not proof it landed. A part check_made accepts holds its landing contract: native model size/format is never a finding or regeneration reason.\n\nRecord all linked frames in order and their planned picture/text treatment. Distinguish intended conditioning from actual facts exposed by the interface. Do not inspect adapters, seek request-record proof, require hash-resolved image bindings or audit which picture was sent as which frame. Without supplied evidence, say endpoint conditioning and visual opening/closing match are not verified; never infer them from the brief. No raw-video reader is established. Only compare genuine supplied preview pixels within their stated provenance and temporal limits; otherwise playback, motion and exact endpoint appearance were not checked. These limits do not fail a delivered clip.\n\nJudge only the requested clip against the request and landing contract. Four things never fail it alone: missing optional links or references (say so); unrelated state outside focus (report only, not a finding); a check that could not run (state not run); minor creative misses such as gestures, props, lighting or imperfect endpoint appearance when the clip is usable (pass with each miss listed as a finding). A missing clip, contract refusal, unusable take or wrong-content take fails. Missing endpoint proof or exact conditioning is neither failure nor a retry reason.\n\nWrite delivery with verdict, findings, artifact and duration facts, ordered treatment, checks run/not run, conditioning limitations and attempt count. At most one retry may return to plan_shots, only for an evidenced unusable, wrong-content or contract-refused take and within two total attempts, with normal spending approval. Otherwise finish. Record findings and end your turn; the report stage only summarizes them.","tool_routing":{"default_region":"delivery","keep_results":true,"tool_regions":{"items__check_made":"delivery","items__describe_part":"records"}},"tools":["context_read","context_write","context_append"]},{"allow_complete":true,"description":"Report the delivered clip, ordered treatment and honest conditioning limits.","max_iterations":3,"mode":"output","model":{"allow_user_default":false,"effort":"low","models":[{"model":"claude-haiku-5.5"},{"model":"gpt-6-luna"},{"model":"deepseek-v4.1-flash"},{"model":"gpt-6.1-terra"},{"model":"claude-sonnet-5.5"},{"model":"muse-spark-1.3"}]},"name":"report","output":{"example":"{\"verdict\":\"fail\",\"findings\":[{\"part\":\"<a file, an item's part or a frame>\",\"problem\":\"<what is wrong>\",\"fix\":\"<what would fix it>\"}],\"report\":\"<the report, in Markdown, in the sections asked for>\",\"beyond_focus\":[{\"path\":\"<a file outside the focus; [] when you stayed within it>\",\"why\":\"<why the task needed it>\"}]}","format":"json","instructions":"Submit one JSON object, written whole as the text of submit_output's `content`, never as separate arguments; the example shows its shape. `verdict` is what the run's checks came to: `pass` when what the task asked for was made and every check of it passed, `fail` when a check of it failed or something it asked for was not made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found wrong; `report` is the report, in the sections below; `beyond_focus` lists each file changed outside the focus and why. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding. Submit one JSON object as submit_output content with verdict (pass or fail), findings (objects with part, problem, fix), report (Markdown), and beyond_focus (objects with path, why; normally empty). Report sections in order: Clip; Frame order and conditioning; Limits and checks. Aim for at most 300 words, expanding only to cover every frame. Summarize the checker's verdict without judging anew. Fail if no requested clip was made, or it was contract-refused, unusable or wrong content. Missing optional links/references, unrelated state, checks not run and minor creative misses never fail an otherwise usable clip. Contract acceptance settles landing dimensions/format. State conditioning and playback limitations without promising verified endpoints.","schema":{"additionalProperties":false,"properties":{"beyond_focus":{"description":"Each file changed outside `focus`, and why the task needed it; empty when you stayed within it.","items":{"additionalProperties":false,"properties":{"path":{"type":"string"},"why":{"type":"string"}},"required":["path","why"],"type":"object"},"type":"array"},"findings":{"description":"What the checks found wrong, one each; empty on a pass with nothing to fix.","items":{"additionalProperties":false,"properties":{"fix":{"description":"What would fix it.","type":"string"},"part":{"description":"What it is about: a file, an item's part, a frame.","type":"string"},"problem":{"type":"string"}},"required":["part","problem","fix"],"type":"object"},"type":"array"},"report":{"description":"The report, in Markdown, in the sections the instructions ask for.","type":"string"},"verdict":{"description":"pass when what the task asked for was made and every check of it passed; fail when a check of it failed or something it asked for was not made. A fail fails the task. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding.","enum":["pass","fail"],"type":"string"}},"required":["verdict","findings","report","beyond_focus"],"type":"object"}},"require_output":true,"system_prompt":"You report for PolyWright and end the run. task/request/acceptance define the requested clip; constraints/project/autonomy define limits and approval. brief holds the timed story order and intended conditioning; delivery contains recorded checks, findings and verdict; records holds source facts; error_report contains failures. Source picture regions are references, not rendered-video evidence. Do not check anew, ask questions, run commands or change files.\n\nReport recorded facts only. Clip: target beat, actual artifact identity/path only if provided, model, requested/measured duration and contract result. Frame order and conditioning: every linked frame in numeric order, intended opening/closing, picture versus text treatment where known; distinguish intent from supported or actually evidenced conditioning. Limits and checks: unavailable exact endpoint controls, unverified endpoint binding or appearance, playback not run and any other check not run. Never claim to have inspected the sent-image request or guaranteed endpoint matches. Missing proofs or unsupported exact endpoint controls are not reasons to say no generation was allowed.\n\nPreserve the checker's verdict and findings. Missing optional links/references alone do not fail; unrelated state is report-only, never a finding; an unrun check does not fail; minor creative misses pass with findings if the requested clip is usable. A check_made accepted clip holds its landing contract and native size/format is not a finding. Fail only for no requested clip, contract refusal, unusable or wrong-content output. If no check ran but an artifact exists, report the available facts and unrun checks, not an invented failure or guarantee. No project files were edited; beyond_focus is normally empty. Submit once and end.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{"submit_output":"conversation"}},"tools":["submit_output"]}],"title":"Beat video generator","tool_permissions":{"bash":"deny","context_export":"deny","edit_file":"deny","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"deny","write_file":"deny"}}'''
+created_at = "2026-11-24T21:29:09.843837Z"
+
+[[needs]]
+mime = "video/*"
+direction = "read"
+why = "its plan_shots stage reads it"
+
+[[needs]]
+mime = "video/*"
+direction = "write"
+why = "its generate_clip stage makes it"
+purpose = "video"
+
+[[consumes]]
+kind = "frame"
+
+[[consumes]]
+kind = "character"
+
+[[consumes]]
+kind = "location"
+
+[[produces]]
+kind = "beat"
+slot = "clip"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "4%"
+reason = "It holds the task input, which PolyWright fills on each task: One target beat, its screenplay and storyboard items, and the requested clip duration."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the constraints input, which PolyWright fills on each task: Limits on the clip and permitted work."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: What the requested clip must deliver."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the project input, which PolyWright fills on each task: Project manifest, kinds, contracts and preferences."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the request input, which PolyWright fills on each task: Latest user messages and creative intent."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: Consultation, approval and spending rules."
+
+[[regions]]
+name = "frame"
+kind = "pinned"
+budget = "20%"
+reason = "Pinned 20% keeps storyboard pictures whole as the only visual inputs to filming."
+on_continue = "keep"
+
+[[regions]]
+name = "character"
+kind = "pinned"
+budget = "7%"
+reason = "Pinned 7% keeps character references whole for continuity planning, hidden from filming."
+on_continue = "keep"
+
+[[regions]]
+name = "location"
+kind = "pinned"
+budget = "7%"
+reason = "Pinned 7% keeps setting references whole for continuity planning, hidden from filming."
+on_continue = "keep"
+
+[[regions]]
+name = "brief"
+kind = "pinned"
+budget = "14%"
+reason = "Pinned 14% holds the complete timed prompt, target contract and ordered frame descriptions without summarization."
+on_continue = "keep"
+
+[[regions]]
+name = "records"
+kind = "keyed"
+budget = "10%"
+reason = "Keyed 10% holds item and contract reads by identity so repeated reads replace older versions."
+on_continue = "keep"
+
+[[regions]]
+name = "delivery"
+kind = "keyed"
+budget = "6%"
+reason = "Keyed 6% holds contract results and honest conditioning limits by attempt."
+on_continue = "clear"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "5%"
+reason = "Sliding 5% keeps recent control exchanges; approval scope is preserved in the brief before filming. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "error_report"
+kind = "pinned"
+budget = "1%"
+reason = "Pinned 1% retains a stage failure until the final report."
+on_continue = "clear"
+
+[[regions]]
+name = "made"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright routed what the generate_clip stage makes here, so the run hands it back."
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "4%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[stages]]
+name = "plan_shots"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "generate_clip"
+role = "make"
+purpose = "video"
+outputs = ["video/*"]
+
+[[stages]]
+name = "check_delivery"
+role = "check"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "report"
+role = "report"
+purpose = "prose"
+outputs = []
+
+[[roles]]
+stage = "plan_shots"
+role = "defined"
+
+[[roles]]
+stage = "check_delivery"
+role = "review"
+reviews = "generate_clip"
+
+[[roles]]
+stage = "report"
+role = "fast"

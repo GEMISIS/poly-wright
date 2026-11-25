@@ -102,6 +102,7 @@ impl Service {
             status,
             stages: Vec::new(),
             installed: None,
+            update: None,
         }
     }
 

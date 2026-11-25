@@ -75,6 +75,7 @@ fn summary(id: &str, name: &str) -> AgentSummary {
         status: None,
         stages: Vec::new(),
         installed: None,
+        update: None,
     }
 }
 

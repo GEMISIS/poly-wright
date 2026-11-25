@@ -38,6 +38,23 @@ fn dispatch_may_name_the_projects_own_specialists() {
 }
 
 #[test]
+fn run_names_the_project_s_own_agents_and_is_left_out_while_there_are_none() {
+    use polywright_backend::tools::RUN;
+    let catalog = polywright_agents::catalog();
+    let tools = &catalog.project_agent.tools;
+    let ids = vec!["storyboard-artist".to_string(), "composer".to_string()];
+    let out = dispatchable(tools, &ids);
+    let run = out.iter().find(|tool| tool.name == RUN).unwrap();
+    let named = json!(["storyboard-artist", "composer"]);
+    assert_eq!(run.parameters["properties"]["agent"]["enum"], named);
+    let then = &run.parameters["properties"]["then"]["items"]["properties"];
+    assert_eq!(then["agent"]["enum"], named);
+    let none = dispatchable(tools, &[]);
+    assert!(none.iter().all(|tool| tool.name != RUN));
+    assert_eq!(none.len() + 1, tools.len());
+}
+
+#[test]
 fn the_project_block_is_the_manifest_or_the_folder() {
     let mut manifest = ProjectManifest::named("todo");
     manifest.tools = vec!["html".to_string()];

@@ -17,6 +17,7 @@ pub(crate) mod code;
 pub(crate) mod flow;
 pub(crate) mod page;
 pub(crate) mod proposal;
+pub(crate) mod update;
 pub(crate) mod words;
 
 use std::collections::BTreeMap;
@@ -263,6 +264,11 @@ fn made_here(
         });
     });
     ui.add_space(space::S8);
+    // Every agent PolyWright can bring to the new kind by itself, on one
+    // click.
+    if let Some(ids) = update::all(ui, made, !agents.updating.is_empty()) {
+        out.outbox.push(Command::UpdateAgents(ids));
+    }
     if made.is_empty() {
         card(ui, CardOpts::default(), |ui| {
             let action = Button::primary("Make a new agent").icon(Icon::Plus);

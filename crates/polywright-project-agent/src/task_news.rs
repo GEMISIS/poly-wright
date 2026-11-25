@@ -79,8 +79,9 @@ const SETUP_CALLS: &str = "setup-";
 /// propose what starts one when accepted (the project's scaffolder, the
 /// first step's panels). `run_job` is not here: it refuses every turn the
 /// user's own words did not begin.
-pub(crate) const STARTS_TASKS: [&str; 5] = [
+pub(crate) const STARTS_TASKS: [&str; 6] = [
     DISPATCH_SPECIALIST,
+    polywright_backend::tools::RUN,
     FOLLOW_UP_TASK,
     CREATE_SPECIALIST,
     PROPOSE_PROJECT,

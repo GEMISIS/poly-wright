@@ -240,9 +240,9 @@ fn an_agent_one_block_serves_is_hooked_up_by_the_maker_and_then_runs() {
     assert_eq!(
         text,
         "Saved it as an assumption, as the user's autonomy setting allows: the specialist \
-         \"Frame artist\" is saved for this project. Dispatch it with dispatch_specialist and \
-         the id \"frame-artist\". It is a hookup of the block polywright-make-image: give it one \
-         shot item in `target`, and it reads shot.title, shot.characters.sheet and lands its \
+         \"Frame artist\" is saved for this project. Run it with run and the agent \
+         \"frame-artist\". It is a hookup of the block polywright-make-image: give it shot \
+         items in `items`, and it reads shot.title, shot.characters.sheet and lands its \
          file on shot.frame."
     );
     let made = hookups(&h);

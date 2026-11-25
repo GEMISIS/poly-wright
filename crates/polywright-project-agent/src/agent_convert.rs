@@ -1,0 +1,500 @@
+//! Bringing an agent saved with a whole graph of its own
+//! ([`ProjectSpecialist`], `schema = 1`) to the new kind of agent: a hookup
+//! of one block PolyWright ships ([`polywright_core::hookup`]).
+//!
+//! The conversion is done by code, never by a model, and only on the
+//! user's own click: listing or opening a project converts nothing, it
+//! only says what each old agent can become ([`AgentUpdate`]). What it
+//! becomes is read from the old file alone:
+//!
+//! | From the old file | To the hookup |
+//! |---|---|
+//! | the piece it `produces`, and that piece's contract | `for`, the output, and the block: the one [`crate::agent_design::route`] names for the piece (a set block for a sprite's frames, a tile sheet, many pictures or an over-long sound or clip), else the block that makes the piece's media for what it is for |
+//! | each kind it `consumes` | that kind's file piece, one link away, as the block's `references`; or, of the items that link back, in their order, as the block's first list of files (a clip's `frames`) |
+//! | its `description` and `focus` | `with.instructions` |
+//!
+//! The hookup is then wired by names and types and held to the check every
+//! hookup gets before a run ([`crate::hookup::check()`]).
+//!
+//! Three outcomes:
+//!
+//! - **Convert**: the hookup holds. Converting keeps the old file in
+//!   `.polywright/old-agents/` (never as a second agent), then writes the
+//!   hookup in its place; undoing puts the old file back.
+//! - **Recreate**: what it makes has a block, but no hookup can be worked
+//!   out of it by code: it makes several pieces, names a piece the
+//!   project's kinds lack, or its hookup doesn't hold. The Project Agent
+//!   can set it up again from what it is for.
+//! - **Stays**: no block makes what it makes (it only reads, changes code,
+//!   or makes a map, data or text): it keeps running as it is, and nothing
+//!   is offered.
+//!
+//! The stage prompts of the old graph are not carried over: they speak of
+//! regions and tools a block doesn't have.
+
+use std::collections::BTreeMap;
+
+use leviath_core::mime::MimeRegistry;
+use polywright_agents::blocks::{self, Block};
+use polywright_backend::tools::CreateSpecialistArgs;
+use polywright_core::capability::Direction;
+use polywright_core::capability::limits::{Ceiling, slot_purpose};
+use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::hookup::{Hookup, InputValue, PieceRef};
+use polywright_core::kind::{KindCatalog, KindDef, KindRef};
+use polywright_core::specialist::{AgentSummary, AgentUpdate, ProjectSpecialist};
+use polywright_core::worker::{Event, NoticeLevel, Subject};
+
+use crate::agent_design::route::{self, Aim, Whole};
+use crate::hookup::preset::INSTRUCTIONS;
+use crate::hookup::{BlueprintShape, InputKind, check, complete, find, takes};
+use crate::service::Service;
+use crate::specialists::user_decision;
+
+/// What an old agent can become.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Verdict {
+    /// This hookup, which holds.
+    Convert(Box<Hookup>),
+    /// No hookup by code, for this reason, though a block makes what it
+    /// makes.
+    Recreate(String),
+    /// Nothing: no block makes what it makes, for this reason.
+    Stays(String),
+}
+
+impl Verdict {
+    /// What the user is offered for it, if anything.
+    pub(crate) fn update(&self) -> Option<AgentUpdate> {
+        match self {
+            Self::Convert(hookup) => Some(AgentUpdate::Convert {
+                block: hookup.blueprint.clone(),
+                makes: hookup
+                    .outputs
+                    .values()
+                    .next()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+            }),
+            Self::Recreate(why) => Some(AgentUpdate::Recreate { why: why.clone() }),
+            Self::Stays(_) => None,
+        }
+    }
+}
+
+/// The project an old agent is converted in: its kinds, the mime types it
+/// knows, and the most one request of each connected model makes.
+pub(crate) struct Project<'a> {
+    /// Its kinds.
+    pub(crate) catalog: &'a KindCatalog,
+    /// The mime types it knows.
+    pub(crate) registry: &'a MimeRegistry,
+    /// The most one request makes, by model.
+    pub(crate) ceilings: &'a [Ceiling],
+}
+
+/// The request the router reads `old` as: what it makes and reads.
+fn asked(old: &ProjectSpecialist, produces: Vec<KindRef>) -> CreateSpecialistArgs {
+    CreateSpecialistArgs {
+        purpose: old.description.clone(),
+        needs: Vec::new(),
+        // An old agent marked as only reading may still hand back media:
+        // what it makes decides.
+        read_only: false,
+        consumes: old.consumes.clone(),
+        produces,
+        focus: old.focus.clone(),
+    }
+}
+
+/// What the old agent `old` can become in `project`.
+pub(crate) fn convert(old: &ProjectSpecialist, project: &Project<'_>) -> Verdict {
+    if old.produces.is_empty() {
+        return Verdict::Stays(
+            "it makes no piece: it reads and reports, or changes the project's code".to_owned(),
+        );
+    }
+    let routed = |produces: Vec<KindRef>| {
+        let args = asked(old, produces);
+        route::route((&args, None), project.catalog, project.ceilings, &[])
+    };
+    match routed(old.produces.clone()) {
+        Ok(aim) => aimed(old, &aim, project),
+        Err(several @ Whole::Several(_)) => {
+            // Each piece alone, as an agent of the new kind makes one.
+            let made = old.produces.iter().flat_map(|named| {
+                let slots = named.slots(project.catalog).into_iter();
+                slots.map(|slot| KindRef {
+                    kind: named.kind.clone(),
+                    slot: Some(slot.name.clone()),
+                })
+            });
+            let pieces: Vec<KindRef> = made.collect();
+            let why = several.why();
+            match pieces.into_iter().any(|piece| routed(vec![piece]).is_ok()) {
+                true => Verdict::Recreate(format!(
+                    "{why}; an agent of the new kind makes one piece, so it is set up again as \
+                     one for each"
+                )),
+                false => Verdict::Stays(why),
+            }
+        }
+        Err(unknown @ Whole::Unknown(_)) => Verdict::Recreate(unknown.why()),
+        Err(other) => Verdict::Stays(other.why()),
+    }
+}
+
+/// The input of every block that makes media that takes files to keep its
+/// look consistent with.
+const REFERENCES: &str = "references";
+
+/// The media families a block makes a file of.
+const MADE: [&str; 3] = ["image", "audio", "video"];
+
+/// The block that makes `aim` for `old`: its set block, else the block
+/// that makes the piece's media for what the piece, or else the old
+/// agent's own need, says it is for. The message says why there is none.
+fn block_for(
+    old: &ProjectSpecialist,
+    aim: &Aim,
+    catalog: &KindCatalog,
+) -> Result<&'static Block, String> {
+    if let Some(set) = aim.set {
+        return Ok(blocks::block(set).expect("the router names a set block PolyWright ships"));
+    }
+    let slot = catalog
+        .slot(aim.kind.as_str(), &aim.piece)
+        .expect("a routed piece is the kind's");
+    let mut families = slot.accepts.iter().filter_map(|at| at.split('/').next());
+    let family = families.find(|family| MADE.contains(family));
+    let mut needed = old
+        .needs
+        .iter()
+        .filter(|need| need.direction == Direction::Write && need.mime.split('/').next() == family);
+    // What the piece is for, as the router and the models section read
+    // it: its own purpose, else what its kind's words say.
+    let def = catalog
+        .get(aim.kind.as_str())
+        .expect("a routed kind is the project's");
+    let pattern = format!("{}/*", family.unwrap_or_default());
+    let said = slot_purpose(def, slot, &pattern);
+    let wanted = said.or_else(|| needed.find_map(|need| need.purpose.clone()));
+    // A picture or a clip for no purpose a block is made for is the
+    // picture or video block's; a sound has a block per purpose.
+    let fallback = match family {
+        Some("image") => Some("illustration"),
+        Some("video") => Some("video"),
+        _ => None,
+    };
+    let singles = blocks::file_makers().into_iter();
+    let singles: Vec<&'static Block> = singles.filter(|block| block.workers().is_none()).collect();
+    let made_for = |purpose: &str| {
+        let mut made = singles.iter().copied();
+        made.find(|block| block.purpose().as_deref() == Some(purpose))
+    };
+    let chosen = wanted.as_deref().and_then(made_for);
+    chosen
+        .or_else(|| fallback.and_then(made_for))
+        .ok_or_else(|| {
+            format!(
+                "no block makes `{}`'s sound for {}: there are blocks for music, speech and sound \
+             effects",
+                aim.said(),
+                wanted.as_deref().unwrap_or("a purpose it doesn't say")
+            )
+        })
+}
+
+/// What `old`'s standing instructions become: what it is for, and what its
+/// work centres on.
+fn instructions(old: &ProjectSpecialist) -> String {
+    let mut said = match old.description.trim() {
+        "" => format!("Work as this project's {}.", old.name.trim()),
+        description => description.to_owned(),
+    };
+    let focus = old
+        .focus
+        .as_deref()
+        .map(str::trim)
+        .filter(|focus| !focus.is_empty());
+    if let Some(focus) = focus {
+        said.push_str(&format!("\n\nWhat its work centres on: {focus}"));
+    }
+    said
+}
+
+/// Where an agent for items of `kind` reads the piece `piece` of the
+/// `other` items: the item's own piece when `other` is its own kind, that
+/// piece of the items each link of it to `other` leads to, and that piece
+/// of the `other` items that link back to it.
+fn reached(kind: &KindDef, other: &KindDef, piece: &str) -> Vec<PieceRef> {
+    let mut at = Vec::new();
+    if kind.id == other.id {
+        at.push(PieceRef::own(&kind.id, piece));
+    }
+    let links = kind.refs.iter();
+    let links = links.filter(|link| link.kind.as_ref() == Some(&other.id));
+    at.extend(links.map(|link| PieceRef::linked(&kind.id, &link.name, piece)));
+    let back: Vec<&str> = other
+        .refs
+        .iter()
+        .filter(|link| link.kind.as_ref() == Some(&kind.id))
+        .map(|link| link.name.as_str())
+        .collect();
+    // With one link back the short form says it all.
+    let several = back.len() > 1;
+    at.extend(back.iter().map(|link| {
+        let named = several.then_some(*link);
+        PieceRef::linking(&kind.id, &other.id, named, piece)
+    }));
+    at
+}
+
+/// Whether `input` takes files: a file, or a list of them.
+fn takes_files(input: &InputKind) -> bool {
+    match input {
+        InputKind::File { .. } => true,
+        InputKind::List(item) => matches!(**item, InputKind::File { .. }),
+        _ => false,
+    }
+}
+
+/// The file inputs of `shape` `old`'s consumed kinds fill, for items of
+/// `kind`: each kind's file pieces in order, each to the first file input
+/// not yet filled that takes it.
+fn reads(
+    old: &ProjectSpecialist,
+    kind: &KindDef,
+    shape: &BlueprintShape,
+    project: &Project<'_>,
+) -> BTreeMap<String, PieceRef> {
+    let mut wired: BTreeMap<String, PieceRef> = BTreeMap::new();
+    for consumed in &old.consumes {
+        let Some(other) = project.catalog.get(consumed.kind.as_str()) else {
+            continue;
+        };
+        let pieces = consumed.slots(project.catalog).into_iter();
+        let places = pieces.flat_map(|slot| reached(kind, other, &slot.name));
+        let found = places.filter_map(|at| {
+            let found = find(project.catalog, &kind.id, &at).ok();
+            found.map(|found| (at, found))
+        });
+        for (at, found) in found {
+            let free = shape
+                .inputs
+                .iter()
+                .filter(|input| takes_files(&input.kind) && !wired.contains_key(&input.name));
+            // Files of the items that link back come in those items'
+            // order, so they fill the first list of files (a clip's
+            // frames); any other file is a reference to keep to.
+            let ordered = at.back.is_some();
+            let named = free.filter(|input| ordered || input.name == REFERENCES);
+            let mut fits = named.filter(|input| takes(&input.kind, &found, project.registry));
+            if let Some(input) = fits.next() {
+                wired.insert(input.name.clone(), at);
+            }
+        }
+    }
+    wired
+}
+
+/// What `old`, aimed at the piece `aim` it makes, can become: the hookup
+/// that holds, or why there is none.
+fn aimed(old: &ProjectSpecialist, aim: &Aim, project: &Project<'_>) -> Verdict {
+    match hookup(old, aim, project) {
+        Ok(hookup) => Verdict::Convert(Box::new(hookup)),
+        Err(problems) => Verdict::Recreate(format!(
+            "its hookup of a block wouldn't hold: {}",
+            problems.join("; ")
+        )),
+    }
+}
+
+/// The hookup that takes `old`'s place, making `aim`; every problem with
+/// it otherwise.
+fn hookup(
+    old: &ProjectSpecialist,
+    aim: &Aim,
+    project: &Project<'_>,
+) -> Result<Hookup, Vec<String>> {
+    let block = block_for(old, aim, project.catalog).map_err(|why| vec![why])?;
+    let blueprint = block.blueprint_name();
+    let shape = BlueprintShape::of_graph(&blueprint, &block.declared());
+    let mut hookup = Hookup::new(&old.id, &old.name, &blueprint, aim.kind.clone());
+    old.description.trim().clone_into(&mut hookup.description);
+    let lands = PieceRef::own(&aim.kind, &aim.piece);
+    for artifact in &shape.artifacts {
+        hookup.outputs.insert(artifact.name.clone(), lands.clone());
+    }
+    let instructions = InputValue::Text(instructions(old));
+    hookup.with.insert(INSTRUCTIONS.to_owned(), instructions);
+    let kind = project
+        .catalog
+        .get(aim.kind.as_str())
+        .expect("a routed kind is the project's");
+    hookup.inputs = reads(old, kind, &shape, project);
+    let hookup = complete(&hookup, &shape, project.catalog, project.registry);
+    let problems = check(&hookup, &shape, project.catalog, project.registry);
+    match problems.is_empty() {
+        true => Ok(hookup),
+        false => Err(problems),
+    }
+}
+
+impl Service {
+    /// What each of the project's agents saved with a whole graph can
+    /// become ([`convert`]), and that each hooked-up agent whose old file
+    /// is kept can go back, set on `list` (the Agents page's). Nothing is
+    /// written: this is what the page offers, not a change.
+    pub(crate) fn offer_updates(
+        &self,
+        list: &mut [AgentSummary],
+        kinds: Option<&(KindCatalog, MimeRegistry)>,
+    ) {
+        let kept = self.old_agents();
+        let olds = self.project_specialists();
+        let ceilings = kinds.map(|_| self.ceilings()).unwrap_or_default();
+        for summary in list.iter_mut().filter(|summary| !summary.built_in) {
+            let old = olds.iter().find(|old| old.id == summary.id);
+            summary.update = match (old, kinds) {
+                (Some(old), Some((catalog, registry))) => {
+                    let project = Project {
+                        catalog,
+                        registry,
+                        ceilings: &ceilings,
+                    };
+                    convert(old, &project).update()
+                }
+                (Some(_), None) => None,
+                (None, _) => kept
+                    .iter()
+                    .any(|kept| kept.id == summary.id && summary.installed.is_none())
+                    .then_some(AgentUpdate::Undo),
+            };
+        }
+    }
+
+    /// The whole-graph agents kept from before each was converted; none
+    /// without project state, and none (with a warning) when they can't be
+    /// read.
+    pub(crate) fn old_agents(&self) -> Vec<ProjectSpecialist> {
+        if !self.store.exists() {
+            return Vec::new();
+        }
+        self.store.load_old_agents().unwrap_or_else(|error| {
+            self.warn(format!(
+                "Could not read the agents kept from before they were updated: {error}"
+            ));
+            Vec::new()
+        })
+    }
+
+    /// UpdateAgents, the user's own click: convert each of `ids` that can
+    /// be ([`convert`]), keeping its old file first, and list the agents
+    /// again. One that can't is refused, saying why and what is valid.
+    pub(crate) fn update_agents(&self, ids: &[String]) {
+        let kinds = self.kinds();
+        let ceilings = self.ceilings();
+        let (mut refused, mut updated) = (Vec::new(), Vec::new());
+        for id in ids {
+            match self.update_agent(id, kinds.as_ref(), &ceilings) {
+                Ok(()) => updated.push(id),
+                Err(why) => refused.push(why),
+            }
+        }
+        self.emit(Event::Agents(self.agent_summaries()));
+        // An updated agent's page, when it is open, shows it as it is now.
+        for id in updated {
+            self.emit_page(id);
+        }
+        if !refused.is_empty() {
+            self.refuse_with(NoticeLevel::Warning, Subject::Settings, refused.join(" "));
+        }
+    }
+
+    /// Convert the old agent `id` in a project whose kinds are `kinds`.
+    fn update_agent(
+        &self,
+        id: &str,
+        kinds: Result<&(KindCatalog, MimeRegistry), &String>,
+        ceilings: &[Ceiling],
+    ) -> Result<(), String> {
+        let Some(old) = self.project_specialist(id) else {
+            return Err(format!(
+                "There's no agent \"{id}\" saved with a graph of its own in this project, so \
+                 there is nothing to update."
+            ));
+        };
+        let name = &old.name;
+        let (catalog, registry) = kinds.map_err(|why| {
+            format!("The {name} agent wasn't updated: the project's kinds can't be read ({why}).")
+        })?;
+        let project = Project {
+            catalog,
+            registry,
+            ceilings,
+        };
+        let hookup = match convert(&old, &project) {
+            Verdict::Convert(hookup) => hookup,
+            Verdict::Recreate(why) | Verdict::Stays(why) => {
+                return Err(format!(
+                    "The {name} agent can't be updated by itself: {why}. Agents that make one \
+                     picture, sound or clip, a sprite's frames, a tile set or a long sound or \
+                     clip can."
+                ));
+            }
+        };
+        let saved = self
+            .store
+            .keep_old_agent(&old)
+            .and_then(|()| self.store.save_hookup(&hookup));
+        saved.map_err(|error| format!("The {name} agent wasn't updated: {error}"))?;
+        let record = user_decision(
+            None,
+            format!(
+                "Updated the agent \"{name}\" to a hookup of {}",
+                hookup.blueprint
+            ),
+            "Update it to the new kind of agent".to_owned(),
+            (Door::TwoWay, DecisionCategory::Code, Impact::Low),
+            DecisionStatus::Accepted,
+            Some("Undo it on the agent's page: its old file is kept.".to_owned()),
+        );
+        self.record_decision(&mut self.state(), record);
+        Ok(())
+    }
+
+    /// UndoAgentUpdate, the user's own click: put the kept old file of the
+    /// agent `id` back in place of its hookup, and list the agents again.
+    pub(crate) fn undo_agent_update(&self, id: &str) {
+        let kept = self.old_agents().into_iter().find(|old| old.id == id);
+        let Some(old) = kept else {
+            let message = format!(
+                "No earlier version of \"{id}\" is kept, so there is nothing to go back to."
+            );
+            return self.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
+        };
+        let put = self
+            .store
+            .save_specialist(&old)
+            .and_then(|()| self.store.remove_old_agent(id));
+        if let Err(error) = put {
+            let message = format!("The {} agent couldn't go back: {error}", old.name);
+            return self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+        }
+        let record = user_decision(
+            None,
+            format!("Put the agent \"{}\" back as it was", old.name),
+            "Go back to its own graph".to_owned(),
+            (Door::TwoWay, DecisionCategory::Code, Impact::Low),
+            DecisionStatus::Accepted,
+            Some("Update it again on its page.".to_owned()),
+        );
+        self.record_decision(&mut self.state(), record);
+        self.emit(Event::Agents(self.agent_summaries()));
+        self.emit_page(id);
+    }
+}
+
+#[cfg(test)]
+mod tests;

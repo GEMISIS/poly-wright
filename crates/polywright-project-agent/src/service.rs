@@ -595,6 +595,12 @@ impl Service {
             Command::StartCreator(mode) => self.start_creator(mode),
             Command::LoadAgents => self.load_agents(),
             Command::RemoveSpecialist(id) => self.remove_specialist(id),
+            Command::UpdateAgents(ids) => {
+                self.spawn(Box::new(move |service| service.update_agents(&ids)));
+            }
+            Command::UndoAgentUpdate(id) => {
+                self.spawn(Box::new(move |service| service.undo_agent_update(&id)));
+            }
             Command::FindModel(need) => {
                 self.spawn(Box::new(move |service| service.find_model(need)))
             }

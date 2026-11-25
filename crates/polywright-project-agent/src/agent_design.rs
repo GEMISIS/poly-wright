@@ -178,7 +178,7 @@ fn hooked_words(hookup: &Hookup) -> String {
     let reads: Vec<String> = hookup.inputs.values().map(ToString::to_string).collect();
     let lands: Vec<String> = hookup.outputs.values().map(ToString::to_string).collect();
     format!(
-        "It is a hookup of the block {}: give it one {} item in `target`, and it reads {} and \
+        "It is a hookup of the block {}: give it {} items in `items`, and it reads {} and \
          lands its file on {}.",
         hookup.blueprint,
         hookup.for_kind,

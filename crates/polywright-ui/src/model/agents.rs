@@ -30,6 +30,9 @@ pub(crate) struct Agents {
     pub(crate) refusal: Option<String>,
     /// The project specialists being removed, by id.
     pub(crate) removing: BTreeSet<String>,
+    /// The project agents being updated to the new kind of agent, or put
+    /// back, by id, until the worker lists the agents again.
+    pub(crate) updating: BTreeSet<String>,
     /// The specialists the agent creator proposed, oldest first.
     pub(crate) proposals: Vec<Proposal>,
     /// The requests for a capable model, oldest first.
@@ -184,6 +187,7 @@ impl Agents {
     pub(crate) fn listed(&mut self, list: Vec<AgentSummary>) {
         self.removing
             .retain(|id| list.iter().any(|agent| &agent.id == id));
+        self.updating.clear();
         self.loading = false;
         self.refusal = None;
         self.list = Some(list);
@@ -323,13 +327,14 @@ impl Agents {
 
     /// Whether listing or removing agents waits on the worker.
     pub(crate) fn waiting(&self) -> bool {
-        self.loading || !self.removing.is_empty()
+        self.loading || !self.removing.is_empty() || !self.updating.is_empty()
     }
 
     /// Listing or removing agents was refused.
     pub(crate) fn refused(&mut self, message: String) {
         self.loading = false;
         self.removing.clear();
+        self.updating.clear();
         self.refusal = Some(message);
     }
 
@@ -350,7 +355,10 @@ impl Agents {
     /// refusal shown for it.
     pub(crate) fn retrying(&mut self, command: &Command) {
         match command {
-            Command::LoadAgents | Command::RemoveSpecialist(_) => self.refusal = None,
+            Command::LoadAgents
+            | Command::RemoveSpecialist(_)
+            | Command::UpdateAgents(_)
+            | Command::UndoAgentUpdate(_) => self.refusal = None,
             Command::AcceptSpecialist(id) | Command::DeclineSpecialist(id) => {
                 if let Some(proposal) = self.proposal(id) {
                     proposal.refusal = None;
@@ -375,6 +383,10 @@ impl Agents {
             Command::RemoveSpecialist(id) => {
                 self.removing.insert(id.clone());
             }
+            Command::UndoAgentUpdate(id) => {
+                self.updating.insert(id.clone());
+            }
+            Command::UpdateAgents(ids) => self.updating.extend(ids.iter().cloned()),
             Command::AcceptSpecialist(id) => self.decide(id, ProposalState::Accepting),
             Command::DeclineSpecialist(id) => self.decide(id, ProposalState::Declined),
             Command::ConnectProvider { request, how, .. } => {
@@ -428,6 +440,7 @@ impl Agents {
     pub(crate) fn worker_stopped(&mut self) {
         self.loading = false;
         self.removing.clear();
+        self.updating.clear();
         for proposal in &mut self.proposals {
             if proposal.state == ProposalState::Accepting {
                 proposal.state = ProposalState::Open;

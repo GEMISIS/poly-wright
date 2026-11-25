@@ -14,9 +14,11 @@ use serde::{Deserialize, Serialize};
 
 mod batch;
 mod kind;
+mod run;
 mod suggest_panel;
 pub use batch::*;
 pub use kind::*;
+pub use run::*;
 pub use suggest_panel::*;
 
 /// Read a file inside the project.

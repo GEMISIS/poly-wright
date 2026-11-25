@@ -1,0 +1,55 @@
+id: frame
+name: Storyboard frame
+description: An ordered storyboard frame belonging to a story beat.
+fields:
+  properties:
+    order:
+      type: integer
+    shot_notes:
+      description: Composition, action, camera, lighting and movement notes for this shot.
+      format: textarea
+      type: string
+    title:
+      type: string
+  type: object
+  x-order:
+    - title
+    - beat
+    - order
+    - shot_notes
+    - characters
+    - location
+    - picture
+  x-pieces:
+    picture:
+      shown:
+        component: image
+    shot_notes:
+      shown:
+        component: text.area
+parts:
+  - name: picture
+    accepts:
+      - "image/*"
+    many: false
+    description: "Generated storyboard picture based on the beat's screenplay, shot notes and linked visual references."
+    contract: "image@1"
+    spec:
+      height: 720
+      width: 1280
+refs:
+  - name: beat
+    kind: beat
+    many: false
+    description: ""
+  - name: characters
+    kind: character
+    many: true
+    description: ""
+  - name: location
+    kind: location
+    many: false
+    description: ""
+layout:
+  folder: frame
+  file: "{id}-{slot}.{ext}"

@@ -352,6 +352,15 @@ fn every_project_agent_tool_matches_its_argument_type() {
     holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
     holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
     holds::<RunJobArgs>(&tools, RUN_JOB, json!({"command": "command/test"}));
+    // run, and a step of its `then`, each read as the type it is.
+    let step = json!({"agent": "frame-artist", "items": ["frame/a"], "piece": "picture",
+        "note": "darker"});
+    let mut run = step.clone();
+    run["then"] = json!([step.clone()]);
+    holds::<polywright_backend::tools::RunArgs>(&tools, polywright_backend::tools::RUN, run);
+    let then = &tool(&tools, polywright_backend::tools::RUN).parameters["properties"]["then"];
+    holds_item::<polywright_backend::tools::RunStep>(&then["items"], step);
+    assert_eq!(then["maxItems"], 3);
     holds::<MessageTaskArgs>(
         &tools,
         MESSAGE_TASK,
@@ -911,6 +920,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             ASK_USER,
             RECORD_ASSUMPTION,
             DISPATCH_SPECIALIST,
+            polywright_backend::tools::RUN,
             FOLLOW_UP_TASK,
             TASK_STATUS,
             MESSAGE_TASK,

@@ -585,6 +585,7 @@ fn a_request_before_its_task_is_known_still_reads() {
         status: None,
         stages: Vec::new(),
         installed: None,
+        update: None,
     }]));
     ask(&mut rig, "t9", "Proceed with the migration?", Door::OneWay);
     assert!(rig.has_label("An agent is working in todo-web."));

@@ -266,6 +266,18 @@ impl StateStore for TestStore {
         self.check("save_agent_manifest")?;
         self.inner.save_agent_manifest(id, manifest)
     }
+    fn load_old_agents(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        self.check("load_old_agents")?;
+        self.inner.load_old_agents()
+    }
+    fn keep_old_agent(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.check("keep_old_agent")?;
+        self.inner.keep_old_agent(specialist)
+    }
+    fn remove_old_agent(&self, id: &str) -> Result<(), StoreError> {
+        self.check("remove_old_agent")?;
+        self.inner.remove_old_agent(id)
+    }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
         self.check("load_creation")?;
         self.inner.load_creation()

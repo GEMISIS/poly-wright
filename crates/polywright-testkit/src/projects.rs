@@ -109,6 +109,40 @@ pub fn hop_run15() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/hop-run15")
 }
 
+/// The projects whose saved agents are kept as fixtures
+/// ([`saved_agents`]): a short film's and a small game's.
+pub const SAVED_AGENT_PROJECTS: [&str; 2] = ["movie-live6", "magic-live2"];
+
+/// The agents two live runs' creator designed and saved in the whole-graph
+/// format (2026-11-24), copied as they were with their projects' kinds:
+/// `<project>/agents/*.toml` and `<project>/kinds/*.yaml`, `project` one of
+/// [`SAVED_AGENT_PROJECTS`]. Nothing else of those projects is kept.
+/// Read-only: [`saved_agents_project`] lays one out as a project to work in.
+pub fn saved_agents(project: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures/saved-agents")
+        .join(project)
+}
+
+/// Lay the saved agents and kinds of `project` ([`saved_agents`]) out
+/// under `root` as a project's state: `.polywright/agents/` and
+/// `.polywright/kinds/`, with a manifest.
+pub fn saved_agents_project(project: &str, root: &Path) {
+    let from = saved_agents(project);
+    let state = root.join(".polywright");
+    for dir in ["agents", "kinds"] {
+        let into = state.join(dir);
+        std::fs::create_dir_all(&into).expect("the project's folder is made");
+        for entry in std::fs::read_dir(from.join(dir)).expect("the fixture's folder") {
+            let path = entry.expect("an entry").path();
+            let name = path.file_name().expect("a file");
+            std::fs::copy(&path, into.join(name)).expect("the fixture's file is copied");
+        }
+    }
+    let manifest = format!("schema = 1\nname = \"{project}\"\n");
+    std::fs::write(state.join("project.toml"), manifest).expect("the manifest is written");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

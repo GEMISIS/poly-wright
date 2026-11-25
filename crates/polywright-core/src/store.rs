@@ -8,6 +8,8 @@
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
 //!   agents/               one TOML file per project agent: a whole graph
 //!                         (crate::specialist) or a hookup (crate::hookup; commit it)
+//!   old-agents/           the whole-graph file of each agent converted to a
+//!                         hookup, kept so the change can be undone (commit it)
 //!   kinds/                one YAML file per project kind (commit it)
 //!   items/<kind>/         one YAML record per item of that kind (commit it)
 //!   mime_types.toml       the project's own mime rows, `[mime_types]` (commit it)
@@ -204,6 +206,16 @@ pub trait StateStore: ItemStore + Send + Sync {
     /// kept as it is written. [`StateStore::remove_specialist`] removes it
     /// with the agent.
     fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError>;
+    /// The whole-graph agents kept from before each was converted to a
+    /// hookup, by id; none before any was converted. They are kept apart
+    /// from the project's agents ([`OLD_AGENTS_DIR`]), so no id names two.
+    fn load_old_agents(&self) -> Result<Vec<ProjectSpecialist>, StoreError>;
+    /// Keep `specialist`, the whole-graph agent a hookup is about to take
+    /// the place of, so the change can be undone.
+    fn keep_old_agent(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError>;
+    /// Forget the kept whole-graph agent `id`. Forgetting one that is not
+    /// kept is not an error.
+    fn remove_old_agent(&self, id: &str) -> Result<(), StoreError>;
     /// Setting the project up, as far as it came, or `None` when it was
     /// never recorded (a project set up before records were kept).
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError>;
@@ -234,6 +246,11 @@ pub const TASKS_DIR: &str = "tasks";
 /// The project specialists' directory in `.polywright/`, committed with the
 /// project's code.
 pub const AGENTS_DIR: &str = "agents";
+/// Where the whole-graph file of each agent converted to a hookup is kept,
+/// in `.polywright/`, so the change can be undone. A folder of its own,
+/// never one inside [`AGENTS_DIR`], whose folders an agent's own blueprint
+/// may take.
+pub const OLD_AGENTS_DIR: &str = "old-agents";
 
 /// The file a project agent's own blueprint is kept in, in the folder
 /// `agents/<id>/`: a directory Leviath reads a blueprint from.
@@ -307,6 +324,32 @@ impl FsStateStore {
     fn agent_manifest_path(&self, id: &str) -> Result<PathBuf, StoreError> {
         let record = self.record_path(AGENTS_DIR, id, SPECIALIST_EXTENSION)?;
         Ok(record.with_extension("").join(AGENT_MANIFEST_FILE))
+    }
+
+    /// Write `specialist` as its file in the directory `dir`.
+    fn write_specialist(
+        &self,
+        dir: &str,
+        specialist: &ProjectSpecialist,
+    ) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.record_path(dir, &specialist.id, SPECIALIST_EXTENSION)?;
+        // Strings, bools, a timestamp and lists of plain tables; the graph is
+        // stored as JSON text. Nothing in it can fail to serialize.
+        let text = toml::to_string_pretty(specialist)
+            .expect("a project specialist holds only TOML-representable values");
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+    }
+
+    /// Remove the agent file `id` of the directory `dir`; one that is not
+    /// there is not an error.
+    fn remove_record(&self, dir: &str, id: &str) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.record_path(dir, id, SPECIALIST_EXTENSION)?;
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&path)(error)),
+            _ => Ok(()),
+        }
     }
 
     /// The file for record `id` in the directory `kind`, refusing an id that
@@ -498,13 +541,7 @@ impl StateStore for FsStateStore {
     }
 
     fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
-        self.require()?;
-        let path = self.record_path(AGENTS_DIR, &specialist.id, SPECIALIST_EXTENSION)?;
-        // Strings, bools, a timestamp and lists of plain tables; the graph is
-        // stored as JSON text. Nothing in it can fail to serialize.
-        let text = toml::to_string_pretty(specialist)
-            .expect("a project specialist holds only TOML-representable values");
-        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+        self.write_specialist(AGENTS_DIR, specialist)
     }
 
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
@@ -535,6 +572,32 @@ impl StateStore for FsStateStore {
         let dir = self.dir().join(AGENTS_DIR).join(id);
         std::fs::create_dir_all(&dir).map_err(io(&dir))?;
         files::write_atomic(&path, manifest.as_bytes()).map_err(io(&path))
+    }
+
+    /// Every file of `old-agents/` that holds a whole-graph agent, by id. A
+    /// file that does not parse as one is skipped with a warning.
+    fn load_old_agents(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        let mut kept = Vec::new();
+        for path in list_files(&self.file(OLD_AGENTS_DIR), SPECIALIST_EXTENSION)? {
+            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
+            match SavedAgent::parse(&text) {
+                Ok(SavedAgent::Graph(specialist)) => kept.push(*specialist),
+                _ => {
+                    let file = path.display();
+                    tracing::warn!(%file, "skipped a kept agent that is no whole-graph agent");
+                }
+            }
+        }
+        kept.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(kept)
+    }
+
+    fn keep_old_agent(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.write_specialist(OLD_AGENTS_DIR, specialist)
+    }
+
+    fn remove_old_agent(&self, id: &str) -> Result<(), StoreError> {
+        self.remove_record(OLD_AGENTS_DIR, id)
     }
 
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
@@ -635,6 +698,7 @@ struct Memory {
     specialists: BTreeMap<String, ProjectSpecialist>,
     hookups: BTreeMap<String, Hookup>,
     manifests: BTreeMap<String, String>,
+    old_agents: BTreeMap<String, ProjectSpecialist>,
     creation: Option<CreationRecord>,
     jobs: Option<Jobs>,
     reads: CodeReads,
@@ -758,6 +822,20 @@ impl StateStore for MemoryStateStore {
             m.specialists.remove(&hookup.id);
             m.hookups.insert(hookup.id.clone(), hookup.clone())
         });
+        Ok(())
+    }
+    fn load_old_agents(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        Ok(self.with(|m| m.old_agents.values().cloned().collect()))
+    }
+    fn keep_old_agent(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.with(|m| {
+            m.old_agents
+                .insert(specialist.id.clone(), specialist.clone())
+        });
+        Ok(())
+    }
+    fn remove_old_agent(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|m| m.old_agents.remove(id));
         Ok(())
     }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {

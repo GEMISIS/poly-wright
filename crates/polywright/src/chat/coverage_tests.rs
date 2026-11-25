@@ -247,6 +247,8 @@ fn command_role(command: &Command) -> Role {
         | Command::SaveProjectConfig(_)
         | Command::LoadAgents
         | Command::RemoveSpecialist(_)
+        | Command::UpdateAgents(_)
+        | Command::UndoAgentUpdate(_)
         | Command::FindModel(_)
         | Command::LoadMediaLimits
         | Command::CorrectMediaLimit { .. }

@@ -52,6 +52,7 @@ pub(crate) mod begin;
 pub(crate) mod params;
 pub(crate) mod sets;
 pub(crate) mod shortfall;
+pub(crate) mod tool;
 
 /// Where a hooked-up agent's dispatch is kept on the graph its task holds
 /// until it starts, which is never sent: the blueprint it starts by name,

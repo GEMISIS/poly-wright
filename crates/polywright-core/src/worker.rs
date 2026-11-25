@@ -399,6 +399,16 @@ pub enum Command {
     LookDeeper,
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
+    /// The user's own click: convert these project agents, by id, from the
+    /// whole-graph format to hookups of blocks
+    /// ([`crate::specialist::AgentUpdate::Convert`]), keeping each old file
+    /// so it can be undone. Answers with [`Event::Agents`], and a refusal
+    /// with [`Subject::Settings`] for any that can't be converted.
+    UpdateAgents(Vec<String>),
+    /// The user's own click: put back the whole-graph file of the converted
+    /// agent with this id ([`crate::specialist::AgentUpdate::Undo`]).
+    /// Answers as [`Command::UpdateAgents`] does.
+    UndoAgentUpdate(String),
     /// Find a model for some content, from Settings: opens a capability
     /// request ([`Event::CapabilityNeeded`]) for it, which offers a provider
     /// Leviath knows, or the provider scout.

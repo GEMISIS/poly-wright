@@ -465,7 +465,12 @@ impl Service {
             let message = format!("There's no specialist called \"{id}\" in this project.");
             return self.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
         };
-        if let Err(error) = self.store.remove_specialist(id) {
+        // Its old file, kept from before it was updated, goes with it.
+        let removed = self
+            .store
+            .remove_specialist(id)
+            .and_then(|()| self.store.remove_old_agent(id));
+        if let Err(error) = removed {
             let message = format!("Couldn't remove the specialist: {error}");
             return self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
         }
@@ -513,6 +518,7 @@ impl Service {
                 status: None,
                 stages: Vec::new(),
                 installed: None,
+                update: None,
             })
             .collect();
         // A specialist over kinds lists what its kinds need too. Each stage
@@ -566,6 +572,7 @@ impl Service {
                 status: None,
                 stages,
                 installed: None,
+                update: None,
             };
             summary.status = summary
                 .blocked()
@@ -580,6 +587,8 @@ impl Service {
         // Then those hooked up to a block, read from their hookups.
         list.extend(self.hooked_summaries(kinds.as_ref()));
         list.extend(self.installed_summaries(listed));
+        // What an old agent can become, offered and never done here.
+        self.offer_updates(&mut list, kinds.as_ref());
         list
     }
 
@@ -651,8 +660,8 @@ pub(crate) fn user_decision(
 /// The create_specialist result once a specialist is saved.
 pub(crate) fn saved(specialist: &ProjectSpecialist, routing: &str, how: &str) -> String {
     format!(
-        "{how}: the specialist \"{}\" is saved for this project. Dispatch it with \
-         dispatch_specialist and the id \"{}\". {routing}",
+        "{how}: the specialist \"{}\" is saved for this project. Run it with run and the \
+         agent \"{}\". {routing}",
         specialist.name, specialist.id
     )
 }

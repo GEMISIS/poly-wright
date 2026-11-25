@@ -145,6 +145,8 @@ impl Service {
                     self.dispatch_call(id, &call.id, DispatchCall { args, ..asked })
                 })
             }
+            polywright_backend::tools::RUN => tools::parse(name, args, schema)
+                .and_then(|args| self.run_agents(id, &call.id, args)),
             FOLLOW_UP_TASK => {
                 tools::parse(name, args, schema).and_then(|args| self.follow_up(id, &call.id, args))
             }

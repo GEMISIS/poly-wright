@@ -1,0 +1,186 @@
+schema = 1
+id = "sprite-animator"
+name = "Sprite Animator"
+description = "Animates a character's finished reference into transparent pixel-art idle, move and jump sprites for the wizard platformer. Reports identity consistency, alignment and contract checks without changing the reference or making other game assets."
+read_only = true
+focus = "The wizard and slime character animations, keeping their reference appearances consistent and their small pixel-art frames cleanly aligned."
+model_reason = "Inspection uses gpt-6.1-sol then claude-sonnet-5.5 to read image/* references with medium reasoning. Generation uses connected sprite-capable image/* makers muse-image, gpt-image-2, gpt-image-2.5-flare and gpt-image-1-mini, in that order. PolyWright expands the animation contract into a key pose and individual frames and packs the sheet; the model is never asked to draw an entire sheet. Review uses image-capable claude-opus-5.5 then gemini-4-argon, with medium reasoning and measured contract checks; the fast role handles only the final report. PolyWright gave the inspect stage the defined role: it named gpt-6.1-sol, claude-sonnet-5.5 rather than a role. PolyWright gave the review stage the review role, reviewing the generate stage: it named claude-opus-5.5, gemini-4-argon rather than a role."
+graph = '''{"description":"Plan reference-faithful pixel animation poses, generate with an image model, check and report.","edges":[{"from":"inspect","gate":{"message":"Write the effective contract, identity anchors and every frame pose to sprite_brief before generating.","require_region_updated":"sprite_brief","require_regions":["sprite_brief"]},"hint":"The complete key-pose and frame plan is ready.","name":"generate","to":"generate"},{"from":"inspect","name":"inspect_error","to":"report","when":"error"},{"from":"inspect","name":"inspect_dead_end","to":"report","when":"dead_end"},{"from":"generate","hint":"Check the generated animation artifacts.","name":"review","to":"review"},{"from":"generate","name":"generate_error","to":"report","when":"error"},{"from":"generate","name":"generate_dead_end","to":"report","when":"dead_end"},{"from":"review","gate":{"message":"Record concrete corrections before generating again.","require_region_updated":"review_notes","require_regions":["sprite_brief","review_notes"]},"hint":"A correctable contract refusal, unusable output or wrong subject needs another attempt within the retry budget.","name":"regenerate","to":"generate"},{"from":"review","gate":{"message":"Record the verdict, findings and verification limitations.","require_regions":["review_notes"]},"hint":"Checks are recorded; report pass or the final failure after bounded retries.","name":"report","to":"report"},{"from":"review","name":"review_error","to":"report","when":"error"},{"from":"review","name":"review_dead_end","to":"report","when":"dead_end"},{"from":"review","name":"review_limit","to":"report","when":"max_iterations"}],"entry":"inspect","inputs":[{"binds":[{"region":"task"}],"description":"Character items to animate and requested changes.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"Limits on the animation work.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"Completion criteria.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"Project manifest and conventions.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"Latest user intent.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"Which decisions require consultation.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}},{"binds":[{"region":"drawing"}],"description":"How to draw the pictures the project's kinds set rules for.","name":"drawing","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"4%","kind":"pinned","name":"task","required":true,"required_message":"Specify the character sprite animation task.","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"constraints","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"acceptance","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"project","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"request","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"autonomy","volatility":"stable"},{"accepts":["image/*"],"budget":"12%","kind":"pinned","name":"character","volatility":"stable"},{"budget":"10%","kind":"pinned","name":"sprite_brief","volatility":"stable"},{"budget":"6%","kind":"pinned","name":"review_notes","volatility":"stable"},{"budget":"12%","kind":{"kind":"keyed","max_entries":24},"name":"files","volatility":"grows"},{"budget":"2%","kind":"pinned","name":"error_report"},{"budget":{"max":24000,"percent":"12%"},"kind":{"eviction":{"bulk":20},"kind":"sliding_window","max_items":40},"name":"conversation","volatility":"grows"},{"accepts":["image/*"],"budget":"2%","description":"What this agent's media stages made, for PolyWright to land.","kind":"pinned","name":"made","volatility":"grows"},{"budget":"3%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"4%","kind":"pinned","name":"project_map","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"drawing","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"allow_blocking_tools":true,"description":"Read the reference and effective animation contract; plan the key pose and every frame.","max_iterations":16,"max_revisits":2,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"gpt-6.1-terra"},{"model":"muse-spark-1.3"}]},"name":"inspect","system_prompt":"You plan character sprite animation for PolyWright. task names the items and adjustments; constraints limits work; acceptance defines completion; project is the manifest; request is user intent; autonomy says when to consult. Injected items and attachments already hold the task's item records and files, and character holds reference images. Never look those items up again; read only what they do not hold. Injected media describes capabilities; panel context, if supplied, describes launch context. sprite_brief is your output, review_notes holds later feedback, files holds reads, error_report holds failures, and conversation holds coordination.\nAsk only about decisions task and files cannot settle: every one-way door and the high-impact two-way doors autonomy reserves. Otherwise decide reversible details and record assumptions. Make no work files, never modify references or .polywright/, and do not commit, push or switch branches.\nRead the supplied reference visually and obtain the effective sprite contract using items__describe_part for the target item and sprite slot if not already supplied. Respect item overrides. Defaults are facing right, 8 fps, 16x16 cells, idle 4 looping frames, move 6 looping frames, jump 2 non-looping frames. Extract palette, silhouette, proportions and identity anchors: a blue-robed child wizard with pointed hat and glowing wand, or a grumpy purple slime, according to the actual target. Plan one reusable key pose and each state's numbered frame poses, including grounded baseline and horizontal anchor coordinates, deliberate motion, loop continuity and airborne offsets. Keep wand glow inside the cell and slime facial features readable. Require crisp pixel clusters, transparency, no antialiasing, no grid lines, no text and no clipping.\nWrite the complete plan once to pinned sprite_brief with context_write. It must identify item and slot, effective spec, identity evidence, all frame poses and assumptions. PolyWright will generate the key pose and each frame using this plan, then pack the sheet and index. Do not ask an image model for a sheet, invent a frame-generation loop or write image-generating code. A reversible proposed preview layout is rows in state order with max state frame count columns (96x48 at defaults); this is an assumption only, and actual packing follows PolyWright's contract. Missing references are not blockers or failures: after a few reads stop looking, state what is unavailable and plan from task and supplied facts, clearly marking fidelity as unverified. Once sprite_brief is written, end your turn and take generate.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{"ask_user_choice":"conversation","ask_user_confirm":"conversation","ask_user_text":"conversation","list_dir":"files","read_file":"files","read_files":"files"}},"tools":["read_file","read_files","list_dir","context_write","context_read","ask_user_choice","ask_user_text","ask_user_confirm"]},{"description":"Make the current key pose or animation frame from its brief and character reference.","hide":["task","constraints","acceptance","project","request","autonomy","items","media","panel","files","error_report","maintained","drawing","focus","project_map"],"max_iterations":2,"max_revisits":3,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-image"},{"model":"gpt-image-2"},{"model":"gpt-image-2.5-flare"},{"model":"gpt-image-1-mini"}]},"name":"generate","output_routing":{"image/*":"made"},"prompt_regions":["sprite_brief","review_notes"],"reset":["conversation"],"system_prompt":"You make pixel-art character animation images for PolyWright. sprite_brief contains the approved identity, effective sprite contract, key pose and all frame poses. character contains the finished reference images; review_notes contains any corrective directions. The current frame brief supplied by PolyWright selects the single image to make. Generate only that key pose or frame, never a contact sheet or animation sheet. Preserve the selected character's palette, silhouette, proportions and identifying details from its reference; do not mix wizard and slime identities. Use transparent surroundings, clean hard-edged pixel art, the specified facing, anchor and baseline, and motion only where the pose calls for it. PolyWright handles frame sequencing and sheet packing. Do not ask questions, call tools, write code, modify reference files or .polywright/, or commit, push or switch branches. Finish by returning the requested image.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":[]},{"description":"Judge the generated sprite against its contract and animation brief; request bounded corrections.","max_iterations":12,"max_revisits":3,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"claude-opus-5.5"},{"model":"gemini-4-argon"},{"model":"claude-sonnet-5.5"},{"model":"gpt-6.1-sol"},{"model":"gpt-6.1-terra"},{"model":"muse-wonder-1.0"}]},"name":"review","system_prompt":"You review generated sprites for PolyWright. task and request give intent; constraints and acceptance give limits and success criteria; project gives conventions; autonomy records consultation rules. character holds references, sprite_brief holds the effective contract and planned poses, review_notes holds prior corrections, and files holds measured checks. Injected items identify targets; generated media is presented as stand-ins, not accessible disk files. Ask no questions and make no files.\nFor each generated artifact call items__check_made with its supplied name or sha256, target item and sprite slot; use items__describe_part if the effective contract is not in the brief. Never search disk for generated media, move it or attach it yourself: PolyWright lands it. Judge the requested part against its contract and request using measured results and only what your model can actually perceive. Check readable idle/move/jump motion, facing, consistent grounded alignment, identity, transparent surroundings, and contract frame requirements where observable. Never claim to have visually inspected a stand-in that supplies no image. A check_made result that holds means the part holds its landing contract: model-native size, format or channels are not findings and never reasons to regenerate.\nMissing links, missing references, out-of-focus code or another item's state, and checks you cannot run never independently fail or block the task. Record missing references or unrun checks as verification limits. Usable requested art with a missed gesture, prop, glow or other visual detail passes with the miss listed as a finding; fail only contract refusal, unusable output or the wrong subject. Do not fail merely because a detail differs from the pose plan. On a correctable failure write precise corrections to review_notes and take regenerate while the three-visit generation budget permits. Otherwise write the final pass/fail verdict, findings, checks run/not run, item/artifact identities, assumptions and beyond-focus changes into review_notes, then report. No invented successful measurements and no new media regions or manual sprite-sheet assembly.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{}},"tools":["context_write","context_read"]},{"allow_complete":true,"description":"Return the recorded verification verdict and concise handoff.","max_iterations":3,"mode":"output","model":{"allow_user_default":false,"effort":"low","models":[{"model":"claude-haiku-5.5"},{"model":"gpt-6-luna"},{"model":"deepseek-v4.1-flash"},{"model":"gpt-6.1-terra"},{"model":"claude-sonnet-5.5"},{"model":"muse-spark-1.3"}]},"name":"report","output":{"example":"{\"verdict\":\"fail\",\"findings\":[{\"part\":\"<a file, an item's part or a frame>\",\"problem\":\"<what is wrong>\",\"fix\":\"<what would fix it>\"}],\"report\":\"<the report, in Markdown, in the sections asked for>\",\"beyond_focus\":[{\"path\":\"<a file outside the focus; [] when you stayed within it>\",\"why\":\"<why the task needed it>\"}]}","format":"json","instructions":"Submit one JSON object, written whole as the text of submit_output's `content`, never as separate arguments; the example shows its shape. `verdict` is what the run's checks came to: `pass` when what the task asked for was made and every check of it passed, `fail` when a check of it failed or something it asked for was not made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found wrong; `report` is the report, in the sections below; `beyond_focus` lists each file changed outside the focus and why. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding. At most 300 words. Return verdict, findings, report and beyond_focus as required by PolyWright. Report sections in order: Result; Animation and layout; Checks and caveats. Name target sprite parts, effective states/fps, layout assumptions and any unrun checks. Use the recorded check verdict; do not judge anew.","schema":{"additionalProperties":false,"properties":{"beyond_focus":{"description":"Each file changed outside `focus`, and why the task needed it; empty when you stayed within it.","items":{"additionalProperties":false,"properties":{"path":{"type":"string"},"why":{"type":"string"}},"required":["path","why"],"type":"object"},"type":"array"},"findings":{"description":"What the checks found wrong, one each; empty on a pass with nothing to fix.","items":{"additionalProperties":false,"properties":{"fix":{"description":"What would fix it.","type":"string"},"part":{"description":"What it is about: a file, an item's part, a frame.","type":"string"},"problem":{"type":"string"}},"required":["part","problem","fix"],"type":"object"},"type":"array"},"report":{"description":"The report, in Markdown, in the sections the instructions ask for.","type":"string"},"verdict":{"description":"pass when what the task asked for was made and every check of it passed; fail when a check of it failed or something it asked for was not made. A fail fails the task. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding.","enum":["pass","fail"],"type":"string"}},"required":["verdict","findings","report","beyond_focus"],"type":"object"}},"require_output":true,"system_prompt":"You report this Sprite Animator run for PolyWright. task and request describe intent; constraints, acceptance, project and autonomy supply work rules. sprite_brief holds the contract and pose plan, review_notes holds the check verdict and findings, and error_report holds interruptions. References and generated artifacts belong to the character sprite task. Summarize only recorded results; do not inspect, generate, place files or ask questions. Report target sprite parts, state frames and loops, facing, fps, packing assumptions versus known layout, verification outcome and limitations. A missing link or reference, an unrun check, unrelated code or another item's state never independently fails the sprite. Usable requested art with minor missed visual details passes with those findings; only unusable output, wrong subject or contract refusal fails. A check_made hold establishes the landing contract; never flag native size, format or channels anew. Describe missing checks as not run, not failed. If interrupted, say what was completed and what remains unverified without inventing a verdict from absent checks. Include each beyond-focus file change and why, or an empty list. Call submit_output once with the required verdict, findings, report and beyond_focus fields, then finish.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":["submit_output"]}],"title":"Sprite Animator","tool_permissions":{"bash":"deny","context_export":"deny","edit_file":"ask","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"ask","write_file":"ask"}}'''
+created_at = "2026-11-24T20:36:18.926442Z"
+
+[[needs]]
+mime = "image/*"
+direction = "write"
+why = "its generate stage makes it"
+purpose = "sprite"
+
+[[consumes]]
+kind = "character"
+slot = "reference"
+
+[[produces]]
+kind = "character"
+slot = "sprite"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "4%"
+reason = "It holds the task input, which PolyWright fills on each task: Character items to animate and requested changes."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the constraints input, which PolyWright fills on each task: Limits on the animation work."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: Completion criteria."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the project input, which PolyWright fills on each task: Project manifest and conventions."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "3%"
+reason = "It holds the request input, which PolyWright fills on each task: Latest user intent."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: Which decisions require consultation."
+
+[[regions]]
+name = "character"
+kind = "pinned"
+budget = "12%"
+reason = "Pinned image references preserve the complete character identity throughout generation; 12% fits the small reference set."
+on_continue = "keep"
+
+[[regions]]
+name = "sprite_brief"
+kind = "pinned"
+budget = "10%"
+reason = "Pinned 10% holds the effective contract, identity anchors and all frame poses without losing instructions."
+on_continue = "keep"
+
+[[regions]]
+name = "review_notes"
+kind = "pinned"
+budget = "6%"
+reason = "Pinned 6% holds the latest verdict, corrective instructions and recorded assumptions."
+on_continue = "keep"
+
+[[regions]]
+name = "files"
+kind = "keyed"
+budget = "12%"
+reason = "Keyed 12% keeps current contract and file reads by item or path rather than duplicate versions."
+on_continue = "clear"
+
+[[regions]]
+name = "error_report"
+kind = "pinned"
+budget = "2%"
+reason = "Pinned 2% preserves a short failure explanation until reporting."
+on_continue = "clear"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "12%"
+reason = "Compacting 12% keeps coordination history without crowding out references and the pose brief. PolyWright made it a sliding_window: the run's turns land here, and only a sliding window is sent to the model as the dialogue; declared compacting, the model saw its results but not its own calls and repeated them. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "made"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright routed what the generate stage makes here, so the run hands it back."
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "4%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "drawing"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the drawing input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[stages]]
+name = "inspect"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "generate"
+role = "make"
+purpose = "sprite"
+outputs = ["image/*"]
+
+[[stages]]
+name = "review"
+role = "check"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "report"
+role = "report"
+purpose = "prose"
+outputs = []
+
+[[roles]]
+stage = "inspect"
+role = "defined"
+
+[[roles]]
+stage = "review"
+role = "review"
+reviews = "generate"
+
+[[roles]]
+stage = "report"
+role = "fast"
