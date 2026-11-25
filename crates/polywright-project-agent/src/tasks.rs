@@ -258,7 +258,6 @@ impl Service {
         args: DispatchArgs,
         made: &[Made],
     ) -> Result<DispatchArgs, String> {
-        let args = self.routed(args)?;
         let problem = self.dispatch_problem(&args.specialist);
         let problem = problem.or_else(|| self.inputs_problem(&args));
         let problem = problem.or_else(|| self.items_problem(&args));
@@ -496,7 +495,7 @@ impl Service {
         }
         // A plan's dispatch is kept once its task is, and holds the call.
         let caller = self.spec_plans().hold(&task, pending, caller);
-        self.record_task(caller.as_ref(), &args.specialist, &task);
+        self.record_task(caller.as_ref(), &task);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
             ("polywright.task".to_string(), task.0.clone()),
@@ -549,14 +548,10 @@ impl Service {
                 asked: false,
             },
         );
-        self.track_designer(&mut state, &task, &args.specialist);
         drop(state);
         // A built-in runs by its installed blueprint's name unless what
         // follows changes its graph for this run.
         let mut tracker = self.track_blueprint(&args.specialist, &graph);
-        // A panel designer writes its panels through the context tools,
-        // held to its scope by its desk.
-        self.designer_desk(&task, &workdir, &mut graph);
         // The item writer proposes through them, within what its task
         // names.
         if args.specialist == polywright_agents::ITEM_WRITER_ID {
@@ -895,8 +890,7 @@ impl Service {
         }
         let result = crate::retired::note_retry(result, &live.retry);
         let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
-        let (mut record, result, checked, told) =
-            self.collect((live.record, live.activity), status, result);
+        let (mut record, result, checked, told) = self.collect(live.record, status, result);
         // A hooked-up agent's run that broke a contract goes on with it.
         if let Some(told) = told {
             return self.go_on(LiveTask { record, ..live }, told);
@@ -1019,20 +1013,13 @@ impl Service {
     /// Gather the task's result, with the files its workspace changed as
     /// the lander sees them, not as the specialist says. Saves and shows the
     /// record. And the parts its landing checked, to repair those that
-    /// break their contract. Its `activity` says what is done meanwhile.
+    /// break their contract.
     fn collect(
         self: &Arc<Self>,
-        (mut record, activity): (TaskRecord, polywright_core::ActivityId),
+        mut record: TaskRecord,
         status: TaskStatus,
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult, Checked, Option<Told>) {
-        // The panel designer's panels are in its workspace already, and it
-        // is fenced; one stopped lands nothing, so its panels get no look.
-        let ending = crate::panels::Ending {
-            stopped: status == TaskStatus::Cancelled,
-            activity: Some(activity),
-        };
-        let panels = self.gather_panels(&record, result.as_ref(), &ending);
         let mut result = result.unwrap_or_default();
         // The floor comes first: PolyWright's own item records, written
         // next, are not the agent's. What the agent reported in its
@@ -1059,14 +1046,6 @@ impl Service {
             .find(&record.id)
             .map(|workspace| self.lander.changes(&workspace))
             .unwrap_or_else(|| Ok(Vec::new()));
-        if let Some(panels) = &panels {
-            panels.report(&mut result);
-            panels.hold(&mut record);
-        }
-        let status = match &panels {
-            Some(panels) => panels.outcome(status, &mut result),
-            None => status,
-        };
         // What its files were kept as is said only of a task that succeeded.
         let checked = kept.checked.clone();
         kept.say(&status, &mut result);

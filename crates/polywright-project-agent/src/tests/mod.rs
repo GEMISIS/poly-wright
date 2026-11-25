@@ -75,6 +75,5 @@ mod task_messages;
 pub(crate) mod task_tools;
 mod tasks;
 mod unattended;
-mod unplanned;
 mod waiting_on_user;
 pub(crate) mod wrong_files;

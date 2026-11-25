@@ -1033,66 +1033,6 @@ pub struct ModelFinding {
     pub fix: String,
 }
 
-/// What the panel designer hands back once its writers are done: what it
-/// says was written and what was not. PolyWright reads the panels
-/// themselves from the run's copy of the project.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PanelsDesigned {
-    /// The panels built, by id and title.
-    pub panels: Vec<PanelNamed>,
-    /// The panels that could not be built, and why.
-    pub failed: Vec<PanelFailed>,
-    /// Anything the user should know, such as a file a panel waits for.
-    #[serde(default)]
-    pub notes: String,
-    /// What the request asked for that no panel includes, each with why,
-    /// so the asker is never left to find it missing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left_out: Vec<LeftOut>,
-}
-
-/// One thing the request asked for that a panel leaves out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum LeftOut {
-    /// The thing, named: what is the identity of the entry.
-    Entry {
-        /// The panel that leaves it out, when the answer names one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        panel: Option<String>,
-        /// The short name of the thing: a column, field or part
-        /// (`owner`, `part_status:music`).
-        what: String,
-        /// Why it is not included.
-        #[serde(default)]
-        why: String,
-    },
-    /// A plain line from an older or sloppy answer, shown as it is.
-    Plain(String),
-}
-
-/// A panel the designer wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PanelNamed {
-    /// Its id.
-    pub id: String,
-    /// Its title.
-    pub title: String,
-    /// The project's jobs it covers, by id, as its plan said: the gap
-    /// review checks every job that needs a panel has one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub jobs: Vec<String>,
-}
-
-/// A panel the designer could not build.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PanelFailed {
-    /// Its id.
-    pub id: String,
-    /// Why, in a sentence.
-    pub why: String,
-}
-
 /// The conflict resolver's stage that settles one file, as a fan-out
 /// worker, when there are more than two.
 pub const RESOLVE_FILE_STAGE: &str = "resolve_file";
@@ -1716,58 +1656,6 @@ mod tests {
             serde_json::from_value(json!({"issue_url": "https://github.com/o/r/issues/1"}))
                 .unwrap();
         assert_eq!(filed.gist_url, None);
-    }
-
-    #[test]
-    fn the_panel_designer_may_leave_out_its_notes() {
-        let designed: PanelsDesigned =
-            serde_json::from_value(json!({"panels": [], "failed": []})).unwrap();
-        assert_eq!(designed, PanelsDesigned::default());
-        let designed: PanelsDesigned = serde_json::from_value(json!({
-            "panels": [{"id": "architecture", "title": "Architecture", "jobs": ["map"]}],
-            "failed": [{"id": "tests", "why": "There are no tests yet."}],
-            "notes": "The roadmap waits for docs/roadmap.json.",
-        }))
-        .unwrap();
-        assert_eq!(
-            designed.panels,
-            [PanelNamed {
-                id: "architecture".to_string(),
-                title: "Architecture".to_string(),
-                jobs: vec!["map".to_string()],
-            }]
-        );
-        assert_eq!(designed.failed[0].why, "There are no tests yet.");
-    }
-
-    #[test]
-    fn a_left_out_entry_names_its_thing_or_is_a_plain_line() {
-        let said: Vec<LeftOut> = serde_json::from_value(json!([
-            {"panel": "files", "what": "owner", "why": "no field"},
-            {"what": "size"},
-            "owner column: no field",
-        ]))
-        .unwrap();
-        assert_eq!(
-            said,
-            [
-                LeftOut::Entry {
-                    panel: Some("files".to_string()),
-                    what: "owner".to_string(),
-                    why: "no field".to_string(),
-                },
-                LeftOut::Entry {
-                    panel: None,
-                    what: "size".to_string(),
-                    why: String::new(),
-                },
-                LeftOut::Plain("owner column: no field".to_string()),
-            ]
-        );
-        assert_eq!(
-            serde_json::to_value(&said[1]).unwrap(),
-            json!({"what": "size", "why": ""})
-        );
     }
 
     #[test]

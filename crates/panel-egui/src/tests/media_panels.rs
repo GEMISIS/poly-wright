@@ -685,18 +685,24 @@ fn a_strip_of_frame_items_drawn_alone_reports_no_length() {
     assert!(harness.state().responses.last().unwrap().timeline.is_none());
 }
 
-/// The sprite-viewer preset on a frog: its raw sheet beside its playback.
+/// A frog's raw sheet beside its playback with state tabs.
+const SPRITE_VIEWER: &str = "panel_id: frog-sprite
+title: Frog
+layout: { split: { direction: horizontal, ratio: 0.55, a: sheet, b: playback } }
+components:
+  - slot: sheet
+    component: view.image_canvas
+    bind: { item: hero/frog, asset: sprite }
+    controllers: [ctl.navigate]
+  - slot: playback
+    component: view.animation
+    bind: { item: hero/frog, asset: sprite }
+    controllers: [ctl.transport]
+";
+
+/// [`SPRITE_VIEWER`] on a frog.
 fn sprite_viewer() -> Harness<'static, Bench> {
-    let params = json!({"item": "hero/frog"});
-    let expansion = panel_spec::presets::PresetLayers::builtin()
-        .expand_bundle("sprite-viewer", params.as_object().unwrap())
-        .unwrap();
-    let spec = expansion.into_spec("frog-sprite", "Frog");
-    frog_panel(
-        &panel_spec::yaml::to_canonical_yaml(&spec),
-        false,
-        egui::vec2(1000.0, 700.0),
-    )
+    frog_panel(SPRITE_VIEWER, false, egui::vec2(1000.0, 700.0))
 }
 
 /// A panel `yaml` over the frog item, whose spec names one more frame of

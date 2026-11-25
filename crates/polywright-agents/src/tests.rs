@@ -579,10 +579,8 @@ fn every_tool_schema_is_one_a_model_api_takes() {
 #[test]
 fn the_project_agent_writes_a_panel_as_an_arrangement_never_as_a_spec() {
     let catalog = catalog();
-    // The spec format is the designer's and the proposer's, not the
-    // Project Agent's: it writes kinds and pieces, with set_panel.
+    // It writes kinds and pieces, with set_panel, never a spec.
     let instructions = &catalog.project_agent.instructions;
-    assert!(!instructions.contains(&crate::guide::panel_guide()));
     // No tool of its opens a proposal or patches a spec any more, and
     // nothing it is told names one, the designer or the proposer.
     let tools = &catalog.project_agent.tools;
@@ -892,11 +890,7 @@ fn enums_list_exactly_the_serde_names() {
 #[test]
 fn dispatch_offers_exactly_the_catalogs_specialists() {
     let catalog = catalog();
-    // Every one but the panel designer, which nothing dispatches.
-    let dispatched = catalog.specialists.iter();
-    let dispatched = dispatched.filter(|s| s.id != PANEL_DESIGNER_ID);
-    let ids: Vec<Value> = dispatched.map(|s| json!(s.id)).collect();
-    assert_eq!(ids.len() + 1, catalog.specialists.len());
+    let ids: Vec<Value> = catalog.specialists.iter().map(|s| json!(s.id)).collect();
     for name in [DISPATCH_SPECIALIST, FOLLOW_UP_TASK] {
         assert_eq!(
             enum_of(&catalog.project_agent.tools, name, "specialist"),
@@ -1063,7 +1057,6 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
     for gone in ["propose_view", "[view", "view action", "A2UI"] {
         assert!(!text.contains(gone), "still says {gone:?}");
     }
-    assert!(!text.contains(&guide::panel_guide()));
 }
 
 #[test]
@@ -1591,11 +1584,9 @@ fn no_agent_recommends_out_of_habit() {
 #[test]
 fn both_creators_propose_kinds_a_workflow_and_agents_in_any_project_s_words() {
     let catalog = catalog();
-    let planner = serde_json::to_string(&specialist(&catalog, PANEL_DESIGNER_ID).graph).unwrap();
     for text in [
         &catalog.project_creator.instructions,
         &catalog.existing_project_creator.instructions,
-        &planner,
     ] {
         assert!(!text.contains("{KINDS_AND_AGENTS}"));
         // No one kind of project is the default: no film words anywhere.
@@ -1713,7 +1704,7 @@ const fn setup(role: Role, reviews: Option<&'static str>, effort: &'static str) 
 /// effort where a stage's output decides the result or guards it, fast ones
 /// where a stage only copies structured regions into its answer.
 fn expected_stage(id: &str, name: &str) -> StageSetup {
-    use Role::{Defined, Design, Fast, Open, Review};
+    use Role::{Defined, Fast, Open, Review};
     match (id, name) {
         (AGENT_CREATOR_ID, "study" | "plan") => setup(Open, None, "medium"),
         (AGENT_CREATOR_ID, "review") => setup(Review, Some("plan"), "medium"),
@@ -1766,16 +1757,6 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         (MODEL_DESIGNER_ID, "done") => setup(Fast, None, "low"),
         // One arrangement, from regions alone, held to a schema.
         (crate::PANEL_BUILDER_ID, "arrange") => setup(Defined, None, "low"),
-        (PANEL_DESIGNER_ID, "plan" | "write_panel") => setup(Design, None, "medium"),
-        (PANEL_DESIGNER_ID, "write") => StageSetup {
-            hide: &["guide", "reading"],
-            ..setup(Defined, None, "low")
-        },
-        (PANEL_DESIGNER_ID, "summary") => StageSetup {
-            hide: &["guide", "reading"],
-            reset: &["conversation"],
-            ..setup(Fast, None, "low")
-        },
         (PROJECT_EXPLORER_ID, "explore") => setup(Open, None, "medium"),
         (PROJECT_EXPLORER_ID, "map") => setup(Defined, None, "low"),
         (LIMIT_SCOUT_ID, "research" | "report") => setup(Fast, None, "low"),
@@ -1920,7 +1901,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn the_specialists_are_the_contracted_six() {
+fn the_specialists_are_the_contracted_five() {
     let catalog = catalog();
     let found: Vec<(&str, &str, bool)> = catalog
         .specialists
@@ -1934,7 +1915,6 @@ fn the_specialists_are_the_contracted_six() {
             (INVESTIGATOR_ID, "Investigator", true),
             (crate::ITEM_WRITER_ID, "Item writer", false),
             (SCAFFOLDER_ID, "Project setup", false),
-            (PANEL_DESIGNER_ID, "Panel designer", false),
             (MEDIA_EDITOR_ID, "Media editor", false),
         ]
     );
@@ -1995,10 +1975,10 @@ fn every_graph_is_a_well_formed_inline_graph() {
             ["submit_output"],
             "{id}: output stage tools"
         );
-        // Every summary is Markdown, but the panel designer's and the
-        // coder's, which PolyWright reads.
+        // Every summary is Markdown, but the coder's, which PolyWright
+        // reads.
         let format = match id.as_str() {
-            PANEL_DESIGNER_ID | CODER_ID => "json",
+            CODER_ID => "json",
             _ => "markdown",
         };
         assert_eq!(
@@ -2007,9 +1987,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
         );
 
         // The same five inputs, `task` required and bound to its region; the
-        // specialists that change code take the files panels show, and the
-        // panel designer where its panels are kept, its scope, the kinds
-        // and the workflow.
+        // specialists that change code take the files panels show.
         let inputs = graph["inputs"].as_array().expect("inputs");
         let input_names: Vec<&str> = inputs
             .iter()
@@ -2022,9 +2000,6 @@ fn every_graph_is_a_well_formed_inline_graph() {
         if id == CODER_ID {
             expected.push(LIVE_VIEW_PROTOCOL_INPUT);
         }
-        if id == PANEL_DESIGNER_ID {
-            expected.extend(["storage", "scope", "kinds", "workflow"]);
-        }
         // Every specialist that may touch the project's media hears which
         // models and agents make it.
         let hears = [
@@ -2032,7 +2007,6 @@ fn every_graph_is_a_well_formed_inline_graph() {
             INVESTIGATOR_ID,
             crate::ITEM_WRITER_ID,
             SCAFFOLDER_ID,
-            PANEL_DESIGNER_ID,
         ];
         if hears.contains(&id.as_str()) {
             expected.push(MEDIA_INPUT);
@@ -2046,7 +2020,6 @@ fn every_graph_is_a_well_formed_inline_graph() {
             INVESTIGATOR_ID,
             crate::ITEM_WRITER_ID,
             SCAFFOLDER_ID,
-            PANEL_DESIGNER_ID,
         ];
         if takes_items.contains(&id.as_str()) {
             expected.push(ITEMS_INPUT);
@@ -2055,14 +2028,9 @@ fn every_graph_is_a_well_formed_inline_graph() {
                 expected.push("copied");
             }
             expected.push(PANEL_INPUT);
-            if id != PANEL_DESIGNER_ID {
-                expected.extend(["selection", "scope"]);
-            }
+            expected.extend(["selection", "scope"]);
             if id != CODER_ID {
                 expected.push(LIVE_VIEW_PROTOCOL_INPUT);
-            }
-            if id == PANEL_DESIGNER_ID {
-                expected.extend([JOBS_INPUT, PROJECT_MAP_INPUT]);
             }
         }
         // The working agents take a focus in words, and the project map as
@@ -4027,7 +3995,6 @@ fn askers(id: &str) -> &'static [&'static str] {
     match id {
         CODER_ID => &["discover", "plan"],
         SCAFFOLDER_ID => &["plan"],
-        PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
         crate::ITEM_WRITER_ID => &["write"],
         AGENT_CREATOR_ID => &["study"],
@@ -4101,7 +4068,6 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
         (CODER_ID, "discover"),
         (CODER_ID, "plan"),
         (SCAFFOLDER_ID, "plan"),
-        (PANEL_DESIGNER_ID, "plan"),
         (AGENT_CREATOR_ID, "study"),
     ] {
         let words = stage(id, name);
@@ -4109,25 +4075,6 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
             assert!(words.contains(phrase), "{id} {name}: says {phrase:?}");
         }
     }
-    // The panel designer asks about what changes the panel.
-    let plan = stage(PANEL_DESIGNER_ID, "plan");
-    for phrase in [
-        "what each panel shows, where its data comes from, and what its controls do",
-        "accounts, credentials, money or publishing",
-    ] {
-        assert!(plan.contains(phrase), "the planner says {phrase:?}");
-    }
-    // With no kinds or items it plans no item tables or sample rows, but
-    // checks, and no task board: PolyWright shows tasks already.
-    for phrase in [
-        "When the project keeps no kinds and no items, never plan an item table",
-        "a project that is not code (writing, notes, a channel) gets neither",
-        "Software gets check-runner",
-        "and no task-board (PolyWright shows the coder's tasks already)",
-    ] {
-        assert!(plan.contains(phrase), "the planner says {phrase:?}");
-    }
-    assert!(!plan.contains("Software gets task-board"), "{plan}");
     // The coder asks about a one-way door before it gives up on it.
     let coder = stage(CODER_ID, "plan");
     assert!(
@@ -4173,7 +4120,7 @@ fn every_output_stage_submits_once_and_then_ends_without_a_tool_call() {
     for s in every_graph(&catalog) {
         let answering: Vec<&Value> = stages(&s.graph)
             .iter()
-            .filter(|stage| stage["mode"] == "output" || stage["name"] == PANEL_WRITER_STAGE)
+            .filter(|stage| stage["mode"] == "output")
             .collect();
         assert!(!answering.is_empty(), "{}: answers", s.id);
         for stage in answering {
@@ -4771,548 +4718,6 @@ fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
 }
 
 #[test]
-fn a_panel_that_cannot_be_built_is_said_never_forced_through() {
-    // The plan stage ends with what is missing, and nothing takes the
-    // panel's place; its report promises nothing about the kinds.
-    let catalog = catalog();
-    let graph = specialist(&catalog, PANEL_DESIGNER_ID).graph.to_string();
-    let graph = graph.replace("\\n", " ");
-    for told in [
-        "The task then ends saying which kinds are missing and why, and nothing is added",
-        "Never plan a lesser panel in its place to have something to show.",
-        "never say anything will be done about the kinds",
-    ] {
-        assert!(graph.contains(told), "{told}");
-    }
-    assert!(
-        !graph.contains("carries the request on"),
-        "the hand-off is gone"
-    );
-}
-
-#[test]
-fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    assert_eq!(graph["entry"], "plan");
-    assert_eq!(
-        stage_order(graph),
-        ["plan", "write", "write_panel", "summary"]
-    );
-    let write = designer_stage(graph, "write");
-    let fan_out = &write["mode"]["fan_out"];
-    assert_eq!(fan_out["workers_available"][0]["stage"], PANEL_WRITER_STAGE);
-    assert_eq!(fan_out["merge_stage"], "summary");
-    assert_eq!(fan_out["max_items"], 6);
-    let writer = designer_stage(graph, PANEL_WRITER_STAGE);
-    assert_eq!(writer["allow_as_worker"], true);
-    // A writer starts from a preset, writes and checks through the context
-    // tools, fixes a few rounds at most, applies its notes, and is looked
-    // at once, and again after each repair, up to three looks.
-    let words = prompt_words(writer);
-    for phrase in [
-        "Start from the preset the brief names",
-        "items__write_panel_spec",
-        "the exact edit that fixes it",
-        "`rounds_left` says how many rounds of fixes you have left",
-        "items__look_panel",
-        "`required` findings come before submitting: each names the `component`",
-        "then call items__look_panel once more",
-        "counts as repaired only when it finds them gone",
-        "up to three looks in all",
-        "Polish never holds it back",
-        "apply each that fits the brief, with the edit its `suggestions` hold",
-    ] {
-        assert!(words.contains(phrase), "{phrase:?} in {words}");
-    }
-    // Its answer is the panel's id and title, never its spec, with what
-    // its brief asked for that the panel leaves out.
-    let schema = &writer["output"]["schema"];
-    assert_eq!(
-        properties(schema),
-        BTreeSet::from([
-            "id".to_string(),
-            "title".to_string(),
-            "written".to_string(),
-            "why".to_string(),
-            "left_out".to_string()
-        ])
-    );
-    let words = writer["system_prompt"].as_str().unwrap();
-    assert!(
-        words.contains("never drop it\n   silently: add \"left_out\""),
-        "{words}"
-    );
-    // Each thing left out is an object naming it, never a sentence.
-    let entry = json!({"what": "owner", "why": "no owner field"});
-    check(
-        schema,
-        &json!({"id": "enemies", "title": "Enemies", "left_out": [entry]}),
-        "written",
-    )
-    .unwrap();
-    assert!(
-        check(
-            schema,
-            &json!({"id": "enemies", "title": "Enemies", "left_out": [{"what": "owner"}]}),
-            "written",
-        )
-        .is_err()
-    );
-    check(
-        schema,
-        &json!({"id": "enemies", "title": "Enemies"}),
-        "written",
-    )
-    .unwrap();
-    assert_eq!(schema["properties"]["id"]["pattern"], "^[a-z0-9-]{1,64}$");
-    // It writes no file of its own, and only the plan stage asks the user.
-    assert_eq!(graph["tool_permissions"]["write_file"], "deny");
-    // Its look only draws and judges a preview, so it never asks.
-    assert_eq!(graph["tool_permissions"]["items__look_panel"], "allow");
-    assert!(tools_of(designer_stage(graph, "plan")).contains(&"ask_user_choice"));
-    assert!(
-        !tools_of(writer)
-            .iter()
-            .any(|tool| tool.starts_with("ask_user"))
-    );
-    // The summary lists only what this task asked for as left out: never a
-    // panel the project already has, nor what an earlier message asked for.
-    let summary = prompt_words(designer_stage(graph, "summary"));
-    for phrase in [
-        "A panel that already exists in the project",
-        "is never left out",
-        "only the earlier messages in `request` asked for",
-    ] {
-        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
-    }
-    // Nor anything of a panel whose writer listed what it leaves out:
-    // PolyWright prints that list, and the summary's reworded copy said
-    // every thing twice (issue #212). One rule, in the prompt, the
-    // instructions and the schema.
-    for phrase in [
-        "For a panel whose report carries a `left_out`, say nothing in left_out",
-        "PolyWright prints that writer's list itself",
-        "something `task` asked for that no planned panel covers, with no panel",
-        "including a job the plan left out of a panel that was written",
-        "a planned panel whose writer reported nothing left out for it, with that panel's id",
-    ] {
-        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
-    }
-    assert!(
-        !summary.contains("goes in left_out, as it said"),
-        "{summary}"
-    );
-    let summary = designer_stage(graph, "summary");
-    let instructions = summary["output"]["instructions"].as_str().unwrap();
-    for phrase in [
-        "nothing of a panel whose report carries a left_out",
-        "a job the plan left out of a written panel included",
-        "a planned panel whose writer reported nothing left out, with that panel's id",
-    ] {
-        assert!(
-            instructions.contains(phrase),
-            "{phrase:?} in {instructions}"
-        );
-    }
-    let entries = &summary["output"]["schema"]["properties"]["left_out"];
-    let said = entries["description"].as_str().unwrap();
-    assert!(
-        said.contains("Nothing of a panel whose report carries a left_out"),
-        "{said}"
-    );
-    let panel = entries["items"]["properties"]["panel"]["description"]
-        .as_str()
-        .unwrap();
-    assert!(
-        panel.contains("whose writer reported nothing left out")
-            && panel.contains("none when no planned panel covers the thing"),
-        "{panel}"
-    );
-    let entries = &writer["output"]["schema"]["properties"]["left_out"]["description"];
-    assert_eq!(
-        entries,
-        "Each thing the request asked for that is not included, once."
-    );
-}
-
-#[test]
-fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
-    let guide = guide::panel_guide();
-    for syntax in [
-        "{split: {direction: horizontal, ratio: 0.6, a: <layout>, b: <layout>}}",
-        "`horizontal` (a left, b right) or `vertical` (a above, b below)",
-        "There is no `first`, `second` or `children`, and no `row` or `column`",
-        "{tabs: [{title: Frames, content: frames}",
-        "{grid: {rows: 2, cols: 2, cells: [a, b, c, d]}}",
-        "exactly one key: `split`, `tabs`, `grid` or `single`",
-        "A slot holds one component.",
-        "`side: [tiles, card]`",
-        "{pack: ctl.select, into: asset}",
-        "item: $asset}",
-        "A `$name` with no `selections` entry is an error.",
-        "never an item key",
-        "`suggestions`: the exact edit that fixes it",
-        "Quote every string that holds `: `",
-        "its `columns` start with the kind's title",
-        // Live run 8's `Apply frog tuning` started a paid run for values
-        // the game read from the frog's values file.
-        "Never add an agent button that applies, syncs or pushes such values",
-        // Live run 9's Level Editor gave its level list 45% of the width
-        // and its 48-column map a third, a strip of 6 px cells.
-        "a list to pick from is narrow (`ratio` 0.25-0.3)",
-        "a map wider than tall spans the width",
-    ] {
-        assert!(guide.contains(syntax), "{syntax}");
-    }
-    // Each template with its slots, which are required, and how a list
-    // in one stacks.
-    assert!(guide.contains(
-        "- editor (bottom: a list stacked horizontal; main: required, a list stacked vertical; \
-         side: a list stacked vertical): "
-    ));
-    assert!(guide.contains("- dashboard (cards: required, a list stacked grid): "));
-}
-
-#[test]
-fn the_panel_guides_graph_of_items_passes_the_check() {
-    use panel_spec::model::{KindInfo, MemoryModel};
-    use panel_spec::shape::Shape;
-    let (_, part) = guide::DIAGRAMS
-        .split_once("never a written diagram that repeats them: `")
-        .unwrap();
-    let (part, _) = part.split_once('`').unwrap();
-    let text = format!(
-        "panel_id: p\ntitle: P\nlayout: {{split: {{direction: horizontal, a: map, b: one}}}}\n\
-         selections:\n  system: {{kind: system, default: first}}\ncomponents:\n  - {}\n  - \
-         {{slot: one, component: view.field_grid, bind: {{item: $system}}, controllers: [ctl.field_edit]}}\n",
-        part.replacen('{', "{slot: map, ", 1)
-    );
-    let spec = panel_spec::yaml::parse_panel(&text).unwrap();
-    let system =
-        KindInfo::new(Shape::record([("name", Shape::Text)])).link("needs", Some("system"));
-    let model = MemoryModel::new().with_kind("system", system);
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    let found = panel_spec::validate::validate_all(&spec, &catalog, &model, &Default::default());
-    assert_eq!(found, Vec::new());
-}
-
-#[test]
-fn the_panel_guides_example_passes_the_check() {
-    use panel_spec::model::{KindInfo, MemoryModel};
-    use panel_spec::shape::Shape;
-    let (_, example) = guide::LAYOUT.split_once("```yaml\n").unwrap();
-    let (example, _) = example.split_once("```").unwrap();
-    let spec = panel_spec::yaml::parse_panel(example).unwrap();
-    let model = MemoryModel::new()
-        .with_kind(
-            "brand_asset",
-            KindInfo::new(Shape::record([
-                ("title", Shape::Text),
-                ("type", Shape::Text),
-            ]))
-            .part("content", "image/png"),
-        )
-        .with_kind(
-            "agent",
-            KindInfo::new(Shape::record([("name", Shape::Text)])),
-        )
-        .with_item("brand_asset/shoreline")
-        .with_item("agent/brand-asset-maker");
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    let errors = panel_spec::validate::validate(&spec, &catalog, &model);
-    assert_eq!(errors, Vec::new());
-}
-
-#[test]
-fn the_panel_guides_buttons_pass_the_check() {
-    use panel_spec::model::{KindInfo, MemoryModel};
-    use panel_spec::shape::Shape;
-    let guide = guide::panel_guide();
-    for said in [
-        "{pack: ctl.run, command: command/test, label: Run tests}",
-        "{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: \"Redraw {{item.title}}'s sheet\", label: Regenerate}",
-        "`prompt` is required: a Mustache template rendered at the press",
-        "`{{#name}}...{{/name}}` renders when it is set",
-        "`{{^name}}...{{/name}}` renders when it is empty",
-        "Inside `{ }` flow YAML a template must be quoted",
-        "{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}",
-        "add no status line",
-        "never ctl.create",
-        "A job that runs a command gets its Run button, one per command",
-        "one for each thing the panel's user starts, and no more",
-        "a button with `input` has a fifth, `input`, the text the user typed",
-        "no `view.log` of a command unless asked",
-    ] {
-        assert!(guide.contains(said), "{said}");
-    }
-    let (_, example) = guide::BUTTONS.split_once("```yaml\n").unwrap();
-    let (example, _) = example.split_once("```").unwrap();
-    let spec = panel_spec::yaml::parse_panel(example).unwrap();
-    let model = MemoryModel::new()
-        .with_kind(
-            "sprite",
-            KindInfo::new(Shape::record([
-                ("title", Shape::Text),
-                ("description", Shape::Text),
-            ]))
-            .part("sheet", "image/png"),
-        )
-        .with_kind("command", KindInfo::new(Shape::any_record()))
-        .with_item("sprite/frog")
-        .with_item("command/test")
-        .with_agent("sprite-artist");
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    let errors = panel_spec::validate::validate(&spec, &catalog, &model);
-    assert_eq!(errors, Vec::new());
-}
-
-#[test]
-fn the_panel_guide_says_how_a_diagram_is_made_and_its_binding_passes_the_check() {
-    use panel_spec::model::{KindInfo, MemoryModel};
-    use panel_spec::shape::Shape;
-    // #263: a request for a diagram got a table, since nothing said how a
-    // diagram's source is written or what view.diagram binds.
-    let guide = guide::panel_guide();
-    for said in [
-        "# Diagrams",
-        "items__write_doc {\"path\": \"docs/<name>.md\", \"panel\": \"<this panel's id>\"",
-        "another panel's document is not yours to write",
-        "one fenced `mermaid` block, the file's text as below, nothing around it",
-        "the answer counts the nodes and edges drawn",
-        "a refusal gives the line, column and what would be right",
-        "`bind: {item: file/docs/<name>.md, asset: content}`",
-        "Its look must find nodes and edges drawn, never a blank",
-        "\n## diagram\n",
-    ] {
-        assert!(guide.contains(said), "{said}");
-    }
-    // Its example is a document's whole text, as it is written, with no
-    // wrapper a writer could copy around it (a wrapped document's diagram
-    // is read as code): what the view draws from it parses.
-    let (_, example) = guide::DIAGRAMS
-        .split_once("A document's whole text:\n\n")
-        .unwrap();
-    assert!(!example.contains("````"), "{example}");
-    let source = pipeui_graph::source_of(example);
-    assert_eq!(source.before, 2);
-    let chart = pipeui_graph::parse(&source.text).unwrap();
-    assert_eq!((chart.nodes.len(), chart.edges.len()), (3, 2));
-    // Its examples are not all of one kind of project.
-    let examples = [
-        "a program's modules",
-        "a book's plot threads",
-        "a team's hand-offs",
-    ];
-    assert!(
-        examples
-            .iter()
-            .all(|example| guide::DIAGRAMS.contains(example))
-    );
-    // The binding it shows checks against a document of the project.
-    let spec = "panel_id: overview\ntitle: Overview\nlayout: diagram\ncomponents:\n  - slot: diagram\n    component: view.diagram\n    bind: {item: file/docs/overview.md, asset: content}\n";
-    let spec = panel_spec::yaml::parse_panel(spec).unwrap();
-    let model = MemoryModel::new()
-        .with_kind(
-            "file",
-            KindInfo::new(Shape::any_record()).part("content", "*/*"),
-        )
-        .with_item("file/docs/overview.md")
-        .with_item_part("file/docs/overview.md", "content", "text/markdown");
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    assert_eq!(
-        panel_spec::validate::validate(&spec, &catalog, &model),
-        Vec::new()
-    );
-}
-
-#[test]
-fn the_panel_guide_gives_a_diagram_the_width_its_chart_needs() {
-    // #315: a diagram given 62% of a panel beside a file tree opened with
-    // its right side hidden, and landed so.
-    let guide = guide::panel_guide();
-    for said in [
-        "The diagram takes the width its chart needs; what sits beside it gets what is left.",
-        "A wide chart goes in its own full-width row, the rest under it",
-        "A chart that opens partly hidden behind \"Show all\" is cut off: its look sends the \
-         panel back.",
-        "Which way it flows is the canvas's.",
-    ] {
-        assert!(guide.contains(said), "{said}");
-    }
-    // #359: its height is the canvas's too, and a tall one is never a
-    // thing to fix.
-    for said in [
-        "So is its height: a tall chart takes what it needs, the rest of the panel following \
-         below as the page scrolls. That is right, never a fix;",
-        "what a person must reach first (the panel's main buttons, its picker) goes above or \
-         beside a diagram, never under it.",
-    ] {
-        assert!(guide.contains(said), "{said}");
-    }
-    // The row it shows is a split the check reads.
-    let (_, row) = guide::DIAGRAMS.split_once("the rest under it: `").unwrap();
-    let (row, _) = row.split_once('`').unwrap();
-    let spec = format!(
-        "panel_id: overview\ntitle: Overview\nlayout: {}\ncomponents:\n  - slot: diagram\n    \
-         component: view.diagram\n    bind: {{item: file/docs/overview.md, asset: content}}\n  \
-         - slot: rest\n    component: view.table\n    bind: {{items: [file]}}\n",
-        row.replace("<the rest>", "rest")
-    );
-    let spec = panel_spec::yaml::parse_panel(&spec).unwrap();
-    assert_eq!(spec.layout.slots(), ["diagram", "rest"]);
-}
-
-#[test]
-fn the_panel_guide_says_where_a_table_s_heading_goes() {
-    // #335: a writer gave a table a `title` twice before finding it takes
-    // none.
-    let guide = guide::panel_guide();
-    let said = "No component has a title of its own: the panel's `title` heads it, or a tab's \
-                `title` where it shares the panel.";
-    assert!(guide.contains(said), "{guide}");
-}
-
-#[test]
-fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write_docs() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let tools = |stage: &str| designer_stage(graph, stage)["tools"].clone();
-    let has = |stage: &str, tool: &str| {
-        tools(stage)
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|named| named == tool)
-    };
-    assert!(has("plan", "items__plan_main"));
-    assert!(!has("plan", "items__write_doc"));
-    assert!(has(PANEL_WRITER_STAGE, "items__write_doc"));
-    assert!(has(PANEL_WRITER_STAGE, "items__read_panel_spec"));
-    // The document write goes unasked like the spec's: it lands with the
-    // task, and History can undo it.
-    let permissions = &graph["tool_permissions"];
-    assert_eq!(permissions["items__write_doc"], "allow");
-    assert_eq!(permissions["items__plan_main"], "allow");
-    assert_eq!(permissions["write_file"], "deny");
-    assert_eq!(permissions["shell"], "deny");
-    let plan = prompt_words(designer_stage(graph, "plan"));
-    for said in [
-        "that is the panel's main component, named in its brief",
-        "Once the plan's ids are settled, call items__plan_main once with every such panel",
-        "also needs \"entry\", a page the project already has: a page is never something a panel run makes",
-        "record no main and say in the answer that a coding task must build the page first",
-        "A later call replaces the set.",
-        "A panel added without its main component is not delivered, whatever else it holds.",
-    ] {
-        assert!(plan.contains(said), "{said:?} in {plan}");
-    }
-    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
-    for said in [
-        "read its spec first with items__read_panel_spec",
-        "keeping what the brief does not ask to change",
-        "never swap it for a table or text",
-        "write it with items__write_doc first, naming this panel as its \"panel\", then bind view.diagram to it",
-        "the task then reads as not delivered",
-    ] {
-        assert!(writer.contains(said), "{said:?} in {writer}");
-    }
-}
-
-/// The object the shape `{"id", "title", "written": false, "why"}` names:
-/// a key with a value is that value, a bare key is a sample string.
-fn object_of_shape(shape: &str) -> Value {
-    let inner = shape.trim().trim_start_matches('{').trim_end_matches('}');
-    let mut object = Map::new();
-    for part in inner.split(',') {
-        let (key, value) = part.split_once(':').unwrap_or((part, ""));
-        let key = key.trim().trim_matches('"');
-        let value = match value.trim() {
-            "" => json!(format!("a sample {key}")),
-            other => serde_json::from_str(other).expect("a JSON value"),
-        };
-        object.insert(key.to_string(), value);
-    }
-    Value::Object(object)
-}
-
-#[test]
-fn every_way_a_panel_writer_is_told_to_answer_fits_the_schema_it_is_given() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let writer = designer_stage(graph, PANEL_WRITER_STAGE);
-    let schema = &writer["output"]["schema"];
-    // Each text that tells the writer how to say a panel was not written
-    // quotes the one shape, and the schema takes it.
-    let instructions = writer["output"]["instructions"].as_str().unwrap();
-    let prompt = prompt_words(writer);
-    for text in [instructions, prompt.as_str()] {
-        assert!(text.contains(NOT_WRITTEN_ANSWER), "{text}");
-    }
-    let said = object_of_shape(NOT_WRITTEN_ANSWER);
-    assert_eq!(said["written"], false);
-    check(schema, &said, "answer").unwrap();
-    // Without why it is refused; a written panel needs no `written`; what
-    // was accepted before still is.
-    let mut bare = said.clone();
-    bare.as_object_mut().unwrap().remove("why");
-    assert!(check(schema, &bare, "answer").unwrap_err().contains("why"));
-    let written = json!({"id": "levels", "title": "Levels"});
-    check(schema, &written, "answer").unwrap();
-    let mut flagged = written.clone();
-    flagged["written"] = json!(true);
-    check(schema, &flagged, "answer").unwrap();
-    let mut left_out = written;
-    left_out["left_out"] = json!([{"what": "type", "why": "the item kind has no type field"}]);
-    check(schema, &left_out, "answer").unwrap();
-    // The schema stays closed.
-    let mut extra = said;
-    extra["note"] = json!("x");
-    assert!(check(schema, &extra, "answer").is_err());
-}
-
-#[test]
-fn the_designers_summary_takes_a_panel_not_written_with_its_reason() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let summary = designer_stage(graph, "summary");
-    let prompt = prompt_words(summary);
-    assert!(prompt.contains("written false, goes in failed, with why"));
-    let schema = &summary["output"]["schema"];
-    let said = json!({
-        "panels": [{"id": "maps", "title": "Maps"}],
-        "failed": [{"id": "levels", "why": "the item kind has no type field"}]
-    });
-    check(schema, &said, "summary").unwrap();
-}
-
-#[test]
-fn the_panel_guide_shows_a_joined_part_as_its_one_file_and_says_its_segments_are_not_shown() {
-    let guide = guide::panel_guide();
-    let line = guide
-        .lines()
-        .find(|line| line.contains("items__media_join"))
-        .expect("the guide says how a joined part is shown");
-    for said in [
-        "is one file, the part",
-        "view.audio or view.video with `asset: <slot>`",
-        "`part_status:<slot>`",
-        "No component shows its segments",
-        "left_out",
-    ] {
-        assert!(line.contains(said), "{said}: {line}");
-    }
-    // The components it names are the catalog's own: it adds none.
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    for named in ["view.audio", "view.video", "ctl.invoke"] {
-        assert!(
-            catalog.components.contains_key(named) || catalog.packs.contains_key(named),
-            "{named}"
-        );
-    }
-}
-
-#[test]
 fn the_agent_creator_designs_a_long_part_as_segments_and_a_join() {
     let graph = crate::catalog().agent_creator.graph;
     let prompt = |stage: &str| {
@@ -5332,135 +4737,6 @@ fn the_agent_creator_designs_a_long_part_as_segments_and_a_join() {
     }
     let review = prompt("review");
     assert!(review.contains("joins them in a join stage that calls items__media_join"));
-}
-
-#[test]
-fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
-    let guide = guide::panel_guide();
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    for id in catalog
-        .components
-        .keys()
-        .chain(catalog.packs.keys())
-        .chain(catalog.transforms.keys())
-    {
-        assert!(guide.contains(&format!("- {id}: ")), "{id}");
-    }
-    for preset in [
-        "item-editor",
-        "item-board",
-        "item-sprite-editor",
-        "sprite-viewer",
-        "item-map-editor",
-        "tileset-editor",
-        "item-clip-timeline",
-        "task-board",
-        "check-runner",
-        "workspace",
-        "diagram",
-    ] {
-        assert!(guide.contains(&format!("\n## {preset}\n")), "{preset}");
-    }
-    for template in ["editor", "browser", "dashboard"] {
-        assert!(guide.contains(&format!("- {template} (")), "{template}");
-    }
-    assert!(guide.contains("(heavy: runs when the user presses Refresh)"));
-    // Every pack and component the format names is in the catalog.
-    for named in [
-        "ctl.field_edit",
-        "ctl.text_edit",
-        "ctl.pixel_edit",
-        "ctl.tile_paint",
-    ] {
-        assert!(catalog.packs.contains_key(named), "{named}");
-    }
-    assert!(catalog.components.contains_key("view.agent_status"));
-    // Small: the catalog in brief, never the old 53 KB guide. A kilobyte
-    // more for the tileset-editor preset (live run 11: a tile set's tiles
-    // had nothing to paint them in), and a line for the New button a kind
-    // of several items gets (live run 12). A paragraph more for the agent
-    // button's required prompt template: its tags, roots and fallback idiom.
-    // A line for how a table sizes its columns and its caption.
-    // A line for a part made in segments and joined: shown as its one file.
-    // A line for a list's filter by a value or one of several (#269).
-    // A short section and a preset for a diagram drawn from a document
-    // (#263: nothing told a writer how to make one), and which panel its
-    // document is for. A line for the width a diagram takes (#315: one
-    // opened cut beside a file tree, and landed so). A line that its height
-    // is the canvas's too (#359: a tall one was sent back three times), and
-    // that what a person reaches first goes above or beside it.
-    // A clause for view.web: its page is one the project has (#360).
-    // A pack and a paragraph for the copy button: a panel run refused a
-    // Duplicate button because nothing in the catalog copied an item.
-    // A sentence that a panel has one button for each thing it does: the
-    // check refuses a second with the same pack and settings.
-    // And a sentence for an agent button's `copy`: what its agent places.
-    // And one for the built-in agent a copy button names when the
-    // project has none.
-    // Two kilobytes for a place to work in: the workspace preset (a live
-    // view, values to edit, a request box), the request box's syntax and
-    // when to use one. A panel asked for "to work on the game" came out
-    // as source files in tabs, then as four fixed-prompt buttons, because
-    // the guide said "the fewest that do the job" and showed neither.
-    // And a few sentences for `$name.link`, the item a picked one links
-    // to: a panel's tuning tab was bound to one fixed item, beside a list
-    // it never followed, because nothing else could be written.
-    // And a sentence for a graph of items in place of a written diagram
-    // of them: a panel's diagram named each system's status, which no
-    // item held, so it was wrong from the day it was drawn.
-    // And one for the button that makes what a picked item links to
-    // when it has none: the part said "No tuning yet" with no way on.
-    // And two for a long text: what view.text_doc says of itself (its
-    // field's name, its hint while empty) and the screenplay format, with
-    // the catalog's words for its `format` and `hint` props. An empty
-    // screenplay was a blank panel, and its designer had no way to ask
-    // for a script page (issue #407).
-    // And half a kilobyte for what a compiled panel could not say: a
-    // list of the items that link to the picked one (a beat's frames, by
-    // each frame's `beat`) with the button that makes one; a gallery of
-    // one item's tiles; and a view for a file no other view shows, which
-    // was left off the panel.
-    // And two hundred bytes for a diagram whose source is written in
-    // place: view.diagram's `field` and what it says of ctl.text_edit,
-    // which now sits on it as it does on a document.
-    // And two hundred bytes for the two views a sprite and a tile set
-    // have of their own (an animation's `show`, and view.tile_set), and
-    // for a copy offered in each row's own menu.
-    // And five hundred for the views an arrangement now compiles to that
-    // a written panel may name as well: a board, a file of rows as a
-    // table, a PDF read a page at a time; and for what a chart plots and
-    // a file's Open button, now that their entries say.
-    assert!(guide.len() < 29_600, "{} bytes", guide.len());
-    assert!(guide.contains("A screenplay takes `format: screenplay`"));
-    assert!(guide.contains("`{items: [frame, {beat: $beat}]}` keeps the frames whose `beat`"));
-    assert!(guide.contains("`{pack: ctl.create, kind: frame, links: {beat: $beat}}`"));
-    assert!(guide.contains("`{pack: ctl.create, kind: tileset, link: $asset.tileset}`"));
-    assert!(guide.contains("use view.graph over them, never a written diagram that repeats them"));
-    assert!(guide.contains("`bind: {item: $asset.tileset}` is the one item `$asset` links to"));
-    assert!(guide.contains("`input` gives it a request box above it"));
-    assert!(guide.contains("never a row of buttons with prompts you guessed"));
-    assert!(guide.contains("A preset is where a panel starts, never all it may hold"));
-    assert!(!guide.contains("the fewest that do the job"));
-    assert!(guide.contains("name the built-in `item-writer`"));
-    assert!(guide.contains("Never two buttons on one panel with the same pack and settings"));
-    assert!(guide.contains("`copy` (a key or a `$selection`) hands the agent an item to place"));
-    assert!(guide.contains("- ctl.copy: A Duplicate button, with no agent run"));
-    assert!(guide.contains(
-        "`{pack: ctl.copy, item: $sprite, select: sprite, label: Duplicate}` makes a new item like the selected one"
-    ));
-    assert!(guide.contains("never by an agent button or a New button"));
-    assert!(guide.contains(
-        "a web page the project already has, with the bridge; a panel run never makes the page"
-    ));
-    // Live run 12 asked for three levels and its level editor had no New.
-    assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
-    let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
-        .graph
-        .clone();
-    assert_eq!(
-        region(&designer, "guide")["seed"]["literal"],
-        guide.as_str()
-    );
 }
 
 #[test]

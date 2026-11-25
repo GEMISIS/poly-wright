@@ -1,0 +1,19 @@
+# An arrangement that shows two kinds together, over the bake-off's reading
+# list (`checks::arrangement_model`). Objective: the answer compiles against
+# that project. The judge scores the rest.
+kind = "arrangement"
+objective_weight = 0.6
+prompt = """
+`request`: A panel for writing notes: pick a source, read its summary, and see and add the notes taken on it. I don't need its link or status here.
+"""
+judge_notes = """
+A strong answer: a list of `source`, the picked source's item area showing only its summary (or title and summary), and a list of `note` items that link to the picked source, with their text. Showing the url or status, inventing a link or a piece, or listing every note in the project unfiltered is a fault.
+"""
+
+[[rubric]]
+name = "job_fit"
+guide = "It shows the picked source's summary and the notes on that source, and leaves out the link and the status as asked."
+
+[[rubric]]
+name = "linked_list"
+guide = "The notes shown are those of the picked source, not every note in the project."

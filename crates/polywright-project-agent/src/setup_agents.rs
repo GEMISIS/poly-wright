@@ -14,8 +14,9 @@
 //! it has the agent creator design that agent again from the proposal's
 //! same brief. Made, its button turns up in its kind's panels.
 //!
-//! Setting up is over only once no agent is still being designed
-//! ([`Service::finish_creation`] waits for them), and only then does the
+//! Setting up is over only once no agent is still being designed and no
+//! design waits for the user's answer (its panels wait for them,
+//! [`crate::scaffold_wait`]), and only then does the
 //! Project Agent's conversation say the project is set up
 //! ([`set_up_notice`]), naming each agent that could not be made. In the live setup run of 2026-11-10 (magic-demo) the
 //! scaffolder's "magic-demo is set up" came while three of six agent
@@ -340,8 +341,9 @@ impl Service {
     }
 
     /// Every agent setting up designs is over (made, could not be, or its
-    /// design waits for the user's OK): make each kind's own panel, or
-    /// finish setting up once the panels are over.
+    /// design waits for the user's OK): make each kind's own panel (which
+    /// waits on while a design waits for the user's answer), or finish
+    /// setting up once the panels are over.
     fn agents_over(self: &Arc<Self>) {
         let Some(record) = self.creation_record() else {
             return;

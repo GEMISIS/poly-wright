@@ -28,26 +28,13 @@
 //!   `SchemaViolation` comes back as a structured error the agent can act
 //!   on (a JSON part's file is held to its contract first); one that passes is staged with its base version pinned, and
 //!   placed when the run is over.
-//! - **Panels:** `check_panel_spec` checks a spec against the catalog and
-//!   the model, each problem with the edit that fixes it and, while there
-//!   are problems, how many rounds of fixes the writer has left
-//!   (`spec_fixes`); `write_panel_spec` writes it into the run's copy of the
-//!   project, only for the panels the run was given and as many new ones
-//!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
-//!   a written panel and judge its screenshot, and waits for the verdict
-//!   (the look desk). `read_panel_spec` reads a panel's spec as it is, and
-//!   `write_doc` writes a text document under `docs/` (a diagram's
-//!   Mermaid source, each diagram parsed first) in the run's copy
-//!   (the `docs` module); the plan stage records with `plan_main` what a panel is
-//!   for. A panel designer's run ([`Access::Design`]) gets these and the
-//!   reading tools, and proposes nothing.
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine as _;
-use panel_spec::catalog::{Catalog, describe_catalog};
+use panel_spec::catalog::describe_catalog;
 use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::slice::{Mutation, Region};
 use polywright_context::item::ItemKey;
@@ -56,11 +43,7 @@ use polywright_context::stage::{Placement, RunDesk, Staged, StagedRun};
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Envelope, Refusal, Store};
 use polywright_core::item::projected::WithCore;
-use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
-
-use crate::look_desk::LOOK_WAIT;
-use crate::spec_fixes::{Rounds, coach};
 
 /// The MCP version answered when a client offers none.
 pub const PROTOCOL: &str = "2024-11-05";
@@ -108,21 +91,6 @@ pub const PROPOSE_TOOLS: [&str; 9] = [
     "register_type",
 ];
 
-/// The tools that check and write panel specs.
-pub const PANEL_TOOLS: [&str; 2] = ["check_panel_spec", "write_panel_spec"];
-
-/// The tool that has a written panel drawn and judged.
-pub const LOOK_TOOL: &str = "look_panel";
-
-/// The panel writer's validator: whether its answer names a panel written.
-pub const WRITTEN_TOOL: &str = "check_written";
-
-/// The panel designer's plan stage's way to plan nothing, saying why.
-pub const NO_PLAN_TOOL: &str = "no_plan";
-
-/// The panel designer's plan stage's record of what a panel is for.
-pub const MAIN_TOOL: &str = "plan_main";
-
 /// The slice run's one write.
 pub const REPLACE_TOOL: &str = "propose_replacement";
 
@@ -162,9 +130,6 @@ pub enum Access {
     Propose,
     /// Read it and replace its selection.
     Slice,
-    /// Read it, and check, write and look at the panels the run was given:
-    /// the panel designer's.
-    Design,
 }
 
 /// Every tool the server serves a run with `access`.
@@ -173,20 +138,7 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
     match access {
         Access::Read => {}
         Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
-        Access::Propose => {
-            names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS).chain(&[JOIN_TOOL]))
-        }
-        Access::Design => {
-            let own = [
-                &NO_PLAN_TOOL,
-                &WRITTEN_TOOL,
-                &LOOK_TOOL,
-                &MAIN_TOOL,
-                &READ_SPEC_TOOL,
-                &DOC_TOOL,
-            ];
-            names.extend(PANEL_TOOLS.iter().chain(own));
-        }
+        Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&[JOIN_TOOL])),
     }
     names
 }
@@ -440,20 +392,6 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "check_made" => parts::check_made(&run, args, crate::made_desk::MADE_WAIT),
         "check_part" => parts::check_part(&run, args),
         JOIN_TOOL => join::media_join(&run, args, crate::made_desk::MADE_WAIT),
-        "check_panel_spec" => check_panel(&run, args).map(|checked| {
-            let clean = checked.errors.is_empty();
-            let mut answer = json!({"errors": checked.errors});
-            with_notes(&mut answer, checked.notes);
-            let answer = Rounds::new(run.staged.dir()).answer(&checked.file.id, answer, clean);
-            answered(notes_next(answer))
-        }),
-        "write_panel_spec" => write_panel(&run, args),
-        WRITTEN_TOOL => Ok(answered(written::check_written(run.staged.dir(), args))),
-        NO_PLAN_TOOL => written::no_plan(run.staged.dir(), args).map(answered),
-        MAIN_TOOL => written::plan_main(&run, args).map(answered),
-        DOC_TOOL => docs::write_doc(&run, args),
-        READ_SPEC_TOOL => docs::read_panel_spec(&run, args),
-        LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
         _ => mutation(&run, name, args).and_then(|(mutation, on_duplicate, placement, note)| {
@@ -804,114 +742,13 @@ fn judge(run: &Run, new: &[Envelope]) -> Result<Judged, PanelError> {
     Ok(Judged { warning, copied })
 }
 
-/// What a panel spec checks to.
-struct Checked {
-    /// The panel it is.
-    file: PanelFile,
-    /// What is wrong with it: it is not written while there are any.
-    errors: Vec<PanelError>,
-    /// How it would work better: never a reason not to write it.
-    notes: Vec<PanelError>,
-}
-
-/// `answer` with `notes`, when there are any, as suggestions the writer
-/// may take: they never hold a spec back.
-fn with_notes(answer: &mut Value, notes: Vec<PanelError>) {
-    if !notes.is_empty() {
-        answer["notes"] = json!(notes);
-    }
-}
-
-/// What an answer with notes and nothing else to do next says to do.
-pub(crate) const APPLY_NOTES: &str = "It works. Apply each of `notes` that fits the brief, with \
-    the edit its `suggestions` hold, in one more write; one that doesn't fit, leave and say why \
-    in your reply.";
-
-/// What an answer with notes adds to what it says to do next.
-pub(crate) const ALSO_NOTES: &str = " In the same write, apply each of `notes` that fits the \
-    brief, with the edit its `suggestions` hold.";
-
-/// `answer`, saying in `next` to apply its notes, when it has any: its
-/// own next step first, when it has one. A writer told only "make the
-/// suggested edits" left the notes beside them untouched.
-fn notes_next(mut answer: Value) -> Value {
-    if answer.get("notes").is_none() {
-        return answer;
-    }
-    let next = match answer["next"].as_str() {
-        Some(next) => format!("{next}{ALSO_NOTES}"),
-        None => APPLY_NOTES.to_owned(),
-    };
-    answer["next"] = json!(next);
-    answer
-}
-
-/// What a panel spec in `args` checks to: the panel it is, its problems
-/// and its notes.
-fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
-    let args::PanelSpecText { spec: text } = args::parse(args)?;
-    // A spec that isn't even a panel file is refused with the fix too.
-    let file = polywright_core::panel::from_text(&text).map_err(|error| {
-        let error = PanelError::new(ErrorCode::ParseError, error.to_string());
-        coach(None, vec![error]).remove(0)
-    })?;
-    let errors = match panel_spec::yaml::parse_panel(&text) {
-        Ok(spec) => {
-            let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());
-            // A document the run wrote in its copy is a file a spec binds,
-            // and a diagram bound to one must draw.
-            let docs = run
-                .desk
-                .workspace
-                .as_deref()
-                .map(crate::run_docs::RunDocs::new);
-            let mut model = crate::known_agents::KnownAgents::new(&run.store, agents);
-            if let Some(docs) = &docs {
-                model = docs.model(model);
-            }
-            // A writer can still act on what a saved panel is only told.
-            // One changing a panel in place can't: it may not take a
-            // part out, so what was there before is not its to answer for.
-            let options = panel_spec::ValidateOptions {
-                writing: !run.desk.panels_in_place,
-                ..Default::default()
-            };
-            let catalog = Catalog::builtin();
-            let mut found = panel_spec::validate_all(&spec, &catalog, &model, &options);
-            found.extend(crate::apply_buttons::notes(&spec, &run.store));
-            found.extend(crate::start_buttons::errors(&spec, &run.store));
-            found.extend(docs.iter().flat_map(|docs| docs.diagram_errors(&spec)));
-            let project = run.store.root();
-            let places: Vec<&Path> = run
-                .desk
-                .workspace
-                .as_deref()
-                .into_iter()
-                .chain(project.as_deref())
-                .collect();
-            found.extend(crate::run_docs::page_errors(&spec, &catalog, &places));
-            coach(Some(&spec), found)
-        }
-        Err(error) => coach(None, vec![error]),
-    };
-    let (errors, notes) = errors.into_iter().partition(PanelError::is_error);
-    Ok(Checked {
-        file,
-        errors,
-        notes,
-    })
-}
-
 /// What the run at `desk` may do, which both what the server lists and
-/// what it answers follow: a slice run replaces its selection, a panel
-/// designer's writes its panels, a run that may change nothing only reads
-/// (a read-only specialist's), and any other proposes.
+/// what it answers follow: a slice run replaces its selection, a run that
+/// may change nothing only reads (a read-only specialist's), and any other
+/// proposes.
 fn access(desk: &RunDesk) -> Access {
     if desk.slice.is_some() {
         return Access::Slice;
-    }
-    if designs(desk) {
-        return Access::Design;
     }
     match desk.scope == polywright_context::RunScope::default() {
         true => Access::Read,
@@ -919,158 +756,16 @@ fn access(desk: &RunDesk) -> Access {
     }
 }
 
-/// Whether `desk` is a panel designer's: it may write panels.
-fn designs(desk: &RunDesk) -> bool {
-    !desk.panels.is_empty() || desk.new_panels > 0
-}
-
-/// Where the run's panels are kept.
-fn storage(desk: &RunDesk) -> PanelStorage {
-    match desk.local_panels {
-        true => PanelStorage::Local,
-        false => PanelStorage::Committed,
-    }
-}
-
-/// The run's copy of the project, which its panels are written in.
-fn copy(run: &Run) -> Result<&Path, PanelError> {
-    run.desk.workspace.as_deref().ok_or_else(|| {
-        PanelError::new(
-            ErrorCode::MutationNotPermitted,
-            "this run has no copy of the project to write panels in",
-        )
-    })
-}
-
-/// The ids of the panels in `root`'s panel folders.
-fn panel_ids(root: &Path) -> std::collections::BTreeSet<String> {
-    polywright_core::panel::read_panels(root)
-        .into_iter()
-        .filter_map(|(_, panel)| panel.ok().map(|panel| panel.id))
-        .collect()
-}
-
-/// Why the run may not write the panel `id` into `copy`, or `None` when it
-/// may: one its desk names, or a new one (no panel of the project's) while
-/// it has written fewer new ones than its desk allows.
-fn may_write(run: &Run, copy: &Path, id: &str) -> Option<PanelError> {
-    if run.desk.panels.iter().any(|panel| panel == id) {
-        return None;
-    }
-    let existing = panel_ids(&run.store.root().unwrap_or_default());
-    let new: std::collections::BTreeSet<String> = panel_ids(copy)
-        .into_iter()
-        .filter(|panel| !existing.contains(panel) && !run.desk.panels.contains(panel))
-        .collect();
-    let room = new.contains(id) || new.len() < run.desk.new_panels;
-    if !existing.contains(id) && room {
-        return None;
-    }
-    let why = match existing.contains(id) {
-        true => format!("this run may not change the panel {id}"),
-        false => format!(
-            "this run may write at most {} new panels, and has written {}",
-            run.desk.new_panels,
-            new.len()
-        ),
-    };
-    Some(
-        PanelError::new(ErrorCode::OutOfScope, why)
-            .expected(format!("one of {:?}, or a new panel", run.desk.panels))
-            .actual(id.to_owned()),
-    )
-}
-
-/// Why the run may not write anything for the panel `id`, or `Ok` when it
-/// may: a panel its desk names, or a new one (no panel of the project's)
-/// when its desk lets it create any.
-fn writable(run: &Run, id: &str) -> Result<(), PanelError> {
-    if run.desk.panels.iter().any(|panel| panel == id) {
-        return Ok(());
-    }
-    let existing = panel_ids(&run.store.root().unwrap_or_default());
-    let new = polywright_core::panel::valid_panel_id(id) && !existing.contains(id);
-    if new && run.desk.new_panels > 0 {
-        return Ok(());
-    }
-    let may = match run.desk.panels.is_empty() {
-        true => "none".to_string(),
-        false => run.desk.panels.join(", "),
-    };
-    Err(PanelError::new(
-        ErrorCode::OutOfScope,
-        format!(
-            "{id:?} is not a panel this run may write: the panels it may change are {may}, and \
-             it may create {}",
-            new_panels(run.desk.new_panels)
-        ),
-    )
-    .actual(id.to_owned()))
-}
-
-/// `count` new panels, in words: "no new panels", "1 new panel", "2 new
-/// panels".
-fn new_panels(count: usize) -> String {
-    match count {
-        0 => "no new panels".to_string(),
-        1 => "1 new panel".to_string(),
-        count => format!("{count} new panels"),
-    }
-}
-
-/// write_panel_spec: a clean spec for one of the run's panels, written in
-/// its copy of the project.
-fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
-    let Checked {
-        file,
-        errors,
-        notes,
-    } = check_panel(run, args)?;
-    let root = copy(run)?;
-    if let Some(refused) = may_write(run, root, &file.id).or_else(|| in_place::reworked(run, &file))
-    {
-        return Err(refused);
-    }
-    if !errors.is_empty() {
-        // Nothing was written: an error, so no writer takes it for a panel.
-        let mut answer = json!({"written": false, "errors": errors});
-        with_notes(&mut answer, notes);
-        let answer = Rounds::new(run.staged.dir()).answer(&file.id, answer, false);
-        return Ok(text(notes_next(answer).to_string(), true));
-    }
-    let path =
-        polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;
-    written::mark(run.staged.dir(), &file.id);
-    let shown = path
-        .strip_prefix(root)
-        .unwrap_or(&path)
-        .display()
-        .to_string();
-    let mut answer = json!({"written": true, "path": shown});
-    with_notes(&mut answer, notes);
-    // Written just now: gone since, it reads as nothing a look judged.
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    with_look(&mut answer, root, &file.id, &text);
-    Ok(answered(notes_next(answer)))
-}
-
 mod args;
-pub(crate) mod docs;
-mod in_place;
 mod join;
-mod look;
 mod model;
 mod parts;
 mod propose;
 mod seen;
 mod specs;
-mod written;
-pub(crate) use docs::{DOC_TOOL, READ_SPEC_TOOL};
 pub(crate) use join::{JOIN_TOOL, JOINED};
-use look::{look_panel, with_look};
 use propose::mutation;
 pub use specs::{is_proposal_tool, is_read_tool, is_two_way_tool};
-pub use written::{NoPlan, PlannedMain, left_out_of, mains_of, no_plan_of, was_written};
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -4,24 +4,18 @@
 //! Panels are arrangements ([`crate::arrangements`]): the Project Agent
 //! writes one with `set_panel`, the panel builder arranges one from a
 //! request ([`crate::panel_build`]), and every kind has one of its own.
-//! The way before that is retired: the proposal window and its Panel
-//! Proposer, setting a project up through its jobs to a gap review, and
-//! the offer to update the panels for a new agent are deleted; the panel
-//! designer ([`crate::designer`]) is still here, and is deleted next.
-//! Until then one switch decides whether it can be dispatched
-//! ([`Service::legacy_panels`], the catalog's
-//! [`legacy_panels`](polywright_backend::AgentCatalog::legacy_panels)),
-//! and no catalog PolyWright ships turns it on. With it off:
+//! The way before that is deleted: the proposal window and its Panel
+//! Proposer, setting a project up through its jobs to a gap review, the
+//! offer to update the panels for a new agent, and the panel designer.
 //!
 //! | What a person or the Project Agent does | What happens |
 //! |---|---|
 //! | accepts a new project's proposal | each kind gets its own panel ([`Service::own_panels`]); no jobs are worked out, no designer runs, nothing is reviewed |
-//! | dispatches or follows up the panel designer | refused, with what to call ([`DESIGNER_GONE`]) |
+//! | dispatches the panel designer (an older conversation) | refused: there is no such specialist |
 //! | opens a project that kept proposals | they stay on disk, unread; none is listed |
 //!
-//! Setting a project up makes each kind's own panel whatever the switch
-//! says, and so does continuing a setup an older build began through its
-//! jobs.
+//! Continuing a setup an older build began through its jobs makes each
+//! kind's own panel too.
 
 use std::sync::Arc;
 
@@ -35,23 +29,11 @@ use crate::generate::panels_label;
 use crate::service::Service;
 use crate::turn::conversation;
 
-/// Why a dispatch of the panel designer is refused.
-pub(crate) const DESIGNER_GONE: &str = "The panel designer is no longer dispatched: panels are \
-    arrangements now. To make a panel, or to change what one shows, call set_panel: write the \
-    arrangement, or give a `request` (and `panel`, the id of the one to change) for the panel \
-    builder. Nothing was started.";
-
 /// The Panels step's failure when a kind's own panel could not be made.
 pub(crate) const OWN_PANELS_FAILED: &str = "Some kinds have no panel of their own yet. Ask the \
     Project Agent for a panel of the kind once what kept it is fixed.";
 
 impl Service {
-    /// Whether the retired way of making panels still runs. See the
-    /// module docs.
-    pub(crate) fn legacy_panels(&self) -> bool {
-        self.catalog.legacy_panels
-    }
-
     /// The panels of the setup whose Project Agent conversation is `id`:
     /// each of the project's own kinds gets the panel every kind has (a
     /// list of its items beside the picked one), with no agent run. Then
@@ -59,7 +41,11 @@ impl Service {
     ///
     /// It happens once, when the interview has ended (the kinds are the
     /// ones the user accepted): for any other conversation, or a setup
-    /// whose panels are over, nothing. In a setup read back as the project
+    /// whose panels are over, nothing. It waits, and says so, while an
+    /// agent is still being designed or its design waits for the user's
+    /// answer, and while the scaffold's files are being settled
+    /// ([`crate::scaffold_wait`]): whatever ends that wait calls it again.
+    /// In a setup read back as the project
     /// opened it is withheld, since making panels writes into the project
     /// and opening one is no gesture: the user's continue makes them
     /// ([`crate::setup_pause`]).
@@ -73,7 +59,14 @@ impl Service {
             let over = record.finished || record.settled(CreationStep::Panels);
             !over && record.agent.as_ref() == Some(id)
         };
-        if self.with_record(waits) != Some(true) || self.withhold() {
+        let Some(record) = self.creation_record().filter(waits) else {
+            return;
+        };
+        // Held, it starts nothing, so it says no pause either.
+        if let Some(why) = self.panels_held(&record) {
+            return self.say_panels_held(&record, why);
+        }
+        if self.withhold() {
             return;
         }
         let kinds = self.store.load_kinds().unwrap_or_default();

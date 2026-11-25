@@ -4,7 +4,7 @@
 //! is closed.
 
 use polywright_backend::AgentCatalog;
-use polywright_backend::tools::{DispatchArgs, PROPOSE_PROJECT};
+use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
 use polywright_core::store::StateStore;
@@ -29,7 +29,7 @@ fn home() -> ConversationId {
 /// Agent's conversation `home` open, its panels not made yet.
 fn handed_over() -> Unit {
     let mut rig = Rig::new(Vec::new());
-    rig.catalog = shipped();
+    rig.catalog = catalog();
     with_story(&rig);
     let unit = rig.unit();
     let interview = ConversationId("c".to_owned());
@@ -75,7 +75,7 @@ fn a_new_project_s_kinds_each_get_their_own_panel_and_nothing_else_runs() {
     // A job deriver in the catalog changes nothing: no jobs are worked out.
     rig.catalog = AgentCatalog {
         job_deriver: jobs_catalog().job_deriver,
-        ..shipped()
+        ..catalog()
     };
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
@@ -142,9 +142,8 @@ fn the_panels_are_made_once_for_the_setup_s_own_conversation() {
     // nothing to do.
     unit.service.own_panels(&home());
     assert_eq!(listed(&unit).len(), 3);
-    assert!(!unit.service.legacy_panels());
     let mut bare = Rig::new(Vec::new());
-    bare.catalog = shipped();
+    bare.catalog = catalog();
     let bare = bare.unit();
     bare.service.own_panels(&home());
     assert!(listed(&bare).is_empty());
@@ -209,19 +208,6 @@ fn a_setup_read_back_makes_its_panels_only_once_continued() {
 }
 
 #[test]
-fn the_panel_designer_is_not_dispatched() {
-    let unit = handed_over();
-    let dispatch = |specialist: &str| -> DispatchArgs {
-        serde_json::from_value(dispatch_args(specialist)).unwrap()
-    };
-    assert_eq!(
-        unit.service.routed(dispatch("panel_designer")).unwrap_err(),
-        DESIGNER_GONE
-    );
-    assert!(unit.service.routed(dispatch("coder")).is_ok());
-}
-
-#[test]
 fn a_setup_begun_through_its_jobs_is_carried_on_without_them() {
     // A record kept by a build that worked the jobs out first, read back
     // at its hand-over: no job deriver, no designer and no review start.
@@ -231,7 +217,7 @@ fn a_setup_begun_through_its_jobs_is_carried_on_without_them() {
     let mut rig = crate::tests::resume::resumable(&record, &[], Vec::new());
     rig.catalog = AgentCatalog {
         job_deriver: jobs_catalog().job_deriver,
-        ..shipped()
+        ..catalog()
     };
     with_story(&rig);
     let mut h = rig.start();

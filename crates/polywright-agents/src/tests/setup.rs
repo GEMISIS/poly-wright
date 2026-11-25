@@ -1,6 +1,5 @@
 //! The job deriver: a read-only graph whose answer is a list of jobs.
 
-use polywright_backend::tools::PanelsDesigned;
 use polywright_core::jobs::JobsDerived;
 
 use super::*;
@@ -192,68 +191,6 @@ fn the_deriver_reads_the_starting_setup_and_says_why_a_job_has_no_command() {
 }
 
 #[test]
-fn the_designer_plans_the_fewest_controls_and_keeps_gaps_off_the_panel() {
-    // Issue #268: four tabs, three cards of one name, three logs and
-    // paragraphs of caveats, for a build and a run.
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let plan = prompt_words(designer_stage(graph, "plan"));
-    for phrase in [
-        "Size each panel to its job. A job that only runs something stays small: a build is a \
-         Build button and a Run button, not tabs, cards and logs.",
-        "A panel a person works in (making, tuning or playing what the project makes: \"a place \
-         to work on the game\") is a workspace.",
-        "a request box for the agent that changes it (ctl.invoke with `input`, so the user says \
-         what they want in their own words)",
-        "Never stand in for the thing with its source files or with a document about it",
-        "a panel a person works in starts from `workspace`. A preset is where a panel starts, \
-         never all it may hold",
-        "and so does one about what PolyWright already shows (its tasks, decisions, agents and \
-         conversations have views of their own): plan no table, tab or panel for them unless \
-         `request` asks for one.",
-        "Each command item `workflow` lists that a job runs gets one Run button (ctl.run), and \
-         one only, labelled with the command's title (Build, Run tests), on the panel of the \
-         job that runs it.",
-        "A Run button or view.command card is planned only on a command item `workflow` lists, \
-         never on one that isn't there: nothing in this run can make one. A job `jobs` says has \
-         no command yet gets no Run button and no command card; it gets no panel either only \
-         when `jobs` says so.",
-        "and no view.log of a command (that lists the item's changes, not what it printed) \
-         unless `request` asks for one.",
-        "A command `workflow` says was not made gets no button.",
-        "go in the brief for the writer to report, never as text on the panel.",
-    ] {
-        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
-    }
-    assert!(!plan.contains("Every job that runs a command gets a Run button"));
-    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
-    for phrase in [
-        "Add every control the brief asks for and none it doesn't: one Run button per command, \
-         no view.log unless the brief asks for one.",
-        "A workspace keeps its live view, its editable values and its request box (ctl.invoke \
-         with `input`); never swap any of them for a document or a row of fixed-prompt buttons.",
-        "put it in left_out only, never as text on the panel (no `caption` or `description` \
-         about it)",
-    ] {
-        assert!(writer.contains(phrase), "{phrase:?} in {writer}");
-    }
-    for gone in [
-        "set the table's `caption` prop",
-        "so the note is visible on the panel",
-    ] {
-        assert!(!writer.contains(gone), "{gone}");
-    }
-    // The guide says the same, and its check-runner is one card, no log.
-    let guide = crate::guide::panel_guide();
-    assert!(!guide.contains("caption: \"Owner unavailable"));
-    assert!(guide.contains("never as text on the panel"));
-    let (_, runner) = guide.split_once("\n## check-runner\n").unwrap();
-    let (runner, _) = runner.split_once("\n## ").unwrap_or((runner, ""));
-    assert!(runner.contains("view.command"), "{runner}");
-    assert!(!runner.contains("view.log"), "{runner}");
-}
-
-#[test]
 fn the_jobs_schema_matches_their_type() {
     let schema = answer_schema(&catalog().job_deriver);
     let full = full_jobs();
@@ -283,75 +220,8 @@ fn the_jobs_schema_matches_their_type() {
 }
 
 #[test]
-fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let plan = prompt_words(designer_stage(graph, "plan"));
-    for phrase in [
-        "Every job in `jobs` that needs a panel is covered by one panel",
-        "Every kind of the project's own is editable in some panel",
-        "(ctl.invoke, view.agent_status)",
-        "gets a New button (ctl.create) where its items are listed",
-        "gaps a review found",
-        "`jobs` lists the ids of the jobs it covers",
-    ] {
-        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
-    }
-    let summary = prompt_words(designer_stage(graph, "summary"));
-    assert!(
-        summary.contains("with the jobs its plan entry lists"),
-        "{summary}"
-    );
-    let schema = terminal(graph)["output"]["schema"].clone();
-    let written = &schema["properties"]["panels"]["items"];
-    assert!(properties(written).contains("jobs"));
-    let full = json!({
-        "panels": [{"id": "enemies", "title": "Enemies", "jobs": ["tune-enemy"]}],
-        "failed": [{"id": "levels", "why": "No level kind yet."}],
-        "notes": ""
-    });
-    check(&schema, &full, "designed").expect("a full answer fits");
-    let designed: PanelsDesigned = serde_json::from_value(full).unwrap();
-    assert_eq!(designed.panels[0].jobs, ["tune-enemy"]);
-    let said = json!({"panel": "files", "what": "owner", "why": "no owner field"});
-    let with_left_out = json!({"panels": [], "failed": [], "left_out": [said]});
-    check(&schema, &with_left_out, "designed").expect("a left-out entry names its panel");
-    let designed: PanelsDesigned = serde_json::from_value(with_left_out).unwrap();
-    assert_eq!(designed.left_out.len(), 1);
-    let unnamed = json!({"panels": [], "failed": [], "left_out": [{"what": "owner", "why": "x"}]});
-    check(&schema, &unnamed, "designed").expect("the panel may be left out");
-    let jobless = json!({"panels": [{"id": "a", "title": "A"}], "failed": []});
-    check(&schema, &jobless, "designed").expect("jobs may be left out");
-}
-
-#[test]
 fn no_agent_the_project_does_not_have_is_started_given_a_job_or_handed_work() {
     let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    // The Project Agent's `workflow` input marks an agent not in the
-    // project "(not available: ...)" or "(not wanted: ...)", and `kinds`
-    // leaves it out: the plan gives it no button and no status view, and
-    // its brief says why.
-    let plan = prompt_words(designer_stage(graph, "plan"));
-    for phrase in [
-        "An agent `kinds` or `workflow` marks \"(being set up)\" is still being designed: \
-         plan its buttons as for any agent.",
-        "One `workflow` marks \"(not available: ...)\" or \"(not wanted: ...)\" is not in the \
-         project, and not in `kinds`",
-        "plan no button and no status view for it, nor for a step it was to do.",
-        "its brief names the agent as not available, with the reason `workflow` gives",
-    ] {
-        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
-    }
-    // The writer puts nothing on the panel that would go stale once the
-    // agent is made: it reports it as left out only.
-    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
-    let rule = "When the brief names an agent as not available, the panel gets no button \
-                (ctl.invoke), no view.agent_status and no caption about it, since it may be \
-                made later: add it to left_out only, what being the agent's id and why the \
-                reason the brief gives.";
-    assert!(writer.contains(rule), "{writer}");
-    assert!(!writer.contains("its setup failed"), "{writer}");
     // The job deriver gives it no job, and the agent creator hands it no
     // work.
     let deriver = prompt_words(designer_stage(&catalog.job_deriver.graph, "study"));

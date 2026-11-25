@@ -55,7 +55,6 @@ use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
-use crate::designer::{LOOKS_EVERY_MS, PanelTask};
 use crate::editor::Editor;
 use crate::panel_host::{Jobs, PanelHost};
 use crate::policy::{self, EffectivePreferences};
@@ -133,8 +132,6 @@ pub(crate) struct State {
     /// ([`crate::starting::Service::format_advice`]): the second proposal
     /// is the creator's last word.
     pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
-    /// Each running panel designer task, by task ([`crate::designer`]).
-    pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
     /// The readers of each live task's desks ([`crate::readers`]).
     pub(crate) readers: crate::readers::Readers,
     /// Each task's agents, by task, as last sent: its runs and every run
@@ -155,10 +152,6 @@ pub(crate) struct State {
     /// How many answers to yes-or-no questions were kept this session: the
     /// number of the latest ([`crate::model_registry::Confirmed`]).
     pub(crate) answers_kept: u64,
-    /// What the user was last told of the commands seeding refused
-    /// ([`crate::seed_commands::refused_text`]), so the same notice is
-    /// not said again on each designer launch.
-    pub(crate) refused_told: Option<String>,
     /// The interview the project is being planned in, while it has not
     /// ended ([`crate::planning`]).
     pub(crate) planning: Option<crate::planning::Planning>,
@@ -186,8 +179,6 @@ pub(crate) struct Service {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
-    /// Draws written panels off screen, for their visual check.
-    pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     pub(crate) catalog: AgentCatalog,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
@@ -240,15 +231,9 @@ pub(crate) struct Service {
     pub(crate) editor: Editor,
     /// The file browser's open folders.
     pub(crate) browser: Browser,
-    /// How often a running panel designer's look desk is read, in
-    /// milliseconds ([`crate::designer`]).
-    pub(crate) looks_poll_ms: AtomicU64,
-    /// How long one look at a panel may take, drawing and asking the vision model, in
-    /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
+    /// How long one look at a sheet's pictures may take, asking the
+    /// vision model, in milliseconds ([`crate::sheet_look::LOOK_BUDGET_MS`]).
     pub(crate) look_budget_ms: AtomicU64,
-    /// How long a look past its budget waits for the call it stopped, in
-    /// milliseconds ([`crate::look_desk::LOOK_GRACE_MS`]).
-    pub(crate) look_grace_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
     /// registrations, in milliseconds ([`crate::model_registry`]).
     pub(crate) model_desk_poll_ms: AtomicU64,
@@ -336,7 +321,6 @@ impl Service {
             credentials: parts.credentials,
             backend: parts.backend,
             reasoner: parts.reasoner,
-            camera: parts.panel_camera,
             catalog: parts.catalog,
             runtime,
             events,
@@ -359,9 +343,7 @@ impl Service {
             editor: Editor::default(),
             answers: crate::answered::Answers::default(),
             browser,
-            looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
-            look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
-            look_grace_ms: AtomicU64::new(crate::look_desk::LOOK_GRACE_MS),
+            look_budget_ms: AtomicU64::new(crate::sheet_look::LOOK_BUDGET_MS),
             model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
             made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),

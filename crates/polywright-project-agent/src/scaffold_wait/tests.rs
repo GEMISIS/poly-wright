@@ -2,7 +2,7 @@
 
 use polywright_core::task::{TaskDisposition, TaskStatus};
 
-use super::whole;
+use super::{settling, whole};
 use crate::tests::resume::task;
 
 #[test]
@@ -32,10 +32,12 @@ fn a_task_that_is_no_setup_s_scaffold_settles_nothing() {
     unit.events();
     unit.service.scaffold_settled(&other);
     assert!(unit.events().is_empty());
-    // A setup's scaffold settled out of the project (an undo of it) says
-    // nothing and starts nothing.
+    // A setup's scaffold settled out of the project (an undo of it) starts
+    // no live view client, and setting up carries on to its end.
+    let home = unit.service.open_conversation();
+    unit.events();
     let mut record = polywright_core::creation::CreationRecord {
-        agent: Some(polywright_core::ConversationId("conv_a".to_string())),
+        agent: Some(home),
         live_view: Some("The app's screen.".to_string()),
         ..Default::default()
     };
@@ -47,6 +49,24 @@ fn a_task_that_is_no_setup_s_scaffold_settles_nothing() {
     let mut undone = task("s", "scaffolder", TaskStatus::Succeeded, None);
     undone.disposition = TaskDisposition::Undone;
     unit.service.scaffold_settled(&undone);
-    assert!(unit.events().is_empty());
+    let events = unit.events();
+    let over = events
+        .iter()
+        .any(|event| matches!(event, polywright_core::Event::CreationFinished { .. }));
+    assert!(over, "{events:?}");
     assert!(unit.rig.backend.started().is_empty());
+}
+
+#[test]
+fn a_scaffold_is_settling_while_its_files_are_settled() {
+    for (disposition, is_settling) in [
+        (TaskDisposition::Resolving, true),
+        (TaskDisposition::NeedsYou, true),
+        (TaskDisposition::Landed, false),
+        (TaskDisposition::Pending, false),
+    ] {
+        let mut scaffold = task("s", "scaffolder", TaskStatus::Succeeded, None);
+        scaffold.disposition = disposition;
+        assert_eq!(settling(&scaffold), is_settling, "{disposition:?}");
+    }
 }

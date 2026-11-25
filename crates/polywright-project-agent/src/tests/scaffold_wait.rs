@@ -1,6 +1,7 @@
-//! A scaffold whose landing is settled late starts the live view client
-//! the proposal asked for, once, with no gesture; read back after a
-//! reopen, its start is withheld until the user continues.
+//! A scaffold whose landing is settled late holds setting up open, then
+//! starts the live view client the proposal asked for, once, with no
+//! gesture; read back after a reopen, its start is withheld until the
+//! user continues.
 
 use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::TaskId;
@@ -14,11 +15,12 @@ use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{Command, Event};
 use serde_json::json;
 
-use super::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
+use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
 use super::designer::finish;
 use super::resume::{agent, reopen, resumable, task};
-use super::setup_kit::{reached, started};
+use super::setup_kit::{latest, reached, started};
 use super::support::*;
+use crate::scaffold_wait::SCAFFOLD_SETTLING;
 
 /// The live view client's coder's specialist id.
 const CODER: &str = "coder";
@@ -26,17 +28,13 @@ const CODER: &str = "coder";
 /// What the proposal asks of the live view.
 const LIVE_VIEW: &str = "the app, run as [\"npm\", \"start\"], in JavaScript";
 
-/// A new project with a starting setup, a live view and an agent,
+/// A new project with a starting setup and a live view, and no agents,
 /// accepted and its scaffolder started: the harness and the scaffolder's
-/// task. The agent is still being designed, so setting up is not over
-/// while the scaffold is settled.
+/// task. Nothing but the scaffold holds setting up open.
 fn scaffolding() -> (Harness, TaskId) {
     let mut proposal = super::setup_kit::game("balanced");
     proposal["starting_setup"] = json!("A package.json whose `npm start` serves the app.");
     proposal["live_view"] = json!(LIVE_VIEW);
-    proposal["agents"] = json!([{"id": "tuner", "name": "Tuner",
-        "purpose": "Tunes each enemy's hp.", "consumes": [{"kind": "enemy"}],
-        "produces": [{"kind": "enemy"}], "why": "It balances the game."}]);
     let rig = creator_rig(vec![
         calls(vec![call("p", PROPOSE_PROJECT, proposal)]),
         reply("Hello."),
@@ -45,12 +43,16 @@ fn scaffolding() -> (Harness, TaskId) {
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A small web app");
     accept_proposal(&mut h, &creator);
-    let tasks = [h.task_started(), h.task_started()];
-    let scaffold = tasks
-        .into_iter()
-        .find(|task| started(&h, task).specialist == "scaffolder")
-        .expect("the scaffolder");
+    let scaffold = h.task_started();
+    assert_eq!(started(&h, &scaffold).specialist, "scaffolder");
     (h, scaffold)
+}
+
+/// Whether setting up was said to be over.
+fn over(h: &mut Harness) -> bool {
+    let all = h.all();
+    all.iter()
+        .any(|e| matches!(e, Event::CreationFinished { .. }))
 }
 
 /// How many tasks of `specialist` have started.
@@ -104,8 +106,12 @@ fn a_scaffold_settled_late_starts_the_live_view_client_once() {
     });
     finish(&h, &scaffold, TaskStatus::Succeeded, "Set up.");
     project_agent_opened(&mut h);
+    // Its panels wait for its files, and say so: setting up is not over.
+    let held = reached(&mut h, CreationStep::Panels, StepState::Pending);
+    assert_eq!(held.detail.as_deref(), Some(SCAFFOLD_SETTLING));
     h.sync();
     assert_eq!(count(&h, CODER), 0, "not while it is settled");
+    assert!(!over(&mut h), "not over while its files are settled");
     settle(&h, &scaffold, "package.json");
     let coder = started_of(&mut h, CODER);
     assert!(
@@ -113,6 +119,9 @@ fn a_scaffold_settled_late_starts_the_live_view_client_once() {
         "{}",
         coder.instructions
     );
+    finished(&mut h);
+    let done = latest(&h.all(), CreationStep::Panels).unwrap();
+    assert_eq!(done.state, StepState::Done);
     h.sync();
     assert_eq!(count(&h, CODER), 1, "once");
     h.stop();

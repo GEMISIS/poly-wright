@@ -96,7 +96,6 @@ use previews::Previews;
 use runs::Runs;
 use session::Sessions;
 use slices::Tracked;
-pub(crate) use slices::resolve;
 use watch::{Hub, Seen};
 
 /// How long the change listener waits before it looks whether to stop.

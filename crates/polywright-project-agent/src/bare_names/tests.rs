@@ -85,3 +85,10 @@ fn a_graph_with_no_model_list_is_left_exactly_as_it_is() {
     assert!(bare_models(&mut nothing).is_empty());
     assert_eq!(nothing, Value::Null);
 }
+
+#[test]
+fn names_are_joined_in_a_sentence() {
+    assert_eq!(join(&["a"]), "a");
+    assert_eq!(join(&["a", "b"]), "a and b");
+    assert_eq!(join(&["a", "b", "c"]), "a, b and c");
+}

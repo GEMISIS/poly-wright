@@ -473,14 +473,15 @@ impl Catalog {
     }
 
     /// The compact description agents read: every component's accepts,
-    /// props and selectors, every pack's applies_to, emits, requires and
-    /// params, and every transform's input and output shapes.
+    /// props and selectors, and every pack's applies_to, emits, requires
+    /// and params. Transforms are left out: nothing an agent or a person
+    /// writes uses one now, though a saved panel's still validates and
+    /// renders.
     pub fn describe(&self) -> Value {
         let list = |values: Vec<Value>| Value::Array(values);
         json!({
             "components": list(self.components.values().map(to_json).collect()),
             "packs": list(self.packs.values().map(to_json).collect()),
-            "transforms": list(self.transforms.values().map(to_json).collect()),
         })
     }
 }

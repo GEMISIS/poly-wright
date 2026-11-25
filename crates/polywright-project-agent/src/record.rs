@@ -15,7 +15,6 @@ use polywright_core::creation::{
 use polywright_core::worker::CreationStep;
 
 use crate::live_view::LIVE_VIEW_CALL;
-use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
 use crate::tasks::{After, Caller};
 
@@ -113,14 +112,12 @@ impl Service {
 
 /// The part a task of `specialist`, whose result goes back to `caller`,
 /// plays in setting up: the scaffolder's, a piece of setting up slice first
-/// ([`After::Setup`]), the live view client's coder (its own call), or the
-/// panel designer's when setting up starts it (with no call waiting for it).
-pub(crate) fn part_of<'a>(caller: Option<&'a Caller>, specialist: &str) -> Option<&'a str> {
+/// ([`After::Setup`]), or the live view client's coder (its own call).
+pub(crate) fn part_of(caller: Option<&Caller>) -> Option<&str> {
     match caller.map(|caller| (&caller.after, caller.call.as_str())) {
         Some((After::Scaffold(_), _)) => Some(SCAFFOLD_TASK),
         Some((After::Setup(part), _)) => Some(part.as_str()),
         Some((After::Report, LIVE_VIEW_CALL)) => Some(LIVE_VIEW_TASK),
-        None if specialist == PANEL_DESIGNER => Some(PANELS_TASK),
         _ => None,
     }
 }

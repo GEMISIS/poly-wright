@@ -42,14 +42,6 @@
 //! providers. PolyWright supplies declared inputs and only the integration
 //! schemas and tools required by its own task interface.
 //!
-//! The panel designer is the one specialist with more: it also takes
-//! `storage`, where its panels are kept, its `scope`, the project's `kinds`
-//! and agents, its `workflow` and its `jobs`, and ends in JSON. Its plan
-//! stage decides which panels serve which jobs; its `write` stage fans out
-//! to [`PANEL_WRITER_STAGE`], one writer per panel, each writing its spec
-//! through PolyWright's context tools and answering with `{id, title}`; and
-//! it ends with a [`polywright_backend::tools::PanelsDesigned`].
-//!
 //! The media editor ([`media_editor`]) is the one dispatchable specialist
 //! whose model is not a role's: it changes one picture, sound or video in
 //! place, its one stage running on the models PolyWright finds take the
@@ -97,14 +89,12 @@ pub mod agent_maker;
 pub mod blocks;
 pub mod diagram;
 mod explorer;
-pub mod guide;
 mod instructions;
 pub mod media_editor;
 pub mod media_reader;
 mod model;
 pub mod model_tools;
 pub mod panel_builder;
-mod panels;
 mod setup;
 mod specialists;
 #[cfg(test)]
@@ -125,17 +115,6 @@ pub const ITEM_WRITER_ID: &str = "item-writer";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
-/// The panel designer's id: plans workspace panels and writes them in
-/// parallel.
-pub const PANEL_DESIGNER_ID: &str = "panel_designer";
-/// The panel designer's stage that writes one panel, run once per panel by
-/// its fan-out.
-pub const PANEL_WRITER_STAGE: &str = "write_panel";
-/// What a panel writer submits when no write of its panel went through:
-/// the panel's id and title, `written` false, and `why`, the errors left.
-/// Every text that tells a writer to say so quotes this, and its output
-/// schema takes it.
-pub const NOT_WRITTEN_ANSWER: &str = r#"{"id", "title", "written": false, "why"}"#;
 /// The agent creator's id: designs a specialist for one project.
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
 /// The agent maker's id: sets a project agent up as a hookup of a block
@@ -244,9 +223,7 @@ pub const MEDIA_INPUT: &str = "media";
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {
     let specialists = specialists::all();
-    // The panel designer is no longer dispatched: panels are arrangements.
-    let ids = specialists.iter().map(|s| s.id.as_str());
-    let ids: Vec<&str> = ids.filter(|id| *id != PANEL_DESIGNER_ID).collect();
+    let ids: Vec<&str> = specialists.iter().map(|s| s.id.as_str()).collect();
     let project_agent = AgentDefinition {
         id: PROJECT_AGENT_ID.to_string(),
         name: "Project Agent".to_string(),
@@ -280,6 +257,5 @@ pub fn catalog() -> AgentCatalog {
         job_deriver: setup::job_deriver(),
         model_designer: model::model_designer(),
         panel_builder: panel_builder::panel_builder(),
-        legacy_panels: false,
     }
 }

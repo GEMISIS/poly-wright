@@ -157,8 +157,6 @@ impl Service {
         };
         let task = record.id.clone();
         self.relive(record, true);
-        // A panel designer's writers go on asking for looks.
-        self.resume_designer(&task);
         self.spawn_watcher(task, begin);
     }
 

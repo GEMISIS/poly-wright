@@ -18,7 +18,6 @@ use std::sync::Arc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::creation::CreationRecord;
-use polywright_core::jobs::Seen;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::Event;
 use polywright_core::{ConversationId, TaskId};
@@ -114,15 +113,6 @@ impl Service {
         }
         if part == polywright_core::creation::MODEL_TASK {
             self.model_designed(task);
-        }
-    }
-
-    /// The project's kinds and agents now, by id.
-    pub(crate) fn seen(&self) -> Seen {
-        let kinds = self.store.load_kinds().unwrap_or_default();
-        Seen {
-            kinds: kinds.iter().map(|kind| kind.id.to_string()).collect(),
-            agents: self.makers().into_iter().map(|agent| agent.id).collect(),
         }
     }
 }

@@ -152,7 +152,7 @@ impl Service {
         let panels = crate::panel_files::project_panels(&self.project.root);
         let mut started = panels
             .iter()
-            .flat_map(|(spec, _)| crate::panel_look::started_agents(spec))
+            .flat_map(|(spec, _)| started_agents(spec))
             .peekable();
         started.peek().is_some() && started.all(|agent| agents.iter().any(|known| known == agent))
     }
@@ -298,7 +298,8 @@ impl Service {
             ));
         }
         let mut ids = BTreeSet::new();
-        let existing = self.existing_panels();
+        let workspace = self.store.load_workspace().ok();
+        let existing = crate::panel_files::existing_panels(&self.project.root, workspace);
         for panel in &args.panels {
             let id = panel.id.trim();
             let plain = !id.is_empty()
@@ -712,6 +713,13 @@ fn joined(parts: &[&str]) -> String {
         true => (*last).to_string(),
         false => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+/// The agents `spec`'s agent buttons start, one for each button.
+pub(crate) fn started_agents(spec: &panel_spec::PanelSpec) -> impl Iterator<Item = &str> {
+    let instances = spec.header.iter().chain(&spec.components);
+    let packs = instances.flat_map(|instance| &instance.controllers);
+    packs.filter_map(panel_spec::PackRef::started_agent)
 }
 
 #[cfg(test)]

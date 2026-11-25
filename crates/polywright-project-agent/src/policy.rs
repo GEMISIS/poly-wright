@@ -243,8 +243,7 @@ pub fn shell_category(tool: Option<&str>, workdir: &Path) -> Option<CommandCateg
 /// [`shell_category`]: one-way only when it reaches outside, spends or
 /// destroys); a file reader by its paths, two-way inside the task's
 /// `workdir` and one-way past it ([`reads_outside`]); the store's readers
-/// and its look, which only draws and judges a preview, two-way
-/// ([`is_two_way_tool`]); and anything else, a question with no tool
+/// and proposals two-way ([`is_two_way_tool`]); and anything else, a question with no tool
 /// included, one-way, so the user decides.
 pub fn interaction_door(
     tool: Option<&str>,

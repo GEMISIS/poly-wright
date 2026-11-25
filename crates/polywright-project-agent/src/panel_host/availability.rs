@@ -77,15 +77,6 @@ pub(crate) fn changes_availability(event: &Event) -> bool {
 }
 
 impl Service {
-    /// Why a run of `spec` could not start, by the run's own check
-    /// ([`super::runner::unavailable`]): `None` when it could.
-    pub(crate) fn cannot_start(
-        &self,
-        spec: &polywright_core::command::CommandSpec,
-    ) -> Option<String> {
-        super::runner::unavailable(&self.project.root, &self.surroundings.apps, spec)
-    }
-
     /// Why no agent can run, as the task runner was last found (a check
     /// never probes it: what probes it says so with [`Event::Setup`]);
     /// `None` while it was never looked at.

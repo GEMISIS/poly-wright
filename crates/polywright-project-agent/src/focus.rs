@@ -17,9 +17,8 @@
 //!   show are the one exception, as they are in every agent's prompt.
 //!   PolyWright's own item records are written after it, so they land. A
 //!   change it cannot put back, or one made through a link out of the
-//!   project, holds the whole task back: nothing lands. The panel designer
-//!   and the conflict resolver have fences of their own
-//!   ([`crate::fence`], [`crate::resolve`]).
+//!   project, holds the whole task back: nothing lands. The conflict
+//!   resolver has a fence of its own ([`crate::resolve`]).
 //! - **Out of focus is flagged, not blocked.** A finished task lists the
 //!   areas its changes touch, by the project map's structure
 //!   ([`areas`]), and what its answer lists in its `beyond_focus` field
@@ -37,7 +36,6 @@ use polywright_core::project_map::ProjectMap;
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
 
-use crate::panels::PANEL_DESIGNER;
 use crate::repair;
 use crate::resolve::CONFLICT_RESOLVER;
 use crate::service::Service;
@@ -176,12 +174,10 @@ pub(crate) fn one_line(text: &str) -> Option<String> {
     })
 }
 
-/// Whether the floor holds the task `record`: every task but the panel
-/// designer's and the conflict resolver's, which have fences of their own.
+/// Whether the floor holds the task `record`: every task but the conflict
+/// resolver's, which has a fence of its own.
 pub(crate) fn floored(record: &TaskRecord) -> bool {
-    record.resolves.is_none()
-        && record.specialist != PANEL_DESIGNER
-        && record.specialist != CONFLICT_RESOLVER
+    record.resolves.is_none() && record.specialist != CONFLICT_RESOLVER
 }
 
 /// Words a sentence never ends on, though a full stop follows them.

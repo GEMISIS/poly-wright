@@ -49,15 +49,37 @@ fn host() -> FakeHost {
     host
 }
 
-/// The tileset-editor preset on the project's tile sets.
+/// A tile set editor on the project's tile sets: pick a tile in the
+/// gallery, paint it on the canvas, edit the set's fields.
+const EDITOR: &str = "panel_id: tiles
+title: Tiles
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.32
+    a: tiles
+    b: { split: { direction: vertical, ratio: 0.72, a: canvas, b: fields } }
+selections:
+  tileset: { kind: tileset, default: first }
+components:
+  - slot: tiles
+    component: view.gallery
+    bind: { items: [tileset] }
+    props: { asset: tiles }
+    controllers: [{ pack: ctl.select, into: tileset }]
+  - slot: canvas
+    component: view.image_canvas
+    bind: { item: $tileset, asset: tiles }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+  - slot: fields
+    component: view.field_grid
+    bind: { item: $tileset }
+    controllers: [ctl.field_edit]
+";
+
+/// [`EDITOR`] on the project's tile sets.
 fn editor() -> Harness<'static, Bench> {
-    let params = json!({"kind": "tileset"});
-    let spec = PresetLayers::builtin()
-        .expand_bundle("tileset-editor", params.as_object().unwrap())
-        .unwrap()
-        .into_spec("tiles", "Tiles");
-    let yaml = panel_spec::yaml::to_canonical_yaml(&spec);
-    panel_harness(view_of(&yaml, None), host(), egui::vec2(1000.0, 700.0))
+    panel_harness(view_of(EDITOR, None), host(), egui::vec2(1000.0, 700.0))
 }
 
 /// The canvas showing the tile file `n`.

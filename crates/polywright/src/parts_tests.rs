@@ -68,7 +68,6 @@ fn catalog() -> AgentCatalog {
         model_designer: specialist("model-designer"),
         panel_builder: specialist("panel-builder"),
         agent_maker: specialist("agent-maker"),
-        legacy_panels: true,
     }
 }
 

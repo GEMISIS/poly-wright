@@ -306,11 +306,7 @@ async fn extra(ctx: &Ctx, task: &Task) -> String {
                 checks::fixture_listing(&ctx.root.join(fixture))
             )
         }
-        Kind::PanelDesign => format!(
-            "{}\n\n{}",
-            polywright_agents::guide::panel_guide(),
-            checks::todo_web_listing()
-        ),
+        Kind::Arrangement => checks::arrangement_listing(),
         Kind::CodeReport => format!(
             "The JSON Schema your answer must satisfy:\n```json\n{}\n```",
             serde_json::to_string_pretty(&polywright_core::report::CodeReport::schema())
@@ -357,7 +353,7 @@ async fn attempt(ctx: &Ctx, task: &Task, model: &str, sample: u32) -> Option<Res
                 .await
                 .ok()
         }
-        Kind::PanelDesign => Some(checks::check_panel(&done.answer)),
+        Kind::Arrangement => Some(checks::check_arrangement(&done.answer)),
         Kind::CodeReport => Some(checks::check_code_report(&done.answer)),
         Kind::ComponentChoice => task
             .choice()

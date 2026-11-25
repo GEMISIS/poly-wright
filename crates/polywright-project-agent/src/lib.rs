@@ -46,7 +46,6 @@ mod agent_page;
 mod agents;
 mod animate;
 mod answered;
-mod apply_buttons;
 mod approvals;
 mod arrangements;
 mod attachments;
@@ -76,8 +75,6 @@ mod declared;
 mod declined;
 mod deeper;
 mod design_check;
-mod designer;
-mod designer_route;
 mod designing;
 mod edit_panel;
 mod editor;
@@ -85,7 +82,6 @@ mod evidence;
 mod explore;
 mod fallbacks;
 mod feed;
-mod fence;
 mod first_step;
 mod focus;
 mod generate;
@@ -110,7 +106,6 @@ mod limit_scout;
 mod limits;
 mod live_gpu;
 mod live_view;
-mod look_desk;
 mod made;
 mod made_desk;
 mod media;
@@ -131,10 +126,8 @@ mod own_model;
 mod panel_build;
 mod panel_files;
 mod panel_host;
-mod panel_look;
 mod panel_made;
 mod panel_moves;
-mod panels;
 mod pass_over;
 mod pictures;
 mod pieces;
@@ -160,7 +153,6 @@ mod roles_first;
 mod roots;
 mod routing;
 mod run;
-mod run_docs;
 mod scaffold_wait;
 mod scene_media;
 mod seed_commands;
@@ -178,8 +170,8 @@ mod sheet_look;
 mod shell_command;
 mod slice_dispatch;
 mod spec_first;
-mod spec_fixes;
 mod specialists;
+mod stage_times;
 mod start_buttons;
 mod starting;
 mod task_bug;
@@ -192,7 +184,6 @@ mod timeline;
 mod tools;
 mod tuning;
 mod turn;
-mod unmade;
 mod version_tools;
 mod versions;
 mod video_frames;
@@ -201,12 +192,7 @@ mod waiting;
 pub use arrangements::{arrange_model, arranged_panel};
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};
-pub use look_desk::LOOK_WAIT;
 pub use panel_host::snapshot as model_snapshot;
-pub use panel_look::{
-    Measured, PanelCamera, SHOT_MOST_HEIGHT, SHOT_SIZE, Scene, Shot, Slices, page_height,
-    screens_of,
-};
 pub use scene_media::{NoMedia, SceneMedia, StoreMedia};
 pub use turn::MAX_TOOL_ROUNDS;
 
@@ -233,9 +219,6 @@ pub struct ServiceParts {
     /// Where the Project Creator looks for evidence of how the user works:
     /// their home, their projects folder and their `PATH`.
     pub surroundings: Surroundings,
-    /// Draws written panels off screen for their visual check and preview;
-    /// `None` skips both.
-    pub panel_camera: Option<Arc<dyn PanelCamera>>,
     /// How often the panels' watch looks at the panels' files itself, instead
     /// of hearing from the OS; `None` (the app) hears from the OS, polling
     /// only where it can't. Tests poll: the OS's notifications are best

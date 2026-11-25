@@ -16,8 +16,10 @@ use polywright_core::{Command, ConversationId, Event, TaskId};
 use super::creator::{finished, progress, project_agent_opened, step};
 use super::support::*;
 use crate::creator::SET_UP;
-use crate::panels::PANEL_DESIGNER;
 use crate::resume::SCAFFOLD_STOPPED;
+
+/// The retired panel designer's id, as an older build's records name it.
+const PANEL_DESIGNER: &str = "panel_designer";
 
 pub(crate) fn interview() -> ConversationId {
     ConversationId("conv_interview".to_string())

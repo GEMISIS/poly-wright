@@ -71,8 +71,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
-    ITEM_WRITER_ID, LIMIT_SCOUT_ID, PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID,
-    SCAFFOLDER_ID,
+    ITEM_WRITER_ID, LIMIT_SCOUT_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -84,7 +83,6 @@ const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const LIMIT_SCOUT: &str = include_str!("graphs/limit_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
 const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
-const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
 
 /// When a project gets an ignore file, said once: [`run_rules`] states it
 /// to every stage of the coder and project setup, and the Project Agent's
@@ -187,29 +185,6 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
     set_schema(&mut definition.graph, crate::tools::specialist_draft());
     stage(&mut definition.graph, crate::model_tools::FIX_STAGE)["output"]["schema"] =
         crate::tools::specialist_draft();
-    definition
-}
-
-/// The panel designer: its plan stage decides which panels serve which
-/// jobs, and one writer per panel writes its spec through the context
-/// tools. Its `guide` region is seeded with the panel format
-/// ([`crate::guide::panel_guide`]); its writers answer with `{id, title}`
-/// and its summary with a `PanelsDesigned`.
-fn panel_designer() -> SpecialistDefinition {
-    let mut definition = specialist(
-        PANEL_DESIGNER_ID,
-        "Panel designer",
-        "Designs this project's workspace panels and writes them in parallel, one writer per \
-         panel: plans which panels serve the project's jobs, then writes each one's spec, bound \
-         to the project's real items, checked and looked at before it is kept. Give it what to \
-         make: the starting panels, or one panel the user asked for, with what it should show.",
-        false,
-        PANEL_DESIGNER,
-    );
-    seed(&mut definition.graph, "guide", crate::guide::panel_guide());
-    stage(&mut definition.graph, PANEL_WRITER_STAGE)["output"]["schema"] =
-        crate::panels::panel_written();
-    set_schema(&mut definition.graph, crate::panels::panels_designed());
     definition
 }
 
@@ -415,7 +390,6 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             false,
             SCAFFOLDER,
         )),
-        panel_designer(),
         crate::media_editor::shipped(),
     ]
 }

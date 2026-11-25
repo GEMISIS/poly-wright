@@ -270,3 +270,27 @@ fn a_project_that_is_not_being_set_up_has_nothing_to_continue() {
     assert!(!resumed(&open(&unit)));
     assert!(continued(&unit).is_empty());
 }
+
+#[test]
+fn continuing_while_the_scaffold_s_files_are_settled_starts_its_live_view_and_ends_nothing() {
+    use CreationStep::*;
+    let mut record = handed_over(None, true);
+    record.live_view = Some(WANTED.to_string());
+    progressed(&mut record, LiveView, StepState::Pending);
+    record
+        .tasks
+        .insert(SCAFFOLD_TASK.to_string(), TaskId("s".to_string()));
+    let mut settling = task("s", "scaffolder", TaskStatus::Succeeded, Some("run-s"));
+    settling.disposition = polywright_core::task::TaskDisposition::NeedsYou;
+    let unit = resumable(&record, &[settling], Vec::new()).unit();
+    // Its panels wait for the scaffold's files: nothing is withheld yet.
+    let events = open(&unit);
+    assert_eq!(paused(&events), 0);
+    assert!(!over(&events));
+    // Continued, its held coder starts; its panels still wait, so setting
+    // up is not over.
+    let events = continued(&unit);
+    assert_eq!(started(&unit, 1), ["coder"]);
+    assert!(!over(&events), "{events:?}");
+    assert!(!saved(&unit).finished);
+}

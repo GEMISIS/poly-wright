@@ -90,21 +90,6 @@ pub struct RunDesk {
     /// Where its proposals go unless one says otherwise.
     #[serde(default)]
     pub placement: Placement,
-    /// The panels it may write, by id.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub panels: Vec<String>,
-    /// How many new panels it may write beside `panels`: ids no panel of
-    /// the project has yet.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub new_panels: usize,
-    /// Whether it changes `panels` in place: a write that reworks one
-    /// (other parts, another component, another kind) is refused.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub panels_in_place: bool,
-    /// Whether the panels it writes are kept on this machine only, rather
-    /// than committed with the project.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub local_panels: bool,
     /// Its copy of the project, where the files it names are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<PathBuf>,
@@ -122,12 +107,6 @@ pub struct RunDesk {
     /// so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<KindDef>,
-}
-
-/// Whether `count` is none, so a desk that writes no new panels says
-/// nothing of them.
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 impl RunDesk {
@@ -491,16 +470,6 @@ mod tests {
         };
         run.write_desk(&desk).unwrap();
         assert_eq!(run.desk().unwrap(), Some(desk.clone()));
-        // A designer's desk says which panels, and how many new ones.
-        let designer = RunDesk {
-            panels: vec!["board".to_owned()],
-            new_panels: 2,
-            local_panels: true,
-            ..desk.clone()
-        };
-        run.write_desk(&designer).unwrap();
-        assert_eq!(run.desk().unwrap(), Some(designer));
-        run.write_desk(&desk).unwrap();
         assert_eq!(
             desk.actor(),
             Actor::Agent {

@@ -4,7 +4,6 @@
 use super::*;
 use crate::fixture_tests::{BRAND_ASSETS, SPRITE_EDITOR, model};
 use crate::model::MemoryModel;
-use crate::presets::Layer;
 use crate::yaml::parse_panel;
 
 /// Every problem with the spec in `yaml`, against the fixture model.
@@ -71,8 +70,7 @@ fn options_hold_the_write_fence_and_custom_presets() {
         validate_with(&spec, &Catalog::builtin(), &model(), &options),
         vec![]
     );
-    let mut none = PresetLayers::empty();
-    none.add_layer(Layer::Project, "templates: {}").unwrap();
+    let none = PresetLayers::empty();
     let options = ValidateOptions {
         presets: Some(&none),
         allowed_panels: None,

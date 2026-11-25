@@ -25,7 +25,9 @@ use super::support::*;
 use crate::creator::KIND_FOLDERS;
 use crate::first_step::{AWAITS_ANSWER, FIRST_TASKS, INVITE, START_ONE};
 use crate::focus::SCAFFOLD_KIND_NOTE;
-use crate::panels::PANEL_DESIGNER;
+
+/// The retired panel designer's id, as an older build's records name it.
+const PANEL_DESIGNER: &str = "panel_designer";
 
 /// A small game with one kind of its own, no agents, and a hello-world
 /// starting setup.

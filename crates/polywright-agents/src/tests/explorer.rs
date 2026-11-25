@@ -142,21 +142,13 @@ fn the_explorer_s_answer_is_a_project_map() {
 #[test]
 fn the_planners_take_the_project_map() {
     let catalog = catalog();
-    for graph in [
-        &specialist(&catalog, PANEL_DESIGNER_ID).graph,
-        &catalog.agent_creator.graph,
-    ] {
-        let region = graph["layout"]["regions"]
-            .as_array()
-            .expect("regions")
-            .iter()
-            .find(|region| region["name"] == PROJECT_MAP_INPUT);
-        assert_eq!(region.expect("a project_map region")["kind"], "pinned");
-    }
-    let planner = serde_json::to_string(&specialist(&catalog, PANEL_DESIGNER_ID).graph).unwrap();
-    let survey = prompt_words(&stages(&specialist(&catalog, PANEL_DESIGNER_ID).graph)[0]);
-    assert!(survey.contains("Read at most two files under `.polywright/` in all"));
-    assert!(!planner.contains("\".polywright/project.toml\""));
+    let graph = &catalog.agent_creator.graph;
+    let region = graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .find(|region| region["name"] == PROJECT_MAP_INPUT);
+    assert_eq!(region.expect("a project_map region")["kind"], "pinned");
     for creator in [
         &catalog.project_creator.instructions,
         &catalog.existing_project_creator.instructions,

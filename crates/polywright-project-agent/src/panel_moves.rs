@@ -37,11 +37,4 @@ impl Service {
             self.after_panel_change(&ids, ChangedBy::You, summary);
         }
     }
-
-    /// Where new panels' files go: the project's choice, else the user's.
-    pub(crate) fn panel_storage(&self) -> PanelStorage {
-        self.manifest()
-            .and_then(|manifest| manifest.panel_storage)
-            .unwrap_or_else(|| self.user_settings().panel_storage)
-    }
 }

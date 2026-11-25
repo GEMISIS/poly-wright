@@ -5,6 +5,11 @@
 //! crate), the answer key a judge matches against, and the rubric a judge
 //! scores 0-10 per criterion.
 //!
+//! An `arrangement` task is told what the panel builder is told: its
+//! system prompt, when the task gives none, is the builder's fixed regions
+//! ([`builder_system`]), and its prompt is followed by a fixed project
+//! ([`crate::checks::arrangement_listing`]).
+//!
 //! A `component_choice` task (the `decide` role) has no prompt of its own:
 //! it describes one piece of a kind (`[piece]`) and the component expected
 //! for it (`[expect]`), and its system prompt and question are the ones the
@@ -27,8 +32,9 @@ use serde_json::{Map, Value, json};
 pub enum Kind {
     /// Fix a fixture crate's failing test; objective: `cargo test` passes.
     CargoFix,
-    /// Write a panel spec; objective: it parses and validates.
-    PanelDesign,
+    /// Arrange a panel, as the panel builder does; objective: it compiles
+    /// against a fixed project.
+    Arrangement,
     /// Find the seeded defects in a plan; the judge matches them to the key.
     PlanReview,
     /// Answer a codebase question with `path:line`; the judge matches the
@@ -58,7 +64,8 @@ impl Kind {
     /// Roughly how many tokens an answer runs to, for the estimate.
     pub fn expected_output_tokens(self) -> u32 {
         match self {
-            Kind::CargoFix | Kind::PanelDesign => 1500,
+            Kind::CargoFix => 1500,
+            Kind::Arrangement => 600,
             Kind::PlanReview => 900,
             Kind::CodeQuestion | Kind::CodeReport => 600,
             Kind::VisionDefects => 500,
@@ -240,6 +247,18 @@ pub struct Task {
     pub expect: Option<Shown>,
 }
 
+/// What the panel builder is told in every project: what it does, the
+/// arrangement language, and the components it chooses between.
+pub fn builder_system() -> String {
+    use panel_spec::arrange::{BUILDER_GROUPS, components_text, context::format_text};
+    [
+        polywright_agents::panel_builder::ROLE.to_owned(),
+        format_text(),
+        components_text(&BUILDER_GROUPS),
+    ]
+    .join("\n\n")
+}
+
 /// 1.0.
 fn one() -> f64 {
     1.0
@@ -262,6 +281,9 @@ impl Task {
         task.role = role.to_owned();
         task.id = id.to_owned();
         task.check()?;
+        if task.kind == Kind::Arrangement && task.system.is_none() {
+            task.system = Some(builder_system());
+        }
         if let Some(piece) = &task.piece {
             task.system = Some(decision::INSTRUCTIONS.to_owned());
             task.prompt = piece.question();

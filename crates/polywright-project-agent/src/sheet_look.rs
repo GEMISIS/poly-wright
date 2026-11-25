@@ -71,6 +71,10 @@ pub(crate) const RUBRIC: &str = "You review game art that an image model drew on
 /// and still answer.
 const REVIEW_TOKENS: u32 = 8_000;
 
+/// How long one review may wait for the vision model, in milliseconds
+/// ([`Service::look_budget_ms`]).
+pub(crate) const LOOK_BUDGET_MS: u64 = 80_000;
+
 /// About how many pixels a side a picture is enlarged towards on the
 /// contact sheet.
 const SHOWN: u32 = 128;

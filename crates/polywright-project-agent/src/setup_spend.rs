@@ -115,10 +115,10 @@ const LOST_RUN: Spend = Spend {
 };
 
 impl Service {
-    /// Note that `task`, of `specialist`, started for `caller`: the part
-    /// it plays in setting up, and the step its cost counts toward.
-    pub(crate) fn record_task(&self, caller: Option<&Caller>, specialist: &str, task: &TaskId) {
-        let part = part_of(caller, specialist);
+    /// Note that `task`, started for `caller`: the part it plays in
+    /// setting up, and the step its cost counts toward.
+    pub(crate) fn record_task(&self, caller: Option<&Caller>, task: &TaskId) {
+        let part = part_of(caller);
         let starting = matches!(caller.map(|caller| &caller.after), Some(After::Starting(_)));
         // Most tasks play no part: the record is not saved for them.
         if part.is_none() && !starting {

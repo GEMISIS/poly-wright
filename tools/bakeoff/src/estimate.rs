@@ -32,11 +32,7 @@ pub fn offline_extra(root: &Path, task: &Task) -> String {
             checks::fixture_listing(&root.join(task.fixture.as_deref().unwrap_or_default())),
             "x".repeat(TEST_OUTPUT_CHARS)
         ),
-        Kind::PanelDesign => format!(
-            "{}\n\n{}",
-            polywright_agents::guide::panel_guide(),
-            checks::todo_web_listing()
-        ),
+        Kind::Arrangement => checks::arrangement_listing(),
         Kind::CodeReport => polywright_core::report::CodeReport::schema().to_string(),
         _ => String::new(),
     }
@@ -105,8 +101,8 @@ pub fn render(plan: &Plan, models: &BTreeMap<String, ModelInfo>, options: &Optio
     let mut unknown = Vec::new();
     let mut role = String::new();
     let mut role_cost = 0.0;
-    // Each task's tokens once: building a design prompt renders the whole
-    // panel guide, and every candidate of a role shares the same tasks.
+    // Each task's tokens once: building an arrangement prompt renders the
+    // builder's whole catalog, and every candidate of a role shares the same tasks.
     let mut tokens: HashMap<String, (u64, u64, usize)> = HashMap::new();
     let mut tokens_of = |task: &Task| {
         *tokens

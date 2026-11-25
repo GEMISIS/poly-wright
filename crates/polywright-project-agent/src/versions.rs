@@ -20,7 +20,6 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::workspace::ViewSpec;
 use polywright_landing::merge;
 
-use crate::fence::PANEL_DIRS;
 use crate::service::Service;
 
 /// What a restore of version `seq`, kept `at`, says it did.
@@ -191,7 +190,7 @@ impl Service {
     pub(crate) fn version_diff(&self, id: &str, seq: u64) -> Option<String> {
         let kept = panel_versions::load(&self.project.root, id, seq)?;
         let now = self.panel_state(id);
-        let file = crate::designer::panel_file(kept.storage, id);
+        let file = crate::stage_times::panel_file(kept.storage, id);
         let folder = file.trim_end_matches(".yaml").to_string();
         let mut diff = String::new();
         let before = now.as_ref().map(|now| now.panel.as_bytes());
@@ -298,6 +297,9 @@ impl Service {
         Ok(result)
     }
 }
+
+/// Where panel files live, committed and local.
+const PANEL_DIRS: [&str; 2] = [".polywright/panels/", ".polywright/local/panels/"];
 
 /// The panels a task's changes touch, by id: the panel files and the files
 /// in the panels' folders among `paths`.

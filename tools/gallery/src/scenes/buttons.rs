@@ -246,22 +246,47 @@ pub fn scenes() -> Vec<Scene> {
     ]
 }
 
-/// The workspace preset as it expands: the product's live view with its
-/// Play button, a request box for the agent that changes it, and the
-/// items whose values shape it with the selected one's fields to edit.
+/// A workspace: the product's live view with its Play button, a request
+/// box for the agent that changes it, and the items whose values shape it
+/// with the selected one's fields to edit.
+const WORKSPACE: &str = r#"
+panel_id: workspace
+title: Gameplay
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.62
+    a: { split: { direction: vertical, ratio: 0.66, a: live, b: ask } }
+    b: { split: { direction: vertical, ratio: 0.35, a: items, b: values } }
+selections:
+  picked: { kind: sprite, default: first }
+components:
+  - slot: live
+    component: view.preview_frame
+    props: { command: command/play }
+    controllers: [{ pack: ctl.run, command: command/play, label: Play }]
+  - slot: ask
+    component: view.agent_status
+    bind: { item: agent/sprite-artist }
+    controllers:
+      - pack: ctl.invoke
+        agent: sprite-artist
+        input: { placeholder: "Describe the change you want" }
+        prompt: "{{input}}"
+        label: Send
+  - slot: items
+    component: view.table
+    bind: { items: [sprite] }
+    controllers: [{ pack: ctl.select, into: picked }]
+  - slot: values
+    component: view.field_grid
+    bind: { item: $picked }
+    controllers: [ctl.field_edit]
+"#;
+
+/// [`WORKSPACE`], drawn.
 fn workspace(ui: &mut Ui) {
-    let params = json!({
-        "command": "command/play",
-        "agent": "sprite-artist",
-        "kind": "sprite",
-    });
-    let params = params.as_object().expect("an object").clone();
-    let spec = PresetLayers::builtin()
-        .expand_bundle("workspace", &params)
-        .expect("the workspace preset expands")
-        .into_spec("workspace", "Gameplay");
-    let yaml = panel_spec::yaml::to_canonical_yaml(&spec);
-    draw(ui, &yaml, Vec::new());
+    draw(ui, WORKSPACE, Vec::new());
 }
 
 /// The sprites over an agent's status with a request box: the user types

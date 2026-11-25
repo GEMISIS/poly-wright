@@ -153,16 +153,16 @@ fn a_setup_task_s_cost_is_taken_once_when_it_ends() {
     let id = TaskId("v".to_string());
     // Nothing is recorded: nothing is said.
     unit.service.say_spent();
-    unit.service.record_task(None, "coder", &id);
+    unit.service.record_task(None, &id);
     assert!(unit.events().is_empty());
     unit.service.begin_record(CreationRecord::default());
     // A task that plays no part in setting up costs it nothing.
-    unit.service.record_task(None, "coder", &id);
+    unit.service.record_task(None, &id);
     unit.service
         .setup_task_spent(&ended("v", TaskStatus::Succeeded, Some(9)));
     assert!(unit.events().is_empty());
     let live = caller(crate::live_view::LIVE_VIEW_CALL, After::Report);
-    unit.service.record_task(Some(&live), "coder", &id);
+    unit.service.record_task(Some(&live), &id);
     let events = unit.events();
     let spend = last_spend(&events);
     assert!(spend.running(), "the coder runs");
@@ -201,7 +201,7 @@ fn a_scaffolder_s_cost_ends_no_live_view() {
     unit.service.begin_record(CreationRecord::default());
     let id = TaskId("s".to_string());
     let scaffold = caller("p", After::Scaffold("Todo".to_string()));
-    unit.service.record_task(Some(&scaffold), "scaffolder", &id);
+    unit.service.record_task(Some(&scaffold), &id);
     let failed = TaskStatus::Failed {
         message: "x".to_string(),
     };

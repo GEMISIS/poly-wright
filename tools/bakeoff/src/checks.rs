@@ -6,10 +6,9 @@ use std::path::{Component, Path};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use panel_spec::arrange::decision;
-use panel_spec::model::{KindInfo, MemoryModel};
-use panel_spec::piece::{DataType, Shown};
-use panel_spec::shape::Shape;
+use panel_spec::arrange::context::{agents_text, kinds_text, panels_text};
+use panel_spec::arrange::{ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement, compile, decision};
+use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use serde_json::{Map, Value};
 
 use crate::tasks::ScriptStep;
@@ -394,85 +393,96 @@ pub fn first_block(text: &str, langs: &[&str]) -> String {
         .map_or_else(|| text.to_owned(), |(_, body, _)| body.clone())
 }
 
-/// samples/todo-web as PolyWright's model would see it: the core kinds a
-/// panel binds and each project file as an item.
-pub fn todo_web_model() -> MemoryModel {
-    let text = || Shape::Text;
-    let mut model = MemoryModel::new()
-        .with_kind(
-            "file",
-            KindInfo::new(Shape::record([
-                ("title", text()),
-                ("path", text()),
-                ("language", text()),
-            ]))
-            .part("content", "text/*"),
-        )
-        .with_kind(
-            "command",
-            KindInfo::new(Shape::record([("title", text()), ("run", text())])),
-        )
-        .with_kind(
-            "agent",
-            KindInfo::new(Shape::record([("name", text()), ("title", text())])),
-        )
-        .with_agent("developer")
-        .with_item("command/test")
-        .with_item("agent/developer");
-    for (key, mime) in TODO_WEB_FILES {
-        model = model.with_item(key).with_item_part(key, "content", mime);
-    }
-    model
-}
-
-/// samples/todo-web's file items: key and content type.
-pub const TODO_WEB_FILES: [(&str, &str); 7] = [
-    ("file/index-html", "text/html"),
-    ("file/styles-css", "text/css"),
-    ("file/todo-js", "text/javascript"),
-    ("file/app-js", "text/javascript"),
-    ("file/todo-test-js", "text/javascript"),
-    ("file/package-json", "application/json"),
-    ("file/readme-md", "text/markdown"),
-];
-
-/// What a designer is told about [`todo_web_model`]: its kinds and items.
-pub fn todo_web_listing() -> String {
-    let mut text = String::from(
-        "# The project's kinds\n\
-         - file: a project file. Fields: title, path, language. Part: content (text/*).\n\
-         - command: a command a panel can run. Fields: title, run.\n\
-         - agent: an agent the project can start. Fields: name, title.\n\n\
-         # The project's items\n",
-    );
-    for (key, mime) in TODO_WEB_FILES {
-        text.push_str(&format!("- {key} (content: {mime})\n"));
-    }
-    text.push_str("- command/test (run: node --test)\n- agent/developer (the coding agent)\n");
-    text
-}
-
-/// Parse and validate the panel spec in an answer against samples/todo-web.
-pub fn check_panel(answer: &str) -> Objective {
-    let yaml = first_block(answer, &["yaml", "yml"]);
-    let spec = match panel_spec::yaml::parse_panel(&yaml) {
-        Ok(spec) => spec,
-        Err(error) => return Objective::miss(format!("the spec does not parse: {error}")),
+/// The project an `arrangement` task's panel is arranged over: a reading
+/// list of sources, each with notes, and an agent that summarises a
+/// source.
+pub fn arrangement_model() -> ArrangeModel {
+    let piece = |name: &str, data: DataType| Piece::new(name, data, PieceSource::Field);
+    let source = ArrangeKind {
+        id: "source".to_owned(),
+        name: "Source".to_owned(),
+        description: "Something to read: a paper, an article or a book.".to_owned(),
+        items: Some(24),
+        pieces: vec![
+            piece("title", DataType::ShortText),
+            piece("url", DataType::Url),
+            piece(
+                "status",
+                DataType::Choice {
+                    values: vec!["to read".to_owned(), "reading".to_owned(), "read".to_owned()],
+                },
+            ),
+            piece("summary", DataType::LongText),
+        ],
     };
-    let catalog = panel_spec::catalog::Catalog::builtin();
-    let errors = panel_spec::validate::validate(&spec, &catalog, &todo_web_model());
-    if errors.is_empty() {
-        return Objective::pass_fail(true, "parses and validates");
+    let note = ArrangeKind {
+        id: "note".to_owned(),
+        name: "Note".to_owned(),
+        description: "A note taken while reading one source.".to_owned(),
+        items: Some(60),
+        pieces: vec![
+            piece("text", DataType::LongText),
+            Piece::new(
+                "source",
+                DataType::Link {
+                    kind: Some("source".to_owned()),
+                    many: false,
+                },
+                PieceSource::Link,
+            ),
+        ],
+    };
+    ArrangeModel {
+        kinds: vec![source, note],
+        agents: vec![ArrangeAgent {
+            id: "summarizer".to_owned(),
+            name: "Summarizer".to_owned(),
+            makes: vec![("source".to_owned(), "summary".to_owned())],
+            reads: vec![("source".to_owned(), Some("url".to_owned()))],
+        }],
+        commands: Vec::new(),
     }
-    let listed: Vec<String> = errors.iter().take(8).map(|e| format!("- {e}")).collect();
-    Objective {
-        score: 0.3,
-        failure: None,
-        detail: format!(
-            "parses, but {} validation error(s):\n{}",
-            errors.len(),
-            listed.join("\n")
-        ),
+}
+
+/// What the panel builder is told of [`arrangement_model`]: its kinds, its
+/// agents and commands, and its panels (none yet), as the app tells it.
+pub fn arrangement_listing() -> String {
+    let model = arrangement_model();
+    format!(
+        "# kinds\n{}\n\n# agents\n{}\n\n# panels\n{}",
+        kinds_text(&model),
+        agents_text(&model),
+        panels_text(&[])
+    )
+}
+
+/// Read the arrangement in an answer and compile it against
+/// [`arrangement_model`]: 1 when it compiles, 0.3 when it reads but names
+/// what the project lacks, a failure when it is no arrangement.
+pub fn check_arrangement(answer: &str) -> Objective {
+    let text = first_block(answer, &["json"]);
+    let value: Value = match serde_json::from_str(text.trim()) {
+        Ok(value) => value,
+        Err(error) => return Objective::miss(format!("not JSON: {error}")),
+    };
+    let arrangement: Arrangement = match serde_json::from_value(value) {
+        Ok(arrangement) => arrangement,
+        Err(error) => return Objective::miss(format!("no arrangement: {error}")),
+    };
+    match compile(&arrangement, &arrangement_model()) {
+        Ok(_) => Objective::pass_fail(true, "compiles"),
+        Err(problems) => {
+            let listed: Vec<String> = problems.iter().take(8).map(|p| format!("- {p}")).collect();
+            Objective {
+                score: 0.3,
+                failure: None,
+                detail: format!(
+                    "reads, but {} problem(s) compiling it:\n{}",
+                    problems.len(),
+                    listed.join("\n")
+                ),
+            }
+        }
     }
 }
 
@@ -683,62 +693,24 @@ mod tests {
         assert_eq!(first_block("plain", &["json"]), "plain");
     }
 
-    /// A Code panel over samples/todo-web that the check must pass, so the
-    /// design tasks can be done.
-    const REFERENCE_PANEL: &str = r#"
-panel_id: code
-title: Code
-description: Pick one of the project's files, read it, and run the tests.
-layout: {template: browser, list: files, detail: [source]}
-selections:
-  file: {kind: file, default: first}
-header:
-  - controllers: [{pack: ctl.run, command: command/test, label: Run tests}]
-components:
-  - slot: files
-    component: view.table
-    bind: {items: [file]}
-    props: {columns: [title, path]}
-    controllers: [{pack: ctl.select, into: file}]
-  - slot: source
-    component: view.text_doc
-    bind: {item: $file}
-    controllers: [ctl.text_edit]
-"#;
-
-    /// A Tests panel over samples/todo-web that the check must pass.
-    const REFERENCE_TESTS_PANEL: &str = r#"
-panel_id: tests
-title: Tests
-description: Run the tests, read their runs, and ask the developer to fix a failure.
-layout: {template: editor, main: command, bottom: runs}
-header:
-  - controllers: [{pack: ctl.invoke, agent: developer, item: file/todo-js, prompt: "Make the failing tests in {{item.title}} pass", label: Fix failures}]
-components:
-  - slot: command
-    component: view.command
-    bind: {item: command/test}
-    controllers: [ctl.run]
-  - slot: runs
-    component: view.log
-    bind: {log: {item: command/test, limit: 50}}
-"#;
-
     #[test]
-    fn the_reference_panels_pass_and_broken_ones_do_not() {
-        for panel in [REFERENCE_PANEL, REFERENCE_TESTS_PANEL] {
-            let fenced = format!("```yaml\n{panel}\n```");
-            let result = check_panel(&fenced);
+    fn an_arrangement_that_compiles_passes_and_others_do_not() {
+        let model = arrangement_model();
+        for kind in &model.kinds {
+            let automatic = panel_spec::arrange::automatic(kind, &model);
+            let answer = format!("```json\n{}\n```", serde_json::to_string(&automatic).unwrap());
+            let result = check_arrangement(&answer);
             assert_eq!(result.score, 1.0, "{}", result.detail);
         }
-        let wrong = check_panel(
-            "```yaml\npanel_id: x\ntitle: X\nlayout: a\ncomponents:\n  - slot: a\n    component: view.nope\n```",
+        let wrong = check_arrangement(
+            r#"{"id": "x", "title": "X", "layout": "columns", "areas": [{"list": "nope"}]}"#,
         );
         assert!((wrong.score - 0.3).abs() < 1e-9, "{}", wrong.detail);
         assert!(wrong.failure.is_none());
-        let unparsed = check_panel("```yaml\n: : :\n```");
-        assert!(unparsed.failure.is_some());
-        assert!(todo_web_listing().contains("file/todo-js"));
+        assert!(check_arrangement("not json").failure.is_some());
+        assert!(check_arrangement("{\"nothing\": 1}").failure.is_some());
+        let listing = arrangement_listing();
+        assert!(listing.contains("source") && listing.contains("summarizer"), "{listing}");
     }
 
     #[test]
