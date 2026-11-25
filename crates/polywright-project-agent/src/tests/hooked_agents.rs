@@ -225,6 +225,12 @@ fn a_hooked_agent_starts_its_block_by_name_with_typed_inputs_and_lands_its_artif
     rig.backend.inner.keep_blueprints();
     let mut h = asked(rig);
     let task = h.task_started();
+    // The Project Agent was told of it among the agents it can dispatch.
+    let told = block(&h.requests(1)[0], "specialists");
+    assert!(
+        told.contains("- frame-artist: Draws a shot's frame from its title and its cast."),
+        "{told}"
+    );
     let request = h.rig.backend.started_task(&task);
     // Its block was installed, and the run names it at that revision. The
     // fake refuses what Leviath's own resolver would, so the block took
