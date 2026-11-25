@@ -9,6 +9,7 @@ use polywright_backend::TaskRequest;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::SET_PANEL;
 use polywright_core::Command;
+use polywright_core::conversation::MessageContent;
 use polywright_core::panel::PanelStorage;
 use polywright_core::store::StateStore;
 use polywright_core::worker::PanelCommand;
@@ -59,6 +60,29 @@ fn scenes() -> String {
 fn given<'a>(request: &'a TaskRequest, name: &str) -> &'a str {
     let found = request.context.iter().find(|(region, _)| region == name);
     found.map_or("", |(_, text)| text.as_str())
+}
+
+/// Wait for the next card of a panel made or changed: its panel, whether
+/// it changed one, and what it says the panel shows.
+fn card(h: &mut Harness) -> (String, bool, Vec<String>) {
+    let made = h.message("a panel's card", &|content| {
+        matches!(content, MessageContent::PanelMade(_))
+    });
+    match made.content {
+        MessageContent::PanelMade(made) => (made.panel, made.changed, made.shows),
+        other => unreachable!("{other:?}"),
+    }
+}
+
+/// How many cards of a panel the conversation got.
+fn cards(h: &mut Harness) -> usize {
+    h.count(&|event| {
+        matches!(
+            event,
+            Event::MessageAdded { message, .. }
+                if matches!(message.content, MessageContent::PanelMade(_))
+        )
+    })
 }
 
 /// The ids of the panels the workspace lists.
@@ -127,6 +151,13 @@ fn a_request_starts_the_builder_and_its_arrangement_becomes_the_panel() {
     );
     assert_eq!(listed(&h), ["shots"]);
     assert_eq!(h.rig.backend.started().len(), 1);
+    // The conversation shows the panel as a card, with what it shows.
+    let shows = ["In columns:", "  The shot items", "  The picked shot"];
+    assert_eq!(
+        card(&mut h),
+        ("shots".to_owned(), false, shows.map(str::to_owned).to_vec())
+    );
+    assert_eq!(cards(&mut h), 1);
     h.stop();
 }
 
@@ -187,9 +218,10 @@ fn a_second_arrangement_that_does_not_fit_is_said_in_full_and_nothing_changes() 
     );
     assert!(said.contains("character, location, shot"), "{said}");
     assert!(said.ends_with("\nNo panel was made."), "{said}");
-    // No third try, and no panel.
+    // No third try, no panel, and no card of one.
     assert_eq!(h.rig.backend.started().len(), 2);
     assert!(listed(&h).is_empty());
+    assert_eq!(cards(&mut h), 0);
     h.stop();
 }
 
@@ -212,7 +244,12 @@ fn a_panel_named_to_change_keeps_its_id_and_the_version_before() {
     ]);
     with_story(&rig);
     let mut h = rig.start();
-    let (_, task) = started(&mut h);
+    let conversation = h.open();
+    h.say(&conversation, "A panel for my shots");
+    // The arrangement the Project Agent wrote itself has its card at once.
+    let shows = ["In columns:".to_owned(), "  The shot items".to_owned()];
+    assert_eq!(card(&mut h), ("shots".to_owned(), false, shows.to_vec()));
+    let task = h.task_started();
     let request = h.rig.backend.started_task(&task);
     // The arrangement it changes is given whole, and listed.
     let current = given(&request, CURRENT);
@@ -229,6 +266,10 @@ fn a_panel_named_to_change_keeps_its_id_and_the_version_before() {
          before is kept, so restore_panel puts it back."
     );
     assert_eq!(listed(&h), ["shots"]);
+    // The change has a card of its own, saying so.
+    let (panel, changed, shows) = card(&mut h);
+    assert_eq!((panel.as_str(), changed), ("shots", true));
+    assert_eq!(shows.len(), 3, "{shows:?}");
     let service_arrangements = h
         .rig
         .project
@@ -253,6 +294,11 @@ fn set_panel_takes_exactly_one_way_and_a_panel_that_is_there() {
                 "missing",
                 SET_PANEL,
                 json!({"request": "x", "panel": "nope"}),
+            ),
+            call(
+                "unfit",
+                SET_PANEL,
+                json!({"id": "scenes", "title": "Scenes", "areas": [{"list": "scene"}]}),
             ),
         ]),
         reply("Done."),
@@ -280,6 +326,12 @@ fn set_panel_takes_exactly_one_way_and_a_panel_that_is_there() {
             true
         )
     );
+    // An arrangement written in the call that doesn't fit is said at
+    // once, and has no card.
+    let (said, failed) = result_of(request, "unfit");
+    assert!(failed, "{said}");
+    assert!(said.starts_with("Nothing was saved: "), "{said}");
+    assert_eq!(cards(&mut h), 0);
     assert!(h.rig.backend.started().is_empty());
     h.stop();
 }

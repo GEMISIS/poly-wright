@@ -266,6 +266,32 @@ pub enum MessageContent {
         #[serde(default, skip_serializing_if = "NoticeTone::is_warning")]
         tone: NoticeTone,
     },
+    /// A panel was made or changed in this conversation: by the Project
+    /// Agent, or by the panel builder for whoever asked. The panel is
+    /// saved already; the chat shows it as a card, drawn to be looked at,
+    /// with a way to open it. Boxed, as few messages are one.
+    PanelMade(Box<PanelMade>),
+}
+
+/// A panel made or changed in a conversation
+/// ([`MessageContent::PanelMade`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelMade {
+    /// The panel's id.
+    pub panel: String,
+    /// Its title, as it was made.
+    pub title: String,
+    /// Whether it changed a panel that was there, rather than making one.
+    #[serde(default)]
+    pub changed: bool,
+    /// What it shows, a line for each area, in words: what a chat that
+    /// draws nothing says of it.
+    #[serde(default)]
+    pub shows: Vec<String>,
+    /// The version it was left at, when it could be read: the hash of the
+    /// panel's state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// How a notice reads, which picks its icon.
@@ -489,6 +515,13 @@ mod tests {
                 text: "Todo is set up.".to_string(),
                 tone: NoticeTone::Success,
             },
+            MessageContent::PanelMade(Box::new(PanelMade {
+                panel: "storyboard".to_string(),
+                title: "Storyboard".to_string(),
+                changed: true,
+                shows: vec!["In columns:".to_string()],
+                version: Some("abc".to_string()),
+            })),
         ]
     }
 
@@ -560,8 +593,28 @@ mod tests {
                 r#""task_finished""#,
                 r#""notice""#,
                 r#""notice""#,
+                r#""panel_made""#,
             ]
         );
+    }
+
+    #[test]
+    fn a_panel_s_card_reads_with_only_its_panel_and_title() {
+        let bare: MessageContent =
+            serde_json::from_str(r#"{"type":"panel_made","panel":"shots","title":"Shots"}"#)
+                .unwrap();
+        assert_eq!(
+            bare,
+            MessageContent::PanelMade(Box::new(PanelMade {
+                panel: "shots".to_string(),
+                title: "Shots".to_string(),
+                changed: false,
+                shows: Vec::new(),
+                version: None,
+            }))
+        );
+        let written = serde_json::to_value(&bare).unwrap();
+        assert_eq!(written.get("version"), None);
     }
 
     #[test]

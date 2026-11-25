@@ -283,6 +283,11 @@ fn a_new_kind_whose_panel_id_is_taken_is_made_without_one() {
     assert_eq!(said, "Made the kind Beat. Its pieces: name (short text).");
 }
 
+/// What set_panel says of `args`, or why it kept nothing.
+fn set(unit: &Unit, args: &polywright_backend::tools::SetPanelArgs) -> Result<String, String> {
+    unit.service.set_panel(args).map(|(said, ..)| said)
+}
+
 fn shots_panel(list: &str) -> polywright_backend::tools::SetPanelArgs {
     polywright_backend::tools::SetPanelArgs {
         id: Some("shots".to_owned()),
@@ -299,14 +304,14 @@ fn shots_panel(list: &str) -> polywright_backend::tools::SetPanelArgs {
 #[test]
 fn set_panel_makes_a_panel_changes_it_and_says_what_does_not_fit() {
     let unit = story();
-    let said = unit.service.set_panel(&shots_panel("shot")).unwrap();
+    let said = set(&unit, &shots_panel("shot")).unwrap();
     assert_eq!(said, "Made the panel \"shots\", \"Shots\".");
     let mut again = shots_panel("shot");
     again.summary = "the same".to_owned();
-    let said = unit.service.set_panel(&again).unwrap();
+    let said = set(&unit, &again).unwrap();
     assert!(said.starts_with("Changed the panel \"shots\"."), "{said}");
 
-    let why = unit.service.set_panel(&shots_panel("scene")).unwrap_err();
+    let why = set(&unit, &shots_panel("scene")).unwrap_err();
     assert!(
         why.starts_with("Nothing was saved: the arrangement doesn't fit the project.")
             && why.contains("scene"),
@@ -314,7 +319,7 @@ fn set_panel_makes_a_panel_changes_it_and_says_what_does_not_fit() {
     );
     let mut unread = shots_panel("shot");
     unread.areas = Some(vec![serde_json::json!(7)]);
-    let why = unit.service.set_panel(&unread).unwrap_err();
+    let why = set(&unit, &unread).unwrap_err();
     assert!(
         why.starts_with("That doesn't read as an arrangement"),
         "{why}"
@@ -322,14 +327,14 @@ fn set_panel_makes_a_panel_changes_it_and_says_what_does_not_fit() {
     // A part left out is named, and a layout left out is columns.
     let mut untitled = shots_panel("shot");
     untitled.title = None;
-    let why = unit.service.set_panel(&untitled).unwrap_err();
+    let why = set(&unit, &untitled).unwrap_err();
     assert_eq!(
         why,
         "That doesn't read as an arrangement: missing field `title`"
     );
     let mut plain = shots_panel("shot");
     plain.layout = None;
-    unit.service.set_panel(&plain).unwrap();
+    set(&unit, &plain).unwrap();
     assert_eq!(unit.service.arrangements()[0].layout, "columns");
 }
 

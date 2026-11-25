@@ -123,6 +123,7 @@ mod own_model;
 mod panel_build;
 mod panel_host;
 mod panel_look;
+mod panel_made;
 mod panel_moves;
 mod panels;
 mod pass_over;

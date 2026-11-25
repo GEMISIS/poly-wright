@@ -1177,6 +1177,26 @@ fn a_warning_or_a_notice_in_the_conversation_ends_a_wait() {
 }
 
 #[test]
+fn a_panel_made_in_the_conversation_is_printed_in_words() {
+    let mut state = open();
+    let made = polywright_core::conversation::PanelMade {
+        panel: "shots".to_string(),
+        title: "Shots".to_string(),
+        changed: false,
+        shows: vec!["In columns:".to_string(), "  The shot items".to_string()],
+        version: None,
+    };
+    let made = MessageContent::PanelMade(Box::new(made));
+    assert_eq!(
+        state.apply(added(message(Role::System, made))),
+        format!(
+            "panel made: Shots (shots)\n  In columns:\n    The shot items\n{}",
+            render::PANEL_WHERE
+        )
+    );
+}
+
+#[test]
 fn events_the_terminal_does_not_show_print_nothing() {
     let mut state = open();
     let quiet = [

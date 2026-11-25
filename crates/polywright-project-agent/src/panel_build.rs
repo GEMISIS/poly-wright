@@ -161,7 +161,7 @@ impl Service {
     /// once; a request's call waits (`None`) until the panel is made.
     pub(crate) fn set_panel_call(
         self: &Arc<Self>,
-        id: &ConversationId,
+        conversation: &ConversationId,
         call: &str,
         args: &SetPanelArgs,
     ) -> Result<Option<String>, String> {
@@ -169,11 +169,16 @@ impl Service {
         match (request.is_empty(), args.areas.is_some()) {
             (false, true) => Err(BOTH.to_owned()),
             (true, false) => Err(NEITHER.to_owned()),
-            (true, true) => self.set_panel(args).map(Some),
+            (true, true) => {
+                let (said, kept, changed) = self.set_panel(args)?;
+                // The panel is kept: the conversation shows it.
+                self.post_panel_made(conversation, &kept, changed);
+                Ok(Some(said))
+            }
             (false, false) => {
                 let mut build = PanelBuild::new(request, args.panel.clone(), Asker::Call);
                 build.summary = args.summary.trim().to_owned();
-                self.build_panel(id, call, build).map(|_| None)
+                self.build_panel(conversation, call, build).map(|_| None)
             }
         }
     }
@@ -445,6 +450,7 @@ impl Service {
         had: bool,
     ) {
         let (id, title) = (&arrangement.id, &arrangement.title);
+        self.post_panel_made(&caller.conversation, arrangement, had);
         let about = arrangement.description.as_deref().unwrap_or_default();
         let said = match had {
             true => format!(

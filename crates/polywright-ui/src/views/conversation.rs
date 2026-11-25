@@ -10,6 +10,7 @@
 
 pub(crate) mod composer;
 pub(crate) mod empty;
+pub(crate) mod panel_card;
 pub(crate) mod start;
 
 use std::collections::BTreeMap;
@@ -57,6 +58,9 @@ pub(crate) struct ChatUi {
     /// Whether a running turn's reasoning shows open, as the drawer's menu
     /// sets, rather than behind its disclosure.
     pub(crate) show_reasoning: bool,
+    /// The rooms this frame's cards left for the panels they show, until
+    /// the project window draws the panels into them ([`panel_card`]).
+    pub(crate) previews: Vec<panel_card::Preview>,
     /// The task the Tasks tab shows in detail, if one.
     pub(crate) task: Option<TaskId>,
     /// The running task whose Stop waits for its confirmation, if one.
@@ -366,6 +370,17 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
             });
         }
         (MessageContent::Notice { text, tone }, _) => messages::notice(ui, text, *tone, ui_state),
+        (MessageContent::PanelMade(made), _) => {
+            // Only the last card of a panel draws it: the ones before say
+            // it changed since.
+            let of_panel = |other: &&Message| matches!(&other.content, MessageContent::PanelMade(again) if again.panel == made.panel);
+            let last = conversation.messages.iter().rev().find(of_panel);
+            let card = panel_card::PanelCard {
+                made,
+                latest: last.is_some_and(|last| last.id == message.id),
+            };
+            panel_card::show(ui, &card, model, ui_state);
+        }
     }
 }
 
