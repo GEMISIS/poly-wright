@@ -81,6 +81,7 @@ use crate::mend::{Checked, Finding};
 use crate::service::Service;
 use naming::{fill_title, without_strays};
 
+pub(crate) mod alike;
 mod animation;
 mod contract;
 mod cutout;

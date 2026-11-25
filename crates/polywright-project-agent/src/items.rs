@@ -35,6 +35,8 @@ use serde_json::Value;
 use crate::service::Service;
 use crate::spec_first::Unmade;
 
+pub(crate) mod roles;
+
 /// The context block a task's items are described in.
 pub(crate) const ITEMS: &str = "items";
 
@@ -427,6 +429,13 @@ impl Service {
         let mut attached = self.attach(&files, graph, copy);
         crate::video_frames::place(&mut attached.files, &frames);
         attached.say_rest(&mut text);
+        // Each picture says what its item is to the one being made: a
+        // reference to keep to, or a piece like it already made. A task
+        // that films has its frames arranged for it instead.
+        let drawing = plan.as_ref().filter(|_| filming.is_none());
+        let roles = self.roles(drawing, &named, &shown);
+        roles.caption(&mut attached.files);
+        roles.say(&mut text);
         let attachments = attached.files;
         Ok(Handed {
             attachments,

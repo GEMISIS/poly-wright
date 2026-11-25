@@ -1363,6 +1363,7 @@ fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
     assert!(!dir.join(joined).exists());
 }
 
+mod alike;
 mod handed;
 mod made;
 

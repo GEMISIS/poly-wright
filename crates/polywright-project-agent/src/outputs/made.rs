@@ -14,6 +14,10 @@
 //! told the numbers, and ends, when it can't be put right, in the same
 //! report to whoever asked, which names the item's field that sets the
 //! value.
+//!
+//! A picture is held the same way to being a picture of its own: one that
+//! came back as a piece like it the task was handed, again, is kept and
+//! found ([`super::alike`]).
 
 use leviath_core::mime::sha256_hex;
 use panel_spec::contract::FileFacts;
@@ -38,17 +42,23 @@ pub(super) fn review(
     let named = format!("{key}'s {slot}");
     let mut said = landing.said.borrow_mut();
     said.extend(made.notes.iter().map(|note| format!("{named}: {note}")));
-    if made.lacks.is_empty() {
+    // A picture is held to being one of its own, not a sibling the task
+    // was handed again.
+    let lacks = match made.lacks.is_empty() {
+        true => super::alike::copies(landing, (key, slot), bytes),
+        false => made.lacks,
+    };
+    if lacks.is_empty() {
         return None;
     }
     said.push(format!(
         "{named} was kept, and goes back to its agent for what it lacks:\n{}",
-        crate::data_parts::said(&named, &made.lacks)
+        crate::data_parts::said(&named, &lacks)
     ));
     Some(Finding {
         item: key.clone(),
         slot: slot.to_owned(),
-        errors: made.lacks,
+        errors: lacks,
         file: None,
         sha256: Some(sha256_hex(bytes)),
     })
