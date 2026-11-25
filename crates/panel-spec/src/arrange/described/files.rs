@@ -43,13 +43,21 @@ pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "grid",
         group: Group::Piece,
-        shows: "A grid of cells drawn from a tile sheet.",
+        shows: "A grid of cells drawn from a tile sheet, with what is placed on it as markers.",
         takes: &[Takes::Contract("tile_map")],
         use_for: "A map laid out in cells: a level, a board, a floor plan in tiles.",
         not_for: "A picture (image).",
         empty: FILE_EMPTY,
-        options: &[],
-        edits: false,
+        options: &[OptionInfo {
+            name: "paint",
+            about: "Whether a person changes the map in place: paints its cells with the \
+                    linked tile set's tiles, and places, moves and takes off the things its \
+                    spec names. On unless set to false.",
+            kind: OptionKind::Flag,
+            choices: &[],
+            default: "true",
+        }],
+        edits: true,
         draws: "view.tile_grid",
     },
     ComponentInfo {
@@ -65,7 +73,14 @@ pub(super) const ENTRIES: [ComponentInfo; 10] = [
         use_for: "Any still picture: a drawing, a photo, a frame, a cover, a texture.",
         not_for: "A picture cut into frames (image.frames) or into tiles (image.tiles).",
         empty: FILE_EMPTY,
-        options: &[],
+        options: &[OptionInfo {
+            name: "edit",
+            about: "Whether a person paints on the picture in place: pencil, eraser and fill, \
+                    in layers, saved as a new version of its file. Off unless set to true.",
+            kind: OptionKind::Flag,
+            choices: &[],
+            default: "false",
+        }],
         edits: false,
         draws: "view.image_canvas",
     },

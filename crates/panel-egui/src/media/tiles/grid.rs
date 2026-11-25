@@ -119,6 +119,9 @@ pub struct Grid<'a> {
     pub note: Option<String>,
     /// What is placed on it (a part's map).
     pub entities: Vec<Entity>,
+    /// The kinds of thing that may be placed on it: the ones its part's
+    /// spec names, in its order; none for a field's grid.
+    pub places: Vec<String>,
 }
 
 /// Why a grid can't be shown, and how it can be started over.
@@ -268,6 +271,7 @@ pub fn grid_of<'a>(
         sheet,
         note,
         entities: Vec::new(),
+        places: Vec::new(),
     }))
 }
 
@@ -383,6 +387,7 @@ fn part_grid<'a>(
             slot: slot.to_owned(),
         },
         entities: entities::entities_of(&map),
+        places: spec.entities.iter().map(|one| one.name.clone()).collect(),
         cells: map.grid,
         sheet,
         note,

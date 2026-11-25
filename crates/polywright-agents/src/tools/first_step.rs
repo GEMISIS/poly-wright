@@ -17,10 +17,10 @@ pub(super) fn propose_structure() -> ToolSpec {
          what a model makes, the items to make first, the panels to build and the first \
          tasks. The user approves first: accepting makes the kinds, each with a working \
          panel of its own, has each agent designed and saved with no second question (its \
-         button shows in its kind's panel once it is), saves the items empty, opens one proposal for the \
-         panels proposed (the Panel Proposer drafts each with the user, who builds them from its \
-         window), and lists the tasks for the user to start one \
-         by one; nothing else is created or run. Call it once per proposal, as the last call of your turn; if the user \
+         button shows in its kind's panel once it is), saves the items empty, has the \
+         panel builder arrange each panel proposed from its request (each on a task of its own; \
+         its card shows in the chat when it is made), and lists the tasks for the user to start \
+         one by one; nothing else is created or run. Call it once per proposal, as the last call of your turn; if the user \
          wants changes, call it again with them.",
         json!({
             "type": "object",
@@ -57,15 +57,15 @@ pub(super) fn propose_structure() -> ToolSpec {
                 "panels": {
                     "type": "array",
                     "maxItems": 6,
-                    "description": "The panels the user will work in, one per tool or editor (a level editor and a sprite editor are two), at most six.",
+                    "description": "Panels beyond the one each kind has of its own, at most six: one that shows kinds together (a list of one kind beside the pieces of another it links to), or one kind arranged another way. A kind's own panel already lists its items and shows the picked one's pieces, each where it is worked on (a tile map is painted and its things placed there, a picture is looked at or painted on, a sound or clip plays), so list none that only repeats it. Each is arranged by the panel builder once the kinds are made.",
                     "items": {
                         "type": "object",
                         "properties": {
                             "id": {"type": "string", "description": "The panel's id: lowercase letters, digits and dashes."},
                             "title": {"type": "string", "description": "Its title."},
-                            "what": {"type": "string", "description": "What it shows and edits, and which items or kinds it binds to."}
+                            "request": {"type": "string", "description": "What it is for, in plain words: which kinds it shows, how they go together, and what the user does there. The panel builder arranges the panel from this, over the kinds and pieces as they are named here."}
                         },
-                        "required": ["id", "title", "what"],
+                        "required": ["id", "title", "request"],
                         "additionalProperties": false
                     }
                 },

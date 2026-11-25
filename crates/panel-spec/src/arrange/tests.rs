@@ -752,7 +752,10 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
             .as_object()
             .unwrap()
     );
-    assert_eq!(map.controllers[0].param_str("label"), Some("Generate map"));
+    // It is painted where it is shown, pans and zooms, and its agent's
+    // button comes last.
+    assert_eq!(packs(map), ["ctl.tile_paint", "ctl.navigate", "ctl.invoke"]);
+    assert_eq!(map.controllers[2].param_str("label"), Some("Generate map"));
     assert_eq!(
         part(&spec, "level_form_2").props["fields"],
         json!(["tileset", "hard"])
@@ -2684,4 +2687,28 @@ fn a_chart_with_nothing_to_plot_says_which_pieces_would_do() {
             "areas[0]: `sample` has no piece `what`; `sample`'s number pieces are weight",
         ]
     );
+}
+
+#[test]
+fn a_piece_that_asks_to_be_edited_compiles_to_a_panel_that_validates() {
+    let art = shown_by(
+        file("art", &["image/png"], ""),
+        "image",
+        json!({"edit": true}),
+    );
+    let map = shown_by(
+        file("map", &["application/json"], "tile_map@1"),
+        "grid",
+        json!({"paint": false}),
+    );
+    let model = ArrangeModel {
+        kinds: vec![kind("card", "Card", vec![text("name"), art, map])],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    assert_eq!(
+        packs(part(&spec, "card_art")),
+        ["ctl.pixel_edit", "ctl.navigate"]
+    );
+    assert_eq!(packs(part(&spec, "card_map")), ["ctl.navigate"]);
 }

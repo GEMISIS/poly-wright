@@ -481,7 +481,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "summary": "A platformer.",
             "agents": [proposed_agent()],
             "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}}],
-            "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy"}],
+            "panels": [{"id": "enemies", "title": "Enemies", "request": "edit each enemy"}],
             "tasks": [{"title": "Draw the slime", "what": "its sprite", "specialist": "artist"}]
         }),
     );

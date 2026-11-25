@@ -307,6 +307,12 @@ pub fn check(data: &DataType, shown: &Shown) -> Result<(), String> {
                 ),
             });
         };
+        if option.kind == OptionKind::Flag {
+            if !value.is_boolean() {
+                return Err(format!("{}'s {name} is true or false", info.id));
+            }
+            continue;
+        }
         if option.kind == OptionKind::Range && !is_range(value) {
             return Err(format!(
                 "{}'s {name} is a least and a most whole number, each 1 or more, such as \
@@ -358,6 +364,9 @@ fn lines(info: &ComponentInfo) -> String {
         let _ = write!(text, "\n  Option {}: {}", option.name, option.about);
         if !option.choices.is_empty() {
             let _ = write!(text, " One of: {}.", option.choices.join(", "));
+        }
+        if option.kind == OptionKind::Flag {
+            text.push_str(" true or false.");
         }
     }
     text

@@ -41,13 +41,13 @@
 //! proposes, and while a proposal waits for its answer, every tool that
 //! creates, changes or starts something is refused ([`AWAITS_ANSWER`]).
 //! A panel the project already has is never proposed again, since "Create
-//! it" would have the designer rewrite it. Accepting saves the items (empty, through the store, so
-//! they can be undone), proposes the panels together, each with a draft
-//! the user looks at before any is built ([`crate::proposals::set`]), and
-//! lists the first tasks for the user to start one by one: nothing is
-//! built or run from the one click. The question says only what this
-//! proposal does ([`accept_effect`]): one that proposes no panel never
-//! mentions panels. "Change something" sends the user's words
+//! it" would arrange it anew. Accepting makes the kinds, each with a
+//! panel of its own, saves the items (empty, through the store, so they
+//! can be undone), has the panel builder arrange each panel listed, one
+//! run each, side by side ([`Service::build_listed`]), and lists the
+//! first tasks for the user to start one by one. The question says only
+//! what this proposal does ([`accept_effect`]): one that proposes no
+//! panel never mentions panels. "Change something" sends the user's words
 //! back to the agent, which proposes again.
 
 use std::collections::BTreeSet;
@@ -62,9 +62,7 @@ use polywright_core::item::ItemKey;
 use polywright_core::kind::KindCatalog;
 use polywright_core::{ConversationId, QuestionId};
 
-use crate::context;
 use crate::conversation::Purpose;
-use crate::fence::MAX_NEW_PANELS;
 use crate::service::Service;
 use crate::starting::FIX_PROPOSAL;
 use crate::turn::conversation;
@@ -116,6 +114,9 @@ pub(crate) const FIRST_TASKS: &str = "First tasks, when you're ready:";
 
 /// How the card listing the first tasks ends.
 pub(crate) const START_ONE: &str = "Ask for one by name to start it.";
+
+/// The most panels a structure lists.
+pub(crate) const MAX_PANELS: usize = 6;
 
 /// Why a structure with nothing in it is refused.
 pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one kind, agent, item, panel or task";
@@ -306,9 +307,10 @@ impl Service {
                 problems.push(format!("{key} is an item already"));
             }
         }
-        if args.panels.len() > MAX_NEW_PANELS {
+        if args.panels.len() > MAX_PANELS {
             problems.push(format!(
-                "at most {MAX_NEW_PANELS} panels, one per tool or editor; {} were proposed",
+                "at most {MAX_PANELS} panels (each kind has a panel of its own already); {} \
+                 were proposed",
                 args.panels.len()
             ));
         }
@@ -328,8 +330,13 @@ impl Service {
                 problems.push(format!("the panel {id} is proposed twice"));
             } else if existing.contains(id) {
                 problems.push(format!(
-                    "the panel {id} exists already; propose only new panels, and ask the \
-                     panel_designer to change one the project has"
+                    "the panel {id} exists already; propose only new panels, and change one \
+                     the project has with set_panel"
+                ));
+            } else if panel.request.trim().is_empty() {
+                problems.push(format!(
+                    "the panel {id} has no `request`: say in plain words what it shows and \
+                     what the user does there"
                 ));
             }
         }
@@ -352,9 +359,9 @@ impl Service {
         problems
     }
 
-    /// The user accepted the structure `proposal` for `call` in `id`: save
-    /// its items, propose its panels as a set, list its tasks, and tell
-    /// the agent what happened. Runs off the dispatcher, since saving
+    /// The user accepted the structure `proposal` for `call` in `id`: make
+    /// its kinds, save its items, have its panels arranged, list its
+    /// tasks, and tell the agent what happened. Runs off the dispatcher, since saving
     /// items writes files.
     pub(crate) fn structure_accepted(
         self: &Arc<Self>,
@@ -449,21 +456,9 @@ impl Service {
             lines.push(format!("Items not saved: {}.", failed.join("; ")));
         }
         if !args.panels.is_empty() {
-            // The panels are proposed together, each with its draft, and
-            // built only once the user says so.
-            let ids: Vec<String> = args.panels.iter().map(|panel| panel.id.clone()).collect();
-            let words = {
-                let mut state = self.state();
-                context::requests(&conversation(&mut state, id).records).latest
-            };
-            let passed = panels_passed(&args, &made);
-            self.opened_proposal(Some(id.clone()), &words, None, Some(&passed), true);
-            lines.push(format!(
-                "The panels {} are proposed together, in a window of their own: the Panel \
-                 Proposer drafts each with the user, and none is built until they press Build \
-                 them. Say so in a sentence and leave the panels to it.",
-                ids.join(", ")
-            ));
+            // The kinds and items are there: each panel is arranged over
+            // them, on a run of its own, started by this acceptance.
+            lines.push(self.build_listed(id, &args.panels));
         }
         if !args.tasks.is_empty() {
             let listed: Vec<String> = args
@@ -624,7 +619,7 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
                     "- {} ({}): {}",
                     panel.title.trim(),
                     panel.id,
-                    panel.what.trim()
+                    panel.request.trim()
                 )
             })
             .collect();
@@ -673,7 +668,7 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
 /// How what accepting a structure does ends.
 pub(crate) const NOTHING_RUNS: &str = "Nothing runs until you ask.";
 
-/// How it ends when accepting has agents designed.
+/// How it ends when accepting has agents designed or panels arranged.
 pub(crate) const NOTHING_ELSE_RUNS: &str = "Nothing else runs until you ask.";
 
 /// What accepting the structure `args` does, from what it proposes: a
@@ -686,12 +681,13 @@ pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
             "makes the kinds, each with a panel of its own",
             "has each agent designed now and saved (an agent makes nothing until you ask it to)",
             "saves the items (empty, for you and the agents to fill)",
-            "drafts the panels for you to look at before any is built",
+            "has each panel arranged now (it shows here when it is made)",
             "lists the tasks for you to start one by one",
         ],
     );
-    // Designing the agents starts at once, so only the rest waits.
-    let ends = match args.agents.is_empty() {
+    // Designing the agents and arranging the panels start at once, so
+    // only the rest waits.
+    let ends = match args.agents.is_empty() && args.panels.is_empty() {
         true => NOTHING_RUNS,
         false => NOTHING_ELSE_RUNS,
     };
@@ -706,7 +702,7 @@ pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
             "make the kinds",
             "design the agents",
             "save the items",
-            "draft the panels",
+            "arrange the panels",
             "list the tasks",
         ],
     ));
@@ -742,36 +738,6 @@ fn joined(parts: &[&str]) -> String {
         true => (*last).to_string(),
         false => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// What the Panel Proposer is passed of the structure's panels: each with
-/// what it shows and edits, and the items just made.
-pub(crate) fn panels_passed(args: &ProposeStructureArgs, made: &[String]) -> String {
-    let panels: Vec<String> = args
-        .panels
-        .iter()
-        .map(|panel| {
-            format!(
-                "- {} ({}): {}",
-                panel.title.trim(),
-                panel.id,
-                panel.what.trim()
-            )
-        })
-        .collect();
-    let mut text = format!(
-        "The user approved these first panels of the project, one per tool or editor. \
-         Propose each, keeping its id:\n{}",
-        panels.join("\n")
-    );
-    if !made.is_empty() {
-        text.push_str(&format!(
-            "\n\nBind each panel to the project's real items, which were just made and are \
-             empty until the user and the agents fill them: {}.",
-            made.join(", ")
-        ));
-    }
-    text
 }
 
 #[cfg(test)]

@@ -285,7 +285,7 @@ fn panel(id: &str) -> ProposedPanel {
     ProposedPanel {
         id: id.to_string(),
         title: id.to_string(),
-        what: "shows it".to_string(),
+        request: "shows it".to_string(),
     }
 }
 
@@ -347,11 +347,21 @@ fn a_proposal_is_checked_before_it_is_put_to_the_user() {
         "{said}"
     );
     // A panel the project has already is never proposed again: "Create it"
-    // would have the designer rewrite it.
+    // would arrange it anew.
     with_panel(&unit, "board");
     twice.panels = vec![panel("board")];
     let said = unit.service.structure_problems(&twice).join("\n");
-    assert!(said.contains("the panel board exists already"), "{said}");
+    assert!(
+        said.contains("the panel board exists already; propose only new panels, and change"),
+        "{said}"
+    );
+    // One that says nothing of what it is for has nothing to arrange.
+    twice.panels = vec![ProposedPanel {
+        request: " ".into(),
+        ..panel("blank")
+    }];
+    let said = unit.service.structure_problems(&twice).join("\n");
+    assert!(said.contains("the panel blank has no `request`"), "{said}");
     twice.panels = vec![panel("fine")];
     twice.tasks = vec![task("Code", Some("coder"))];
     assert!(unit.service.structure_problems(&twice).is_empty());
@@ -389,7 +399,7 @@ fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does
             panels: vec![ProposedPanel {
                 id: "enemies".into(),
                 title: "Enemies".into(),
-                what: "edit each enemy".into(),
+                request: "edit each enemy".into(),
             }],
             tasks: vec![
                 task("Draw the slime", Some("artist")),
@@ -405,31 +415,21 @@ fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does
              enemy/slime: Slime\n- enemy/ghost\n\nPanels:\n- Enemies (enemies): edit each \
              enemy\n\nFirst tasks:\n- Draw the slime (artist): does it\n- Plan a level: does \
              it\n\nAccepting saves the items (empty, for you and the agents to fill), \
-             drafts the panels for you to look at before any is built and lists the tasks \
-             for you to start one by one. {NOTHING_RUNS}"
+             has each panel arranged now (it shows here when it is made) and lists the \
+             tasks for you to start one by one. {NOTHING_ELSE_RUNS}"
         )
     );
     assert_eq!(
         question.options[0].description,
-        "Save the items, draft the panels and list the tasks."
+        "Save the items, arrange the panels and list the tasks."
     );
     assert_eq!(question.category, DecisionCategory::Product);
     assert!(question.allow_free_text && !question.long_answer);
-    let made = ["enemy/slime".to_string(), "enemy/ghost".to_string()];
-    let passed = panels_passed(&proposal.args, &made);
-    assert!(
-        passed.starts_with("The user approved these first panels of the project"),
-        "{passed}"
-    );
-    assert!(
-        passed.contains("- Enemies (enemies): edit each enemy"),
-        "{passed}"
-    );
-    assert!(
-        passed.ends_with("fill them: enemy/slime, enemy/ghost."),
-        "{passed}"
-    );
-    assert!(!panels_passed(&proposal.args, &[]).contains("Bind each"));
+    // A proposal kept before a panel had a request reads the same.
+    let kept: ProposedPanel =
+        serde_json::from_value(serde_json::json!({"id": "a", "title": "A", "what": "shows a"}))
+            .unwrap();
+    assert_eq!(kept.request, "shows a");
 }
 
 #[test]
@@ -467,10 +467,11 @@ fn a_structure_with_no_panel_never_mentions_the_panel_designer() {
     assert_eq!(
         accept_effect(&args),
         format!(
-            "Accepting drafts the panels for you to look at before any is built. {NOTHING_RUNS}"
+            "Accepting has each panel arranged now (it shows here when it is made). \
+             {NOTHING_ELSE_RUNS}"
         )
     );
-    assert_eq!(create_it(&args), "Draft the panels.");
+    assert_eq!(create_it(&args), "Arrange the panels.");
 }
 
 #[test]

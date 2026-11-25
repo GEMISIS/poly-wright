@@ -15,6 +15,14 @@
 //! one `SetPartValue` of that entity (`/entities/<i>`) at its new `x` and
 //! `y`. Off, with its reason, when the map's edit policy refuses.
 //!
+//! A part's map also holds things placed on its cells, each one of the
+//! kinds its spec names. The palette offers one to place for each kind
+//! ([`place_label`]), after the tiles: with it in hand, a press puts one
+//! on the cell (a drag, on the cell it ends on). Erase over cells with
+//! things on them takes those off and leaves the tiles under them; over
+//! cells with none, it erases tiles as before. Either is one change of
+//! the map's `entities`.
+//!
 //! A map that can't be shown (not made yet, or not held to its contract)
 //! has nothing to paint: the view says why and offers to start it empty
 //! ([`crate::media::START_EMPTY`]); its press is written here as the one
@@ -44,6 +52,14 @@ pub const ERASE: &str = "Erase";
 pub const SELECT: &str = "Select";
 /// What a map with no tile set to paint with says.
 pub const NO_TILES: &str = "There are no tiles to paint with";
+/// How the hand is kept while it holds a kind of thing to place: this,
+/// then the kind's name.
+const PLACING: &str = "place:";
+
+/// What the palette calls placing a thing of `kind`: `Place start`.
+pub fn place_label(kind: &str) -> String {
+    format!("Place {}", humanize(kind).to_lowercase())
+}
 
 /// `ctl.tile_paint`.
 pub struct TilePaint;
@@ -105,6 +121,8 @@ fn map_of<'a>(
 enum Hand<'a> {
     /// A tile of the palette.
     Tile(&'a Swatch),
+    /// A kind of thing to place on the map.
+    Place(&'a str),
     /// The eraser.
     Erase,
     /// Nothing: drags select and pan.
@@ -114,9 +132,13 @@ enum Hand<'a> {
 }
 
 /// What the hand holds, as the pack's state keeps it (`tile`: a tile's
-/// place, `erase` or `select`): the palette's first tile until one is
-/// picked.
-fn hand<'a>(state: &mut ViewState, cx: &PackCx<'_>, palette: &'a [Swatch]) -> Hand<'a> {
+/// place, `place:` and a kind of `places`, `erase` or `select`): the
+/// palette's first tile until one is picked.
+fn hand<'a>(
+    state: &mut ViewState,
+    cx: &PackCx<'_>,
+    (palette, places): (&'a [Swatch], &'a [String]),
+) -> Hand<'a> {
     let tile = |at: Option<u64>| {
         palette
             .iter()
@@ -127,6 +149,11 @@ fn hand<'a>(state: &mut ViewState, cx: &PackCx<'_>, palette: &'a [Swatch]) -> Ha
         None => palette.first().map_or(Hand::Gone, Hand::Tile),
         Some(Value::String(word)) if word == "erase" => Hand::Erase,
         Some(Value::String(word)) if word == "select" => Hand::Select,
+        Some(Value::String(word)) if word.starts_with(PLACING) => {
+            let kind = word.strip_prefix(PLACING).unwrap_or_default();
+            let known = places.iter().find(|known| *known == kind);
+            known.map_or(Hand::Gone, |kind| Hand::Place(kind))
+        }
         Some(other) => tile(other.as_u64()),
     }
 }
@@ -226,7 +253,7 @@ impl ControllerPack for TilePaint {
             }
         };
         let palette = map.palette();
-        let held = hand(state, cx, &palette);
+        let held = hand(state, cx, (&palette, &map.places));
         let mut chosen: Option<Value> = None;
         if palette.is_empty() {
             reason(ui, cx, NO_TILES);
@@ -235,6 +262,15 @@ impl ControllerPack for TilePaint {
             for one in &palette {
                 if swatch(ui, cx, &map, one, held == Hand::Tile(one)) {
                     chosen = Some(json!(one.tile));
+                }
+            }
+            for kind in &map.places {
+                let label = place_label(kind);
+                if ui
+                    .selectable_label(held == Hand::Place(kind), label)
+                    .clicked()
+                {
+                    chosen = Some(json!(format!("{PLACING}{kind}")));
                 }
             }
             if ui.selectable_label(held == Hand::Erase, ERASE).clicked() {
@@ -249,9 +285,12 @@ impl ControllerPack for TilePaint {
         }
         // The view draws a gesture with what the hand holds, and drags
         // select rather than paint with nothing in it.
-        let held = hand(state, cx, &palette);
+        let held = hand(state, cx, (&palette, &map.places));
         let (tool, ink) = match held {
             Hand::Tile(one) => ("paint", json!(one.tile)),
+            // The view draws no tile for it: the map shows the thing
+            // once it is placed.
+            Hand::Place(_) => ("paint", Value::Null),
             Hand::Erase => ("paint", json!("erase")),
             Hand::Select | Hand::Gone => ("select", Value::Null),
         };
@@ -298,12 +337,24 @@ impl ControllerPack for TilePaint {
             return out;
         }
         let palette = map.palette();
-        let value = match hand(state, cx, &palette) {
+        let value = match hand(state, cx, (&palette, &map.places)) {
             Hand::Tile(one) => one.value.clone(),
+            Hand::Place(kind) => {
+                let at = response.cells.last().copied();
+                out.mutations
+                    .extend(at.and_then(|at| map.place_entity(kind, at)));
+                return out;
+            }
             Hand::Erase => Value::Null,
             Hand::Select | Hand::Gone => return out,
         };
-        out.mutations.extend(map.paint(&response.cells, &value));
+        // Erasing takes off what stands on the cells before their tiles.
+        let lifted = match value {
+            Value::Null => map.remove_entities(&response.cells),
+            _ => None,
+        };
+        let change = lifted.or_else(|| map.paint(&response.cells, &value));
+        out.mutations.extend(change);
         out
     }
 }

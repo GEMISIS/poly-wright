@@ -669,3 +669,28 @@ fn the_proposer_s_drop_panel_is_answered_like_its_other_tools() {
     assert_eq!(told, Some((NOT_A_SET.to_string(), true)));
     h.stop();
 }
+
+#[test]
+fn the_proposer_s_turn_is_given_the_whole_set() {
+    // Nothing opens a set any more (a structure's panels are arranged by
+    // the panel builder); one kept is still told whole.
+    let unit = unit(&[member("shots", true), member("cast", false)]);
+    let service = &unit.service;
+    let mut request = crate::context::request(
+        service,
+        service.agent(ConversationKind::PanelProposal),
+        &[],
+        polywright_backend::CancelToken::new(),
+    );
+    service.proposing(&talk(), &mut request);
+    let told = crate::tests::support::block(&request, super::request::PROPOSAL).to_string();
+    assert!(
+        told.starts_with(&format!("{ASKED}\nA storyboard tool\n\n{SET}")),
+        "{told}"
+    );
+    assert!(
+        told.contains("Panel shots:") && told.contains("Panel cast:"),
+        "{told}"
+    );
+    assert!(told.contains("panel_id: shots"), "{told}");
+}

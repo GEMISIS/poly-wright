@@ -17,6 +17,7 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
+//! | `components_paint.rs` | the components that show a file, as a kind's own panel draws them: a tile map painted and looked at, a picture edited and looked at, each not made yet | panels |
 //! | `panels.rs` | whole panels: Brand Assets master-detail, sprite and level editors, check runner, Inbox, History timeline, a spec with problems, a part out of date | panels |
 //! | `catalog.rs` | one scene per catalog view, with the packs it wears | panels |
 //! | `states.rs` | empty, error, disabled, refused, stale and pending states | panels |
@@ -48,6 +49,7 @@ mod common;
 mod components;
 mod components_code;
 mod components_diagram;
+mod components_paint;
 mod components_text;
 mod components_values;
 mod components_files;
@@ -199,6 +201,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(proposal::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
+    scenes.extend(components_paint::scenes());
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
     scenes.extend(task_agents::scenes());

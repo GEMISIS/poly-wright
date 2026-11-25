@@ -35,6 +35,7 @@
 use serde_json::{Map, Value, json};
 
 use super::super::shown::{self, Draw, Surface, Takes};
+use super::super::tools;
 use super::super::{Area, ArrangeAgent, ArrangeKind};
 use super::{Build, ITEM_VIEWS, MAIN_SHARE, Node, called_by, named_by, pack, share, words};
 use crate::binding::{Binding, ItemRef, Source};
@@ -327,15 +328,14 @@ impl Build<'_> {
             let said = said.unwrap_or_else(|| json!(piece.label));
             props.insert(SECTION_LABEL.to_owned(), said);
         }
-        let mut controllers: Vec<PackRef> = surface
-            .packs
-            .iter()
-            .map(|id| {
-                // Only the pack that edits the text is told which it is.
-                let field = told.clone().filter(|_| *id == TEXT_EDIT);
-                pack(id, [("field", field)])
-            })
-            .collect();
+        // Its tools first: what a drag does is theirs before it pans.
+        let tools = tools::attached(piece, surface.view);
+        let mut controllers: Vec<PackRef> = tools.into_iter().map(PackRef::new).collect();
+        controllers.extend(surface.packs.iter().map(|id| {
+            // Only the pack that edits the text is told which it is.
+            let field = told.clone().filter(|_| *id == TEXT_EDIT);
+            pack(id, [("field", field)])
+        }));
         controllers.extend(buttons);
         Part {
             component: ComponentInstance {
