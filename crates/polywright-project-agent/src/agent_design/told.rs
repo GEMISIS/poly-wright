@@ -185,7 +185,8 @@ pub(crate) fn request_for(
     };
     let _ = write!(text, "\nIt works from: {from}.");
     // A set is made by its set block alone.
-    let set = aim.set.and_then(polywright_agents::blocks::block);
+    let set = aims.first().and_then(|aim| aim.set);
+    let set = set.and_then(polywright_agents::blocks::block);
     if let Some(set) = set {
         let _ = write!(
             text,

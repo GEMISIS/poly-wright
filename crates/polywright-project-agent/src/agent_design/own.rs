@@ -60,8 +60,9 @@ struct Written {
 }
 
 /// The pieces the agent `args` asks for makes, when there are several,
-/// all of one kind, and a block makes each of them ([`route`]): an agent
-/// for a blueprint of its own. `None` when any piece is one no block makes.
+/// all of one kind, and a block that hands back one file makes each of
+/// them ([`route`]): an agent for a blueprint of its own. `None` when any
+/// piece is one no block makes, or a set, which its set block makes.
 pub(crate) fn several(
     (args, id): (&CreateSpecialistArgs, Option<&str>),
     catalog: &KindCatalog,
@@ -79,6 +80,11 @@ pub(crate) fn several(
                 ..args.clone()
             };
             let aim = route((&one, id), catalog, ceilings, graphs).ok()?;
+            // A set is planned and assembled by PolyWright around its own
+            // block's run, never a worker's.
+            if aim.set.is_some() {
+                return None;
+            }
             if !aims.contains(&aim) {
                 aims.push(aim);
             }

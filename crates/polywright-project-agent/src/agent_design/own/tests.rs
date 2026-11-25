@@ -17,6 +17,7 @@ fn aim(said: &str) -> Aim {
     Aim {
         kind: KindId::new(kind).unwrap(),
         piece: piece.to_owned(),
+        set: None,
     }
 }
 
@@ -99,6 +100,16 @@ fn several_pieces_of_one_kind_a_block_each_makes_need_a_blueprint() {
     assert_eq!(routed(&["frame.picture", "beat.clip"]), None);
     assert_eq!(routed(&["frame.picture", "frame.boards"]), None);
     assert_eq!(routed(&[]), None);
+    // A piece that is a set (here a theme longer than one request makes)
+    // is its set block's alone.
+    let ceilings = [Ceiling {
+        mime: "audio/*".to_owned(),
+        purpose: Some("music".to_owned()),
+        seconds: 10.0,
+    }];
+    let long = asking(&["beat.clip", "beat.theme"]);
+    assert_eq!(several((&long, None), &catalog, &ceilings, &[]), None);
+    assert!(several((&long, None), &catalog, &[], &[]).is_some());
 }
 
 #[test]

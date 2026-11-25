@@ -146,10 +146,11 @@ pub fn blocks_text() -> String {
 
 /// The blocks a stage of an agent's own blueprint may hand work to: every
 /// block but the one that changes the project's code, whose commands an
-/// agent's own blueprint never runs.
+/// agent's own blueprint never runs, and the set blocks, around whose runs
+/// PolyWright plans and assembles a set.
 pub fn workers() -> Vec<&'static Block> {
-    let not_code = |block: &&Block| block.id != blocks::MAKE_CODE_ID;
-    blocks::all().iter().filter(not_code).collect()
+    let one = |block: &&Block| block.id != blocks::MAKE_CODE_ID && block.workers().is_none();
+    blocks::all().iter().filter(one).collect()
 }
 
 /// The agent maker's `own` region: [`OWN_ROLE`], with the [`EXAMPLE`]

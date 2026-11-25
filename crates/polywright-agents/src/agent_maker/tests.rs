@@ -229,8 +229,19 @@ fn the_own_region_says_how_a_blueprint_of_an_agent_s_own_is_written() {
         .collect();
     assert_eq!(more, ["polywright-check", "polywright-make-text"]);
     let workers: Vec<&str> = workers().iter().map(|block| block.id).collect();
-    assert!(!workers.contains(&crate::blocks::MAKE_CODE_ID));
-    assert_eq!(workers.len(), crate::blocks::all().len() - 1);
+    assert_eq!(
+        workers,
+        [
+            "make-image",
+            "make-sprite",
+            "check",
+            "make-text",
+            "make-video",
+            "make-music",
+            "make-speech",
+            "make-sound",
+        ]
+    );
     // The role says a hookup may carry one.
     assert!(ROLE.contains("- `manifest`: null, for a hookup of one block."));
 }
