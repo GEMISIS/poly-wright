@@ -470,6 +470,12 @@ fn a_makers_run_that_fails_stops_or_cant_be_continued_says_so() {
     let (mut h, _, task) = asked(creating(asking()));
     h.rig.backend.started_task(&task);
     h.send(Command::StopTask(task.clone()));
+    // Its run ends only once the stop has reached the backend.
+    let backend = h.rig.backend.clone();
+    let cancelled = FakeBackendCall::Cancel(task.clone());
+    wait_until("the stop to reach the backend", &mut || {
+        backend.calls().contains(&cancelled)
+    });
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -807,6 +813,41 @@ fn a_hooked_agent_whose_block_has_no_model_yet_is_saved_and_said_to_wait() {
     assert!(notices.iter().any(waits), "{notices:?}");
     assert_eq!(hookups(&h).len(), 1);
     h.stop();
+}
+
+#[test]
+fn a_maker_that_cant_start_holds_nothing_and_unread_kinds_go_to_the_creator() {
+    let (unit, home) = setting_up();
+    // No copy of the project can be made: the painter can't be set up,
+    // is said to have failed, and nothing waits for a maker's answer.
+    unit.rig.lander.fail("open");
+    let proposal = StructureProposal {
+        args: ProposeStructureArgs {
+            summary: "Shots, drawn.".into(),
+            agents: vec![proposed(("painter", "Painter"), "frame")],
+            ..ProposeStructureArgs::default()
+        },
+    };
+    let question = structure_question(&proposal, "Story");
+    unit.service
+        .structure_accepted(&home, "s", &question, proposal, "Create it");
+    unit.events();
+    assert!(unit.rig.backend.started().is_empty());
+    assert!(unit.service.state().agent_makes.is_empty());
+    let record = unit.service.creation_record().unwrap();
+    assert!(
+        matches!(&record.agents["painter"].outcome, AgentOutcome::Failed(why)
+            if why.starts_with("its agent creator couldn't start: ")),
+        "{:?}",
+        record.agents["painter"].outcome
+    );
+    // Kinds that can't be read leave the agent to the agent creator,
+    // which says so itself.
+    let asked: polywright_backend::tools::CreateSpecialistArgs =
+        serde_json::from_value(asking()).unwrap();
+    assert!(unit.service.one_block(&asked, None).is_some());
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.one_block(&asked, None).is_none());
 }
 
 #[test]

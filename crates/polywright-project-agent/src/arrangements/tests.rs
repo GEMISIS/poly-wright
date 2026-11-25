@@ -542,3 +542,32 @@ fn a_panel_with_nothing_to_compile_it_from_is_left_as_it_was_and_says_why() {
     assert!(said[0].contains("keeps no arrangement for it"), "{said:?}");
     assert_eq!(unit.service.panel_state("shots").unwrap().panel, older);
 }
+
+#[test]
+fn an_agent_hooked_up_to_a_block_is_one_an_arrangement_can_start() {
+    let unit = story();
+    let painter: polywright_core::hookup::Hookup = toml::from_str(
+        r#"
+schema = 2
+id = "painter"
+name = "Painter"
+blueprint = "polywright-make-image"
+for = "shot"
+
+[inputs]
+context = "shot.title"
+
+[outputs]
+image = "shot.frame"
+"#,
+    )
+    .unwrap();
+    unit.rig.store.inner.save_hookup(&painter).unwrap();
+    let model = unit.service.arrange_model().unwrap();
+    let ids: Vec<&str> = model.agents.iter().map(|agent| agent.id.as_str()).collect();
+    assert_eq!(ids, ["painter"]);
+    assert_eq!(
+        model.agents[0].makes,
+        [("shot".to_owned(), "frame".to_owned())]
+    );
+}
