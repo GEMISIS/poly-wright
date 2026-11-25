@@ -83,8 +83,9 @@ pub(crate) const AWAITS_ANSWER: &str = "The proposal is waiting for the user's a
 
 /// The tools refused while a structure is proposed ([`AWAITS_ANSWER`]):
 /// each creates, changes or starts something.
-pub(crate) const FENCED: [&str; 11] = [
+pub(crate) const FENCED: [&str; 12] = [
     polywright_backend::tools::DISPATCH_SPECIALIST,
+    polywright_backend::tools::RUN,
     polywright_backend::tools::FOLLOW_UP_TASK,
     polywright_backend::tools::CREATE_SPECIALIST,
     polywright_backend::tools::SAVE_ITEM,

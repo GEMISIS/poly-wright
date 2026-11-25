@@ -524,6 +524,7 @@ pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentS
         status: None,
         stages: Vec::new(),
         installed: None,
+        update: None,
     }
 }
 

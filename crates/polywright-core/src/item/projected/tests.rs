@@ -571,6 +571,15 @@ impl StateStore for Failing {
     fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError> {
         self.inner.save_agent_manifest(id, manifest)
     }
+    fn load_old_agents(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        self.inner.load_old_agents()
+    }
+    fn keep_old_agent(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.inner.keep_old_agent(specialist)
+    }
+    fn remove_old_agent(&self, id: &str) -> Result<(), StoreError> {
+        self.inner.remove_old_agent(id)
+    }
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
         self.inner.load_creation()
     }

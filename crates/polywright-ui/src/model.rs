@@ -549,6 +549,8 @@ impl Model {
             | Command::LoadSuggestions
             | Command::LookDeeper
             | Command::RemoveSpecialist(_)
+            | Command::UpdateAgents(_)
+            | Command::UndoAgentUpdate(_)
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
@@ -689,6 +691,8 @@ impl Model {
             | Command::AcceptSpecialist(_)
             | Command::DeclineSpecialist(_)
             | Command::RemoveSpecialist(_)
+            | Command::UpdateAgents(_)
+            | Command::UndoAgentUpdate(_)
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }

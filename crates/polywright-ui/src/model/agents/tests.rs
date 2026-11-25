@@ -307,6 +307,29 @@ fn listing_settles_loading_and_removal() {
 }
 
 #[test]
+fn updating_waits_until_the_agents_are_listed_again_or_refused() {
+    let mut agents = Agents::default();
+    agents.pending(&Command::UpdateAgents(vec!["a".into(), "b".into()]));
+    agents.pending(&Command::UndoAgentUpdate("c".into()));
+    let updating: Vec<&str> = agents.updating.iter().map(String::as_str).collect();
+    assert_eq!(updating, ["a", "b", "c"]);
+    assert!(agents.waiting());
+    agents.listed(vec![agent("a", "A")]);
+    assert!(!agents.waiting());
+    agents.pending(&Command::UndoAgentUpdate("c".into()));
+    agents.refused("No.".into());
+    assert!(!agents.waiting());
+    agents.retrying(&Command::UpdateAgents(Vec::new()));
+    assert_eq!(agents.refusal, None);
+    agents.refused("No.".into());
+    agents.retrying(&Command::UndoAgentUpdate("c".into()));
+    assert_eq!(agents.refusal, None);
+    agents.pending(&Command::UpdateAgents(vec!["a".into()]));
+    agents.worker_stopped();
+    assert!(!agents.waiting());
+}
+
+#[test]
 fn other_commands_leave_the_agents_alone() {
     let mut agents = with_request(CapabilityStatus::Unknown);
     agents.refused("No.".into());

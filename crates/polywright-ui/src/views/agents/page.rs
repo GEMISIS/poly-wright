@@ -103,6 +103,8 @@ struct Asked {
     definition: Option<bool>,
     /// What its place in Leviath asked.
     leviath: Option<leviath::Asked>,
+    /// What its note about the new kind of agent asked.
+    update: Option<super::update::Asked>,
 }
 
 /// Draw the page of the agent `id`.
@@ -136,6 +138,7 @@ pub(crate) fn show(
         return missing(ui, &state, ui_state, out);
     };
     let mut asked = Asked::default();
+    let updating = model.agents.updating.contains(id);
     let mut draft = state.draft.clone();
     let definitions = &mut ui_state.agents.definitions;
     if draft.is_none() {
@@ -169,6 +172,9 @@ pub(crate) fn show(
             let editable = draft.is_none() && !state.saving;
             (asked.edit, asked.action) = hero(ui, page, draft.is_none(), editable);
             ui.add_space(space::S16);
+            if draft.is_none() {
+                asked.update = super::update::note(ui, &page.summary, updating);
+            }
             if draft.is_some() {
                 let mut at = usize::from(text.is_some());
                 if segmented(ui, &mut at, &["Fields", "Definition"], HOW).changed() {
@@ -258,6 +264,16 @@ fn act(
     match asked.leviath {
         Some(leviath::Asked::Send(command)) => out.outbox.push(Command::AgentPage(command)),
         Some(leviath::Asked::Keep) => pages.keep_taken(id),
+        None => {}
+    }
+    match asked.update {
+        Some(super::update::Asked::Update) => {
+            out.outbox.push(Command::UpdateAgents(vec![id.to_string()]));
+        }
+        Some(super::update::Asked::Undo) => {
+            out.outbox.push(Command::UndoAgentUpdate(id.to_string()));
+        }
+        Some(super::update::Asked::Recreate(ask)) => ui_state.ask_agent(Some(&ask)),
         None => {}
     }
     if asked.action == Some(actions::Action::Redesign) {

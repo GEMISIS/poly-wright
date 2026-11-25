@@ -1,0 +1,202 @@
+schema = 1
+id = "music-composer"
+name = "Music Composer"
+description = "Composes one magical nighttime background track for the star-collecting wizard platformer, following the music item's notes. Reports the generated audio and loop review, and never makes sprites, levels, speech, or sound effects."
+read_only = true
+focus = "The background music for the child wizard collecting stars in a moonlit forest."
+model_reason = "The brief uses the open role at medium effort to interpret track notes; reporting uses fast at low effort. Composition tries lyria-3-clip-preview, then lyria-3-pro-preview: both connected models generate audio/* for music without tools. Review tries gemini-4-argon, muse-wonder-1.0, then gemini-2.5-flash-lite, all able to read audio/* and call tools, at medium effort. No connected alternative music vendor was found; speech models are not valid fallbacks. PolyWright gave the review stage the review role, reviewing the compose stage: it named gemini-4-argon, muse-wonder-1.0, gemini-2.5-flash-lite rather than a role."
+graph = '''{"description":"Brief, generate, and review one looping moonlit-forest music track.","edges":[{"from":"brief","gate":{"message":"Write the complete composition brief before generating audio.","require_region_updated":"music_brief","require_regions":["music_brief"]},"hint":"The current target and complete composition brief are ready.","name":"compose","to":"compose"},{"from":"brief","name":"brief_error","to":"report","when":"error"},{"from":"brief","name":"brief_dead_end","to":"report","when":"dead_end"},{"from":"compose","hint":"Review the generated artifact and its contract.","name":"review","to":"review","when":"always"},{"from":"compose","name":"compose_error","to":"report","when":"error"},{"from":"compose","name":"compose_dead_end","to":"report","when":"dead_end"},{"from":"review","gate":{"message":"Record the verdict, findings, and unrun checks before reporting.","require_regions":["review_notes"]},"hint":"Review is complete or retries are exhausted; report the recorded verdict.","name":"approve","to":"report"},{"from":"review","gate":{"message":"Record the failed check and update music_brief with concrete corrections before regenerating.","require_region_updated":"music_brief","require_regions":["review_notes","music_brief"]},"hint":"An unusable or contract-breaking take needs regeneration and retries remain.","name":"retry_compose","to":"compose"},{"from":"review","name":"review_error","to":"report","when":"error"},{"from":"review","name":"review_dead_end","to":"report","when":"dead_end"},{"from":"review","name":"review_limit","to":"report","when":"max_iterations"},{"from":"brief","name":"brief_limit","to":"report","when":"max_iterations"},{"from":"compose","name":"compose_limit","to":"report","when":"max_iterations"}],"entry":"brief","inputs":[{"binds":[{"region":"task"}],"description":"Target music item, track notes, and requested work.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"Limits on composition and changes.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"What successful music must satisfy.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"Project manifest and conventions.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"Latest user intent.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"Which decisions require consultation.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"5%","kind":"pinned","name":"task","required":true,"required_message":"Provide the target music item and composition task.","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"constraints","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"acceptance","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"project","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"request","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"autonomy","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"decisions","seed":{"files":[".polywright/decisions.jsonl"]}},{"budget":"2%","kind":"pinned","name":"architecture","seed":{"files":["README.md","DESIGN.md"]}},{"budget":"2%","kind":{"kind":"keyed","max_entries":8},"name":"tree","seed":{"tools":{"calls":[{"args":{"path":"."},"tool":"list_dir"}]}}},{"budget":"8%","kind":"pinned","name":"music_brief"},{"budget":"6%","kind":"pinned","name":"review_notes"},{"budget":"8%","kind":{"kind":"keyed","max_entries":12},"name":"files"},{"budget":{"max":24000,"percent":"5%"},"kind":{"eviction":{"bulk":4},"kind":"sliding_window","max_items":16},"name":"tool_results"},{"budget":"2%","kind":"pinned","name":"error_report"},{"budget":{"max":24000,"percent":"8%"},"kind":{"eviction":{"bulk":4},"kind":"sliding_window","max_items":20},"name":"conversation"},{"accepts":["audio/*"],"budget":"2%","description":"What this agent's media stages made, for PolyWright to land.","kind":"pinned","name":"made","volatility":"grows"},{"budget":"3%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"4%","kind":"pinned","name":"project_map","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"allow_blocking_tools":true,"description":"Read track notes and write the complete generation brief.","max_iterations":16,"max_revisits":1,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"claude-opus-5.5"},{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"gemini-4-argon"},{"model":"grok-4.7"},{"model":"gpt-6.1-terra"},{"model":"muse-wonder-1.0"}]},"name":"brief","system_prompt":"You work for PolyWright as the music-brief planner. task identifies the target music item and work; constraints limits it; acceptance defines success; project gives conventions; request gives user intent; autonomy governs consultation. The task's items and supplied files are already provided in items and any attachments: never look them up again. media describes capabilities, decisions records settled choices, and architecture/tree orient you. Read only what those inputs do not hold; stop after a few reads if references are absent. You make none of the work's files: a later model generates the audio. Identify the target music item and audio slot. Use items__describe_part for its audio@1 contract and item-specific spec when the target is available. Track notes override defaults. The established setting is a child wizard collecting stars in a moonlit forest; do not reopen settled character or world choices. Defaults when notes are silent: gentle magical nighttime, child-friendly soft chiptune with celesta/music-box motifs and soft synth pads, instrumental. Pick a stable BPM and repeating harmonic phrase. Honor length from the item's spec; if unspecified suggest an approximately 30-second musical cycle in the brief, not provider parameters. Specify seamless repetition with compatible first/last beat, harmony, texture, tempo, dynamics, and ambience; no intro, outro, fade-in/out, leading/trailing silence, or abrupt reverb cutoff. Ask only about consequential ambiguity the inputs cannot answer: every one-way door and two-way decisions autonomy reserves for the user. Otherwise decide reversible musical details and record assumptions. Do not request new providers, purchases, installations, or shell commands. Write the complete self-contained composition prompt to music_brief using context_write, including notes, contract, consistency requirements, target identity, assumptions, and loop treatment. Never write media as text or code, edit .polywright/, commit, push, or switch branches. Once the brief is written, end your turn and take compose.","tool_routing":{"default_region":"tool_results","keep_results":true,"tool_regions":{"ask_user_choice":"conversation","ask_user_confirm":"conversation","ask_user_text":"conversation","list_dir":"tree","read_file":"files","read_files":"files"}},"tools":["read_file","read_files","list_dir","context_write","context_append","context_read","ask_user_choice","ask_user_text","ask_user_confirm"]},{"description":"Generate music from the current brief without tools.","hide":["task","constraints","acceptance","project","request","autonomy","items","media","panel","focus","project_map","decisions","architecture","tree","files","tool_results","error_report","review_notes","maintained"],"max_iterations":2,"max_revisits":2,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"lyria-3-clip-preview"},{"model":"lyria-3-pro-preview"}]},"name":"compose","output":{"artifacts":[{"description":"The target music item's seamlessly repeating background track following music_brief.","mime_type":"audio/*","name":"audio","required":true}]},"output_routing":{"audio/*":"made"},"prompt_regions":["music_brief"],"reset":["conversation"],"system_prompt":"You are PolyWright's music composer. music_brief is your entire composition specification, incorporating track notes, constraints, and any revision. Generate actual music audio, not a description, code, speech, or instructions. Follow its loop construction and musical style. Make one coherent usable background track. Do not add spoken explanation or ask questions. You are done when the audio is generated; PolyWright retains and lands it in the target music item's audio slot.","tool_routing":{"default_region":"tool_results","keep_results":true},"tools":[]},{"description":"Check generated music against its brief and contract; revise only unusable or contract-breaking takes.","max_iterations":12,"max_revisits":2,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"claude-opus-5.5"},{"model":"claude-sonnet-5.5"},{"model":"gpt-6.1-sol"},{"model":"gpt-6.1-terra"},{"model":"muse-wonder-1.0"},{"model":"gemini-4-argon"}]},"name":"review","system_prompt":"You review music for PolyWright. task/items identify the target and notes; constraints and acceptance define requirements; project/request supply intent; autonomy governs choices resolved in the brief. music_brief specifies the composition, and generated-media stand-ins identify the output. Never search the disk for generated audio or copy, place, synthesize, or edit it. Call items__describe_part for the target audio contract if needed, then items__check_made with the generated file name or sha256, item id, and slot audio. This gives measured facts and what the landed contract would refuse. When it says the part holds, it holds: native format, size, channels, or normalization are not findings or reasons to regenerate. Judge only what its results and your own perception support. If audio is available to your model, assess repeated-boundary continuity, dead air, fades, steady tempo/texture, harsh artifacts, unintended vocals, and usability as child-friendly moonlit-forest music. Never claim to have listened to a stand-in. If seam listening or measurement is unavailable, say not run; inability to check alone never fails. Missing links, absent references, and other items or runtime code outside this task never fail the audio; mention them only as context, not findings. Minor aesthetic/request misses in otherwise usable music pass with findings; fail only a broken contract, an unusable take, or something other than the requested music. Record verdict pass/fail, checks performed, evidence, perceptual findings, unrun checks, artifact identity, assumptions, and context in review_notes using context_write. On a genuine fixable failure, rewrite music_brief with concrete corrections preserving original requirements, then take retry_compose. Do not ask the user or change files. After at most two regeneration revisits, preserve the latest verdict and report instead of looping. On success or inability to improve further, take approve; that edge means ready to report, not permission to change a fail verdict.","tool_routing":{"default_region":"tool_results","keep_results":true},"tools":["context_read","context_write","context_append"]},{"allow_complete":true,"description":"Return the artifact and recorded review outcome without judging it anew.","max_iterations":4,"mode":"output","model":{"allow_user_default":false,"effort":"low","models":[{"model":"claude-haiku-5.5"},{"model":"gpt-6-luna"},{"model":"deepseek-v4.1-flash"},{"model":"gpt-6.1-terra"},{"model":"claude-sonnet-5.5"},{"model":"muse-spark-1.3"}]},"name":"report","output":{"example":"{\"verdict\":\"fail\",\"findings\":[{\"part\":\"<a file, an item's part or a frame>\",\"problem\":\"<what is wrong>\",\"fix\":\"<what would fix it>\"}],\"report\":\"<the report, in Markdown, in the sections asked for>\",\"beyond_focus\":[{\"path\":\"<a file outside the focus; [] when you stayed within it>\",\"why\":\"<why the task needed it>\"}]}","format":"json","instructions":"Submit one JSON object, written whole as the text of submit_output's `content`, never as separate arguments; the example shows its shape. `verdict` is what the run's checks came to: `pass` when what the task asked for was made and every check of it passed, `fail` when a check of it failed or something it asked for was not made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found wrong; `report` is the report, in the sections below; `beyond_focus` lists each file changed outside the focus and why. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding. At most 300 words. Sections in order: Track; Review; Assumptions and limitations. Return the recorded verdict (pass or fail), findings, report, and beyond_focus. Identify the generated artifact and target item; do not invent a path.","schema":{"additionalProperties":false,"properties":{"beyond_focus":{"description":"Each file changed outside `focus`, and why the task needed it; empty when you stayed within it.","items":{"additionalProperties":false,"properties":{"path":{"type":"string"},"why":{"type":"string"}},"required":["path","why"],"type":"object"},"type":"array"},"findings":{"description":"What the checks found wrong, one each; empty on a pass with nothing to fix.","items":{"additionalProperties":false,"properties":{"fix":{"description":"What would fix it.","type":"string"},"part":{"description":"What it is about: a file, an item's part, a frame.","type":"string"},"problem":{"type":"string"}},"required":["part","problem","fix"],"type":"object"},"type":"array"},"report":{"description":"The report, in Markdown, in the sections the instructions ask for.","type":"string"},"verdict":{"description":"pass when what the task asked for was made and every check of it passed; fail when a check of it failed or something it asked for was not made. A fail fails the task. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding.","enum":["pass","fail"],"type":"string"}},"required":["verdict","findings","report","beyond_focus"],"type":"object"}},"require_output":true,"system_prompt":"You report for PolyWright. task/request identify what was asked; constraints/acceptance specify requirements; project gives conventions; autonomy governs decisions already taken. Summarize music_brief, review_notes, generated artifact identity, and error_report. Report the existing review verdict and findings; never judge the music anew. If generation failed or produced no usable requested artifact, report that honestly as fail; distinguish operational failure from an unrun check. If generation succeeded but review was interrupted, report checks as not run rather than failing solely for that reason. Missing links, outside-focus work, and unrun checks never independently fail the part. Minor request details missed by otherwise usable music pass with findings; only unusable/wrong content or contract rejection fails. A part items__check_made says holds has no format/size/channel finding. Say which loop checks actually ran; never promise a verified seamless seam if it was not checked. Include reversible style assumptions and limitations. beyond_focus lists every changed file outside the focus and why, normally empty. PolyWright lands the generated audio in music/{id}-audio.{ext}; name a concrete path only if provided by the run. Do not imply you linked the track to a level. Do not ask questions or use other tools. Call submit_output once, then finish.","tool_routing":{"default_region":"tool_results","keep_results":true},"tools":["submit_output"]}],"title":"Music Composer","tool_permissions":{"bash":"deny","context_export":"deny","edit_file":"ask","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"ask","write_file":"ask"}}'''
+created_at = "2026-11-24T20:35:17.998452Z"
+
+[[needs]]
+mime = "audio/*"
+direction = "read"
+why = "its brief stage reads it"
+
+[[needs]]
+mime = "audio/*"
+direction = "write"
+why = "its compose stage makes it"
+purpose = "music"
+
+[[produces]]
+kind = "music"
+slot = "audio"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "5%"
+reason = "It holds the task input, which PolyWright fills on each task: Target music item, track notes, and requested work."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the constraints input, which PolyWright fills on each task: Limits on composition and changes."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: What successful music must satisfy."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the project input, which PolyWright fills on each task: Project manifest and conventions."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "3%"
+reason = "It holds the request input, which PolyWright fills on each task: Latest user intent."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: Which decisions require consultation."
+
+[[regions]]
+name = "decisions"
+kind = "pinned"
+budget = "3%"
+reason = "Small pinned record keeps settled project choices intact."
+on_continue = "keep"
+
+[[regions]]
+name = "architecture"
+kind = "pinned"
+budget = "2%"
+reason = "Small pinned project notes provide conventions if present."
+on_continue = "keep"
+
+[[regions]]
+name = "tree"
+kind = "keyed"
+budget = "2%"
+reason = "Keyed directory orientation is replaceable by path."
+on_continue = "clear"
+
+[[regions]]
+name = "music_brief"
+kind = "pinned"
+budget = "8%"
+reason = "Pinned generation instructions must survive intact through composition and revision."
+on_continue = "keep"
+
+[[regions]]
+name = "review_notes"
+kind = "pinned"
+budget = "6%"
+reason = "Pinned verdict and concrete findings remain available to reporting."
+on_continue = "keep"
+
+[[regions]]
+name = "files"
+kind = "keyed"
+budget = "8%"
+reason = "Keyed text reads replace earlier versions of the same notes."
+on_continue = "clear"
+
+[[regions]]
+name = "tool_results"
+kind = "sliding_window"
+budget = "5%"
+reason = "Sliding window keeps recent measured checks and acknowledgments without stale attempts. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "clear"
+
+[[regions]]
+name = "error_report"
+kind = "pinned"
+budget = "2%"
+reason = "Small pinned failure details support honest interrupted-run reports."
+on_continue = "clear"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "8%"
+reason = "Sliding window keeps recent dialogue without displacing the composition brief. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "made"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright routed what the compose stage makes here, so the run hands it back."
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "4%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[stages]]
+name = "brief"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "compose"
+role = "make"
+purpose = "music"
+outputs = ["audio/*"]
+
+[[stages]]
+name = "review"
+role = "check"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "report"
+role = "report"
+purpose = "prose"
+outputs = []
+
+[[roles]]
+stage = "brief"
+role = "open"
+
+[[roles]]
+stage = "review"
+role = "review"
+reviews = "compose"
+
+[[roles]]
+stage = "report"
+role = "fast"

@@ -1,0 +1,65 @@
+id: level
+name: Level
+description: ""
+fields:
+  properties:
+    name:
+      type: string
+    notes:
+      format: textarea
+      type: string
+  type: object
+  x-order:
+    - name
+    - notes
+    - tileset
+    - characters
+    - music
+    - map
+parts:
+  - name: map
+    accepts:
+      - application/json
+    many: false
+    description: "Side-view tile map using 16×16 tiles, with terrain, platforms, start, slime placements, collectible stars and goal."
+    contract: "data@1"
+    spec:
+      schema:
+        properties:
+          entities:
+            items:
+              type: object
+            type: array
+          height:
+            type: integer
+          tile_size:
+            type: integer
+          tiles:
+            items:
+              type: object
+            type: array
+          width:
+            type: integer
+        required:
+          - width
+          - height
+          - tile_size
+          - tiles
+          - entities
+        type: object
+refs:
+  - name: tileset
+    kind: tileset
+    many: false
+    description: ""
+  - name: characters
+    kind: character
+    many: true
+    description: ""
+  - name: music
+    kind: music
+    many: false
+    description: ""
+layout:
+  folder: level
+  file: "{id}-{slot}.{ext}"

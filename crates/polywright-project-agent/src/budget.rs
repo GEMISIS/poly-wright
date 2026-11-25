@@ -29,8 +29,9 @@ pub(crate) const INLINE_MS: u64 = 20_000;
 
 /// The calls that hand work off or check in with the user, which start the
 /// inline budget again when they do not fail.
-pub(crate) const HAND_OFFS: [&str; 4] = [
+pub(crate) const HAND_OFFS: [&str; 5] = [
     DISPATCH_SPECIALIST,
+    polywright_backend::tools::RUN,
     FOLLOW_UP_TASK,
     CREATE_SPECIALIST,
     ASK_USER,

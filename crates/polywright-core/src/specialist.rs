@@ -272,6 +272,37 @@ pub struct AgentSummary {
     /// For an agent whose models are picked for each task rather than named
     /// once, how they are picked, in words, said where its model would be.
     pub models_note: Option<String>,
+    /// For a project agent saved with a whole graph of its own, what can
+    /// bring it to the new kind of agent, a hookup of a block; for one
+    /// brought there, that it can go back. `None` for every other agent.
+    pub update: Option<AgentUpdate>,
+}
+
+/// What can be done about a project agent saved in the older whole-graph
+/// format ([`ProjectSpecialist`]), now that an agent is a hookup of a block
+/// PolyWright ships ([`crate::hookup`]). Nothing is done until the user
+/// asks: opening or listing a project changes no agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentUpdate {
+    /// PolyWright can convert it by itself: into a hookup of the block
+    /// installed as `block`, whose file lands on `makes` (`kind.piece`).
+    /// Its old file is kept, so the change can be undone.
+    Convert {
+        /// The block's installed name, such as `polywright-make-image`.
+        block: String,
+        /// The piece its file lands on.
+        makes: String,
+    },
+    /// What it makes has a block, but no hookup can be worked out of it by
+    /// itself (`why`): the Project Agent can set it up again from what it
+    /// is for.
+    Recreate {
+        /// Why it can't be converted, in a sentence.
+        why: String,
+    },
+    /// It was converted, and its old file is kept: going back puts the old
+    /// file in its place.
+    Undo,
 }
 
 impl AgentSummary {
@@ -622,6 +653,7 @@ purpose = "music"
             status: Some(CapabilityStatus::Unknown),
             stages: Vec::new(),
             installed: None,
+            update: None,
         };
         assert_eq!(summary.clone(), summary);
         assert!(format!("{summary:?}").contains("mesh-checker"));
@@ -681,6 +713,7 @@ purpose = "music"
             status: None,
             stages: Vec::new(),
             installed: None,
+            update: None,
         };
         assert_eq!(summary.blocked(), None);
         summary.stages = vec![stage("plan", CapabilityStatus::Available { route })];

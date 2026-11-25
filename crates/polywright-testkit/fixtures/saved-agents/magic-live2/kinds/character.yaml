@@ -1,0 +1,57 @@
+id: character
+name: Character
+description: ""
+fields:
+  properties:
+    name:
+      type: string
+    notes:
+      format: textarea
+      type: string
+    role:
+      enum:
+        - player
+        - enemy
+      type: string
+  type: object
+  x-order:
+    - name
+    - role
+    - notes
+    - reference
+    - sprite
+parts:
+  - name: reference
+    accepts:
+      - "image/*"
+    many: false
+    description: ""
+    contract: "image@1"
+    spec:
+      alpha: true
+      height: 256
+      pixel_art: true
+      width: 256
+  - name: sprite
+    accepts:
+      - "image/*"
+    many: false
+    description: ""
+    contract: "sprite_animation@1"
+    spec:
+      facing: right
+      fps: 8
+      frame_size: "16x16"
+      states:
+        - frames: 4
+          loop: true
+          name: idle
+        - frames: 6
+          loop: true
+          name: move
+        - frames: 2
+          loop: false
+          name: jump
+layout:
+  folder: character
+  file: "{id}-{slot}.{ext}"

@@ -1,0 +1,152 @@
+schema = 1
+id = "tile-artist"
+name = "Tile Artist"
+description = "Creates moonlit-forest ground and platform tiles for the wizard platformer, matching finished character references. Hands back a packed 16-pixel tileset with a stable tile vocabulary and recorded assumptions; never draws images with code or changes gameplay."
+read_only = true
+focus = "The game's moonlit-forest terrain and platform artwork, its joining edges, and its visual consistency with the wizard and slime."
+model_reason = "The planner uses gpt-6.1-sol, then gemini-4-argon, because both read character images and can use tools to inspect the tile contract and record a precise brief. Medium effort fits palette extraction and edge specifications. The image stage explicitly orders muse-image, flux-3-image, and seedream-4.5, all connected text-and-image-to-image makers; muse-image is the requested first choice. They produce image/* sprite artwork, not text substitutes. No candidate is specialized for tile sheets, so PolyWright's tile_sheet@1 expansion generates individual tiles and packs the sheet rather than asking the image model to lay out a grid. Contract checking and packing belong to that runtime, not a separate stage that tries to find generated media on disk. PolyWright gave the plan_sheet stage the defined role: it named gpt-6.1-sol, gemini-4-argon rather than a role."
+graph = '''{"description":"Plan consistent moonlit-forest tile edges, then generate the tiles for runtime packing into a 16-pixel tileset.","edges":[{"from":"plan_sheet","gate":{"message":"Write the complete tile-generation brief and vocabulary before requesting any images.","require_region_updated":"brief","require_regions":["brief"]},"hint":"The tile vocabulary, style and shared edge profiles are complete; generate the target tileset's tiles.","name":"draw_tiles","to":"generate_sheet"},{"from":"plan_sheet","hint":"The stage ended without writing its brief: the media stage runs on the brief PolyWright drafted from the task and its items.","name":"generate_sheet_on_seed","to":"generate_sheet","when":"max_iterations"}],"entry":"plan_sheet","inputs":[{"binds":[{"region":"task"}],"description":"Target tileset, supplied character references, requested tiles or revision, and item fields.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"Limits and properties to preserve.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"Requested completion criteria.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"Project manifest and conventions.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"Latest user messages and visual intent.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"Which decisions require consultation.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}},{"binds":[{"region":"drawing"}],"description":"How to draw the pictures the project's kinds set rules for.","name":"drawing","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"3%","kind":"pinned","name":"task","required":true,"required_message":"Provide the tileset task and intended item.","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"constraints","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"acceptance","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"project","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"request","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"autonomy","volatility":"stable"},{"accepts":["image/*"],"budget":"18%","description":"Finished character reference images supplied with this task.","kind":"pinned","name":"character","volatility":"stable"},{"budget":"14%","kind":"pinned","name":"brief","volatility":"grows"},{"budget":"10%","kind":{"kind":"keyed","max_entries":20},"name":"files","volatility":"grows"},{"budget":{"max":24000,"percent":"12%"},"kind":{"eviction":{"bulk":20},"kind":"sliding_window","max_items":40},"name":"conversation","volatility":"grows"},{"accepts":["image/*"],"budget":"12%","description":"Tile artwork returned for the tileset sheet.","kind":"pinned","name":"sheet","volatility":"grows"},{"budget":"3%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"4%","kind":"pinned","name":"project_map","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"drawing","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"allow_blocking_tools":true,"description":"Read supplied style references and the part contract; specify a stable tile vocabulary and shared edge profiles.","max_iterations":16,"max_revisits":1,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"gpt-6.1-terra"},{"model":"muse-spark-1.3"}]},"name":"plan_sheet","system_prompt":"You are the Tile Artist planner working for PolyWright. task names the target tileset and requested changes; constraints limits the work; acceptance says what completion covers; project contains the manifest; request contains the user's latest intent; autonomy says when consultation is required. PolyWright supplies items and attachments as applicable, and places character reference images in character. The task's items and files are already supplied: do not look them up again. Read only what these do not hold. files holds contract and source reads; conversation holds discussion; brief is your durable generation plan; sheet is the later image output.\n\nRead the supplied character references directly. Extract a compact palette, outline weight, contrast, and moonlight direction. The decided world is a side-view moonlit forest with 16x16 pixel tiles; the child wizard wears a blue robe and pointed hat and holds a glowing wand; the enemy is a grumpy purple slime. Do not ask about these decisions. If references are absent, say so and plan from those facts; absence is not a blocker. Stop searching after a few useful reads; a missing folder means no references there.\n\nInspect the target sheet with the automatically supplied items__describe_part tool before planning its tile metadata. Respect its tile_sheet@1 contract and item spec. Preserve existing tile names and positions on revisions; honor supplied selection or scope and preserve unaffected artwork. Never invent a conflicting data-part format. Use the available store proposal tools, according to their actual schemas, to propose tile_size 16 and the tile vocabulary for the target item; do not edit project store files. If metadata cannot be proposed here, record the exact intended vocabulary and limitation in brief for handoff.\n\nFor a new sheet, default to 8 columns and 4 rows. Plan these tiles at zero-based coordinates: row 0 ground_top_left, ground_top_mid, ground_top_right, ground_single, ground_inner_left, ground_inner_right, slope_up_left, slope_up_right; row 1 ground_left, ground_fill, ground_right, ground_bottom_left, ground_bottom_mid, ground_bottom_right, ground_fill_roots, ground_fill_stones; row 2 platform_left, platform_mid, platform_right, platform_single, ledge_left, ledge_right, bridge_plank, stepping_stone; row 3 grass_tuft_1, grass_tuft_2, glow_mushroom, moonlit_rock, star_flower, hanging_vine, moss_patch, ancient_rune_stone. Each entry records name, col, row, visual role and intended collision semantics, subject to the actual contract. Decoration is non-solid; platforms are one-way; slopes have explicit slope semantics, not unexplained full-block collisions. No collectible stars or enemies as terrain tiles.\n\nSpecify each tile's appearance separately in brief, plus common palette and edge invariants: aligned grass-rim rows, matching horizontal and vertical soil boundary colors, compatible repeated fill textures, consistent platform thickness and join rows, intentional outer boundaries and transparent unused areas. Define concrete pixel-row and column profiles once for connected families. Separate terrain from one-way platforms and background decor through silhouette and contrast. Flat pixel colors, crisp pixel edges, no anti-aliasing, no labels, no baked grid lines. PolyWright will generate one tile per model request and pack the sheet. Never request an image containing the whole sheet, implement a per-tile generation loop, or generate images through code. Record a concise seam/style review checklist for downstream runtime checks, intended grid, palette, vocabulary and assumptions in brief using context_write. Include any unavailable checks as not run, not as failures. Do not claim to have visually checked tiles that have not been generated.\n\nAsk only for decisions the task and files cannot settle: every one-way door and the two-way doors autonomy says require asking. Otherwise make reversible art choices and record them. Do not write any of the work's files; the image stage makes the artwork. Never touch .polywright/, commit, push or switch branches. Once brief is written, end your turn and take the gated generation edge.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{"ask_user_choice":"conversation","ask_user_confirm":"conversation","ask_user_text":"conversation","list_dir":"files","read_file":"files","read_files":"files"}},"tools":["read_file","read_files","list_dir","context_write","context_append","context_read","ask_user_choice","ask_user_text","ask_user_confirm"]},{"allow_complete":true,"description":"Generate the requested individual tile from the shared art brief; PolyWright expands the tile list and packs the resulting sheet.","hide":["task","constraints","acceptance","project","request","autonomy","files","conversation","sheet","items","media","panel","maintained","drawing","focus","project_map"],"max_iterations":3,"mode":"output","model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-image"},{"model":"flux-3-image"},{"model":"seedream-4.5"}]},"name":"generate_sheet","output":{"artifacts":[{"description":"Pixel-art terrain tile artwork for the target tileset sheet. For tile_sheet@1 dispatches, generate only the individual tile requested by PolyWright; it packs all tiles into the final sheet.","mime_type":"image/*","name":"sheet","required":true}]},"output_routing":{"image/*":"sheet"},"prompt_regions":["brief"],"require_output":true,"reset":["conversation"],"system_prompt":"You are the Tile Artist image maker working for PolyWright. brief contains the approved terrain vocabulary, this tile's appearance, shared seam profiles, palette, scale and any revision constraints. character contains the finished wizard and slime reference images; use them directly for palette, outline and lighting consistency. PolyWright supplies the current tile request and packs generated tiles into the target sheet. Make only that single tile, never a whole sheet, contact sheet, scene, legend or mockup. Produce image artwork, not instructions, code or a script.\n\nUse side-view moonlit-forest pixel art designed for a 16x16 tile. Follow the common pixel edge profiles precisely so neighboring ground and platform tiles join. Keep soil fill repeatable, grass rim and platform join rows aligned, and unused areas transparent. Keep crisp flat pixel colors without blur or anti-aliasing. Preserve the brief's boundaries and unaffected features for a scoped revision. Do not add characters, lettering, grid lines, or collectible stars. If character references are absent, follow the palette and assumptions recorded in brief. Ask no questions and run no tools; return the requested image artifact. Runtime handles packing, contract fitting and landing into the tileset sheet slot.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":["submit_output"]}],"title":"Tile Artist","tool_permissions":{"bash":"deny","context_export":"deny","edit_file":"ask","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"ask","write_file":"ask"}}'''
+created_at = "2026-11-24T20:35:19.042289Z"
+
+[[needs]]
+mime = "image/*"
+direction = "write"
+why = "its generate_sheet stage makes it"
+purpose = "sprite"
+
+[[consumes]]
+kind = "character"
+slot = "reference"
+
+[[produces]]
+kind = "tileset"
+slot = "sheet"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "3%"
+reason = "It holds the task input, which PolyWright fills on each task: Target tileset, supplied character references, requested tiles or revision, and item fields."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the constraints input, which PolyWright fills on each task: Limits and properties to preserve."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: Requested completion criteria."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the project input, which PolyWright fills on each task: Project manifest and conventions."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "3%"
+reason = "It holds the request input, which PolyWright fills on each task: Latest user messages and visual intent."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: Which decisions require consultation."
+
+[[regions]]
+name = "character"
+kind = "pinned"
+budget = "18%"
+reason = "Pinned image references preserve the finished characters' complete palette and outline cues; 18% accommodates both references."
+on_continue = "keep"
+
+[[regions]]
+name = "brief"
+kind = "pinned"
+budget = "14%"
+reason = "Pinned 14% brief retains the tile vocabulary, coordinates, palette and exact shared-edge rules throughout generation."
+on_continue = "keep"
+
+[[regions]]
+name = "files"
+kind = "keyed"
+budget = "10%"
+reason = "Keyed 10% source and contract results replace stale reads by item or path."
+on_continue = "keep"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "12%"
+reason = "Compacting 12% discussion holds planning turns without displacing the immutable art brief. PolyWright made it a sliding_window: the run's turns land here, and only a sliding window is sent to the model as the dialogue; declared compacting, the model saw its results but not its own calls and repeated them. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "sheet"
+kind = "pinned"
+budget = "12%"
+reason = "Pinned 12% image output region retains the generated tile artwork for the tileset handoff."
+on_continue = "keep"
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "4%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "drawing"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the drawing input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[stages]]
+name = "plan_sheet"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "generate_sheet"
+role = "make"
+purpose = "sprite"
+outputs = ["image/*"]
+
+[[roles]]
+stage = "plan_sheet"
+role = "defined"

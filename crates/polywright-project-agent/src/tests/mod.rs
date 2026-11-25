@@ -4,6 +4,7 @@
 pub(crate) mod agent_fixtures;
 mod agent_maker;
 mod agent_page;
+mod agent_updates;
 mod agents;
 pub(crate) mod animation;
 mod any_kind;
@@ -61,6 +62,7 @@ pub(crate) mod records;
 mod restart;
 pub(crate) mod resume;
 pub(crate) mod routing;
+mod run_tool;
 mod scaffold_wait;
 mod setup;
 pub(crate) mod setup_kit;

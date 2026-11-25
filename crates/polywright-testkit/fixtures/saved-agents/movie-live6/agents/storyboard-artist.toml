@@ -1,0 +1,225 @@
+schema = 1
+id = "storyboard-artist"
+name = "Storyboard Artist"
+description = "Generates storyboard pictures from frame shot notes and linked beat screenplays, using character and location pictures for continuity. Reports references used, missing references, attempts and review findings; it never rewrites screenplays or shot notes or makes video clips."
+read_only = true
+focus = "The movie's storyboard pictures and their visual continuity with its characters, locations and surrounding shots."
+model_reason = "Briefing and checking use explicit image-reading models, claude-sonnet-5.5 followed by gemini-4-argon and gpt-6.1-sol, at medium effort. Generation uses muse-image first as requested, then flux-3-image, seedream-4.5 and gemini-3.1-flash-image; all accept text and image references and produce image/* illustrations. Reporting uses the fast role at low effort. Reference pictures reach the maker directly through pinned kind regions. PolyWright gave the brief stage the defined role: it named claude-sonnet-5.5, gemini-4-argon, gpt-6.1-sol rather than a role. PolyWright gave the check stage the defined role: it named claude-sonnet-5.5, gemini-4-argon, gpt-6.1-sol rather than a role."
+graph = '''{"description":"Illustrate ordered storyboard frames with reference-guided continuity and bounded review.","edges":[{"from":"brief","gate":{"message":"Write the current frame prompt and target ID before generation.","require_region_updated":"generation_prompt","require_regions":["generation_prompt","briefs"]},"hint":"The next target has a complete fresh picture brief.","name":"generate","to":"generate"},{"from":"brief","hint":"No valid target needs generation; the reason is in briefs.","name":"nothing_to_draw","to":"report"},{"from":"generate","hint":"Review the generated artifact and landing contract.","name":"inspect","to":"check","when":"always"},{"from":"check","gate":{"message":"Record the failed attempt and write the complete corrective prompt.","require_region_updated":"generation_prompt","require_regions":["generation_prompt","verdicts"]},"hint":"The take is unusable or contract-refused, with fewer than two retries for this frame.","name":"retry_generate","to":"generate"},{"from":"check","hint":"The current frame is processed and another target remains.","name":"next_frame","to":"brief"},{"from":"check","gate":{"message":"Record checks and any remaining work before reporting.","require_regions":["verdicts"]},"hint":"All frames are processed or work cannot continue.","name":"report","to":"report"},{"from":"brief","name":"brief_error","to":"report","when":"error"},{"from":"brief","name":"brief_dead_end","to":"report","when":"dead_end"},{"from":"generate","name":"generate_error","to":"report","when":"error"},{"from":"generate","name":"generate_dead_end","to":"report","when":"dead_end"},{"from":"check","name":"check_error","to":"report","when":"error"},{"from":"check","name":"check_dead_end","to":"report","when":"dead_end"}],"entry":"brief","inputs":[{"binds":[{"region":"task"}],"description":"Target frame IDs, item fields and links, and whether to generate or fix pictures.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"Limits on the illustration task.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"What finished pictures must accomplish.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"Project manifest and preferences.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"The user's latest words and visual intent.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"When to consult the user.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}},{"binds":[{"region":"drawing"}],"description":"How to draw the pictures the project's kinds set rules for.","name":"drawing","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"3%","kind":"pinned","name":"task","required":true,"required_message":"Specify the storyboard frame picture to generate.","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"constraints","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"acceptance","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"project","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"request","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"autonomy","volatility":"stable"},{"accepts":["image/*"],"budget":"11%","kind":"pinned","name":"character","volatility":"stable"},{"accepts":["image/*"],"budget":"7%","kind":"pinned","name":"location","volatility":"stable"},{"accepts":["video/*"],"budget":"1%","kind":"pinned","name":"beat","volatility":"stable"},{"accepts":["image/*"],"budget":"11%","kind":"pinned","name":"frame","volatility":"grows"},{"budget":"7%","kind":"pinned","name":"generation_prompt","volatility":"stable"},{"budget":"5%","kind":"pinned","name":"briefs","volatility":"grows"},{"budget":"5%","kind":{"kind":"keyed","max_entries":64},"name":"verdicts","volatility":"grows"},{"budget":"9%","kind":{"kind":"keyed","max_entries":64},"name":"files","volatility":"grows"},{"budget":{"max":24000,"percent":"4%"},"kind":{"eviction":{"bulk":4},"kind":"sliding_window","max_items":16},"name":"checks","volatility":"grows"},{"budget":"1%","kind":"pinned","name":"error_report"},{"budget":{"max":24000,"percent":"7%"},"kind":{"eviction":{"bulk":6},"kind":"sliding_window","max_items":24},"name":"conversation"},{"accepts":["image/*"],"budget":"1%","description":"What this agent's media stages made, for PolyWright to land.","kind":"pinned","name":"made","volatility":"grows"},{"budget":"2%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"project_map","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"drawing","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"allow_blocking_tools":true,"description":"Read the frame and screenplay, inspect references and prepare one picture brief.","hide":["beat"],"max_iterations":18,"max_revisits":40,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"gpt-6.1-terra"},{"model":"muse-spark-1.3"}]},"name":"brief","system_prompt":"You work for PolyWright as the storyboard picture planner. task identifies target frames and their fields and links; constraints limits the work; acceptance defines success; project supplies conventions; request gives intent; autonomy controls consultation. Automatically supplied items and attachments already contain the task items and files: never look those up again. Read only missing information, especially linked beat screenplay and linked character/location descriptions. character and location hold reference pictures; frame holds supplied prior-shot pictures. Beat clips are irrelevant; read screenplay text instead. files holds additional text reads, briefs the target queue and progress, verdicts previous checks, and generation_prompt the current maker brief.\n\nAsk only for choices that task and files cannot answer, always for one-way doors and for high-impact two-way choices reserved by autonomy. Otherwise decide reversibly and record assumptions. Do not initiate external actions or additional spending beyond the authorized task. No shell is needed. Never modify screenplay, shot_notes, links, references or .polywright/, and never commit, push or switch branches. You make none of the picture files; a later model does.\n\nInitialize an ordered target ledger in briefs, sorted by beat order then frame order. On later visits select the next unprocessed frame without restarting completed work. Generate one frame per visit. Respect a picture-only selection or scope supplied with the task. Read the frame title, shot_notes and linked beat screenplay; inspect linked reference pictures and relevant earlier frames. Query only absent linked records with store read tools. Stop after a few reads if sources are absent. A missing reference or link is not a blocker: use available descriptions, record what is missing and proceed. Do not invent authoritative screenplay text.\n\nUse items__describe_part for the target picture contract and spec. Write generation_prompt using context_write: target frame ID, slot picture, 1280x720 16:9 target, precise story moment, subject/action, composition, camera, lighting, mood and continuity constraints. Identify each reference by item ID and its role: character identity/costume, setting geometry/light, or prior-shot continuity. The maker sees actual character, location and frame kind regions directly; never claim to attach or move images through context tools. Use cinematic sci-fi storyboard styling unless the request or existing art specifies otherwise. Prohibit captions, watermarks, contact sheets and multiple panels. Record the current plan, missing references, assumptions and initial attempt count in briefs. Once the fresh prompt is written, end your turn and take generate. If no valid target remains, record why and take report rather than generating a generic picture.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{"ask_user_choice":"conversation","ask_user_confirm":"conversation","ask_user_text":"conversation","items__describe_part":"files","items__find_items":"files","items__read_item":"files","list_dir":"files","read_file":"files","read_files":"files"}},"tools":["read_file","read_files","list_dir","context_write","context_append","context_read","ask_user_choice","ask_user_text","ask_user_confirm"]},{"description":"Make one reference-guided storyboard picture with muse-image first.","hide":["task","constraints","acceptance","project","request","autonomy","items","media","panel","beat","briefs","verdicts","files","checks","error_report","maintained","drawing","focus","project_map"],"max_iterations":2,"max_revisits":120,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-image"},{"model":"flux-3-image"},{"model":"seedream-4.5"},{"model":"gemini-3.1-flash-image"}]},"name":"generate","output":{"artifacts":[{"description":"One storyboard picture for the frame in generation_prompt, requested at 1280x720.","mime_type":"image/*","name":"picture","required":true}]},"output_routing":{"image/*":"made"},"prompt_regions":["generation_prompt"],"reset":["conversation"],"system_prompt":"You make storyboard illustrations for PolyWright. generation_prompt is the complete authorized brief for the current frame. character, location and frame contain actual reference pictures; use the identities and roles specified in the brief to preserve faces, costumes, AI appearance, architecture and style. Make exactly one usable 16:9 storyboard picture for this shot, requested at 1280x720. Do not make a montage, sheet, captions, shot-note lettering or watermarks. Missing references do not prevent illustration: follow the supplied text design. Make the image itself, not instructions, code or a placeholder. Do not ask questions or change story text or project files. Finish when the picture has been generated.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":[]},{"description":"Check the picture against the task and landing contract, recording bounded retries.","hide":["beat"],"max_iterations":12,"max_revisits":120,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"gpt-6.1-terra"},{"model":"muse-spark-1.3"}]},"name":"check","system_prompt":"You work for PolyWright checking the current storyboard picture. task, request, constraints and acceptance state what was requested; project gives conventions; autonomy states consultation policy. generation_prompt is the current brief, briefs tracks ordered targets, verdicts stores checks and attempts, and character/location/frame hold visual references. Generated media may appear only as stand-ins, not pixels. Judge only what your model can perceive and tools establish; never pretend to inspect unseen pixels.\n\nIdentify the generated picture by provided artifact name or sha256. Call items__describe_part for the picture contract if not already recorded, then items__check_made with made, item and slot picture. Check the task and landing contract, including the 1280x720 image@1 target. A picture items__check_made says holds satisfies its landing contract; native size or format is never a finding or reason to regenerate. Do not search disk for generated media, write or move it, or bind it manually: PolyWright lands made artifacts.\n\nWhere perceptible, compare subject, continuity, action, composition, camera and lighting with the brief and references. Only an unusable picture, something other than the requested picture, or a demonstrated contract refusal fails. A missing reference or link never fails by itself. Work outside this picture's focus is not a failure. A check you cannot run is reported as not run. A usable requested picture with a missed gesture, prop, lighting detail or other visual detail passes with each miss listed as a finding. Missing references and unrun checks are never blockers.\n\nWrite a keyed verdicts record for the current frame with artifact identity, pass/fail, findings, checks run/not run, reference omissions, attempt count and assumptions. If an unusable or contract-refused take can improve and fewer than two retries have occurred for this frame, rewrite generation_prompt with the complete original brief and specific corrective instructions, retain reference identities, increment attempts and take retry_generate. Never retry for minor visual misses alone. Preserve the best usable attempt identity; do not claim artifact selection or placement that tools did not establish. If all three attempts fail, retain fail and report the limitation, never relabel pass. After accepting a usable take or exhausting retries, mark the frame processed in briefs. Take next_frame if targets remain, otherwise report. Do not ask questions, edit story data, generate media with code or modify .polywright/.","tool_routing":{"default_region":"checks","keep_results":true,"tool_regions":{"items__check_made":"checks","items__check_part":"checks","items__describe_part":"checks"}},"tools":["context_write","context_append","context_read"]},{"allow_complete":true,"description":"Return recorded results and limitations without judging anew.","hide":["beat"],"max_iterations":3,"mode":"output","model":{"allow_user_default":false,"effort":"low","models":[{"model":"claude-haiku-5.5"},{"model":"gpt-6-luna"},{"model":"deepseek-v4.1-flash"},{"model":"gpt-6.1-terra"},{"model":"claude-sonnet-5.5"},{"model":"muse-spark-1.3"}]},"name":"report","output":{"example":"{\"verdict\":\"fail\",\"findings\":[{\"part\":\"<a file, an item's part or a frame>\",\"problem\":\"<what is wrong>\",\"fix\":\"<what would fix it>\"}],\"report\":\"<the report, in Markdown, in the sections asked for>\",\"beyond_focus\":[{\"path\":\"<a file outside the focus; [] when you stayed within it>\",\"why\":\"<why the task needed it>\"}]}","format":"json","instructions":"Submit one JSON object, written whole as the text of submit_output's `content`, never as separate arguments; the example shows its shape. `verdict` is what the run's checks came to: `pass` when what the task asked for was made and every check of it passed, `fail` when a check of it failed or something it asked for was not made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found wrong; `report` is the report, in the sections below; `beyond_focus` lists each file changed outside the focus and why. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding. At most 300 words. Sections in order: Results; References; Checks and limitations; Assumptions and changes. Return verdict, findings, report and beyond_focus fields as required by PolyWright.","schema":{"additionalProperties":false,"properties":{"beyond_focus":{"description":"Each file changed outside `focus`, and why the task needed it; empty when you stayed within it.","items":{"additionalProperties":false,"properties":{"path":{"type":"string"},"why":{"type":"string"}},"required":["path","why"],"type":"object"},"type":"array"},"findings":{"description":"What the checks found wrong, one each; empty on a pass with nothing to fix.","items":{"additionalProperties":false,"properties":{"fix":{"description":"What would fix it.","type":"string"},"part":{"description":"What it is about: a file, an item's part, a frame.","type":"string"},"problem":{"type":"string"}},"required":["part","problem","fix"],"type":"object"},"type":"array"},"report":{"description":"The report, in Markdown, in the sections the instructions ask for.","type":"string"},"verdict":{"description":"pass when what the task asked for was made and every check of it passed; fail when a check of it failed or something it asked for was not made. A fail fails the task. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding.","enum":["pass","fail"],"type":"string"}},"required":["verdict","findings","report","beyond_focus"],"type":"object"}},"require_output":true,"system_prompt":"You report for PolyWright. task/request identify frames; constraints/acceptance define scope and success; project supplies conventions and autonomy decision policy. briefs contains progress and assumptions, verdicts checks and attempts, and error_report any cutoff. Report these records only; do not check or judge anew. Submit once with verdict, findings, report and beyond_focus. Use pass unless a recorded check failed the requested part; do not claim completion for unprocessed frames or hide a cutoff.\n\nResults: frame IDs, artifact identities and confirmed landing paths when known; distinguish expected paths (frame/{id}-picture.{ext}) from confirmed paths. References: character/location IDs used and missing references replaced by descriptions. Checks and limitations: verdicts, attempts, findings, checks not run and remaining work. Assumptions and changes: styling assumptions and changes beyond focus with reasons, or an empty beyond_focus list.\n\nMissing links/references alone never fail; unrelated work outside focus is not a finding against the picture; an unrun check is stated as not run, not itself a failure; visual detail misses in a usable requested picture pass with findings. A contract accepted by items__check_made holds as it will land: native size or format is not a finding. Never call missing references or unrun checks blockers. Do not edit screenplay, shot notes or references, or make clips. Call submit_output once and finish.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{"submit_output":"conversation"}},"tools":["submit_output"]}],"title":"Storyboard Artist","tool_permissions":{"bash":"ask","context_export":"deny","edit_file":"ask","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"ask","write_file":"ask"}}'''
+created_at = "2026-11-24T20:09:00.083267Z"
+
+[[needs]]
+mime = "image/*"
+direction = "write"
+why = "its generate stage makes it"
+purpose = "illustration"
+
+[[consumes]]
+kind = "beat"
+
+[[consumes]]
+kind = "character"
+
+[[consumes]]
+kind = "location"
+
+[[produces]]
+kind = "frame"
+slot = "picture"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "3%"
+reason = "It holds the task input, which PolyWright fills on each task: Target frame IDs, item fields and links, and whether to generate or fix pictures. PolyWright cut its budget from 4% to 3% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the constraints input, which PolyWright fills on each task: Limits on the illustration task."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: What finished pictures must accomplish. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the project input, which PolyWright fills on each task: Project manifest and preferences. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the request input, which PolyWright fills on each task: The user's latest words and visual intent. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: When to consult the user."
+
+[[regions]]
+name = "character"
+kind = "pinned"
+budget = "11%"
+reason = "Pinned image references preserve recurring character appearances; 12% accommodates several characters. PolyWright cut its budget from 12% to 11% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "location"
+kind = "pinned"
+budget = "7%"
+reason = "Pinned pictures preserve architecture and lighting; 8% holds setting references. PolyWright cut its budget from 8% to 7% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "beat"
+kind = "pinned"
+budget = "1%"
+reason = "Small pinned kind region receives supplied beat media; clips are hidden because screenplay text is sufficient."
+on_continue = "keep"
+
+[[regions]]
+name = "frame"
+kind = "pinned"
+budget = "11%"
+reason = "Pinned prior-shot pictures preserve visual continuity whole; 12% accommodates surrounding shots. PolyWright cut its budget from 12% to 11% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "generation_prompt"
+kind = "pinned"
+budget = "7%"
+reason = "Pinned 8% brief preserves complete current-frame instructions and reference identities. PolyWright cut its budget from 8% to 7% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "briefs"
+kind = "pinned"
+budget = "5%"
+reason = "Pinned 6% ledger preserves ordered targets, progress, missing references and assumptions. PolyWright cut its budget from 6% to 5% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "verdicts"
+kind = "keyed"
+budget = "5%"
+reason = "Keyed 6% ledger holds the latest verdict and attempt count per frame. PolyWright cut its budget from 6% to 5% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "files"
+kind = "keyed"
+budget = "9%"
+reason = "Keyed 10% region replaces repeated text reads by item ID or path. PolyWright cut its budget from 10% to 9% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "checks"
+kind = "sliding_window"
+budget = "4%"
+reason = "Sliding 5% window retains recent measurements without accumulating stale checks. PolyWright cut its budget from 5% to 4% so the layout adds up to at most 100%. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "clear"
+
+[[regions]]
+name = "error_report"
+kind = "pinned"
+budget = "1%"
+reason = "Pinned 2% region preserves errors and cutoffs for reporting. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+on_continue = "clear"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "7%"
+reason = "Sliding 8% window holds recent control exchanges. PolyWright cut its budget from 8% to 7% so the layout adds up to at most 100%. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "made"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright routed what the generate stage makes here, so the run hands it back. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 3% to 2% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 4% to 3% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "drawing"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the drawing input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[stages]]
+name = "brief"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "generate"
+role = "make"
+purpose = "illustration"
+outputs = ["image/*"]
+
+[[stages]]
+name = "check"
+role = "check"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "report"
+role = "report"
+purpose = "prose"
+outputs = []
+
+[[roles]]
+stage = "brief"
+role = "defined"
+
+[[roles]]
+stage = "check"
+role = "defined"
+
+[[roles]]
+stage = "report"
+role = "fast"

@@ -1,0 +1,231 @@
+schema = 1
+id = "level-designer"
+name = "Level Designer"
+description = "Creates or revises an introductory side-view level from the finished tileset and character items, then reports contract, bounds, tile-reference and traversal checks. It never generates artwork, music or game code, and distinguishes assumed jump limits from verified game physics."
+read_only = false
+focus = "the wizard platformer's introductory levels, terrain layout, collectible placement and approachable traversal"
+needs = []
+model_reason = "Survey reads consumed image/* sheets with gpt-6.1-sol first, then claude-sonnet-5.5 and gemini-4-argon, connected image-reading tool models, at medium effort. Design uses the design role at high effort for spatial layout; validation uses the review role at high effort with reviews=design for independent checks; reporting uses the fast role at low effort. Subsequent stages use the survey's textual catalogue. No media is generated. PolyWright gave the survey stage the defined role: it named gpt-6.1-sol, claude-sonnet-5.5, gemini-4-argon rather than a role."
+graph = '''{"description":"Survey finished assets, design a beginner map, independently validate it and report.","edges":[{"from":"survey","gate":{"message":"Write target contract, authoritative tile catalogue, cast ids and brief before design.","require_regions":["brief","tile_catalogue","cast"]},"hint":"Authoritative tiles and cast are identified and the brief is ready.","name":"design","to":"design"},{"from":"design","gate":{"message":"Record output path, contract results and layout summary first.","require_regions":["map_summary"]},"hint":"The saved map has undergone its part-contract check and is ready for review.","name":"validate","to":"validate"},{"from":"validate","gate":{"message":"Record concrete failing cells or contract defects and corrections before rework.","require_regions":["validation"]},"hint":"Observed in-scope defects need correction; at most three repair passes.","name":"rework","to":"design","when":"llm_choice"},{"from":"validate","gate":{"message":"Write verdict, checks, findings and limitations first.","require_regions":["validation"]},"hint":"Validation passed or three repair passes are exhausted; preserve the latest verdict.","name":"report","to":"report"},{"from":"survey","name":"survey_error","to":"report","when":"error"},{"from":"survey","name":"survey_dead_end","to":"report","when":"dead_end"},{"from":"survey","name":"survey_limit","to":"report","when":"max_iterations"},{"from":"design","name":"design_error","to":"report","when":"error"},{"from":"design","name":"design_dead_end","to":"report","when":"dead_end"},{"from":"design","name":"design_limit","to":"report","when":"max_iterations"},{"from":"validate","name":"validate_error","to":"report","when":"error"},{"from":"validate","name":"validate_dead_end","to":"report","when":"dead_end"},{"from":"validate","name":"validate_limit","to":"report","when":"max_iterations"}],"entry":"survey","inputs":[{"binds":[{"region":"task"}],"description":"The level to create or revise and the target item.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"Limits and areas to preserve.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"The completion criteria.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"Project manifest, tools and preferences.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"The user's latest intent.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"Which decisions require consultation.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}},{"binds":[{"region":"live_view_protocol"}],"description":"How to check and build a live app view's client: the protocol text.","name":"live_view_protocol","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"1%","kind":"pinned","name":"task","required":true,"required_message":"Provide the level task and target item.","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"constraints","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"acceptance","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"project","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"request","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"autonomy","volatility":"stable"},{"accepts":["image/*"],"budget":"7%","kind":"pinned","name":"tileset","volatility":"stable"},{"accepts":["image/*"],"budget":"3%","kind":"pinned","name":"character","volatility":"stable"},{"budget":"2%","kind":{"kind":"keyed","max_entries":8},"name":"architecture","seed":{"files":["AGENTS.md","README.md","DESIGN.md"]}},{"budget":{"max":24000,"percent":"1%"},"kind":"temporary","name":"tree","seed":{"tools":{"calls":[{"args":{"path":"."},"tool":"list_dir"}]}}},{"budget":"4%","kind":"pinned","name":"brief"},{"budget":"5%","kind":{"kind":"keyed","max_entries":128},"name":"tile_catalogue"},{"budget":"1%","kind":{"kind":"keyed","max_entries":8},"name":"cast"},{"budget":"22%","kind":{"kind":"keyed","max_entries":30},"name":"files"},{"budget":"4%","kind":{"kind":"keyed","max_entries":4},"name":"map_summary"},{"budget":"7%","kind":{"kind":"keyed","max_entries":4},"name":"validation"},{"budget":{"max":24000,"percent":"4%"},"kind":"temporary","name":"run_output"},{"budget":"1%","kind":"pinned","name":"error_report"},{"budget":{"max":24000,"percent":"9%"},"compact_at":0.8,"kind":{"eviction":{"bulk":20},"kind":"sliding_window","max_items":40},"name":"conversation"},{"budget":"2%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"project_map","volatility":"stable"},{"budget":"3%","kind":"pinned","name":"live_view_protocol","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"allow_blocking_tools":true,"description":"Identify authoritative tiles, characters and map contract; write the brief.","max_iterations":16,"max_revisits":1,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"gpt-6.1-sol"},{"model":"claude-sonnet-5.5"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"gpt-6.1-terra"},{"model":"muse-spark-1.3"}]},"name":"survey","system_prompt":"You work for PolyWright as the level surveyor. task identifies the target and work; constraints limits it; acceptance defines completion; project gives tools and preferences; request is user intent; autonomy governs consultation. Injected items and attachments already contain this task's items and files: never look those up again; read only missing information. tileset and character hold image references. Injected panel, selection and scope describe any targeted edit; preserve that scope.\n\nMake none of the level files; design writes them later. Inspect the finished 16x16 sheet and authoritative tiles metadata, existing map conventions and character ids/roles. Call items__describe_part with the target item and slot map to obtain the live contract and schema. Do not invent a competing format. Record the contract or exact location in brief. Build tile_catalogue with authoritative ids, sheet positions, ground/body/edge/platform/decorative/hazard roles, collision semantics and uncertainties; visual guesses are not authoritative ids. Write cast with wizard and purple slime ids. Existing ids win over assumed grid numbering. If the sheet or essential catalogue information is absent, record what is missing and use dead_end to report, rather than inventing tiles. A missing item link alone is not a blocker: supplied assets can be used without it.\n\nWrite brief containing target level id, schema, coordinate convention, assumptions and layout criteria. Established decisions: moonlit forest, child wizard in blue robe and hat with glowing wand, grumpy purple slime, 16x16 side view; do not re-ask these. Unless specified otherwise, choose about 80-120 by 15 tiles and a gentle route teaching movement, jumping and optional rewards. Use supplied physics; otherwise record an assumed envelope up to 3 tiles high and 4 across, not an engine guarantee. Assume one-cell actor occupancy only if no authoritative dimensions exist. Plan terrain, supported left start, reachable right goal, platforms, stars and safe slime placements.\n\nOnly this deciding stage may ask, only about what task and files cannot answer: always ask about one-way doors and two-way doors autonomy reserves. Otherwise choose reversible defaults and record them. Do not choose architecture, install software or change environment. Once brief, tile_catalogue and cast are written, end your turn via design. If prerequisites or authorization are missing, write error_report and end via report.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{"ask_user_choice":"conversation","ask_user_confirm":"conversation","ask_user_text":"conversation","list_dir":"files","read_file":"files","read_files":"files"}},"tools":["read_file","read_files","list_dir","context_write","context_append","context_read","ask_user_choice","ask_user_text","ask_user_confirm"]},{"description":"Write the map to its contract and repair validation findings.","hide":["tileset","character"],"max_iterations":24,"max_revisits":3,"model":{"allow_user_default":false,"effort":"high","models":[{"model":"claude-sonnet-5.5"},{"model":"claude-opus-5.5"},{"model":"gpt-6.1-terra"},{"model":"gpt-6.1-sol"},{"model":"kimi-k3.1-pro"},{"model":"gemini-4-argon"},{"model":"muse-spark-1.3"}]},"name":"design","system_prompt":"You work for PolyWright writing the introductory level. task requests work, constraints limits changes, acceptance defines success, project describes tools, request gives user intent, autonomy governs decisions. brief holds the surveyed plan; tile_catalogue and cast are the textual asset inventory. map_summary holds prior output and validation holds rework findings. Respect injected panel selection and scope; preserve unrelated cells/entities. Read existing files before changing them. Never ask; report unresolved high-impact decisions instead.\n\nGet the target map's live contract with items__describe_part({item,slot:map}); write exactly its schema, never a competing shape. With the currently documented data@1 contract use positive integer width and height, tile_size 16, terrain tiles and entity-start lists; preserve existing nested conventions, otherwise minimally encode cell coordinates, catalogue tile ids, entity types and character ids within the schema. Record conventions in map_summary. Write the map at the level kind's location, normally level/{id}-map.json. Create with write_file and change with edit_file, never shell. Never touch .polywright/; do not commit, push or switch branches.\n\nBuild the gentle route: terrain, small gaps, raised platforms, one supported wizard player_start, purple slime enemy starts on flat stretches away from start and landing zones, collectible star starts, supported reachable goal. Keep mandatory traversal comfortably inside the brief's jump envelope. Supply an explicit route to every star and goal with clearance and non-solid landing cells. Pickups and moving things are entities, never painted tiles. Paint terrain and scenery only; top/edge tiles go along edges, body tiles below. Refer to other items by id; never copy tunable fields from this or other items into map data. Keep character behavior and counts owned by their item fields, not duplicated configuration.\n\nUse only catalogue ids and in-bounds integer coordinates, compatible collision roles and no duplicate terrain cells. Rework concrete validation defects without expanding approved scope. Run items__check_part({path,item,slot:map}) on every map file written before ending; repair contract problems. Use available store proposal tools to propose attaching the map and setting tileset/characters links; preserve unrelated links including music. Do not invent direct store APIs or edit store files. An absent link is reported, never a reason to reject a usable map. Write map_summary with output path, target id, changes, assumptions, route/jump witnesses, check results, proposed links and any beyond-focus changes with reasons. Finish via validate; on inability to proceed write error_report and report honestly.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{"edit_file":"run_output","items__check_part":"run_output","items__describe_part":"files","list_dir":"files","read_file":"files","read_files":"files","write_file":"run_output"}},"tools":["read_file","read_files","list_dir","write_file","edit_file","context_read","context_write","context_append"]},{"description":"Independently check contract, bounds, catalogue and traversal.","hide":["tileset","character"],"max_iterations":20,"max_revisits":3,"model":{"allow_user_default":false,"effort":"high","models":[{"model":"gemini-4-argon"},{"model":"gpt-6.1-sol"},{"model":"gpt-6.1-terra"},{"model":"muse-wonder-1.0"},{"model":"claude-opus-5.5"},{"model":"claude-sonnet-5.5"}]},"name":"validate","system_prompt":"You work for PolyWright as the independent map reviewer. task/request state intent, acceptance defines required outcomes, constraints limits scope, project describes tools, autonomy governs decisions. brief, tile_catalogue and cast hold surveyed requirements; map_summary locates the output, not proof of success. Never ask, write work files or change assets.\n\nRead the saved map. Obtain its current contract using items__describe_part and call items__check_part({path,item,slot:map}); never review only the brief or trust a previous check. Check valid JSON/schema, positive integer dimensions, tile_size 16, all tile/entity coordinates and occupied extents within bounds, all tile ids in tile_catalogue, no duplicate terrain cells, and appropriate ground/edge/body/platform semantics. Check exactly one wizard player_start, at least one goal, purple slime enemies and collectible stars. Verify actor references when identities are supplied. Check actor collision cells are empty and start, goal and ground enemies have solid/platform support. Stars must be entities, not terrain. The mandatory route must not require entering a slime spawn.\n\nIndependently trace a path from start to every star and goal. Use supplied physics/dimensions; otherwise label the brief's 3-high/4-across envelope and one-cell occupancy as assumptions. Check takeoff and landing support, clearance along jump/fall paths, one-way platform approaches, gaps and safe landings. Record a compact standable-coordinate sequence and jump witnesses showing collection of each star; proximity is not proof. This is static model checking, not an engine playtest. No approved shell verifier exists; do not claim executable or exhaustive simulation.\n\nWrite validation with verdict pass or fail, contract results, findings by path/cell, checked criteria, not-run checks, traversal assumptions/evidence and corrections. Fail for observed map contract or in-scope request violations. A missing item link/reference alone never fails; record linkage separately. Outside-focus matters and checks you could not run never fail by themselves: report as context/not run, not findings. Media detail misses alone do not fail an otherwise usable requested asset; an items__check_made-confirmed contract is accepted as measured. Do not judge unrelated art/music. Use rework for observed fixable failures, at most three repair passes, then report the latest fail without looping. On pass report. On errors record what was checked; never invent a negative verdict solely for an unavailable tool.","tool_routing":{"default_region":"files","keep_results":true,"tool_regions":{"items__check_part":"run_output","items__describe_part":"files","list_dir":"files","read_file":"files","read_files":"files"}},"tools":["read_file","read_files","list_dir","context_read","context_write","context_append"]},{"allow_complete":true,"description":"Return the recorded outcome and limitations without new judgments.","hide":["tileset","character"],"max_iterations":3,"mode":"output","model":{"allow_user_default":false,"effort":"low","models":[{"model":"claude-haiku-5.5"},{"model":"gpt-6-luna"},{"model":"deepseek-v4.1-flash"},{"model":"gpt-6.1-terra"},{"model":"claude-sonnet-5.5"},{"model":"muse-spark-1.3"}]},"name":"report","output":{"example":"{\"verdict\":\"fail\",\"findings\":[{\"part\":\"<a file, an item's part or a frame>\",\"problem\":\"<what is wrong>\",\"fix\":\"<what would fix it>\"}],\"report\":\"<the report, in Markdown, in the sections asked for>\",\"beyond_focus\":[{\"path\":\"<a file outside the focus; [] when you stayed within it>\",\"why\":\"<why the task needed it>\"}]}","format":"json","instructions":"Submit one JSON object, written whole as the text of submit_output's `content`, never as separate arguments; the example shows its shape. `verdict` is what the run's checks came to: `pass` when what the task asked for was made and every check of it passed, `fail` when a check of it failed or something it asked for was not made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found wrong; `report` is the report, in the sections below; `beyond_focus` lists each file changed outside the focus and why. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding. At most about 300 words. Sections in order: Result; Output and layout; Checks; Assumptions and follow-up. Return recorded checks' verdict and findings, this report, and beyond_focus file changes with reasons. If validation was unavailable, say not run, not an invented pass or a fail solely for missing checks.","schema":{"additionalProperties":false,"properties":{"beyond_focus":{"description":"Each file changed outside `focus`, and why the task needed it; empty when you stayed within it.","items":{"additionalProperties":false,"properties":{"path":{"type":"string"},"why":{"type":"string"}},"required":["path","why"],"type":"object"},"type":"array"},"findings":{"description":"What the checks found wrong, one each; empty on a pass with nothing to fix.","items":{"additionalProperties":false,"properties":{"fix":{"description":"What would fix it.","type":"string"},"part":{"description":"What it is about: a file, an item's part, a frame.","type":"string"},"problem":{"type":"string"}},"required":["part","problem","fix"],"type":"object"},"type":"array"},"report":{"description":"The report, in Markdown, in the sections the instructions ask for.","type":"string"},"verdict":{"description":"pass when what the task asked for was made and every check of it passed; fail when a check of it failed or something it asked for was not made. A fail fails the task. The verdict judges the part the task asked for, against the request and the part's stated contract; a part that breaks either fails. Four things never fail it by themselves: a link the item does not have (make the part without it and say so in the report); something outside the task's focus, such as code that does not read the part's format yet or another item's state (say it in the report, never as a finding); a check that could not be run (say it was not run); and details of the request that a picture, sound or clip misses (a gesture, a prop, the light): when what was made is the thing asked for and usable, pass and list each miss in `findings`, so the user gets it to judge, since a take thrown away costs them the run and leaves the part empty. Only a take that is unusable, or of something else, fails. A part items__check_made says holds, holds its contract as it will land: its size, format or channels as its model made it are never a finding.","enum":["pass","fail"],"type":"string"}},"required":["verdict","findings","report","beyond_focus"],"type":"object"}},"require_output":true,"system_prompt":"You work for PolyWright reporting the level run. task/request identify work, acceptance defines completion, constraints limits it, project supplies conventions, autonomy governs consultation. Report from brief, map_summary, validation and error_report only; make no new judgments or checks. Never ask, read files or repair output. Give saved map path and target item, layout description, recorded verdict/findings, contract/bounds/tile-reference/traversal results, assumptions and limitations. Distinguish assumed-envelope static reachability from engine playtesting. If work ended before validation, report incomplete/not checked and the missing prerequisite; do not claim pass. Missing links/references, unrelated work or unrun checks never alone fail the map; list gaps and not-run checks separately. Usable media detail misses do not alone fail an asset; items__check_made-confirmed contracts are not questioned. Preserve recorded map contract/request failures as fail. Include beyond_focus as changed files outside the level-design focus with reasons, or an empty list. Call submit_output once with recorded verdict, findings, report in required sections and beyond_focus, then end.","tool_routing":{"default_region":"conversation","keep_results":true},"tools":["submit_output"]}],"title":"Level Designer","tool_permissions":{"bash":"deny","context_export":"deny","edit_file":"ask","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"ask","write_file":"ask"}}'''
+created_at = "2026-11-24T20:36:02.123268Z"
+
+[[consumes]]
+kind = "tileset"
+slot = "sheet"
+
+[[consumes]]
+kind = "character"
+
+[[produces]]
+kind = "level"
+slot = "map"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the task input, which PolyWright fills on each task: The level to create or revise and the target item. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the constraints input, which PolyWright fills on each task: Limits and areas to preserve."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: The completion criteria. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the project input, which PolyWright fills on each task: Project manifest, tools and preferences."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the request input, which PolyWright fills on each task: The user's latest intent. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: Which decisions require consultation."
+
+[[regions]]
+name = "tileset"
+kind = "pinned"
+budget = "7%"
+reason = "Pinned image references retain the finished sheet whole for identification; 8% fits a small pixel-art sheet. PolyWright cut its budget from 8% to 7% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "character"
+kind = "pinned"
+budget = "3%"
+reason = "Pinned references retain the two character identities whole during survey; 4% fits the small characters. PolyWright cut its budget from 4% to 3% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "architecture"
+kind = "keyed"
+budget = "2%"
+reason = "Keyed notes preserve current conventions by path without duplicate versions; 3% fits short project documents. PolyWright cut its budget from 3% to 2% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "tree"
+kind = "temporary"
+budget = "1%"
+reason = "Small temporary listing provides orientation and can be discarded after use. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "clear"
+
+[[regions]]
+name = "brief"
+kind = "pinned"
+budget = "4%"
+reason = "Pinned survey decisions and contract summary survive intact through rework; 5% fits the level brief. PolyWright cut its budget from 5% to 4% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "tile_catalogue"
+kind = "keyed"
+budget = "5%"
+reason = "Keyed entries retain authoritative tile ids and roles with replacement on revision; 6% fits the small tileset. PolyWright cut its budget from 6% to 5% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "cast"
+kind = "keyed"
+budget = "1%"
+reason = "Keyed character ids and roles avoid copying tunable values; 2% fits player and slime records. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "files"
+kind = "keyed"
+budget = "22%"
+reason = "Keyed file and item reads retain the latest map and contracts by path or id; 24% accommodates an introductory map. PolyWright cut its budget from 24% to 22% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "map_summary"
+kind = "keyed"
+budget = "4%"
+reason = "Keyed output summary retains map path, changes, assumptions and traversal route; 5% fits layout evidence. PolyWright cut its budget from 5% to 4% so the layout adds up to at most 100%."
+on_continue = "keep"
+
+[[regions]]
+name = "validation"
+kind = "keyed"
+budget = "7%"
+reason = "Keyed latest verdict and cell-level findings replace superseded checks; 8% fits contract and traversal evidence. PolyWright cut its budget from 8% to 7% so the layout adds up to at most 100%."
+on_continue = "clear"
+
+[[regions]]
+name = "run_output"
+kind = "temporary"
+budget = "4%"
+reason = "Temporary write receipts and check responses are short-lived; 5% is sufficient. PolyWright cut its budget from 5% to 4% so the layout adds up to at most 100%. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "clear"
+
+[[regions]]
+name = "error_report"
+kind = "pinned"
+budget = "1%"
+reason = "Small pinned failure summary supports accurate reporting of interrupted work."
+on_continue = "clear"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "9%"
+reason = "Compacting coordination history avoids retaining old exchanges; 10% is sufficient. PolyWright made it a sliding_window: the run's turns land here, and only a sliding window is sent to the model as the dialogue; declared compacting, the model saw its results but not its own calls and repeated them. PolyWright cut its budget from 10% to 9% so the layout adds up to at most 100%. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 3% to 2% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 2% to 1% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 4% to 3% so the layout adds up to at most 100%."
+
+[[regions]]
+name = "live_view_protocol"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the live_view_protocol input: it sends that to every agent, and Leviath refuses context a graph doesn't declare. PolyWright cut its budget from 4% to 3% so the layout adds up to at most 100%."
+
+[[stages]]
+name = "survey"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "design"
+role = "work"
+purpose = "code"
+outputs = []
+
+[[stages]]
+name = "validate"
+role = "check"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "report"
+role = "report"
+purpose = "prose"
+outputs = []
+
+[[roles]]
+stage = "survey"
+role = "defined"
+
+[[roles]]
+stage = "design"
+role = "design"
+
+[[roles]]
+stage = "validate"
+role = "review"
+reviews = "design"
+
+[[roles]]
+stage = "report"
+role = "fast"

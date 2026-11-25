@@ -146,7 +146,7 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     assert!(!is_error);
     assert!(text.starts_with("Saved it as an assumption, as the user's autonomy setting allows: the specialist \"Mesh checker\" is saved"), "{text}");
     assert!(
-        text.contains("dispatch_specialist and the id \"mesh-checker\""),
+        text.contains("Run it with run and the agent \"mesh-checker\""),
         "{text}"
     );
     // Both stages keep their declared model list. The caller is told that

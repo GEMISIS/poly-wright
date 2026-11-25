@@ -23,6 +23,7 @@ mod jobs;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
+mod run;
 mod set_kind;
 mod set_panel;
 mod stages;
@@ -32,6 +33,7 @@ use dispatch::dispatch_specialist;
 use first_step::propose_structure;
 use jobs::run_job;
 use model::{find_items, merge_items, place_output};
+use run::run_agent;
 use stages::stage_decls;
 
 /// `Door`, as serde writes it.
@@ -115,6 +117,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         ask_user(),
         record_assumption(),
         dispatch_specialist(specialists),
+        run_agent(),
         follow_up_task(specialists),
         task_status(),
         message_task(),

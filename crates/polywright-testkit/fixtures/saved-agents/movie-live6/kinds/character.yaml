@@ -1,0 +1,35 @@
+id: character
+name: Character
+description: A recurring character or AI presence in the movie, with a visual reference.
+fields:
+  properties:
+    description:
+      format: textarea
+      type: string
+    name:
+      type: string
+  type: object
+  x-order:
+    - name
+    - description
+    - reference
+  x-pieces:
+    description:
+      shown:
+        component: text.area
+    reference:
+      shown:
+        component: image
+parts:
+  - name: reference
+    accepts:
+      - "image/*"
+    many: false
+    description: Visual reference used to keep this character consistent across storyboard frames.
+    contract: "image@1"
+    spec:
+      height: 1024
+      width: 1536
+layout:
+  folder: character
+  file: "{id}-{slot}.{ext}"

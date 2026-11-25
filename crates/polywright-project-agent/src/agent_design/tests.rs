@@ -216,13 +216,13 @@ image = "frame.picture"
     .unwrap();
     assert_eq!(
         hooked_words(&hookup),
-        "It is a hookup of the block polywright-make-image: give it one frame item in `target`, \
+        "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
          and it reads frame.cast.portrait, frame.shot and lands its file on frame.picture."
     );
     hookup.inputs.clear();
     assert_eq!(
         hooked_words(&hookup),
-        "It is a hookup of the block polywright-make-image: give it one frame item in `target`, \
+        "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
          and it reads the words it is started with and lands its file on frame.picture."
     );
 }

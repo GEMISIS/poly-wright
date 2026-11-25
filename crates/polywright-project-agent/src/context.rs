@@ -333,6 +333,16 @@ pub(crate) fn dispatchable(tools: &[ToolSpec], ids: &[String]) -> Vec<ToolSpec> 
     for names in names {
         names.extend(ids.iter().map(|id| serde_json::Value::String(id.clone())));
     }
+    // run names the project's own agents alone, and is left out while
+    // there are none.
+    let run = polywright_backend::tools::RUN;
+    tools.retain(|tool| tool.name != run || !ids.is_empty());
+    for tool in tools.iter_mut().filter(|tool| tool.name == run) {
+        let named = serde_json::json!(ids);
+        let properties = &mut tool.parameters["properties"];
+        properties["agent"]["enum"] = named.clone();
+        properties["then"]["items"]["properties"]["agent"]["enum"] = named;
+    }
     tools
 }
 

@@ -1136,6 +1136,49 @@ fn memory_agent_blueprints_go_with_their_agent() {
 }
 
 #[test]
+fn an_old_agent_is_kept_apart_from_the_agents_and_forgotten_on_its_own() {
+    let _trace = tracing_guard();
+    let (_temp, store) = initialized();
+    assert_eq!(store.load_old_agents().unwrap(), vec![]);
+    store.save_specialist(&specialist("old")).unwrap();
+    store.keep_old_agent(&specialist("old")).unwrap();
+    store.keep_old_agent(&specialist("alpha")).unwrap();
+    store.save_hookup(&hookup("old")).unwrap();
+    let dir = store.dir().join(OLD_AGENTS_DIR);
+    // A hookup, or a file that is no agent, is never taken for one kept.
+    std::fs::write(dir.join("hooked.toml"), hookup("hooked").to_toml()).unwrap();
+    std::fs::write(dir.join("broken.toml"), "schema = 2").unwrap();
+    assert_eq!(
+        store.load_old_agents().unwrap(),
+        vec![specialist("alpha"), specialist("old")]
+    );
+    // Kept apart: the project's agents are the hookup alone.
+    assert_eq!(store.load_specialists().unwrap(), vec![]);
+    assert_eq!(store.load_hookups().unwrap(), vec![hookup("old")]);
+    store.remove_old_agent("alpha").unwrap();
+    store.remove_old_agent("never-kept").unwrap();
+    assert_eq!(store.load_old_agents().unwrap(), vec![specialist("old")]);
+    let error = store.keep_old_agent(&specialist("../evil")).unwrap_err();
+    assert_eq!(variant(&error), "Invalid");
+    // A kept file that can't be read is said, not skipped.
+    std::fs::create_dir(dir.join("folder.toml")).unwrap();
+    assert_eq!(variant(&store.load_old_agents().unwrap_err()), "Io");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "").unwrap();
+    assert_eq!(variant(&store.load_old_agents().unwrap_err()), "Io");
+
+    let memory = MemoryStateStore::default();
+    memory.keep_old_agent(&specialist("b")).unwrap();
+    memory.keep_old_agent(&specialist("a")).unwrap();
+    assert_eq!(
+        memory.load_old_agents().unwrap(),
+        vec![specialist("a"), specialist("b")]
+    );
+    memory.remove_old_agent("a").unwrap();
+    assert_eq!(memory.load_old_agents().unwrap(), vec![specialist("b")]);
+}
+
+#[test]
 fn memory_hookups_share_their_ids_with_specialists() {
     let store = MemoryStateStore::default();
     store.save_hookup(&hookup("b")).unwrap();

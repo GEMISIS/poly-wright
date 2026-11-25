@@ -1,0 +1,58 @@
+id: beat
+name: Story beat
+description: An ordered story beat with its screenplay and generated video clip.
+fields:
+  properties:
+    order:
+      type: integer
+    screenplay:
+      format: textarea
+      type: string
+    summary:
+      format: textarea
+      type: string
+    title:
+      type: string
+  type: object
+  x-order:
+    - title
+    - order
+    - summary
+    - screenplay
+    - characters
+    - locations
+    - clip
+  x-pieces:
+    clip:
+      shown:
+        component: video
+    screenplay:
+      shown:
+        component: text.doc
+        options:
+          format: screenplay
+    summary:
+      shown:
+        component: text.area
+parts:
+  - name: clip
+    accepts:
+      - "video/*"
+    many: false
+    description: "Short video clip generated from this beat's ordered storyboard frames, screenplay and shot notes."
+    contract: "video@1"
+    spec:
+      height: 720
+      width: 1280
+refs:
+  - name: characters
+    kind: character
+    many: true
+    description: ""
+  - name: locations
+    kind: location
+    many: true
+    description: ""
+layout:
+  folder: beat
+  file: "{id}-{slot}.{ext}"
