@@ -1,0 +1,17 @@
+# The default is wrong: a spec is a document.
+kind = "component_choice"
+
+[piece]
+project_type = "software"
+project = "ledger-api"
+about = "A small bookkeeping web service with a REST API."
+kind = "module"
+kind_about = "One part of the service."
+name = "design"
+description = "The design spec for the module, written at length under headings."
+data = { type = "long_text" }
+samples = []
+siblings = ["name", "owner", "status", "depends_on"]
+
+[expect]
+component = "text.doc"

@@ -359,6 +359,9 @@ async fn attempt(ctx: &Ctx, task: &Task, model: &str, sample: u32) -> Option<Res
         }
         Kind::PanelDesign => Some(checks::check_panel(&done.answer)),
         Kind::CodeReport => Some(checks::check_code_report(&done.answer)),
+        Kind::ComponentChoice => task
+            .choice()
+            .map(|(data, expect)| checks::check_component_choice(&done.answer, data, expect)),
         _ => None,
     };
     Some(Ok(done))

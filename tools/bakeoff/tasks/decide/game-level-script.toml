@@ -1,0 +1,18 @@
+# The default is wrong: source a program reads, in a named language.
+kind = "component_choice"
+
+[piece]
+project_type = "game"
+project = "hop"
+about = "A 2D platformer about a frog, made in Godot."
+kind = "level"
+kind_about = "One playable level."
+name = "script"
+description = "The GDScript attached to the level scene."
+data = { type = "long_text" }
+samples = ["extends Node2D\n\nfunc _ready():\n    $Frog.position = $Spawn.position"]
+siblings = ["name", "world", "map", "par_time"]
+
+[expect]
+component = "text.code"
+options = { language = "gdscript" }

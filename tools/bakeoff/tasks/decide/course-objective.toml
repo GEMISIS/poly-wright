@@ -1,0 +1,17 @@
+# The default is right: a sentence or two.
+kind = "component_choice"
+
+[piece]
+project_type = "course"
+project = "intro-python"
+about = "A ten-lesson beginner course in Python."
+kind = "lesson"
+kind_about = "One lesson of the course."
+name = "objective"
+description = "What the student can do after the lesson, in a sentence or two."
+data = { type = "long_text" }
+samples = ["Write a loop that sums a list, and say why it stops."]
+siblings = ["title", "number", "script", "recording"]
+
+[expect]
+component = "text.area"

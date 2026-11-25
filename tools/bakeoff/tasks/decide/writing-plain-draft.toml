@@ -1,0 +1,18 @@
+# The default is wrong, and the option matters: the text has no markup.
+kind = "component_choice"
+
+[piece]
+project_type = "writing"
+project = "salt-road"
+about = "A historical novel set on a medieval trade route."
+kind = "letter"
+kind_about = "A letter a character writes, quoted in the novel."
+name = "draft"
+description = "The whole letter as plain text with no markup: asterisks and underscores are meant literally."
+data = { type = "long_text" }
+samples = []
+siblings = ["from", "to", "chapter", "date"]
+
+[expect]
+component = "text.doc"
+options = { format = "plain" }

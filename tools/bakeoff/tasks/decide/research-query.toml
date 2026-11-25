@@ -1,0 +1,18 @@
+# The default is wrong: a query is code, in a named language.
+kind = "component_choice"
+
+[piece]
+project_type = "research"
+project = "sleep-and-memory"
+about = "A literature review and analysis of sleep and memory consolidation."
+kind = "analysis"
+kind_about = "One analysis run on the pooled data."
+name = "query"
+description = "The SQL run against the pooled dataset."
+data = { type = "long_text" }
+samples = ["SELECT study, AVG(recall_delta) FROM trials WHERE nap = 1 GROUP BY study;"]
+siblings = ["name", "question", "result_table"]
+
+[expect]
+component = "text.code"
+options = { language = "sql" }

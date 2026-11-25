@@ -1,0 +1,17 @@
+# The default is right: a couple of sentences.
+kind = "component_choice"
+
+[piece]
+project_type = "movie"
+project = "movie-demo"
+about = "A little sci-fi short film about an AI that learns to paint."
+kind = "beat"
+kind_about = "One story beat of the film."
+name = "summary"
+description = "What happens in the beat, in two or three sentences."
+data = { type = "long_text" }
+samples = ["Ada opens the studio for the first time and finds the brushes untouched."]
+siblings = ["name", "act", "status", "screenplay", "order"]
+
+[expect]
+component = "text.area"

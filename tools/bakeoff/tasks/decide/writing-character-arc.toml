@@ -1,0 +1,17 @@
+# The default is wrong: Mermaid text is drawn as a diagram.
+kind = "component_choice"
+
+[piece]
+project_type = "writing"
+project = "salt-road"
+about = "A historical novel set on a medieval trade route."
+kind = "character"
+kind_about = "A person of the novel."
+name = "arc"
+description = "How the character changes over the book, as a Mermaid flowchart."
+data = { type = "long_text" }
+samples = ["flowchart LR\n  loyal --> doubting --> defiant"]
+siblings = ["name", "role", "first_chapter"]
+
+[expect]
+component = "text.diagram"

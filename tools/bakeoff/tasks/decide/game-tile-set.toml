@@ -1,0 +1,17 @@
+# The default is right: a sheet of tiles picked one at a time.
+kind = "component_choice"
+
+[piece]
+project_type = "game"
+project = "hop"
+about = "A 2D platformer about a frog, made in Godot."
+kind = "tile_set"
+kind_about = "The tiles a level is painted with."
+name = "tiles"
+description = "The tile pictures, each 16 by 16."
+data = { type = "file", accepts = ["image/png"], many = false, contract = "tile_sheet@1" }
+samples = []
+siblings = ["name", "theme"]
+
+[expect]
+component = "image.tiles"

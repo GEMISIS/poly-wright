@@ -1,0 +1,17 @@
+# The default is right: a sheet of animation frames.
+kind = "component_choice"
+
+[piece]
+project_type = "game"
+project = "hop"
+about = "A 2D platformer about a frog, made in Godot."
+kind = "character"
+kind_about = "Someone in the game, drawn and animated."
+name = "sheet"
+description = "The animation frames, one row per state."
+data = { type = "file", accepts = ["image/png"], many = false, contract = "sprite_animation@1" }
+samples = []
+siblings = ["name", "key_pose", "backstory", "palette"]
+
+[expect]
+component = "image.frames"

@@ -1,0 +1,17 @@
+# The default is right; the game setting must not turn a plain picture into frames.
+kind = "component_choice"
+
+[piece]
+project_type = "game"
+project = "hop"
+about = "A 2D platformer about a frog, made in Godot."
+kind = "character"
+kind_about = "Someone in the game, drawn and animated."
+name = "palette"
+description = "The colours the character is drawn in, as one small picture of swatches."
+data = { type = "file", accepts = ["image/png"], many = false }
+samples = []
+siblings = ["name", "key_pose", "backstory", "sheet"]
+
+[expect]
+component = "image"

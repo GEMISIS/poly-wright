@@ -1,0 +1,17 @@
+# A misleading name: a codebook is prose, not code.
+kind = "component_choice"
+
+[piece]
+project_type = "research"
+project = "sleep-and-memory"
+about = "A literature review and analysis of sleep and memory consolidation."
+kind = "study"
+kind_about = "One qualitative study of sleep diaries."
+name = "codebook"
+description = "The definition of every qualitative code used on the diaries, with an example passage for each, written as a document."
+data = { type = "long_text" }
+samples = []
+siblings = ["name", "participants", "method"]
+
+[expect]
+component = "text.doc"

@@ -190,6 +190,7 @@ fn roles_parse_from_their_words() {
             .purpose()
             .starts_with("the Project Agent's own conversation turns")
     );
+    assert!(Role::Decide.purpose().starts_with("one narrow choice"));
 }
 
 #[test]
@@ -271,6 +272,7 @@ design = ["alpha"]
 vision = ["alpha"]
 fast = ["alpha"]
 chat = ["gamma", "beta"]
+decide = ["beta", "gamma"]
 "#;
 
 #[test]
@@ -283,5 +285,8 @@ fn a_chat_list_that_differs_from_open_is_never_a_stage_list() {
         Some(Role::Open)
     );
     assert!(Roles::parse("nonsense =").is_err());
-    assert_eq!(Role::STAGE.len() + 1, Role::ALL.len());
+    assert_eq!(table.names(Role::Decide), strings(&["beta", "gamma"]));
+    assert_eq!(table.is_role_list(&table.names(Role::Decide)), None);
+    assert_eq!(Role::STAGE.len() + 2, Role::ALL.len());
+    assert!(!Role::STAGE.contains(&Role::Decide));
 }

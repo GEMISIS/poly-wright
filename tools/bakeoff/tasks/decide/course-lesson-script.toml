@@ -1,0 +1,17 @@
+# A misleading name: this script is spoken prose, not code and not a screenplay.
+kind = "component_choice"
+
+[piece]
+project_type = "course"
+project = "intro-python"
+about = "A ten-lesson beginner course in Python."
+kind = "lesson"
+kind_about = "One lesson of the course."
+name = "script"
+description = "What the teacher says in the video, word for word, written as ordinary paragraphs."
+data = { type = "long_text" }
+samples = []
+siblings = ["title", "number", "objective", "recording"]
+
+[expect]
+component = "text.doc"

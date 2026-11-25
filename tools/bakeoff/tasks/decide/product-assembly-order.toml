@@ -1,0 +1,17 @@
+# The default is wrong: Mermaid text is drawn as a diagram.
+kind = "component_choice"
+
+[piece]
+project_type = "product"
+project = "desk-lamp"
+about = "A 3D-printed desk lamp with a jointed arm."
+kind = "assembly"
+kind_about = "A set of parts put together."
+name = "order"
+description = "The order the parts go together, as a Mermaid flowchart."
+data = { type = "long_text" }
+samples = ["flowchart TD\n  base --> lower_arm --> upper_arm --> shade"]
+siblings = ["name", "parts", "tools"]
+
+[expect]
+component = "text.diagram"

@@ -93,10 +93,12 @@
 //! read through [`described()`], [`grouped`] and [`component`]): what it
 //! shows, what it is for and what draws it. [`context`] makes the texts a
 //! panel builder and a decision model read from those entries and from an
-//! [`ArrangeModel`].
+//! [`ArrangeModel`]; [`decision`] holds what a decision model is told and
+//! reads its answer.
 
 mod compile;
 pub mod context;
+pub mod decision;
 mod described;
 mod shown;
 

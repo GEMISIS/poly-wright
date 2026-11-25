@@ -1,0 +1,18 @@
+# The default is wrong: source code, in a named language.
+kind = "component_choice"
+
+[piece]
+project_type = "course"
+project = "intro-python"
+about = "A ten-lesson beginner course in Python."
+kind = "exercise"
+kind_about = "Something the student does after a lesson."
+name = "starter"
+description = "The Python file the student starts from."
+data = { type = "long_text" }
+samples = ["def average(numbers):\n    # your code here\n    pass"]
+siblings = ["title", "lesson", "difficulty"]
+
+[expect]
+component = "text.code"
+options = { language = "python" }

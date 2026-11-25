@@ -1,0 +1,17 @@
+# The default is right: a few sentences.
+kind = "component_choice"
+
+[piece]
+project_type = "game"
+project = "hop"
+about = "A 2D platformer about a frog, made in Godot."
+kind = "character"
+kind_about = "Someone in the game, drawn and animated."
+name = "backstory"
+description = "Who they are, in a few sentences, for the artist."
+data = { type = "long_text" }
+samples = ["Pip is a tree frog who left the canopy after the flood. Curious, never cautious."]
+siblings = ["name", "key_pose", "sheet", "palette"]
+
+[expect]
+component = "text.area"

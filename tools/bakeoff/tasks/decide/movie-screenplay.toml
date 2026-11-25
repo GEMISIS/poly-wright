@@ -1,0 +1,18 @@
+# The default (text.area) is wrong: a scene in script format is a document, laid out as a screenplay.
+kind = "component_choice"
+
+[piece]
+project_type = "movie"
+project = "movie-demo"
+about = "A little sci-fi short film about an AI that learns to paint."
+kind = "beat"
+kind_about = "One story beat of the film."
+name = "screenplay"
+description = "The beat written as a scene in script format: sluglines, action, dialogue."
+data = { type = "long_text" }
+samples = []
+siblings = ["name", "act", "status", "summary", "order"]
+
+[expect]
+component = "text.doc"
+options = { format = "screenplay" }

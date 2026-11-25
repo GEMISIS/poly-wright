@@ -1,0 +1,17 @@
+# The default is right: one short paragraph.
+kind = "component_choice"
+
+[piece]
+project_type = "writing"
+project = "salt-road"
+about = "A historical novel set on a medieval trade route."
+kind = "chapter"
+kind_about = "One chapter of the novel."
+name = "synopsis"
+description = "What the chapter does for the story, in a short paragraph."
+data = { type = "long_text" }
+samples = ["Ilse reaches the salt works and learns the ledger was forged."]
+siblings = ["title", "number", "point_of_view", "text", "status"]
+
+[expect]
+component = "text.area"

@@ -1,0 +1,17 @@
+# The default is wrong: Mermaid text is drawn as a diagram.
+kind = "component_choice"
+
+[piece]
+project_type = "movie"
+project = "movie-demo"
+about = "A little sci-fi short film about an AI that learns to paint."
+kind = "sequence"
+kind_about = "A run of shots that play as one."
+name = "coverage"
+description = "How the shots cut together, as a Mermaid flowchart."
+data = { type = "long_text" }
+samples = ["flowchart LR\n  wide[Wide: studio] --> close[Close: brush]\n  close --> ots[Over the shoulder]"]
+siblings = ["name", "beat", "length"]
+
+[expect]
+component = "text.diagram"
