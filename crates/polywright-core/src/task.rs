@@ -1219,6 +1219,7 @@ mod tests {
                 outputs: [("image".to_string(), "frame".to_string())].into(),
                 note_region: Some("note".to_string()),
                 continued: 1,
+                items: Vec::new(),
             }),
             floor: None,
         });

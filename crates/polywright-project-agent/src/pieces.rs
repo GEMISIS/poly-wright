@@ -131,15 +131,27 @@ pub(crate) fn draws_pieces(design: &Value) -> bool {
 pub(crate) fn prepare(
     (specialist, design): (&ProjectSpecialist, &Value),
     args: &DispatchArgs,
+    aimed: (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
+    root: &Path,
+) -> Result<Option<PiecesJob>, Unplanned> {
+    if !draws_pieces(design) {
+        return Ok(None);
+    }
+    planned(specialist, args, aimed, root)
+}
+
+/// [`prepare`]'s job, whatever runs it: the pieces block's run, which
+/// draws each piece by a worker of its own ([`crate::run::sets`]), has no
+/// stage of its own to build a graph from.
+pub(crate) fn planned(
+    specialist: &ProjectSpecialist,
+    args: &DispatchArgs,
     (catalog, aim, target): (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
     root: &Path,
 ) -> Result<Option<PiecesJob>, Unplanned> {
     let Some(aim) = aim else {
         return Ok(None);
     };
-    if !draws_pieces(design) {
-        return Ok(None);
-    }
     let own = specialist
         .produces
         .iter()

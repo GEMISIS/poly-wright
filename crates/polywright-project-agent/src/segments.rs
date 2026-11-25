@@ -189,17 +189,21 @@ impl Service {
     /// Whether the project agent `agent` joins its part `slot` from
     /// segments ([`joins`]).
     pub(crate) fn joins_for(&self, agent: &str, slot: &str) -> bool {
+        let hooked = self.hooked(agent);
         self.project_specialist(agent)
             .is_some_and(|specialist| joins(&specialist.graph, slot))
+            || hooked.is_some_and(|hookup| crate::run::sets::joins(&hookup, slot))
     }
 
     /// Whether some project agent that makes `kind` joins its part `slot`
     /// from segments ([`joins`]).
     pub(crate) fn joined_by_any(&self, kind: &KindId, slot: &str) -> bool {
+        let hooked = self.hooked_agents().into_iter();
+        let mut long = hooked.filter(|hookup| hookup.for_kind == *kind);
         self.project_specialists().iter().any(|specialist| {
             let makes = specialist.produces.iter().any(|made| made.kind == *kind);
             makes && joins(&specialist.graph, slot)
-        })
+        }) || long.any(|hookup| crate::run::sets::joins(&hookup, slot))
     }
 }
 

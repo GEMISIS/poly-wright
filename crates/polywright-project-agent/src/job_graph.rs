@@ -14,9 +14,11 @@ use serde_json::{Value, json};
 /// plan's to work out ([`crate::animate::graph`]), or a part's still
 /// pieces, a file a piece, with none of the design's picture stages
 /// ([`crate::pieces::graph`]). `None` when it draws none, or the design
-/// can't be built from.
+/// can't be built from, or is a hooked-up agent's blueprint, which runs
+/// as it is installed: a set block hands its job to workers of its own
+/// ([`crate::run::sets`]).
 pub(crate) fn for_plan(design: &Value, plan: Option<&ItemPlan>) -> Option<Value> {
-    let plan = plan?;
+    let plan = plan.filter(|_| design.get(crate::run::HOOKED_KEY).is_none())?;
     let frames = plan.animation.as_ref();
     let pieces = plan.pieces.as_ref();
     frames

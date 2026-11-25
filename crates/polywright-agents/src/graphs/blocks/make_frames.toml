@@ -1,0 +1,417 @@
+# A PolyWright set block: draws an animated sprite's frames, one worker a
+# frame, and hands back the key pose it drew as the artifact `key_pose`.
+#
+# plan -> draw_key -> keep_key -> states -> report
+#   |                               ^  (one worker a state: draw_state)
+#   +-------------------------------+  (the key pose is the part's own)
+#
+# PolyWright plans before the run and assembles after it. It works out the
+# frames in code (each state, each frame's number and, for a common motion,
+# its pose) and sends them as `frames`, one record a frame; it puts the
+# pictures the run draws from in the working directory, under `.pw-sets/`
+# (the key pose the part keeps, the frame before one redrawn alone, and for
+# a change each frame as the part has it). When the run ends it reads each
+# frame from the worker that drew it, by the frame's id, never from a file
+# here, and lays out the sheet itself: frames cut out and seated on one
+# scale and baseline, the index written, the part held to its contract.
+#
+# Frames chain: each is drawn from the key pose and the frame before it, so
+# a state's frames are drawn in order, by one worker a state
+# (`draw_state`), which hands each frame to `polywright-make-sprite` on its
+# own and saves what comes back under `.pw-sets/` for the next. States are
+# drawn side by side. A fan-out item cannot carry a file, so every picture
+# goes to a worker as a path in the shared working directory.
+#
+# `draw_key` names a purpose, not models: PolyWright renders its list on
+# each machine from the models connected for sprites. A run continued with
+# what PolyWright's check of it found goes back to `states`, which hands out
+# only the frames found wrong.
+
+[graph]
+title = "PolyWright make frames"
+description = "Draws an animated sprite's frames, a worker a frame, from a key pose"
+entry = "plan"
+continue_at = "states"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`. The block writes only
+# the pictures it saves for its workers to draw from, with context_export.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What is animated: the subject, and anything every frame must show."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the frames should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the frames are kept as: the frame size, the states and their frame counts."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of the frames found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "animation"
+type = { kind = "text", multiline = true }
+description = "What to draw, in words, which PolyWright fills: the frame size and rules, the background color, the key pose, and each state's frames."
+binds = [{ region = "animation" }]
+
+[[graph.inputs]]
+name = "frames"
+type = { kind = "list", max = 64, item = { kind = "record", fields = [{ name = "id", type = "text", required = true }, { name = "state", type = "text", required = true }, { name = "frame", type = { kind = "int", min = 1 }, required = true }, { name = "pose", type = "text" }, { name = "save_as", type = "text", required = true }, { name = "before", type = "text" }, { name = "redraw_from", type = "text" }] } }
+description = "The frames to draw, in order, which PolyWright fills, one record each: its id, state and number, its pose (empty when it is the plan's to decide), the file it is saved as for the next frame, the picture it continues from when PolyWright gives one, and for a change the frame as it is now."
+binds = [{ region = "frames" }]
+
+[[graph.inputs]]
+name = "key_pose"
+type = { kind = "path", names = "file", must_exist = true }
+description = "The key pose every frame keeps to, when the part keeps its own. Without it a key pose is drawn first."
+binds = [{ region = "key_pose" }]
+
+[[graph.inputs]]
+name = "key_from"
+type = { kind = "path", names = "file", must_exist = true }
+description = "For a change of what the part has: its key pose as it is, which is redrawn with the change first."
+binds = [{ region = "key_from" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "file", accepts = ["image/*"] }, max = 8 }
+description = "Pictures the subject must stay consistent with, each an attachment whose region is `references`."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "reference_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 8 }
+description = "The same, as files of the working directory, for a caller that cannot attach one: each is attached before the frames are planned."
+binds = [{ region = "reference_paths" }]
+
+[[graph.inputs]]
+name = "model"
+type = "model"
+description = "The model to draw the key pose with first, by its bare name. The block's own list stays behind it."
+binds = [{ stage_model = "draw_key" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what is animated.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "2%", volatility = "stable", description = "What the frames are kept as. PolyWright fits each frame to it when the run ends.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "3%", volatility = "stable" },
+    # How sprites are drawn here, which PolyWright seeds as it renders the
+    # block.
+    { name = "rules", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "animation", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "frames", kind = "pinned", budget = "6%", volatility = "stable", description = "The frames to draw, one record each, in order.", describe_in_prompt = true },
+    { name = "key_pose", kind = "pinned", budget = "1%", volatility = "stable", description = "The key pose's file, when the part keeps its own.", describe_in_prompt = true },
+    { name = "key_from", kind = "pinned", budget = "1%", volatility = "stable", description = "For a change: the key pose as it is now.", describe_in_prompt = true },
+    { name = "reference_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `references` before planning.", describe_in_prompt = true },
+    { name = "references", kind = "pinned", budget = "16%", volatility = "stable", accepts = ["image/*", "text/*"], description = "Pictures the subject must stay consistent with.", describe_in_prompt = true },
+    # The key pose's prompt, and the poses the plan decided.
+    { name = "brief", kind = "pinned", budget = "4%", accepts = ["text/*"] },
+    { name = "poses", kind = "pinned", budget = "3%", accepts = ["text/*"] },
+    # The key pose drawn: the newest picture only.
+    { name = "key_drawn", kind = { kind = "sliding_window", max_items = 1 }, budget = { percent = "12%", max = 24000 }, accepts = ["image/*"] },
+    # What the workers handed back.
+    { name = "results", kind = { kind = "sliding_window", max_items = 16 }, budget = { percent = "15%", max = 24000 } },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 24, eviction = { bulk = 12 } }, budget = { percent = "14%", max = 24000 } },
+]
+
+# ─── Stage 1: Plan ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Attach the references, and plan the key pose and the poses left open"
+model_role = "vision"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_attach", "context_write"]
+hide = ["key_drawn", "results"]
+reset = ["conversation"]
+max_iterations = 14
+tool_routing = { default_region = "conversation", tool_regions = { context_attach = "references" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, planning the frames of an animated sprite. `task`
+says what is animated, `instructions` how this agent always works,
+`context` what else is known, `spec` what the frames are kept as,
+`animation` what to draw (the frame size, the background color, the key
+pose, each state's frames), `frames` each frame to draw, `note` what to
+change this time, and `rules` how sprites here are drawn: the rules hold
+whatever the rest says.
+
+1. With context_attach ({"region": "references", "path": <the path>,
+   "key": <the path>}), attach once each: every file `reference_paths`
+   lists, the file `key_pose` names when it names one, and the file
+   `key_from` names when it names one. A file that cannot be attached is
+   left out. Never search for other files.
+2. Write to `brief` with context_write, whole, as one entry under the key
+   "brief", the prompt for the key pose: the subject whole, centered, in a
+   neutral pose, seen from the view the project shows it in and facing one
+   way, both named in words (a side view, facing right), on the plain flat
+   background color `animation` names, in the project's style, naming what
+   must stay the same in every frame (that view and facing, shape, colors,
+   size). When `key_pose` names a file, describe that key pose instead, as
+   it is: every frame keeps to it. When `key_from` names a file, the brief
+   is that picture as it is, with the change `task` asks for and nothing
+   else.
+3. For each record of `frames` whose `pose` is empty, decide its pose
+   through its state's motion, from the same view and facing, and write
+   them to `poses` with context_write, as one entry under the key "poses":
+   one line a frame, `<id>: <pose>`.
+
+You are done when the brief is written, and the poses when any were left
+open. Never ask anything."""
+
+# ─── Stage 2: Draw the key pose ──────────────────────────────────────────────
+# A model that makes media reads one prompt and takes no tools: the brief,
+# with the references beside it.
+[[graph.stages]]
+name = "draw_key"
+description = "Draw the key pose every frame keeps to"
+model_purpose = { mime = "image/*", purpose = "sprite" }
+model = { allow_user_default = false }
+tools = []
+max_iterations = 3
+prompt_regions = ["brief"]
+hide = ["task", "instructions", "context", "spec", "note", "rules", "animation", "frames", "key_pose", "key_from", "reference_paths", "poses", "key_drawn", "results", "error_report", "conversation"]
+reset = ["conversation"]
+output_routing = { "image/*" = "key_drawn" }
+
+# ─── Stage 3: Save the key pose for the workers ──────────────────────────────
+[[graph.stages]]
+name = "keep_key"
+description = "Save the key pose for the frames' workers"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_list", "context_export"]
+hide = ["context", "references", "frames", "results", "poses"]
+reset = ["conversation"]
+max_iterations = 6
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright. Find the picture in the `key_drawn` region
+(context_list with {"region": "key_drawn"} gives its name) and save it with
+context_export ({"name": <its name>, "path": ".pw-sets/drawn-key.png"}), as
+it is. When `key_drawn` holds no picture, save nothing. You are done when
+it is saved, or there is none to save."""
+
+# ─── Stage 4: Hand out the states ────────────────────────────────────────────
+# One worker a state, all at once; each draws its state's frames in order.
+# `max_iterations` does not bound a fan-out stage, `max_attempts` does.
+[[graph.stages]]
+name = "states"
+description = "Hand each state to a worker that draws its frames in order"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+hide = ["context", "references", "key_drawn", "results", "error_report"]
+system_prompt = """
+You work for PolyWright, handing each state of an animation to the worker
+that draws its frames."""
+
+[graph.stages.mode.fan_out]
+stage = "states"
+workers_available = [
+    { name = "state", stage = "draw_state", use_for = "Drawing one state's frames in order, each from the key pose and the frame before it" },
+]
+merge_stage = "report"
+results_region = "results"
+max_items = 16
+on_worker_failure = "continue"
+max_attempts = 3
+split_prompt = """
+Call fan_out once, with one item per state that has records in `frames`,
+in the order the states first appear there:
+
+  items: [{"id": "<the state's name>", "inputs": {"task": "<the subject, as task says it; then the key pose's view, facing, colors and background color, from brief>", "instructions": "<instructions, as it is>", "spec": "<spec, as it is>", "frames": [<the state's records of frames, in order, each as it is, its pose taken from poses where it is empty>], "key_pose": "<the key pose's file>"}}]
+
+The key pose's file is the one `key_pose` names when it names one, else
+.pw-sets/drawn-key.png when a key pose was drawn and saved; with neither,
+leave `key_pose` out. Leave out `instructions` when it is empty.
+
+When `note` says PolyWright checked what this run handed back, hand out only
+the states of the frames it found wrong, each with only those frames'
+records. An empty `items` is right when no frame is left to draw."""
+
+# ─── Stage 5: Report ─────────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "report"
+description = "Report the frames drawn, and hand back the key pose drawn"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output", "context_list"]
+hide = ["context", "rules", "reference_paths", "references", "brief", "poses"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, reporting the frames this run drew. `frames` lists
+every frame asked for, `results` what each state's worker came to, and
+`key_drawn` the key pose this run drew, when it drew one: context_list with
+{"region": "key_drawn"} gives its file name.
+
+Call submit_output once:
+
+- `artifacts` is [{"name": "key_pose", "path": <the picture's file name in
+  key_drawn, exactly as listed>}] when `key_drawn` holds a picture, else [];
+- `content` is one JSON object, written whole as text: `verdict` is `pass`
+  when every state's worker saved every frame it was handed, else `fail`;
+  `findings` has one entry per frame that was not saved, its `part` the
+  frame's id, and is empty on a pass; `report` is one or two sentences on
+  what was drawn; `beyond_focus` is always [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema, with the key pose drawn, if any, named in `artifacts` as `key_pose`."
+artifacts = [{ name = "key_pose", mime_type = "image/*", required = false, description = "The key pose this run drew, when it drew one. Each frame is the picture of the worker that drew it, which PolyWright reads from that worker by the frame's id and lays out as the sheet this is hooked up to." }]
+
+# ─── Worker: one state's frames ──────────────────────────────────────────────
+# Entered as a fan-out worker, one per state, in the same working
+# directory. Each frame goes to the sprite block on its own, in order, so it
+# can be drawn from the frame before it.
+[[graph.stages]]
+name = "draw_state"
+description = "Draw one state's frames in order, each by a worker of its own"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+tools = ["fan_out", "context_export", "submit_output"]
+hide = ["context", "references", "reference_paths", "key_from", "brief", "poses", "key_drawn", "animation"]
+max_iterations = 40
+allow_as_worker = true
+require_output = true
+tool_routing = { default_region = "conversation", tool_regions = { fan_out = "results" }, keep_results = true }
+output = { format = "json", instructions = "One JSON object: verdict (pass when every frame was saved, else fail), findings (one per frame not saved: part, its id; problem; fix), report (which frames were saved), beyond_focus ([])." }
+system_prompt = """
+You work for PolyWright, drawing one state of an animated sprite a frame at
+a time, each by a worker that draws one picture. `frames` lists the
+frames, in order: each record's `id`, its `state` and `frame` number, its
+`pose`, the file it is saved as (`save_as`), the picture it continues from
+when PolyWright gives one (`before`), and for a change the frame as it is
+now (`redraw_from`). `task` says what the subject is and how the key pose
+looks; `key_pose` names the key pose's file, when there is one; `rules`
+says how sprites here are drawn.
+
+For each record, in order, one at a time:
+
+1. Call fan_out, alone in its turn, with {"agent":
+   "polywright-make-sprite", "items": [{"id": <the record's id>,
+   "inputs": {"task": <what to draw>, "spec": <spec>, "instructions":
+   <instructions, left out when empty>, "reference_paths": <the files to
+   draw from>}}]}.
+   - What to draw: "Frame <frame> of the <state> state: <pose>.", then the
+     subject as `task` says it: the same subject as the key pose, seen
+     from its view and facing its way, in its colors, the same size and
+     place on the same plain background, moved on from the frame before.
+     For a record with `redraw_from`: "Redraw this frame as it is in
+     <redraw_from>: the same pose, size and place, with the change
+     <what task asks>." Never a sheet or several frames in one picture.
+   - The files to draw from: the key pose's file, when `key_pose` names
+     one; then the frame before: `before` when the record has one, else
+     the `save_as` of the record before it when that frame was saved; for
+     a record with `redraw_from`, that file instead of the frame before.
+     Never a file that was neither given nor saved.
+2. When it comes back with the picture (a part named "<id>/image"), save
+   it with context_export ({"name": "<id>/image", "path": <the record's
+   save_as>}). A frame that failed is not saved: go on with the next,
+   drawn from the last frame that was saved.
+
+Never put two frames in one call, hand out a frame twice, or one that is
+not in `frames`. When every record was handed out once, call
+submit_output once with what came of them, and you are done."""
+
+[[graph.edges]]
+name = "draw_key"
+from = "plan"
+to = "draw_key"
+hint = "`animation` says to draw the key pose first, or to redraw it with the change"
+gate = { require_region_updated = "brief", max_attempts = 3, message = "Write the key pose's prompt to `brief` with context_write before it is drawn." }
+
+[[graph.edges]]
+name = "keep_key_pose"
+from = "plan"
+to = "states"
+hint = "`animation` says to keep the key pose the part has, or that it has none"
+gate = { require_regions = ["brief"], max_attempts = 3, message = "Write the key pose's description to `brief` with context_write first." }
+
+# A plan cut off at its limit still draws a key pose, from what it wrote.
+[[graph.edges]]
+name = "draw_anyway"
+from = "plan"
+to = "draw_key"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "plan_error"
+from = "plan"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "keep"
+from = "draw_key"
+to = "keep_key"
+hint = "The key pose is drawn"
+gate = { require_region_updated = "key_drawn", max_attempts = 3, message = "Draw the key pose from the brief." }
+
+# No key pose, no frames: the report says so.
+[[graph.edges]]
+name = "key_not_drawn"
+from = "draw_key"
+to = "report"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "key_error"
+from = "draw_key"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "fan_out"
+from = "keep_key"
+to = "states"
+hint = "The key pose is saved"
+
+[[graph.edges]]
+name = "fan_out_anyway"
+from = "keep_key"
+to = "states"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "merge"
+from = "states"
+to = "report"
+hint = "Every state was handed out"
+
+[[graph.edges]]
+name = "states_error"
+from = "states"
+to = "report"
+when = "error"

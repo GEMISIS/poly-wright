@@ -518,18 +518,188 @@ fn an_agent_no_one_block_serves_is_designed_by_the_agent_creator() {
         assert_eq!(request.title, "Design a specialist");
         h.stop();
     }
-    // A sheet of frames is a set too: read from the piece's contract.
-    let rig = creating(
-        json!({"purpose": "Animate each creature", "read_only": false,
-                              "produces": [{"kind": "creature", "slot": "sprite"}]}),
-    );
-    for kind in super::wrong_files::hop_kinds() {
-        rig.store.inner.save_kind(&kind).unwrap();
+    // A level's map, and a tile set whose sheet a field of its kind shares
+    // a name with (no hookup can name that file), are the creator's too:
+    // read from the piece's contract and the kind.
+    for slot in [("level", "map"), ("tileset", "tiles")] {
+        let rig = creating(json!({"purpose": "Make it", "read_only": false,
+                                  "produces": [{"kind": slot.0, "slot": slot.1}]}));
+        for kind in super::wrong_files::hop_kinds() {
+            rig.store.inner.save_kind(&kind).unwrap();
+        }
+        let (h, _, task) = asked(rig);
+        let request = h.rig.backend.started_task(&task);
+        assert_eq!(request.specialist, "agent-creator", "{slot:?}");
+        h.stop();
+    }
+}
+
+/// An ask for an agent that makes `kind`'s `slot`, among `kinds`, with
+/// `settings`: the request its setup starts with.
+fn set_up_for(
+    (kind, slot): (&str, &str),
+    kinds: &[polywright_core::kind::KindDef],
+    settings: UserSettings,
+) -> (Harness, TaskId) {
+    let args = json!({"purpose": "Make it in the project's look", "read_only": false,
+                      "produces": [{"kind": kind, "slot": slot}]});
+    let steps = vec![
+        calls(vec![call("c", CREATE_SPECIALIST, args)]),
+        reply("Made."),
+    ];
+    let mut rig = Rig::new(steps)
+        .settings(UserSettings {
+            autonomy: AutonomyLevel::Autonomous,
+            ..settings
+        })
+        .with_lander();
+    rig.catalog = maker_catalog();
+    with_story(&rig);
+    let models = vec![muse(), image_maker(), super::media_lands::lyria()];
+    rig.backend.inner.on_models(Ok(models));
+    rig.backend.inner.on_providers(Ok(meta()));
+    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
+    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
+    for kind in kinds {
+        rig.store.inner.save_kind(kind).unwrap();
     }
     let (h, _, task) = asked(rig);
+    (h, task)
+}
+
+/// A tile set whose sheet is named apart from its tiles, a deck of
+/// cards, and a level whose music asks 60 s.
+fn set_kinds() -> Vec<polywright_core::kind::KindDef> {
+    let texts = [
+        "id = \"atlas\"\nname = \"Atlas\"\n[[parts]]\nname = \"sheet\"\naccepts = \
+         [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n",
+        "id = \"deck\"\nname = \"Deck\"\n[[parts]]\nname = \"cards\"\naccepts = \
+         [\"image/*\"]\nmany = true\ncontract = \"image@1\"\nspec = { width = 64, height = \
+         96, pieces = [{ name = \"ace\" }, { name = \"king\" }] }\n",
+        "id = \"stage\"\nname = \"Stage\"\n[[parts]]\nname = \"music\"\naccepts = \
+         [\"audio/*\"]\ncontract = \"audio@1\"\npurpose = \"music\"\nspec = { seconds = 60 }\n",
+    ];
+    let mut kinds = super::wrong_files::hop_kinds();
+    kinds.extend(texts.iter().map(|text| toml::from_str(text).unwrap()));
+    kinds
+}
+
+/// The settings of a machine whose music model was seen to make 30.8 s
+/// of the 60 asked.
+fn music_seen_short() -> UserSettings {
+    use polywright_core::capability::limits::{Limits, note_take};
+    let mut limits = Limits::new();
+    let now = polywright_core::clock::Timestamp::now();
+    note_take(&mut limits, "lyria-3-clip-preview", (60.0, 30.8), now);
+    UserSettings {
+        limits,
+        ..UserSettings::default()
+    }
+}
+
+#[test]
+fn a_sprite_sheet_a_tile_set_many_pictures_and_long_music_are_set_up_on_their_set_blocks() {
+    let kinds = set_kinds();
+    for ((kind, slot), block) in [
+        (("creature", "sprite"), "polywright-make-frames"),
+        (("atlas", "sheet"), "polywright-make-pieces"),
+        (("deck", "cards"), "polywright-make-pieces"),
+    ] {
+        let (h, task) = set_up_for((kind, slot), &kinds, UserSettings::default());
+        let request = h.rig.backend.started_task(&task);
+        assert_eq!(request.specialist, MAKER, "{kind}.{slot}");
+        let told = format!(
+            "It makes a set, which its block hands out a worker an item: its \
+             `blueprint` is `{block}`."
+        );
+        assert!(
+            request.instructions.contains(&told),
+            "{}",
+            request.instructions
+        );
+        h.stop();
+    }
+    // Music longer than its model makes in one request is made by the long
+    // music block, in segments.
+    let (h, task) = set_up_for(("stage", "music"), &kinds, music_seen_short());
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.specialist, "agent-creator");
+    assert_eq!(request.specialist, MAKER);
+    assert!(
+        request
+            .instructions
+            .contains("`blueprint` is `polywright-make-long-music`"),
+        "{}",
+        request.instructions
+    );
     h.stop();
+}
+
+#[test]
+fn a_sprite_sheet_s_agent_is_a_hookup_of_the_frames_block_and_no_other() {
+    let (h, task) = set_up_for(
+        ("creature", "sprite"),
+        &set_kinds(),
+        UserSettings::default(),
+    );
+    h.rig.backend.started_task(&task);
+    let animator = |blueprint: &str, output: &str| {
+        json!({
+            "id": "animator",
+            "name": "Animator",
+            "description": "Animates a creature's sprite.",
+            "for": "creature",
+            "blueprint": blueprint,
+            "inputs": {},
+            "with": {"instructions": "Crisp pixel art, two-tone outlines."},
+            "outputs": {output: "creature.sprite"}
+        })
+    };
+    // The picture block makes one picture, not a sheet of frames.
+    answers(&h, &task, &animator(IMAGE_BLOCK, "image"));
+    let told = wait_continued(&h, 1);
+    assert!(
+        told[0].0.contains(
+            "- `creature.sprite` is a set, which only `polywright-make-frames` makes, a worker an \
+             item: `blueprint` is that block"
+        ),
+        "{}",
+        told[0].0
+    );
+    answers(&h, &task, &animator("polywright-make-frames", "key_pose"));
+    wait_until("the agent to be saved", &mut || !hookups(&h).is_empty());
+    let made = hookups(&h);
+    assert_eq!(made[0].blueprint, "polywright-make-frames");
+    assert_eq!(made[0].outputs["key_pose"].to_string(), "creature.sprite");
+    h.stop();
+}
+
+#[test]
+fn a_set_block_for_a_piece_of_one_file_is_refused() {
+    let (h, task) = asked_task(creating(asking()));
+    let mut answer = frame_artist();
+    answer["blueprint"] = json!("polywright-make-pieces");
+    answer["outputs"] = json!({"pieces": "shot.frame"});
+    answer["inputs"] = json!({});
+    answers(&h, &task, &answer);
+    let told = wait_continued(&h, 1);
+    assert!(
+        told[0].0.contains(
+            "- `polywright-make-pieces` hands its work out a worker an item, for a set, and \
+             `shot.frame` keeps one file: use one of polywright-make-image, \
+             polywright-make-sprite, polywright-make-video, polywright-make-music, \
+             polywright-make-speech, polywright-make-sound"
+        ),
+        "{}",
+        told[0].0
+    );
+    h.stop();
+}
+
+/// [`asked`], its harness and the task that sets the agent up.
+fn asked_task(rig: Rig) -> (Harness, TaskId) {
+    let (h, _, task) = asked(rig);
+    h.rig.backend.started_task(&task);
+    (h, task)
 }
 
 /// A unit on the story's kinds with the agent maker in its catalog, the

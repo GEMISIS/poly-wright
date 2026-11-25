@@ -118,6 +118,12 @@ fn the_blocks_region_lists_each_block_that_hands_back_a_file() {
             "polywright-make-music",
             "polywright-make-speech",
             "polywright-make-sound",
+            "polywright-make-frames",
+            "polywright-make-pieces",
+            "polywright-make-long-music",
+            "polywright-make-long-speech",
+            "polywright-make-long-sound",
+            "polywright-make-long-video",
         ]
     );
     // Each is a section of the whole list, and the schema takes no other.

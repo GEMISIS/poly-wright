@@ -31,7 +31,7 @@
 //! Nothing here starts a run, and nothing calls a model.
 
 use leviath_core::mime::MimeRegistry;
-use polywright_agents::blocks::{self, Unrendered};
+use polywright_agents::blocks::{self, Block, Unrendered};
 use polywright_backend::{Backend, BackendError, InstalledBlueprint, ShippedBlueprint, VERSION};
 use polywright_core::blueprints::{BlueprintState, Upkeep};
 use polywright_core::capability::lookup::ModelSnapshot;
@@ -99,6 +99,18 @@ pub enum BlockCopy {
     Failed(String),
 }
 
+impl BlockCopy {
+    /// Why no copy can be used, in words: one that can't be rendered or
+    /// written. `None` for one ready, or the user's own.
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            Self::Ready { .. } | Self::Changed { .. } => None,
+            Self::Unrendered(unrendered) => Some(unrendered.words()),
+            Self::Failed(why) => Some(why.clone()),
+        }
+    }
+}
+
 /// Bring every block's copy in `backend` up to what the machine `models`
 /// describes renders, as the module says, with what `settings` recorded of
 /// earlier installs; `installed` is told each revision PolyWright wrote or
@@ -109,7 +121,18 @@ pub async fn ensure_blocks(
     settings: &UserSettings,
     installed: &mut dyn FnMut(&ShippedBlueprint, &str),
 ) -> Vec<EnsuredBlock> {
-    let all = blocks::all();
+    let all: Vec<&Block> = blocks::all().iter().collect();
+    ensure_some(backend, (models, settings), installed, &all).await
+}
+
+/// [`ensure_blocks`], for the blocks `all` alone: a set block's workers,
+/// before its run hands them anything.
+pub async fn ensure_some(
+    backend: &dyn Backend,
+    (models, settings): (&ModelSnapshot, &UserSettings),
+    installed: &mut dyn FnMut(&ShippedBlueprint, &str),
+    all: &[&Block],
+) -> Vec<EnsuredBlock> {
     let ensured = |copies: Vec<BlockCopy>| -> Vec<EnsuredBlock> {
         let named = all.iter().zip(copies);
         named

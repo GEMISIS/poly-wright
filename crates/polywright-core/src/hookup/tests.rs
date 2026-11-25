@@ -79,10 +79,12 @@ fn a_task_s_record_keeps_how_its_hooked_up_run_was_started() {
         outputs: [("image".to_owned(), "frame".to_owned())].into(),
         note_region: Some("note".to_owned()),
         continued: 2,
+        items: vec!["walk-1".to_owned(), "walk-2".to_owned()],
         ..bare
     };
     let written = serde_json::to_value(&full).unwrap();
     assert_eq!(written["outputs"], serde_json::json!({ "image": "frame" }));
+    assert_eq!(written["items"], serde_json::json!(["walk-1", "walk-2"]));
     assert_eq!(written["note_region"], "note");
     assert_eq!(serde_json::from_value::<HookedRun>(written).unwrap(), full);
     // A landing written before hookups reads as one with none.

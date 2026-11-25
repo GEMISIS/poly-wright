@@ -14,6 +14,8 @@ const SPRITE: &str = "polywright-make-sprite";
 const CHECK: &str = "polywright-check";
 const TEXT: &str = "polywright-make-text";
 const CODE: &str = "polywright-make-code";
+const FRAMES: &str = "polywright-make-frames";
+const PIECES: &str = "polywright-make-pieces";
 
 /// A Leviath that keeps blueprints.
 fn leviath() -> FakeBackend {
@@ -171,8 +173,9 @@ fn missing_blocks_are_installed_once_and_then_left_alone() {
     );
     // The blocks this machine renders: it makes pictures, and the blocks
     // that write text and code need no media model. It makes no sound and
-    // no video, so those blocks are not installed.
-    let names = [IMAGE, SPRITE, CHECK, TEXT, CODE]
+    // no video, so those blocks are not installed, nor the blocks that
+    // hand their work to them.
+    let names = [IMAGE, SPRITE, CHECK, TEXT, CODE, FRAMES, PIECES]
         .map(str::to_string)
         .to_vec();
     let installs: Vec<String> = names.iter().map(|name| format!("install {name}")).collect();
@@ -242,6 +245,12 @@ fn a_block_no_connected_model_can_make_is_left_out_and_the_rest_installed() {
             "make-speech: no audio/* for speech",
             "make-sound: no audio/* for sound_effect",
             "make-code: ready",
+            "make-frames: no image/* for sprite",
+            "make-pieces: no image/* for illustration",
+            "make-long-music: no audio/* for music",
+            "make-long-speech: no audio/* for speech",
+            "make-long-sound: no audio/* for sound_effect",
+            "make-long-video: no video/* for video",
         ]
     );
     assert_eq!(
@@ -252,6 +261,34 @@ fn a_block_no_connected_model_can_make_is_left_out_and_the_rest_installed() {
             format!("install {CODE}")
         ]
     );
+}
+
+/// What stops a copy being used is said; a copy ready, or the user's own,
+/// is used as it is.
+#[test]
+fn a_copy_that_can_t_be_used_says_why() {
+    let models = machine_with(&[]);
+    let image = polywright_agents::blocks::block("make-image").unwrap();
+    let unrendered = image.shipped(&models, "1.0.0").unwrap_err();
+    let check = rendered("check", &models);
+    assert_eq!(
+        BlockCopy::Unrendered(unrendered.clone()).problem(),
+        Some(unrendered.words())
+    );
+    assert_eq!(
+        BlockCopy::Failed("refused".to_string()).problem(),
+        Some("refused".to_string())
+    );
+    let ready = BlockCopy::Ready {
+        digest: "abc".to_string(),
+    };
+    assert_eq!(ready.problem(), None);
+    let changed = BlockCopy::Changed {
+        shipped: Box::new(check),
+        state: polywright_core::blueprints::BlueprintState::Modified,
+        installed: "abc".to_string(),
+    };
+    assert_eq!(changed.problem(), None);
 }
 
 /// A provider connected later changes what the machine renders: the copy
@@ -266,11 +303,13 @@ fn polywright_s_own_copy_follows_the_machine_without_asking() {
     let second = ensure(&backend, &two, &mut settings);
     let old = blueprints::short(&digests(&first)[0].1).to_string();
     let old_sprite = blueprints::short(&digests(&first)[1].1).to_string();
+    let old_frames = blueprints::short(&digests(&first)[9].1).to_string();
     assert_eq!(
-        writes(&backend).split_off(5),
+        writes(&backend).split_off(7),
         [
             format!("update {IMAGE}@{old}"),
-            format!("update {SPRITE}@{old_sprite}")
+            format!("update {SPRITE}@{old_sprite}"),
+            format!("update {FRAMES}@{old_frames}")
         ]
     );
     assert_eq!(digests(&second)[0].1, rendered(MAKE_IMAGE_ID, &two).digest);

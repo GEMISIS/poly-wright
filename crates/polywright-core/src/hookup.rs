@@ -340,6 +340,11 @@ pub struct HookedRun {
     /// found.
     #[serde(default)]
     pub continued: u32,
+    /// For a set block, the work items it was handed, by id, in order: a
+    /// frame, a piece or a segment each, which its workers' files are read
+    /// back by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
 }
 
 /// A project agent's file, in either format.

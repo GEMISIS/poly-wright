@@ -177,6 +177,16 @@ pub(crate) fn request_text(
         ),
     };
     let _ = write!(text, "\nIt works from: {from}.");
+    // A set is made by its set block alone.
+    let set = aim.set.and_then(polywright_agents::blocks::block);
+    if let Some(set) = set {
+        let _ = write!(
+            text,
+            "\nIt makes a set, which its block hands out a worker an item: its `blueprint` is \
+             `{}`.",
+            set.blueprint_name()
+        );
+    }
     let focus = args.focus.as_deref().map(str::trim).unwrap_or_default();
     if !focus.is_empty() {
         let _ = write!(

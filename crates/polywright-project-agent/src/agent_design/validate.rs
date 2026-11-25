@@ -22,7 +22,10 @@
 //!    nothing else;
 //! 8. it holds as a hookup against the project's kinds and what the block
 //!    declares ([`crate::hookup::check()`]);
-//! 9. the block is the one made for what the piece says its media is for.
+//! 9. the block is the one made for what the piece says its media is for;
+//!    for a piece that is a set (a sprite's frames, many pictures, a sound
+//!    longer than one request), the set block the piece needs
+//!    ([`Aim::set`]), and for any other, a block that hands back one file.
 
 use std::collections::BTreeMap;
 
@@ -81,10 +84,38 @@ pub(crate) struct Held<'a> {
     pub(crate) id_problem: &'a dyn Fn(&str) -> Option<String>,
 }
 
-/// The blocks an agent can be, by the names they are installed under.
-fn block_names() -> Vec<String> {
+/// The blocks an agent that makes `aim` can be, by the names they are
+/// installed under: the set block it needs, else every block that hands
+/// back one file.
+fn block_names(aim: &Aim) -> Vec<String> {
     let blocks = blocks::file_makers().into_iter();
-    blocks.map(Block::blueprint_name).collect()
+    let fits = |block: &&Block| match aim.set {
+        Some(set) => block.id == set,
+        None => block.workers().is_none(),
+    };
+    blocks.filter(fits).map(Block::blueprint_name).collect()
+}
+
+/// What is wrong with the block `chosen` for `aim`: it is not the set
+/// block the piece needs, or it is a set block and the piece keeps one
+/// file.
+fn wrong_set(chosen: &Block, aim: &Aim) -> Option<String> {
+    let (piece, blueprint) = (aim.said(), chosen.blueprint_name());
+    match (aim.set, chosen.workers()) {
+        (Some(set), _) if chosen.id != set => Some(format!(
+            "`{piece}` is a set, which only `{}` makes, a worker an item: `blueprint` is that \
+             block",
+            blocks::block(set)
+                .map(Block::blueprint_name)
+                .unwrap_or_default()
+        )),
+        (None, Some(_)) => Some(format!(
+            "`{blueprint}` hands its work out a worker an item, for a set, and `{piece}` keeps \
+             one file: use one of {}",
+            block_names(aim).join(", ")
+        )),
+        _ => None,
+    }
 }
 
 /// What is wrong with the block `chosen` for a piece whose media is for
@@ -152,7 +183,7 @@ pub(crate) fn hookup_of(
         problems.push(format!(
             "`{}` is no block an agent can be: `blueprint` is one of {}",
             written.blueprint,
-            block_names().join(", ")
+            block_names(aim).join(", ")
         ));
         return Err(problems);
     };
@@ -231,7 +262,10 @@ pub(crate) fn hookup_of(
     problems.extend(check(&hookup, &shape, held.catalog, held.registry));
     let slot = held.catalog.slot(aim.kind.as_str(), &aim.piece);
     let wanted = slot.and_then(|slot| slot.purpose.as_deref());
+    // A set block makes what its workers' block does, for the piece.
+    let wanted = wanted.filter(|_| aim.set.is_none());
     problems.extend(wanted.and_then(|wanted| wrong_purpose(block, wanted, &aim.said())));
+    problems.extend(wrong_set(block, aim));
     match problems.is_empty() {
         true => Ok(hookup),
         false => Err(problems),
@@ -269,7 +303,7 @@ pub(crate) fn report_text(aim: &Aim, refused: &[Vec<String>]) -> String {
          lands the block's file on `{}`, fills each input it wires from a piece of that kind \
          written `kind.piece`, `kind.link.piece` or `kind<other.piece` whose type the input \
          takes, and says how the agent works in `with.{INSTRUCTIONS}`.",
-        block_names().join(", "),
+        block_names(aim).join(", "),
         aim.kind,
         aim.said()
     ));

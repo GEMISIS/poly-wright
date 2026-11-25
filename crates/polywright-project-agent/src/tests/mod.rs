@@ -30,6 +30,7 @@ mod explore;
 mod flow;
 mod fresh_install;
 mod hooked_agents;
+mod hooked_sets;
 pub(crate) mod jobs_first;
 pub(crate) mod jobs_resume;
 mod jobs_unit;

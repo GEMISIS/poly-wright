@@ -1,0 +1,214 @@
+# A PolyWright set block: makes a sound or clip longer than one request of
+# its model makes, in segments, one worker a segment. Rendered once per
+# worker (`crate::blocks`): `@WORKER@` is the block each segment is made
+# by, `@MIME@` what it makes, `@ARTIFACT@` the file it hands back and
+# `@WHAT@` what one is, in words.
+#
+# plan -> make (each segment in turn, one worker a segment) -> report
+#
+# PolyWright plans before the run and joins after it. It works out how many
+# segments the length asks for, from the most one request of the models
+# connected was seen to make, and sends them as `segments`, one record a
+# segment, each with its length. When the run ends it reads each segment
+# from the worker that made it, by the segment's id, never from a file
+# here, and joins them in their order in process: a short crossfade at each
+# seam of a sound, clips cut to cut, the whole stopped at the length asked
+# for, then held to the part's contract.
+#
+# Each segment continues the one before it, so they are made in order, each
+# told what the one before held and how it ended. A run continued with what
+# PolyWright's check of it found goes back to `make`.
+
+[graph]
+title = "PolyWright make long @WHAT@"
+description = "Makes a long @WHAT@ in segments, a worker a segment, which PolyWright joins"
+entry = "plan"
+continue_at = "make"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`. The block writes no
+# file: its segments are its workers' own.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to make: what the @WHAT@ is and what it is for, whole."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that it should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the whole is kept as: its length, and its format."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of the joined @WHAT@ found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "segments"
+type = { kind = "list", max = 10, item = { kind = "record", fields = [{ name = "id", type = "text", required = true }, { name = "n", type = { kind = "int", min = 1 }, required = true }, { name = "of", type = { kind = "int", min = 1 }, required = true }, { name = "seconds", type = { kind = "int", min = 1 }, required = true }] } }
+description = "The segments to make, in order, which PolyWright fills, one record each: its id, its place among them and how long it is in whole seconds."
+binds = [{ region = "segments" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "5%", required = true, required_message = "This block needs a task: what to make.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "2%", volatility = "stable", description = "What the joined whole is kept as. PolyWright measures it against this once it joins the segments.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "segments", kind = "pinned", budget = "3%", volatility = "stable", description = "The segments to make, one record each, in order.", describe_in_prompt = true },
+    # What each segment holds, and how it continues the one before.
+    { name = "outline", kind = "pinned", budget = "6%", accepts = ["text/*"] },
+    # What the workers handed back.
+    { name = "results", kind = { kind = "sliding_window", max_items = 4 }, budget = { percent = "20%", max = 24000 } },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 24, eviction = { bulk = 12 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Plan ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Plan what each segment holds and how it continues the one before"
+model_role = "open"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_write"]
+hide = ["results"]
+reset = ["conversation"]
+max_iterations = 8
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, planning a @WHAT@ longer than one request makes,
+made in segments that are joined in order. `task` says what it is,
+`instructions` how this agent always works, `context` what else is known,
+`spec` what the whole is kept as, `segments` each segment and its length,
+and `note` what to change this time.
+
+Write to `outline` with context_write, whole, as one entry under the key
+"outline": first one line on what stays the same in every segment (for
+music its key, tempo and instruments; for speech its voice and pace; for a
+clip its look, light and subject), then one line a segment, `<id>: <what it
+holds, and how it carries on from where the one before ends>`, so the
+segments play as one whole. You are done when the outline is written.
+Never ask anything."""
+
+# ─── Stage 2: Make each segment in turn ──────────────────────────────────────
+[[graph.stages]]
+name = "make"
+description = "Make each segment in turn, each by a worker of its own"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+tools = ["fan_out"]
+hide = ["context"]
+max_iterations = 30
+tool_routing = { default_region = "conversation", tool_regions = { fan_out = "results" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, making a @WHAT@ in segments, one at a time, each
+by a worker that makes one. `segments` lists them in order: each record's
+`id`, its place `n` of `of`, and its length in whole `seconds`. `outline`
+says what stays the same and what each segment holds.
+
+For each record, in order, one at a time, call fan_out, alone in its turn,
+with {"agent": "@WORKER@", "items": [{"id": <the record's id>, "inputs":
+{"task": <what to make>, "instructions": <instructions, left out when
+empty>, "seconds": <the record's seconds>}}]}. What to make: the @WHAT@ as
+`task` says it, then "This is segment <n> of <of>, <seconds> seconds
+long:" with its line of `outline` and the line on what stays the same;
+then, for every segment after the first, how the one before it ended, as
+its worker's report says it, so this one carries on from there. A segment
+that failed is not made again: go on with the next.
+
+When `note` says PolyWright checked what this run handed back, make again
+only the segments it found wrong, in their order. Never put two segments in
+one call, hand out a segment twice, or one that is not in `segments`. You
+are done when every record was handed out once."""
+
+# ─── Stage 3: Report ─────────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "report"
+description = "Report the segments made"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+hide = ["context", "outline"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, reporting the segments this run made. `segments`
+lists every segment asked for, and `results` what each segment's worker
+came to.
+
+Call submit_output once, with `artifacts` [] and `content` one JSON object,
+written whole as text: `verdict` is `pass` when every segment came back
+with its file, else `fail`; `findings` has one entry per segment that did
+not, its `part` the segment's id, and is empty on a pass; `report` is one
+or two sentences on what was made; `beyond_focus` is always [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema; no artifacts."
+artifacts = [{ name = "joined", mime_type = "@MIME@", required = false, description = "Never handed back by the run itself: PolyWright reads each segment from the worker that made it, by the segment's id, joins them in order when the run ends, and lands the whole on the piece this is hooked up to." }]
+
+[[graph.edges]]
+name = "make"
+from = "plan"
+to = "make"
+hint = "The outline is written"
+gate = { require_region_updated = "outline", max_attempts = 3, message = "Write the outline to `outline` with context_write first." }
+
+# A plan cut off at its limit still makes the segments, from `task`.
+[[graph.edges]]
+name = "make_anyway"
+from = "plan"
+to = "make"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "plan_error"
+from = "plan"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "report"
+from = "make"
+to = "report"
+hint = "Every segment was handed out once"
+
+[[graph.edges]]
+name = "report_anyway"
+from = "make"
+to = "report"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "make_error"
+from = "make"
+to = "report"
+when = "error"
