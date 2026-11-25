@@ -31,12 +31,10 @@ fn setup_graphs_pass_the_pinned_leviath_validator() {
         .specialist(polywright_agents::CODER_ID)
         .expect("the coder is registered")
         .clone();
-    for definition in [catalog.agent_creator, coder] {
-        let graph: RunGraph = serde_json::from_value(definition.graph)
-            .expect("Leviath reads the declared setup graph");
-        let checked = graph.validate(&SpecPath::root().field("graph"));
-        assert!(checked.is_ok(), "{}: {checked:?}", definition.id);
-    }
+    let graph: RunGraph =
+        serde_json::from_value(coder.graph).expect("Leviath reads the declared setup graph");
+    let checked = graph.validate(&SpecPath::root().field("graph"));
+    assert!(checked.is_ok(), "{}: {checked:?}", coder.id);
 }
 
 #[test]

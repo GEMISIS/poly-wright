@@ -114,19 +114,9 @@ pub(crate) struct State {
     /// when its design is done, with no second question
     /// ([`crate::first_step`]).
     pub(crate) accepted_agents: std::collections::BTreeSet<String>,
-    /// How many times each design went back to the agent creator with its
-    /// problems, by its call and agent ([`crate::designing`]).
-    pub(crate) design_rounds: BTreeMap<String, u32>,
     /// The agents the agent maker is hooking up to a block, by its call and
     /// agent, until its task ends ([`crate::agent_design`]).
     pub(crate) agent_makes: BTreeMap<String, crate::agent_design::Making>,
-    /// The designs whose run was stopped for its refusals, by their key:
-    /// what its task fails with ([`crate::design_check`]).
-    pub(crate) refused_designs: BTreeMap<String, String>,
-    /// The problems each design's latest refusal listed, by its key, until
-    /// its task ends: a run that ends without a design says them
-    /// ([`crate::design_check`]).
-    pub(crate) last_refusals: BTreeMap<String, Vec<String>>,
     /// The creator interviews whose proposal was already sent back once
     /// about a kind kept as free text where a structured format fits
     /// ([`crate::starting::Service::format_advice`]): the second proposal
@@ -149,9 +139,6 @@ pub(crate) struct State {
     /// The models each setup interview runs on, best first, chosen at its
     /// first turn ([`crate::deeper`]).
     pub(crate) interview_models: BTreeMap<ConversationId, Vec<String>>,
-    /// How many answers to yes-or-no questions were kept this session: the
-    /// number of the latest ([`crate::model_registry::Confirmed`]).
-    pub(crate) answers_kept: u64,
     /// The interview the project is being planned in, while it has not
     /// ended ([`crate::planning`]).
     pub(crate) planning: Option<crate::planning::Planning>,
@@ -234,9 +221,6 @@ pub(crate) struct Service {
     /// How long one look at a sheet's pictures may take, asking the
     /// vision model, in milliseconds ([`crate::sheet_look::LOOK_BUDGET_MS`]).
     pub(crate) look_budget_ms: AtomicU64,
-    /// How often an agent creator run's model desk is read for
-    /// registrations, in milliseconds ([`crate::model_registry`]).
-    pub(crate) model_desk_poll_ms: AtomicU64,
     /// How often a running task's made desk is read for the files its
     /// check stage asks to measure, in milliseconds
     /// ([`crate::made_desk`]).
@@ -344,7 +328,6 @@ impl Service {
             answers: crate::answered::Answers::default(),
             browser,
             look_budget_ms: AtomicU64::new(crate::sheet_look::LOOK_BUDGET_MS),
-            model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
             made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),

@@ -111,7 +111,6 @@ fn shipped(catalog: &AgentCatalog) -> Vec<(&SpecialistDefinition, bool)> {
         catalog.specialists.iter().map(|s| (s, true)).collect();
     graphs.extend(
         [
-            &catalog.agent_creator,
             &catalog.provider_scout,
             &catalog.limit_scout,
             &catalog.bug_filer,
@@ -186,24 +185,6 @@ fn every_shipped_graph_resolves_with_what_its_launch_sends() {
         }
     }
     assert!(refused.is_empty(), "{}", refused.join("\n\n"));
-}
-
-/// The agent creator starts as its launch sends it, with PolyWright's model
-/// tools: its design and fix stages checked by `check_design`, and the
-/// refusal regions the fix stage reads seeded by `design_refusal` as each
-/// stage starts, with fixed arguments on its validators.
-#[test]
-fn the_agent_creator_resolves_with_its_model_tools_and_refusal_seeds() {
-    use polywright_agents::model_tools::{MODEL_SERVER, tool_specs, with_model_tools};
-    let workdir = tempfile::tempdir().unwrap();
-    let catalog = polywright_agents::catalog();
-    let request = launch(&catalog.agent_creator, false, workdir.path());
-    let mut graph = catalog.agent_creator.graph.clone();
-    with_model_tools(&mut graph, Path::new("polywright"), &[]);
-    let env = OfflineEnv::new(workdir.path())
-        .with_mcp_server(MODEL_SERVER, &tool_specs())
-        .unwrap();
-    check_launch_now(&request, &graph, &env).unwrap();
 }
 
 /// Every built-in's blueprint, as Leviath reads its manifest, starts by

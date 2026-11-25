@@ -197,7 +197,6 @@ impl Service {
                 return self.refuse_with(NoticeLevel::Warning, Subject::Task(task), message);
             }
         };
-        self.keep_answer(&task, asked.as_ref(), &answer);
         self.spawn(Box::new(move |service| {
             let answered =
                 service

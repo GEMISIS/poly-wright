@@ -1,9 +1,8 @@
 //! Which of PolyWright's own tools a spawn's launch lets through without
 //! asking.
 //!
-//! PolyWright attaches two MCP servers of its own to the graphs it
-//! launches: the item store's ([`crate::context_mcp`]) and the agent
-//! creator's model tools ([`polywright_agents::model_tools`]). Leviath
+//! PolyWright attaches an MCP server of its own to the graphs it launches:
+//! the item store's ([`crate::context_mcp`]). Leviath
 //! asks before any MCP tool by default, and lets a graph's
 //! `tool_permissions` only tighten that (`leviath-cli/src/tools.rs`,
 //! `resolve_policy`: a graph may loosen only `web_search` and
@@ -27,7 +26,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use polywright_agents::model_tools::{MODEL_SERVER, MODEL_TOOLS};
 use serde_json::Value;
 
 use crate::context_mcp::{Access, SERVER, is_proposal_tool, is_read_tool, tool_names};
@@ -42,7 +40,7 @@ static STORE_TOOLS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
 /// `allow` with each tool of PolyWright's own servers that `graph` reaches
 /// and lets go without asking, for a spawn's launch to allow.
 ///
-/// A tool counts only when its server is one PolyWright attached (the
+/// A tool counts only when its server is the one PolyWright attached (the
 /// graph declares it by its name, started as `program`, PolyWright's own)
 /// and the server serves it. The graph reaches it where a stage is given
 /// it, a stage's output is checked by it (`output.validator_tool`), or a
@@ -57,11 +55,9 @@ static STORE_TOOLS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
 /// since it changes nothing; a deny still holds, as no launch lifts one.
 pub(crate) fn launch_allows(graph: &Value, mut allow: Vec<String>, program: &Path) -> Vec<String> {
     let store = attached(graph, SERVER, program);
-    let models = attached(graph, MODEL_SERVER, program);
     for tool in reached(graph) {
         let own = match tool.split_once("__") {
             Some((SERVER, name)) => store && STORE_TOOLS.contains(name),
-            Some((MODEL_SERVER, name)) => models && MODEL_TOOLS.contains(&name),
             _ => false,
         };
         if own && goes_unasked(graph, &tool) && !allow.contains(&tool) {

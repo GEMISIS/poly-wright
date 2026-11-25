@@ -58,7 +58,6 @@ use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{ConversationId, TaskId};
 
-use crate::design_check::design_key;
 use crate::run::shortfall::{Cause, Told};
 use crate::service::Service;
 use crate::specialists::RETRY;
@@ -166,7 +165,7 @@ fn making_key(caller: &Caller) -> String {
         After::Starting(agent) => Some(agent.id.as_str()),
         _ => None,
     };
-    design_key(&caller.call, id)
+    format!("{}#{}", caller.call, id.unwrap_or_default())
 }
 
 /// What ended an agent maker's run that did not succeed, in words:

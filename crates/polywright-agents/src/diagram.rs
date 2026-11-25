@@ -20,7 +20,6 @@ use serde_json::{Value, json};
 pub fn agents() -> Vec<SpecialistDefinition> {
     let catalog = crate::catalog();
     let mut all = catalog.specialists;
-    all.push(catalog.agent_creator);
     all.push(catalog.provider_scout);
     all.push(catalog.limit_scout);
     all.push(catalog.bug_filer);

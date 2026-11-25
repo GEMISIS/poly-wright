@@ -38,12 +38,11 @@ use serde_json::{Map, Value, json};
 
 use crate::agent_design::SetUp;
 use crate::calls::agent_decision;
-use crate::capabilities::catalog_text;
 use crate::designing::stage_status_declared;
 use crate::policy;
 use crate::repair;
 use crate::service::Service;
-use crate::tasks::{After, Caller, Launch};
+use crate::tasks::{After, Caller};
 use crate::turn::{REVERT_BY_ASKING, STOPPED};
 
 /// A design waiting for the user to accept or decline it.
@@ -94,20 +93,6 @@ pub(crate) const BUILT_IN: &str = "Built-in specialists can't be removed.";
 /// How a saved specialist is undone.
 pub(crate) const REMOVE_IT: &str = "Remove it on the Agents page.";
 
-/// The agent creator's input of the project's kinds.
-pub(crate) const KINDS: &str = "kinds";
-
-/// The agent creator's input of the models the user can reach.
-pub(crate) const MODELS: &str = "models";
-
-/// The agent creator's input of the models PolyWright finds for the
-/// project's media, which it uses as evidence.
-pub(crate) const RESOLVED_MODELS: &str = "resolved_models";
-
-/// The agent creator's input of what setting the project up settled
-/// ([`Service::setup_digest`]).
-pub(crate) const SETUP: &str = "setup";
-
 /// Why an agent was saved without asking, when the user's autonomy allows it.
 const ALLOWED_BY_AUTONOMY: &str = "The user's autonomy setting lets the Project Agent add \
     it: it works in its own copy of the project, its changes land with undo, and it can be \
@@ -135,7 +120,7 @@ impl Service {
             return Err(STOPPED.to_string());
         }
         // Every agent is a hookup of a block ([`crate::agent_design`]).
-        let after = After::Design(Box::new(args.clone()));
+        let after = After::Design;
         match self.set_up(&args, None) {
             SetUp::Maker(asked) => {
                 let begun = self.begin_maker((id, call), after, (&args, None), asked);
@@ -152,39 +137,6 @@ impl Service {
             }
             SetUp::Refused(why) => Err(format!("No agent can be set up for this: {why}. {RETRY}")),
         }
-    }
-
-    /// The agent creator's own inputs, for its launch: the project's kinds,
-    /// and the models the user can reach with the user's provider order.
-    /// Its study, plan and review stages get the model tools, on a desk
-    /// holding a snapshot of the catalog ([`Service::model_tools_for`]).
-    pub(crate) fn creator_inputs(self: &Arc<Self>, launch: &mut Launch) {
-        if launch.definition.id != self.catalog.agent_creator.id {
-            return;
-        }
-        let snapshot = self.snapshot();
-        self.model_tools_for(launch, snapshot.as_ref().ok());
-        let models = match snapshot {
-            Ok(snapshot) => catalog_text(&snapshot),
-            Err(problem) => problem,
-        };
-        launch.context.extend([
-            (KINDS.to_string(), self.kinds_text()),
-            (MODELS.to_string(), models),
-            (RESOLVED_MODELS.to_string(), self.resolved_models()),
-            (SETUP.to_string(), self.setup_digest()),
-        ]);
-    }
-
-    /// What the agent creator is told setting the project up settled, so
-    /// its study reads files only for what this and `project_map` lack: how
-    /// the project's work flows and which agent does each part
-    /// ([`Service::workflow_input`]).
-    pub(crate) fn setup_digest(&self) -> String {
-        format!(
-            "How the project's work flows, and which agent does each part:\n{}",
-            self.workflow_input().trim()
-        )
     }
 
     /// Why `id` cannot name a new project specialist, if it cannot.
@@ -204,23 +156,12 @@ impl Service {
             .specialists
             .iter()
             .chain([
-                &self.catalog.agent_creator,
+                &self.catalog.agent_maker,
                 &self.catalog.provider_scout,
                 &self.catalog.limit_scout,
             ])
             .any(|known| known.id == id);
         built_in.then(|| format!("its id \"{id}\" is a built-in specialist's."))
-    }
-
-    /// Save the design as an assumption the preferences allow, or propose it
-    /// to the user and wait.
-    pub(crate) fn propose(
-        self: &Arc<Self>,
-        caller: &Caller,
-        specialist: ProjectSpecialist,
-        routing: String,
-    ) {
-        self.propose_as(caller, specialist, routing, None, None);
     }
 
     /// Write the new agent `specialist` into the project: its own file,
@@ -666,33 +607,6 @@ fn waiting(specialist: &ProjectSpecialist) -> String {
          message: until then, tell them it waits for their answer, and carry on with anything \
          that doesn't need it.",
         specialist.name, specialist.id
-    )
-}
-
-/// The agent creator's task: the purpose, whether it only reads, and its
-/// content needs.
-pub(crate) fn creator_task(args: &CreateSpecialistArgs) -> String {
-    let reads = if args.read_only {
-        "yes: it never changes a file or runs a command"
-    } else {
-        "no: it may change files in its task's own copy of the project, and each shell \
-         command it runs asks the user"
-    };
-    let focus = match args.focus.as_deref().map(str::trim) {
-        Some(focus) if !focus.is_empty() => {
-            format!("Its focus, in words: {}.", focus.trim_end_matches('.'))
-        }
-        _ => "Its focus: none given; write one in words from the purpose and the project's \
-              domain when its work centres on one part of the project."
-            .to_string(),
-    };
-    format!(
-        "Design a specialist for this purpose:\n{}\n\nIt only reads: {reads}.\nContent its model \
-         must handle: {}.\nKinds it consumes: {}.\nKinds it produces: {}.\n{focus}",
-        args.purpose.trim(),
-        describe_needs(&args.needs),
-        describe_kinds(&args.consumes),
-        describe_kinds(&args.produces)
     )
 }
 

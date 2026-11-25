@@ -28,7 +28,6 @@
 
 use panel_spec::contract::ContractError;
 use polywright_core::capability::limits::{Ceiling, ceiling_of, exceeds, over_limit};
-use polywright_core::kind::contracts::{MOST_SEGMENTS, segments_for};
 use polywright_core::kind::{Contract, KindCatalog, KindDef, KindRef, PartSlot};
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::Value;
@@ -126,42 +125,6 @@ pub(crate) fn unjoined(
         .collect()
 }
 
-/// What the agent creator is told of the parts of `catalog`'s kinds longer
-/// than one request makes: each, with how many segments its ceiling
-/// implies; empty with none.
-pub(crate) fn segments_text(catalog: &KindCatalog, ceilings: &[Ceiling]) -> String {
-    let every: Vec<KindRef> = catalog
-        .kinds()
-        .into_iter()
-        .map(|kind| KindRef {
-            kind: kind.id.clone(),
-            slot: None,
-        })
-        .collect();
-    let lines: Vec<String> = over(&every, catalog, ceilings)
-        .into_iter()
-        .map(|(def, slot, (seconds, limit, _))| {
-            let count = segments_for(seconds, limit);
-            format!(
-                "- {}'s {}: {seconds} s asked; one request makes at most {limit} s, so {count} \
-                 segments of at most {limit} s, joined",
-                def.id.as_str(),
-                slot.name
-            )
-        })
-        .collect();
-    match lines.is_empty() {
-        true => String::new(),
-        false => format!(
-            "\n\nParts longer than one request makes (at most {MOST_SEGMENTS} segments each). The \
-             agent that makes one makes it in that many segments, one after another, each told \
-             how the last one ended, into a region of their own, then joins them in a join stage \
-             that calls items__media_join with the segments and names the part:\n{}",
-            lines.join("\n")
-        ),
-    }
-}
-
 impl Service {
     /// The problems with `specialist`'s design for the parts it makes
     /// longer than one request makes: each with no join stage
@@ -173,15 +136,6 @@ impl Service {
     ) -> Vec<String> {
         let ceilings = self.ceilings();
         unjoined(&specialist.graph, &specialist.produces, catalog, &ceilings)
-    }
-
-    /// What the agent creator is told of the parts longer than one request
-    /// makes ([`segments_text`]); nothing when the kinds can't be read.
-    pub(crate) fn segments_text(&self) -> String {
-        let Ok((catalog, _)) = self.kinds() else {
-            return String::new();
-        };
-        segments_text(&catalog, &self.ceilings())
     }
 
     /// Whether the project agent `agent` joins its part `slot` from

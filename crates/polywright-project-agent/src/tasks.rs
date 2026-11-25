@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc::Receiver};
 
-use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
+use polywright_backend::tools::{DispatchArgs, ProposedAgent};
 use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink};
 use polywright_core::clock::Timestamp;
 use polywright_core::contain;
@@ -105,8 +105,6 @@ pub(crate) struct LiveTask {
     pub(crate) waiting: Option<Box<TaskRequest>>,
     /// Whether its watcher is working its agent's installed copy out.
     pub(crate) resolving: bool,
-    /// The user's answers to its yes-or-no questions, as PolyWright passed them on.
-    pub(crate) confirmed: Vec<crate::model_registry::Confirmed>,
     /// Whether its failure opened a request to the user for a model, whose
     /// card then speaks for it ([`crate::task_news`]).
     pub(crate) asked: bool,
@@ -141,13 +139,13 @@ pub(crate) enum After {
     /// The Project Creator's scaffolder, for the new project with this name:
     /// the creator interview ends.
     Scaffold(String),
-    /// The agent creator's design, for this request: it is checked, routed
-    /// and saved or proposed to the user, and the call waits until then;
-    /// the user's answer to a proposal comes later as a message.
-    Design(Box<CreateSpecialistArgs>),
-    /// The agent creator's design of an agent the accepted proposal sets up
-    /// ([`crate::starting`]): checked, routed and proposed like
-    /// [`After::Design`], under the proposal's id, with no call waiting.
+    /// A new agent create_specialist asked for: its hookup is checked and
+    /// saved or proposed to the user, and the call waits until then; the
+    /// user's answer to a proposal comes later as a message.
+    Design,
+    /// An agent the accepted proposal sets up ([`crate::starting`]):
+    /// checked and saved or proposed like [`After::Design`], under the
+    /// proposal's id, with no call waiting.
     Starting(Box<ProposedAgent>),
     /// A part of setting a project up ([`crate::setup_flow`]): its end
     /// carries setting up on, with no call waiting.
@@ -543,7 +541,6 @@ impl Service {
                 blueprint: None,
                 waiting: None,
                 resolving: false,
-                confirmed: Vec::new(),
                 retry,
                 asked: false,
             },
@@ -966,7 +963,7 @@ impl Service {
                 id: live.activity,
                 outcome,
             });
-            return self.answer_checked(&caller, checked, (&record, stopped), &result);
+            return self.answer_checked(&caller, checked, (&record, stopped));
         }
         let landed = match &caller.after {
             After::Scaffold(_) if record.status == TaskStatus::Succeeded => {

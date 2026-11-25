@@ -142,13 +142,6 @@ fn the_explorer_s_answer_is_a_project_map() {
 #[test]
 fn the_planners_take_the_project_map() {
     let catalog = catalog();
-    let graph = &catalog.agent_creator.graph;
-    let region = graph["layout"]["regions"]
-        .as_array()
-        .expect("regions")
-        .iter()
-        .find(|region| region["name"] == PROJECT_MAP_INPUT);
-    assert_eq!(region.expect("a project_map region")["kind"], "pinned");
     for creator in [
         &catalog.project_creator.instructions,
         &catalog.existing_project_creator.instructions,

@@ -247,34 +247,6 @@ fn the_request_is_every_user_message_since_the_last_task_and_the_rest_is_earlier
     assert_eq!(requests(&[]), Requests::default());
 }
 
-#[test]
-fn a_model_named_only_before_the_last_task_is_not_asked_for() {
-    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
-    let id = polywright_core::ConversationId("conv_said".to_string());
-    let records = vec![
-        text(Role::User, "Use lyria-3 for the music"),
-        message(
-            Role::System,
-            MessageContent::TaskStarted {
-                task: polywright_core::TaskId("t1".to_string()),
-                specialist: "coder".to_string(),
-                title: "t".to_string(),
-            },
-        ),
-        text(Role::User, "Make me a composer agent"),
-    ];
-    unit.service.state().conversations.insert(
-        id.clone(),
-        crate::conversation::Conversation {
-            records,
-            ..Default::default()
-        },
-    );
-    assert_eq!(unit.service.said_by_user(&id), "Make me a composer agent");
-    let gone = polywright_core::ConversationId("conv_gone".to_string());
-    assert_eq!(unit.service.said_by_user(&gone), "");
-}
-
 fn result(id: &str, output: String) -> TurnItem {
     TurnItem::ToolResult {
         id: id.to_string(),

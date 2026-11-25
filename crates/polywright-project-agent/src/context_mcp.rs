@@ -165,6 +165,20 @@ pub fn unmark(graph: &mut Value) {
     }
 }
 
+/// `graph` declaring `server` in its `mcp_servers`, in place of any server
+/// of the same name it declared already: a graph saved or built before
+/// may name one started as another program, whose tools PolyWright's
+/// launch would never let through.
+fn attach_server(graph: &mut Value, server: Value) {
+    match graph.get_mut("mcp_servers").and_then(Value::as_array_mut) {
+        Some(servers) => {
+            servers.retain(|declared| declared["name"] != server["name"]);
+            servers.push(server);
+        }
+        None => graph["mcp_servers"] = json!([server]),
+    }
+}
+
 /// `graph` with the store's tools for a run with `access`: the server,
 /// started as `program` for `site`, in place of any of its name the graph
 /// declares; each tool
@@ -179,7 +193,7 @@ pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite,
         "command": program.display().to_string(),
         "args": site.args(),
     });
-    polywright_agents::model_tools::attach_server(graph, server);
+    attach_server(graph, server);
     let names: Vec<String> = tool_names(access).into_iter().map(tool_name).collect();
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     let open = |stage: &&mut Value| stage["mode"] != "output" && stage[OWN_TOOLS] != true;

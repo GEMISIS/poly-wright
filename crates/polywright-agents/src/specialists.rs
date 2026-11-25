@@ -64,15 +64,14 @@ use polywright_core::capability::roles::{self, StageRole};
 use serde_json::{Value, json};
 
 use crate::{
-    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
-    ITEM_WRITER_ID, LIMIT_SCOUT_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID, ITEM_WRITER_ID, LIMIT_SCOUT_ID,
+    PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
 const INVESTIGATOR: &str = include_str!("graphs/investigator.toml");
 const ITEM_WRITER: &str = include_str!("graphs/item_writer.toml");
 const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
-const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const LIMIT_SCOUT: &str = include_str!("graphs/limit_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
@@ -154,32 +153,6 @@ pub(crate) fn setup_ignore_file() -> String {
          lists, git or not. When the user said themselves that they want none, pass that on in \
          their words, on a line of its own starting `{USER_WORD}`."
     )
-}
-
-/// The agent creator. Its `examples` region is seeded with the
-/// investigator's graph as JSON, and its output stage is held to the
-/// `SpecialistDraft` schema PolyWright parses its answer into: Leviath
-/// refuses a submission that is not one whole JSON object of that shape
-/// (a stray `}`, a closing fence, a missing field) back to the creator,
-/// before PolyWright's own check (`check_design`) sees it. Its fix stage
-/// ([`crate::model_tools::FIX_STAGE`]) answers in the same shape.
-pub(crate) fn agent_creator() -> SpecialistDefinition {
-    let mut definition = specialist(
-        AGENT_CREATOR_ID,
-        "Agent creator",
-        "Designs a specialist for this project when no built-in one fits the work: reads the \
-         project, then hands back the specialist's definition and its run graph, in the \
-         built-in graphs' conventions.",
-        true,
-        AGENT_CREATOR,
-    );
-    let example = raw_graph(INVESTIGATOR).to_string();
-    seed(&mut definition.graph, "examples", example);
-    seed(&mut definition.graph, "roles", roles::table().words());
-    set_schema(&mut definition.graph, crate::tools::specialist_draft());
-    stage(&mut definition.graph, crate::model_tools::FIX_STAGE)["output"]["schema"] =
-        crate::tools::specialist_draft();
-    definition
 }
 
 /// Seed `graph`'s region `name` with `text`.

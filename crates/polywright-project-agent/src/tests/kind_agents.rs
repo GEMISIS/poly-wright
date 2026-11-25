@@ -591,57 +591,6 @@ fn check_capability_holds_each_need_alone_and_answers_a_line_for_each() {
 }
 
 #[test]
-fn the_creator_s_inputs_and_the_agents_page_say_what_they_can_without_kinds() {
-    let rig = Rig::new(Vec::new());
-    with_story(&rig);
-    rig.store.fail.set("load_kinds");
-    rig.backend
-        .inner
-        .on_models(Err(polywright_backend::BackendError::Transport(
-            "reset".into(),
-        )));
-    let unit = rig.unit();
-    let mut launch = crate::tasks::Launch {
-        args: handing("agent-creator", &[], None),
-        definition: unit.rig.catalog.agent_creator.clone(),
-        conversation: ConversationId("conv_1".to_string()),
-        caller: None,
-        scout: None,
-        context: Vec::new(),
-        allow: Vec::new(),
-        filing: false,
-        resolving: None,
-    };
-    unit.service.creator_inputs(&mut launch);
-    assert!(
-        launch.context[0]
-            .1
-            .starts_with("PolyWright couldn't read this project's kinds")
-    );
-    assert!(
-        launch.context[1]
-            .1
-            .starts_with("Could not read which models")
-    );
-    let mut coder = launch.clone();
-    coder.definition = unit.rig.catalog.specialists[0].clone();
-    coder.context.clear();
-    unit.service.creator_inputs(&mut coder);
-    assert!(coder.context.is_empty());
-    // The Agents page lists what a specialist names itself, when its kinds
-    // can't be read.
-    unit.rig.store.inner.save_specialist(&artist()).unwrap();
-    let summaries = unit.service.agent_summaries();
-    assert_eq!(summaries.last().unwrap().needs, vec![]);
-    unit.rig.store.fail.clear("load_kinds");
-    let summaries = unit.service.agent_summaries();
-    let listed = summaries.last().unwrap();
-    assert_eq!(listed.needs[0].mime, "image/*");
-    assert_eq!(listed.status, None, "it names its own models");
-    assert!(unit.rig.store.exists());
-}
-
-#[test]
 fn a_launch_whose_items_cannot_be_handed_does_not_start() {
     let unit = Rig::new(Vec::new()).unit();
     let launch = crate::tasks::Launch {

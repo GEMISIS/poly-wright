@@ -3,13 +3,10 @@
 
 use polywright_core::conversation::CreatorMode;
 use polywright_core::store::StateStore;
-use polywright_core::task::TaskStatus;
 use polywright_core::worker::Event;
 use serde_json::json;
 
 use super::*;
-use crate::design_check::GAVE_UP;
-use crate::designing::unfinished;
 use crate::tests::support::*;
 
 /// A proposed agent, by id and name.
@@ -37,12 +34,11 @@ fn record_with(agents: &[(&str, SetupAgent)]) -> CreationRecord {
     record
 }
 
-/// The refusal cap's why, as [`Service::refused_design`] words it.
+/// A refusal cap's why.
 fn refused() -> String {
-    format!(
-        "{GAVE_UP} 3 times, so PolyWright stopped it. What was still wrong:\n- its \
-         design listed models instead of roles.\n- another"
-    )
+    "its design was refused 3 times, so PolyWright stopped it. What was still wrong:\n- its \
+     design listed models instead of roles.\n- another"
+        .to_owned()
 }
 
 #[test]
@@ -51,18 +47,10 @@ fn a_short_why_is_the_first_sentence_and_the_first_problem() {
         short_why(&refused()),
         "its design was refused 3 times: its design listed models instead of roles"
     );
-    let failed = format!(
-        "{}, so there is no new specialist.",
-        unfinished(
-            &TaskStatus::Failed {
-                message: "the provider timed out.".to_string()
-            },
-            false
-        )
-    );
+    let failed = "The agent maker's run failed: the provider timed out, so there is no new agent.";
     assert_eq!(
-        short_why(&failed),
-        "the agent creator's run failed: the provider timed out"
+        short_why(failed),
+        "the agent maker's run failed: the provider timed out"
     );
     assert_eq!(
         short_why("its design had problems. Ask again."),
@@ -74,57 +62,6 @@ fn a_short_why_is_the_first_sentence_and_the_first_problem() {
     assert_eq!(short.chars().count(), SHORT + 1);
     assert!(short.ends_with('…'));
     assert_eq!(short_why(""), "");
-}
-
-#[test]
-fn a_run_that_ends_without_a_design_says_what_its_last_refused_design_had_wrong() {
-    use crate::designing::with_refusal;
-    let last = Some(format!(
-        "{}\n- a stage names models",
-        crate::design_check::LAST_REFUSED
-    ));
-    assert_eq!(with_refusal("It broke.".to_string(), None), "It broke.");
-    let cancelled = format!("The run was cancelled, so there is no new specialist. {RETRY}");
-    let said = with_refusal(cancelled, last.clone());
-    assert_eq!(
-        said,
-        format!(
-            "The run was cancelled, so there is no new specialist. Its last design was refused \
-             for:\n- a stage names models\n{RETRY}"
-        )
-    );
-    assert_eq!(
-        short_why(&without_retry(&said)),
-        "the run was cancelled: a stage names models"
-    );
-    assert_eq!(
-        with_refusal("Kinds unreadable.".to_string(), last),
-        "Kinds unreadable. Its last design was refused for:\n- a stage names models"
-    );
-}
-
-#[test]
-fn a_cancelled_or_failed_creator_says_what_ended_it() {
-    assert_eq!(
-        unfinished(&TaskStatus::Cancelled, true),
-        "The agent creator's run was stopped before it gave a design (you or the Project Agent \
-         stopped it)"
-    );
-    assert_eq!(
-        unfinished(&TaskStatus::Cancelled, false),
-        "Leviath cancelled the agent creator's run before it gave a design"
-    );
-    let failed = TaskStatus::Failed {
-        message: "boom.".to_string(),
-    };
-    assert_eq!(
-        unfinished(&failed, true),
-        "The agent creator's run failed: boom"
-    );
-    assert_eq!(
-        unfinished(&TaskStatus::Queued, false),
-        "The agent creator queued"
-    );
 }
 
 #[test]
@@ -755,7 +692,8 @@ fn a_proposed_design_for_an_agent_the_project_starts_with_waits_for_the_user() {
         read_only: false,
         ..crate::tests::kinds::artist()
     };
-    unit.service.propose(&caller, specialist, String::new());
+    unit.service
+        .propose_as(&caller, specialist, String::new(), None, None);
     let events = unit.events();
     assert_eq!(
         unit.service.creation_record().unwrap().agents["composer"].outcome,

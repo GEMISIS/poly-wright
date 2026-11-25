@@ -31,8 +31,7 @@
 use std::sync::Arc;
 
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
-use polywright_core::ConversationId;
+use polywright_backend::tools::{CreateSpecialistArgs, SpecialistDraft};
 use polywright_core::capability::resolve::{
     Catalog, Scope, StageNeed, StagePick, bare_id, resolve, stand_ins,
 };
@@ -44,32 +43,24 @@ use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::specialist::{
     ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, StageStatus, needs_a_model, stage_models,
 };
-use polywright_core::task::{MADE_REGION, TaskRecord, TaskResult, TaskStatus};
+use polywright_core::task::MADE_REGION;
 use serde_json::Value;
 
 use crate::capabilities::Snapshot;
-use crate::context;
 use crate::fallbacks;
 use crate::made;
 use crate::regions;
 use crate::repair;
 use crate::service::Service;
 use crate::specialists::{
-    NOT_READ_ONLY, RETRY, as_definition, changes_things, creator_task, family_artifacts,
-    keep_asking, kind_issues, merged, merged_kinds, open_ends,
+    NOT_READ_ONLY, RETRY, as_definition, changes_things, family_artifacts, keep_asking,
+    kind_issues, merged, merged_kinds, open_ends,
 };
 use crate::tasks::{After, Caller};
-
-/// How many times a design with problems goes back to the agent creator.
-pub(crate) const DESIGN_ROUNDS: u32 = 2;
 
 /// Who wrote a design.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum By<'a> {
-    /// The agent creator, for a request whose user said these words, which
-    /// alone count as asking for a model ([`crate::roles_first`]). Its design
-    /// declares each stage.
-    Creator(&'a str),
     /// The user, on an agent's page, editing an agent whose stages carry
     /// these roles. An agent saved before stages were declared keeps the
     /// purposes its saved needs give, as when it runs.
@@ -82,27 +73,6 @@ pub(crate) struct Design {
     pub(crate) specialist: ProjectSpecialist,
     /// What is still wrong with it; empty when it can run.
     pub(crate) issues: Vec<String>,
-    /// A short note that the blueprint's ordered model choices are authoritative.
-    pub(crate) routing: String,
-    /// The stages that wait for a provider, and where each stands.
-    pub(crate) waiting: Vec<(StageNeed, CapabilityStatus)>,
-    /// What was done to its text stages' models for the role lists
-    /// ([`crate::roles_first`]).
-    pub(crate) roles_first: crate::roles_first::Verdict,
-}
-
-impl Design {
-    /// The design as the agent creator's is held: a model the user asked
-    /// for, or a role a stage was given, said in its `model_reason`. A
-    /// design the user edits on an agent's page isn't: a model the user
-    /// picks is the user asking for it.
-    pub(crate) fn by_creator(mut self) -> Self {
-        let verdict = std::mem::take(&mut self.roles_first);
-        for said in verdict.reasons {
-            append_reason(&mut self.specialist.model_reason, &said);
-        }
-        self
-    }
 }
 
 /// Add the sentence `said` to the agent's `reason` for its models.
@@ -129,96 +99,7 @@ pub(crate) enum Ready {
     Hold(Box<(StageNeed, CapabilityStatus)>),
 }
 
-/// What ended an agent creator's run that did not succeed, in words: the
-/// backend's error with its text, a stop PolyWright made (`stopped`: the
-/// user's, or the Project Agent's; the refusal cap says its own problems
-/// before this is asked), or a cancel from Leviath itself. In the live run
-/// of 2026-11-10 the Sprite Artist heard only that "the agent creator
-/// cancelled".
-pub(crate) fn unfinished(status: &TaskStatus, stopped: bool) -> String {
-    match (status, stopped) {
-        (TaskStatus::Failed { message }, _) => format!(
-            "The agent creator's run failed: {}",
-            message.trim_end_matches('.')
-        ),
-        (TaskStatus::Cancelled, true) => "The agent creator's run was stopped before it gave a \
-            design (you or the Project Agent stopped it)"
-            .to_string(),
-        (TaskStatus::Cancelled, false) => {
-            "Leviath cancelled the agent creator's run before it gave a design".to_string()
-        }
-        (status, _) => format!("The agent creator {}", context::status_label(status)),
-    }
-}
-
-/// `problem`, with what the run's latest refused design still had wrong
-/// (`last`, [`Service::last_refusal`]) before the advice to the Project
-/// Agent, which goes on a line of its own.
-pub(crate) fn with_refusal(problem: String, last: Option<String>) -> String {
-    let Some(last) = last else {
-        return problem;
-    };
-    match problem.strip_suffix(RETRY) {
-        Some(head) => format!("{} {last}\n{RETRY}", head.trim_end()),
-        None => format!("{problem} {last}"),
-    }
-}
-
 impl Service {
-    /// The agent creator's task finished: repair and check its design, then
-    /// save it or propose it, send it back with its problems, or say plainly
-    /// that it failed. `stopped` says PolyWright stopped its run (the
-    /// user's stop, the Project Agent's, or the refusal cap), so a run that
-    /// ended cancelled says what cancelled it.
-    pub(crate) fn designed(
-        self: &Arc<Self>,
-        caller: &Caller,
-        (args, id): (&CreateSpecialistArgs, Option<&str>),
-        (record, stopped): (&TaskRecord, bool),
-        result: &TaskResult,
-    ) {
-        let key = crate::design_check::design_key(&caller.call, id);
-        let last = self.last_refusal(&key);
-        // A run stopped for its refusals is not sent back: its task fails
-        // with what was still wrong, never with a design nothing checked.
-        if let Some(why) = self.refused_design(&key) {
-            self.state().design_rounds.remove(&key);
-            return self.design_failed(caller, why);
-        }
-        let said = self.said_by_user(&caller.conversation);
-        let problems = match self.design((args, id, &said), (record, stopped), result) {
-            Ok(design) if design.issues.is_empty() => {
-                self.state().design_rounds.remove(&key);
-                self.offer_waiting(caller, &design);
-                return self.propose(caller, design.specialist, design.routing);
-            }
-            Ok(design) => design.issues,
-            Err(Unusable::Design(problem)) => vec![problem],
-            Err(Unusable::Elsewhere(problem)) => {
-                self.state().design_rounds.remove(&key);
-                return self.answer_design(caller, with_refusal(problem, last), true);
-            }
-        };
-        let round = {
-            let mut state = self.state();
-            let rounds = state.design_rounds.entry(key.clone()).or_insert(0);
-            *rounds += 1;
-            *rounds
-        };
-        if round <= DESIGN_ROUNDS
-            && self.redesign(caller, (args, id), &result.summary, &problems, round)
-        {
-            return;
-        }
-        self.state().design_rounds.remove(&key);
-        let why = format!(
-            "its design still had problems after {round} tries ({}). Ask the Project Agent to \
-             design it again, saying what it should do differently.",
-            problems.join("; ")
-        );
-        self.design_failed(caller, why);
-    }
-
     /// Say that the design `caller` asked for failed, for `why`: an agent
     /// the project starts with is named by its notice.
     pub(crate) fn design_failed(self: &Arc<Self>, caller: &Caller, why: String) {
@@ -227,82 +108,6 @@ impl Service {
             _ => format!("The new agent couldn't be set up: {why}"),
         };
         self.answer_design(caller, text, true);
-    }
-
-    /// The user's own words in the conversation `id` since the last task
-    /// was started: the request part of [`context::requests`], never the
-    /// earlier context, so a model named only before then is not asked
-    /// for. None when it is gone.
-    pub(crate) fn said_by_user(&self, id: &ConversationId) -> String {
-        let state = self.state();
-        let records = state.conversations.get(id).map(|found| &found.records);
-        records.map_or_else(String::new, |records| context::requests(records).latest)
-    }
-
-    /// Send the design back to the agent creator with `problems`, as a new
-    /// task for the same call; whether it started. The user sees why.
-    fn redesign(
-        self: &Arc<Self>,
-        caller: &Caller,
-        (args, id): (&CreateSpecialistArgs, Option<&str>),
-        answer: &str,
-        problems: &[String],
-        round: u32,
-    ) -> bool {
-        let brief = match &caller.after {
-            After::Starting(agent) => self.starting_brief(agent),
-            _ => creator_task(args),
-        };
-        let listed: Vec<String> = problems
-            .iter()
-            .map(|problem| format!("- {problem}"))
-            .collect();
-        let task = format!(
-            "{brief}\n\nYour last design could not be used. Fix every one of these problems and \
-             submit the whole corrected definition:\n{}\n\nYour last answer was:\n{}",
-            listed.join("\n"),
-            answer.trim()
-        );
-        let creator = self.catalog.agent_creator.clone();
-        let dispatch = DispatchArgs {
-            copy: Vec::new(),
-            repairing: None,
-            specialist: creator.id.clone(),
-            title: format!("Fix the {} design", id.unwrap_or("agent")),
-            task,
-            constraints: Vec::new(),
-            acceptance: Vec::new(),
-            live_view: false,
-            items: Vec::new(),
-            target: None,
-            focus: None,
-            ambiguous: false,
-            animation: None,
-            slot: None,
-            count: None,
-            missing: false,
-            file: None,
-            inputs: Default::default(),
-        };
-        let started = match self.run_problem() {
-            Some(_) => false,
-            None => {
-                let after = caller.after.clone();
-                self.begin_call(&caller.conversation, &caller.call, dispatch, after, creator)
-                    .is_ok()
-            }
-        };
-        // Going back is the design working as it should: the user hears it
-        // in plain words, and the creator gets what was wrong (its fix
-        // task's instructions list it), never the user a checker's raw text.
-        if started {
-            let text = format!(
-                "The agent creator is fixing a few things in its design (try {round} of \
-                 {DESIGN_ROUNDS})."
-            );
-            self.design_notice(caller, text, NoticeTone::Warning);
-        }
-        started
     }
 
     /// Post `text` where the design's news goes; nowhere when no
@@ -318,45 +123,11 @@ impl Service {
         self.post(&id, conversation, Role::System, notice);
     }
 
-    /// Offer the user what each waiting stage needs: a provider to connect,
-    /// or a search for one.
-    fn offer_waiting(&self, caller: &Caller, design: &Design) {
-        let id = self.design_home(&self.state(), caller);
-        for (need, status) in &design.waiting {
-            let for_what = format!("{} ({} stage)", design.specialist.name, need.stage);
-            self.raise(&id, for_what, need.content(), status.clone(), None);
-        }
-    }
-
-    /// The agent the creator designed, under the id `id` when one was asked
-    /// for, repaired and checked. A run that did not succeed says what
-    /// ended it ([`unfinished`]).
-    pub(crate) fn design(
-        &self,
-        (args, id, said): (&CreateSpecialistArgs, Option<&str>, &str),
-        (record, stopped): (&TaskRecord, bool),
-        result: &TaskResult,
-    ) -> Result<Design, Unusable> {
-        if record.status != TaskStatus::Succeeded {
-            let why = unfinished(&record.status, stopped);
-            return Err(Unusable::Elsewhere(format!(
-                "{why}, so there is no new specialist. {RETRY}"
-            )));
-        }
-        self.drafted(args, id, &result.summary, By::Creator(said))
-            .map(Design::by_creator)
-    }
-
     /// The design the agent creator `answer`ed, under the id `id` when one
     /// was asked for, repaired and checked: the check a finished run's
     /// design gets, and the one each submission gets while the run goes
-    /// on ([`crate::design_check`]). The words [`By::Creator`] carries are
-    /// the user's own in the conversation that asked for it
-    /// ([`Service::said_by_user`]):
-    /// only they count as asking for a model, never the request's purpose,
-    /// which the Project Agent or a proposal wrote (live run 10's Composer
-    /// kept lyria-3-clip-preview "because you asked for it" when only the
-    /// proposal's reason named it).
+    /// on. Only a user's edit on an agent's page is drafted now: the agent
+    /// creator is gone.
     pub(crate) fn drafted(
         &self,
         args: &CreateSpecialistArgs,
@@ -439,13 +210,8 @@ impl Service {
             }
         };
         // Roles are settled on the repaired graph, so every role and every
-        // review names a stage as it finally stands. Only the creator's text
-        // stages are held to the role lists, and given a role first: a model
-        // the user picks on an agent's page is the user asking for it.
-        let roles_first = match by {
-            By::Creator(words) => crate::roles_first::check(&mut graph, &needs, words),
-            By::User(_) => crate::roles_first::Verdict::default(),
-        };
+        // review names a stage as it finally stands: a model the user picks
+        // on an agent's page is the user asking for it.
         let (stage_roles, inferred) = expanded(&mut graph, by)?;
         let unfit = self.unfit_marks();
         let catalog = Catalog {
@@ -549,15 +315,7 @@ impl Service {
         issues.extend(kind_issues(&specialist, &kinds));
         issues.extend(unfilled::unfilled(&specialist.graph, &kinds));
         issues.extend(self.segment_issues(&specialist, &kinds));
-        Ok(Design {
-            routing:
-                "Stage model choices are declared in the blueprint and run in their listed order."
-                    .to_string(),
-            specialist,
-            issues,
-            waiting,
-            roles_first,
-        })
+        Ok(Design { specialist, issues })
     }
 
     /// What Leviath finds wrong with `graph`, less what a waiting stage's
@@ -894,9 +652,6 @@ fn expanded(
 ) -> Result<(Vec<StageRole>, Vec<roles::Inferred>), Unusable> {
     let (expanded, inferred) = roles::expand_noting(graph).map_err(|error| {
         Unusable::Design(match by {
-            By::Creator(_) => {
-                format!("The agent creator's design cannot be used: {error}. {RETRY}")
-            }
             By::User(_) => format!(
                 "This agent's stage {} cannot be saved: {error}.",
                 error.stage()
@@ -906,7 +661,6 @@ fn expanded(
     let names = repair::stage_names(graph);
     let mut stage_roles = match by {
         By::User(kept) => kept.to_vec(),
-        By::Creator(_) => Vec::new(),
     };
     stage_roles.retain(|role| {
         names.contains(&role.stage)
@@ -924,7 +678,5 @@ fn expanded(
 
 mod unfilled;
 
-#[cfg(test)]
-mod roles_tests;
 #[cfg(test)]
 mod tests;

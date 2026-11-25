@@ -13,8 +13,8 @@ use polywright_backend::tools::{
     ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     RUN_JOB, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, RunJobArgs,
-    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs,
-    SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS, TaskStatusArgs, WorkflowStep,
+    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, StepBy,
+    StopTaskArgs, TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::roles::{Role, StageRole};
@@ -1697,16 +1697,6 @@ const fn setup(role: Role, reviews: Option<&'static str>, effort: &'static str) 
 fn expected_stage(id: &str, name: &str) -> StageSetup {
     use Role::{Defined, Fast, Open, Review};
     match (id, name) {
-        (AGENT_CREATOR_ID, "study" | "plan") => setup(Open, None, "medium"),
-        (AGENT_CREATOR_ID, "review") => setup(Review, Some("plan"), "medium"),
-        // One whole SpecialistDraft, read from regions alone.
-        (AGENT_CREATOR_ID, "design") => StageSetup {
-            reset: &["conversation"],
-            ..setup(Defined, None, "medium")
-        },
-        // Repairs exactly what PolyWright refused, in a whole definition
-        // that must otherwise come back unchanged: the strongest text model.
-        (AGENT_CREATOR_ID, "fix_design") => setup(Open, None, "high"),
         // One hookup, from regions alone, held to a schema; its
         // instructions are written for the project, so more than low.
         (crate::AGENT_MAKER_ID, "wire") => setup(Defined, None, "medium"),
@@ -2469,7 +2459,6 @@ fn every_choice_between_stages_falls_back_forward() {
     // never back to a stage already done, or a non-answer loops the run.
     let catalog = catalog();
     let internal = [
-        &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.limit_scout,
         &catalog.bug_filer,
@@ -2531,7 +2520,6 @@ fn every_name_shown_to_people_is_ascii() {
         texts.extend(strings(&t.parameters));
     }
     for s in catalog.specialists.iter().chain([
-        &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.limit_scout,
         &catalog.bug_filer,
@@ -2576,27 +2564,6 @@ fn the_answers_schemas_match_their_types() {
         &output_spec("need", tools::content_need()),
         "need",
         need.clone(),
-    );
-    holds::<SpecialistDraft>(
-        &output_spec("draft", tools::specialist_draft()),
-        "draft",
-        json!({
-            "id": "mesh-checker",
-            "name": "Mesh checker",
-            "description": "Checks meshes for holes.",
-            "read_only": true,
-            "focus": "the game's levels and their meshes",
-            "needs": [need],
-            "model_reason": "",
-            "consumes": [{"kind": "level"}],
-            "produces": [{"kind": "report", "slot": "content"}],
-            "regions": [{"name": "findings", "reason": "what the run learned", "on_continue": "keep"}],
-            "stages": [
-                {"name": "inspect", "role": "work", "purpose": "prose", "outputs": []},
-                {"name": "draw", "role": "make", "purpose": "sprite", "outputs": ["image/*"], "kind": {"kind": "report"}}
-            ],
-            "graph": {"entry": "inspect", "inputs": [{"name": "task", "type": {"kind": "text"}}], "edges": [{"when": "error"}]}
-        }),
     );
     holds::<ScoutReport>(
         &output_spec("report", tools::scout_report()),
@@ -2654,138 +2621,19 @@ fn every_way_to_connect_fits_the_scouts_schema() {
 }
 
 #[test]
-fn the_creator_s_agents_gather_without_working_and_never_copy_a_field_or_paint_a_pickup() {
-    // Live run 10's Level Designer: its intake looked up the items it was
-    // given, wrote its notes, then tried to make the layout until its 10
-    // turns ran out; its map held `flies_count: 5`, a copy of the level's
-    // own `flies`, which a tuned fly count never reached; the fly pickup
-    // was a tile a level could paint, and `water-top` filled the water.
+fn the_scouts_and_the_filer_are_well_formed_and_answer_in_json() {
     let catalog = catalog();
-    let design = stages(&catalog.agent_creator.graph)
-        .iter()
-        .find(|stage| stage["name"] == "design")
-        .and_then(|stage| stage["system_prompt"].as_str())
-        .expect("a design stage");
-    for phrase in [
-        "already in `items` and `attachments`, so never look them up again",
-        "it makes none of the work's files",
-        "once its notes are written it ends its turn",
-        "at least 12 iterations",
-        "the item's own\nor another's",
-        "never `flies_count` in its map",
-        "never as a tile",
-        "never repeated\nthrough the body below it",
-    ] {
-        assert!(design.contains(phrase), "says {phrase:?}");
-    }
-}
-
-#[test]
-fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_back() {
-    // Live run 13's Level Designer fixed its own map format in a prompt
-    // (`null` for an empty cell) while its task said a legend gives an
-    // empty cell "empty". Its validate stage checked the map against its
-    // brief alone and passed; its report stage, which cannot send work
-    // back, read the task, said FAIL, and the level never got a map.
-    let catalog = catalog();
-    let design = stages(&catalog.agent_creator.graph)
-        .iter()
-        .find(|stage| stage["name"] == "design")
-        .and_then(|stage| stage["system_prompt"].as_str())
-        .expect("a design stage")
-        .replace("\n  ", " ");
-    for phrase in [
-        "writes it in the shape the part's contract says",
-        "items__describe_part",
-        "Never fix a format of your own for a part",
-        "items__check_part ({\"path\": <the file it wrote>, \"item\", \"slot\"})",
-        "checks it against that contract, with items__check_part",
-        "has an edge back to the stage that makes it",
-        "judges nothing anew",
-    ] {
-        assert!(design.contains(phrase), "says {phrase:?}");
-    }
-    // No dispatch states a part's contract in `task`: the creator never
-    // points a stage there for it.
-    assert!(!design.contains("format `task` states"));
-    assert!(!design.contains("statement in `task`"));
-}
-
-#[test]
-fn the_creator_s_checks_and_reports_judge_the_part_asked_for_and_nothing_beyond_it() {
-    // A map that held its contract was failed over a link its level did
-    // not have, code that could not read the map yet, and a parser no
-    // stage ran.
-    let catalog = catalog();
-    let design = stages(&catalog.agent_creator.graph)
-        .iter()
-        .find(|stage| stage["name"] == "design")
-        .and_then(|stage| stage["system_prompt"].as_str())
-        .expect("a design stage")
-        .replace("\n  ", " ");
-    for phrase in [
-        "the part the task asked for, against the request and the part's contract",
-        "a part that breaks either fails",
-        "every check and report stage's prompt says so",
-        "a link the item does not have (the part is made without it, and the report says so)",
-        "something outside the task's focus",
-        "never as a finding",
-        "a check the stage could not run (said as not run)",
-        "pass or fail, judged as above",
-        "holds the file it wrote to it with items__check_part",
-    ] {
-        assert!(design.contains(phrase), "says {phrase:?}");
-    }
-}
-
-#[test]
-fn the_creator_is_told_the_store_s_tools_come_unlisted_and_listing_one_narrows() {
-    // A design that listed items__check_part beside its own tools would
-    // keep that one store tool alone, and lose describe_part and every
-    // proposal it needs to hand its part back.
-    let catalog = catalog();
-    let design = stages(&catalog.agent_creator.graph)
-        .iter()
-        .find(|stage| stage["name"] == "design")
-        .and_then(|stage| stage["system_prompt"].as_str())
-        .expect("a design stage")
-        .replace("\n  ", " ");
-    for phrase in [
-        "come to every stage that calls tools without being listed",
-        "Listing any items__ tool keeps only the ones listed",
-        "a stage lists them only to narrow itself",
-        "The stage has items__check_part",
-        "as a store tool",
-    ] {
-        assert!(design.contains(phrase), "says {phrase:?}");
-    }
-    assert!(!design.contains("Give that stage items__check_part"));
-}
-
-#[test]
-fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
-    let catalog = catalog();
-    let creator = &catalog.agent_creator;
     let scout = &catalog.provider_scout;
     let filer = &catalog.bug_filer;
     assert_eq!(filer.id, BUG_FILER_ID);
     assert_eq!(catalog.specialist(BUG_FILER_ID), None, "not dispatchable");
-    assert_eq!(
-        (creator.id.as_str(), scout.id.as_str()),
-        (AGENT_CREATOR_ID, PROVIDER_SCOUT_ID)
-    );
-    assert_eq!(
-        catalog.specialist(AGENT_CREATOR_ID),
-        None,
-        "not dispatchable"
-    );
+    assert_eq!(scout.id, PROVIDER_SCOUT_ID);
     assert_eq!(
         catalog.specialist(PROVIDER_SCOUT_ID),
         None,
         "not dispatchable"
     );
     let answers = [
-        (creator, tools::specialist_draft()),
         (scout, tools::scout_report()),
         (&catalog.limit_scout, specialists::limit_report()),
         (filer, tools::bug_filed()),
@@ -2877,106 +2725,6 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
         for text in strings(graph) {
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
-    }
-}
-
-#[test]
-fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
-    let catalog = catalog();
-    let graph = &catalog.agent_creator.graph;
-    let inputs: Vec<&str> = graph["inputs"]
-        .as_array()
-        .expect("inputs")
-        .iter()
-        .map(|i| i["name"].as_str().expect("a name"))
-        .collect();
-    let mut expected = SPECIALIST_INPUTS.to_vec();
-    expected.extend([
-        KINDS_INPUT,
-        PROJECT_MAP_INPUT,
-        "setup",
-        MODELS_INPUT,
-        RESOLVED_MODELS_INPUT,
-        AUTONOMY_INPUT,
-    ]);
-    assert_eq!(inputs, expected);
-    let examples = graph["layout"]["regions"]
-        .as_array()
-        .expect("regions")
-        .iter()
-        .find(|r| r["name"] == "examples")
-        .expect("an examples region");
-    let example: Value = serde_json::from_str(
-        examples["seed"]["literal"]
-            .as_str()
-            .expect("a literal seed"),
-    )
-    .expect("the example is JSON");
-    // The example shows the role form, which expands to the shipped graph.
-    let investigator = specialist(&catalog, INVESTIGATOR_ID);
-    assert!(
-        stages(&example)
-            .iter()
-            .all(|stage| stage.get("model_role").is_some())
-    );
-    let mut expanded = example;
-    let roles = polywright_core::capability::roles::expand(&mut expanded).expect("expands");
-    assert_eq!(expanded, investigator.graph);
-    assert_eq!(roles, investigator.roles);
-    let given = graph["layout"]["regions"]
-        .as_array()
-        .expect("regions")
-        .iter()
-        .find(|r| r["name"] == "roles")
-        .expect("a roles region");
-    assert_eq!(
-        given["seed"]["literal"],
-        polywright_core::capability::roles::table().words()
-    );
-    let prompt = stages(graph)
-        .iter()
-        .find(|s| s["name"] == "design")
-        .expect("a design stage")["system_prompt"]
-        .as_str()
-        .expect("a prompt");
-    let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
-    for phrase in [
-        "allows write_file and edit_file",
-        "Never \"allow\" the shell",
-        "Leviath's built-in tools only",
-        "task (also \"required\": true), constraints, acceptance, project, request, autonomy",
-        "give each text stage a role and let PolyWright fill in its ranked models",
-        "model_reason: briefly explain why the ordered models and effort fit the",
-        "declare the ordered candidates and effort explicitly in the stage's `model` block",
-        "stages that build, change files or report never ask",
-        "PolyWright holds its answer to fields: the checks' `verdict`",
-        "never run it again or get its effect another way",
-        "mesh-checker",
-        "read_only: true when it only reads",
-        "# Making files: pictures, video, sound, 3D models",
-        "# Context regions",
-        "The conversation is the only region that may be \"compacting\"",
-        "\"on_continue\" for the day a finished run is continued",
-        "Every tool of every stage routes its results to a named region",
-        "not a generic generator",
-        "\"output_routing\": {\"image/*\": \"<region>\"}",
-        "\"tools\": [\"submit_output\"] (an output stage is granted",
-        // A media model takes no tools, and its prompt is the brief.
-        "A stage that makes media names no tools: \"tools\": [], or [\"submit_output\"]",
-        "\"prompt_regions\" naming the regions its brief is written into",
-        "\"required\": true",
-        "with \"accepts\" set to that slot's types",
-        "Use `resolved_models` as evidence about which models can make or read the type and purpose",
-        "PolyWright adds any you leave out",
-        "{\"require_region_updated\": \"brief\"}",
-        "consumes: the kinds in `kinds`",
-        // Focus is in words, and code works by it, never by forced kinds.
-        "focus: what its work centres on, in plain words about the work",
-        "Never folders, paths or globs, and never a limit",
-        "never for code: an agent that works on code works by its focus",
-        "`beyond_focus` (each file changed outside the focus, and why)",
-    ] {
-        assert!(prompt.contains(phrase), "says {phrase:?}");
     }
 }
 
@@ -3930,7 +3678,6 @@ fn prompt_words(stage: &Value) -> String {
 fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
     let mut all: Vec<&SpecialistDefinition> = catalog.specialists.iter().collect();
     all.extend([
-        &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.limit_scout,
         &catalog.bug_filer,
@@ -3977,7 +3724,6 @@ fn askers(id: &str) -> &'static [&'static str] {
         SCAFFOLDER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
         crate::ITEM_WRITER_ID => &["write"],
-        AGENT_CREATOR_ID => &["study"],
         _ => &[],
     }
 }
@@ -4038,17 +3784,13 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
         "otherwise recommend none",
     ];
     let stage = |id: &str, name: &str| {
-        let graph = match id {
-            AGENT_CREATOR_ID => &catalog.agent_creator.graph,
-            _ => &specialist(&catalog, id).graph,
-        };
+        let graph = &specialist(&catalog, id).graph;
         prompt_words(stage_named(graph, name))
     };
     for (id, name) in [
         (CODER_ID, "discover"),
         (CODER_ID, "plan"),
         (SCAFFOLDER_ID, "plan"),
-        (AGENT_CREATOR_ID, "study"),
     ] {
         let words = stage(id, name);
         for phrase in policy {
@@ -4079,16 +3821,6 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
         assert!(!words.contains("Nobody will answer"), "{}", s.id);
         assert!(!words.contains("never wait for an answer"), "{}", s.id);
     }
-}
-
-/// The region `name` of `graph`.
-fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
-    graph["layout"]["regions"]
-        .as_array()
-        .expect("regions")
-        .iter()
-        .find(|region| region["name"] == name)
-        .unwrap_or_else(|| panic!("no region {name}"))
 }
 
 #[test]
@@ -4151,7 +3883,6 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         .map(|s| (s.id.as_str(), &s.graph))
         .collect();
     for helper in [
-        &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.limit_scout,
         &catalog.bug_filer,
@@ -4294,478 +4025,4 @@ fn the_creators_keep_the_interview_short() {
             .instructions
             .contains("never what an earlier answer settles"),
     );
-}
-
-#[test]
-fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
-    use crate::model_tools::{
-        CHECK_DESIGN, DESIGN_REFUSAL, DESIGN_STAGE, DESIGN_STAGES, FIND_MODELS, FIX_STAGE,
-        MODEL_SERVER, MODEL_STAGES, MODEL_TOOLS, PART_ARG, REFUSAL_REGIONS, REGISTER_MIME_TYPE,
-        STAGE_ARG, SUBMISSION, model_tool_name, tool_specs, with_model_tools,
-    };
-    let mut graph = catalog().agent_creator.graph;
-    let args = vec![
-        "models-mcp".to_string(),
-        "--desk".to_string(),
-        "/d".to_string(),
-    ];
-    with_model_tools(&mut graph, std::path::Path::new("/bin/polywright"), &args);
-    let names = [
-        model_tool_name(FIND_MODELS),
-        model_tool_name(REGISTER_MIME_TYPE),
-    ];
-    assert_eq!(
-        names,
-        ["polywright__find_models", "polywright__register_mime_type"]
-    );
-    for stage in graph["stages"].as_array().unwrap() {
-        let tools: Vec<&str> = stage["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool.as_str().unwrap())
-            .collect();
-        let given = MODEL_STAGES.iter().any(|name| stage["name"] == *name);
-        for name in &names {
-            assert_eq!(tools.contains(&name.as_str()), given, "{}", stage["name"]);
-        }
-    }
-    for name in &names {
-        assert_eq!(graph["tool_permissions"][name], "allow");
-    }
-    // Every design the creator submits is checked by PolyWright first,
-    // at the design stage and at its fix stage, each named to the check.
-    let validator = model_tool_name(CHECK_DESIGN);
-    assert_eq!(graph["tool_permissions"][&validator], "allow");
-    let stages = graph["stages"].as_array().unwrap();
-    assert_eq!(DESIGN_STAGES, [DESIGN_STAGE, FIX_STAGE]);
-    for name in DESIGN_STAGES {
-        let design = stages.iter().find(|stage| stage["name"] == name).unwrap();
-        assert_eq!(
-            design["output"]["validator_tool"],
-            json!({"tool": "polywright__check_design", "content_arg": SUBMISSION, "args": {STAGE_ARG: name}}),
-            "{name}"
-        );
-        assert_eq!(design["tools"], json!(["submit_output", validator]));
-        // Leviath holds it to the draft's schema first: a definition
-        // followed by a stray brace or a fence is refused back to the
-        // creator before the check sees it.
-        assert_eq!(design["output"]["format"], "json");
-        assert_eq!(design["output"]["schema"], crate::tools::specialist_draft());
-    }
-    for stage in stages
-        .iter()
-        .filter(|stage| !DESIGN_STAGES.iter().any(|name| stage["name"] == *name))
-    {
-        assert_eq!(stage["output"].get("validator_tool"), None);
-    }
-    // The last refusal is read into its regions as each stage starts, by a
-    // tool no stage offers its model.
-    let refusal = model_tool_name(DESIGN_REFUSAL);
-    assert_eq!(graph["tool_permissions"][&refusal], "allow");
-    let regions = graph["layout"]["regions"].as_array().unwrap();
-    for name in REFUSAL_REGIONS {
-        let region = regions
-            .iter()
-            .find(|region| region["name"] == name)
-            .unwrap();
-        assert_eq!(
-            region["seed"],
-            json!({"tools": {
-                "calls": [{"tool": "polywright__design_refusal", "args": {PART_ARG: name}}],
-                "refresh": "each_stage"
-            }}),
-            "{name}"
-        );
-    }
-    let seeded = regions.iter().filter(|region| region.get("seed").is_some());
-    assert_eq!(
-        seeded.count(),
-        6,
-        "architecture, tree, examples, roles and the two"
-    );
-    for stage in stages {
-        assert!(
-            !stage["tools"].to_string().contains(DESIGN_REFUSAL),
-            "{}",
-            stage["name"]
-        );
-    }
-    assert_eq!(
-        graph["mcp_servers"],
-        json!([{"name": MODEL_SERVER, "command": "/bin/polywright", "args": args}])
-    );
-    // A server of another name stays beside it; one of its name, started
-    // as another program, is replaced.
-    graph["mcp_servers"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"name": "github", "command": "gh"}));
-    with_model_tools(&mut graph, std::path::Path::new("/bin/other"), &[]);
-    assert_eq!(
-        graph["mcp_servers"],
-        json!([
-            {"name": "github", "command": "gh"},
-            {"name": MODEL_SERVER, "command": "/bin/other", "args": []},
-        ])
-    );
-    // A stage that plans no models is left alone, and one with no tools
-    // is given none; a graph with no regions to seed seeds none.
-    let mut other = json!({"stages": [{"name": "summary", "tools": []}, {"name": "plan"}]});
-    with_model_tools(&mut other, std::path::Path::new("/bin/polywright"), &[]);
-    assert_eq!(other["stages"][0]["tools"], json!([]));
-    assert_eq!(other["stages"][1].get("tools"), None);
-    assert_eq!(other.get("layout"), None);
-    let specs: Vec<Value> = tool_specs();
-    // The server serves exactly the one list of its tools, in its order.
-    let served: Vec<&str> = specs.iter().filter_map(|s| s["name"].as_str()).collect();
-    assert_eq!(served, MODEL_TOOLS);
-    assert_eq!(specs[0]["name"], FIND_MODELS);
-    assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
-    assert_eq!(specs[2]["name"], CHECK_DESIGN);
-    assert_eq!(specs[2]["inputSchema"]["required"], json!([SUBMISSION]));
-    assert_eq!(specs[3]["name"], DESIGN_REFUSAL);
-    assert_eq!(specs[3]["inputSchema"]["required"], json!([PART_ARG]));
-    assert_eq!(
-        specs[3]["inputSchema"]["properties"][PART_ARG]["enum"],
-        json!(REFUSAL_REGIONS)
-    );
-    assert_eq!(
-        specs[1]["inputSchema"]["required"],
-        json!(["mime", "family", "is_text", "extensions", "why"])
-    );
-}
-
-#[test]
-fn the_creator_s_prompts_pick_models_with_find_models_and_keep_one_purpose_a_stage() {
-    let graph = catalog().agent_creator.graph;
-    let prompt = |name: &str| {
-        let stage = graph["stages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|stage| stage["name"] == name)
-            .unwrap();
-        let text = stage["system_prompt"].as_str().unwrap();
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    for name in ["study", "plan", "review"] {
-        assert!(prompt(name).contains("polywright__find_models"), "{name}");
-    }
-    let study = prompt("study");
-    assert!(study.contains("Text formats (toml, yaml, json, xml, csv, source code"));
-    assert!(study.contains("register it with polywright__register_mime_type"));
-    assert!(study.contains(
-        "ask it with ask_user_confirm word for word, then call again with the same values"
-    ));
-    let plan = prompt("plan");
-    assert!(plan.contains("never plan a model it marks unfit"));
-    assert!(plan.contains("sound effects and music are separate stages"));
-    assert!(plan.contains("plan the best maker find_models lists and say so"));
-    assert!(prompt("review").contains("split sound effects and music into separate stages"));
-    let design = prompt("design");
-    for phrase in [
-        "never list them as needs",
-        "Never declare a model find_models marked unfit",
-        "declare the best maker find_models listed and say so in model_reason",
-        "Exactly one purpose per stage that makes media",
-    ] {
-        assert!(design.contains(phrase), "{phrase}");
-    }
-}
-
-/// The tools `stage` of the agent creator offers.
-fn creator_tools(graph: &Value, stage: &str) -> Vec<String> {
-    let stages = graph["stages"].as_array().expect("stages");
-    let stage = stages
-        .iter()
-        .find(|s| s["name"] == stage)
-        .expect("the stage");
-    let tools = stage["tools"].as_array().expect("tools");
-    tools
-        .iter()
-        .map(|tool| tool.as_str().unwrap().to_owned())
-        .collect()
-}
-
-/// A run's design shared no cache with any other run's, and its plan and
-/// review little: Leviath writes a note into a request's instructions,
-/// ahead of the stable head, naming each tool the history called that the
-/// stage lacks, and each run's study called its own set. So no stage after
-/// the study lacks a tool the study offers (asking the user aside, which
-/// only the study may), and the design starts with no history at all.
-#[test]
-fn no_agent_creator_stage_lacks_a_tool_its_history_called() {
-    let graph = catalog().agent_creator.graph;
-    let study = creator_tools(&graph, "study");
-    for stage in ["plan", "review"] {
-        let offered = creator_tools(&graph, stage);
-        for tool in study.iter().filter(|tool| !tool.starts_with("ask_user")) {
-            assert!(offered.contains(tool), "{stage} lacks {tool}");
-        }
-    }
-    let stages = graph["stages"].as_array().expect("stages");
-    let design = stages.iter().find(|s| s["name"] == "design").unwrap();
-    assert_eq!(design["reset"], json!(["conversation"]));
-    assert_eq!(creator_tools(&graph, "design"), ["submit_output"]);
-    // The fix stage keeps the design stage's conversation, which holds
-    // only its submissions.
-    let fix = stages.iter().find(|s| s["name"] == "fix_design").unwrap();
-    assert_eq!(fix.get("reset"), None);
-    assert_eq!(creator_tools(&graph, "fix_design"), ["submit_output"]);
-}
-
-/// A live setup run (magic-demo, 2026-11-10): agent creator runs submitted
-/// one refused design again and again until the run was stopped or ended
-/// cancelled. The design stage now gets two submissions, and the run goes
-/// on to a fix stage that repairs exactly what PolyWright listed.
-#[test]
-fn a_refused_design_goes_on_to_a_fix_stage_that_repairs_only_what_was_listed() {
-    use crate::model_tools::{DESIGN_REFUSALS, DESIGN_STAGE, FIX_STAGE, REFUSAL_REGIONS};
-    let graph = catalog().agent_creator.graph;
-    let stage = |name: &str| {
-        stages(&graph)
-            .iter()
-            .find(|stage| stage["name"] == name)
-            .expect("the stage")
-            .clone()
-    };
-    let design = stage(DESIGN_STAGE);
-    // One reply, and the one more, only to submit, Leviath gives an
-    // output stage that owes its answer at its cap.
-    assert_eq!(design["max_iterations"], json!(DESIGN_REFUSALS - 1));
-    let fix = stage(FIX_STAGE);
-    assert_eq!(fix["mode"], "output");
-    assert_eq!(fix["max_iterations"], 4);
-    assert_eq!(fix["require_output"], true);
-    assert_eq!(fix["output"]["format"], "json");
-    assert_eq!(fix["output"]["schema"], crate::tools::specialist_draft());
-    // Out of replies or failed, the design goes to the fix stage; it has
-    // no normal edge, so an accepted design ends the run, and it never
-    // dead-ends.
-    let edges = graph["edges"].as_array().expect("edges");
-    let leaving = |from: &str| -> Vec<(String, String)> {
-        edges
-            .iter()
-            .filter(|edge| edge["from"] == from)
-            .map(|edge| {
-                let when = edge["when"].as_str().unwrap_or("always");
-                (when.to_string(), edge["to"].as_str().unwrap().to_string())
-            })
-            .collect()
-    };
-    let to_fix = |when: &str| (when.to_string(), FIX_STAGE.to_string());
-    assert_eq!(
-        leaving(DESIGN_STAGE),
-        [to_fix("max_iterations"), to_fix("error")]
-    );
-    assert!(leaving(FIX_STAGE).is_empty());
-    let regions = graph["layout"]["regions"].as_array().expect("regions");
-    for name in REFUSAL_REGIONS {
-        let region = regions.iter().find(|region| region["name"] == name);
-        assert!(region.is_some(), "{name}");
-    }
-    let words = |stage: &Value| {
-        let prompt = stage["system_prompt"].as_str().unwrap();
-        prompt.split_whitespace().collect::<Vec<_>>().join(" ")
-    };
-    for phrase in [
-        "`refused_design` holds the design stage's last refused submission",
-        "`design_problems` every problem PolyWright found in it",
-        // Leviath heads a tool seed's block with the tool's name.
-        "heading line (`--- polywright__design_refusal ---`) that is not part of it",
-        "the submission is the JSON object below that line",
-        // The regions never change for the stage's own refusals: a second
-        // try starts from its own latest submission, keeping its fixes.
-        "start from your latest submission instead",
-        "keeping every fix you made before",
-        // The design stage failed, or Leviath's schema check refused it:
-        // nothing was kept.
-        "When `refused_design` is empty, start from the latest submission in this conversation",
-        "When nothing was submitted at all, design the definition from `workflow_plan`",
-        "Fix exactly the problems listed, and nothing else",
-        "Keep every other field, stage, edge, region, prompt, model and word identical to the \
-         submission you start from",
-        "Do not redesign",
-        "submit the whole corrected definition",
-        "fix those in your latest submission",
-    ] {
-        assert!(words(&fix).contains(phrase), "{phrase:?}");
-    }
-    // The design stage's refused reply gets exactly one more, which Leviath
-    // offers only submit_output.
-    assert!(
-        words(&design).contains(
-            "you get exactly one more reply: it must be the whole corrected definition, every \
-             problem fixed, submitted with submit_output, and nothing else"
-        ),
-        "{}",
-        words(&design)
-    );
-}
-
-/// A refused design larger than its region is dropped by Leviath, so the
-/// region fits the largest definition PolyWright ships, as JSON, with room
-/// for a design's own fields; at least what `examples` gets.
-#[test]
-fn the_refused_design_region_fits_the_largest_shipped_definition() {
-    let catalog = catalog();
-    let regions = catalog.agent_creator.graph["layout"]["regions"].clone();
-    let named = |name: &str| region(&catalog.agent_creator.graph, name).clone();
-    let refused = named("refused_design");
-    let largest = every_graph(&catalog)
-        .into_iter()
-        .map(|definition| {
-            serde_json::to_string_pretty(&definition.graph)
-                .unwrap()
-                .len()
-        })
-        .max()
-        .unwrap();
-    // Leviath counts a token per four bytes.
-    let tokens = largest.div_ceil(4);
-    let cap = refused["budget"]["max"].as_u64().unwrap() as usize;
-    assert!(tokens + tokens / 2 < cap, "{tokens} tokens, cap {cap}");
-    let percent = |value: &Value| -> u32 {
-        value
-            .as_str()
-            .unwrap()
-            .trim_end_matches('%')
-            .parse()
-            .unwrap()
-    };
-    let examples = named("examples");
-    assert!(percent(&refused["budget"]["percent"]) >= percent(&examples["budget"]));
-    assert_eq!(named("design_problems")["budget"], "3%");
-    // The whole layout still fits its window.
-    let total: u32 = regions
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|region| match &region["budget"] {
-            Value::String(_) => percent(&region["budget"]),
-            budget => percent(&budget["percent"]),
-        })
-        .sum();
-    assert!(total <= 100, "{total}%");
-}
-
-/// Leviath sends a graph's stable regions first, as the head a provider
-/// caches and keys its cache by. The agent creator's design stage runs on
-/// another model than the stages before it, so it reads from cache only
-/// what another run sent that model, and a setup's runs shared none of it:
-/// each began with its own task.
-#[test]
-fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
-    let catalog = catalog();
-    let regions = catalog.agent_creator.graph["layout"]["regions"]
-        .as_array()
-        .expect("regions");
-    let stable: Vec<&str> = regions
-        .iter()
-        .filter(|region| region["volatility"] == "stable")
-        .map(|region| region["name"].as_str().expect("a name"))
-        .collect();
-    assert_eq!(
-        stable,
-        [
-            "project",
-            "request",
-            "kinds",
-            "project_map",
-            "setup",
-            "models",
-            "resolved_models",
-            "autonomy",
-            "architecture",
-            "tree",
-            "examples",
-            "roles",
-        ]
-    );
-    // What one run is for follows the head, ahead of what the run writes.
-    let after: Vec<&str> = regions
-        .iter()
-        .skip(stable.len())
-        .take(4)
-        .map(|region| region["name"].as_str().expect("a name"))
-        .collect();
-    assert_eq!(after, ["task", "constraints", "acceptance", "findings"]);
-    for region in &regions[stable.len()..stable.len() + 3] {
-        assert_eq!(region["volatility"], "grows", "{region}");
-    }
-}
-
-#[test]
-fn the_agent_creator_designs_a_long_part_as_segments_and_a_join() {
-    let graph = crate::catalog().agent_creator.graph;
-    let prompt = |stage: &str| {
-        let stages = graph["stages"].as_array().unwrap();
-        let found = stages.iter().find(|s| s["name"] == stage).unwrap();
-        found["system_prompt"].as_str().unwrap().to_owned()
-    };
-    let design = prompt("design");
-    for said in [
-        "longer than one request of its model makes",
-        "\"output_routing\" sending what it makes to a region named \"segments\"",
-        "\"tools\": [\"context_list\", \"items__media_join\"]",
-        "each segment's sha256, in order",
-        "with no join stage naming it is refused",
-    ] {
-        assert!(design.contains(said), "{said}");
-    }
-    let review = prompt("review");
-    assert!(review.contains("joins them in a join stage that calls items__media_join"));
-}
-
-#[test]
-fn the_draft_declares_each_stage_s_purpose_and_closes_its_graph_s_words() {
-    // A stage's purpose, an edge's condition and an input's name were
-    // guessed from words; now the schema holds each, and Leviath refuses a
-    // draft that leaves one out or says it in words of its own.
-    let schema = tools::specialist_draft();
-    let draft = |stages: Value, graph: Value| {
-        json!({
-            "id": "composer",
-            "name": "Composer",
-            "description": "Composes the game's music.",
-            "read_only": true,
-            "stages": stages,
-            "graph": graph
-        })
-    };
-    let compose =
-        json!({"name": "compose", "role": "make", "purpose": "music", "outputs": ["audio/*"]});
-    let graph = json!({"inputs": [{"name": "task", "type": {"kind": "text"}}], "edges": [{"when": "error"}]});
-    assert_eq!(
-        check(&schema, &draft(json!([compose]), graph.clone()), "$"),
-        Ok(())
-    );
-    for (stages, graph) in [
-        // A stage without a purpose, or one of its own words.
-        (
-            json!([{"name": "compose", "role": "make", "outputs": []}]),
-            graph.clone(),
-        ),
-        (
-            json!([{"name": "compose", "role": "make", "purpose": "bgm", "outputs": []}]),
-            graph.clone(),
-        ),
-        (
-            json!([{"name": "compose", "role": "composer", "purpose": "music", "outputs": []}]),
-            graph.clone(),
-        ),
-        // An edge's condition in words, or an input with no name.
-        (json!([compose]), json!({"edges": [{"when": "failure"}]})),
-        (
-            json!([compose]),
-            json!({"inputs": [{"type": {"kind": "text"}}]}),
-        ),
-    ] {
-        let bad = draft(stages, graph);
-        assert!(check(&schema, &bad, "$").is_err(), "accepted {bad}");
-    }
-    let mut none = draft(json!([]), graph);
-    none.as_object_mut().unwrap().remove("stages");
-    assert!(check(&schema, &none, "$").is_err(), "stages are required");
 }

@@ -34,14 +34,13 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind, StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
 use polywright_core::capability::limits::{Ceilings, ceiling_of};
 use polywright_core::capability::routing::UnfitMarks;
-use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
+use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::clock::Timestamp;
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::creation::AgentOutcome;
@@ -49,20 +48,20 @@ use polywright_core::kind::{
     ContractRef, DEFAULT_LAYOUT_FILE, ItemFilter, KindCatalog, KindDef, KindId, KindRef, Layout,
     PartSlot, RefDef, adopt, contracts, lint,
 };
-use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA, needs_a_model};
+use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::StoreError;
 use serde_json::{Map, Value, json};
 
 use crate::agent_design::SetUp;
 use crate::capabilities::{Snapshot, stage_status};
 use crate::service::{Service, State};
-use crate::specialists::{creator_task, describe_kinds, describe_needs};
+use crate::specialists::{describe_kinds, describe_needs};
 use crate::tasks::{After, Caller};
 
 mod standing;
 
 pub(crate) use standing::accepted_work;
-use standing::{Standing, left_out_standing, workflow_now};
+use standing::{Standing, left_out_standing};
 
 /// What the creator is told when its proposal can't be set up as it is.
 pub(crate) const FIX_PROPOSAL: &str =
@@ -78,10 +77,6 @@ pub(crate) const NOTHING_CAN: &str = "PolyWright has opened a request to find a 
     who connects it. Tell the user plainly which kind and step that affects, and propose the \
     agent anyway, with that step's purpose: it waits for the model once the project is set up, \
     and runs once one is connected. Never ask whether to leave it out.";
-
-/// The workflow the agent creator is told of a project with no workflow
-/// of its own and no agents.
-pub(crate) const NO_WORKFLOW: &str = "No workflow was set out for this project.";
 
 /// Words that say a kind is laid out in space or time, which a native
 /// editor draws from a structured document: a grid or map, a board, a
@@ -336,16 +331,6 @@ impl Service {
         Ok(())
     }
 
-    /// The agent creator's task for `agent` ([`starting_task`]), with the
-    /// media the project's kinds say it makes; none when they can't be read.
-    pub(crate) fn starting_brief(&self, agent: &ProposedAgent) -> String {
-        let needs = self
-            .kinds()
-            .map(|(catalog, registry)| made_needs(agent, &catalog, &registry))
-            .unwrap_or_default();
-        starting_task(agent, &needs)
-    }
-
     /// Have each of `agents` set up, for the proposal `call` in the
     /// conversation `id` ([`crate::agent_design`]): one that makes a piece
     /// on the agent maker's task, one for the whole project by PolyWright
@@ -462,39 +447,6 @@ impl Service {
              accept it. Try again once it's added.",
             starting.name
         ))
-    }
-
-    /// The workflow the agent creator is told ([`Service::setup_digest`]):
-    /// the workflow the user
-    /// accepted while the project is being set up, each agent as it stands
-    /// now ([`standing::workflow_now`]), otherwise what its agents make
-    /// from what.
-    pub(crate) fn workflow_input(&self) -> String {
-        let record = self.creation_record().filter(|record| !record.finished);
-        let saved: Vec<String> = self.makers().into_iter().map(|known| known.id).collect();
-        let saved = |id: &str| saved.iter().any(|known| known == id);
-        let accepted = record.and_then(|record| workflow_now(&record, &saved));
-        if let Some(workflow) = accepted {
-            return workflow;
-        }
-        let steps: Vec<String> = self
-            .makers()
-            .iter()
-            .filter(|known| !known.produces.is_empty())
-            .map(|known| {
-                format!(
-                    "- {}: {} -> {}, by the agent {}",
-                    known.name,
-                    describe_kinds(&known.consumes),
-                    describe_kinds(&known.produces),
-                    known.id
-                )
-            })
-            .collect();
-        match steps.is_empty() {
-            true => NO_WORKFLOW.to_string(),
-            false => steps.join("\n"),
-        }
     }
 }
 
@@ -846,56 +798,6 @@ pub(crate) fn kind_advice(kinds: &[ProposedKind]) -> Vec<String> {
                 .collect::<Vec<_>>()
         })
         .collect()
-}
-
-/// The agent creator's task for `agent`: its brief, and the id and name
-/// the project's panels and workflow know it by.
-/// `needs` are what its kinds say its model makes ([`made_needs`]): the
-/// creator hears each, whether or not a model the user can reach makes it
-/// yet, so a step whose model is there gets its media stage even when a
-/// sibling step's provider was declined.
-pub(crate) fn starting_task(agent: &ProposedAgent, needs: &[ContentNeed]) -> String {
-    let mut args = agent.create_args();
-    args.needs = needs.to_vec();
-    format!(
-        "{}\n\nIt is one of the agents a new project starts with. Give it the id \"{}\" and the \
-         name \"{}\": the project's panels and workflow name it so.",
-        creator_task(&args),
-        agent.id,
-        agent.name
-    )
-}
-
-/// The media `agent` makes, as the slots of the kinds it produces take it
-/// in `catalog`: each type once, saying every slot it fills, with the
-/// purpose a slot gives it. Text, which any model writes, is not a need.
-pub(crate) fn made_needs(
-    agent: &ProposedAgent,
-    catalog: &KindCatalog,
-    registry: &MimeRegistry,
-) -> Vec<ContentNeed> {
-    let mut needs: Vec<ContentNeed> = Vec::new();
-    for kind in &agent.produces {
-        for slot in kind.slots(catalog) {
-            let what = format!("a {}'s {}", kind.kind, slot.name);
-            let media = slot.accepts.iter().filter(|p| needs_a_model(p, registry));
-            for pattern in media {
-                match needs.iter_mut().find(|need| need.mime == *pattern) {
-                    Some(need) => {
-                        let _ = write!(need.why, " and {what}");
-                        need.purpose = need.purpose.take().or_else(|| slot.purpose.clone());
-                    }
-                    None => needs.push(ContentNeed {
-                        mime: pattern.clone(),
-                        direction: Direction::Write,
-                        why: format!("it makes {what}"),
-                        purpose: slot.purpose.clone(),
-                    }),
-                }
-            }
-        }
-    }
-    needs
 }
 
 /// `agent` as a project specialist, enough to say what its kinds need.

@@ -249,7 +249,8 @@ pub(crate) fn composer_waiting(unit: &Unit, home: &ConversationId) -> ProjectSpe
         read_only: false,
         ..crate::tests::kinds::artist()
     };
-    unit.service.propose(&caller, design.clone(), String::new());
+    unit.service
+        .propose_as(&caller, design.clone(), String::new(), None, None);
     unit.events();
     design
 }

@@ -9,11 +9,10 @@ use crate::context_mcp::{Access, ContextSite, every_tool_spec, with_context_tool
 /// PolyWright's own program, as the tests start it.
 const PROGRAM: &str = "/bin/pw";
 
-/// `graph` with PolyWright's own servers declared, started as [`PROGRAM`].
+/// `graph` with PolyWright's own server declared, started as [`PROGRAM`].
 fn served(mut graph: Value) -> Value {
     graph["mcp_servers"] = json!([
         {"name": "items", "command": PROGRAM, "args": []},
-        {"name": "polywright", "command": PROGRAM, "args": []},
     ]);
     graph
 }
@@ -123,38 +122,21 @@ fn a_read_that_checks_a_stage_s_output_goes_even_where_it_is_marked_to_ask() {
 }
 
 #[test]
-fn the_model_tools_go_unasked_as_the_graph_marks_them_validator_and_seed_included() {
+fn a_seeded_store_tool_goes_unasked_as_the_graph_marks_it_at_every_stage() {
     let graph = served(json!({
-        "tool_permissions": {
-            "polywright__find_models": "allow",
-            "polywright__check_design": "allow",
-            "polywright__design_refusal": "allow",
-            "polywright__register_mime_type": "allow",
-        },
+        "tool_permissions": {"items__propose_annotate": "allow"},
         "layout": {"regions": [
-            {"name": "refused_design", "seed": {"tools": {"calls": [{"tool": "polywright__design_refusal"}]}}},
-            {"name": "notes"},
+            {"name": "notes", "seed": {"tools": {"calls": [{"tool": "items__propose_annotate"}]}}},
+            {"name": "plain"},
         ]},
-        "stages": [
-            {"tools": ["polywright__find_models"]},
-            {"tools": ["submit_output", "polywright__check_design"],
-             "output": {"validator_tool": {"tool": "polywright__check_design"}}},
-        ],
+        "stages": [{"tools": ["read_file"]}, {"tools": ["submit_output"]}],
     }));
-    // Marked, but reached nowhere: a mark alone lets nothing through.
-    assert_eq!(
-        allows(&graph, Vec::new()),
-        [
-            "polywright__find_models",
-            "polywright__check_design",
-            "polywright__design_refusal",
-        ]
-    );
+    assert_eq!(allows(&graph, Vec::new()), ["items__propose_annotate"]);
     // A seed runs as each stage starts, so a stage that asks keeps it out,
     // and one with no stage to start in is never let through.
     let mut asking = graph.clone();
-    asking["stages"][0]["tool_permissions"] = json!({"polywright__design_refusal": "ask"});
-    assert!(!allows(&asking, Vec::new()).contains(&"polywright__design_refusal".to_owned()));
+    asking["stages"][0]["tool_permissions"] = json!({"items__propose_annotate": "ask"});
+    assert_eq!(allows(&asking, Vec::new()), Vec::<String>::new());
     let mut bare = graph;
     bare["stages"] = json!([]);
     assert_eq!(allows(&bare, Vec::new()), Vec::<String>::new());
@@ -163,25 +145,20 @@ fn the_model_tools_go_unasked_as_the_graph_marks_them_validator_and_seed_include
 #[test]
 fn nothing_goes_unasked_that_is_not_polywright_s_own_or_that_the_graph_does_not_allow() {
     let marks = json!({
-        "polywright__find_models": "allow",
-        "polywright__check_design": "allow",
-        "polywright__not_a_tool": "allow",
+        "items__not_a_tool": "allow",
         "items__propose_create": "allow",
         "github__create_issue": "allow",
     });
     let stages = json!([
-        {"tools": ["polywright__find_models", "polywright__not_a_tool", "items__propose_create", "github__create_issue"]},
-        {"tools": ["polywright__register_mime_type"],
-         "output": {"validator_tool": {"tool": "polywright__check_design"}},
-         "tool_permissions": {"polywright__check_design": "ask"}},
+        {"tools": ["items__not_a_tool", "items__propose_create", "github__create_issue"]},
+        {"tools": ["read_file"],
+         "output": {"validator_tool": {"tool": "items__propose_link"}},
+         "tool_permissions": {"items__propose_link": "ask"}},
     ]);
-    // Declared and PolyWright's: the marked ones, a stage's ask kept, and
-    // an unmarked model tool asks.
+    // Declared and PolyWright's: the marked one; a stage's ask is kept, and
+    // a tool the store doesn't serve is none of its own.
     let graph = served(json!({"tool_permissions": marks, "stages": stages}));
-    assert_eq!(
-        allows(&graph, Vec::new()),
-        ["polywright__find_models", "items__propose_create"]
-    );
+    assert_eq!(allows(&graph, Vec::new()), ["items__propose_create"]);
     // A server of the same name that another program serves, or none, is
     // not PolyWright's.
     let mut foreign = graph.clone();

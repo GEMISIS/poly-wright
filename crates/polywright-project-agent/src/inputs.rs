@@ -19,7 +19,6 @@ impl Service {
         if own.contains(&&launch.definition.id) {
             return;
         }
-        self.creator_inputs(launch);
         self.media_input(launch);
         self.focus_input(launch);
         self.project_map_input(launch);

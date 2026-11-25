@@ -10,10 +10,8 @@ use polywright_core::store::StateStore;
 use serde_json::json;
 
 use super::*;
-use crate::designing::By;
 use crate::tests::kinds::muse;
 use crate::tests::media_lands::{composer, lyria};
-use crate::tests::routing::{creating, declared};
 use crate::tests::support::{Rig, Unit};
 
 /// A level kind whose music asks for 60 s, and a cover with no length.
@@ -162,78 +160,6 @@ fn a_part_over_one_request_is_refused_without_a_join_and_passes_with_one() {
     let open = project(false, graph(&[]));
     let (catalog, _) = open.service.kinds().unwrap();
     assert!(open.service.segment_issues(&composer, &catalog).is_empty());
-}
-
-#[test]
-fn the_design_check_holds_a_drafted_design_to_its_join() {
-    let unit = project(true, graph(&[]));
-    let args = serde_json::from_value(json!({
-        "purpose": "Compose the levels' music",
-        "needs": [],
-        "read_only": false,
-        "produces": [{"kind": "level", "slot": "music"}],
-    }))
-    .unwrap_or_else(|_| serde_json::from_value(creating(false, Vec::new())).unwrap());
-    let design = |more: &[Value]| {
-        let mut graph = graph(more);
-        graph["inputs"] = json!([{"name": "task", "type": "text", "required": true, "binds": [{"region": "task"}]}]);
-        declared(json!({
-            "id": "composer-two",
-            "name": "Composer",
-            "description": "Composes the levels' music.",
-            "read_only": false,
-            "produces": [{"kind": "level", "slot": "music"}],
-            "graph": graph,
-        }))
-        .to_string()
-    };
-    let finding = "make it in 2 segments of at most 30.8 s and join them";
-    let unjoined = unit
-        .service
-        .drafted(&args, None, &design(&[]), By::Creator("Make level music"))
-        .ok()
-        .unwrap();
-    assert!(
-        unjoined.issues.iter().any(|issue| issue.contains(finding)),
-        "{:?}",
-        unjoined.issues
-    );
-    let with_join = unit
-        .service
-        .drafted(
-            &args,
-            None,
-            &design(&[join_stage("music")]),
-            By::Creator("Make level music"),
-        )
-        .ok()
-        .unwrap();
-    assert!(
-        !with_join.issues.iter().any(|issue| issue.contains(finding)),
-        "{:?}",
-        with_join.issues
-    );
-}
-
-#[test]
-fn the_agent_creator_is_told_how_many_segments_each_long_part_takes() {
-    let unit = project(true, graph(&[]));
-    let told = unit.service.segments_text();
-    assert!(
-        told.contains("- level's music: 60 s asked; one request makes at most 30.8 s, so 2 segments of at most 30.8 s, joined"),
-        "{told}"
-    );
-    assert!(told.contains("items__media_join"), "{told}");
-    assert!(
-        told.contains(&format!("at most {MOST_SEGMENTS} segments")),
-        "{told}"
-    );
-    // In its models and media section.
-    assert!(unit.service.resolved_models().ends_with(&told));
-    // Nothing over, or kinds that can't be read, tell nothing.
-    assert_eq!(project(false, graph(&[])).service.segments_text(), "");
-    unit.rig.store.fail.set("load_kinds");
-    assert_eq!(unit.service.segments_text(), "");
 }
 
 #[test]

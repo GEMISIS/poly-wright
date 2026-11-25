@@ -249,7 +249,6 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
             }),
             waiting: None,
             resolving: false,
-            confirmed: Vec::new(),
             asked: false,
             retry: crate::retired::Retry::Never,
         },

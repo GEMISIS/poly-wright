@@ -125,7 +125,6 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             project_creator: agent("project-creator"),
             existing_project_creator: agent("project-creator"),
             specialists: Vec::new(),
-            agent_creator: specialist("agent-creator"),
             provider_scout: specialist("provider-scout"),
             limit_scout: specialist("limit-scout"),
             bug_filer: specialist("bug-filer"),

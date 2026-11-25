@@ -4,10 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use polywright_agents::model_tools::{
-    CHECK_DESIGN, DESIGN_REFUSAL, FIND_MODELS, REGISTER_MIME_TYPE, model_tool_name,
-    with_model_tools,
-};
 use polywright_backend::{McpServer, SpecialistDefinition, TaskRequest};
 use polywright_core::TaskId;
 use serde_json::Value;
@@ -96,9 +92,7 @@ fn attached(definition: &SpecialistDefinition) -> (Value, Vec<String>) {
     };
     let mut graph = definition.graph.clone();
     let mut allow = Vec::new();
-    if definition.id == catalog.agent_creator.id {
-        with_model_tools(&mut graph, &program, &["models-mcp".to_owned()]);
-    } else if definition.id == catalog.model_designer.id {
+    if definition.id == catalog.model_designer.id {
         with_context_tools(&mut graph, &program, &site, Access::Read);
     } else if definition.id == catalog.bug_filer.id {
         graph = crate::bugs::filer_graph(&graph, &github());
@@ -137,7 +131,6 @@ fn built_ins() -> Vec<SpecialistDefinition> {
     let catalog = polywright_agents::catalog();
     let mut all = catalog.specialists.clone();
     all.extend([
-        catalog.agent_creator,
         catalog.provider_scout,
         catalog.limit_scout,
         catalog.bug_filer,
@@ -149,8 +142,7 @@ fn built_ins() -> Vec<SpecialistDefinition> {
 }
 
 /// Live run 7 started every agent creator of a fresh setup at the default
-/// settings, and Leviath refused each: its validator, PolyWright's
-/// `check_design`, was left at ask.
+/// settings, and Leviath refused each: its validator was left at ask.
 #[test]
 fn every_built_in_graph_launched_at_the_default_settings_lets_its_own_tools_through() {
     assert!(!polywright_core::settings::UserSettings::default().run_without_asking);
@@ -168,17 +160,12 @@ fn every_built_in_graph_launched_at_the_default_settings_lets_its_own_tools_thro
 }
 
 #[test]
-fn a_model_tool_left_out_of_the_launch_is_one_leviath_would_ask_about() {
-    let creator = polywright_agents::catalog().agent_creator;
-    let (graph, allow) = attached(&creator);
-    let request = launched(&creator, graph, allow);
-    let names = [
-        FIND_MODELS,
-        REGISTER_MIME_TYPE,
-        CHECK_DESIGN,
-        DESIGN_REFUSAL,
-    ]
-    .map(model_tool_name);
+fn a_store_tool_left_out_of_the_launch_is_one_leviath_would_ask_about() {
+    let designer = polywright_agents::catalog().model_designer;
+    let (graph, allow) = attached(&designer);
+    let request = launched(&designer, graph, allow);
+    let names = request.allow.clone();
+    assert!(!names.is_empty());
     for name in &names {
         assert!(
             request.allow.contains(name),

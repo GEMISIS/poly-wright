@@ -1,5 +1,4 @@
-//! The graphs a project's setup runs: what the agent creator and the
-//! model designer are told, and the model designer's answer.
+//! The graphs a project's setup runs: what the model designer is told, and the model designer's answer.
 
 use super::*;
 
@@ -16,16 +15,6 @@ fn value_keys(value: &Value) -> BTreeSet<String> {
 /// The output stage's schema of `definition`.
 fn answer_schema(definition: &SpecialistDefinition) -> Value {
     terminal(&definition.graph)["output"]["schema"].clone()
-}
-
-#[test]
-fn no_agent_the_project_does_not_have_is_handed_work() {
-    let catalog = catalog();
-    // The agent creator hands it no work.
-    let creator = prompt_words(stage_named(&catalog.agent_creator.graph, "study"));
-    let rule = "An agent `setup` marks \"(not available: ...)\" or \"(not wanted: ...)\" is not \
-                in the project: plan no hand-off to or from it.";
-    assert!(creator.contains(rule), "{creator}");
 }
 
 #[test]

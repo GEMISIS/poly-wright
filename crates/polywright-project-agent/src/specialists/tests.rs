@@ -16,45 +16,6 @@ fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
 }
 
 #[test]
-fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
-    let args = CreateSpecialistArgs {
-        purpose: "  Check meshes for holes\n".to_string(),
-        needs: vec![need("model/stl", Direction::Read, "it reads the meshes")],
-        read_only: true,
-        consumes: Vec::new(),
-        produces: Vec::new(),
-        focus: None,
-    };
-    assert_eq!(
-        creator_task(&args),
-        "Design a specialist for this purpose:\nCheck meshes for holes\n\nIt only reads: yes: it \
-         never changes a file or runs a command.\nContent its model must handle: read model/stl \
-         (it reads the meshes).\nKinds it consumes: none named.\nKinds it produces: none named.\n\
-         Its focus: none given; write one in words from the purpose and the project's domain \
-         when its work centres on one part of the project."
-    );
-    let writes = CreateSpecialistArgs {
-        needs: Vec::new(),
-        read_only: false,
-        focus: Some(" the UI, not other parts of the system. ".to_string()),
-        ..args
-    };
-    let text = creator_task(&writes);
-    assert!(
-        text.contains("It only reads: no: it may change files"),
-        "{text}"
-    );
-    assert!(
-        text.ends_with("\nIts focus, in words: the UI, not other parts of the system."),
-        "{text}"
-    );
-    assert!(
-        text.contains("must handle: nothing beyond text.\n"),
-        "{text}"
-    );
-}
-
-#[test]
 fn needs_read_as_words_and_merge_without_repeats() {
     let read = need("model/stl", Direction::Read, " ");
     let write = need("image/png", Direction::Write, "it draws");
@@ -265,24 +226,6 @@ fn a_users_decision_is_recorded_as_theirs() {
     assert_eq!(record.revert, None);
 }
 
-#[test]
-fn the_creator_hears_what_setting_the_project_up_settled() {
-    use polywright_core::conversation::CreatorMode;
-    use polywright_core::creation::CreationRecord;
-    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
-    let mut record = CreationRecord::started(
-        CreatorMode::NewProject,
-        "Mage Platformer",
-        &ConversationId("c".to_string()),
-        "p",
-    );
-    record.workflow = Some("- Compose music: level -> sound, by the agent composer".to_string());
-    unit.service.begin_record(record);
-    let flow = "How the project's work flows, and which agent does each part:\n\
-                - Compose music: level -> sound, by the agent composer";
-    assert_eq!(unit.service.setup_digest(), flow);
-}
-
 /// The text of the panel `id`, as `unit`'s project keeps it.
 fn panel_text(unit: &crate::tests::support::Unit, id: &str) -> String {
     use polywright_core::panel::{PanelStorage, panel_path};
@@ -342,7 +285,8 @@ fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_b
         !design.read_only,
         "it changes things, so autonomy would ask"
     );
-    unit.service.propose(&caller, design.clone(), String::new());
+    unit.service
+        .propose_as(&caller, design.clone(), String::new(), None, None);
     let events = unit.events();
     assert!(
         !events
@@ -371,7 +315,8 @@ fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_b
     // structure brought, is asked about as the settings say.
     assert!(unit.service.state().accepted_agents.is_empty());
     let (caller, second) = drawn_by(&home, "inker");
-    unit.service.propose(&caller, second, String::new());
+    unit.service
+        .propose_as(&caller, second, String::new(), None, None);
     let proposal = unit
         .events()
         .into_iter()
@@ -406,7 +351,8 @@ fn an_agent_accepted_with_a_structure_that_cannot_be_saved_says_so() {
         .insert("painter".to_string());
     unit.rig.store.fail.set("save_specialist");
     let (caller, design) = drawn_by(&home, "painter");
-    unit.service.propose(&caller, design, String::new());
+    unit.service
+        .propose_as(&caller, design, String::new(), None, None);
     let said = crate::tests::support::notices(&unit.events());
     assert!(
         said.iter()

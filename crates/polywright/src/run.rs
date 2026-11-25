@@ -12,13 +12,12 @@ use clap::error::ErrorKind;
 use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
-use polywright_project_agent::model_tools;
 use polywright_ui::LaunchConfig;
 
 use crate::chat::{BundleReporter, Session, StdinKeyboard};
 use crate::cli::{
-    self, ChatArgs, Cli, CliCommand, ContextMcpArgs, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs,
-    SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
+    self, ChatArgs, Cli, CliCommand, ContextMcpArgs, InfoArgs, KeyArgs, NewArgs, SandboxAction,
+    SetupArgs, SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSource, LogSpec, LogTarget};
@@ -291,7 +290,6 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             SandboxAction::Reset => profile::reset(&profile, os, sandbox_tools, out),
         },
         Some(CliCommand::SurfaceTest(args)) => run_surface_test(args, spawn_app, out),
-        Some(CliCommand::ModelsMcp(args)) => run_models_mcp(args, stdin, out),
         Some(CliCommand::ContextMcp(args)) => run_context_mcp(args, stdin, out),
         None => run_start(cli.window, cli.new_project, &gui),
     };
@@ -398,17 +396,6 @@ fn run_surface_test(
         argv: args.argv,
     };
     surface_test::run(&request, spawn, out)
-}
-
-/// Serve the agent creator's model tools over MCP until stdin ends.
-fn run_models_mcp(
-    args: ModelsMcpArgs,
-    stdin: Box<dyn BufRead + Send>,
-    out: &mut dyn Write,
-) -> anyhow::Result<()> {
-    let desk = model_tools::ModelDesk { dir: args.desk };
-    let wait = model_tools::REGISTER_WAIT;
-    Ok(model_tools::serve(&desk, wait, stdin, out)?)
 }
 
 /// Serve the model store to an agent's run over MCP until stdin ends.

@@ -13,7 +13,6 @@ use polywright_backend::tools::{
     PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
-use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
 mod dispatch;
@@ -26,7 +25,6 @@ mod model;
 mod run;
 mod set_kind;
 mod set_panel;
-mod stages;
 mod suggest_panel;
 
 use dispatch::dispatch_specialist;
@@ -34,7 +32,6 @@ use first_step::propose_structure;
 use jobs::run_job;
 use model::{find_items, merge_items, place_output};
 use run::run_agent;
-use stages::stage_decls;
 
 /// `Door`, as serde writes it.
 pub(crate) const DOORS: [&str; 2] = ["one_way", "two_way"];
@@ -1037,80 +1034,6 @@ pub(crate) fn conflicts_resolved() -> Value {
             }
         },
         "required": ["files"],
-        "additionalProperties": false
-    })
-}
-
-/// The agent creator's answer: a `SpecialistDraft`.
-pub(crate) fn specialist_draft() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "id": {
-                "type": "string",
-                "description": "kebab-case: lowercase ASCII letters, digits and '-', at most 40 characters."
-            },
-            "name": {
-                "type": "string",
-                "description": "Two or three words in sentence case."
-            },
-            "description": {
-                "type": "string",
-                "description": "Two or three sentences for the Project Agent to choose it by."
-            },
-            "read_only": {
-                "type": "boolean",
-                "description": "true when no stage can change files or run commands."
-            },
-            "focus": {
-                "type": "string",
-                "description": FOCUS_HELP
-            },
-            "needs": content_needs("The content its model must read or write that its kinds do not already say. Usually empty when it consumes or produces kinds."),
-            "model_reason": {
-                "type": "string",
-                "description": "Briefly explain why the ordered models and effort fit the workflow, including any output purpose or capability constraint."
-            },
-            "consumes": kind_refs("The project's kinds it takes in, from `kinds`."),
-            "produces": kind_refs("The project's kinds it hands back, from `kinds`: each file its run hands back becomes an item of one of these, by its type."),
-            "regions": {
-                "type": "array",
-                "description": "One entry per context region that is not a plain text input: why it is the kind and size it is, and what a continued run does with it. PolyWright reads the kind and budget from the graph.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "name": {"type": "string", "description": "The region's name in the graph's layout."},
-                        "reason": {"type": "string", "description": "One line: what it holds and why that kind and size fit."},
-                        "on_continue": {
-                            "type": "string",
-                            "enum": ["keep", "clear", "compact"],
-                            "description": "What a follow-up task on a finished run does with it."
-                        }
-                    },
-                    "required": ["name", "reason"],
-                    "additionalProperties": false
-                }
-            },
-            "stages": stage_decls(),
-            "graph": {
-                "type": "object",
-                "description": "Its run graph: the JSON form of a Leviath [graph] table.",
-                "properties": {
-                    "inputs": {
-                        "type": "array",
-                        "items": {"type": "object", "required": ["name", "type"]}
-                    },
-                    "edges": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {"when": {"type": "string", "enum": EDGE_CONDITIONS}}
-                        }
-                    }
-                }
-            }
-        },
-        "required": ["id", "name", "description", "read_only", "stages", "graph"],
         "additionalProperties": false
     })
 }

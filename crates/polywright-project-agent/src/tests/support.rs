@@ -538,7 +538,6 @@ pub(crate) struct TestBackend {
 fn shipped_graph(id: &str) -> Option<Value> {
     let catalog = polywright_agents::catalog();
     let own = [
-        catalog.agent_creator,
         catalog.provider_scout,
         catalog.limit_scout,
         catalog.bug_filer,
@@ -596,17 +595,6 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         };
         with_context_tools(&mut shipped, program, &site, access);
     }
-    // The model tools, wherever the dispatch declared their server: on a
-    // stub whose stages are names, it gives them to no stage.
-    let model_tools = polywright_agents::model_tools::model_tool_name("");
-    let model_server = sent["mcp_servers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|server| server["name"] == polywright_agents::model_tools::MODEL_SERVER);
-    if model_server || granted.iter().any(|name| name.starts_with(&model_tools)) {
-        polywright_agents::model_tools::with_model_tools(&mut shipped, program, &[]);
-    }
     crate::context_mcp::unmark(&mut shipped);
     shipped
 }
@@ -646,12 +634,6 @@ pub(crate) async fn checked_launch(
             env.with_mcp_server(
                 crate::context_mcp::SERVER,
                 &crate::context_mcp::every_tool_spec(),
-            )
-        })
-        .and_then(|env| {
-            env.with_mcp_server(
-                polywright_agents::model_tools::MODEL_SERVER,
-                &polywright_agents::model_tools::tool_specs(),
             )
         })
         .expect("PolyWright's own servers and the web tools have names Leviath takes");
@@ -1515,19 +1497,6 @@ pub(crate) fn catalog() -> AgentCatalog {
             specialist("investigator", true),
             specialist("scaffolder", false),
         ],
-        // Stages and a region the model tools reach, as the shipped
-        // creator's do: a planning stage, the design stage they check, and
-        // a region they seed.
-        agent_creator: SpecialistDefinition {
-            graph: json!({
-                "stages": [
-                    {"name": "plan", "tools": ["read_file"]},
-                    {"name": "design", "tools": ["submit_output"]},
-                ],
-                "layout": {"regions": [{"name": "refused_design"}]},
-            }),
-            ..specialist("agent-creator", true)
-        },
         provider_scout: specialist("provider-scout", true),
         limit_scout: specialist("limit-scout", true),
         bug_filer: SpecialistDefinition {

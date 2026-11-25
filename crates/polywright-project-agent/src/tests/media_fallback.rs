@@ -441,7 +441,6 @@ fn gone_models_of_a_task_in_no_conversation_cant_start_again_and_say_why() {
         blueprint: None,
         waiting: None,
         resolving: false,
-        confirmed: Vec::new(),
         asked: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args,
@@ -496,7 +495,6 @@ fn gone_models_whose_agent_cant_be_made_ready_wait_for_a_model() {
         blueprint: None,
         waiting: None,
         resolving: false,
-        confirmed: Vec::new(),
         asked: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args,
@@ -543,7 +541,6 @@ fn gone_models_that_open_a_request_note_it_and_a_declined_need_does_not() {
         blueprint: None,
         waiting: None,
         resolving: false,
-        confirmed: Vec::new(),
         asked: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args: crate::setup_flow::setup_args(

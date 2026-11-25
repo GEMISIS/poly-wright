@@ -426,7 +426,7 @@ fn a_graph_that_takes_the_project_map_is_given_the_kept_one() {
     unit.service.keep_project_map(kept.clone());
     // No `.polywright/` yet: kept for this session only.
     assert_eq!(project_map::load(&unit.rig.project.root), None);
-    let mut definition = unit.rig.catalog.agent_creator.clone();
+    let mut definition = unit.rig.catalog.provider_scout.clone();
     definition.graph = json!({"inputs": [{"name": "task"}, {"name": PROJECT_MAP}]});
     let mut launch = crate::tasks::Launch {
         args: serde_json::from_value(json!({

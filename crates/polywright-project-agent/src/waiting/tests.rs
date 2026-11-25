@@ -70,8 +70,13 @@ fn asked_for(unit: &Unit, home: &ConversationId, id: &str) {
         call: format!("call_{id}"),
         after: After::Report,
     };
-    unit.service
-        .propose(&caller, design(id, "Spell author"), String::new());
+    unit.service.propose_as(
+        &caller,
+        design(id, "Spell author"),
+        String::new(),
+        None,
+        None,
+    );
 }
 
 /// Whether the transcript of `id` holds a user item saying `text`.
@@ -111,10 +116,12 @@ fn a_setup_agents_design_still_waits_after_a_close_and_accepting_it_makes_the_ag
         call: "call_p".to_string(),
         after: After::Starting(Box::new(composer)),
     };
-    unit.service.propose(
+    unit.service.propose_as(
         &caller,
         design("composer", "Composer"),
         "on brush-1".to_string(),
+        None,
+        None,
     );
     let proposal = only_proposal(&unit);
     // One the Project Agent asked for waits beside it.

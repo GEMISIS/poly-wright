@@ -1593,33 +1593,6 @@ fn surface_test_reports_and_succeeds_only_when_the_client_passes() {
 }
 
 #[test]
-fn models_mcp_serves_the_agent_creators_model_tools() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = path_arg(temp.path());
-    let seams = Seams {
-        stdin: b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
-        ..Seams::default()
-    };
-    let args = ["models-mcp", "--desk", dir];
-    let outcome = run_with(&args, &FakeEnv::default(), seams);
-    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    assert!(outcome.out.contains("\"find_models\""), "{}", outcome.out);
-    assert!(
-        outcome.out.contains("\"register_mime_type\""),
-        "{}",
-        outcome.out
-    );
-    let unreadable = Seams {
-        stdin: b"\xff\n",
-        ..Seams::default()
-    };
-    let failed = run_with(&args, &FakeEnv::default(), unreadable);
-    assert_eq!(failed.code, EXIT_FAILURE, "{}", failed.err);
-    let help = run(&["--help"]);
-    assert!(!help.out.contains("models-mcp"), "hidden: {}", help.out);
-}
-
-#[test]
 fn context_mcp_serves_the_store_to_a_run() {
     let temp = tempfile::tempdir().unwrap();
     let dir = path_arg(temp.path());
