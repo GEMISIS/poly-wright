@@ -171,11 +171,7 @@ fn page(stage: &mut Stage) {
         specialist: video_maker(),
         built_in: false,
         summary: listed(),
-        stages: Vec::new(),
-        versions: Vec::new(),
         installed: None,
-        can_save: false,
-        saved_as: None,
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -249,11 +245,7 @@ fn built_in(stage: &mut Stage) {
         specialist: coder,
         built_in: true,
         summary,
-        stages: Vec::new(),
-        versions: Vec::new(),
         installed: None,
-        can_save: false,
-        saved_as: None,
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -326,11 +318,7 @@ fn media_editor(stage: &mut Stage) {
         specialist: editor,
         built_in: true,
         summary,
-        stages: Vec::new(),
-        versions: Vec::new(),
         installed: None,
-        can_save: false,
-        saved_as: None,
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();

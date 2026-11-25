@@ -418,7 +418,6 @@ fn need(stage: &mut Stage, status: CapabilityStatus) {
         for_what: "Mesh checker".to_string(),
         needs: vec![obj()],
         status,
-        holds: None,
     });
     stage.settle();
 }

@@ -100,3 +100,71 @@ fn a_part_that_cannot_be_read_is_refused_not_guessed() {
     let args = json!({"item": "level/two", "slot": "map"});
     assert_eq!(f.refused("describe_part", args), "MutationNotPermitted");
 }
+
+#[test]
+fn a_proposal_may_not_change_what_a_part_it_did_not_make_is_held_to() {
+    // Level one, which the run was given, keeps the size it was asked at
+    // (issue #331); its own level two, staged and not placed, it may still
+    // resize, and describe_part reads it as its proposals leave it.
+    let f = levels();
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("level/one".to_owned());
+        desk.scope.create_kinds.insert("level".to_owned());
+    });
+    let set = json!({"item": "level/one", "path": "/width", "value": 2});
+    let (refused, error) = f.call("propose_set_field", set);
+    assert!(error, "{refused}");
+    assert_eq!(refused["error"]["code"], "OutOfScope");
+    assert_eq!(
+        refused["error"]["message"],
+        "`width` sets what level/one's map part is held to (its width, 3): that is the asker's \
+         to change, not this run's. Make the map at width 3, as the item has it, or say in \
+         your result that it can't be made so and what can."
+    );
+    // Its tile set, which the map is read through, is held the same way.
+    let set = json!({"from": "level/one", "link": "tileset", "to": "tileset/meadow"});
+    let (refused, error) = f.call("propose_unlink", set);
+    assert!(error, "{refused}");
+    assert_eq!(refused["error"]["actual"], "`tileset` unlinked");
+    let made = json!({"kind": "level", "id": "two", "fields": {"width": 4}});
+    let (staged, error) = f.call("propose_create", made);
+    assert!(!error, "{staged}");
+    let set = json!({"item": "level/two", "path": "/width", "value": 2});
+    let (staged, error) = f.call("propose_set_field", set);
+    assert!(!error, "{staged}");
+    let two = json!({"item": "level/two", "slot": "map"});
+    let (context, error) = f.call("describe_part", two.clone());
+    assert!(!error, "{context}");
+    assert_eq!(context["spec"]["width"], 2);
+    // Proposals that can't be read are said, never taken for none.
+    let run = crate::context_mcp::Run::open(&f.site).unwrap();
+    let proposals = run
+        .staged
+        .dir()
+        .join(polywright_context::stage::PROPOSALS_FILE);
+    std::fs::remove_file(&proposals).unwrap();
+    std::fs::create_dir_all(&proposals).unwrap();
+    assert_eq!(f.refused("describe_part", two), "MutationNotPermitted");
+}
+
+#[test]
+fn a_held_proposal_is_still_refused_for_what_its_part_is_held_to() {
+    // The run was fed level one at a version it no longer is: its change
+    // would be held, which must never hide a refusal it would meet once
+    // settled (issue #331).
+    let f = levels();
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("level/one".to_owned());
+        desk.fed.insert("level/one".to_owned(), 0);
+    });
+    let set = json!({"item": "level/one", "path": "/width", "value": 2});
+    let (refused, error) = f.call("propose_set_field", set);
+    assert!(error, "{refused}");
+    assert_eq!(refused["error"]["code"], "OutOfScope");
+    // A held change it may make is staged, with a warning.
+    let set = json!({"item": "level/one", "path": "/height", "value": 1});
+    let (staged, error) = f.call("propose_set_field", set);
+    assert!(!error, "{staged}");
+    let warning = staged["warning"].as_str().unwrap_or_default();
+    assert!(warning.contains("changed since you read it"), "{staged}");
+}
