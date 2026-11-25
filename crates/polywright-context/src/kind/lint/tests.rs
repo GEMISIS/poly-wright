@@ -376,3 +376,38 @@ states = [
          held still), propose it again as it is."
     );
 }
+
+#[test]
+fn a_tile_map_that_says_no_fill_is_flagged_once_for_its_author() {
+    let level = |spec: &str| -> KindDef {
+        let text = format!(
+            "id = \"level\"\nname = \"Level\"\n[[parts]]\nname = \"notes\"\n\
+             accepts = [\"text/*\"]\ncontract = \"text@1\"\n[[parts]]\nname = \"map\"\n\
+             accepts = [\"application/json\"]\ncontract = \"tile_map@1\"\nspec = {spec}\n"
+        );
+        toml::from_str(&text).unwrap()
+    };
+    let bare = level("{ width = 100, height = 20, tileset = \"tileset\" }");
+    let linted = lint(&bare);
+    assert_eq!(
+        linted.findings,
+        [Finding::NoFill {
+            part: "map".to_owned()
+        }]
+    );
+    // Nothing is changed: how full a level is, is its author's to say.
+    assert_eq!(linted.def.parts, bare.parts);
+    assert_eq!(
+        linted.findings[0].advice("level").unwrap(),
+        "The kind \"level\": its part \"map\" is a tile map whose spec says no \"fill\", so \
+         nothing says how much of it an agent builds, and a level can come back as a floor and \
+         little else. Give its spec \"fill\": \"sparse\", \"medium\" or \"dense\" (sparse (2% to \
+         15% of its cells), medium (15% to 35% of its cells), dense (35% and over of its \
+         cells)); each item then shows it as a choice the user can change. On an entity that \
+         stands on the tiles, say \"placed\" too. If any amount is right, propose it again as \
+         it is."
+    );
+    // One that says it is not flagged.
+    let said = level("{ width = 100, height = 20, tileset = \"tileset\", fill = \"medium\" }");
+    assert_eq!(lint(&said).findings, Vec::new());
+}

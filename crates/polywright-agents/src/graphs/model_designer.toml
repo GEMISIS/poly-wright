@@ -113,7 +113,9 @@ every part:
   frame_size and the states the request names, a tile set's tile_size, a
   picture's width and height, a map's width, height, its `tileset` (one of
   the kind's one-item refs, to the tile set's kind) and the entities the
-  request places on it (start, goal, enemies, pickups).
+  request places on it (start, goal, enemies, pickups), with its `fill`
+  (sparse, medium or dense) and, on an entity that stands on the tiles,
+  its `placed`, as the contract's schema says them.
 - PolyWright gives a kind a field for every value its parts' specs give,
   under the name the spec reads it from: the parameter's own name
   (`seconds`, `width`), or `<part>_<parameter>` when two of the kind's

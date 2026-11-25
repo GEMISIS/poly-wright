@@ -328,6 +328,48 @@ fn web_research_is_asked_as_a_one_way_door_with_an_optional_brave_key() {
 }
 
 #[test]
+fn a_sound_effect_with_no_model_says_what_is_missing_and_what_can_be_done() {
+    // No provider PolyWright reaches makes sound effects (issue #416): the
+    // card for a sound-effect piece says so in words, and offers the search
+    // for one or to leave it.
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![text(Who::User, "Make a sound for Arcane Spark")]);
+    rig.emit(Event::CapabilityNeeded {
+        request: cap(),
+        for_what: "Sound Designer".to_string(),
+        needs: vec![polywright_core::capability::ContentNeed {
+            mime: "audio/*".to_string(),
+            direction: polywright_core::capability::Direction::Write,
+            why: "it makes spell sounds".to_string(),
+            purpose: Some("sound_effect".to_string()),
+        }],
+        status: CapabilityStatus::Unknown,
+        holds: None,
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Needs a model that can make audio for sound effect"));
+    assert!(rig.has_label("No model you have can make audio for sound effect."));
+    assert!(rig.has_label(
+        "PolyWright can search the web for a model that makes audio. This installs web search \
+         tools for all your agents."
+    ));
+    assert!(!rig.disabled("Allow web research"));
+    rig.reveal_and_click("Not now");
+    assert_eq!(
+        rig.commands(),
+        [Command::AllowWebResearch {
+            request: cap(),
+            allow: false,
+            brave_key: None,
+        }]
+    );
+    assert!(rig.has_label(
+        "Not now. PolyWright won’t search the web for a model that can make audio for sound \
+         effect."
+    ));
+}
+
+#[test]
 fn the_search_shows_how_long_it_has_run_and_what_it_reads() {
     let _trace = tracing_guard();
     let mut rig = needing(CapabilityStatus::Unknown);
