@@ -13,6 +13,9 @@
 //! what an old panel's `tf.series_extract` step makes) is plotted as one
 //! series of them.
 //!
+//! Bound to a CSV or TSV file, it plots the file's number columns over
+//! its first column of words, as [`super::table_file`] reads them.
+//!
 //! With nothing to plot it says so, and what is missing: the list's own
 //! hint while there are no items, and once there are some,
 //! "Nothing to chart yet: no finding has an effect".
@@ -143,6 +146,22 @@ pub fn nothing(kind: &str, y: &[String]) -> String {
     format!("{NO_SERIES}: no {} has {what}", lower(kind))
 }
 
+/// What a chart of a file with no column of numbers says.
+pub const NO_COLUMNS: &str = "Nothing to chart yet: the file has no column of numbers";
+
+/// What the file in `slot` of `item` plots, a CSV or TSV read as
+/// [`super::table_file`] reads it; else why it plots nothing.
+fn from_file(ui: &Ui, cx: &ViewCx<'_>, item: &SliceItem, slot: &str) -> Result<Charted, String> {
+    let part = item.parts.iter().find(|part| part.slot == slot);
+    let read = part
+        .filter(|part| crate::media::is_made(part))
+        .and_then(|part| super::table_file::loaded(ui, cx.id, part, true));
+    let Some(read) = read else {
+        return Err(crate::media::NOT_MADE.to_owned());
+    };
+    super::table_file::charted(&read).ok_or_else(|| NO_COLUMNS.to_owned())
+}
+
 impl ViewComponent for Chart {
     fn id(&self) -> &'static str {
         "view.chart"
@@ -159,21 +178,33 @@ impl ViewComponent for Chart {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return ViewResponse::default();
         }
-        let ModelSlice::Collection { items } = slice else {
-            states::unsupported(ui, cx.theme, self.id(), slice);
-            return ViewResponse::default();
+        let charted = match slice {
+            ModelSlice::Collection { items } => {
+                let Some(first) = items.first() else {
+                    states::empty(ui, cx.theme, cx.empty_hint);
+                    return ViewResponse::default();
+                };
+                let y = props.strings("y");
+                let (x, kind) = (props.str("x"), cx.kind.unwrap_or(&first.kind));
+                let charted = from_points(first).unwrap_or_else(|| from_items(items, x, &y));
+                charted
+                    .has_numbers()
+                    .then_some(charted)
+                    .ok_or_else(|| nothing(kind, &y))
+            }
+            ModelSlice::Asset { item, slot } => from_file(ui, cx, item, slot),
+            _ => {
+                states::unsupported(ui, cx.theme, self.id(), slice);
+                return ViewResponse::default();
+            }
         };
-        let Some(first) = items.first() else {
-            states::empty(ui, cx.theme, cx.empty_hint);
-            return ViewResponse::default();
+        let charted = match charted {
+            Ok(charted) => charted,
+            Err(why) => {
+                states::empty(ui, cx.theme, &why);
+                return ViewResponse::default();
+            }
         };
-        let y = props.strings("y");
-        let charted = from_points(first).unwrap_or_else(|| from_items(items, props.str("x"), &y));
-        if !charted.has_numbers() {
-            let kind = cx.kind.unwrap_or(&first.kind);
-            states::empty(ui, cx.theme, &nothing(kind, &y));
-            return ViewResponse::default();
-        }
         let Charted {
             labels,
             series,

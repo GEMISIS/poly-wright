@@ -386,3 +386,39 @@ fn pending_and_wrong_slices_say_so() {
     );
     assert_eq!(Chart.id(), "view.chart");
 }
+
+#[test]
+fn a_file_of_rows_is_charted_by_its_number_columns() {
+    use panel_spec::slice::SlicePart;
+    let of = |part: SlicePart| {
+        let mut study = item("study", "prices", json!({"title": "Prices"}));
+        study.parts.push(part);
+        ViewBench::new(ModelSlice::Asset {
+            item: study,
+            slot: "data".into(),
+        })
+    };
+    let text = |text: &str| SlicePart {
+        head: Some(text.to_owned()),
+        size: Some(text.len() as u64),
+        ..SlicePart::made("data", "data/prices.csv", "text/csv")
+    };
+    let rows = "place,price,rebate\nOslo,9800,1200\nLund,8700,900\n";
+    let mut harness = view_harness(Chart, of(text(rows)), size());
+    let rect = harness.get_by_label("Line chart of price, rebate").rect();
+    harness.hover_at(rect.center());
+    harness.run_ok();
+    // A row is no item: a click on it picks nothing.
+    click_at(&mut harness, rect.center());
+    assert!(clicked(&harness).is_empty());
+    // No column of numbers, no file yet, no slot of that name.
+    let harness = view_harness(Chart, of(text("a,b\nx,y\n")), size());
+    assert!(harness.query_by_label(NO_COLUMNS).is_some());
+    let mut missing = SlicePart::made("data", "data/prices.csv", "text/csv");
+    missing.status = panel_spec::slice::PartStatus::Missing;
+    let harness = view_harness(Chart, of(missing), size());
+    assert!(harness.query_by_label(crate::media::NOT_MADE).is_some());
+    let other = SlicePart::made("notes", "notes.csv", "text/csv");
+    let harness = view_harness(Chart, of(other), size());
+    assert!(harness.query_by_label(crate::media::NOT_MADE).is_some());
+}

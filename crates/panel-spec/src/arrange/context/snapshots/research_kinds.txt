@@ -15,7 +15,7 @@ finding
   evidence: rows -> rows
   extra: data -> data
 dataset (0 items): Numbers a finding rests on.
-  tables: text files held to values@1 -> file
+  tables: text files held to values@1 -> table.file
   plot: image file held to sprite_animation@1 -> image.frames
 topic
   (no pieces)

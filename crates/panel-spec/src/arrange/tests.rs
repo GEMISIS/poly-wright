@@ -1588,7 +1588,15 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     assert_eq!(view(&json_file("")), "view.file");
     assert_eq!(view(&file("notes", &["text/plain"], "")), "view.file");
     assert_eq!(view(&file("paper", &["application/pdf"], "")), "view.file");
-    assert_eq!(view(&file("table", &["text/csv"], "")), "view.file");
+    // A file of rows is a table by its type, unless it chooses to be a
+    // plain file; no other file can choose to be one.
+    assert_eq!(view(&file("table", &["text/csv"], "")), "view.table_file");
+    let tabbed = file("table", &["text/tab-separated-values", "text/csv"], "");
+    assert_eq!(view(&tabbed), "view.table_file");
+    let plain = shown_by(file("table", &["text/csv"], ""), "file", json!({}));
+    assert_eq!(view(&plain), "view.file");
+    let notes = shown_by(file("notes", &["text/plain"], ""), "table.file", json!({}));
+    assert_eq!(view(&notes), "view.file");
     // A file of any type is a file, or what it chooses.
     assert_eq!(view(&file("any", &["*/*"], "")), "view.file");
     assert_eq!(view(&file("any", &[], "")), "view.file");
@@ -1621,6 +1629,16 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
             "view.text_doc"
         ),
         json!({"language": "fountain", "format": "screenplay"})
+    );
+    // A table file's own options are props of its view.
+    assert_eq!(
+        given(
+            file("data", &["text/csv"], ""),
+            "table.file",
+            json!({"header": "no", "start": "chart", "rows": 3}),
+            "view.table_file"
+        ),
+        json!({"header": "no", "start": "chart"})
     );
     // A value the prop can't hold is dropped.
     let picture = || file("art", &["image/png"], "");

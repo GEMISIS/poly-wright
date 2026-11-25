@@ -441,8 +441,13 @@ pub fn components() -> Vec<ComponentSpec> {
         component(
             "view.chart",
             "A line, bar, scatter or area chart of items' number fields, in x's order when \
-             that is a number",
-            one_of(vec![Shape::Series, records()]),
+             that is a number; or of a CSV file's number columns",
+            one_of(vec![
+                Shape::Series,
+                records(),
+                Shape::asset("text/csv"),
+                Shape::asset("text/tab-separated-values"),
+            ]),
             object(
                 json!({
                     "kind": {"enum": ["line", "bar", "scatter", "area"]},
@@ -560,6 +565,33 @@ pub fn components() -> Vec<ComponentSpec> {
             none(),
             &[],
             false,
+        ),
+        component(
+            "view.table_file",
+            "A CSV or TSV file as a table of its rows, with a chart of its number columns",
+            one_of(vec![
+                Shape::asset("text/csv"),
+                Shape::asset("text/tab-separated-values"),
+            ]),
+            object(
+                json!({
+                    "label": {
+                        "type": "string",
+                        "description": "What the file is called (default: its slot, as words)"
+                    },
+                    "header": {
+                        "enum": ["yes", "no"],
+                        "description": "Whether the first row names the columns (default yes)"
+                    },
+                    "start": {
+                        "enum": ["table", "chart"],
+                        "description": "What it opens on (default table)"
+                    }
+                }),
+                &[],
+            ),
+            &[],
+            true,
         ),
         component(
             "view.file",

@@ -527,6 +527,16 @@ fn research(out: &Path) -> Result<()> {
             doc("argument", "Why it holds.", "Lay out the evidence and its limits.", "markdown"),
         ],
     )?;
+    demo.kind(
+        "dataset",
+        "Dataset",
+        "Measurements a source published, kept as a file.",
+        vec![
+            short("title", "What was measured."),
+            link("source", "Where it comes from.", "source", false),
+            file("data", "The measurements, a row each.", "text/csv", None),
+        ],
+    )?;
     demo.register()?;
     demo.item("source", "iea-2022", json!({"title": "The Future of Heat Pumps", "authors": "IEA", "year": 2022, "url": "https://example.org/iea", "status": "read", "topics": ["policy", "cost"], "notes": "Global outlook. Capex is the main barrier; running costs fall where gas is taxed."}), &[])?;
     demo.item("source", "nordic-field", json!({"title": "Field performance in Nordic homes", "authors": "Lund, Aho", "year": 2021, "url": "https://example.org/nordic", "status": "skimmed", "topics": ["cold climate", "efficiency"], "notes": ""}), &[])?;
@@ -536,8 +546,12 @@ fn research(out: &Path) -> Result<()> {
         "argument": "## Evidence\n\n- Field data from **Nordic homes** over three winters.\n- Lab ratings overstate by about 15%.\n\n## Limits\n\nSmall sample; mostly new builds."}), &[("sources", "source/nordic-field"), ("sources", "source/iea-2022")])?;
     demo.item("finding", "cost-barrier", json!({"claim": "Upfront cost, not running cost, is what stops adoption.", "confidence": "high", "year": 2014, "effect": 0.61, "argument": ""}), &[("sources", "source/iea-2022")])?;
     demo.item("finding", "quieter", json!({"claim": "Outdoor units have become quieter.", "confidence": "low", "year": 2023, "effect": 0.18, "argument": ""}), &[("sources", "source/noise-survey")])?;
+    demo.item("dataset", "nordic-cop", json!({"title": "Seasonal COP by winter low"}), &[("source", "source/nordic-field")])?;
+    demo.file("dataset/nordic-cop", "data", "data/nordic-cop.csv", b"home,place,winter low (C),seasonal COP,note\nH01,Oslo,-12,2.71,\nH02,Lund,-6,3.05,New build\nH03,Tampere,-21,2.48,\"Defrosts often, says the owner\"\nH04,Aarhus,-4,3.12,\nH05,Bergen,-8,2.94,\nH06,Oslo,-14,2.63,\n")?;
+    demo.item("dataset", "planned", json!({"title": "Noise at one metre"}), &[("source", "source/noise-survey")])?;
     demo.automatic("source")?;
     demo.automatic("finding")?;
+    demo.automatic("dataset")?;
     demo.panel(&arrangement(
         "effects",
         "Effects",

@@ -17,6 +17,7 @@ mod graph;
 pub(crate) mod log;
 pub(crate) mod status;
 mod table;
+mod table_file;
 mod text_doc;
 mod tree;
 
@@ -40,6 +41,7 @@ pub use graph::GraphView;
 pub use log::Log;
 pub use status::{AgentStatus, Command};
 pub use table::{Table, cell as cell_text};
+pub use table_file::TableFile;
 pub use text_doc::{TextDoc, TextFormat, formats as text_formats};
 pub use tree::Tree;
 
@@ -60,6 +62,7 @@ pub fn builtin() -> Vec<Box<dyn ViewComponent>> {
         Box::new(Command),
         Box::new(FileView),
         Box::new(Board),
+        Box::new(TableFile),
     ];
     all.extend(crate::media::views());
     all

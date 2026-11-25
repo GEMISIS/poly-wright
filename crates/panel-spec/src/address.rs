@@ -36,6 +36,34 @@ pub fn is_inline_json(mime: &str, size: u64) -> bool {
 /// bytes ([`crate::slice::SlicePart::head`]): enough for its first lines.
 pub const TEXT_HEAD: usize = 8 * 1024;
 
+/// The media types of the files read as tables: comma-separated and
+/// tab-separated values.
+pub const TABLE_TYPES: [&str; 2] = ["text/csv", "text/tab-separated-values"];
+
+/// The most of a table file's content a slice carries, from its start,
+/// in bytes: enough for a few thousand rows, as much as a JSON part
+/// whose content is read ([`MAX_INLINE_JSON`]).
+pub const TABLE_HEAD: usize = 256 * 1024;
+
+/// Whether a part of media type `mime` is a file read as a table (one of
+/// [`TABLE_TYPES`], in any case, whatever parameters follow it).
+pub fn is_table(mime: &str) -> bool {
+    let essence = mime.split(';').next().unwrap_or_default().trim();
+    TABLE_TYPES
+        .iter()
+        .any(|known| essence.eq_ignore_ascii_case(known))
+}
+
+/// How much of a text part of media type `mime` a slice carries, from its
+/// start, in bytes: [`TABLE_HEAD`] of a table file, whose rows a view
+/// shows, [`TEXT_HEAD`] of any other.
+pub fn head_limit(mime: &str) -> usize {
+    match is_table(mime) {
+        true => TABLE_HEAD,
+        false => TEXT_HEAD,
+    }
+}
+
 /// Whether a part of media type `mime` is text whose start a slice
 /// carries: `text/*`, or JSON, YAML, TOML or CSV by its subtype, in any
 /// case.

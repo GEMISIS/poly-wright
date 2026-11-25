@@ -106,3 +106,22 @@ fn media_prefers_a_picture_then_a_sound_then_the_first() {
     assert_eq!(media_place(&of(&parts), "misc"), Some(1));
     assert_eq!(media_place(&of(&parts), "none"), None);
 }
+
+#[test]
+fn a_table_file_carries_more_of_its_text_than_any_other() {
+    for mime in [
+        "text/csv",
+        "TEXT/CSV; header=present",
+        "text/tab-separated-values",
+    ] {
+        assert!(is_table(mime), "{mime}");
+        assert_eq!(head_limit(mime), TABLE_HEAD);
+    }
+    for mime in ["text/plain", "application/json", "text/csv2", ""] {
+        assert!(!is_table(mime), "{mime}");
+        assert_eq!(head_limit(mime), TEXT_HEAD);
+    }
+    const { assert!(TABLE_HEAD > TEXT_HEAD) };
+    // Every table type is text, so its start is carried at all.
+    assert!(TABLE_TYPES.iter().all(|mime| is_text(mime)));
+}

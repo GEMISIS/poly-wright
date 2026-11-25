@@ -164,6 +164,13 @@ fn sample(id: &str) -> Option<Sample> {
             with_part("paper", "a", ("source", "papers/a.pdf", "application/pdf")),
             "source",
         )),
+        "view.table_file" => {
+            let mut rows = with_part("study", "a", ("data", "data/a.csv", "text/csv"));
+            let text: String = (0..200).map(|n| format!("{n},row {n}\n")).collect();
+            rows.parts[0].size = Some(text.len() as u64);
+            rows.parts[0].head = Some(text);
+            Sample::of(asset(rows, "data"))
+        }
         "view.preview_frame" => {
             let mut host = FakeHost::default();
             host.frames

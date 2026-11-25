@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use panel_spec::address::{TABLE_HEAD, TEXT_HEAD};
 use panel_spec::binding::{Binding, ItemRef, LogFilter, Source, TransformStep};
 use panel_spec::slice::{ModelSlice, Mutation, PartStatus, ViewState};
 use serde_json::json;
@@ -600,6 +601,13 @@ fn a_part_carries_its_size_and_a_text_one_its_start() {
     let cut = extras("long.md", long.as_bytes());
     assert_eq!(cut.size, Some(long.len() as u64));
     assert_eq!(cut.head.map(|head| head.len()), Some(TEXT_HEAD));
+    // A file of rows carries far more of them, for its table.
+    let rows = "1,2\n".repeat(TEXT_HEAD);
+    let table = extras("rows.csv", rows.as_bytes());
+    assert_eq!(table.head.map(|head| head.len()), Some(rows.len()));
+    let rows = "1,2\n".repeat(TABLE_HEAD);
+    let cut = extras("many.csv", rows.as_bytes());
+    assert_eq!(cut.head.map(|head| head.len()), Some(TABLE_HEAD));
     // Any other file carries its size, and no text.
     let blob = extras("data.bin", &[0, 159, 146, 150]);
     assert_eq!((blob.size, blob.head), (Some(4), None));

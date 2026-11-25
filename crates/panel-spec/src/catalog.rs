@@ -250,7 +250,7 @@ pub const SECTION_LABEL: &str = "section_label";
 
 /// The components that may be a part of an item's area: the ones whose
 /// props take [`SECTION`].
-pub const SECTIONED: [&str; 13] = [
+pub const SECTIONED: [&str; 14] = [
     "view.field_grid",
     "view.item_card",
     "view.text_doc",
@@ -264,6 +264,7 @@ pub const SECTIONED: [&str; 13] = [
     "view.video",
     "view.model3d",
     "view.file",
+    "view.table_file",
 ];
 
 /// The animation prop saying what of a picture cut into frames is shown,
