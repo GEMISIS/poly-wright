@@ -892,11 +892,7 @@ fn enums_list_exactly_the_serde_names() {
 #[test]
 fn dispatch_offers_exactly_the_catalogs_specialists() {
     let catalog = catalog();
-    // Every one but the panel designer, which nothing dispatches.
-    let dispatched = catalog.specialists.iter();
-    let dispatched = dispatched.filter(|s| s.id != PANEL_DESIGNER_ID);
-    let ids: Vec<Value> = dispatched.map(|s| json!(s.id)).collect();
-    assert_eq!(ids.len() + 1, catalog.specialists.len());
+    let ids: Vec<Value> = catalog.specialists.iter().map(|s| json!(s.id)).collect();
     for name in [DISPATCH_SPECIALIST, FOLLOW_UP_TASK] {
         assert_eq!(
             enum_of(&catalog.project_agent.tools, name, "specialist"),
@@ -1591,11 +1587,9 @@ fn no_agent_recommends_out_of_habit() {
 #[test]
 fn both_creators_propose_kinds_a_workflow_and_agents_in_any_project_s_words() {
     let catalog = catalog();
-    let planner = serde_json::to_string(&specialist(&catalog, PANEL_DESIGNER_ID).graph).unwrap();
     for text in [
         &catalog.project_creator.instructions,
         &catalog.existing_project_creator.instructions,
-        &planner,
     ] {
         assert!(!text.contains("{KINDS_AND_AGENTS}"));
         // No one kind of project is the default: no film words anywhere.
@@ -1713,7 +1707,7 @@ const fn setup(role: Role, reviews: Option<&'static str>, effort: &'static str) 
 /// effort where a stage's output decides the result or guards it, fast ones
 /// where a stage only copies structured regions into its answer.
 fn expected_stage(id: &str, name: &str) -> StageSetup {
-    use Role::{Defined, Design, Fast, Open, Review};
+    use Role::{Defined, Fast, Open, Review};
     match (id, name) {
         (AGENT_CREATOR_ID, "study" | "plan") => setup(Open, None, "medium"),
         (AGENT_CREATOR_ID, "review") => setup(Review, Some("plan"), "medium"),
@@ -1766,16 +1760,6 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         (MODEL_DESIGNER_ID, "done") => setup(Fast, None, "low"),
         // One arrangement, from regions alone, held to a schema.
         (crate::PANEL_BUILDER_ID, "arrange") => setup(Defined, None, "low"),
-        (PANEL_DESIGNER_ID, "plan" | "write_panel") => setup(Design, None, "medium"),
-        (PANEL_DESIGNER_ID, "write") => StageSetup {
-            hide: &["guide", "reading"],
-            ..setup(Defined, None, "low")
-        },
-        (PANEL_DESIGNER_ID, "summary") => StageSetup {
-            hide: &["guide", "reading"],
-            reset: &["conversation"],
-            ..setup(Fast, None, "low")
-        },
         (PROJECT_EXPLORER_ID, "explore") => setup(Open, None, "medium"),
         (PROJECT_EXPLORER_ID, "map") => setup(Defined, None, "low"),
         (LIMIT_SCOUT_ID, "research" | "report") => setup(Fast, None, "low"),
@@ -1920,7 +1904,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn the_specialists_are_the_contracted_six() {
+fn the_specialists_are_the_contracted_five() {
     let catalog = catalog();
     let found: Vec<(&str, &str, bool)> = catalog
         .specialists
@@ -1934,7 +1918,6 @@ fn the_specialists_are_the_contracted_six() {
             (INVESTIGATOR_ID, "Investigator", true),
             (crate::ITEM_WRITER_ID, "Item writer", false),
             (SCAFFOLDER_ID, "Project setup", false),
-            (PANEL_DESIGNER_ID, "Panel designer", false),
             (MEDIA_EDITOR_ID, "Media editor", false),
         ]
     );
@@ -1995,10 +1978,10 @@ fn every_graph_is_a_well_formed_inline_graph() {
             ["submit_output"],
             "{id}: output stage tools"
         );
-        // Every summary is Markdown, but the panel designer's and the
-        // coder's, which PolyWright reads.
+        // Every summary is Markdown, but the coder's, which PolyWright
+        // reads.
         let format = match id.as_str() {
-            PANEL_DESIGNER_ID | CODER_ID => "json",
+            CODER_ID => "json",
             _ => "markdown",
         };
         assert_eq!(
@@ -2007,9 +1990,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
         );
 
         // The same five inputs, `task` required and bound to its region; the
-        // specialists that change code take the files panels show, and the
-        // panel designer where its panels are kept, its scope, the kinds
-        // and the workflow.
+        // specialists that change code take the files panels show.
         let inputs = graph["inputs"].as_array().expect("inputs");
         let input_names: Vec<&str> = inputs
             .iter()
@@ -2022,9 +2003,6 @@ fn every_graph_is_a_well_formed_inline_graph() {
         if id == CODER_ID {
             expected.push(LIVE_VIEW_PROTOCOL_INPUT);
         }
-        if id == PANEL_DESIGNER_ID {
-            expected.extend(["storage", "scope", "kinds", "workflow"]);
-        }
         // Every specialist that may touch the project's media hears which
         // models and agents make it.
         let hears = [
@@ -2032,7 +2010,6 @@ fn every_graph_is_a_well_formed_inline_graph() {
             INVESTIGATOR_ID,
             crate::ITEM_WRITER_ID,
             SCAFFOLDER_ID,
-            PANEL_DESIGNER_ID,
         ];
         if hears.contains(&id.as_str()) {
             expected.push(MEDIA_INPUT);
@@ -2046,7 +2023,6 @@ fn every_graph_is_a_well_formed_inline_graph() {
             INVESTIGATOR_ID,
             crate::ITEM_WRITER_ID,
             SCAFFOLDER_ID,
-            PANEL_DESIGNER_ID,
         ];
         if takes_items.contains(&id.as_str()) {
             expected.push(ITEMS_INPUT);
@@ -2055,14 +2031,9 @@ fn every_graph_is_a_well_formed_inline_graph() {
                 expected.push("copied");
             }
             expected.push(PANEL_INPUT);
-            if id != PANEL_DESIGNER_ID {
-                expected.extend(["selection", "scope"]);
-            }
+            expected.extend(["selection", "scope"]);
             if id != CODER_ID {
                 expected.push(LIVE_VIEW_PROTOCOL_INPUT);
-            }
-            if id == PANEL_DESIGNER_ID {
-                expected.extend([JOBS_INPUT, PROJECT_MAP_INPUT]);
             }
         }
         // The working agents take a focus in words, and the project map as
@@ -4027,7 +3998,6 @@ fn askers(id: &str) -> &'static [&'static str] {
     match id {
         CODER_ID => &["discover", "plan"],
         SCAFFOLDER_ID => &["plan"],
-        PANEL_DESIGNER_ID => &["plan"],
         INVESTIGATOR_ID => &["investigate"],
         crate::ITEM_WRITER_ID => &["write"],
         AGENT_CREATOR_ID => &["study"],
@@ -4101,7 +4071,6 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
         (CODER_ID, "discover"),
         (CODER_ID, "plan"),
         (SCAFFOLDER_ID, "plan"),
-        (PANEL_DESIGNER_ID, "plan"),
         (AGENT_CREATOR_ID, "study"),
     ] {
         let words = stage(id, name);
@@ -4109,25 +4078,6 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
             assert!(words.contains(phrase), "{id} {name}: says {phrase:?}");
         }
     }
-    // The panel designer asks about what changes the panel.
-    let plan = stage(PANEL_DESIGNER_ID, "plan");
-    for phrase in [
-        "what each panel shows, where its data comes from, and what its controls do",
-        "accounts, credentials, money or publishing",
-    ] {
-        assert!(plan.contains(phrase), "the planner says {phrase:?}");
-    }
-    // With no kinds or items it plans no item tables or sample rows, but
-    // checks, and no task board: PolyWright shows tasks already.
-    for phrase in [
-        "When the project keeps no kinds and no items, never plan an item table",
-        "a project that is not code (writing, notes, a channel) gets neither",
-        "Software gets check-runner",
-        "and no task-board (PolyWright shows the coder's tasks already)",
-    ] {
-        assert!(plan.contains(phrase), "the planner says {phrase:?}");
-    }
-    assert!(!plan.contains("Software gets task-board"), "{plan}");
     // The coder asks about a one-way door before it gives up on it.
     let coder = stage(CODER_ID, "plan");
     assert!(
@@ -4173,7 +4123,7 @@ fn every_output_stage_submits_once_and_then_ends_without_a_tool_call() {
     for s in every_graph(&catalog) {
         let answering: Vec<&Value> = stages(&s.graph)
             .iter()
-            .filter(|stage| stage["mode"] == "output" || stage["name"] == PANEL_WRITER_STAGE)
+            .filter(|stage| stage["mode"] == "output")
             .collect();
         assert!(!answering.is_empty(), "{}: answers", s.id);
         for stage in answering {
@@ -4771,163 +4721,6 @@ fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
 }
 
 #[test]
-fn a_panel_that_cannot_be_built_is_said_never_forced_through() {
-    // The plan stage ends with what is missing, and nothing takes the
-    // panel's place; its report promises nothing about the kinds.
-    let catalog = catalog();
-    let graph = specialist(&catalog, PANEL_DESIGNER_ID).graph.to_string();
-    let graph = graph.replace("\\n", " ");
-    for told in [
-        "The task then ends saying which kinds are missing and why, and nothing is added",
-        "Never plan a lesser panel in its place to have something to show.",
-        "never say anything will be done about the kinds",
-    ] {
-        assert!(graph.contains(told), "{told}");
-    }
-    assert!(
-        !graph.contains("carries the request on"),
-        "the hand-off is gone"
-    );
-}
-
-#[test]
-fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    assert_eq!(graph["entry"], "plan");
-    assert_eq!(
-        stage_order(graph),
-        ["plan", "write", "write_panel", "summary"]
-    );
-    let write = designer_stage(graph, "write");
-    let fan_out = &write["mode"]["fan_out"];
-    assert_eq!(fan_out["workers_available"][0]["stage"], PANEL_WRITER_STAGE);
-    assert_eq!(fan_out["merge_stage"], "summary");
-    assert_eq!(fan_out["max_items"], 6);
-    let writer = designer_stage(graph, PANEL_WRITER_STAGE);
-    assert_eq!(writer["allow_as_worker"], true);
-    // A writer starts from a preset, writes and checks through the context
-    // tools, fixes a few rounds at most, and applies its notes.
-    let words = prompt_words(writer);
-    for phrase in [
-        "Start from the preset the brief names",
-        "items__write_panel_spec",
-        "the exact edit that fixes it",
-        "`rounds_left` says how many rounds of fixes you have left",
-        "apply each that fits the brief, with the edit its `suggestions` hold",
-    ] {
-        assert!(words.contains(phrase), "{phrase:?} in {words}");
-    }
-    // Its answer is the panel's id and title, never its spec, with what
-    // its brief asked for that the panel leaves out.
-    let schema = &writer["output"]["schema"];
-    assert_eq!(
-        properties(schema),
-        BTreeSet::from([
-            "id".to_string(),
-            "title".to_string(),
-            "written".to_string(),
-            "why".to_string(),
-            "left_out".to_string()
-        ])
-    );
-    let words = writer["system_prompt"].as_str().unwrap();
-    assert!(
-        words.contains("never drop it\n   silently: add \"left_out\""),
-        "{words}"
-    );
-    // Each thing left out is an object naming it, never a sentence.
-    let entry = json!({"what": "owner", "why": "no owner field"});
-    check(
-        schema,
-        &json!({"id": "enemies", "title": "Enemies", "left_out": [entry]}),
-        "written",
-    )
-    .unwrap();
-    assert!(
-        check(
-            schema,
-            &json!({"id": "enemies", "title": "Enemies", "left_out": [{"what": "owner"}]}),
-            "written",
-        )
-        .is_err()
-    );
-    check(
-        schema,
-        &json!({"id": "enemies", "title": "Enemies"}),
-        "written",
-    )
-    .unwrap();
-    assert_eq!(schema["properties"]["id"]["pattern"], "^[a-z0-9-]{1,64}$");
-    // It writes no file of its own, and only the plan stage asks the user.
-    assert_eq!(graph["tool_permissions"]["write_file"], "deny");
-    assert!(tools_of(designer_stage(graph, "plan")).contains(&"ask_user_choice"));
-    assert!(
-        !tools_of(writer)
-            .iter()
-            .any(|tool| tool.starts_with("ask_user"))
-    );
-    // The summary lists only what this task asked for as left out: never a
-    // panel the project already has, nor what an earlier message asked for.
-    let summary = prompt_words(designer_stage(graph, "summary"));
-    for phrase in [
-        "A panel that already exists in the project",
-        "is never left out",
-        "only the earlier messages in `request` asked for",
-    ] {
-        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
-    }
-    // Nor anything of a panel whose writer listed what it leaves out:
-    // PolyWright prints that list, and the summary's reworded copy said
-    // every thing twice (issue #212). One rule, in the prompt, the
-    // instructions and the schema.
-    for phrase in [
-        "For a panel whose report carries a `left_out`, say nothing in left_out",
-        "PolyWright prints that writer's list itself",
-        "something `task` asked for that no planned panel covers, with no panel",
-        "including a job the plan left out of a panel that was written",
-        "a planned panel whose writer reported nothing left out for it, with that panel's id",
-    ] {
-        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
-    }
-    assert!(
-        !summary.contains("goes in left_out, as it said"),
-        "{summary}"
-    );
-    let summary = designer_stage(graph, "summary");
-    let instructions = summary["output"]["instructions"].as_str().unwrap();
-    for phrase in [
-        "nothing of a panel whose report carries a left_out",
-        "a job the plan left out of a written panel included",
-        "a planned panel whose writer reported nothing left out, with that panel's id",
-    ] {
-        assert!(
-            instructions.contains(phrase),
-            "{phrase:?} in {instructions}"
-        );
-    }
-    let entries = &summary["output"]["schema"]["properties"]["left_out"];
-    let said = entries["description"].as_str().unwrap();
-    assert!(
-        said.contains("Nothing of a panel whose report carries a left_out"),
-        "{said}"
-    );
-    let panel = entries["items"]["properties"]["panel"]["description"]
-        .as_str()
-        .unwrap();
-    assert!(
-        panel.contains("whose writer reported nothing left out")
-            && panel.contains("none when no planned panel covers the thing"),
-        "{panel}"
-    );
-    let entries = &writer["output"]["schema"]["properties"]["left_out"]["description"];
-    assert_eq!(
-        entries,
-        "Each thing the request asked for that is not included, once."
-    );
-}
-
-#[test]
 fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
     let guide = guide::panel_guide();
     for syntax in [
@@ -5165,119 +4958,6 @@ fn the_panel_guide_says_where_a_table_s_heading_goes() {
 }
 
 #[test]
-fn the_panel_designer_records_what_a_panel_is_for_and_its_writers_read_and_write_docs() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let tools = |stage: &str| designer_stage(graph, stage)["tools"].clone();
-    let has = |stage: &str, tool: &str| {
-        tools(stage)
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|named| named == tool)
-    };
-    assert!(has("plan", "items__plan_main"));
-    assert!(!has("plan", "items__write_doc"));
-    assert!(has(PANEL_WRITER_STAGE, "items__write_doc"));
-    assert!(has(PANEL_WRITER_STAGE, "items__read_panel_spec"));
-    // The document write goes unasked like the spec's: it lands with the
-    // task, and History can undo it.
-    let permissions = &graph["tool_permissions"];
-    assert_eq!(permissions["items__write_doc"], "allow");
-    assert_eq!(permissions["items__plan_main"], "allow");
-    assert_eq!(permissions["write_file"], "deny");
-    assert_eq!(permissions["shell"], "deny");
-    let plan = prompt_words(designer_stage(graph, "plan"));
-    for said in [
-        "that is the panel's main component, named in its brief",
-        "Once the plan's ids are settled, call items__plan_main once with every such panel",
-        "also needs \"entry\", a page the project already has: a page is never something a panel run makes",
-        "record no main and say in the answer that a coding task must build the page first",
-        "A later call replaces the set.",
-        "A panel added without its main component is not delivered, whatever else it holds.",
-    ] {
-        assert!(plan.contains(said), "{said:?} in {plan}");
-    }
-    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
-    for said in [
-        "read its spec first with items__read_panel_spec",
-        "keeping what the brief does not ask to change",
-        "never swap it for a table or text",
-        "write it with items__write_doc first, naming this panel as its \"panel\", then bind view.diagram to it",
-        "the task then reads as not delivered",
-    ] {
-        assert!(writer.contains(said), "{said:?} in {writer}");
-    }
-}
-
-/// The object the shape `{"id", "title", "written": false, "why"}` names:
-/// a key with a value is that value, a bare key is a sample string.
-fn object_of_shape(shape: &str) -> Value {
-    let inner = shape.trim().trim_start_matches('{').trim_end_matches('}');
-    let mut object = Map::new();
-    for part in inner.split(',') {
-        let (key, value) = part.split_once(':').unwrap_or((part, ""));
-        let key = key.trim().trim_matches('"');
-        let value = match value.trim() {
-            "" => json!(format!("a sample {key}")),
-            other => serde_json::from_str(other).expect("a JSON value"),
-        };
-        object.insert(key.to_string(), value);
-    }
-    Value::Object(object)
-}
-
-#[test]
-fn every_way_a_panel_writer_is_told_to_answer_fits_the_schema_it_is_given() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let writer = designer_stage(graph, PANEL_WRITER_STAGE);
-    let schema = &writer["output"]["schema"];
-    // Each text that tells the writer how to say a panel was not written
-    // quotes the one shape, and the schema takes it.
-    let instructions = writer["output"]["instructions"].as_str().unwrap();
-    let prompt = prompt_words(writer);
-    for text in [instructions, prompt.as_str()] {
-        assert!(text.contains(NOT_WRITTEN_ANSWER), "{text}");
-    }
-    let said = object_of_shape(NOT_WRITTEN_ANSWER);
-    assert_eq!(said["written"], false);
-    check(schema, &said, "answer").unwrap();
-    // Without why it is refused; a written panel needs no `written`; what
-    // was accepted before still is.
-    let mut bare = said.clone();
-    bare.as_object_mut().unwrap().remove("why");
-    assert!(check(schema, &bare, "answer").unwrap_err().contains("why"));
-    let written = json!({"id": "levels", "title": "Levels"});
-    check(schema, &written, "answer").unwrap();
-    let mut flagged = written.clone();
-    flagged["written"] = json!(true);
-    check(schema, &flagged, "answer").unwrap();
-    let mut left_out = written;
-    left_out["left_out"] = json!([{"what": "type", "why": "the item kind has no type field"}]);
-    check(schema, &left_out, "answer").unwrap();
-    // The schema stays closed.
-    let mut extra = said;
-    extra["note"] = json!("x");
-    assert!(check(schema, &extra, "answer").is_err());
-}
-
-#[test]
-fn the_designers_summary_takes_a_panel_not_written_with_its_reason() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let summary = designer_stage(graph, "summary");
-    let prompt = prompt_words(summary);
-    assert!(prompt.contains("written false, goes in failed, with why"));
-    let schema = &summary["output"]["schema"];
-    let said = json!({
-        "panels": [{"id": "maps", "title": "Maps"}],
-        "failed": [{"id": "levels", "why": "the item kind has no type field"}]
-    });
-    check(schema, &said, "summary").unwrap();
-}
-
-#[test]
 fn the_panel_guide_shows_a_joined_part_as_its_one_file_and_says_its_segments_are_not_shown() {
     let guide = guide::panel_guide();
     let line = guide
@@ -5445,13 +5125,6 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     ));
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
-    let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
-        .graph
-        .clone();
-    assert_eq!(
-        region(&designer, "guide")["seed"]["literal"],
-        guide.as_str()
-    );
 }
 
 #[test]

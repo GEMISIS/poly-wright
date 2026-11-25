@@ -13,7 +13,6 @@ const WRITTEN_ONCE: &[(&str, &str, &str)] = &[
     ("coder.toml", "workflow", "discover"),
     ("coder.toml", "plan", "plan"),
     ("coder.toml", "baseline", "implement"),
-    ("panel_designer.toml", "plan", "plan"),
     ("scaffolder.toml", "plan", "plan"),
 ];
 

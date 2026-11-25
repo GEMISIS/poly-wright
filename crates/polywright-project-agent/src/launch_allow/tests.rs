@@ -58,15 +58,15 @@ fn a_launch_allows_the_store_s_reads_a_stage_is_given_and_keeps_what_it_was_aske
 fn a_store_write_goes_unasked_only_where_the_graph_allows_it() {
     let graph = served(json!({
         "tool_permissions": {
-            "items__write_panel_spec": "allow",
+            "items__propose_copy": "allow",
             "items__propose_create": "ask",
             "read_file": "allow",
         },
         "stages": [
-            // A fan-out worker that writes panels.
-            {"tools": ["items__write_panel_spec", "items__propose_create", "read_file"]},
+            // A stage that copies items.
+            {"tools": ["items__propose_copy", "items__propose_create", "read_file"]},
             // A stage may allow a tool the graph leaves unmarked.
-            {"tools": ["items__propose_link", "items__write_panel_spec"],
+            {"tools": ["items__propose_link", "items__propose_copy"],
              "tool_permissions": {"items__propose_link": "allow"}},
             {"tools": ["items__propose_set_field"], "tool_permissions": {"items__propose_set_field": "ask"}},
             // A read goes as it always has, whatever a stage says of it.
@@ -76,7 +76,7 @@ fn a_store_write_goes_unasked_only_where_the_graph_allows_it() {
     assert_eq!(
         allows(&graph, Vec::new()),
         [
-            "items__write_panel_spec",
+            "items__propose_copy",
             "items__propose_link",
             "items__find_items"
         ]
@@ -237,33 +237,4 @@ fn the_item_writer_s_launch_lets_its_own_proposals_through_without_asking() {
         assert_eq!(graph["tool_permissions"][denied], "deny", "{denied}");
         assert!(!allow.contains(&denied.to_owned()), "{denied}");
     }
-}
-
-#[test]
-fn the_panel_designer_s_marks_let_through_no_write_its_access_took_away() {
-    let catalog = polywright_agents::catalog();
-    let designer = catalog
-        .specialists
-        .into_iter()
-        .find(|specialist| specialist.id == crate::panels::PANEL_DESIGNER)
-        .expect("the panel designer ships");
-    let mut graph = designer.graph;
-    let site = ContextSite {
-        project: "/p".into(),
-        run: "r".to_owned(),
-    };
-    with_context_tools(&mut graph, Path::new(PROGRAM), &site, Access::Read);
-    let allow = allows(&graph, Vec::new());
-    for write in ["items__write_panel_spec", "items__no_plan"] {
-        assert_eq!(
-            graph["tool_permissions"][write], "allow",
-            "{write} still marked"
-        );
-        assert!(!allow.contains(&write.to_owned()), "{write} in {allow:?}");
-    }
-    // Its validator, a read, still goes.
-    assert!(
-        allow.contains(&"items__check_written".to_owned()),
-        "{allow:?}"
-    );
 }

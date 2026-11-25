@@ -504,6 +504,30 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
 }
 
 #[test]
+fn a_task_an_older_build_could_not_fence_lands_nothing() {
+    // The retired panel designer's fence kept this when it could not tell
+    // what its task may keep; such a record still lands nothing.
+    let unit = Rig::new(Vec::new()).unit();
+    let mut task = record("panel_designer");
+    unit.rig.lander.open(&task.id).unwrap();
+    task.landing = Some(TaskLanding {
+        unfenced: Some("the copy could not be read".to_string()),
+        ..TaskLanding::default()
+    });
+    unit.service.land_task(&mut task);
+    assert!(
+        !unit
+            .rig
+            .lander
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("land"))
+    );
+    let landing = task.landing.unwrap();
+    assert_eq!(landing.problem.as_deref(), Some(crate::land::NOT_FENCED));
+}
+
+#[test]
 fn a_floor_that_cannot_hold_lands_nothing_until_it_can() {
     let unit = Rig::new(Vec::new()).unit();
     let lander = &unit.rig.lander;
@@ -579,20 +603,18 @@ fn a_floor_that_cannot_hold_lands_nothing_until_it_can() {
 }
 
 #[test]
-fn the_designer_and_the_resolver_keep_their_own_fences() {
+fn the_resolver_keeps_its_own_fence() {
     let unit = Rig::new(Vec::new()).unit();
     let lander = &unit.rig.lander;
-    for specialist in [PANEL_DESIGNER, CONFLICT_RESOLVER] {
-        let mut task = record(specialist);
-        lander.open(&task.id).unwrap();
-        lander.set_changes(
-            &task.id,
-            vec![Landed::Added(".polywright/panels/a.yaml".to_string())],
-        );
-        let mut result = TaskResult::default();
-        unit.service.hold_floor(&mut task, &mut result);
-        assert_eq!(result, TaskResult::default(), "{specialist}");
-    }
+    let mut task = record(CONFLICT_RESOLVER);
+    lander.open(&task.id).unwrap();
+    lander.set_changes(
+        &task.id,
+        vec![Landed::Added(".polywright/panels/a.yaml".to_string())],
+    );
+    let mut result = TaskResult::default();
+    unit.service.hold_floor(&mut task, &mut result);
+    assert_eq!(result, TaskResult::default());
     let mut resolving = record("coder");
     resolving.resolves = Some(TaskId("task_x".to_string()));
     assert!(!floored(&resolving));
@@ -621,15 +643,10 @@ fn a_finished_task_lists_its_areas() {
     };
     unit.service.mark_areas(&record("coder"), &mut result);
     assert_eq!(result.areas, ["crates/ui", "crates/core"]);
-    // No files, no areas; the designer's result is its own.
+    // No files, no areas.
     let mut quiet = TaskResult::default();
     unit.service.mark_areas(&record("coder"), &mut quiet);
     assert!(quiet.areas.is_empty());
-    let mut designed = result.clone();
-    designed.areas.clear();
-    unit.service
-        .mark_areas(&record(PANEL_DESIGNER), &mut designed);
-    assert!(designed.areas.is_empty());
 }
 
 #[test]

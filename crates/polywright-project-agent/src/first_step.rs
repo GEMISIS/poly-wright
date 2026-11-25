@@ -298,7 +298,8 @@ impl Service {
             ));
         }
         let mut ids = BTreeSet::new();
-        let existing = self.existing_panels();
+        let workspace = self.store.load_workspace().ok();
+        let existing = crate::panel_files::existing_panels(&self.project.root, workspace);
         for panel in &args.panels {
             let id = panel.id.trim();
             let plain = !id.is_empty()

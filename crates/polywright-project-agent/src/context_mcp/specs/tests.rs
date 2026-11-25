@@ -82,8 +82,6 @@ fn the_tools_that_only_read_are_marked_so() {
         spec.expect(name)["annotations"]["readOnlyHint"].clone()
     };
     assert_eq!(marked("find_items"), json!(true));
-    assert_eq!(marked("check_panel_spec"), json!(true));
-    assert_eq!(marked("write_panel_spec"), json!(false));
     assert_eq!(marked("propose_create"), json!(false));
     assert!(is_read_tool("items__describe_registry"));
     assert!(!is_read_tool("describe_registry"));

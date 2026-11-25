@@ -102,15 +102,6 @@ pub struct AgentCatalog {
     /// A catalog whose agent maker has no graph (`null`) has the agent
     /// creator design every agent.
     pub agent_maker: SpecialistDefinition,
-    /// Whether the retired way of making panels still runs: the proposal
-    /// window and its Panel Proposer, the panel designer (dispatched, or
-    /// started by setting a project up through its jobs and the gap
-    /// review, or by an offer to update the panels). No catalog PolyWright
-    /// ships sets it: panels are arrangements, made by `set_panel`, the
-    /// panel builder and each kind's own panel. It is here only so the
-    /// retired code keeps its tests until that code is deleted, and goes
-    /// with it.
-    pub legacy_panels: bool,
 }
 
 impl AgentCatalog {
@@ -261,7 +252,6 @@ mod tests {
             model_designer: specialist("model-designer", true),
             panel_builder: specialist("panel-builder", true),
             agent_maker: specialist("agent-maker", true),
-            legacy_panels: false,
         }
     }
 

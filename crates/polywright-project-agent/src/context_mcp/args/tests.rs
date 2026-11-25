@@ -69,14 +69,17 @@ fn a_value_outside_its_enum_is_refused_never_defaulted() {
     .unwrap_err();
     assert!(duplicate.message.contains("/on_duplicate"), "{duplicate:?}");
     // Two problems at once are both said.
-    let both = checked("write_doc", json!({"path": 3, "text": "t"})).unwrap_err();
+    let both = checked("propose_link", json!({"from": 3, "link": "l"})).unwrap_err();
     assert!(
-        both.message.contains("panel") && both.message.contains("/path"),
+        both.message.contains("to") && both.message.contains("/from"),
         "{}",
         both.message
     );
     assert_eq!(
-        checked("write_doc", json!({"path": "p", "text": "t", "panel": "x"})),
+        checked(
+            "propose_link",
+            json!({"from": "a/b", "link": "l", "to": "c/d"})
+        ),
         Ok(())
     );
 }
@@ -134,7 +137,6 @@ fn each_tool_reads_its_arguments_whole_or_refuses_them() {
     let junk = json!({"junk": true});
     let code = |result: Result<Value, PanelError>| result.unwrap_err().code;
     assert_eq!(code(read_asset(&run, &junk)), ErrorCode::SchemaViolation);
-    assert_eq!(code(write_panel(&run, &junk)), ErrorCode::SchemaViolation);
     assert_eq!(
         code(parts::describe_part(&run, &json!({"item": "shot/opening"}))),
         ErrorCode::SchemaViolation

@@ -10,9 +10,7 @@ fn panels_are_counted_in_words() {
 }
 
 #[test]
-fn the_request_says_the_proposal_and_where_panels_are_kept() {
-    assert_eq!(storage_word(PanelStorage::Committed), "committed");
-    assert_eq!(storage_word(PanelStorage::Local), "local");
+fn the_request_says_the_proposal() {
     let mut args = ProposeProjectArgs {
         name: "Todo".to_string(),
         description: "A tiny todo list.".to_string(),

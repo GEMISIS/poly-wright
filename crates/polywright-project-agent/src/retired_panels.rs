@@ -4,24 +4,18 @@
 //! Panels are arrangements ([`crate::arrangements`]): the Project Agent
 //! writes one with `set_panel`, the panel builder arranges one from a
 //! request ([`crate::panel_build`]), and every kind has one of its own.
-//! The way before that is retired: the proposal window and its Panel
-//! Proposer, setting a project up through its jobs to a gap review, and
-//! the offer to update the panels for a new agent are deleted; the panel
-//! designer ([`crate::designer`]) is still here, and is deleted next.
-//! Until then one switch decides whether it can be dispatched
-//! ([`Service::legacy_panels`], the catalog's
-//! [`legacy_panels`](polywright_backend::AgentCatalog::legacy_panels)),
-//! and no catalog PolyWright ships turns it on. With it off:
+//! The way before that is deleted: the proposal window and its Panel
+//! Proposer, setting a project up through its jobs to a gap review, the
+//! offer to update the panels for a new agent, and the panel designer.
 //!
 //! | What a person or the Project Agent does | What happens |
 //! |---|---|
 //! | accepts a new project's proposal | each kind gets its own panel ([`Service::own_panels`]); no jobs are worked out, no designer runs, nothing is reviewed |
-//! | dispatches or follows up the panel designer | refused, with what to call ([`DESIGNER_GONE`]) |
+//! | dispatches the panel designer (an older conversation) | refused: there is no such specialist |
 //! | opens a project that kept proposals | they stay on disk, unread; none is listed |
 //!
-//! Setting a project up makes each kind's own panel whatever the switch
-//! says, and so does continuing a setup an older build began through its
-//! jobs.
+//! Continuing a setup an older build began through its jobs makes each
+//! kind's own panel too.
 
 use std::sync::Arc;
 
@@ -35,23 +29,11 @@ use crate::generate::panels_label;
 use crate::service::Service;
 use crate::turn::conversation;
 
-/// Why a dispatch of the panel designer is refused.
-pub(crate) const DESIGNER_GONE: &str = "The panel designer is no longer dispatched: panels are \
-    arrangements now. To make a panel, or to change what one shows, call set_panel: write the \
-    arrangement, or give a `request` (and `panel`, the id of the one to change) for the panel \
-    builder. Nothing was started.";
-
 /// The Panels step's failure when a kind's own panel could not be made.
 pub(crate) const OWN_PANELS_FAILED: &str = "Some kinds have no panel of their own yet. Ask the \
     Project Agent for a panel of the kind once what kept it is fixed.";
 
 impl Service {
-    /// Whether the retired way of making panels still runs. See the
-    /// module docs.
-    pub(crate) fn legacy_panels(&self) -> bool {
-        self.catalog.legacy_panels
-    }
-
     /// The panels of the setup whose Project Agent conversation is `id`:
     /// each of the project's own kinds gets the panel every kind has (a
     /// list of its items beside the picked one), with no agent run. Then

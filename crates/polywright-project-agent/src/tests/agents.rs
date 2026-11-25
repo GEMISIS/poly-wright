@@ -12,10 +12,9 @@ use polywright_core::store::StateStore;
 use polywright_core::{Command, Event, Subject, TaskId};
 use serde_json::json;
 
-use super::designer::{running_in, with_designer};
+use super::designer::running_in;
 use super::support::*;
 use crate::agents::NOT_STOPPED;
-use crate::panels::PANEL_DESIGNER;
 
 fn ready() -> BackendStatus {
     BackendStatus::Ready {
@@ -182,20 +181,19 @@ fn what_an_agent_wrote_is_read_only_when_asked_for() {
 
 #[test]
 fn a_task_s_runs_are_grafted_under_its_one_task() {
-    let rig = with_designer(Rig::new(vec![
+    let rig = Rig::new(vec![
         calls(vec![call(
             "d",
             DISPATCH_SPECIALIST,
             json!({
-                "specialist": PANEL_DESIGNER,
+                "specialist": "coder",
                 "title": "Retitle the tests panel",
                 "task": "Have the tests panel say how the tests stand."
             }),
         )]),
         reply("I started the panel."),
-    ]))
+    ])
     .with_lander();
-    let rig = super::designer::with_panel(rig, "tests", "Tests");
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Make the tests panel say how they stand");

@@ -98,8 +98,6 @@ fn attached(definition: &SpecialistDefinition) -> (Value, Vec<String>) {
     let mut allow = Vec::new();
     if definition.id == catalog.agent_creator.id {
         with_model_tools(&mut graph, &program, &["models-mcp".to_owned()]);
-    } else if definition.id == crate::panels::PANEL_DESIGNER {
-        with_context_tools(&mut graph, &program, &site, Access::Design);
     } else if definition.id == catalog.model_designer.id {
         with_context_tools(&mut graph, &program, &site, Access::Read);
     } else if definition.id == catalog.bug_filer.id {

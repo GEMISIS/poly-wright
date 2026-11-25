@@ -37,7 +37,6 @@ use polywright_core::project_map::ProjectMap;
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
 
-use crate::panels::PANEL_DESIGNER;
 use crate::repair;
 use crate::resolve::CONFLICT_RESOLVER;
 use crate::service::Service;
@@ -176,12 +175,10 @@ pub(crate) fn one_line(text: &str) -> Option<String> {
     })
 }
 
-/// Whether the floor holds the task `record`: every task but the panel
-/// designer's and the conflict resolver's, which have fences of their own.
+/// Whether the floor holds the task `record`: every task but the conflict
+/// resolver's, which has a fence of its own.
 pub(crate) fn floored(record: &TaskRecord) -> bool {
-    record.resolves.is_none()
-        && record.specialist != PANEL_DESIGNER
-        && record.specialist != CONFLICT_RESOLVER
+    record.resolves.is_none() && record.specialist != CONFLICT_RESOLVER
 }
 
 /// Words a sentence never ends on, though a full stop follows them.

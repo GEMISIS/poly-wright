@@ -827,15 +827,8 @@ fn an_accepted_structures_agents_each_go_to_the_creator_that_serves_them() {
         record.agents["board-artist"].outcome,
         AgentOutcome::Designing
     );
-    // It is one of the project's agents wherever they are listed: what
-    // the panels are planned from, and what a later structure may name.
-    assert!(
-        unit.service
-            .kinds_input()
-            .contains("- painter (Painter): consumes shot (its title), character (its sheet); produces shot (its frame)"),
-        "{}",
-        unit.service.kinds_input()
-    );
+    // It is one of the project's agents wherever they are listed: what a
+    // later structure may name.
     let agents = unit.service.makers();
     assert!(agents.iter().any(|agent| agent.id == "painter"));
     assert!(

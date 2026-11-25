@@ -67,9 +67,17 @@ pub(crate) fn said(changed: &[(String, String)]) -> Option<String> {
     (!names.is_empty()).then(|| {
         format!(
             "PolyWright named {} by bare name: Leviath picks the provider, in your order.",
-            crate::panels::join(&names)
+            join(&names)
         )
     })
+}
+
+/// `items`, at least one, in a sentence: "A", "A and B", "A, B and C".
+fn join(items: &[&str]) -> String {
+    match items.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => items.concat(),
+    }
 }
 
 #[cfg(test)]

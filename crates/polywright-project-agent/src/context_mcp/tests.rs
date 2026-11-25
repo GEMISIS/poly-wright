@@ -310,34 +310,6 @@ fn a_stage_marked_to_keep_its_own_tools_gets_none_of_the_store_s() {
 }
 
 #[test]
-fn the_panel_designers_planner_only_reads_and_its_writers_write() {
-    let catalog = polywright_agents::catalog();
-    let designer = catalog.specialist(crate::panels::PANEL_DESIGNER).unwrap();
-    let mut graph = designer.graph.clone();
-    let site = ContextSite {
-        project: "/p".into(),
-        run: "r".to_owned(),
-    };
-    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
-    let tools = |name: &str| -> Vec<String> {
-        let stages = graph["stages"].as_array().unwrap();
-        let stage = stages.iter().find(|stage| stage["name"] == name).unwrap();
-        let tools = stage["tools"].as_array().unwrap().iter();
-        tools
-            .map(|tool| tool.as_str().unwrap().to_owned())
-            .collect()
-    };
-    let plan = tools("plan");
-    assert!(plan.contains(&tool_name("find_items")), "{plan:?}");
-    assert!(!plan.contains(&tool_name("write_panel_spec")), "{plan:?}");
-    let writer = tools("write_panel");
-    assert!(
-        writer.contains(&tool_name("write_panel_spec")),
-        "{writer:?}"
-    );
-}
-
-#[test]
 fn reads_describe_find_and_pin_what_the_run_saw() {
     let f = fixture();
     f.desk(|_| {});
@@ -733,7 +705,7 @@ fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() 
         .save_specialist(&artist)
         .unwrap();
     let agent = format!("agent/{}", artist.id);
-    f.desk(|desk| desk.panels = vec!["status".to_owned()]);
+    f.desk(|_| {});
     // The registry counts the agent, a search finds it, and it reads whole.
     let (registry, error) = f.call("describe_registry", json!({}));
     assert!(!error, "{registry}");
@@ -744,14 +716,6 @@ fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() 
     assert_eq!(found[0]["key"], agent.as_str(), "{found}");
     let (read, error) = f.call("read_item", json!({"item": agent}));
     assert!(!error, "{read}");
-    // A spec bound to it checks.
-    let status = format!(
-        "panel_id: status\ntitle: Status\nlayout: main\ncomponents:\n  - slot: main\n    \
-         component: view.agent_status\n    bind: {{ item: \"{agent}\" }}\n"
-    );
-    let (checked, error) = f.call("check_panel_spec", json!({"spec": status}));
-    assert!(!error);
-    assert_eq!(checked["errors"], json!([]), "{checked}");
     // Proposing a change to it is refused.
     f.desk(|desk| desk.scope.mutate_kinds = ["agent".to_owned()].into());
     let (refused, error) = f.call(
@@ -762,327 +726,11 @@ fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() 
     assert!(f.staged().is_empty());
 }
 
-/// A clean one-component spec of the panel `id`.
-pub(crate) fn spec(id: &str) -> String {
-    format!(
-        "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n    controllers: [ctl.field_edit]\n"
-    )
-}
-
-#[test]
-fn a_panel_showing_a_page_the_project_lacks_is_held_back_until_the_page_is_there() {
-    let f = fixture();
-    f.desk(|desk| desk.panels = vec!["canvas".to_owned()]);
-    let web = |at: &str, entry: &str| {
-        let shown = format!("component: view.web\n    props: {{ entry: \"{entry}\" }}\n");
-        let table = "component: view.table\n    bind: { items: [shot] }\n";
-        let (header, body) = match at {
-            "header" => (format!("header:\n  - {shown}"), table.to_owned()),
-            _ => (String::new(), shown),
-        };
-        format!(
-            "panel_id: canvas\ntitle: Canvas\nlayout: main\n{header}components:\n  - slot: main\n    {body}"
-        )
-    };
-    let errors = |spec: String| {
-        let (checked, _) = f.call("check_panel_spec", json!({"spec": spec}));
-        checked["errors"].as_array().cloned().unwrap_or_default()
-    };
-    // The page is not in the copy: refused, with what to do instead.
-    for at in ["layout", "header"] {
-        let found = errors(web(at, "web/canvas.html"));
-        assert_eq!(found.len(), 1, "{at}: {found:?}");
-        let said = found[0]["message"].as_str().unwrap();
-        assert!(
-            said.starts_with("no page named \"web/canvas.html\" is in the project. A panel writer can write a panel and documents, never a page. Show it with the built-in component that shows this ("),
-            "{said}"
-        );
-        assert!(said.contains("view.diagram"), "{said}");
-        assert!(
-            said.ends_with("or, leave it out and say in your answer what you left out and why"),
-            "{said}"
-        );
-    }
-    let (refused, error) = f.call(
-        "write_panel_spec",
-        json!({"spec": web("layout", "web/canvas.html")}),
-    );
-    assert!(error, "{refused}");
-    assert!(
-        !f.workspace
-            .path()
-            .join(".polywright/panels/canvas.yaml")
-            .exists()
-    );
-    // A path that cannot name a project file says so, once.
-    let found = errors(web("layout", "../canvas.html"));
-    assert_eq!(found.len(), 1, "{found:?}");
-    // A page the copy has is written; the host opens a name as written, so
-    // one with stray spaces is refused with the name quoted as typed.
-    std::fs::create_dir_all(f.workspace.path().join("web")).unwrap();
-    std::fs::write(f.workspace.path().join("web/canvas.html"), "<html></html>").unwrap();
-    let found = errors(web("layout", " web/canvas.html "));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0]["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("no page named \" web/canvas.html \" is in the project."),
-        "{found:?}"
-    );
-    let (written, error) = f.call(
-        "write_panel_spec",
-        json!({"spec": web("header", "web/canvas.html")}),
-    );
-    assert!(!error, "{written}");
-    // A component with no marked prop is untouched.
-    assert!(errors(spec("canvas")).is_empty());
-    // A page only the project has (in a folder its ignore files leave out of
-    // the copy) is there too, with or without a copy; with neither, it is not.
-    std::fs::create_dir_all(f.root().join("dist")).unwrap();
-    std::fs::write(f.root().join("dist/index.html"), "<html></html>").unwrap();
-    assert!(errors(web("layout", "dist/index.html")).is_empty());
-    f.desk(|desk| {
-        desk.panels = vec!["canvas".to_owned()];
-        desk.workspace = None;
-    });
-    assert!(errors(web("layout", "dist/index.html")).is_empty());
-    assert_eq!(errors(web("layout", "web/none.html")).len(), 1);
-}
-
-#[test]
-fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
-    let f = fixture();
-    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
-    let (checked, error) = f.call("check_panel_spec", json!({"spec": spec("shots")}));
-    assert!(!error);
-    assert_eq!(checked["errors"], json!([]), "{checked}");
-    let (bad, _) = f.call(
-        "check_panel_spec",
-        json!({"spec": "panel_id: shots\ntitle: S\n"}),
-    );
-    assert!(!bad["errors"].as_array().unwrap().is_empty());
-    // Each answer with problems counts a round of fixes, per panel.
-    assert_eq!(bad["rounds_left"], 2, "{bad}");
-    assert!(bad["next"].as_str().unwrap().contains("suggested edits"));
-    assert!(checked.get("rounds_left").is_none(), "{checked}");
-    assert_eq!(
-        f.refused("check_panel_spec", json!({"spec": "- not a panel"})),
-        "ParseError"
-    );
-    // A note suggests, and never holds a spec back.
-    let unpicked = "panel_id: shots\ntitle: S\nlayout: main\nselections:\n  shot: { kind: shot, default: first }\nheader:\n  - controllers: [{ pack: ctl.create, kind: shot, select: shot }]\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: { item: $shot }\n";
-    let (noted, error) = f.call("check_panel_spec", json!({"spec": unpicked}));
-    assert!(!error);
-    assert_eq!(noted["errors"], json!([]), "{noted}");
-    assert_eq!(noted["notes"][0]["severity"], "note", "{noted}");
-    assert!(noted.get("rounds_left").is_none(), "{noted}");
-    let (written, _) = f.call("write_panel_spec", json!({"spec": unpicked}));
-    assert_eq!(written["written"], true, "{written}");
-    assert_eq!(written["notes"][0]["severity"], "note", "{written}");
-    let both = unpicked.replace("view.field_grid", "view.nothing");
-    // A write that wrote nothing is an error, so no writer takes it for a
-    // panel (live run 17's did).
-    let (unwritten, error) = f.call("write_panel_spec", json!({"spec": both}));
-    assert!(error, "{unwritten}");
-    assert_eq!(unwritten["written"], false, "{unwritten}");
-    assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
-    // Every answer with notes says to apply them: after its own next step,
-    // or as the only one. Live run 5's writers were told only "make the
-    // suggested edits", and left the notes beside them.
-    assert_eq!(noted["next"], APPLY_NOTES, "{noted}");
-    assert_eq!(written["next"], APPLY_NOTES, "{written}");
-    let next = unwritten["next"].as_str().unwrap();
-    assert!(
-        next.starts_with("Make exactly the suggested edits"),
-        "{next}"
-    );
-    assert!(next.ends_with(ALSO_NOTES), "{next}");
-    assert!(
-        checked.get("next").is_none(),
-        "no notes, nothing to say: {checked}"
-    );
-    // A string with `: ` left unquoted is told to quote it.
-    let colon = "panel_id: shots\ntitle: S\ndescription: Shots: pick one\nlayout: main\n";
-    let (unquoted, error) = f.call("check_panel_spec", json!({"spec": colon}));
-    assert!(error);
-    let fix = unquoted["error"]["suggestions"][0].as_str().unwrap();
-    assert!(fix.contains("double quotes"), "{unquoted}");
-    let unparsed = "panel_id: shots\ntitle: S\nlayout: [what\n";
-    assert_eq!(
-        f.refused("check_panel_spec", json!({"spec": unparsed})),
-        "ParseError"
-    );
-    let odd = "panel_id: shots\ntitle: S\nlayout: 5\ncomponents: nope\n";
-    let (odd, _) = f.call("check_panel_spec", json!({"spec": odd}));
-    assert_eq!(odd["errors"][0]["code"], "ParseError", "{odd}");
-    assert_eq!(
-        f.refused("write_panel_spec", json!({"spec": spec("other")})),
-        "OutOfScope"
-    );
-    let (unwritten, _) = f.call(
-        "write_panel_spec",
-        json!({"spec": "panel_id: shots\ntitle: S\n"}),
-    );
-    assert_eq!(unwritten["written"], false);
-    assert_eq!(unwritten["rounds_left"], 0, "{unwritten}");
-    assert!(unwritten["next"].as_str().unwrap().contains("No rounds"));
-    let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    assert!(!error, "{written}");
-    assert_eq!(written["path"], ".polywright/panels/shots.yaml");
-    // The writer's validator passes an answer naming the panel written,
-    // and refuses one naming a panel no write went through.
-    let answer = |id: &str| json!({"submission": json!({"id": id, "title": "S"}).to_string()});
-    let (passed, _) = f.call("check_written", answer("shots"));
-    assert_eq!(passed, json!({"ok": true}));
-    let (refused, _) = f.call("check_written", answer("never"));
-    assert_eq!(refused["ok"], false, "{refused}");
-    // The plan's way to plan nothing is noted for PolyWright to read.
-    let reason = json!({"missing_kinds": [], "why": "Shots covers it."});
-    let (noted, error) = f.call("no_plan", reason);
-    assert!(!error && noted["noted"] == true, "{noted}");
-    assert!(
-        f.workspace
-            .path()
-            .join(".polywright/panels/shots.yaml")
-            .is_file()
-    );
-    // With nowhere to write it.
-    f.desk(|desk| {
-        desk.panels = vec!["shots".to_owned()];
-        desk.workspace = None;
-    });
-    assert_eq!(
-        f.refused("write_panel_spec", json!({"spec": spec("shots")})),
-        "MutationNotPermitted"
-    );
-    // Or a copy it can't write in.
-    let blocked = tempfile::tempdir().unwrap();
-    std::fs::write(blocked.path().join(".polywright"), "x").unwrap();
-    f.desk(|desk| {
-        desk.panels = vec!["shots".to_owned()];
-        desk.workspace = Some(blocked.path().to_path_buf());
-    });
-    assert_eq!(
-        f.refused("write_panel_spec", json!({"spec": spec("shots")})),
-        "MutationNotPermitted"
-    );
-}
-
-#[test]
-fn a_designer_changing_panels_in_place_may_not_rework_one() {
-    let f = fixture();
-    // The project keeps `shots`, committed, and `notes`, on this machine.
-    let keep = |id: &str, storage: PanelStorage| {
-        let file = polywright_core::panel::from_text(&spec(id)).unwrap();
-        polywright_core::panel::write_panel(f.root(), storage, &file).unwrap();
-    };
-    keep("shots", PanelStorage::Committed);
-    keep("notes", PanelStorage::Local);
-    let table = |id: &str| {
-        format!(
-            "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    \
-             component: view.table\n    bind: {{ items: [shot] }}\n"
-        )
-    };
-    let panels = || vec!["shots".to_owned(), "notes".to_owned(), "fresh".to_owned()];
-    // A run that may rework writes the table.
-    f.desk(|desk| desk.panels = panels());
-    let (written, error) = f.call("write_panel_spec", json!({"spec": table("shots")}));
-    assert!(!error, "{written}");
-    // One that changes panels in place is refused it, for either panel,
-    // against the panel as the project has it, with why.
-    f.desk(|desk| {
-        desk.panels = panels();
-        desk.panels_in_place = true;
-    });
-    for id in ["shots", "notes"] {
-        let (refused, error) = f.call("write_panel_spec", json!({"spec": table(id)}));
-        assert!(error, "{refused}");
-        assert_eq!(refused["error"]["code"], "OutOfScope", "{refused}");
-        let message = refused["error"]["message"].as_str().unwrap();
-        assert_eq!(
-            message,
-            format!(
-                "this run changes the panel {id} in place, and this write reworks it: its main \
-                 part shows view.table in place of view.field_grid"
-            )
-        );
-        let expected = refused["error"]["expected"].as_str().unwrap();
-        assert!(expected.contains("agreed with the user as a proposal first"));
-    }
-    // A small change is written.
-    let retitled = spec("shots").replace("title: Shots", "title: Every shot");
-    let (written, error) = f.call("write_panel_spec", json!({"spec": retitled}));
-    assert!(!error, "{written}");
-    // A panel the project lacks, or keeps as a file that is no panel, has
-    // nothing to rework: the fence and the check speak for those.
-    let (fresh, error) = f.call("write_panel_spec", json!({"spec": table("fresh")}));
-    assert!(!error, "{fresh}");
-    let broken = polywright_core::panel::panel_path(f.root(), PanelStorage::Committed, "shots");
-    std::fs::write(broken, "panel_id: [").unwrap();
-    let (written, error) = f.call("write_panel_spec", json!({"spec": table("shots")}));
-    assert!(!error, "{written}");
-}
-
-#[test]
-fn a_designer_writes_its_panels_and_as_many_new_ones_as_its_desk_allows() {
-    let f = fixture();
-    // The project has the panel `locked` already.
-    let locked = polywright_core::panel::from_text(&spec("locked")).unwrap();
-    polywright_core::panel::write_panel(f.root(), PanelStorage::Committed, &locked).unwrap();
-    f.desk(|desk| {
-        desk.panels = vec!["shots".to_owned()];
-        desk.new_panels = 1;
-        desk.local_panels = true;
-    });
-    // Its tools: the reads and the panel tools; nothing to propose.
-    let listed = rpc(
-        &f.site,
-        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
-    );
-    let names: Vec<&str> = listed[0]["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, tool_names(Access::Design));
-    assert!(!names.contains(&"propose_create"));
-    // Its own panel, kept on this machine, then one new one, again and
-    // again; never a second, nor one the project has.
-    let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    assert!(!error, "{written}");
-    assert_eq!(written["path"], ".polywright/local/panels/shots.yaml");
-    for _ in 0..2 {
-        let (fresh, error) = f.call("write_panel_spec", json!({"spec": spec("board")}));
-        assert!(!error, "{fresh}");
-    }
-    let (value, error) = f.call("write_panel_spec", json!({"spec": spec("extra")}));
-    assert!(error);
-    assert_eq!(value["error"]["code"], "OutOfScope");
-    assert!(
-        value["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("at most 1 new panels, and has written 1"),
-        "{value}"
-    );
-    let (value, _) = f.call("write_panel_spec", json!({"spec": spec("locked")}));
-    assert!(
-        value["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("may not change the panel locked"),
-        "{value}"
-    );
-}
-
 #[test]
 fn every_tool_names_the_argument_it_is_missing() {
     let f = fixture();
     f.desk(|_| {});
-    let tools: [(&str, &[&str]); 11] = [
+    let tools: [(&str, &[&str]); 9] = [
         ("propose_create", &["kind"]),
         ("propose_set_field", &["item", "path"]),
         ("propose_set_asset", &["item", "slot", "path"]),
@@ -1092,8 +740,6 @@ fn every_tool_names_the_argument_it_is_missing() {
         ("propose_layer", &["item", "slot"]),
         ("register_type", &["kind"]),
         ("read_asset", &["item", "slot"]),
-        ("check_panel_spec", &["spec"]),
-        ("write_panel_spec", &["spec"]),
     ];
     for (tool, fields) in tools {
         for missing in fields {
@@ -1136,16 +782,6 @@ fn a_connection_that_breaks_ends_the_server_with_the_error() {
     }
     let mut out = Vec::new();
     assert!(serve(&f.site, &[0xff, b'\n'][..], &mut out).is_err());
-}
-
-#[test]
-fn only_a_run_with_panels_to_write_is_a_designer() {
-    assert!(!designs(&RunDesk::default()));
-    let new = RunDesk {
-        new_panels: 1,
-        ..RunDesk::default()
-    };
-    assert!(designs(&new));
 }
 
 #[test]
@@ -1227,11 +863,6 @@ fn a_run_is_answered_only_the_tools_its_access_gives() {
     assert_eq!(f.refused("propose_create", create), "OutOfScope");
     assert!(f.staged().is_empty());
     assert!(!f.call("find_items", json!({})).1);
-    // A designer may not propose.
-    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
-    let create = json!({"kind": "shot", "id": "two"});
-    assert_eq!(f.refused("propose_create", create), "OutOfScope");
-    assert!(f.staged().is_empty());
     // With no desk at all, only the reads are listed.
     let desk = StagedRun::new(f.root(), &f.site.run).dir().join("run.json");
     std::fs::remove_file(desk).unwrap();
@@ -1411,39 +1042,6 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
 }
 
 #[test]
-fn the_shipped_panel_designer_s_workers_write_panels_unasked() {
-    let catalog = polywright_agents::catalog();
-    let designer = catalog
-        .specialists
-        .into_iter()
-        .find(|specialist| specialist.id == crate::panels::PANEL_DESIGNER)
-        .expect("the panel designer ships");
-    let mut graph = designer.graph;
-    let site = ContextSite {
-        project: "/p".into(),
-        run: "r".to_owned(),
-    };
-    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
-    let allow = crate::launch_allow::launch_allows(&graph, Vec::new(), Path::new("/bin/pw"));
-    let allows = |tool: &str| allow.iter().any(|allowed| allowed == tool);
-    // The fan-out worker's write, and the plan's way to plan nothing, which
-    // the graph allows; the reads, the validator among them.
-    for tool in [
-        "items__write_panel_spec",
-        "items__no_plan",
-        "items__plan_main",
-        "items__write_doc",
-        "items__read_panel_spec",
-        "items__check_written",
-        "items__find_items",
-    ] {
-        assert!(allows(tool), "{tool} in {allow:?}");
-    }
-    // Never a write the graph does not allow.
-    assert!(!allows("items__propose_create"), "{allow:?}");
-}
-
-#[test]
 fn a_copy_is_proposed_into_a_new_item_and_onto_the_run_s_own_and_says_what_went() {
     let f = fixture();
     f.desk(|_| {});
@@ -1534,51 +1132,4 @@ fn a_copy_is_proposed_into_a_new_item_and_onto_the_run_s_own_and_says_what_went(
     assert_eq!(f.staged().len(), 3, "nothing refused is staged");
     // Nothing is in the project until the run's proposals are placed.
     assert!(!f.root().join("shot/mira-shot-frame.png").exists());
-}
-
-#[test]
-fn a_pick_nothing_shows_holds_a_panel_back_while_it_is_written_and_not_in_place() {
-    let f = fixture();
-    // A list of shots picks into a selection no part shows.
-    let unshown = "panel_id: shots\ntitle: Shots\nlayout: { split: { direction: horizontal, a: \
-        list, b: main } }\nselections:\n  shot: { kind: shot, default: first }\ncomponents:\n  \
-        - slot: list\n    component: view.table\n    bind: { items: [shot] }\n    controllers: \
-        [{ pack: ctl.select, into: shot }]\n  - slot: main\n    component: view.field_grid\n    \
-        bind: { item: \"shot/opening\" }\n    controllers: [ctl.field_edit]\n";
-    let said = "nothing on this panel shows or works on what they picked";
-    // A writer making the panel is refused it, in the check and the write.
-    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
-    let (checked, _) = f.call("check_panel_spec", json!({"spec": unshown}));
-    let errors = checked["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 1, "{checked}");
-    assert!(
-        errors[0]["message"].as_str().unwrap().contains(said),
-        "{checked}"
-    );
-    let (written, error) = f.call("write_panel_spec", json!({"spec": unshown}));
-    assert!(error, "{written}");
-    assert_eq!(written["written"], false, "{written}");
-    // Bound to the pick, it is written.
-    let shown = unshown.replace("{ item: \"shot/opening\" }", "{ item: $shot }");
-    let (written, error) = f.call("write_panel_spec", json!({"spec": shown}));
-    assert!(!error, "{written}");
-    // A run changing the panel in place may not take the list out, so it
-    // is told and not held back.
-    let file = polywright_core::panel::from_text(unshown).unwrap();
-    polywright_core::panel::write_panel(f.root(), PanelStorage::Committed, &file).unwrap();
-    f.desk(|desk| {
-        desk.panels = vec!["shots".to_owned()];
-        desk.panels_in_place = true;
-    });
-    let retitled = unshown.replace("title: Shots", "title: Every shot");
-    let (checked, error) = f.call("check_panel_spec", json!({"spec": retitled}));
-    assert!(!error);
-    assert_eq!(checked["errors"], json!([]), "{checked}");
-    let noted = checked["notes"].as_array().unwrap();
-    assert!(
-        noted
-            .iter()
-            .any(|note| note["message"].as_str().unwrap().contains(said)),
-        "{checked}"
-    );
 }

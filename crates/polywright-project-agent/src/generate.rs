@@ -14,19 +14,9 @@ use std::sync::Arc;
 
 use polywright_backend::tools::ProposeProjectArgs;
 use polywright_core::ConversationId;
-use polywright_core::panel::PanelStorage;
 use polywright_core::worker::{CreationStep, StepState};
 
 use crate::service::Service;
-
-/// The retired panel designer's task at creation: still how its fence
-/// knows a run of one ([`crate::fence`]).
-pub(crate) const DESIGN_TASK: &str = "Design and build the starting panels for this new \
-    project: the panels the user will reach for while doing its work, chosen by what the project \
-    is. Each workflow stage that makes or changes one of its kinds gets an editor of those \
-    items, which starts the agent that makes them; the rest show where its work stands, what is \
-    scheduled, the files it keeps or how it fits together, from the docs and data files you \
-    write for them. Buttons run the project's own declared commands.";
 
 /// How the request about a new project starts.
 pub(crate) const STARTING_REQUEST: &str = "The starting panels for this new project.";
@@ -45,14 +35,6 @@ impl Service {
     ) {
         self.progress(CreationStep::Panels, state, detail);
         self.finish_creation(id.clone());
-    }
-}
-
-/// `storage` as the panel designer's `storage` input says it.
-pub(crate) fn storage_word(storage: PanelStorage) -> &'static str {
-    match storage {
-        PanelStorage::Committed => "committed",
-        PanelStorage::Local => "local",
     }
 }
 

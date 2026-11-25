@@ -587,7 +587,7 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         let spells = |access: Access| -> BTreeSet<String> {
             tool_names(access).into_iter().map(tool_name).collect()
         };
-        let access = [Access::Read, Access::Propose, Access::Slice, Access::Design]
+        let access = [Access::Read, Access::Propose, Access::Slice]
             .into_iter()
             .find(|access| items.is_empty() || spells(*access) == items)
             .expect("a dispatch grants the context tools of one access");
@@ -1570,17 +1570,6 @@ pub(crate) fn catalog() -> AgentCatalog {
             graph: Value::Null,
             ..specialist(polywright_agents::AGENT_MAKER_ID, true)
         },
-        // The retired panel path keeps its tests until it is deleted;
-        // what PolyWright ships is tested with it off ([`shipped`]).
-        legacy_panels: true,
-    }
-}
-
-/// [`catalog`] as PolyWright ships one: the retired panel path off.
-pub(crate) fn shipped() -> AgentCatalog {
-    AgentCatalog {
-        legacy_panels: false,
-        ..catalog()
     }
 }
 

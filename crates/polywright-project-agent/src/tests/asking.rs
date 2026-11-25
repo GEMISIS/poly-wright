@@ -15,9 +15,7 @@ use polywright_core::{Command, Event, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::wait_until;
 use serde_json::json;
 
-use super::designer::with_designer;
 use super::support::*;
-use crate::panels::PANEL_DESIGNER;
 
 /// The Project Agent's question about deploying from a panel: a one-way
 /// door, so it is asked whatever the user's autonomy.
@@ -38,14 +36,14 @@ fn deploy_question() -> serde_json::Value {
 #[test]
 fn an_unclear_panel_request_gets_a_question_before_any_dispatch() {
     let designer = json!({
-        "specialist": PANEL_DESIGNER,
+        "specialist": "coder",
         "title": "Deploys on the releases panel",
         "task": "Have the releases panel show the staging deploys; the user chose status \
                  only, so it runs nothing.",
     });
     let rig = super::designer::with_panel;
     let rig = rig(
-        with_designer(Rig::new(vec![
+        Rig::new(vec![
             // Information first: the user's setup and the panels there are.
             calls(vec![
                 call("env", CHECK_ENVIRONMENT, json!({})),
@@ -54,7 +52,7 @@ fn an_unclear_panel_request_gets_a_question_before_any_dispatch() {
             calls(vec![call("ask", ASK_USER, deploy_question())]),
             calls(vec![call("go", DISPATCH_SPECIALIST, designer)]),
             reply("Started the deploy panel."),
-        ])),
+        ]),
         "releases",
         "Releases",
     )
@@ -90,7 +88,7 @@ fn an_unclear_panel_request_gets_a_question_before_any_dispatch() {
     let task = h.task_started();
     let request = &h.rig.backend.wait_started(1)[0];
     assert_eq!(request.task, task);
-    assert_eq!(request.specialist, PANEL_DESIGNER);
+    assert_eq!(request.specialist, "coder");
     assert!(request.instructions.contains("status only"));
     // The answer reached the Project Agent before it dispatched.
     let asked = h.requests(3);

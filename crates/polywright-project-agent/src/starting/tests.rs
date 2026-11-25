@@ -301,16 +301,6 @@ fn the_designer_hears_the_project_s_agents_and_what_they_make_from_what() {
         .save_specialist(&mine("tidy", Vec::new(), true))
         .unwrap();
     let unit = rig.unit();
-    let kinds = unit.service.kinds_input();
-    assert!(
-        kinds.contains("\n- page fields: {\"properties\""),
-        "{kinds}"
-    );
-    assert!(!kinds.contains("- note fields"), "{kinds}");
-    assert!(
-        kinds.ends_with("Agents:\n- writer (writer name): consumes none named; produces page"),
-        "{kinds}"
-    );
     assert_eq!(
         unit.service.workflow_input(),
         "- writer name: none named -> page, by the agent writer"
@@ -629,61 +619,4 @@ fn a_workflow_that_can_t_be_built_reads_as_the_words_it_was_accepted_with() {
     assert!(none.accepted.is_some());
     unit.service.begin_record(none);
     assert_eq!(unit.service.workflow_input(), NO_WORKFLOW);
-}
-
-#[test]
-fn an_agent_saved_before_it_leaves_starting_is_listed_once() {
-    let rig = Rig::new(Vec::new());
-    let page = kind(json!({"id": "page", "name": "Page"}));
-    for def in kind_defs(&[page]).0 {
-        rig.store.inner.save_kind(&def).unwrap();
-    }
-    let mut writer = mine("writer", Vec::new(), true);
-    writer.produces = vec![KindRef {
-        kind: KindId::new("page").unwrap(),
-        slot: None,
-    }];
-    rig.store.inner.save_specialist(&writer).unwrap();
-    // Saved with no kinds, it is not in the saved list.
-    rig.store
-        .inner
-        .save_specialist(&mine("quiet", Vec::new(), true))
-        .unwrap();
-    let unit = rig.unit();
-    let brief =
-        |value: serde_json::Value| -> ProposedAgent { serde_json::from_value(value).unwrap() };
-    {
-        let mut state = unit.service.state();
-        let starting = &mut state.starting_agents;
-        starting.insert(
-            "writer".to_string(),
-            brief(
-                json!({"id": "writer", "name": "Writer", "purpose": "Writes.", "why": "w",
-                         "produces": [{"kind": "page"}]}),
-            ),
-        );
-        starting.insert(
-            "reader".to_string(),
-            brief(
-                json!({"id": "reader", "name": "Reader", "purpose": "Reads.", "why": "w",
-                         "consumes": [{"kind": "page"}]}),
-            ),
-        );
-        starting.insert(
-            "quiet".to_string(),
-            brief(json!({"id": "quiet", "name": "Quiet", "purpose": "Waits.", "why": "w"})),
-        );
-    }
-    // While it is saved and not yet out of `starting`, the writer is listed
-    // once, as saved; one the saved list leaves out is still listed, as
-    // being set up.
-    let kinds = unit.service.kinds_input();
-    assert!(
-        kinds.ends_with(
-            "Agents:\n- writer (writer name): consumes none named; produces page\n- quiet \
-             (Quiet): consumes none named; produces none named (being set up)\n- reader \
-             (Reader): consumes page; produces none named (being set up)"
-        ),
-        "{kinds}"
-    );
 }

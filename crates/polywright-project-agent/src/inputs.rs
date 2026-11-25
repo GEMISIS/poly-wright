@@ -20,7 +20,6 @@ impl Service {
         if own.contains(&&launch.definition.id) {
             return;
         }
-        self.designer_inputs(launch);
         self.creator_inputs(launch);
         self.media_input(launch);
         self.focus_input(launch);

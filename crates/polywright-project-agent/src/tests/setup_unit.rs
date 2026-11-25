@@ -27,20 +27,11 @@ fn setup_graphs_pass_the_pinned_leviath_validator() {
     use leviath_runtime::spec::issues::SpecPath;
 
     let catalog = polywright_agents::catalog();
-    let panel_designer = catalog
-        .specialist(polywright_agents::PANEL_DESIGNER_ID)
-        .expect("the panel designer is registered")
-        .clone();
     let coder = catalog
         .specialist(polywright_agents::CODER_ID)
         .expect("the coder is registered")
         .clone();
-    for definition in [
-        catalog.job_deriver,
-        catalog.agent_creator,
-        panel_designer,
-        coder,
-    ] {
+    for definition in [catalog.job_deriver, catalog.agent_creator, coder] {
         let graph: RunGraph = serde_json::from_value(definition.graph)
             .expect("Leviath reads the declared setup graph");
         let checked = graph.validate(&SpecPath::root().field("graph"));

@@ -55,7 +55,6 @@ use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
-use crate::designer::PanelTask;
 use crate::editor::Editor;
 use crate::panel_host::{Jobs, PanelHost};
 use crate::policy::{self, EffectivePreferences};
@@ -133,8 +132,6 @@ pub(crate) struct State {
     /// ([`crate::starting::Service::format_advice`]): the second proposal
     /// is the creator's last word.
     pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
-    /// Each running panel designer task, by task ([`crate::designer`]).
-    pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
     /// The readers of each live task's desks ([`crate::readers`]).
     pub(crate) readers: crate::readers::Readers,
     /// Each task's agents, by task, as last sent: its runs and every run
@@ -155,10 +152,6 @@ pub(crate) struct State {
     /// How many answers to yes-or-no questions were kept this session: the
     /// number of the latest ([`crate::model_registry::Confirmed`]).
     pub(crate) answers_kept: u64,
-    /// What the user was last told of the commands seeding refused
-    /// ([`crate::seed_commands::refused_text`]), so the same notice is
-    /// not said again on each designer launch.
-    pub(crate) refused_told: Option<String>,
     /// The interview the project is being planned in, while it has not
     /// ended ([`crate::planning`]).
     pub(crate) planning: Option<crate::planning::Planning>,

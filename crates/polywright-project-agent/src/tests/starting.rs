@@ -15,12 +15,13 @@ use polywright_core::{Command, Event, TaskId};
 use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, project_agent_opened, start_creator};
-use super::designer::with_designer;
 use super::kinds::{artist_graph, brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
-use crate::panels::PANEL_DESIGNER;
 use crate::starting::{FIX_PROPOSAL, NOTHING_CAN};
+
+/// The retired panel designer's id, as an older build's records name it.
+const PANEL_DESIGNER: &str = "panel_designer";
 
 /// A model on `acme`, not set up, that speaks.
 fn voice() -> ModelInfo {
@@ -141,13 +142,12 @@ fn input(request: &TaskRequest, name: &str) -> String {
 
 /// The story, accepted: the creator checks what models can make, proposes
 /// it, and the user accepts. Returns the harness once its four agent
-/// creators have started (the panel designer waits for the agents), with
-/// the proposal's question.
+/// creators have started, with the proposal's question.
 fn accepted_story() -> (Harness, String) {
-    let rig = with_designer(creator_rig(vec![
+    let rig = creator_rig(vec![
         calls(vec![call("cap", CHECK_CAPABILITY, story_check())]),
         calls(vec![call("p", PROPOSE_PROJECT, story())]),
-    ]));
+    ]);
     catalog_once(&rig);
     catalog_once(&rig);
     let mut h = rig.start();

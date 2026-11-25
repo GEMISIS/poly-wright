@@ -35,7 +35,7 @@ use crate::specialists::stages;
 
 /// Every tool the store serves, under any access.
 static STORE_TOOLS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
-    let every = [Access::Read, Access::Propose, Access::Slice, Access::Design];
+    let every = [Access::Read, Access::Propose, Access::Slice];
     every.into_iter().flat_map(tool_names).collect()
 });
 

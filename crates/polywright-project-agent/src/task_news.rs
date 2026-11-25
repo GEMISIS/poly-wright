@@ -144,8 +144,7 @@ pub(crate) fn failure_news(
         return None;
     };
     let caller = caller.filter(|caller| matches!(caller.after, After::Report))?;
-    let setup =
-        part_of(Some(caller), &record.specialist).is_some() || caller.call.starts_with(SETUP_CALLS);
+    let setup = part_of(Some(caller)).is_some() || caller.call.starts_with(SETUP_CALLS);
     let plan = record
         .landing
         .as_ref()

@@ -27,6 +27,20 @@ pub(crate) fn project_panels(root: &std::path::Path) -> Vec<(PanelSpec, String)>
         .collect()
 }
 
+/// Every panel the project at `root` has, by id: its panel files, committed
+/// or local, and the panels its `workspace` lists.
+pub(crate) fn existing_panels(
+    root: &std::path::Path,
+    workspace: Option<polywright_core::workspace::WorkspaceManifest>,
+) -> BTreeSet<String> {
+    let files = panel::read_panels(root)
+        .into_iter()
+        .filter_map(|(_, panel)| panel.ok().map(|panel| panel.id));
+    let listed = workspace.into_iter();
+    let listed = listed.flat_map(|workspace| workspace.views.into_iter().map(|view| view.id));
+    files.chain(listed).collect()
+}
+
 /// The panels among `specs` whose Run buttons run each command item, by
 /// its key: each panel's title and id, `Build (build)`.
 pub(crate) fn run_buttons(specs: &[(PanelSpec, String)]) -> BTreeMap<String, Vec<String>> {

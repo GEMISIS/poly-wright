@@ -23,14 +23,14 @@
 //! - **Each kind gets its own panel** ([`Service::own_panels`]); an
 //!   agent's button turns up in its kind's panels once the agent is saved.
 //!   What an agent is told of the project comes from the kinds and the
-//!   workflow ([`Service::kinds_input`], [`Service::workflow_input`]), the
+//!   workflow ([`Service::workflow_input`]), the
 //!   workflow built when it is read, with each agent as it stands then:
 //!   made, still being set up, or not in the project, with why (its setup
 //!   failed, its design was declined, the user left it out of the plan, or
 //!   it was removed).
 
 use polywright_context::{Actor, Origin};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -66,9 +66,6 @@ use standing::{Standing, left_out_standing, workflow_now};
 /// What the creator is told when its proposal can't be set up as it is.
 pub(crate) const FIX_PROPOSAL: &str =
     "PolyWright can't set this proposal up as it is. Fix these, then call propose_project again:";
-
-/// How the panel designer's `kinds` input lists the agents.
-pub(crate) const AGENTS_HEADING: &str = "Agents:";
 
 /// What the designer's `kinds` input says of an agent still being set up.
 pub(crate) const BEING_SET_UP: &str = "being set up";
@@ -460,58 +457,6 @@ impl Service {
              accept it. Try again once it's added.",
             starting.name
         ))
-    }
-
-    /// The panel designer's `kinds` input: the project's kinds, each
-    /// own kind's fields, then its agents with what each consumes and
-    /// produces, those still being set up included.
-    pub(crate) fn kinds_input(&self) -> String {
-        let starting = self.state().starting_agents.clone();
-        self.kinds_input_with(&starting)
-    }
-
-    /// [`Service::kinds_input`], with `starting` the agents still being
-    /// set up, for a caller that holds the state.
-    pub(crate) fn kinds_input_with(&self, starting: &BTreeMap<String, ProposedAgent>) -> String {
-        let mut text = self.kinds_text();
-        let own = self.store.load_kinds().unwrap_or_default();
-        for kind in own.iter().filter(|kind| kind.fields.is_some()) {
-            let fields = kind
-                .fields
-                .as_ref()
-                .map(Value::to_string)
-                .unwrap_or_default();
-            let _ = write!(text, "\n- {} fields: {fields}", kind.id);
-        }
-        let saved = self.makers();
-        let listed: Vec<_> = saved
-            .iter()
-            .filter(|known| !known.consumes.is_empty() || !known.produces.is_empty())
-            .collect();
-        let mut agents: Vec<String> = listed
-            .iter()
-            .map(|known| agent_line(&known.id, &known.name, &known.consumes, &known.produces, ""))
-            .collect();
-        // An agent is saved before it leaves `starting`
-        // ([`Service::answer_design`]): in between, it is listed once, as
-        // saved when the saved list shows it.
-        let unsaved = starting
-            .values()
-            .filter(|agent| !listed.iter().any(|known| known.id == agent.id));
-        agents.extend(unsaved.map(|agent| {
-            let note = format!(" ({BEING_SET_UP})");
-            agent_line(
-                &agent.id,
-                &agent.name,
-                &agent.consumes,
-                &agent.produces,
-                &note,
-            )
-        }));
-        if !agents.is_empty() {
-            let _ = write!(text, "\n\n{AGENTS_HEADING}\n{}", agents.join("\n"));
-        }
-        text
     }
 
     /// The panel designer's `workflow` input: the workflow the user

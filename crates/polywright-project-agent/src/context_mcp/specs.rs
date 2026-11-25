@@ -9,10 +9,7 @@
 
 use serde_json::{Value, json};
 
-use super::{
-    DOC_TOOL, ITEM_FORMS, JOIN_TOOL, MAIN_TOOL, NO_PLAN_TOOL, PANEL_TOOLS, READ_SPEC_TOOL,
-    READ_TOOLS, REPLACE_TOOL, WRITTEN_TOOL, tool_name,
-};
+use super::{ITEM_FORMS, JOIN_TOOL, READ_TOOLS, REPLACE_TOOL, tool_name};
 
 /// What `find_items`'s `kind` names.
 const KIND_OR_ITEM: &str = "A kind (\"level\"), or with id one item";
@@ -137,9 +134,9 @@ pub(super) fn definition() -> Value {
 
 /// Whether the tool `name` only reads: it describes, finds, reads or
 /// checks, and changes nothing, in the project or on the run's desk. A
-/// proposal and a panel write do not.
+/// proposal does not.
 fn reads_only(name: &str) -> bool {
-    READ_TOOLS.contains(&name) || [PANEL_TOOLS[0], WRITTEN_TOOL, READ_SPEC_TOOL].contains(&name)
+    READ_TOOLS.contains(&name)
 }
 
 /// Whether `tool`, as a stage names it (`items__find_items`), is one of
@@ -226,13 +223,6 @@ fn every_spec() -> Vec<Value> {
         json!({"name": REPLACE_TOOL, "description": "Hand back the replacement for the selection, the same shape as it: a picture of exactly the selected rectangle ({base64}), the text for the selected characters ({text}), or the rows of the selected cells ({rows}).", "inputSchema": object(json!({
             "base64": {"type": "string"}, "text": {"type": "string"}, "rows": {"type": "array"}, "note": {"type": "string"}
         }), &[])}),
-        json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
-        json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
-        json!({"name": NO_PLAN_TOOL, "description": "Plan no panel, saying why: the kinds the request needs that the project keeps none of (the model designer adds kinds), or none when the panels it asks for exist already. Then end your turn.", "inputSchema": object(json!({"missing_kinds": {"type": "array", "items": {"type": "string"}, "description": "The ids of the kinds needed and missing, each a short lower-case kind id such as \"level\" or \"tile_set\" and nothing else; empty when there is nothing to add. What each holds (its fields) goes in why."}, "why": {"type": "string", "description": "Why, in a sentence, with what each missing kind holds."}}), &["missing_kinds", "why"])}),
-        json!({"name": WRITTEN_TOOL, "description": "Whether a panel writer's answer names a panel this run wrote: {\"ok\"}, or {\"ok\": false, \"reason\"} with what to do. The writer's stage runs it on its answer.", "inputSchema": object(json!({"submission": {"type": "string", "description": "The writer's answer, as JSON text."}}), &["submission"])}),
-        json!({"name": MAIN_TOOL, "description": "Record what each planned panel is for, when the request names one thing it is to show (a diagram, a map, a chart): the catalog component that shows it. Call it once, after the plan's panel ids are settled, with every such panel: each call replaces what was recorded, and an empty list clears it. A panel added without its component is not delivered, whatever else it holds.", "inputSchema": object(json!({"mains": {"type": "array", "items": object(json!({"panel": {"type": "string", "description": "The planned panel's id: one this run may write."}, "component": {"type": "string", "description": "The catalog component that shows it, such as view.diagram."}, "what": {"type": "string", "description": "What it is, in a few words, as the request names it."}, "entry": {"type": "string", "description": "The page of the project it shows, for a component that shows one (view.web): a file the project already has, never one a panel run makes."}}), &["panel", "component", "what"])}}), &["mains"])}),
-        json!({"name": READ_SPEC_TOOL, "description": "A panel's spec (YAML) as it is now: as this run last wrote it, else as the project has it. Read it before you change a panel that exists.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}}), &["panel"])}),
-        json!({"name": DOC_TOOL, "description": "Write a diagram's document under docs/ in this run's copy of the project, for one panel: a line on what it shows, then a fenced mermaid block (or a .mmd file of Mermaid alone). What view.diagram will draw from it is parsed first: the answer counts its nodes and edges, and one that does not parse, draws nothing, or holds no diagram is refused with the line, column and what would be right, and nothing is written. A file the project has is written over only when this run wrote it for the same panel, or a panel this run may change binds it. It lands with the task when a panel that lands binds it.", "inputSchema": object(json!({"path": {"type": "string", "description": "Where, under docs/, such as docs/overview.md."}, "text": {"type": "string", "description": "The document's whole text."}, "panel": {"type": "string", "description": "The panel it is for: one this run may write."}}), &["path", "text", "panel"])}),
         json!({"name": JOIN_TOOL, "description": "Join the segments this run made of an item's sound or clip (each by its sha256, in order, as context_list lists the segments region) into the part's one file, at the length its spec asks: a sound as one WAV with a short crossfade at each seam, a clip cut to cut. The joined file lands as the part when the run ends. Answers each segment's length and each seam.", "inputSchema": object(json!({"item": key(), "slot": slot(), "segments": {"type": "array", "items": {"type": "string"}, "description": "Each segment's sha256, in the order they play."}}), &["item", "slot", "segments"])}),
     ]
 }
