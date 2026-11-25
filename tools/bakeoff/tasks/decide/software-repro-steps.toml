@@ -1,0 +1,17 @@
+# The default is right: a few lines.
+kind = "component_choice"
+
+[piece]
+project_type = "software"
+project = "ledger-api"
+about = "A small bookkeeping web service with a REST API."
+kind = "bug"
+kind_about = "A defect someone reported."
+name = "steps"
+description = "How to make it happen, in a few short lines."
+data = { type = "long_text" }
+samples = ["Post an entry with amount 0. Fetch the balance. It shows NaN."]
+siblings = ["title", "severity", "module", "status"]
+
+[expect]
+component = "text.area"

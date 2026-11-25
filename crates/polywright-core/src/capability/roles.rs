@@ -1,7 +1,7 @@
 //! The models PolyWright runs stages on, by role.
 //!
-//! A role (defined work, open work, review, design, vision, fast steps) is a
-//! ranked list of bare model names in `roles.toml`, best first. Leviath
+//! A role (defined work, open work, review, design, vision, fast steps, one
+//! narrow choice) is a ranked list of bare model names in `roles.toml`, best first. Leviath
 //! routes a bare name by the user's provider order, so the list never names
 //! a provider; a model that is unavailable falls through to the next.
 
@@ -40,11 +40,14 @@ pub enum Role {
     Fast,
     /// The Project Agent's own conversation turns. Not for agent stages.
     Chat,
+    /// One narrow choice PolyWright asks in its own code, such as which
+    /// component shows a piece of a kind. Not for agent stages.
+    Decide,
 }
 
 impl Role {
     /// Every role, in the table's order.
-    pub const ALL: [Role; 7] = [
+    pub const ALL: [Role; 8] = [
         Role::Defined,
         Role::Open,
         Role::Review,
@@ -52,9 +55,11 @@ impl Role {
         Role::Vision,
         Role::Fast,
         Role::Chat,
+        Role::Decide,
     ];
 
-    /// Every role an agent stage may use: all but [`Role::Chat`].
+    /// Every role an agent stage may use: all but [`Role::Chat`] and
+    /// [`Role::Decide`], which PolyWright's own code runs.
     pub const STAGE: [Role; 6] = [
         Role::Defined,
         Role::Open,
@@ -80,6 +85,7 @@ impl Role {
             Self::Vision => "vision",
             Self::Fast => "fast",
             Self::Chat => "chat",
+            Self::Decide => "decide",
         }
     }
 
@@ -95,6 +101,9 @@ impl Role {
             Self::Chat => {
                 "the Project Agent's own conversation turns: tool calling, short planning, \
                  answering about the project"
+            }
+            Self::Decide => {
+                "one narrow choice with a small answer, such as which component shows a piece"
             }
         }
     }
@@ -332,7 +341,8 @@ impl Roles {
     }
 
     /// The role whose list `names` is, as it stands or as a reviewer
-    /// partition of it. Never chat, whose list an agent stage does not use.
+    /// partition of it. Never chat or decide, whose lists an agent stage
+    /// does not use.
     pub fn is_role_list(&self, names: &[String]) -> Option<Role> {
         Role::STAGE.into_iter().find(|role| {
             let list = self.list(*role);
@@ -344,7 +354,7 @@ impl Roles {
         })
     }
 
-    /// Each role an agent stage may use (every one but chat), what it is
+    /// Each role an agent stage may use (every one but chat and decide), what it is
     /// for and its models, as text for a prompt.
     pub fn words(&self) -> String {
         Role::STAGE

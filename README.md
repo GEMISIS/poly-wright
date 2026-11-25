@@ -112,7 +112,7 @@ Keys are read only off the UI thread, never logged, and never written to project
 
 ### Models by role
 
-Agents do not hard-code a model. Each stage in a built-in agent graph declares a `model_role`: `defined` (well-specified work), `open` (open-ended investigation), `review`, `design`, `vision` or `fast`; the Project Agent uses `chat`. `crates/polywright-core/src/capability/roles.toml` holds a ranked list of models for each role. An adversarial review stage (one that `reviews` another stage) is re-ordered when it is dispatched so its model family differs from the author's. A list falls back across models, and across providers, when one is unavailable. A model you set in Settings still wins.
+Agents do not hard-code a model. Each stage in a built-in agent graph declares a `model_role`: `defined` (well-specified work), `open` (open-ended investigation), `review`, `design`, `vision` or `fast`; the Project Agent uses `chat`. PolyWright's own small choices, such as which component shows a piece of a kind, use `decide`. `crates/polywright-core/src/capability/roles.toml` holds a ranked list of models for each role. An adversarial review stage (one that `reviews` another stage) is re-ordered when it is dispatched so its model family differs from the author's. A list falls back across models, and across providers, when one is unavailable. A model you set in Settings still wins.
 
 ## Command line
 

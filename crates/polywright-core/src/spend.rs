@@ -6,7 +6,8 @@
 //! $8.81 while 22 such turns were billed and shown nowhere. So each call's
 //! cost is kept on the project's ledger of calls ([`CallLedger`],
 //! [`CALLS_FILE`]), by what it was made for ([`CallFor`]): a
-//! conversation's turns, or a task's looks. A task's calls live on the
+//! conversation's turns, a task's looks, or the choices of how pieces are
+//! shown. A task's calls live on the
 //! ledger and never on its record, which other work writes while they
 //! come in, so none can be lost to a record written over, and one for a
 //! task PolyWright no longer knows still counts. The setup conversation's
@@ -95,6 +96,8 @@ pub enum CallFor {
     Conversation(ConversationId),
     /// Work done for this task in process: its panel looks.
     Task(TaskId),
+    /// Choosing which component shows a piece of a kind.
+    Decide,
 }
 
 /// What the project's own model calls cost: each conversation's turns and
@@ -107,6 +110,9 @@ pub struct CallLedger {
     pub conversations: BTreeMap<String, CallSpend>,
     /// Each task's calls, by its id.
     pub tasks: BTreeMap<String, CallSpend>,
+    /// The calls that chose how pieces are shown.
+    #[serde(skip_serializing_if = "CallSpend::is_empty")]
+    pub decide: CallSpend,
     /// Whether what was spent before is unknown: the ledger's file could
     /// not be read, and was set aside, so every total is a floor.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -119,6 +125,7 @@ impl CallLedger {
         match what {
             CallFor::Conversation(id) => self.conversations.get(&id.0),
             CallFor::Task(id) => self.tasks.get(&id.0),
+            CallFor::Decide => Some(&self.decide),
         }
         .copied()
         .unwrap_or_default()
@@ -144,9 +151,14 @@ impl CallLedger {
     /// Say that the calls made for `what` cost `spent` in all.
     pub fn set(&mut self, what: &CallFor, spent: CallSpend) {
         match what {
-            CallFor::Conversation(id) => self.conversations.insert(id.0.clone(), spent),
-            CallFor::Task(id) => self.tasks.insert(id.0.clone(), spent),
-        };
+            CallFor::Conversation(id) => {
+                self.conversations.insert(id.0.clone(), spent);
+            }
+            CallFor::Task(id) => {
+                self.tasks.insert(id.0.clone(), spent);
+            }
+            CallFor::Decide => self.decide = spent,
+        }
     }
 
     /// Every task's calls, together.
@@ -156,12 +168,13 @@ impl CallLedger {
             .fold(CallSpend::default(), |total, spent| total.and(*spent))
     }
 
-    /// Every conversation's turns, together: a floor once earlier spend
-    /// is lost.
+    /// Every call made for no task, together: each conversation's turns
+    /// and the choices of how pieces are shown. A floor once earlier
+    /// spend is lost.
     pub fn chat(&self) -> CallSpend {
         let lost = CallSpend {
             unpriced: self.lost,
-            ..CallSpend::default()
+            ..self.decide
         };
         self.conversations
             .values()
@@ -272,6 +285,19 @@ mod tests {
         let text = serde_json::to_string(&ledger).unwrap();
         assert!(!text.contains("lost"), "left out while nothing is");
         assert_eq!(serde_json::from_str::<CallLedger>(&text).unwrap(), ledger);
+        // The choices of how pieces are shown are a line of their own,
+        // counted with the calls made for no task.
+        let mut chose = ledger.clone();
+        assert_eq!(chose.of(&CallFor::Decide), CallSpend::default());
+        chose.add(&CallFor::Decide, spent(7, 2, false));
+        assert_eq!(chose.of(&CallFor::Decide), spent(7, 2, false));
+        assert_eq!(chose.chat(), spent(157, 5, true));
+        assert_eq!(chose.total(), spent(187, 7, true));
+        let text = serde_json::to_string(&chose).unwrap();
+        assert!(text.contains("\"decide\""), "{text}");
+        assert_eq!(serde_json::from_str::<CallLedger>(&text).unwrap(), chose);
+        let text = serde_json::to_string(&ledger).unwrap();
+        assert!(!text.contains("decide"), "left out while nothing is");
         // A ledger or a sum written with fewer fields still reads.
         let old: CallLedger =
             serde_json::from_str(r#"{"conversations":{"conv_1":{"micros":5}}}"#).unwrap();

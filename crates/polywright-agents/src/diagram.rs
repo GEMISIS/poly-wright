@@ -212,6 +212,7 @@ fn table(graph: &Value, roles: &[StageRole]) -> String {
 fn used_by(role: Role) -> &'static str {
     match role {
         Role::Chat => " Project Agent only, never an agent stage.",
+        Role::Decide => " PolyWright's own code only, never an agent stage.",
         Role::Open => " The Project Agent also runs its setup interview on it.",
         Role::Vision => " The Project Agent also looks at its panels with it.",
         _ => "",
@@ -221,7 +222,7 @@ fn used_by(role: Role) -> &'static str {
 /// The legend: each role, what it is for, and its models in order.
 fn legend() -> String {
     let table = roles::table();
-    let mut out = String::from("## The seven roles\n\n");
+    let mut out = String::from("## The eight roles\n\n");
     for role in Role::ALL {
         let names = table.names(role);
         let names: Vec<&str> = names.iter().map(String::as_str).collect();

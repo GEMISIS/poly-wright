@@ -1,0 +1,17 @@
+# A misleading name: notes about a drawing are a few plain lines, not a diagram or a picture.
+kind = "component_choice"
+
+[piece]
+project_type = "product"
+project = "desk-lamp"
+about = "A 3D-printed desk lamp with a jointed arm."
+kind = "part"
+kind_about = "One printed part of the lamp."
+name = "drawing_notes"
+description = "A line or two for whoever prints it: tolerances, orientation on the bed."
+data = { type = "long_text" }
+samples = ["Print flat side down. Hinge holes +0.2 mm."]
+siblings = ["name", "material", "print_time", "mesh"]
+
+[expect]
+component = "text.area"

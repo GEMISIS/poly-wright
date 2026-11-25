@@ -1058,18 +1058,34 @@ pub(crate) struct Step {
 }
 
 /// A reasoner playing [`Step`]s and recording every request.
+///
+/// A question about how a piece is shown (a request under
+/// [`panel_spec::arrange::decision::INSTRUCTIONS`]) is no turn of a
+/// conversation: it is answered from a script of its own
+/// ([`TestReasoner::decides`]) and recorded apart
+/// ([`TestReasoner::decision_requests`]), so a test's turns are never
+/// taken by one. With nothing scripted for it, it fails as a model that
+/// can't be asked does, and nothing is chosen.
 pub(crate) struct TestReasoner {
     steps: Mutex<VecDeque<Step>>,
     requests: Mutex<Vec<TurnRequest>>,
+    decisions: Mutex<VecDeque<Step>>,
+    decision_requests: Mutex<Vec<TurnRequest>>,
     permits: tokio::sync::Semaphore,
     forgotten: Mutex<usize>,
 }
+
+/// What a [`TestReasoner`] answers a question about a piece with when no
+/// answer was scripted.
+pub(crate) const NO_DECISION: &str = "no decision was scripted";
 
 impl TestReasoner {
     pub(crate) fn new(steps: Vec<Step>) -> Self {
         Self {
             steps: Mutex::new(steps.into()),
             requests: Mutex::new(Vec::new()),
+            decisions: Mutex::new(VecDeque::new()),
+            decision_requests: Mutex::new(Vec::new()),
             permits: tokio::sync::Semaphore::new(0),
             forgotten: Mutex::new(0),
         }
@@ -1088,6 +1104,16 @@ impl TestReasoner {
         self.permits.add_permits(1);
     }
 
+    /// Answer the next question about how a piece is shown with `step`.
+    pub(crate) fn decides(&self, step: Step) {
+        self.decisions.lock().unwrap().push_back(step);
+    }
+
+    /// Every question about how a piece is shown so far.
+    pub(crate) fn decision_requests(&self) -> Vec<TurnRequest> {
+        self.decision_requests.lock().unwrap().clone()
+    }
+
     pub(crate) fn requests(&self) -> Vec<TurnRequest> {
         self.requests.lock().unwrap().clone()
     }
@@ -1104,11 +1130,20 @@ impl Reasoner for TestReasoner {
         sink: TurnSink,
     ) -> BoxFuture<'_, Result<TurnOutcome, TurnFailure>> {
         let cancel = request.cancel.clone();
-        self.requests.lock().unwrap().push(request);
-        let step = self.steps.lock().unwrap().pop_front();
+        let decision = request.instructions == panel_spec::arrange::decision::INSTRUCTIONS;
+        let (step, none) = match decision {
+            true => {
+                self.decision_requests.lock().unwrap().push(request);
+                (self.decisions.lock().unwrap().pop_front(), NO_DECISION)
+            }
+            false => {
+                self.requests.lock().unwrap().push(request);
+                (self.steps.lock().unwrap().pop_front(), OUT_OF_TURNS)
+            }
+        };
         Box::pin(async move {
             let Some(step) = step else {
-                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()).into());
+                return Err(ReasonerError::Protocol(none.to_string()).into());
             };
             match step.gate {
                 Gate::Open => {}

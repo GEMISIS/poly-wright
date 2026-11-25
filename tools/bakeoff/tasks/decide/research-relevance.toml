@@ -1,0 +1,17 @@
+# The default is right: a sentence or two.
+kind = "component_choice"
+
+[piece]
+project_type = "research"
+project = "sleep-and-memory"
+about = "A literature review and analysis of sleep and memory consolidation."
+kind = "source"
+kind_about = "A paper or book the review draws on."
+name = "relevance"
+description = "Why this source matters to the review, in a sentence or two."
+data = { type = "long_text" }
+samples = ["The only study here with overnight polysomnography."]
+siblings = ["title", "authors", "year", "url", "pdf"]
+
+[expect]
+component = "text.area"

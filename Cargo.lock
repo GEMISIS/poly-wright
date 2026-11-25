@@ -5347,6 +5347,7 @@ dependencies = [
  "base64 0.23.1",
  "diffy",
  "dunce",
+ "futures-util",
  "ignore",
  "image",
  "leviath-core",

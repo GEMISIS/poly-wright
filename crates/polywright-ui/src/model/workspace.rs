@@ -1,10 +1,13 @@
 //! The generated workspace: each panel as the workspace stores it (the
 //! panels themselves are checked and served by the worker's panel host,
 //! see [`super::panels`]), what is pending about each, and which are new
-//! or changed since the user last looked.
+//! or changed since the user last looked. It also holds the kinds with
+//! pieces nobody chose a component for, as the worker last said, so a
+//! panel's menu can offer to choose.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use polywright_core::worker::UndecidedKind;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 
 /// One generated panel.
@@ -47,6 +50,11 @@ pub(crate) struct Workspace {
     /// Whether a workspace has arrived before, so panels new in a later one
     /// count as changed.
     seen: bool,
+    /// The kinds with pieces nobody chose a component for.
+    pub(crate) undecided: Vec<UndecidedKind>,
+    /// The kinds, by id, the user asked to have chosen for, until the
+    /// worker says what is left.
+    pub(crate) deciding: BTreeSet<String>,
 }
 
 impl Workspace {
@@ -87,10 +95,26 @@ impl Workspace {
         self.refusals.insert(id, message);
     }
 
+    /// The worker said which kinds have pieces nobody chose for: whatever
+    /// was asked to be chosen is over.
+    pub(crate) fn undecided(&mut self, kinds: Vec<UndecidedKind>) {
+        self.undecided = kinds;
+        self.deciding.clear();
+    }
+
+    /// The kinds the panel `id` shows that have pieces to choose for.
+    pub(crate) fn undecided_in(&self, id: &str) -> Vec<&UndecidedKind> {
+        self.undecided
+            .iter()
+            .filter(|kind| kind.panels.iter().any(|panel| panel == id))
+            .collect()
+    }
+
     /// Forget everything waiting on the worker, which has stopped.
     pub(crate) fn worker_stopped(&mut self) {
         self.loading = false;
         self.pending.clear();
+        self.deciding.clear();
     }
 }
 

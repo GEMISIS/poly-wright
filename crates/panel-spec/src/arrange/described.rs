@@ -82,6 +82,15 @@ pub enum Takes {
     AnyFile,
 }
 
+impl Takes {
+    /// Whether it takes anything of its sort, whatever it is: any file, any
+    /// structured value. A component that takes only such data is what is
+    /// left when nothing made for the data fits.
+    pub fn anything(self) -> bool {
+        matches!(self, Takes::AnyFile | Takes::Data)
+    }
+}
+
 /// What an option's value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionKind {
@@ -141,6 +150,16 @@ pub struct ComponentInfo {
     /// ([`crate::catalog::Catalog`]): `view.table`, `ctl.invoke`. A piece
     /// shown as a field of its item's form is drawn by the form's view.
     pub draws: &'static str,
+}
+
+impl ComponentInfo {
+    /// Whether it is a fallback: it shows data only as "any file" or "any
+    /// structured value" ([`Takes::anything`]), and is made for none in
+    /// particular. A fallback is always there to choose, but is never a
+    /// reason to ask which component shows a piece.
+    pub fn fallback(&self) -> bool {
+        !self.takes.is_empty() && self.takes.iter().all(|takes| takes.anything())
+    }
 }
 
 /// What a form's field shows while empty.

@@ -1,0 +1,17 @@
+# The default is wrong: a brief is written at length.
+kind = "component_choice"
+
+[piece]
+project_type = "product"
+project = "desk-lamp"
+about = "A 3D-printed desk lamp with a jointed arm."
+kind = "product"
+kind_about = "The lamp as a whole."
+name = "brief"
+description = "The product brief: who it is for, what it must do, what it must cost, written in full."
+data = { type = "long_text" }
+samples = []
+siblings = ["name", "version", "target_cost"]
+
+[expect]
+component = "text.doc"

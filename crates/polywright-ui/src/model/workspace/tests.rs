@@ -77,3 +77,35 @@ fn new_content_from_a_later_workspace_is_marked_changed_until_seen() {
     workspace.loaded(manifest(Vec::new()));
     assert!(workspace.fresh.is_empty());
 }
+
+fn undecided(kind: &str, panels: &[&str]) -> polywright_core::worker::UndecidedKind {
+    polywright_core::worker::UndecidedKind {
+        kind: kind.to_string(),
+        name: kind.to_uppercase(),
+        pieces: vec!["text".to_string()],
+        panels: panels.iter().map(ToString::to_string).collect(),
+    }
+}
+
+#[test]
+fn the_kinds_to_choose_for_are_kept_by_the_panels_that_show_them() {
+    let mut workspace = Workspace::default();
+    workspace.deciding.insert("beat".to_string());
+    workspace.undecided(vec![
+        undecided("beat", &["beat", "story"]),
+        undecided("frame", &["story"]),
+    ]);
+    // The worker's word ends whatever was being chosen.
+    assert!(workspace.deciding.is_empty());
+    let kinds = |panel: &str| -> Vec<String> {
+        let found = workspace.undecided_in(panel);
+        found.into_iter().map(|kind| kind.kind.clone()).collect()
+    };
+    assert_eq!(kinds("beat"), ["beat"]);
+    assert_eq!(kinds("story"), ["beat", "frame"]);
+    assert_eq!(kinds("todos"), Vec::<String>::new());
+
+    workspace.deciding.insert("beat".to_string());
+    workspace.worker_stopped();
+    assert!(workspace.deciding.is_empty());
+}

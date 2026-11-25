@@ -308,6 +308,7 @@ design = ["alpha"]
 vision = ["alpha"]
 fast = ["alpha"]
 chat = ["gamma", "beta"]
+decide = ["alpha"]
 "#,
     )
     .unwrap()

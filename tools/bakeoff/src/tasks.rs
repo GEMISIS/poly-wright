@@ -4,11 +4,20 @@
 //! what is attached (project files with line numbers, images, a fixture
 //! crate), the answer key a judge matches against, and the rubric a judge
 //! scores 0-10 per criterion.
+//!
+//! A `component_choice` task (the `decide` role) has no prompt of its own:
+//! it describes one piece of a kind (`[piece]`) and the component expected
+//! for it (`[expect]`), and its system prompt and question are the ones the
+//! app sends ([`panel_spec::arrange::decision`],
+//! [`panel_spec::arrange::context::decision_text`]), made when it loads.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
+use panel_spec::arrange::context::{Question, decision_text};
+use panel_spec::arrange::{ArrangeKind, check, decision};
+use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -32,6 +41,9 @@ pub enum Kind {
     /// Hold a tool-calling conversation; objective: the right tools with the
     /// right arguments.
     ToolChat,
+    /// Choose the component that shows one piece of a kind; objective: the
+    /// expected component, with the expected options.
+    ComponentChoice,
 }
 
 impl Kind {
@@ -51,6 +63,7 @@ impl Kind {
             Kind::CodeQuestion | Kind::CodeReport => 600,
             Kind::VisionDefects => 500,
             Kind::ToolChat => 300,
+            Kind::ComponentChoice => 80,
         }
     }
 }
@@ -102,6 +115,70 @@ pub struct ScriptStep {
     pub result: String,
 }
 
+/// The piece a `component_choice` task asks about, as the app would know
+/// it when it asks.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PieceCase {
+    /// The sort of project it is drawn from (`game`, `research`), so the
+    /// set can be held to a spread of them.
+    pub project_type: String,
+    /// The project's name.
+    pub project: String,
+    /// What the project is, in a sentence.
+    #[serde(default)]
+    pub about: String,
+    /// The kind the piece is of.
+    pub kind: String,
+    /// What the kind is.
+    #[serde(default)]
+    pub kind_about: String,
+    /// The piece's name.
+    pub name: String,
+    /// What the piece is.
+    #[serde(default)]
+    pub description: String,
+    /// The shape of its data.
+    pub data: DataType,
+    /// Values items hold for it; the app's bounds are applied to them.
+    #[serde(default)]
+    pub samples: Vec<String>,
+    /// The kind's other pieces, by name.
+    #[serde(default)]
+    pub siblings: Vec<String>,
+}
+
+impl PieceCase {
+    /// The question the app would ask about it.
+    pub fn question(&self) -> String {
+        let piece = Piece::new(&self.name, self.data.clone(), PieceSource::Field)
+            .described(&self.description);
+        let others = self
+            .siblings
+            .iter()
+            .map(|name| Piece::new(name, DataType::ShortText, PieceSource::Field));
+        let kind = ArrangeKind {
+            id: self.kind.clone(),
+            name: self.kind.clone(),
+            description: self.kind_about.clone(),
+            items: None,
+            pieces: others.chain([piece.clone()]).collect(),
+        };
+        let samples: Vec<String> = self
+            .samples
+            .iter()
+            .take(decision::SAMPLES)
+            .map(|sample| decision::sample(sample))
+            .collect();
+        decision_text(&Question {
+            project: &self.project,
+            about: &self.about,
+            kind: &kind,
+            piece: &piece,
+            samples: &samples,
+        })
+    }
+}
+
 /// One task.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Task {
@@ -120,7 +197,9 @@ pub struct Task {
     /// the prompt.
     #[serde(default)]
     pub history: Vec<Value>,
-    /// The user's prompt.
+    /// The user's prompt. A `component_choice` task's is made from its
+    /// `piece`.
+    #[serde(default)]
     pub prompt: String,
     /// Project files attached with line numbers, relative to the repo root.
     #[serde(default)]
@@ -152,6 +231,13 @@ pub struct Task {
     /// The completion's token cap.
     #[serde(default = "default_max_tokens")]
     pub max_tokens: u32,
+    /// The piece asked about (`component_choice`).
+    #[serde(default)]
+    pub piece: Option<PieceCase>,
+    /// The component expected for the piece, with the options that must be
+    /// set (`component_choice`).
+    #[serde(default)]
+    pub expect: Option<Shown>,
 }
 
 /// 1.0.
@@ -176,7 +262,39 @@ impl Task {
         task.role = role.to_owned();
         task.id = id.to_owned();
         task.check()?;
+        if let Some(piece) = &task.piece {
+            task.system = Some(decision::INSTRUCTIONS.to_owned());
+            task.prompt = piece.question();
+            task.max_tokens = task.max_tokens.min(decision::MAX_TOKENS);
+        }
+        if task.prompt.trim().is_empty() {
+            bail!("a task needs a `prompt`");
+        }
         Ok(task)
+    }
+
+    /// The data and the expected choice of a `component_choice` task.
+    pub fn choice(&self) -> Option<(&DataType, &Shown)> {
+        Some((&self.piece.as_ref()?.data, self.expect.as_ref()?))
+    }
+
+    /// What a `component_choice` task must have: a piece the app would ask
+    /// about (more than one component is made for it, [`decision::asked`])
+    /// and an expected choice that is one of its candidates.
+    fn check_choice(&self) -> Result<()> {
+        let Some((data, expect)) = self.choice() else {
+            bail!("a component_choice task needs `[piece]` and `[expect]`");
+        };
+        if !decision::asked(data) {
+            bail!(
+                "one component is made for a {}: the app takes it and never asks",
+                data.said()
+            );
+        }
+        if let Err(why) = check(data, expect) {
+            bail!("`expect` is no valid choice: {why}");
+        }
+        Ok(())
     }
 
     /// What a task of its kind must have.
@@ -185,6 +303,10 @@ impl Task {
             bail!("`objective_weight` must be within 0..=1");
         }
         match self.kind {
+            Kind::ComponentChoice => self.check_choice(),
+            _ if self.piece.is_some() || self.expect.is_some() => {
+                bail!("only a component_choice task has `[piece]` and `[expect]`")
+            }
             Kind::CargoFix if self.fixture.is_none() => bail!("a cargo_fix task needs `fixture`"),
             Kind::ToolChat if self.tools.is_empty() || self.script.is_empty() => {
                 bail!("a tool_chat task needs `tools` and `script`")
@@ -322,6 +444,144 @@ mod tests {
         assert_eq!(task.max_tokens, 8192);
         assert!((task.rubric_weight() - 1.0).abs() < 1e-9);
         assert!(Kind::PlanReview.keyed() && !Kind::CodeReport.keyed());
+    }
+
+    /// A `component_choice` task about a long text, expecting `expect`.
+    fn choice_task(data: &str, expect: &str) -> Result<Task> {
+        let text = format!(
+            "kind = \"component_choice\"\n[piece]\nproject_type = \"movie\"\n\
+             project = \"demo\"\nabout = \"A film\"\nkind = \"beat\"\nname = \"screenplay\"\n\
+             description = \"The scene\"\ndata = {data}\n\
+             samples = [\"one\", \"two\", \"three\", \"four\"]\nsiblings = [\"name\"]\n{expect}"
+        );
+        Task::parse(&text, "decide", "decide/t")
+    }
+
+    #[test]
+    fn a_component_choice_asks_the_apps_question() {
+        let long = "{ type = \"long_text\" }";
+        let expect = "[expect]\ncomponent = \"text.doc\"\noptions = { format = \"screenplay\" }\n";
+        let task = choice_task(long, expect).unwrap();
+        assert_eq!(task.system.as_deref(), Some(decision::INSTRUCTIONS));
+        assert_eq!(task.max_tokens, decision::MAX_TOKENS);
+        assert!(!task.judged());
+        assert!(
+            task.prompt
+                .starts_with("project: demo. A film.\nkind: beat.\npiece: screenplay (long text)"),
+            "{}",
+            task.prompt
+        );
+        // The app's bound on samples, and the candidates as the catalog says.
+        assert!(task.prompt.contains("- three") && !task.prompt.contains("- four"));
+        assert!(task.prompt.contains("sibling pieces: name\n"));
+        assert!(task.prompt.contains("- text.doc: "));
+        let (data, expected) = task.choice().unwrap();
+        assert_eq!(*data, DataType::LongText);
+        assert_eq!(expected.component, "text.doc");
+        assert_eq!(expected.options["format"], "screenplay");
+        assert_eq!(Kind::ComponentChoice.expected_output_tokens(), 80);
+    }
+
+    #[test]
+    fn a_component_choice_needs_a_piece_worth_asking_about_and_a_valid_key() {
+        let long = "{ type = \"long_text\" }";
+        let error = |result: Result<Task>| result.unwrap_err().to_string();
+        assert!(error(choice_task(long, "")).contains("needs `[piece]` and `[expect]`"));
+        assert!(
+            error(Task::parse(
+                "kind = \"component_choice\"\n[expect]\ncomponent = \"text.doc\"\n",
+                "decide",
+                "t"
+            ))
+            .contains("needs `[piece]` and `[expect]`")
+        );
+        let toggle = choice_task(
+            "{ type = \"toggle\" }",
+            "[expect]\ncomponent = \"toggle\"\n",
+        );
+        assert!(error(toggle).contains("never asks"));
+        let wrong = choice_task(long, "[expect]\ncomponent = \"image\"\n");
+        assert!(error(wrong).contains("`expect` is no valid choice"));
+        let stray = Task::parse(
+            "kind = \"code_report\"\nprompt = \"x\"\n[expect]\ncomponent = \"image\"\n",
+            "fast",
+            "t",
+        );
+        assert!(error(stray).contains("only a component_choice task"));
+        let empty = Task::parse("kind = \"code_report\"\n", "fast", "t");
+        assert!(error(empty).contains("needs a `prompt`"));
+    }
+
+    /// Pieces that were in the set until the app stopped asking about
+    /// them: one component is made for each, beside the plain file view,
+    /// so it is taken with no call. Each with the component it gets.
+    const NEVER_ASKED: [(&str, &str, &str); 4] = [
+        (
+            "a game character's palette, one picture of swatches",
+            "image/png",
+            "image",
+        ),
+        ("a film's storyboard frame", "image/*", "image"),
+        ("a song's demo recording", "audio/*", "audio"),
+        ("a lesson's recording", "video/*", "video"),
+    ];
+
+    #[test]
+    fn a_piece_one_component_is_made_for_is_no_task_and_gets_that_component() {
+        for (what, accepts, component) in NEVER_ASKED {
+            let data = format!("{{ type = \"file\", accepts = [\"{accepts}\"], many = false }}");
+            let expect = format!("[expect]\ncomponent = \"{component}\"\n");
+            let refused = choice_task(&data, &expect).unwrap_err().to_string();
+            assert!(refused.contains("never asks"), "{what}: {refused}");
+            let shape = DataType::File {
+                accepts: vec![accepts.to_owned()],
+                many: false,
+                contract: None,
+                spec: Map::new(),
+            };
+            assert!(!decision::asked(&shape), "{what}");
+            assert_eq!(decision::general(&shape).component, component, "{what}");
+        }
+    }
+
+    #[test]
+    fn the_decide_set_is_spread_over_project_types_and_answers() {
+        let tasks = load_role(&crate::tool_dir().join("tasks"), "decide").unwrap();
+        assert!(tasks.len() >= 24, "{} tasks", tasks.len());
+        let mut types = std::collections::BTreeSet::new();
+        let mut components = std::collections::BTreeSet::new();
+        let mut general = 0;
+        let mut with_options = 0;
+        for task in &tasks {
+            assert_eq!(task.kind, Kind::ComponentChoice, "{}", task.id);
+            let piece = task.piece.as_ref().unwrap();
+            let (data, expect) = task.choice().unwrap();
+            types.insert(piece.project_type.clone());
+            components.insert(expect.component.clone());
+            general += usize::from(*expect == decision::general(data));
+            with_options += usize::from(!expect.options.is_empty());
+            assert!(!piece.description.is_empty(), "{}", task.id);
+            assert!(task.prompt.len() < 4000, "{}", task.id);
+        }
+        for wanted in [
+            "game", "movie", "music", "writing", "research", "software", "course", "product",
+        ] {
+            assert!(types.contains(wanted), "no {wanted} piece");
+        }
+        // The general component is right for some and wrong for most, so a
+        // model that always answers with the first candidate scores low.
+        assert!(general >= 6 && general * 2 < tasks.len(), "{general}");
+        assert!(with_options >= 6, "{with_options}");
+        for wanted in [
+            "text.area",
+            "text.doc",
+            "text.code",
+            "text.diagram",
+            "image.frames",
+            "image.tiles",
+        ] {
+            assert!(components.contains(wanted), "no piece expects {wanted}");
+        }
     }
 
     #[test]

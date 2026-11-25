@@ -6,7 +6,9 @@ use std::path::{Component, Path};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use panel_spec::arrange::decision;
 use panel_spec::model::{KindInfo, MemoryModel};
+use panel_spec::piece::{DataType, Shown};
 use panel_spec::shape::Shape;
 use serde_json::{Map, Value};
 
@@ -494,6 +496,47 @@ pub fn check_code_report(answer: &str) -> Objective {
     ))
 }
 
+/// Check an answer to "which component shows this piece" as the app reads
+/// it ([`decision::read`]): 1 for the expected component with every
+/// expected option, 0.5 for the component with an option missing or
+/// different, 0 for another component. An answer the app could not use
+/// (it would fall back to the general component) is a failure.
+pub fn check_component_choice(answer: &str, data: &DataType, expect: &Shown) -> Objective {
+    let chosen = match decision::read(data, answer) {
+        Ok(chosen) => chosen.shown,
+        Err(why) => return Objective::miss(format!("not a usable choice: {why}")),
+    };
+    if chosen.component != expect.component {
+        return Objective::pass_fail(
+            false,
+            format!("chose {}, expected {}", chosen.component, expect.component),
+        );
+    }
+    let missed: Vec<String> = expect
+        .options
+        .iter()
+        .filter(|(name, want)| {
+            !chosen
+                .options
+                .get(*name)
+                .is_some_and(|got| loosely_equal(want, got))
+        })
+        .map(|(name, want)| format!("{name}: {want}"))
+        .collect();
+    if missed.is_empty() {
+        return Objective::pass_fail(true, format!("chose {}", chosen.component));
+    }
+    Objective {
+        score: 0.5,
+        failure: None,
+        detail: format!(
+            "chose {}, without the expected {}",
+            chosen.component,
+            missed.join(", ")
+        ),
+    }
+}
+
 /// Whether a call of `name` with `args` is `step`: the same tool, and
 /// every argument the step expects, equal (strings compared trimmed and
 /// case-insensitively).
@@ -521,6 +564,54 @@ fn loosely_equal(want: &Value, got: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_component_choice_scores_the_component_then_its_options() {
+        let expect = Shown {
+            component: "text.doc".into(),
+            options: json!({"format": "screenplay"})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        };
+        let score = |answer: &str| check_component_choice(answer, &DataType::LongText, &expect);
+        let exact = score(
+            "```json\n{\"component\": \"text.doc\", \"options\": {\"format\": \"screenplay\"}, \"hint\": \"Write it\"}\n```",
+        );
+        assert_eq!((exact.score, exact.failure.clone()), (1.0, None));
+        assert_eq!(exact.detail, "chose text.doc");
+        for half in [
+            r#"{"component": "text.doc"}"#,
+            r#"{"component": "text.doc", "options": {"format": "markdown"}}"#,
+        ] {
+            let found = score(half);
+            assert_eq!((found.score, found.failure.clone()), (0.5, None), "{half}");
+            assert!(
+                found.detail.contains("format: \"screenplay\""),
+                "{}",
+                found.detail
+            );
+        }
+        let other = score(r#"{"component": "text.area"}"#);
+        assert_eq!((other.score, other.failure.clone()), (0.0, None));
+        assert_eq!(other.detail, "chose text.area, expected text.doc");
+        for unusable in ["text.doc", r#"{"component": "image"}"#] {
+            let found = score(unusable);
+            assert_eq!(found.score, 0.0);
+            assert!(found.failure.unwrap().starts_with("not a usable choice: "));
+        }
+        // With no option expected, the component alone is the whole score.
+        let plain = Shown {
+            component: "text.code".into(),
+            options: Map::new(),
+        };
+        let found = check_component_choice(
+            r#"{"component": "text.code", "options": {"language": "sh"}}"#,
+            &DataType::LongText,
+            &plain,
+        );
+        assert_eq!(found.score, 1.0);
+    }
 
     #[test]
     fn files_are_found_by_info_string_or_heading() {

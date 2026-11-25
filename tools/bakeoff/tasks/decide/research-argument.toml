@@ -1,0 +1,17 @@
+# The default is wrong: an argument is written at length.
+kind = "component_choice"
+
+[piece]
+project_type = "research"
+project = "sleep-and-memory"
+about = "A literature review and analysis of sleep and memory consolidation."
+kind = "finding"
+kind_about = "One claim the review makes, with its support."
+name = "argument"
+description = "Why the claim holds, written out in full with the evidence weighed."
+data = { type = "long_text" }
+samples = []
+siblings = ["claim", "strength", "sources", "year"]
+
+[expect]
+component = "text.doc"

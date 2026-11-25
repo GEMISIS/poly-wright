@@ -253,6 +253,8 @@ pub struct ChatState {
     requests: Requests,
     /// The panel proposals.
     proposals: super::panel_proposals::Proposals,
+    /// The kinds with pieces nobody chose a component for.
+    undecided: super::shown::Undecided,
     /// A model request asked for a key: the next line is it.
     pending_key: Option<KeyFor>,
     /// Whether the input is a terminal, which keys are never read from.
@@ -322,6 +324,10 @@ impl ChatState {
             }
             Event::Proposal(event) => {
                 let said = self.proposals.apply(event);
+                self.block(said)
+            }
+            Event::Undecided(kinds) => {
+                let said = self.undecided.apply(kinds);
                 self.block(said)
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
@@ -922,6 +928,10 @@ impl ChatState {
             }
             Input::Continue => {
                 let act = self.creation.continued();
+                self.act(act)
+            }
+            Input::Decide(which) => {
+                let act = self.undecided.decide(&which);
                 self.act(act)
             }
             Input::Panel(words) => {

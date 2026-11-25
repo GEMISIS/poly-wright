@@ -1,0 +1,17 @@
+# The default is wrong: lyrics are written at length and reread.
+kind = "component_choice"
+
+[piece]
+project_type = "music"
+project = "night-drive"
+about = "An EP of five synth-pop songs."
+kind = "song"
+kind_about = "One song of the EP."
+name = "lyrics"
+description = "The full lyrics, verse by verse."
+data = { type = "long_text" }
+samples = []
+siblings = ["title", "key", "tempo", "mood", "demo"]
+
+[expect]
+component = "text.doc"

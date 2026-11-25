@@ -1,0 +1,17 @@
+# The default is wrong: a chapter is prose written at length.
+kind = "component_choice"
+
+[piece]
+project_type = "writing"
+project = "salt-road"
+about = "A historical novel set on a medieval trade route."
+kind = "chapter"
+kind_about = "One chapter of the novel."
+name = "text"
+description = "The chapter's prose."
+data = { type = "long_text" }
+samples = []
+siblings = ["title", "number", "point_of_view", "synopsis", "status"]
+
+[expect]
+component = "text.doc"

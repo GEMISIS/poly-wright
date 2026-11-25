@@ -1,0 +1,18 @@
+# The default is wrong: a config is code, in a named language.
+kind = "component_choice"
+
+[piece]
+project_type = "software"
+project = "ledger-api"
+about = "A small bookkeeping web service with a REST API."
+kind = "environment"
+kind_about = "Somewhere the service is deployed."
+name = "config"
+description = "The deployment config, in YAML."
+data = { type = "long_text" }
+samples = ["replicas: 2\nenv:\n  LEDGER_DB: postgres://ledger\n  LOG_LEVEL: info"]
+siblings = ["name", "region", "url"]
+
+[expect]
+component = "text.code"
+options = { language = "yaml" }

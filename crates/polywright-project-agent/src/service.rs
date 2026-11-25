@@ -194,6 +194,9 @@ pub(crate) struct Service {
     pub(crate) catalog: AgentCatalog,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
+    /// The kinds with pieces nobody chose a component for, as the UI was
+    /// last told ([`Service::say_undecided`]).
+    pub(crate) undecided: Mutex<Vec<polywright_core::worker::UndecidedKind>>,
     /// Jobs in flight.
     pub(crate) busy: Arc<AtomicUsize>,
     /// What agents did, for the pace the UI shows.
@@ -347,6 +350,7 @@ impl Service {
             catalog: parts.catalog,
             runtime,
             events,
+            undecided: Mutex::default(),
             busy,
             actions,
             closing: AtomicBool::new(false),
@@ -584,6 +588,9 @@ impl Service {
                 self.start_panels();
             }
             Command::ReadWorkspace => self.load_workspace(),
+            Command::DecideKind(kind) => {
+                self.spawn(Box::new(move |service| service.decide_command(&kind)));
+            }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
             Command::RenameView { view, title } => self.rename_view(&view, &title),
@@ -887,6 +894,8 @@ impl Service {
             Ok(workspace) => self.emit(Event::Workspace(workspace)),
             Err(error) => self.warn(format!("Could not read the workspace: {error}")),
         }
+        // Listed for the panels' menus; nothing is chosen on a load.
+        self.say_undecided(false);
     }
 
     /// AcceptView (`accept`) or RemoveView.

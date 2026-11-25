@@ -1,0 +1,17 @@
+# The default is right: a line or two.
+kind = "component_choice"
+
+[piece]
+project_type = "music"
+project = "night-drive"
+about = "An EP of five synth-pop songs."
+kind = "song"
+kind_about = "One song of the EP."
+name = "mood"
+description = "The feel of the song in a line or two, for whoever mixes it."
+data = { type = "long_text" }
+samples = ["Late, wet streets. Warm pads under a dry snare."]
+siblings = ["title", "key", "tempo", "lyrics", "demo"]
+
+[expect]
+component = "text.area"

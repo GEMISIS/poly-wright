@@ -126,3 +126,13 @@ chat = [
     "qwen/qwen3.8-max-prime",
     "meta/muse-spark-1.3",
 ]
+# Choosing the component that shows one piece of a kind: one narrow question,
+# a small JSON answer, no judge. Cheap, quick models only.
+decide = [
+    "anthropic/claude-haiku-5.5",
+    "openai/gpt-6-luna",
+    "openai/gpt-6.1-terra",
+    "moonshotai/kimi-k3",
+    "deepseek/deepseek-v4.1-flash",
+    "meta/muse-spark-1.3",
+]

@@ -43,6 +43,7 @@ pub mod keyboard;
 pub mod panel_proposals;
 pub mod render;
 pub mod reply;
+pub mod shown;
 pub mod state;
 
 use std::collections::VecDeque;

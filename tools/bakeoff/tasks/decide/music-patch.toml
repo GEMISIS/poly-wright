@@ -1,0 +1,18 @@
+# The default is wrong: JSON a synth loads is code.
+kind = "component_choice"
+
+[piece]
+project_type = "music"
+project = "night-drive"
+about = "An EP of five synth-pop songs."
+kind = "sound"
+kind_about = "One synth sound used across the songs."
+name = "patch"
+description = "The patch as the JSON the synth loads."
+data = { type = "long_text" }
+samples = ["{\"osc\": [{\"wave\": \"saw\", \"detune\": 7}], \"filter\": {\"cutoff\": 1800, \"resonance\": 0.3}}"]
+siblings = ["name", "used_in", "preview"]
+
+[expect]
+component = "text.code"
+options = { language = "json" }
