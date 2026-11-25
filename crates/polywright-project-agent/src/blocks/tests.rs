@@ -12,6 +12,8 @@ use super::*;
 const IMAGE: &str = "polywright-make-image";
 const SPRITE: &str = "polywright-make-sprite";
 const CHECK: &str = "polywright-check";
+const TEXT: &str = "polywright-make-text";
+const CODE: &str = "polywright-make-code";
 
 /// A Leviath that keeps blueprints.
 fn leviath() -> FakeBackend {
@@ -155,26 +157,27 @@ fn missing_blocks_are_installed_once_and_then_left_alone() {
     let mut settings = UserSettings::default();
     let first = ensure(&backend, &models, &mut settings);
     let ids: Vec<&str> = first.iter().map(|block| block.id).collect();
-    assert_eq!(ids, [MAKE_IMAGE_ID, MAKE_SPRITE_ID, CHECK_ID]);
+    let every: Vec<&str> = blocks::all().iter().map(|block| block.id).collect();
+    assert_eq!(ids, every);
+    assert_eq!(ids[..3], [MAKE_IMAGE_ID, MAKE_SPRITE_ID, CHECK_ID]);
     let want = |id: &str| rendered(id, &models).digest;
     assert_eq!(
-        digests(&first),
+        digests(&first)[..3],
         [
             (IMAGE.to_string(), want(MAKE_IMAGE_ID)),
             (SPRITE.to_string(), want(MAKE_SPRITE_ID)),
             (CHECK.to_string(), want(CHECK_ID)),
         ]
     );
-    assert_eq!(
-        writes(&backend),
-        [
-            format!("install {IMAGE}"),
-            format!("install {SPRITE}"),
-            format!("install {CHECK}")
-        ]
-    );
+    // The blocks this machine renders: it makes pictures, and the blocks
+    // that write text and code need no media model. It makes no sound and
+    // no video, so those blocks are not installed.
+    let names = [IMAGE, SPRITE, CHECK, TEXT, CODE]
+        .map(str::to_string)
+        .to_vec();
+    let installs: Vec<String> = names.iter().map(|name| format!("install {name}")).collect();
+    assert_eq!(writes(&backend), installs);
     // Every block is asked about by name, in one read.
-    let names = vec![IMAGE.to_string(), SPRITE.to_string(), CHECK.to_string()];
     assert!(
         backend
             .calls()
@@ -191,7 +194,7 @@ fn missing_blocks_are_installed_once_and_then_left_alone() {
     let before = settings.clone();
     let again = ensure(&backend, &models, &mut settings);
     assert_eq!(digests(&again), digests(&first));
-    assert_eq!(writes(&backend).len(), 3);
+    assert_eq!(writes(&backend), installs);
     assert_eq!(settings, before);
 }
 
@@ -232,10 +235,23 @@ fn a_block_no_connected_model_can_make_is_left_out_and_the_rest_installed() {
         [
             "make-image: no image/* for illustration",
             "make-sprite: no image/* for sprite",
-            "check: ready"
+            "check: ready",
+            "make-text: ready",
+            "make-video: no video/* for video",
+            "make-music: no audio/* for music",
+            "make-speech: no audio/* for speech",
+            "make-sound: no audio/* for sound_effect",
+            "make-code: ready",
         ]
     );
-    assert_eq!(writes(&backend), [format!("install {CHECK}")]);
+    assert_eq!(
+        writes(&backend),
+        [
+            format!("install {CHECK}"),
+            format!("install {TEXT}"),
+            format!("install {CODE}")
+        ]
+    );
 }
 
 /// A provider connected later changes what the machine renders: the copy
@@ -251,7 +267,7 @@ fn polywright_s_own_copy_follows_the_machine_without_asking() {
     let old = blueprints::short(&digests(&first)[0].1).to_string();
     let old_sprite = blueprints::short(&digests(&first)[1].1).to_string();
     assert_eq!(
-        writes(&backend).split_off(3),
+        writes(&backend).split_off(5),
         [
             format!("update {IMAGE}@{old}"),
             format!("update {SPRITE}@{old_sprite}")
@@ -325,7 +341,7 @@ fn a_leviath_that_keeps_no_blueprints_or_cannot_be_read_installs_nothing() {
         Vec::new(),
     );
     let ensured = ensure(&old, &models, &mut UserSettings::default());
-    assert_eq!(ensured.len(), 3);
+    assert_eq!(ensured.len(), blocks::all().len());
     for block in &ensured {
         assert_eq!(block.copy, BlockCopy::Failed(NO_BLUEPRINTS.to_string()));
     }

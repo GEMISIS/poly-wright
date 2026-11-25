@@ -746,23 +746,30 @@ async fn a_listed_file_needs_its_own_region_and_gets_its_input_s() {
     assert_eq!(check_launch(&request, &graph, &env).await, Ok(()));
 }
 
-/// A machine with one connected picture maker, which every block renders
-/// on.
-fn picture_machine() -> polywright_core::capability::lookup::ModelSnapshot {
+/// A machine every block renders on: a connected maker of pictures, of
+/// music, of speech, of video and of sound effects, each of one provider.
+fn studio_machine() -> polywright_core::capability::lookup::ModelSnapshot {
     use polywright_core::capability::lookup::ModelSnapshot;
     use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
+    let maker = |model: &str, makes: &str| ModelInfo {
+        provider: "meta".to_string(),
+        model: model.to_string(),
+        display_name: None,
+        input_types: vec!["text/*".to_string(), "image/*".to_string()],
+        output_types: vec![makes.to_string()],
+        supports_tools: false,
+        context_window: None,
+        configured: true,
+        pricing: None,
+    };
     ModelSnapshot {
-        models: vec![ModelInfo {
-            provider: "meta".to_string(),
-            model: "muse-image-1.0".to_string(),
-            display_name: None,
-            input_types: vec!["text/*".to_string(), "image/*".to_string()],
-            output_types: vec!["image/*".to_string()],
-            supports_tools: false,
-            context_window: None,
-            configured: true,
-            pricing: None,
-        }],
+        models: vec![
+            maker("muse-image-1.0", "image/*"),
+            maker("lyria-3", "audio/*"),
+            maker("gpt-6-mini-tts", "audio/*"),
+            maker("sound-maker-1", "audio/*"),
+            maker("veo-4", "video/*"),
+        ],
         providers: vec![ProviderInfo {
             id: "meta".to_string(),
             name: "Meta".to_string(),
@@ -779,7 +786,7 @@ fn picture_machine() -> polywright_core::capability::lookup::ModelSnapshot {
 fn block(id: &str) -> ShippedBlueprint {
     let block = polywright_agents::blocks::block(id).expect("a block");
     block
-        .shipped(&picture_machine(), VERSION)
+        .shipped(&studio_machine(), VERSION)
         .expect("it renders")
 }
 
@@ -793,12 +800,14 @@ fn block_start(shipped: &ShippedBlueprint, workdir: &Path) -> TaskRequest {
         "spec",
         "note",
         "criteria",
+        "format",
         "model",
     ]
     .into_iter()
     .filter(|name| declared.contains(*name))
     .map(|name| match name {
         "model" => (name.to_string(), "muse-image-1.0".to_string()),
+        "format" => (name.to_string(), "markdown".to_string()),
         name => (name.to_string(), format!("the {name} input")),
     })
     .collect();
@@ -836,7 +845,7 @@ fn every_block_resolves_as_leviath_reads_its_manifest() {
     let mut refused = Vec::new();
     for block in polywright_agents::blocks::all() {
         let shipped = block
-            .shipped(&picture_machine(), VERSION)
+            .shipped(&studio_machine(), VERSION)
             .expect("it renders");
         let file: toml::Table = toml::from_str(&shipped.manifest).expect("valid TOML");
         let head = file["blueprint"].as_table().expect("a [blueprint] table");
@@ -850,6 +859,61 @@ fn every_block_resolves_as_leviath_reads_its_manifest() {
         }
     }
     assert!(refused.is_empty(), "{}", refused.join("\n\n"));
+}
+
+/// The video block takes its frames as attachments, in order, and as
+/// paths; PolyWright places each listed file in the region its input binds,
+/// so the frames land in `frames` and a reference picture never does. Its
+/// length is a whole number of seconds, at least one.
+#[test]
+fn the_video_block_starts_with_its_frames_placed_in_their_own_region() {
+    use polywright_agents::blocks::MAKE_VIDEO_ID;
+    use polywright_backend::{AttachmentContent, TaskInput};
+    let workdir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(workdir.path().join("art")).unwrap();
+    for name in ["open.png", "close.png", "mira.png", "late.png"] {
+        std::fs::write(workdir.path().join("art").join(name), PNG).unwrap();
+    }
+    let env = OfflineEnv::new(workdir.path());
+    let video = block(MAKE_VIDEO_ID);
+    let attached = |name: &str| TaskAttachment {
+        name: name.to_string(),
+        content: AttachmentContent::Path(format!("art/{name}")),
+        mime: "image/png".to_string(),
+        sha256: None,
+        region: None,
+        caption: None,
+    };
+    let mut request = block_start(&video, workdir.path());
+    request.attachments = vec![
+        attached("open.png"),
+        attached("close.png"),
+        attached("mira.png"),
+    ];
+    request.inputs = vec![
+        TaskInput::new("frames", InputValue::files(&["open.png", "close.png"])),
+        TaskInput::new("references", InputValue::files(&["mira.png"])),
+        TaskInput::new(
+            "frame_paths",
+            InputValue::List(vec![InputValue::Path("art/late.png".to_string())]),
+        ),
+        TaskInput::new("seconds", InputValue::Int(6)),
+    ];
+    let regions: BTreeMap<String, String> = polywright_core::graph_inputs::typed(&video.graph)
+        .iter()
+        .filter_map(|input| Some((input.name.clone(), input.region()?.to_string())))
+        .collect();
+    place_listed_files(&request.inputs, &regions, &mut request.attachments);
+    let placed: Vec<Option<&str>> = request
+        .attachments
+        .iter()
+        .map(|attachment| attachment.region.as_deref())
+        .collect();
+    assert_eq!(placed, [Some("frames"), Some("frames"), Some("references")]);
+    assert_eq!(check_launch_now(&request, &video.graph, &env), Ok(()));
+    request.inputs[3].value = InputValue::Int(0);
+    let refusal = check_launch_now(&request, &video.graph, &env).unwrap_err();
+    assert!(refusal.contains("inputs.seconds"), "{refusal}");
 }
 
 /// A blueprint whose fan-out stage hands each item to an installed block.
