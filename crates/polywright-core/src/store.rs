@@ -510,7 +510,7 @@ impl StateStore for FsStateStore {
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
         self.require()?;
         let path = self.record_path(AGENTS_DIR, id, SPECIALIST_EXTENSION)?;
-        let own = self.agent_manifest_path(id)?;
+        let own = path.with_extension("").join(AGENT_MANIFEST_FILE);
         for path in [path, own] {
             match std::fs::remove_file(&path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

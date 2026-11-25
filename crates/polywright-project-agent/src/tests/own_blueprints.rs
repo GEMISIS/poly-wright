@@ -368,6 +368,21 @@ fn a_blueprint_refused_every_time_ends_in_a_report_of_each_answer() {
     h.stop();
 }
 
+#[test]
+fn a_blueprint_that_can_t_be_kept_saves_nothing_and_says_so() {
+    let (mut h, _, task, prefix) = asked(creating(asking()));
+    h.rig.store.fail.set("save_agent_manifest");
+    answers(&h, &task, &checker(&prefix, &manifest(&prefix)));
+    let (text, is_error) = result(&mut h);
+    assert!(is_error, "{text}");
+    assert!(
+        text.starts_with("Could not save the new specialist: "),
+        "{text}"
+    );
+    assert_eq!(hookups(&h), Vec::new());
+    h.stop();
+}
+
 /// The story's shot, with a poster beside its frame.
 fn with_poster(rig: &Rig) {
     let mut shot: KindDef = story_kinds().remove(2);
@@ -384,10 +399,33 @@ fn an_agent_that_makes_two_pieces_a_block_each_makes_gets_a_blueprint_of_its_own
         json!([{"kind": "shot", "slot": "frame"}, {"kind": "shot", "slot": "poster"}]);
     let rig = creating(args);
     with_poster(&rig);
+    // The project already has an agent with a blueprint of its own.
+    let sketcher = format!("{OURS}sketcher");
+    let helper = Hookup::new(
+        "sketcher",
+        "Sketcher",
+        &sketcher,
+        super::kinds::kind("shot"),
+    );
+    rig.store.inner.save_hookup(&helper).unwrap();
+    let helper = manifest(OURS).replace(&format!("{OURS}{AGENT}"), &sketcher);
+    rig.store
+        .inner
+        .save_agent_manifest("sketcher", &helper)
+        .unwrap();
     let (mut h, _, task, prefix) = asked(rig);
-    // The maker sets it up, told it needs a blueprint.
+    // The maker sets it up, told it needs a blueprint, and which agents a
+    // stage may hand work to.
     let request = h.rig.backend.started_task(&task);
     assert_eq!(request.specialist, "agent-maker");
+    let agents = &request.context[2].1;
+    assert!(
+        agents.ends_with(&format!(
+            "Agents with blueprints of their own, which a stage may hand work to by these names: \
+             {sketcher}."
+        )),
+        "{agents}"
+    );
     assert!(
         request.instructions.contains(
             "It makes: shot.frame and shot.poster, on the item it is started on. One block hands \

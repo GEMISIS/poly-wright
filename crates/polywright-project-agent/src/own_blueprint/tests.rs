@@ -460,3 +460,30 @@ fn on_a_leviath_that_keeps_no_blueprints_a_run_is_sent_as_it_was_read() {
     assert_eq!(sent, request);
     assert_eq!(unit.rig.backend.inner.installed_blueprints(), Vec::new());
 }
+
+#[test]
+fn a_machine_that_can_t_be_read_or_a_worker_that_is_none_installs_nothing() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.backend.inner.keep_blueprints();
+    let unavailable = BackendError::Transport("offline".to_owned());
+    rig.backend.inner.on_models(Err(unavailable));
+    rig.store.inner.save_hookup(&hookup(AGENT)).unwrap();
+    rig.store
+        .inner
+        .save_agent_manifest(AGENT, &manifest())
+        .unwrap();
+    let unit = rig.unit();
+    // Its blocks can't be rendered when what is connected can't be read.
+    let why = unit.service.own_start(&hookup(AGENT)).unwrap().unwrap_err();
+    assert!(
+        why.starts_with("The agent \"frame-checker\" can't run: "),
+        "{why}"
+    );
+    // A worker that is no block and no agent is left to Leviath to refuse.
+    let graph = json!({"stages": [{"mode": {"fan_out": {"workers_available": [
+        {"blueprint": "tidy"},
+    ]}}}]});
+    unit.service.settle_workers(&graph);
+    assert_eq!(unit.rig.backend.inner.installed_blueprints(), Vec::new());
+}

@@ -39,10 +39,10 @@ regions = [
     { name = "rules", kind = "pinned", budget = "5%" },
     { name = "references", kind = "pinned", budget = "2%" },
     { name = "note", kind = "pinned", budget = "2%" },
-    { name = "drawn", kind = "clearable", budget = "25%" },
-    { name = "checked", kind = "clearable", budget = "10%" },
+    { name = "drawn", kind = "clearable", budget = { percent = "25%", max = 24000 } },
+    { name = "checked", kind = "clearable", budget = { percent = "10%", max = 12000 } },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 20 }, budget = "30%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20 }, budget = { percent = "30%", max = 24000 } },
 ]
 
 [[graph.stages]]

@@ -126,6 +126,14 @@ pub(crate) struct Making {
     own: bool,
 }
 
+impl Making {
+    /// The id and name the agent was proposed under, when it was.
+    fn named(&self) -> Option<(&str, &str)> {
+        let named = self.named.as_ref();
+        named.map(|(id, name)| (id.as_str(), name.as_str()))
+    }
+}
+
 impl OneBlock {
     /// Every piece it makes, the first first.
     pub(crate) fn aims(&self) -> Vec<Aim> {
@@ -244,7 +252,7 @@ impl Service {
         let given = [
             ("project", project),
             (KINDS, told::kinds_text(&asked.kinds.0)),
-            (AGENTS, told::agents_text(&self.makers())),
+            (AGENTS, self.agents_told()),
             (PREFIX, prefix.clone()),
             (REQUEST, request.clone()),
         ];
@@ -294,10 +302,9 @@ impl Service {
         if !making.asked.others.is_empty() {
             return Err(vec![own::needs_blueprint(&making.asked.aims())]);
         }
-        let named = making.named.as_ref();
         let asked = validate::Asked {
             aim: &making.asked.aim,
-            named: named.map(|(id, name)| (id.as_str(), name.as_str())),
+            named: making.named(),
         };
         let held = validate::Held {
             catalog,
@@ -320,10 +327,32 @@ impl Service {
     pub(crate) fn own_workers(&self) -> Vec<String> {
         let blocks = polywright_agents::agent_maker::workers().into_iter();
         let mut workers: Vec<String> = blocks.map(|block| block.blueprint_name()).collect();
+        workers.extend(self.own_agent_blueprints());
+        workers
+    }
+
+    /// The names the project's agents with blueprints of their own are
+    /// installed under.
+    fn own_agent_blueprints(&self) -> Vec<String> {
         let hooked = self.hooked_agents().into_iter();
         let own = hooked.filter(|hookup| self.own_manifest(hookup).is_some());
-        workers.extend(own.map(|hookup| hookup.blueprint));
-        workers
+        own.map(|hookup| hookup.blueprint).collect()
+    }
+
+    /// The agent maker's `agents` region: the project's agents
+    /// ([`told::agents_text`]), and the names of those with blueprints of
+    /// their own, which a stage of a new one may hand work to.
+    fn agents_told(&self) -> String {
+        let mut told = told::agents_text(&self.makers());
+        let own = self.own_agent_blueprints();
+        if !own.is_empty() {
+            told.push_str(&format!(
+                "\n\nAgents with blueprints of their own, which a stage may hand work to by these \
+                 names: {}.",
+                own.join(", ")
+            ));
+        }
+        told
     }
 
     /// The maker's `answer`, which carries a blueprint of the agent's own,
@@ -331,11 +360,10 @@ impl Service {
     /// every problem with it.
     fn read_own(&self, answer: &str, making: &Making) -> Result<Made, Vec<String>> {
         let (catalog, registry) = &*making.asked.kinds;
-        let named = making.named.as_ref();
         let aims = making.asked.aims();
         let wanted = own::Wanted {
             aims: &aims,
-            named: named.map(|(id, name)| (id.as_str(), name.as_str())),
+            named: making.named(),
         };
         let held = validate::Held {
             catalog,
