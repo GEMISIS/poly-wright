@@ -1,7 +1,7 @@
 source (1 item): Something read: a paper, a page, a book.
   title: short text -> text.line
   address: short text -> text.line. Where it is found.
-  paper: application file -> file
+  paper: application file -> document
   tags: tags (method, result) -> tags
   cites: links to source -> link
   about: link to any kind -> link

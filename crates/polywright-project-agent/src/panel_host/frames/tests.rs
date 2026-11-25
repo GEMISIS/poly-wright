@@ -166,3 +166,27 @@ fn a_real_video_is_decoded_through_the_system() {
     assert_eq!((frame.width, frame.height), (64, 48));
     assert!(frame.rgba[2] > 180, "blue in the second second");
 }
+
+#[test]
+fn a_paged_document_s_frame_is_its_page_and_any_other_file_s_its_video_frame() {
+    assert!(is_paged(Path::new("papers/tides.pdf")));
+    assert!(is_paged(Path::new("papers/TIDES.PDF")));
+    assert!(!is_paged(Path::new("film/a.mp4")));
+    assert!(!is_paged(Path::new("pdf")));
+    // Each is asked of its own reader, which says first when the file is
+    // not there: the same on every system.
+    let gone = Path::new("/nowhere/tides.pdf");
+    assert_eq!(
+        decode(gone, 3 * PAGE_MS, None),
+        Err(FrameError::NotFound(gone.to_owned()))
+    );
+    assert_eq!(
+        decode(gone, u64::MAX, Some((8, 8))),
+        Err(FrameError::NotFound(gone.to_owned()))
+    );
+    let clip = Path::new("/nowhere/a.mp4");
+    assert_eq!(
+        decode(clip, 0, None),
+        Err(FrameError::NotFound(clip.to_owned()))
+    );
+}

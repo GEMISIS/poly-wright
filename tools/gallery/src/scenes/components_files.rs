@@ -6,6 +6,8 @@
 //! | `component-table-file` | `table.file` (`view.table_file`) | a CSV file's rows under its header, numbers to the right, with the tabs a file with number columns has |
 //! | `component-table-file-chart` | `table.file` | the same file opened on its chart |
 //! | `component-table-file-empty` | `table.file` | a file not made yet, beside one with a header and no rows |
+//! | `component-document` | `document` (`view.document`) | a PDF's first page under its facts, its Open button and its pager |
+//! | `component-document-empty` | `document` | a PDF not made yet |
 
 use serde_json::json;
 
@@ -98,7 +100,54 @@ fn empty() -> Scene {
     })
 }
 
+/// A source and the paper it is, as published.
+const SOURCE: &str = r#"
+id: source
+name: Source
+identity: [title]
+fields:
+  type: object
+  properties:
+    title: { type: string }
+parts:
+  - name: paper
+    accepts: ["application/pdf"]
+    many: false
+    description: "The paper itself."
+"#;
+
+/// A source's paper to read, as the piece's `document` compiles.
+fn document_panel() -> String {
+    kit::single(
+        "paper",
+        "Paper",
+        "view.document",
+        "{ item: source/field-study, asset: paper }",
+        "    props: { label: Paper }\n",
+    )
+}
+
+/// A source whose paper is a PDF. The gallery's worker draws its pages
+/// itself: what matters here is how the view lays them out.
+fn document() -> Scene {
+    Scene::script("component-document", |stage| {
+        let model = Model::new(&[SOURCE]);
+        model.create("source", "field-study", json!({"title": "Field performance in Nordic homes"}));
+        model.asset("source/field-study", "paper", "papers/field-study.pdf", b"%PDF-1.4\n");
+        kit::open(stage, model, &[&document_panel()]);
+    })
+}
+
+/// The same source before its paper is there.
+fn document_empty() -> Scene {
+    Scene::script("component-document-empty", |stage| {
+        let model = Model::new(&[SOURCE]);
+        model.create("source", "field-study", json!({"title": "Field performance in Nordic homes"}));
+        kit::open(stage, model, &[&document_panel()]);
+    })
+}
+
 /// The scenes of the components that show a file.
 pub fn scenes() -> Vec<Scene> {
-    vec![table(), chart(), empty()]
+    vec![table(), chart(), empty(), document(), document_empty()]
 }

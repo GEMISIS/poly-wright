@@ -125,3 +125,10 @@ fn a_table_file_carries_more_of_its_text_than_any_other() {
     // Every table type is text, so its start is carried at all.
     assert!(TABLE_TYPES.iter().all(|mime| is_text(mime)));
 }
+
+#[test]
+fn a_page_lasts_a_whole_second_of_a_document_s_timeline() {
+    assert_eq!(PAGE_MS, 1_000);
+    // Page 3 of a document is its frame three pages in.
+    assert_eq!(3 * PAGE_MS / PAGE_MS, 3);
+}

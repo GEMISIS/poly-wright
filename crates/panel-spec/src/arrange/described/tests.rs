@@ -45,7 +45,7 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
     }
     assert_eq!(drawn.len(), pieces.len());
     let all: Vec<&ComponentInfo> = described().collect();
-    assert_eq!(all.len(), 41);
+    assert_eq!(all.len(), 42);
     for info in &all {
         let same = all.iter().filter(|other| other.id == info.id).count();
         assert_eq!(same, 1, "{} is described once", info.id);
@@ -106,10 +106,10 @@ fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
     assert_eq!(ids(Group::One), crate::arrange::item_ways());
     assert_eq!(ids(Group::Action), ["make", "command", "new", "duplicate"]);
     assert_eq!(ids(Group::Project), ["live", "web", "history"]);
-    assert_eq!(ids(Group::Piece).len(), 25);
+    assert_eq!(ids(Group::Piece).len(), 26);
     // What draws them, each once.
     let drawn = drawn();
-    assert_eq!(drawn.len(), 27);
+    assert_eq!(drawn.len(), 28);
     assert!(drawn.windows(2).all(|pair| pair[0] < pair[1]), "{drawn:?}");
     assert!(drawn.contains(&"view.field_grid") && drawn.contains(&"ctl.create"));
 }
@@ -181,6 +181,9 @@ fn every_shape_of_data_has_a_component_and_the_default_comes_first() {
         ids(&file(&["image/png"], Some("values@1"))),
         ["image", "file"]
     );
+    // A PDF is a document to read; any other paged type is a file.
+    assert_eq!(ids(&file(&["application/pdf"], None)), ["document", "file"]);
+    assert_eq!(ids(&file(&["application/epub+zip"], None)), ["file"]);
     // A file of rows is a table, by its type alone.
     assert_eq!(
         ids(&file(&["text/csv"], Some("values@1"))),
@@ -354,7 +357,7 @@ fn the_components_of_a_group_read_under_what_the_group_is() {
     );
     assert_eq!(
         pieces.lines().filter(|line| line.starts_with("- ")).count(),
-        25
+        26
     );
     assert_eq!(components_text(&[]), "");
 }

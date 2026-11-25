@@ -164,6 +164,14 @@ fn sample(id: &str) -> Option<Sample> {
             with_part("paper", "a", ("source", "papers/a.pdf", "application/pdf")),
             "source",
         )),
+        "view.document" => {
+            let paper = with_part("paper", "a", ("source", "papers/a.pdf", "application/pdf"));
+            let mut host = FakeHost::default();
+            host.durations.insert("paper/a".into(), 3_000);
+            host.frames
+                .insert("paper/a".into(), egui::TextureId::Managed(0));
+            Sample::of(asset(paper, "source")).host(host)
+        }
         "view.table_file" => {
             let mut rows = with_part("study", "a", ("data", "data/a.csv", "text/csv"));
             let text: String = (0..200).map(|n| format!("{n},row {n}\n")).collect();

@@ -333,7 +333,11 @@ impl Model {
                 slot: slot.clone(),
                 at_ms: *at_ms,
                 sha256: sha256.clone(),
-                picture: Ok(decoded(&art::video_frame(*at_ms))),
+                // A document's frame is its page, a second a page.
+                picture: Ok(decoded(&match self.is_paged(item, slot) {
+                    true => art::page(*at_ms / panel_spec::address::PAGE_MS),
+                    false => art::video_frame(*at_ms),
+                })),
             }],
             PanelCommand::LoadLayer {
                 panel,
@@ -383,6 +387,18 @@ impl Model {
             }],
             _ => Vec::new(),
         }
+    }
+
+    /// Whether the file in `slot` of `item` is a paged document, by its
+    /// name.
+    fn is_paged(&self, item: &str, slot: &str) -> bool {
+        let record = ItemKey::parse(item)
+            .ok()
+            .and_then(|key| self.store.backend().load_item(&key).ok().flatten());
+        record.is_some_and(|record| {
+            media_part(Some(self.temp.path()), &record, slot)
+                .is_some_and(|at| record.parts[at].path.as_str().ends_with(".pdf"))
+        })
     }
 
     /// `item`'s `slot` decoded from its file, the address read as the

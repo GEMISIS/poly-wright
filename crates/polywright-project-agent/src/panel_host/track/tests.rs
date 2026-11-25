@@ -682,3 +682,24 @@ fn a_fifo_named_like_a_sound_is_never_opened() {
         assert!(error.contains("isn't a file"), "{error}");
     });
 }
+
+#[test]
+fn a_paged_document_s_length_is_its_pages_and_none_when_they_can_t_be_counted() {
+    assert_eq!(paged(Ok(3)).duration_ms, Some(3 * PAGE_MS));
+    assert_eq!(paged(Ok(0)).duration_ms, Some(0));
+    let unread = paged(Err(media_frames::FrameError::Unsupported));
+    assert_eq!(unread.duration_ms, Some(0));
+    assert!(unread.peaks.is_empty() && unread.sound.is_none());
+    // A file named as a PDF that is none is read as one with no pages,
+    // on every system, whatever case its name ends in; one that isn't
+    // there, or is outside the project, is refused as any file is.
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("notes.PDF"), b"not a pdf").unwrap();
+    let read = load_path(folder.path(), "notes.PDF", "notes").unwrap();
+    assert_eq!(read.duration_ms, Some(0));
+    assert_eq!(
+        load_path(folder.path(), "gone.pdf", "gone"),
+        Err("gone: gone.pdf doesn't exist.".to_owned())
+    );
+    assert!(load_path(folder.path(), "../out.pdf", "out").is_err());
+}

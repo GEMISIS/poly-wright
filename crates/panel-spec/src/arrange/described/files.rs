@@ -6,7 +6,7 @@ use crate::catalog::FRAMES_SHOWN;
 /// The file components. The ones for a file cut a particular way (held to
 /// a contract) come before the one for any picture, so a file that several
 /// fit as well gets the more particular one when nobody chooses.
-pub(super) const ENTRIES: [ComponentInfo; 9] = [
+pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "image.frames",
         group: Group::Piece,
@@ -139,14 +139,30 @@ pub(super) const ENTRIES: [ComponentInfo; 9] = [
         draws: "view.table_file",
     },
     ComponentInfo {
+        id: "document",
+        group: Group::Piece,
+        shows: "A PDF to read, a page at a time, with its page count and a button that opens \
+                it in its own app.",
+        takes: &[Takes::Type("application/pdf")],
+        use_for: "A paged document read as it was laid out: a paper, a report, a contract, a \
+                  printed score.",
+        not_for: "Text written and edited in the project (text.doc); a document in another \
+                  format, which opens in its own app (file).",
+        empty: FILE_EMPTY,
+        options: &[],
+        edits: false,
+        draws: "view.document",
+    },
+    ComponentInfo {
         id: "file",
         group: Group::Piece,
         shows: "Any file: its name, type and size, its first lines when it is text, and a button \
                 that opens it in its own app.",
         takes: &[Takes::AnyFile],
-        use_for: "A file no other component shows: a document, a spreadsheet, an archive.",
-        not_for: "A picture, a sound, a video, a model or a CSV file, which have components of \
-                  their own.",
+        use_for: "A file no other component shows: a word-processor document, a spreadsheet, \
+                  an archive.",
+        not_for: "A picture, a sound, a video, a model, a CSV file or a PDF, which have \
+                  components of their own.",
         empty: FILE_EMPTY,
         options: &[],
         edits: false,

@@ -270,6 +270,44 @@ fn area(value: Value) -> Area {
 
 // ── Media ───────────────────────────────────────────────────────────────
 
+/// A PDF of `pages`, each the lines it says, the first set as a heading:
+/// letter paper, in the Helvetica every reader has.
+fn paper(pages: &[&[&str]]) -> Vec<u8> {
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    let kids: Vec<String> = (0..pages.len()).map(|n| format!("{} 0 R", 4 + n * 2)).collect();
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objects.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()).into_bytes());
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    for (n, lines) in pages.iter().enumerate() {
+        let mut text = String::from("BT /F1 22 Tf 72 700 Td 28 TL\n");
+        for (at, line) in lines.iter().enumerate() {
+            let line = line.replace('\\', "").replace(['(', ')'], "");
+            text.push_str(&format!("({line}) Tj T*\n"));
+            if at == 0 {
+                text.push_str("/F1 13 Tf 20 TL\n");
+            }
+        }
+        text.push_str("ET");
+        objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>", 5 + n * 2).into_bytes());
+        objects.push(format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()).into_bytes());
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (n, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", n + 1).into_bytes());
+        out.extend(body);
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).into_bytes());
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").into_bytes());
+    }
+    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).into_bytes());
+    out
+}
+
 /// A picture of `w` by `h`: a sky of `sky` over ground of `ground`, with
 /// a sun and a figure, enough to tell frames apart.
 fn picture(w: u32, h: u32, sky: [u8; 3], ground: [u8; 3], figure_at: f32) -> Vec<u8> {
@@ -511,6 +549,7 @@ fn research(out: &Path) -> Result<()> {
             choice("status", "How far you have read it.", &["to read", "skimmed", "read", "cited"]),
             tags("topics", "What it is about.", &["cost", "efficiency", "cold climate", "policy", "noise"]),
             file("copy", "The document itself.", "*/*", None),
+            file("paper", "The paper as published, to read.", "application/pdf", None),
             long("notes", "What matters in it.", "What does it claim, and how do they know?"),
         ],
     )?;
@@ -546,6 +585,11 @@ fn research(out: &Path) -> Result<()> {
         "argument": "## Evidence\n\n- Field data from **Nordic homes** over three winters.\n- Lab ratings overstate by about 15%.\n\n## Limits\n\nSmall sample; mostly new builds."}), &[("sources", "source/nordic-field"), ("sources", "source/iea-2022")])?;
     demo.item("finding", "cost-barrier", json!({"claim": "Upfront cost, not running cost, is what stops adoption.", "confidence": "high", "year": 2014, "effect": 0.61, "argument": ""}), &[("sources", "source/iea-2022")])?;
     demo.item("finding", "quieter", json!({"claim": "Outdoor units have become quieter.", "confidence": "low", "year": 2023, "effect": 0.18, "argument": ""}), &[("sources", "source/noise-survey")])?;
+    demo.file("source/nordic-field", "paper", "sources/nordic-field.pdf", &paper(&[
+        &["Field performance in Nordic homes", "Lund, Aho. 2021.", "", "Three winters of measurements in forty homes."],
+        &["Method", "Each home's unit was metered at the compressor", "and at the indoor coil."],
+        &["Results", "Seasonal COP stayed above 2.5 down to -21 C."],
+    ]))?;
     demo.item("dataset", "nordic-cop", json!({"title": "Seasonal COP by winter low"}), &[("source", "source/nordic-field")])?;
     demo.file("dataset/nordic-cop", "data", "data/nordic-cop.csv", b"home,place,winter low (C),seasonal COP,note\nH01,Oslo,-12,2.71,\nH02,Lund,-6,3.05,New build\nH03,Tampere,-21,2.48,\"Defrosts often, says the owner\"\nH04,Aarhus,-4,3.12,\nH05,Bergen,-8,2.94,\nH06,Oslo,-14,2.63,\n")?;
     demo.item("dataset", "planned", json!({"title": "Noise at one metre"}), &[("source", "source/noise-survey")])?;

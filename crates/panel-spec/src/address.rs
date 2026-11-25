@@ -36,6 +36,14 @@ pub fn is_inline_json(mime: &str, size: u64) -> bool {
 /// bytes ([`crate::slice::SlicePart::head`]): enough for its first lines.
 pub const TEXT_HEAD: usize = 8 * 1024;
 
+/// How long each page of a paged document (a PDF) lasts when the document
+/// is read as a timeline, in milliseconds: its length then says how many
+/// pages it has, and its frame at `n * PAGE_MS` is its page `n`, the
+/// first being 0. A whole second, so every page falls on a step of any
+/// playhead. What reads a video's length and frames reads a document's
+/// pages the same way.
+pub const PAGE_MS: u64 = 1_000;
+
 /// The media types of the files read as tables: comma-separated and
 /// tab-separated values.
 pub const TABLE_TYPES: [&str; 2] = ["text/csv", "text/tab-separated-values"];

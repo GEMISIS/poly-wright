@@ -1587,7 +1587,15 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     assert_eq!(view(&json_file("values@1")), "view.file");
     assert_eq!(view(&json_file("")), "view.file");
     assert_eq!(view(&file("notes", &["text/plain"], "")), "view.file");
-    assert_eq!(view(&file("paper", &["application/pdf"], "")), "view.file");
+    // A PDF is read a page at a time; another paged type is a file.
+    assert_eq!(
+        view(&file("paper", &["application/pdf"], "")),
+        "view.document"
+    );
+    assert_eq!(
+        view(&file("book", &["application/epub+zip"], "")),
+        "view.file"
+    );
     // A file of rows is a table by its type, unless it chooses to be a
     // plain file; no other file can choose to be one.
     assert_eq!(view(&file("table", &["text/csv"], "")), "view.table_file");

@@ -42,7 +42,7 @@ fn an_empty_registry_draws_nothing_and_a_builtin_one_draws_this_crates_views_and
     let builtin = Registry::builtin();
     assert_eq!(builtin.view("view.table").unwrap().id(), "view.table");
     assert_eq!(builtin.pack("ctl.select").unwrap().id(), "ctl.select");
-    assert_eq!(builtin.view_ids().len(), 26);
+    assert_eq!(builtin.view_ids().len(), 27);
     assert_eq!(builtin.pack_ids().len(), 14);
 }
 

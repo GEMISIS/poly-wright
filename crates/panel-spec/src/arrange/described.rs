@@ -398,6 +398,7 @@ pub fn choices_text() -> String {
             file("application/json", Some("tile_map@1")),
         ),
         ("CSV file", file("text/csv", None)),
+        ("PDF file", file("application/pdf", None)),
         ("audio file", file("audio/*", None)),
         ("video file", file("video/*", None)),
     ];

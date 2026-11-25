@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::tests::fixture;
-use crate::{frame_at, join, probe};
+use crate::{frame_at, join, page_at, page_count, probe};
 
 /// The pixel at `(x, y)` of `frame`.
 fn at(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
@@ -298,4 +298,72 @@ fn an_export_or_insert_says_how_it_ended() {
         exported(Ok(()), failed, Some(&error)),
         Err(FrameError::Decode(_))
     ));
+}
+
+#[test]
+fn a_pdf_says_how_many_pages_it_has() {
+    assert_eq!(page_count(&fixture("two-pages.pdf")), Ok(2));
+    // From the working directory too.
+    assert_eq!(page_count(Path::new("tests/fixtures/two-pages.pdf")), Ok(2));
+}
+
+#[test]
+fn a_page_is_drawn_upright_on_white_at_the_size_asked() {
+    let pdf = fixture("two-pages.pdf");
+    // The first page is 200 by 100 points: red on the left, blue on the
+    // right, white along its top.
+    let page = page_at(&pdf, 0, None).unwrap();
+    assert_eq!((page.width, page.height), (200, 100));
+    assert!(mostly(at(&page, 20, 60), 0), "{:?}", at(&page, 20, 60));
+    assert!(mostly(at(&page, 180, 60), 2), "{:?}", at(&page, 180, 60));
+    assert_eq!(at(&page, 100, 5), [255, 255, 255, 255]);
+    // Scaled up to the box asked for, and no further than four times.
+    let large = page_at(&pdf, 0, Some((400, 0))).unwrap();
+    assert_eq!((large.width, large.height), (400, 200));
+    assert!(mostly(at(&large, 40, 120), 0) && mostly(at(&large, 360, 120), 2));
+    let most = page_at(&pdf, 0, Some((4_000, 4_000))).unwrap();
+    assert_eq!((most.width, most.height), (800, 400));
+}
+
+#[test]
+fn a_page_turned_a_quarter_is_shown_as_it_is_turned() {
+    // The second page is 100 by 200 points with a green strip along its
+    // bottom, and says it is shown turned a quarter.
+    let page = page_at(&fixture("two-pages.pdf"), 1, None).unwrap();
+    assert_eq!((page.width, page.height), (200, 100));
+    let green = |x: u32, y: u32| mostly(at(&page, x, y), 1);
+    // Turned clockwise, its bottom is its left side, from top to bottom.
+    assert!(green(20, 10) && green(20, 90));
+    assert!(!green(180, 50));
+}
+
+#[test]
+fn a_page_a_pdf_lacks_and_a_file_that_is_no_pdf_fail_to_decode() {
+    let pdf = fixture("two-pages.pdf");
+    let missing = page_at(&pdf, 2, None).unwrap_err();
+    assert_eq!(
+        missing,
+        FrameError::Decode(format!("{} has 2 pages; there is no page 3", pdf.display()))
+    );
+    let clip = fixture("red-blue.mp4");
+    let wrong = FrameError::Decode(format!("{} isn't a PDF", clip.display()));
+    assert_eq!(page_count(&clip), Err(wrong.clone()));
+    assert_eq!(page_at(&clip, 0, None), Err(wrong));
+    // A path no URL can name, asked of the backend itself.
+    assert_eq!(
+        super::page_count(Path::new("")),
+        Err(FrameError::Decode(" can't be named as a file".to_owned()))
+    );
+}
+
+#[test]
+fn a_pdf_locked_with_a_password_is_a_decode_failure() {
+    let path = Path::new("locked.pdf");
+    assert_eq!(unlocked(path, true), Ok(()));
+    assert_eq!(
+        unlocked(path, false),
+        Err(FrameError::Decode(
+            "locked.pdf is locked with a password".to_owned()
+        ))
+    );
 }

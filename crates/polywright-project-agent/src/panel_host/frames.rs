@@ -2,6 +2,10 @@
 //! gallery's thumbnail), decoded here through [`media_frames`] so the UI
 //! never waits on a decoder.
 //!
+//! A paged document (a PDF) is read the same way, as a timeline of its
+//! pages, [`PAGE_MS`] each: its frame at a page's time is that page,
+//! drawn ([`decode`]).
+//!
 //! The UI asks at whole steps of its playhead, so the same few times come
 //! back; the last [`MAX_KEPT`] frames are kept by the file's fingerprint
 //! (its path, length and modification time) and the time, so an edited
@@ -16,6 +20,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use media_frames::{Frame, FrameError};
+use panel_spec::address::PAGE_MS;
 use polywright_context::Store;
 use polywright_core::project_file;
 use polywright_core::worker::{DecodedImage, VIDEO_NOT_HERE};
@@ -55,7 +60,33 @@ pub(crate) struct Frames {
 
 impl Default for Frames {
     fn default() -> Self {
-        Self::with(Box::new(media_frames::frame_at))
+        Self::with(Box::new(decode))
+    }
+}
+
+/// The ending of a paged document's name PolyWright draws the pages of.
+pub(crate) const PAGED: &str = "pdf";
+
+/// Whether the file at `path` is a paged document, by its name.
+pub(crate) fn is_paged(path: &Path) -> bool {
+    let ending = path.extension().and_then(|ending| ending.to_str());
+    ending.is_some_and(|ending| ending.eq_ignore_ascii_case(PAGED))
+}
+
+/// The frame `at_ms` into the file at `path`, fitted to `max`: a paged
+/// document's page (the one at that time, [`PAGE_MS`] a page), any other
+/// file's video frame.
+pub(crate) fn decode(
+    path: &Path,
+    at_ms: u64,
+    max: Option<(u32, u32)>,
+) -> Result<Frame, FrameError> {
+    match is_paged(path) {
+        true => {
+            let page = u32::try_from(at_ms / PAGE_MS).unwrap_or(u32::MAX);
+            media_frames::page_at(path, page, max)
+        }
+        false => media_frames::frame_at(path, at_ms, max),
     }
 }
 

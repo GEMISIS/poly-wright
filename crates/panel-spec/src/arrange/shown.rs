@@ -10,7 +10,7 @@
 //! that view takes the type the kind's slot says first, as the catalog
 //! has it, so what is compiled always passes validation.
 //!
-//! A file none of those shows (a PDF, an archive, a slot that takes any type)
+//! A file none of those shows (an archive, a slot that takes any type)
 //! is on the surface that shows any file ([`FILE`]): what it is called,
 //! its name, type and size, and its first lines when it is text. So every
 //! piece of an item is drawn somewhere.
@@ -129,6 +129,14 @@ const TABLE: Surface = Surface {
     defaults: &[],
 };
 
+/// A paged document: a PDF, a page at a time.
+const DOCUMENT: Surface = Surface {
+    view: "view.document",
+    takes: Takes::NamedFile,
+    packs: &[],
+    defaults: &[],
+};
+
 /// A tile map.
 const GRID: Surface = Surface {
     view: "view.tile_grid",
@@ -162,7 +170,7 @@ const MODEL: Surface = Surface {
 };
 
 /// Every component a piece may choose, with what draws it.
-pub(super) const COMPONENTS: [(&str, Draw); 25] = [
+pub(super) const COMPONENTS: [(&str, Draw); 26] = [
     ("text.line", Draw::Form),
     ("text.area", Draw::Form),
     ("text.doc", Draw::Surface(DOC)),
@@ -176,6 +184,7 @@ pub(super) const COMPONENTS: [(&str, Draw); 25] = [
     ("video", Draw::Surface(VIDEO)),
     ("model3d", Draw::Surface(MODEL)),
     ("table.file", Draw::Surface(TABLE)),
+    ("document", Draw::Surface(DOCUMENT)),
     ("file", Draw::Surface(FILE)),
     ("choice", Draw::Form),
     ("tags", Draw::Form),
@@ -199,7 +208,11 @@ const CONTRACTS: [(&str, Surface); 3] = [
 
 /// The surface a file has by the type its slot says first, when it
 /// chooses none and its contract has none.
-const TYPES: [(&str, Surface); 2] = [("text/csv", TABLE), ("text/tab-separated-values", TABLE)];
+const TYPES: [(&str, Surface); 3] = [
+    ("text/csv", TABLE),
+    ("text/tab-separated-values", TABLE),
+    ("application/pdf", DOCUMENT),
+];
 
 /// The surface a file has by its type's family, when it chooses none and
 /// neither its contract nor its type has one.

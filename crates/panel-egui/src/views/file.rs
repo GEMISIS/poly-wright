@@ -118,6 +118,25 @@ fn mono_well(ui: &mut Ui, theme: &Theme, text: &str) {
         });
 }
 
+/// What a made file is, under what it is called: its [`facts`], its
+/// [`OPEN`] button, and its first lines when it is text.
+pub fn about(ui: &mut Ui, theme: &Theme, part: &SlicePart, out: &mut ViewResponse) {
+    let quiet = |text: String| {
+        egui::RichText::new(text)
+            .size(theme.caption_size)
+            .color(theme.text_tertiary)
+    };
+    ui.add(egui::Label::new(quiet(facts(part))).wrap());
+    open_button(ui, part, out);
+    if let Some((lines, more)) = first_lines(part) {
+        ui.add_space(theme.gap / 2.0);
+        mono_well(ui, theme, &lines);
+        if more {
+            ui.label(quiet(cut_note(lines.lines().count())));
+        }
+    }
+}
+
 impl ViewComponent for FileView {
     fn id(&self) -> &'static str {
         "view.file"
@@ -159,15 +178,7 @@ impl ViewComponent for FileView {
                 ui.label(quiet(NOT_MADE.to_owned()));
                 return;
             }
-            ui.add(egui::Label::new(quiet(facts(&part))).wrap());
-            open_button(ui, &part, &mut out);
-            if let Some((lines, more)) = first_lines(&part) {
-                ui.add_space(theme.gap / 2.0);
-                mono_well(ui, theme, &lines);
-                if more {
-                    ui.label(quiet(cut_note(lines.lines().count())));
-                }
-            }
+            about(ui, theme, &part, &mut out);
         });
         out
     }

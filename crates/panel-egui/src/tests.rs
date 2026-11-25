@@ -121,6 +121,8 @@ pub(crate) struct FakeHost {
     pub durations: BTreeMap<String, u64>,
     /// Surface frames, by source.
     pub frames: BTreeMap<String, TextureId>,
+    /// Where each frame asked for was in its source, in order.
+    pub frames_at: std::cell::RefCell<Vec<u64>>,
     /// The videos whose frames can't be read, by source.
     pub frames_failed: std::collections::BTreeSet<String>,
     /// Where the buttons' work stands.
@@ -392,6 +394,7 @@ impl ViewHost for FakeHost {
         self.timed
             .borrow_mut()
             .push(format!("{}@{slot}", request.source));
+        self.frames_at.borrow_mut().push(request.position_ms);
         self.frames.get(request.source).copied()
     }
 

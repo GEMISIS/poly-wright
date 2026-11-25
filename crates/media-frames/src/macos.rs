@@ -27,6 +27,12 @@
 //!   passthrough preset, so nothing is decoded or re-encoded, and its end
 //!   waited for as a handler's answer is.
 //!
+//! - **Pages.** A PDF is opened with CoreGraphics (`CGPDFDocument`), the
+//!   reader Preview and PDFKit draw with; a page is drawn on white into
+//!   the same kind of bitmap a frame is, through the transform the page
+//!   itself gives for its crop box and its turn. Nothing is kept between
+//!   calls, and nothing waits on a handler.
+//!
 //! Every call runs inside an autorelease pool, since the caller's thread
 //! (a worker) has none of its own.
 
@@ -46,16 +52,17 @@ use objc2_av_foundation::{
     AVAssetImageGenerator, AVAssetTrack, AVFileType, AVFileTypeMPEG4, AVFileTypeQuickTimeMovie,
     AVMediaType, AVMediaTypeVideo, AVMutableComposition, AVMutableCompositionTrack, AVURLAsset,
 };
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CFURL, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, kCGColorSpaceSRGB,
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, CGPDFBox,
+    CGPDFDocument, CGPDFPage, kCGColorSpaceSRGB,
 };
 use objc2_core_media::{CMTime, CMTimeFlags, CMTimeRange};
 use objc2_foundation::{NSArray, NSError, NSURL};
 
 use crate::{
-    Frame, FrameError, JOIN_TIMEOUT, Joined, TIMEOUT, VideoInfo, bound, rgba_len, share, shown_at,
-    to_ms, transformed, unpremultiply,
+    Frame, FrameError, JOIN_TIMEOUT, Joined, TIMEOUT, VideoInfo, bound, page_fit, page_missing,
+    rgba_len, share, shown_at, to_ms, transformed, unpremultiply,
 };
 
 /// How far from the asked time a frame may be, either side, in ms: about
@@ -525,7 +532,89 @@ fn pixels(image: &CGImage) -> Result<Frame, FrameError> {
 fn draw(
     image: &CGImage,
     (width, height): (usize, usize),
+    rgba: Vec<u8>,
+) -> Result<Frame, FrameError> {
+    paint((width, height), rgba, &|context| {
+        let all = CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64));
+        CGContext::draw_image(Some(context), all, Some(image));
+    })
+}
+
+/// The PDF at `path`, opened: a decode failure when no URL can name the
+/// file, when it is no PDF the system reads, or when it is locked.
+fn paged(path: &Path) -> Result<CFRetained<CGPDFDocument>, FrameError> {
+    let url = std::path::absolute(path)
+        .ok()
+        .and_then(|absolute| CFURL::from_file_path(&absolute))
+        .ok_or_else(|| {
+            FrameError::Decode(format!("{} can't be named as a file", path.display()))
+        })?;
+    let document = CGPDFDocument::with_url(Some(&url))
+        .ok_or_else(|| FrameError::Decode(format!("{} isn't a PDF", path.display())))?;
+    unlocked(path, CGPDFDocument::is_unlocked(Some(&document))).map(|()| document)
+}
+
+/// A decode failure unless the PDF at `path` is `open` to read: one
+/// locked with a password can't be shown.
+fn unlocked(path: &Path, open: bool) -> Result<(), FrameError> {
+    match open {
+        true => Ok(()),
+        false => Err(FrameError::Decode(format!(
+            "{} is locked with a password",
+            path.display()
+        ))),
+    }
+}
+
+/// See [`crate::page_count`].
+pub(crate) fn page_count(path: &Path) -> Result<u32, FrameError> {
+    autoreleasepool(|_| {
+        let document = paged(path)?;
+        let pages = CGPDFDocument::number_of_pages(Some(&document));
+        Ok(u32::try_from(pages).unwrap_or(u32::MAX))
+    })
+}
+
+/// See [`crate::page_at`].
+pub(crate) fn page_at(
+    path: &Path,
+    index: u32,
+    max_size: Option<(u32, u32)>,
+) -> Result<Frame, FrameError> {
+    autoreleasepool(|_| {
+        let document = paged(path)?;
+        let pages = CGPDFDocument::number_of_pages(Some(&document));
+        // CoreGraphics numbers pages from 1.
+        let page = CGPDFDocument::page(Some(&document), index as usize + 1)
+            .ok_or_else(|| FrameError::Decode(page_missing(path, index, pages)))?;
+        let paper = CGPDFPage::box_rect(Some(&page), CGPDFBox::CropBox);
+        let turned = CGPDFPage::rotation_angle(Some(&page));
+        let (shown, scale, (width, height)) =
+            page_fit((paper.size.width, paper.size.height), turned, max_size);
+        // `page_fit` keeps it within what a frame may hold.
+        let rgba = vec![0u8; width * height * 4];
+        paint((width, height), rgba, &|context| {
+            // Paper is white: a page's own content is drawn over nothing.
+            CGContext::set_rgb_fill_color(Some(context), 1.0, 1.0, 1.0, 1.0);
+            let all = CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64));
+            CGContext::fill_rect(Some(context), all);
+            CGContext::scale_ctm(Some(context), scale, scale);
+            // The page's own box, turned as it says, onto its shown size.
+            let onto = CGRect::new(CGPoint::ZERO, CGSize::new(shown.0, shown.1));
+            let placed =
+                CGPDFPage::drawing_transform(Some(&page), CGPDFBox::CropBox, onto, 0, true);
+            CGContext::concat_ctm(Some(context), placed);
+            CGContext::draw_pdf_page(Some(context), Some(&page));
+        })
+    })
+}
+
+/// What `painted` draws, into `rgba`, which holds `width` by `height`
+/// RGBA pixels.
+fn paint(
+    (width, height): (usize, usize),
     mut rgba: Vec<u8>,
+    painted: &dyn Fn(&CGContext),
 ) -> Result<Frame, FrameError> {
     let stride = width * 4;
     // SAFETY: reading a constant CoreGraphics defines.
@@ -544,10 +633,7 @@ fn draw(
             CGImageAlphaInfo::PremultipliedLast.0,
         )
     }
-    .map(|context| {
-        let all = CGRect::new(CGPoint::ZERO, CGSize::new(width as f64, height as f64));
-        CGContext::draw_image(Some(&context), all, Some(image));
-    });
+    .map(|context| painted(&context));
     finish(drawn, (width, height), rgba)
 }
 

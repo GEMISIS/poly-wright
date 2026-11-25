@@ -594,6 +594,20 @@ pub fn components() -> Vec<ComponentSpec> {
             true,
         ),
         component(
+            "view.document",
+            "A PDF to read, a page at a time; where its pages can't be drawn, the plain file",
+            Shape::asset("application/pdf"),
+            object(
+                json!({"label": {
+                    "type": "string",
+                    "description": "What the file is called (default: its slot, as words)"
+                }}),
+                &[],
+            ),
+            &[],
+            true,
+        ),
+        component(
             "view.file",
             "Any file no other view shows: its name, type and size, a text file's first \
              lines, and an Open button for the app that reads it",
