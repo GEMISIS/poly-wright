@@ -153,7 +153,7 @@ const MODEL: Surface = Surface {
 };
 
 /// Every component a piece may choose, with what draws it.
-pub(super) const COMPONENTS: [(&str, Draw); 21] = [
+pub(super) const COMPONENTS: [(&str, Draw); 24] = [
     ("text.line", Draw::Form),
     ("text.area", Draw::Form),
     ("text.doc", Draw::Surface(DOC)),
@@ -171,6 +171,9 @@ pub(super) const COMPONENTS: [(&str, Draw); 21] = [
     ("tags", Draw::Form),
     ("number", Draw::Form),
     ("toggle", Draw::Form),
+    ("date", Draw::Form),
+    ("color", Draw::Form),
+    ("url", Draw::Form),
     ("link", Draw::Form),
     ("rows", Draw::Form),
     ("text.list", Draw::Form),

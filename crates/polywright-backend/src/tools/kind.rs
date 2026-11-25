@@ -63,6 +63,14 @@ pub enum PieceType {
     Rows,
     /// Any other structured value.
     Data,
+    /// A day.
+    Date,
+    /// A day and a time of day.
+    DateTime,
+    /// A colour.
+    Color,
+    /// A web address.
+    Url,
     /// Items of another kind.
     Link,
     /// A file.

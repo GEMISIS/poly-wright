@@ -1402,6 +1402,9 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
         "tags",
         "number",
         "toggle",
+        "date",
+        "color",
+        "url",
         "link",
         "rows",
         "text.list",
@@ -2140,6 +2143,13 @@ fn a_form_is_told_the_component_each_of_its_pieces_chose() {
             json!({}),
         ),
         shown_by(text("line"), "sparkle", json!({})),
+        shown_by(
+            field("due", DataType::Date { time: true }),
+            "date",
+            json!({}),
+        ),
+        shown_by(field("accent", DataType::Color), "color", json!({})),
+        shown_by(field("source", DataType::Url), "url", json!({})),
     ];
     let mut model = ArrangeModel {
         kinds: vec![kind("note", "Note", pieces)],
@@ -2151,7 +2161,10 @@ fn a_form_is_told_the_component_each_of_its_pieces_chose() {
         form.props["shown"],
         json!({
             "summary": {"component": "text.area"},
-            "status": {"component": "choice"}
+            "status": {"component": "choice"},
+            "due": {"component": "date"},
+            "accent": {"component": "color"},
+            "source": {"component": "url"}
         })
     );
     // A card is told the same.

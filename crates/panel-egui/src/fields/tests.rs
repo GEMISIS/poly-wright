@@ -358,3 +358,40 @@ fn a_field_is_drawn_as_the_component_its_piece_chose() {
     assert_eq!(by_key(&fields, "name").shown, None);
     assert!(by_key(&fields, "summary").multiline);
 }
+
+#[test]
+fn a_string_is_a_date_a_color_or_a_web_address_by_its_format() {
+    let fields = from_schema(&json!({
+        "type": "object",
+        "properties": {
+            "day": {"type": "string", "format": "date"},
+            "at": {"type": "string", "format": "date-time"},
+            "accent": {"type": "string", "format": "color"},
+            "page": {"type": "string", "format": "uri"},
+            "email": {"type": "string", "format": "email"},
+            "rows": {"type": "array", "items": {"type": "object", "properties": {
+                "due": {"type": "string", "format": "date"},
+                "tint": {"type": "string", "format": "color"},
+                "source": {"type": "string", "format": "uri"}
+            }}}
+        }
+    }));
+    assert_eq!(by_key(&fields, "day").kind, FieldKind::Date { time: false });
+    assert_eq!(by_key(&fields, "at").kind, FieldKind::Date { time: true });
+    assert_eq!(by_key(&fields, "accent").kind, FieldKind::Color);
+    assert_eq!(by_key(&fields, "page").kind, FieldKind::Url);
+    assert_eq!(by_key(&fields, "email").kind, FieldKind::Text);
+    // Each is edited in a cell, so a list of records with them is rows.
+    let FieldKind::Rows(columns) = by_key(&fields, "rows").kind else {
+        unreachable!()
+    };
+    let kinds: Vec<FieldKind> = columns.into_iter().map(|column| column.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            FieldKind::Date { time: false },
+            FieldKind::Url,
+            FieldKind::Color
+        ]
+    );
+}

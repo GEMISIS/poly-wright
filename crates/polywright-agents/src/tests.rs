@@ -449,6 +449,10 @@ fn every_project_agent_tool_matches_its_argument_type() {
         polywright_backend::tools::PieceType::List,
         polywright_backend::tools::PieceType::Rows,
         polywright_backend::tools::PieceType::Data,
+        polywright_backend::tools::PieceType::Date,
+        polywright_backend::tools::PieceType::DateTime,
+        polywright_backend::tools::PieceType::Color,
+        polywright_backend::tools::PieceType::Url,
         polywright_backend::tools::PieceType::Link,
         polywright_backend::tools::PieceType::File,
     ]);

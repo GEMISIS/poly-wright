@@ -54,6 +54,7 @@ pub mod selection;
 pub mod states;
 pub mod texture;
 pub mod theme;
+pub mod values;
 pub mod view;
 pub mod views;
 

@@ -243,6 +243,10 @@ fn piece_of(arg: &PieceArg) -> Piece {
         PieceType::List => DataType::TextList,
         PieceType::Rows => DataType::Rows,
         PieceType::Data => DataType::Data,
+        PieceType::Date => DataType::Date { time: false },
+        PieceType::DateTime => DataType::Date { time: true },
+        PieceType::Color => DataType::Color,
+        PieceType::Url => DataType::Url,
         PieceType::Link => DataType::Link {
             kind: arg.kind.clone(),
             many: arg.many,

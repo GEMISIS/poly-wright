@@ -228,6 +228,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             lead: false,
             own: false,
             said: BTreeMap::new(),
+            held: Held::Plain,
         },
         Column {
             spec: "t".into(),
@@ -240,6 +241,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             lead: false,
             own: false,
             said: BTreeMap::new(),
+            held: Held::Plain,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None, false), [0, 1, 2]);
@@ -550,6 +552,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         lead: false,
         own: false,
         said: BTreeMap::new(),
+        held: Held::Plain,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -711,6 +714,7 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             lead: false,
             own: false,
             said: BTreeMap::new(),
+            held: Held::Plain,
         })
         .collect()
 }
@@ -748,6 +752,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 lead: false,
                 own: false,
                 said: BTreeMap::new(),
+                held: Held::Plain,
             })
             .to_vec(),
         Some(&schema),

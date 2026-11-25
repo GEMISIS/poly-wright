@@ -374,11 +374,18 @@ impl Grid<'_> {
     }
 
     /// What is wrong with `value`, typed into `field`, in words for the
-    /// person typing ([`plain`]): text or a number its own rules refuse.
+    /// person typing ([`plain`]): text or a number its own rules refuse,
+    /// and a date, a color or a web address that is none
+    /// ([`crate::values::problem`]).
     /// `None` when it fits, when the field has no schema, and for nothing
     /// (a field left empty is not a value) or any other kind of field,
     /// whose control only offers what fits.
     fn problem(field: &Field, value: &Value) -> Option<String> {
+        // A date, a color or a web address that is none says how one is
+        // written.
+        if let Some(why) = crate::values::problem(&field.kind, value) {
+            return Some(why);
+        }
         let typed = matches!(
             field.kind,
             FieldKind::Text | FieldKind::Number | FieldKind::Integer
@@ -437,14 +444,29 @@ impl Grid<'_> {
             // What is typed and doesn't fit is said here, in words, and
             // held: never an error over the panel for a mistyped value.
             if let Some(why) = Self::problem(field, &current) {
+                // Only what was typed here is held back: a value the item
+                // already holds is saved, wrong as it is.
+                let said = match current == stored(self.item, field) {
+                    true => why,
+                    false => format!("{why} {HELD}"),
+                };
                 ui.label(
-                    egui::RichText::new(format!("{why} {HELD}"))
+                    egui::RichText::new(said)
                         .size(theme.caption_size)
                         .color(theme.error),
                 );
             }
         } else {
             self.read_only(ui, field, &current);
+            // A stored date, color or web address that is none is shown
+            // as it is, and says what is wrong: never dropped.
+            if let Some(why) = crate::values::problem(&field.kind, &current) {
+                ui.label(
+                    egui::RichText::new(why)
+                        .size(theme.caption_size)
+                        .color(theme.error),
+                );
+            }
         }
         // A field that can't be edited now says why, and where it is fixed.
         if let Some(why) = self.item.locked.get(&field.key) {
@@ -521,6 +543,11 @@ impl Grid<'_> {
                     .size(theme.caption_size)
                     .color(theme.text_secondary),
             );
+            // A date reads in words, a color by its swatch, a web address
+            // as a link.
+            if values::read(ui, theme, field, value) {
+                return;
+            }
             let shown = self.shown(field, value);
             let text = if shown.is_empty() {
                 "-".to_owned()
@@ -688,6 +715,7 @@ impl Grid<'_> {
 mod control;
 mod picker;
 mod rows;
+mod values;
 
 #[cfg(test)]
 mod tests;

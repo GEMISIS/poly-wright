@@ -45,7 +45,7 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
     }
     assert_eq!(drawn.len(), pieces.len());
     let all: Vec<&ComponentInfo> = described().collect();
-    assert_eq!(all.len(), 34);
+    assert_eq!(all.len(), 37);
     for info in &all {
         let same = all.iter().filter(|other| other.id == info.id).count();
         assert_eq!(same, 1, "{} is described once", info.id);
@@ -104,7 +104,7 @@ fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
     assert_eq!(ids(Group::One), crate::arrange::item_ways());
     assert_eq!(ids(Group::Action), ["make", "command", "new"]);
     assert_eq!(ids(Group::Project), ["live", "web", "history"]);
-    assert_eq!(ids(Group::Piece).len(), 21);
+    assert_eq!(ids(Group::Piece).len(), 24);
     // What draws them, each once.
     let drawn = drawn();
     assert_eq!(drawn.len(), 22);
@@ -131,6 +131,12 @@ fn every_shape_of_data_has_a_component_and_the_default_comes_first() {
     assert_eq!(ids(&link), ["link"]);
     assert_eq!(ids(&DataType::Rows), ["rows"]);
     assert_eq!(ids(&DataType::Data), ["data"]);
+    // A day, a color and a web address each have the one component, so
+    // nobody is asked which shows them.
+    assert_eq!(ids(&DataType::Date { time: false }), ["date"]);
+    assert_eq!(ids(&DataType::Date { time: true }), ["date"]);
+    assert_eq!(ids(&DataType::Color), ["color"]);
+    assert_eq!(ids(&DataType::Url), ["url"]);
     assert_eq!(ids(&file(&["image/png"], None)), ["image", "file"]);
     assert_eq!(
         ids(&file(&["image/*"], Some("sprite_animation@1"))),
@@ -280,7 +286,7 @@ fn the_components_of_a_group_read_under_what_the_group_is() {
     );
     assert_eq!(
         pieces.lines().filter(|line| line.starts_with("- ")).count(),
-        21
+        24
     );
     assert_eq!(components_text(&[]), "");
 }
@@ -300,6 +306,9 @@ fn sample(takes: Takes) -> (DataType, PieceSource) {
         Takes::TextList => field(DataType::TextList),
         Takes::Rows => field(DataType::Rows),
         Takes::Data => field(DataType::Data),
+        Takes::Date => field(DataType::Date { time: false }),
+        Takes::Color => field(DataType::Color),
+        Takes::Url => field(DataType::Url),
         Takes::Link => {
             let link = DataType::Link {
                 kind: Some("thing".to_owned()),

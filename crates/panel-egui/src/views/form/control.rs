@@ -24,7 +24,7 @@ pub enum Place<'a> {
 impl Place<'_> {
     /// The label drawn with the control: the field's in a form, none in a
     /// cell.
-    fn label<'f>(&self, field: &'f Field) -> &'f str {
+    pub(super) fn label<'f>(&self, field: &'f Field) -> &'f str {
         match self {
             Place::Form => &field.label,
             Place::Cell(_) => "",
@@ -42,7 +42,7 @@ impl Place<'_> {
 
     /// Give a cell's control its name for screen readers; a form's is
     /// named by its label already.
-    fn name(&self, ui: &Ui, response: &Response) {
+    pub(super) fn name(&self, ui: &Ui, response: &Response) {
         if let Place::Cell(name) = self {
             named(ui, response, name);
         }
@@ -68,7 +68,7 @@ pub struct Edit {
 
 impl Edit {
     /// An edit when the control `changed` or settled (`commit`), else none.
-    fn when(value: Value, changed: bool, commit: bool) -> Option<Self> {
+    pub(super) fn when(value: Value, changed: bool, commit: bool) -> Option<Self> {
         (changed || commit).then_some(Self {
             value,
             changed,
@@ -131,6 +131,9 @@ pub fn control(
             chips(ui, field, id, place, (&labels, options), chosen)
         }
         FieldKind::Strings => strings(ui, field, id, place, current),
+        FieldKind::Date { .. } | FieldKind::Color | FieldKind::Url => {
+            super::values::control(ui, field, id, place, current)
+        }
         _ => text(ui, field, id, place, current),
     }
 }

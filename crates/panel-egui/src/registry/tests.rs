@@ -127,6 +127,9 @@ fn property(id: &str) -> Value {
         "tags" => json!({"type": "array", "items": {"enum": ["new", "old"]}}),
         "number" => json!({"type": "number"}),
         "toggle" => json!({"type": "boolean"}),
+        "date" => json!({"type": "string", "format": "date"}),
+        "color" => json!({"type": "string", "format": "color"}),
+        "url" => json!({"type": "string", "format": "uri"}),
         "link" => json!({"type": "string", "format": "ref:note"}),
         "rows" => json!({
             "type": "array",
@@ -142,7 +145,7 @@ fn every_component_drawn_in_the_form_has_a_widget_there() {
     let form = "view.field_grid";
     let pieces = arrange::grouped(Group::Piece);
     let in_form: Vec<_> = pieces.iter().filter(|info| info.draws == form).collect();
-    assert_eq!(in_form.len(), 10);
+    assert_eq!(in_form.len(), 13);
     // The form knows each by the id a piece chooses, and no other.
     let mut ids: Vec<&str> = in_form.iter().map(|info| info.id).collect();
     let mut known = fields::FORM_COMPONENTS.to_vec();

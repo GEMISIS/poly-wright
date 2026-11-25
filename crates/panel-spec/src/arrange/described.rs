@@ -71,6 +71,12 @@ pub enum Takes {
     Rows,
     /// Any other structured value.
     Data,
+    /// A day, with or without a time of day.
+    Date,
+    /// A color.
+    Color,
+    /// A web address.
+    Url,
     /// A file held to the contract of this id (`tile_sheet`, whatever its
     /// version). A file held to a contract some component takes is matched
     /// by that contract alone, whatever type its slot says.
@@ -211,6 +217,9 @@ fn fit(pattern: Takes, data: &DataType, held: bool) -> Option<usize> {
         DataType::Link { .. } => Takes::Link,
         DataType::Rows => Takes::Rows,
         DataType::Data => Takes::Data,
+        DataType::Date { .. } => Takes::Date,
+        DataType::Color => Takes::Color,
+        DataType::Url => Takes::Url,
         DataType::File {
             accepts, contract, ..
         } => {

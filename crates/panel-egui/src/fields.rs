@@ -10,7 +10,7 @@
 //! not have its tiles entered, its form showed them as an empty line and
 //! the agent then refused the set for having none.
 
-use panel_spec::piece::Shown;
+use panel_spec::piece::{DataType, Shown};
 pub use panel_spec::schema::start::row_noun;
 use panel_spec::schema::{LINK_MARK, WHERE_MARK, WHERE_PROBLEM_MARK};
 pub use panel_spec::schema::{humanize, plural};
@@ -29,6 +29,16 @@ pub enum FieldKind {
     Integer,
     /// True or false.
     Bool,
+    /// A day, typed as `2026-11-24`; with `time`, a day and a time of day
+    /// (a string whose `format` is `date` or `date-time`).
+    Date {
+        /// Whether it has a time of day.
+        time: bool,
+    },
+    /// A color, as `#3366cc` (a string whose `format` is `color`).
+    Color,
+    /// A web address (a string whose `format` is `uri`).
+    Url,
     /// A list of strings.
     Strings,
     /// Any number of these values, picked as chips (a list whose items are
@@ -75,12 +85,15 @@ impl Field {
 
 impl FieldKind {
     /// Whether a value of this kind is edited in one cell of a row: text,
-    /// a choice, a number, a toggle or a list of strings or chips, not an
-    /// item, an object or more rows.
+    /// a date, a color, a web address, a choice, a number, a toggle or a
+    /// list of strings or chips, not an item, an object or more rows.
     pub fn is_cell(&self) -> bool {
         matches!(
             self,
             Self::Text
+                | Self::Date { .. }
+                | Self::Color
+                | Self::Url
                 | Self::Choice(_)
                 | Self::Number
                 | Self::Integer
@@ -145,7 +158,7 @@ pub struct Field {
 
 /// The components a form draws a field as, by the id a piece chooses: every
 /// described component that is a field of its item's form.
-pub const FORM_COMPONENTS: [&str; 10] = [
+pub const FORM_COMPONENTS: [&str; 13] = [
     "text.line",
     "text.area",
     "text.list",
@@ -153,6 +166,9 @@ pub const FORM_COMPONENTS: [&str; 10] = [
     "tags",
     "number",
     "toggle",
+    "date",
+    "color",
+    "url",
     "link",
     "rows",
     "data",
@@ -450,7 +466,7 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
         return FieldKind::Rows(columns);
     }
     match type_name {
-        Some("string") => FieldKind::Text,
+        Some("string") => text_kind(property),
         Some("number") => FieldKind::Number,
         Some("integer") => FieldKind::Integer,
         Some("boolean") => FieldKind::Bool,
@@ -459,6 +475,17 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
         }
         Some("object") if depth == 0 => FieldKind::Object(object_fields(property, pointer, 1)),
         _ => FieldKind::Unsupported,
+    }
+}
+
+/// What a string property edits: a date, a color or a web address when
+/// its `format` says so ([`panel_spec::piece::FORMATS`]), else text.
+fn text_kind(property: &Value) -> FieldKind {
+    match panel_spec::piece::data_type(property) {
+        DataType::Date { time } => FieldKind::Date { time },
+        DataType::Color => FieldKind::Color,
+        DataType::Url => FieldKind::Url,
+        _ => FieldKind::Text,
     }
 }
 

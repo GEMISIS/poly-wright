@@ -4,7 +4,7 @@
 use super::{ComponentInfo, FIELD_EMPTY, FORM, Group, Takes};
 
 /// The value components.
-pub(super) const ENTRIES: [ComponentInfo; 7] = [
+pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "choice",
         group: Group::Piece,
@@ -49,6 +49,42 @@ pub(super) const ENTRIES: [ComponentInfo; 7] = [
         use_for: "Something that is on or off.",
         not_for: "One of several values (choice).",
         empty: "The switch, off.",
+        options: &[],
+        edits: true,
+        draws: FORM,
+    },
+    ComponentInfo {
+        id: "date",
+        group: Group::Piece,
+        shows: "A day, or a day and a time, typed as year-month-day and read in words.",
+        takes: &[Takes::Date],
+        use_for: "When something is due, happened, was recorded or goes out.",
+        not_for: "A length of time or a place in an order (number).",
+        empty: FIELD_EMPTY,
+        options: &[],
+        edits: true,
+        draws: FORM,
+    },
+    ComponentInfo {
+        id: "color",
+        group: Group::Piece,
+        shows: "A color: a swatch that opens a picker, beside its hex value.",
+        takes: &[Takes::Color],
+        use_for: "A color something is drawn, lit, printed or marked in.",
+        not_for: "One of a few named values (choice).",
+        empty: FIELD_EMPTY,
+        options: &[],
+        edits: true,
+        draws: FORM,
+    },
+    ComponentInfo {
+        id: "url",
+        group: Group::Piece,
+        shows: "A web address that opens when pressed.",
+        takes: &[Takes::Url],
+        use_for: "A page, a source, a reference or a listing on the web.",
+        not_for: "An item of the project (link), or a file the project keeps (file).",
+        empty: FIELD_EMPTY,
         options: &[],
         edits: true,
         draws: FORM,

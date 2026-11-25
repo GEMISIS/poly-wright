@@ -8,7 +8,7 @@ use super::kinds::CONTRACTS;
 use super::spec;
 
 /// What a piece may hold, as the model names it.
-const PIECE_TYPES: [&str; 12] = [
+const PIECE_TYPES: [&str; 16] = [
     "short_text",
     "long_text",
     "number",
@@ -19,6 +19,10 @@ const PIECE_TYPES: [&str; 12] = [
     "list",
     "rows",
     "data",
+    "date",
+    "date_time",
+    "color",
+    "url",
     "link",
     "file",
 ];
@@ -76,7 +80,7 @@ pub(crate) fn parameters() -> Value {
                             "type": {
                                 "type": "string",
                                 "enum": PIECE_TYPES,
-                                "description": "What it holds. short_text: a line, such as a name. long_text: prose of any length, such as notes, a scene or a description. number, whole_number, toggle (yes or no). choice: one of `options`. tags: any number of `options`. list: a list of short lines. rows: a small table. data: any other structured value. link: an item of another kind (`kind`), or several with `many`. file: a file of the types in `accepts`, or several with `many`."
+                                "description": "What it holds. short_text: a line, such as a name. long_text: prose of any length, such as notes, a scene or a description. number, whole_number, toggle (yes or no). choice: one of `options`. tags: any number of `options`. list: a list of short lines. rows: a small table. data: any other structured value. date: a day (2026-11-24). date_time: a day and a time (2026-11-24T14:30). color: a colour (#3366cc). url: a web address that opens. link: an item of another kind (`kind`), or several with `many`. file: a file of the types in `accepts`, or several with `many`."
                             },
                             "label": text("The label people see. Leave it out to use the name in words."),
                             "description": text("What it is, in a sentence. Agents that fill it read this."),

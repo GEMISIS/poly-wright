@@ -8,6 +8,12 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Dates, colors and web addresses are pieces of their own.** A kind could keep a day, a color or a link to a page only as a line of text, shown and edited like any other line. `set_kind` takes four more types for a piece: `date`, `date_time`, `color` and `url`. Each is still stored as text (`2026-11-24`, `2026-11-24T14:30`, `#3366cc`, the address as written) and told apart in the kind's schema by a `format`, and each has one component, so nobody is asked how to show it:
+  - A date is typed as year-month-day and read in words ("24 Nov 2026", with its time when it has one).
+  - A color has a swatch beside its hex value; pressing the swatch opens a palette to pick from.
+  - A web address has a link under it that opens it in the browser; where it is only read, it is the link.
+  - A table shows a date in words, a color with its swatch, and an address by where it goes, in the color of a link. A date column still sorts by the day.
+  - A stored value that is none of them (something imported, or written by an agent) is never dropped: it stays as it is, and the field says what is wrong and how it is written. A wrong value typed in is held, and saved once it is right.
 - **A clip is filmed from its frames, in order, and never from a reference picture.** A beat's clip closed on its location's reference picture: a video model opens on the first picture its stage is sent and can close on the last, and which pictures those were was left to the agent's design and to the order the items happened to be listed in. PolyWright now decides it from the items themselves when a task that makes video starts:
   - The frames are the pictures of the item the clip is for and of the items that link to it (a beat's storyboard frames), in the order their `order` field gives, then of anything else handed over to film. Frames that link to the item are handed even when the request did not list them. More than eight are cut from the middle: only the ends reach the model.
   - They go into a region of their own, and that is the only region with pictures the video stage sees, whatever the agent's design says. The pictures of what the frames link to (a character, a place, a post's brand asset) still reach the stage that writes the brief, which puts them into words.
