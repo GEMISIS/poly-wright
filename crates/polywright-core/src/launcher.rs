@@ -55,6 +55,10 @@ pub enum LauncherCommand {
     OpenWindow(WindowRequest),
     /// Show a folder in the system's file manager.
     Reveal(PathBuf),
+    /// Open a file in the app the system opens its type with. A file the
+    /// system would run instead (a program, a script) is shown in the
+    /// file manager, never started. Only ever sent from a click.
+    OpenFile(PathBuf),
     /// Change where new projects are created by default; answers with
     /// [`LauncherEvent::Defaults`].
     SetProjectsFolder(PathBuf),
@@ -255,6 +259,8 @@ pub enum LauncherSubject {
     Window,
     /// Showing a folder in the file manager.
     Reveal,
+    /// Opening a file in its own app.
+    OpenFile,
     /// The launcher's settings, such as the projects folder.
     Settings,
     /// Saving what the user set up: their autonomy level, whether agents

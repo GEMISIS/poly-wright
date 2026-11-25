@@ -37,6 +37,9 @@ pub(crate) enum ShellRequest {
     ReopenProject(polywright_core::Project),
     /// Show this file in the system's file manager.
     Reveal(std::path::PathBuf),
+    /// Open this file in the app the system opens its type with. Only
+    /// ever pushed from a press.
+    OpenFile(std::path::PathBuf),
 }
 
 /// What every screen reads and changes this frame, beyond its own state.

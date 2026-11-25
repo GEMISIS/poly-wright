@@ -650,6 +650,10 @@ pub struct ViewResponse {
     pub placed: Option<FieldEdit>,
     /// A rectangle left for the host (a webview, a video player).
     pub surface: Option<SurfacePlacement>,
+    /// A file of the project the user asked to open in the app its type
+    /// opens with (a press of a file's Open button), by its
+    /// project-relative path: the host opens it.
+    pub open_file: Option<String>,
     /// What the view shows has nothing for the controls that act on it to
     /// act on (a picture that couldn't be loaded: no zoom, no brush; a
     /// video with no frames to play): the panel withholds those packs'

@@ -83,6 +83,10 @@ pub struct FrameOutput {
     /// of them (a task in its drawer, a file in its editor) and leaves the
     /// rest.
     pub opens: Vec<String>,
+    /// Files of the project the user asked to open in the apps their
+    /// types open with (a press of a file's Open button), by
+    /// project-relative path. Only ever from a press.
+    pub open_files: Vec<String>,
     /// Whether the view state changed, for the host to save (debounced).
     pub state_changed: bool,
     /// The rectangles views left this frame for the host to fill or put a

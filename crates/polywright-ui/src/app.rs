@@ -365,6 +365,9 @@ impl PolyWrightApp {
                 ShellRequest::Reveal(path) => {
                     self.shell.launcher.push(LauncherCommand::Reveal(path));
                 }
+                ShellRequest::OpenFile(path) => {
+                    self.shell.launcher.push(LauncherCommand::OpenFile(path));
+                }
             }
         }
     }

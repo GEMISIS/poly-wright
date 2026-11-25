@@ -151,3 +151,41 @@ fn as_a_part_of_an_items_area_it_leaves_what_it_is_called_to_the_area() {
             .is_some()
     );
 }
+
+#[test]
+fn a_made_file_offers_to_open_and_a_press_says_which_file() {
+    use egui::Role;
+    let pdf = made("papers/tides.pdf", "application/pdf", 2765, None);
+    let mut harness = view_harness(FileView, ViewBench::new(paper(Some(pdf))), size());
+    // Nothing is asked for until the button is pressed.
+    let asked = |harness: &egui_kittest::Harness<'static, ViewBench>| -> Vec<String> {
+        let responses = &harness.state().responses;
+        responses
+            .iter()
+            .filter_map(|r| r.open_file.clone())
+            .collect()
+    };
+    assert!(asked(&harness).is_empty());
+    harness.get_by_role_and_label(Role::Button, OPEN).click();
+    harness.run_ok();
+    assert_eq!(asked(&harness), ["papers/tides.pdf"]);
+    // A file not made yet, or one with no place in the project, has
+    // nothing to open.
+    let harness = view_harness(FileView, ViewBench::new(paper(None)), size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, OPEN)
+            .is_none()
+    );
+    let placeless = SlicePart {
+        slot: "source_file".into(),
+        status: panel_spec::slice::PartStatus::Made,
+        ..SlicePart::default()
+    };
+    let harness = view_harness(FileView, ViewBench::new(paper(Some(placeless))), size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, OPEN)
+            .is_none()
+    );
+}

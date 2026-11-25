@@ -309,3 +309,24 @@ fn a_file_with_nothing_to_show_says_so() {
     assert!(harness.query_by_label(states::PENDING).is_some());
     assert_eq!(TableFile.id(), "view.table_file");
 }
+
+#[test]
+fn a_file_s_open_button_asks_for_the_file_whether_or_not_its_rows_are_read() {
+    use crate::views::file::OPEN;
+    let asked = |harness: &egui_kittest::Harness<'static, ViewBench>| -> Vec<String> {
+        let responses = &harness.state().responses;
+        responses
+            .iter()
+            .filter_map(|r| r.open_file.clone())
+            .collect()
+    };
+    let mut harness = view_harness(TableFile, csv(PRICES), size());
+    harness.get_by_role_and_label(Role::Button, OPEN).click();
+    harness.run_ok();
+    assert_eq!(asked(&harness), ["data/prices.csv"]);
+    let untold = SlicePart::made("data", "data/p.csv", "text/csv");
+    let mut harness = view_harness(TableFile, ViewBench::new(slice_of(untold)), size());
+    harness.get_by_role_and_label(Role::Button, OPEN).click();
+    harness.run_ok();
+    assert_eq!(asked(&harness), ["data/p.csv"]);
+}

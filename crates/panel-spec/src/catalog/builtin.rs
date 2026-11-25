@@ -595,8 +595,8 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.file",
-            "Any file no other view shows: its name, type and size, and a text file's first \
-             lines",
+            "Any file no other view shows: its name, type and size, a text file's first \
+             lines, and an Open button for the app that reads it",
             Shape::asset("*/*"),
             object(
                 json!({"label": {

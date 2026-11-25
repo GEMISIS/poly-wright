@@ -824,6 +824,70 @@ fn a_file_manager_that_cannot_start_is_refused() {
     assert!(!message.contains("secret"));
 }
 
+#[test]
+fn opening_a_file_starts_the_system_s_opener_on_it() {
+    let temp = TempProject::named("todo-web");
+    let file = temp.path().join("plan.pdf");
+    std::fs::write(&file, b"%PDF").unwrap();
+    for (os, program) in [
+        ("macos", "open"),
+        ("windows", "explorer"),
+        ("linux", "xdg-open"),
+    ] {
+        let rig = Rig::on(os);
+        assert!(rig.run(LauncherCommand::OpenFile(file.clone())).is_empty());
+        let args = vec![file.clone().into_os_string()];
+        assert_eq!(rig.started(), [(OsString::from(program), args)], "{os}");
+    }
+}
+
+#[test]
+fn a_file_the_system_would_run_is_shown_in_the_file_manager_and_never_started() {
+    let temp = TempProject::named("todo-web");
+    let script = temp.path().join("build.command");
+    std::fs::write(&script, b"#!/bin/sh\n").unwrap();
+    let rig = Rig::on("macos");
+    assert!(
+        rig.run(LauncherCommand::OpenFile(script.clone()))
+            .is_empty()
+    );
+    let shown = reveal_invocation("macos", &script);
+    assert_eq!(rig.started(), [(OsString::from("open"), shown.args)]);
+    assert_eq!(rig.started()[0].1[0], OsString::from("-R"));
+}
+
+#[test]
+fn opening_a_file_that_is_gone_or_a_folder_is_refused() {
+    let temp = TempProject::named("todo-web");
+    let rig = Rig::new();
+    for path in [temp.path().join("gone.pdf"), temp.path().to_path_buf()] {
+        let events = rig.run(LauncherCommand::OpenFile(path));
+        let (about, message) = refusal(&events);
+        assert_eq!(about, &LauncherSubject::OpenFile);
+        assert!(
+            message.ends_with("the file is no longer there."),
+            "{message}"
+        );
+    }
+    assert!(rig.started().is_empty());
+}
+
+#[test]
+fn an_app_that_cannot_start_is_refused() {
+    let _trace = tracing_guard();
+    let temp = TempProject::named("todo-web");
+    let file = temp.path().join("plan.pdf");
+    std::fs::write(&file, b"%PDF").unwrap();
+    let rig = Rig::refusing_to_spawn();
+    let events = rig.run(LauncherCommand::OpenFile(file));
+    let (about, message) = refusal(&events);
+    assert_eq!(about, &LauncherSubject::OpenFile);
+    assert_eq!(
+        message,
+        "Couldn't open “plan.pdf”: no app could be started for it."
+    );
+}
+
 // --- The projects folder -------------------------------------------------
 
 #[test]
@@ -1066,6 +1130,7 @@ fn a_failed_command_is_refused_as_what_it_was_about() {
         ),
         (C::OpenWindow(WindowRequest::Start), S::Window),
         (C::Reveal(path.clone()), S::Reveal),
+        (C::OpenFile(path.clone()), S::OpenFile),
         (C::SetProjectsFolder(path.clone()), S::Settings),
         (
             C::StoreProviderKey {

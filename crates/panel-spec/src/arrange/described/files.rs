@@ -141,7 +141,8 @@ pub(super) const ENTRIES: [ComponentInfo; 9] = [
     ComponentInfo {
         id: "file",
         group: Group::Piece,
-        shows: "Any file: its name, type and size, and its first lines when it is text.",
+        shows: "Any file: its name, type and size, its first lines when it is text, and a button \
+                that opens it in its own app.",
         takes: &[Takes::AnyFile],
         use_for: "A file no other component shows: a document, a spreadsheet, an archive.",
         not_for: "A picture, a sound, a video, a model or a CSV file, which have components of \

@@ -9,7 +9,8 @@
 //! column of numbers is set to the right, a cell too long for its column
 //! is cut and reads whole on hover, and only the rows in sight are laid
 //! out, so a long file costs no more than a short one. It shows and
-//! nothing else: the file is edited in the app that opens it.
+//! nothing else: the file is edited in the app that opens it, which its
+//! Open button asks the host for ([`crate::views::file::open_button`]).
 //!
 //! When the slice carries only the start of a large file, or the file has
 //! more than [`MAX_ROWS`] rows, the table says how many it shows and that
@@ -34,7 +35,7 @@ use crate::delimited::{self, Delimited};
 use crate::media::{NOT_MADE, is_made, slot_file};
 use crate::theme::Theme;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::file::facts;
+use crate::views::file::{facts, open_button};
 use crate::{controls, fit, states};
 
 /// The most rows of a file shown.
@@ -316,6 +317,7 @@ impl ViewComponent for TableFile {
         crate::view::keep_least_height(ui, cx, MIN_HEIGHT);
         let top = ui.cursor().top();
         let room = ui.available_height();
+        let mut out = ViewResponse::default();
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             // As a part of an item's area it is called so over it, as
@@ -330,10 +332,12 @@ impl ViewComponent for TableFile {
             let Some(loaded) = loaded(ui, cx.id, &part, header) else {
                 ui.add(egui::Label::new(quiet(facts(&part))).wrap());
                 ui.label(quiet(NO_TEXT.to_owned()));
+                open_button(ui, &part, &mut out);
                 return;
             };
             let said = format!("{} · {}", facts(&part), counted(&loaded.table));
             ui.add(egui::Label::new(quiet(said)).wrap());
+            open_button(ui, &part, &mut out);
             let plotted = charted(&loaded);
             let mut mode = match state.get("mode").and_then(Value::as_u64) {
                 Some(mode) => mode as usize,
@@ -367,7 +371,7 @@ impl ViewComponent for TableFile {
                 ui.label(quiet(cut_note(loaded.table.rows.len())));
             }
         });
-        ViewResponse::default()
+        out
     }
 }
 

@@ -536,6 +536,7 @@ impl Bench {
             all.errors.extend(frame.errors);
             all.selections_changed.extend(frame.selections_changed);
             all.opens.extend(frame.opens);
+            all.open_files.extend(frame.open_files);
             all.state_changed |= frame.state_changed;
         }
         all

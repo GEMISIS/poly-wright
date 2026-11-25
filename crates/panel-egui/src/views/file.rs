@@ -4,9 +4,11 @@
 //! then its name, its type and its size on one quiet line; and for a text
 //! file (plain text, a CSV, JSON, YAML, TOML) its first lines in mono
 //! beneath, [`MAX_LINES`] at most, saying so when there are more. A slot
-//! with no file yet says [`NOT_MADE`], as the media views do. It shows and
-//! nothing else: a file is made by its agent's button and opened in the
-//! app that reads it. As a part of an item's area
+//! with no file yet says [`NOT_MADE`], as the media views do. It shows,
+//! and offers to open the file in the app that reads it ([`OPEN`]): a
+//! press is reported for the host to act on, and nothing is opened
+//! without one. A file is made by its agent's button. As a part of an
+//! item's area
 //! ([`panel_spec::catalog::SECTION`]) it leaves what it is called to the
 //! area, which says it over every part alike.
 
@@ -15,6 +17,7 @@ use panel_spec::catalog::SECTION;
 use panel_spec::schema::humanize;
 use panel_spec::slice::{ModelSlice, SlicePart, split_slot};
 
+use crate::controls::{self, ButtonStyle};
 use crate::media::{NOT_MADE, file_name, is_made, slot_file};
 use crate::states;
 use crate::theme::Theme;
@@ -30,8 +33,26 @@ pub const MAX_COLUMNS: usize = 200;
 /// What a file whose type isn't known says for it.
 pub const UNKNOWN_TYPE: &str = "unknown type";
 
+/// The button that opens a file in the app its type opens with.
+pub const OPEN: &str = "Open";
+
+/// What the Open button says on hover.
+pub const OPEN_TIP: &str = "Open this file in the app for its type";
+
 /// `view.file`.
 pub struct FileView;
+
+/// The [`OPEN`] button of `part`'s file, when the file is in the project:
+/// a press is reported in `out` for the host to open it.
+pub fn open_button(ui: &mut Ui, part: &SlicePart, out: &mut ViewResponse) {
+    let Some(path) = part.path.as_deref() else {
+        return;
+    };
+    let button = controls::button(ui, OPEN, ButtonStyle::Secondary, true);
+    if button.on_hover_text(OPEN_TIP).clicked() {
+        out.open_file = Some(path.to_owned());
+    }
+}
 
 /// What the line under a file's label says of `part`: its name, its type
 /// and, when it is known, its size.
@@ -126,6 +147,7 @@ impl ViewComponent for FileView {
         let label = props
             .str("label")
             .map_or_else(|| humanize(split_slot(&part.slot).0), str::to_owned);
+        let mut out = ViewResponse::default();
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             // As a part of an item's area it is called so over it, as
@@ -138,6 +160,7 @@ impl ViewComponent for FileView {
                 return;
             }
             ui.add(egui::Label::new(quiet(facts(&part))).wrap());
+            open_button(ui, &part, &mut out);
             if let Some((lines, more)) = first_lines(&part) {
                 ui.add_space(theme.gap / 2.0);
                 mono_well(ui, theme, &lines);
@@ -146,7 +169,7 @@ impl ViewComponent for FileView {
                 }
             }
         });
-        ViewResponse::default()
+        out
     }
 }
 
