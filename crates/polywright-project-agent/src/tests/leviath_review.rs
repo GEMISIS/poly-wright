@@ -71,6 +71,8 @@ fn settings_saving(rig: &Rig, digest: &str) -> UserSettings {
             digest: digest.to_string(),
             project: rig.project.root.display().to_string(),
             agent: "tidy".to_string(),
+            hookup: None,
+            source: String::new(),
         },
     );
     settings

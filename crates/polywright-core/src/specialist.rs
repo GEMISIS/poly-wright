@@ -671,6 +671,7 @@ purpose = "music"
                 digest: "d".to_string(),
                 version: "1".to_string(),
                 saved: false,
+                preset: false,
             }),
             ..summary
         };

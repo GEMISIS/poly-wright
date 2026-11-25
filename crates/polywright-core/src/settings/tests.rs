@@ -75,6 +75,8 @@ fn custom() -> UserSettings {
                 digest: "d9".to_string(),
                 project: "/work/game".to_string(),
                 agent: "tidy".to_string(),
+                hookup: Some("schema = 2\nid = \"tidy\"\nname = \"Tidy\"\nblueprint = \"polywright-make-text\"\n".to_string()),
+                source: "s1".to_string(),
             },
         )]
         .into(),

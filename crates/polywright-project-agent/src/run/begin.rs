@@ -218,7 +218,9 @@ impl Service {
                 digest: None,
             });
         }
-        let Some(agent) = self.installed_agent(name) else {
+        // Read as Leviath has it: this agent is how the project lists it.
+        let mut listed = self.leviath_agents().into_iter();
+        let Some(agent) = listed.find(|agent| agent.name == *name) else {
             let blocks = polywright_agents::blocks::all().iter();
             let blocks: Vec<String> = blocks.map(|block| block.blueprint_name()).collect();
             return Err(format!(
@@ -436,6 +438,9 @@ impl Service {
             return self.name_own(task, request, own);
         }
         let Some(block) = block_named(&name) else {
+            // One saved for every project hands work to blocks, which are
+            // installed first ([`Service::settle_workers`]).
+            self.settle_workers(&request.graph);
             let digest = hooked["digest"].as_str().unwrap_or_default().to_string();
             self.runs_as(task, blueprints::by_name_words(&name, &digest));
             request.blueprint = Some(BlueprintRef { name, digest });

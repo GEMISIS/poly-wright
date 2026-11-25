@@ -109,6 +109,8 @@ fn saved_here(rig: &Rig, name: &str, agent: &str, digest: &str) -> UserSettings 
         digest: digest.to_string(),
         project: rig.project.root.display().to_string(),
         agent: agent.to_string(),
+        hookup: None,
+        source: String::new(),
     };
     settings.saved_agents.insert(name.to_string(), saved);
     settings
@@ -213,7 +215,11 @@ fn a_saved_agent_is_removed_from_its_page() {
             .all(|b| b.name != "lint")
     );
     let ledger = rig.store.inner.load_decisions().unwrap();
-    assert!(ledger.iter().any(|d| d.summary.contains("from Leviath")));
+    assert!(
+        ledger
+            .iter()
+            .any(|d| d.summary.contains("from every project"))
+    );
 }
 
 #[test]
@@ -226,6 +232,8 @@ fn only_what_the_user_saved_is_removed_and_a_refusal_says_why() {
             digest: "g".to_string(),
             project: "/elsewhere".to_string(),
             agent: "ghost".to_string(),
+            hookup: None,
+            source: String::new(),
         },
     );
     let rig = rig.settings(recorded);

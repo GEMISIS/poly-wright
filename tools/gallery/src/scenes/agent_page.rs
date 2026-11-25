@@ -172,6 +172,8 @@ fn page(stage: &mut Stage) {
         built_in: false,
         summary: listed(),
         installed: None,
+        share: None,
+        fits: Vec::new(),
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -246,6 +248,8 @@ fn built_in(stage: &mut Stage) {
         built_in: true,
         summary,
         installed: None,
+        share: None,
+        fits: Vec::new(),
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -319,6 +323,8 @@ fn media_editor(stage: &mut Stage) {
         built_in: true,
         summary,
         installed: None,
+        share: None,
+        fits: Vec::new(),
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();

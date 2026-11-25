@@ -65,8 +65,8 @@ pub(crate) const RUNS_SHOWN: usize = 5;
 /// What the user asked of the page this frame, done once it is drawn.
 #[derive(Debug, Default)]
 struct Asked {
-    /// What its place in Leviath asked.
-    leviath: Option<AgentPageCommand>,
+    /// What its place in every project asked.
+    leviath: Option<leviath::Asked>,
     /// What its note about the new kind of agent asked.
     update: Option<super::update::Asked>,
 }
@@ -117,23 +117,22 @@ pub(crate) fn show(
             overview(ui, page);
             ui.add_space(space::S32);
             how_it_works(ui, page, ui_state);
-            if let Some(copy) = &page.installed {
-                ui.add_space(space::S32);
-                asked.leviath = leviath::show(ui, id, copy, state.leviath_busy);
-            }
+            asked.leviath = every_project(ui, id, page, &state);
             ui.add_space(space::S32);
             runs(ui, &model.tasks, id, wall);
             ui.add_space(space::S24);
         });
-    act(id, asked, ui_state, out);
+    act(id, asked, model, ui_state, out);
 }
 
 /// Do what the user asked of the page: remove the agent from Leviath, or
 /// update, undo the update of, or recreate an agent saved in the old
 /// format.
-fn act(id: &str, asked: Asked, ui_state: &mut UiState, out: &mut Out<'_>) {
-    if let Some(command) = asked.leviath {
-        out.outbox.push(Command::AgentPage(command));
+fn act(id: &str, asked: Asked, model: &mut Model, ui_state: &mut UiState, out: &mut Out<'_>) {
+    match asked.leviath {
+        Some(leviath::Asked::Send(command)) => out.outbox.push(Command::AgentPage(command)),
+        Some(leviath::Asked::Keep) => model.agent_pages.keep_taken(id),
+        None => {}
     }
     match asked.update {
         Some(super::update::Asked::Update) => {
@@ -145,6 +144,32 @@ fn act(id: &str, asked: Asked, ui_state: &mut UiState, out: &mut Out<'_>) {
         Some(super::update::Asked::Recreate(ask)) => ui_state.ask_agent(Some(&ask)),
         None => {}
     }
+}
+
+/// The agent's place in every project, when it has one: an agent for
+/// every project's copy and the kinds it can be used for here, or whether
+/// a project agent is saved for every project ([`leviath`]).
+fn every_project(
+    ui: &mut Ui,
+    id: &str,
+    page: &AgentPage,
+    state: &PageState,
+) -> Option<leviath::Asked> {
+    let busy = state.leviath_busy;
+    let mut asked = None;
+    if let Some(copy) = &page.installed {
+        ui.add_space(space::S32);
+        asked = leviath::show(ui, id, copy, busy);
+    }
+    if !page.fits.is_empty() {
+        ui.add_space(space::S32);
+        asked = leviath::fits(ui, id, &page.fits, busy).or(asked);
+    }
+    if let Some(share) = &page.share {
+        ui.add_space(space::S32);
+        asked = leviath::share(ui, id, share, state).or(asked);
+    }
+    asked
 }
 
 /// The name the Agents page lists `id` under, if it does.
@@ -161,7 +186,7 @@ fn missing(ui: &mut Ui, state: &PageState, ui_state: &mut UiState, out: &mut Out
     if state.removed {
         ui.add_space(space::S32);
         let back = Button::secondary("Back to Agents").size(Size::Small);
-        let title = "Removed from Leviath";
+        let title = "Removed from every project";
         if empty_state(ui, Icon::Check, title, REMOVED, Some(back)).is_some_and(|r| r.clicked()) {
             out.outbox.push(Command::LoadAgents);
             ui_state.page = Page::Agents;

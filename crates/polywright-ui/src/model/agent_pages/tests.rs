@@ -96,3 +96,43 @@ fn an_installed_agent_removed_leaves_its_page_saying_so() {
     pages.apply(AgentPageEvent::Loaded(Box::new(agent_page(video_maker()))));
     assert!(!pages.get("video-maker").unwrap().removed);
 }
+
+#[test]
+fn a_name_taken_is_asked_until_answered_or_sent_again() {
+    let mut pages = read();
+    let save = AgentPageCommand::Save {
+        agent: "video-maker".to_string(),
+        replace: None,
+    };
+    pages.sent(&save);
+    assert!(pages.get("video-maker").unwrap().leviath_busy);
+    let taken = polywright_core::saved_agents::NameTaken {
+        name: "video-maker".to_string(),
+        digest: "d".to_string(),
+        saved: true,
+    };
+    pages.apply(AgentPageEvent::NameTaken {
+        agent: "video-maker".to_string(),
+        taken: taken.clone(),
+    });
+    let state = pages.get("video-maker").unwrap();
+    assert!(!state.leviath_busy);
+    assert_eq!(state.taken.as_ref(), Some(&taken));
+    pages.keep_taken("video-maker");
+    assert!(pages.get("video-maker").unwrap().taken.is_none());
+    pages.keep_taken("nobody");
+    // Asked again, then sent: the question goes with the send.
+    pages.apply(AgentPageEvent::NameTaken {
+        agent: "video-maker".to_string(),
+        taken,
+    });
+    let used = AgentPageCommand::Use {
+        agent: "video-maker".to_string(),
+        kind: None,
+    };
+    pages.sent(&used);
+    let state = pages.get("video-maker").unwrap();
+    assert!(state.taken.is_none() && state.leviath_busy);
+    pages.apply(AgentPageEvent::Loaded(Box::new(agent_page(video_maker()))));
+    assert!(!pages.get("video-maker").unwrap().leviath_busy);
+}

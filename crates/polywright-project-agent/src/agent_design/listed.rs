@@ -115,6 +115,8 @@ impl Service {
                 ..read
             },
             built_in: false,
+            share: self.share_of(hookup),
+            fits: Vec::new(),
             summary,
             installed: None,
         })

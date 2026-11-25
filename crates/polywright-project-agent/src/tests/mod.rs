@@ -63,6 +63,7 @@ mod setup;
 pub(crate) mod setup_kit;
 mod setup_pause;
 mod setup_unit;
+mod shared_agents;
 mod specialists;
 mod starting;
 pub(crate) mod support;

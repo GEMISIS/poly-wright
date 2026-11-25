@@ -502,6 +502,8 @@ pub(crate) fn agent_page(
         built_in: false,
         summary,
         installed: None,
+        share: None,
+        fits: Vec::new(),
     }
 }
 

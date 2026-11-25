@@ -31,6 +31,10 @@ impl Service {
                 name,
                 digest,
             } => service.uninstall_agent(&agent, &name, &digest),
+            AgentPageCommand::Save { agent, replace } => {
+                service.save_shared(&agent, replace.as_deref());
+            }
+            AgentPageCommand::Use { agent, kind } => service.use_shared(&agent, kind.as_deref()),
         }));
     }
 
@@ -63,12 +67,16 @@ impl Service {
                 built_in: true,
                 summary,
                 installed: None,
+                share: None,
+                fits: Vec::new(),
             }),
             (None, Some(specialist)) => summary.map(|summary| AgentPage {
                 specialist,
                 built_in: false,
                 summary,
                 installed: None,
+                share: None,
+                fits: Vec::new(),
             }),
             (None, None) => match self.hooked(id) {
                 // One hooked up to a block: what its hookup reads and makes.

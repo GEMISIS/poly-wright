@@ -1,5 +1,6 @@
-//! Agents installed in Leviath, listed in every project beside its own
-//! agents and the built-ins ([`polywright_core::saved_agents`]).
+//! Agents for every project, listed in every project beside its own agents
+//! and the built-ins ([`polywright_core::saved_agents`]): those installed
+//! in Leviath, and the presets the user saved from a project.
 //!
 //! What Leviath has installed is read once for each command, and kept for
 //! the Project Agent's turns, which never wait on it ([`listing`]).
@@ -13,15 +14,18 @@
 //! PolyWright never sends its graph, so never changes its models or
 //! providers. A start Leviath refuses fails its task rather than going
 //! inline. Its page shows how it works, read-only
-//! ([`Service::installed_page`]).
+//! ([`Service::installed_page`]), and how it can be hooked up to this
+//! project's kinds ([`shared`]).
 //!
-//! Saving a project agent there, and removing one saved, are the page's
-//! ([`save`]). PolyWright counts an installed agent as saved from it only
-//! while Leviath has the very revision it saved ([`Service::copy_of`]).
+//! Saving a project agent for every project, and removing one saved, are
+//! the page's ([`save`]). PolyWright counts an installed agent as saved
+//! from it only while Leviath has the very revision it saved
+//! ([`Service::copy_of`]).
 
 pub(crate) mod dispatch;
 pub(crate) mod listing;
 pub(crate) mod save;
+pub(crate) mod shared;
 
 use polywright_backend::{BlueprintAgent, SpecialistDefinition};
 use polywright_core::agent_page::AgentPage;
@@ -34,14 +38,18 @@ use crate::service::Service;
 use crate::specialists::changes_things;
 
 impl Service {
+    /// The ids of this project's own agents: those saved whole, then the
+    /// hooked-up ones.
+    pub(crate) fn own_ids(&self) -> Vec<String> {
+        let saved = self.project_specialists().into_iter().map(|a| a.id);
+        let hooked = self.hooked_agents().into_iter().map(|hookup| hookup.id);
+        saved.chain(hooked).collect()
+    }
+
     /// Of `listed`, the installed agents this project lists as installed:
     /// none named as a built-in or as one of its own.
     pub(crate) fn installed_of(&self, listed: &[BlueprintAgent]) -> Vec<BlueprintAgent> {
-        let own: Vec<String> = self
-            .project_specialists()
-            .into_iter()
-            .map(|a| a.id)
-            .collect();
+        let own = self.own_ids();
         let mut listed = listed.to_vec();
         listed.retain(|agent| {
             self.catalog.specialist(&agent.name).is_none() && !own.contains(&agent.name)
@@ -81,28 +89,38 @@ impl Service {
             digest: agent.digest.clone(),
             version: agent.version.clone(),
             saved: saved.is_some_and(|saved| saved.digest == agent.digest),
+            preset: false,
         }
     }
 
-    /// Of `listed`, the installed agents, as the Agents page lists them.
+    /// Of `listed`, the agents for every project, as the Agents page lists
+    /// them: those installed, then the presets saved from projects.
     pub(crate) fn installed_summaries(&self, listed: &[BlueprintAgent]) -> Vec<AgentSummary> {
-        self.installed_of(listed)
+        let installed = self.installed_of(listed);
+        let mut list: Vec<AgentSummary> = installed
             .iter()
             .map(|agent| summary(agent, self.copy_of(agent)))
-            .collect()
+            .collect();
+        list.extend(self.preset_summaries());
+        list
     }
 
-    /// The page of the installed agent `id` among `listed`: how it works,
-    /// read-only.
+    /// The page of the agent for every project `id`, among `listed` or the
+    /// presets: how it works, read-only, and how it can be hooked up to
+    /// this project.
     pub(crate) fn installed_page(&self, id: &str, listed: &[BlueprintAgent]) -> Option<AgentPage> {
         let installed = self.installed_of(listed);
-        let agent = installed.iter().find(|agent| agent.name == id)?;
+        let Some(agent) = installed.iter().find(|agent| agent.name == id) else {
+            return self.preset_page(id);
+        };
         let copy = self.copy_of(agent);
         Some(AgentPage {
             summary: summary(agent, copy.clone()),
             specialist: as_specialist(agent),
             built_in: false,
+            fits: self.installed_fits(agent),
             installed: Some(copy),
+            share: None,
         })
     }
 }
@@ -128,12 +146,23 @@ fn summary(agent: &BlueprintAgent, copy: LeviathCopy) -> AgentSummary {
 /// `agent` in the shape of a project agent's file, for its page: its name,
 /// description and graph; nothing it was designed with.
 fn as_specialist(agent: &BlueprintAgent) -> ProjectSpecialist {
+    let name = saved_agents::display_name(&agent.name);
+    shown_as((&agent.name, &name), &agent.description, &agent.graph)
+}
+
+/// The agent `id` called `name`, described as `description`, running
+/// `graph`, in the shape of a project agent's file, for its page.
+fn shown_as(
+    (id, name): (&str, &str),
+    description: &str,
+    graph: &serde_json::Value,
+) -> ProjectSpecialist {
     ProjectSpecialist {
         schema: SPECIALIST_SCHEMA,
-        id: agent.name.clone(),
-        name: saved_agents::display_name(&agent.name),
-        description: agent.description.clone(),
-        read_only: !changes_things(&agent.graph),
+        id: id.to_owned(),
+        name: name.to_owned(),
+        description: description.to_owned(),
+        read_only: !changes_things(graph),
         focus: None,
         needs: Vec::new(),
         consumes: Vec::new(),
@@ -141,7 +170,7 @@ fn as_specialist(agent: &BlueprintAgent) -> ProjectSpecialist {
         regions: Vec::new(),
         route: None,
         model_reason: String::new(),
-        graph: agent.graph.clone(),
+        graph: graph.clone(),
         stages: Vec::new(),
         roles: Vec::new(),
         created_at: Timestamp::UNIX_EPOCH,

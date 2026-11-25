@@ -1,14 +1,16 @@
-//! Agents installed in Leviath for every project: the Agents page with
-//! their section, an installed agent's read-only page, and an installed
-//! one removed.
+//! Agents for every project: the Agents page with their section, an
+//! installed agent's read-only page, one removed, a preset saved from
+//! another project with the kinds it can be used for here, and a project
+//! agent's place in every project: offered, saved and changed since, and
+//! its name taken.
 
 use egui_kittest::kittest::Queryable;
 use polywright_core::Event;
-use polywright_core::agent_page::{AgentPage, AgentPageEvent};
-use polywright_core::saved_agents::LeviathCopy;
+use polywright_core::agent_page::{AgentPage, AgentPageEvent, Fit, Share};
+use polywright_core::saved_agents::{LeviathCopy, NameTaken};
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
 
-use super::agent_page::{agents_page, listed, video_maker};
+use super::agent_page::{agents_page, listed, runs, video_maker};
 use super::{Launch, Scene};
 use crate::stage::Stage;
 
@@ -18,6 +20,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("agents-installed", Launch::Project, agents),
         Scene::app("agent-page-installed", Launch::Project, installed_page),
         Scene::app("agent-page-removed", Launch::Project, removed),
+        Scene::app("agent-page-preset", Launch::Project, preset_page),
+        Scene::app("agent-page-save", Launch::Project, save),
+        Scene::app("agent-page-saved", Launch::Project, saved),
+        Scene::app("agent-page-name-taken", Launch::Project, taken),
     ]
 }
 
@@ -27,6 +33,7 @@ fn copy(name: &str, saved: bool) -> LeviathCopy {
         digest: "4f1c9a0e2b7d".to_string(),
         version: "3".to_string(),
         saved,
+        preset: false,
     }
 }
 
@@ -116,6 +123,8 @@ fn installed_page(stage: &mut Stage) {
         built_in: false,
         summary: reviewer_listed(),
         installed: Some(copy("brand-voice-reviewer", true)),
+        share: None,
+        fits: Vec::new(),
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -128,4 +137,107 @@ fn removed(stage: &mut Stage) {
         agent: "brand-voice-reviewer".to_string(),
     }));
     stage.settle();
+}
+
+/// The reviewer as a preset saved from another project: one of
+/// PolyWright's blocks with its instructions.
+fn preset() -> LeviathCopy {
+    LeviathCopy {
+        preset: true,
+        version: String::new(),
+        ..copy("brand-voice-reviewer", true)
+    }
+}
+
+/// A preset's page: where it comes from, and the kinds of this project it
+/// can be used for, with what it lacks on the others.
+fn preset_page(stage: &mut Stage) {
+    agents(stage);
+    stage.click("Open Brand voice reviewer");
+    let summary = AgentSummary {
+        installed: Some(preset()),
+        ..reviewer_listed()
+    };
+    let lacks = |why: &str| vec![why.to_string()];
+    let fits = vec![
+        Fit {
+            kind: Some("post".to_string()),
+            problems: Vec::new(),
+        },
+        Fit {
+            kind: Some("campaign".to_string()),
+            problems: Vec::new(),
+        },
+        Fit {
+            kind: Some("asset".to_string()),
+            problems: lacks(
+                "what it makes as `answer` landed on `notes` where it was made, and `asset` has no piece that takes it",
+            ),
+        },
+    ];
+    let page = AgentPage {
+        specialist: reviewer(),
+        built_in: false,
+        summary,
+        installed: Some(preset()),
+        share: None,
+        fits,
+    };
+    stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
+    stage.settle();
+    reveal(stage, "Use for campaign items");
+}
+
+/// The video agent's page, standing as `share` for every project.
+fn project_page(stage: &mut Stage, share: Share) {
+    agents_page(stage);
+    stage.click("Open Campaign video maker");
+    stage.emit(Event::Tasks(runs()));
+    let page = AgentPage {
+        specialist: video_maker(),
+        built_in: false,
+        summary: listed(),
+        installed: None,
+        share: Some(share),
+        fits: Vec::new(),
+    };
+    stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
+    stage.settle();
+}
+
+fn save(stage: &mut Stage) {
+    let share = Share::Unsaved {
+        name: "campaign-video-maker".to_string(),
+    };
+    project_page(stage, share);
+    reveal(stage, "Save for every project");
+}
+
+fn saved(stage: &mut Stage) {
+    let share = Share::Saved {
+        copy: LeviathCopy {
+            preset: true,
+            ..copy("campaign-video-maker", true)
+        },
+        current: false,
+    };
+    project_page(stage, share);
+    reveal(stage, "Remove campaign-video-maker from every project");
+}
+
+fn taken(stage: &mut Stage) {
+    let share = Share::Unsaved {
+        name: "campaign-video-maker".to_string(),
+    };
+    project_page(stage, share);
+    stage.emit(Event::AgentPage(AgentPageEvent::NameTaken {
+        agent: "campaign-video-maker".to_string(),
+        taken: NameTaken {
+            name: "campaign-video-maker".to_string(),
+            digest: "9b2e".to_string(),
+            saved: true,
+        },
+    }));
+    stage.settle();
+    reveal(stage, "Keep it");
 }
