@@ -63,7 +63,7 @@ fn checker(prefix: &str, manifest: &str) -> Value {
                         again when the check fails.",
         "for": "shot",
         "blueprint": format!("{prefix}{AGENT}"),
-        "inputs": {"references": "shot.characters.sheet"},
+        "inputs": {"references": ["shot.characters.sheet"]},
         "with": {"rules": "No text in the frame.\nThe harbor is always at dusk."},
         "outputs": {"image": "shot.frame"},
         "manifest": manifest,

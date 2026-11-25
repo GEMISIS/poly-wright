@@ -106,12 +106,12 @@ the piece. Where `kinds` says what a piece is made for, take the block made for 
 - `outputs`: the block's file, under the name `blocks` gives it, on the piece `request` says \
 the agent makes, such as {\"image\": \"frame.picture\"}. Nothing else lands, so name nothing \
 else.
-- `inputs`: for each input of the block a piece should fill, the piece, such as \
-{\"task\": \"frame.shot\", \"references\": \"frame.cast.portrait\"}. An input that takes a list \
-may name several pieces as a list, put together in the order given, such as \
-{\"references\": [\"frame.cast.portrait\", \"frame.set.picture\"]}: name every linked kind's \
-picture the work must stay consistent with. Leave an input out when no piece fits it: never \
-invent one.
+- `inputs`: for each input of the block pieces should fill, the pieces. Each input is a list \
+of piece references, one or more, such as {\"task\": [\"frame.shot\"], \"references\": \
+[\"frame.cast.portrait\", \"frame.set.picture\"]}. An input that takes one value names one \
+piece; one that takes a list may name several, put together in the order given: name every \
+linked kind's picture the work must stay consistent with. Leave an input out when no piece \
+fits it: never invent one.
 - `manifest`: null, for a hookup of one block. When one block can't do what `request` asks, \
 this is the agent's own blueprint instead, written as `own` says.
 - `with`: the inputs that are the same on every run. Always `instructions` (for a hookup of \
@@ -211,14 +211,17 @@ and every piece `request` says it makes gets one.
 `inputs` wires the blueprint's inputs to pieces exactly as for a block, and `with` may fix \
 any of them.";
 
-/// What the name of an agent's own blueprint looks like: PolyWright's
-/// prefix, the project's, then the agent's id.
-pub const OWN_NAME: &str = "^polywright-[a-z0-9-]+-[0-9a-f]{6}-[a-z0-9-]+$";
-
 /// The schema the maker's answer is held to: a hookup as it is written
 /// before PolyWright reads its pieces, its `blueprint` one of the blocks
 /// in [`blocks_text`] or the name of the agent's own blueprint, written in
 /// `manifest`.
+///
+/// It keeps to what strict structured-output modes take: no `anyOf`,
+/// `oneOf`, `minItems` or `patternProperties`. Each input is always a
+/// list of pieces, one or more; that a list is not empty, and that an
+/// input of one value names one piece, PolyWright checks when it reads
+/// the answer. The block's name is checked there too, and the refusal
+/// lists the names that are valid.
 pub fn hookup_schema() -> Value {
     let text = |says: &str| json!({ "type": "string", "description": says });
     let pieces = |says: &str| {
@@ -239,25 +242,16 @@ pub fn hookup_schema() -> Value {
             "name": text("Its name, in two or three words."),
             "description": text("What it makes and from what, in one sentence."),
             "for": text("The kind an item is picked from."),
-            "blueprint": {
-                "type": "string",
-                "description": "The block it is a hookup of, or its own blueprint's name when \
-                    `manifest` holds one.",
-                "anyOf": [
-                    { "enum": names },
-                    { "pattern": OWN_NAME }
-                ]
-            },
+            "blueprint": text(&format!(
+                "The block it is a hookup of, one of {}; or, when `manifest` holds one, its \
+                 own blueprint's name: `prefix` followed by its id.",
+                names.join(", ")
+            )),
             "inputs": {
                 "type": "object",
-                "description": "The piece that fills each input, by the input's name; for an \
-                    input that takes a list, a list of pieces, put together in order.",
-                "additionalProperties": {
-                    "anyOf": [
-                        { "type": "string" },
-                        { "type": "array", "items": { "type": "string" } }
-                    ]
-                }
+                "description": "The pieces that fill each input, by the input's name: a list \
+                    of piece references, one or more, put together in order.",
+                "additionalProperties": { "type": "array", "items": { "type": "string" } }
             },
             "with": {
                 "type": "object",

@@ -132,10 +132,11 @@ fn the_blocks_region_lists_each_block_that_hands_back_a_file() {
         let section = section.trim_start_matches("## ").trim_end();
         assert!(crate::blocks::describe().contains(section), "{section}");
     }
-    assert_eq!(
-        hookup_schema()["properties"]["blueprint"]["anyOf"][0]["enum"],
-        json!(named)
-    );
+    // The schema names every block in words; PolyWright checks the name.
+    let blueprint = hookup_schema()["properties"]["blueprint"].clone();
+    let said = blueprint["description"].as_str().unwrap().to_owned();
+    assert!(said.contains(&named.join(", ")), "{said}");
+    assert_eq!(blueprint["type"], "string");
 }
 
 #[test]
@@ -156,18 +157,27 @@ fn the_answer_is_a_hookup_with_its_instructions() {
             "manifest"
         ])
     );
-    // An output lands on one piece; an input is filled from one piece, or
-    // from a list of them when it takes a list.
+    // An output lands on one piece; an input is always a list of pieces,
+    // one or more, in one form a strict mode takes.
     let outputs = &schema["properties"]["outputs"];
     assert_eq!(outputs["additionalProperties"], json!({"type": "string"}));
     let inputs = &schema["properties"]["inputs"];
     assert_eq!(
         inputs["additionalProperties"],
-        json!({"anyOf": [
-            {"type": "string"},
-            {"type": "array", "items": {"type": "string"}},
-        ]})
+        json!({"type": "array", "items": {"type": "string"}})
     );
+    // Nothing a strict structured-output mode commonly refuses.
+    let written = schema.to_string();
+    for refused in [
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "minItems",
+        "patternProperties",
+        "pattern",
+    ] {
+        assert!(!written.contains(&format!("\"{refused}\"")), "{refused}");
+    }
     let with = &schema["properties"]["with"];
     // A hookup of one block always has them; PolyWright says so when one
     // doesn't, and an agent's own blueprint may have none.
@@ -176,8 +186,6 @@ fn the_answer_is_a_hookup_with_its_instructions() {
         schema["properties"]["manifest"]["type"],
         json!(["string", "null"])
     );
-    let own = &schema["properties"]["blueprint"]["anyOf"][1]["pattern"];
-    assert_eq!(own, OWN_NAME);
     // Any other fixed input may be set beside the instructions.
     assert_eq!(with.get("additionalProperties"), None);
 }
@@ -192,7 +200,8 @@ fn the_role_says_how_a_hookup_is_written_and_what_is_not_the_makers() {
         "`kind<other.piece`",
         "Nothing else lands",
         "never invent one",
-        "may name several pieces as a list, put together in the order given",
+        "Each input is a list of piece references, one or more",
+        "one that takes a list may name several, put together in the order given",
         "Only a list input takes several pieces.",
         "Always `instructions`",
         "`spec` and `note` are PolyWright's own",
