@@ -374,6 +374,11 @@ fn a_files_samples_are_its_name_and_type() {
         pieces: vec![
             PieceArg {
                 accepts: vec!["image/*".to_owned()],
+                contract: Some("sprite_animation@1".to_owned()),
+                spec: json!({"frame_size": "32x32", "states": [{"name": "idle", "frames": 2}]})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
                 ..piece("art", PieceType::File, "The drawn frame")
             },
             piece("weights", PieceType::Data, ""),
@@ -395,7 +400,7 @@ fn a_files_samples_are_its_name_and_type() {
     assert_eq!(decided.kept(), 1);
     let asked = question(&unit, 0);
     assert!(
-        asked.contains("piece: art (image file). The drawn frame.\nsample values:\n- opening.png (image/png)\nsibling"),
+        asked.contains("piece: art (image file held to sprite_animation@1). The drawn frame.\nsample values:\n- opening.png (image/png)\nsibling"),
         "{asked}"
     );
     assert_eq!(shown(&unit, "art").as_deref(), Some("image"));

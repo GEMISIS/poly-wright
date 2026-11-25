@@ -30,7 +30,57 @@ fn a_piece_is_undecided_only_with_a_choice_nobody_made() {
     assert!(!undecided(&chosen));
     let only = Piece::new("done", DataType::Toggle, PieceSource::Field);
     assert!(!undecided(&only));
-    assert!(undecided(&Piece::new("art", image(), PieceSource::Part)));
+    // A picture is made for by one component; the plain file view beside
+    // it is a fallback, and no reason to ask.
+    assert!(!undecided(&Piece::new("art", image(), PieceSource::Part)));
+    assert!(undecided(&Piece::new("sheet", sheet(), PieceSource::Part)));
+}
+
+fn file(accepts: &str, contract: Option<&str>) -> DataType {
+    DataType::File {
+        accepts: vec![accepts.to_owned()],
+        many: false,
+        contract: contract.map(str::to_owned),
+        spec: Map::new(),
+    }
+}
+
+fn sheet() -> DataType {
+    file("image/png", Some("sprite_animation@1"))
+}
+
+#[test]
+fn a_model_is_asked_only_when_more_than_one_component_is_made_for_the_data() {
+    let ids =
+        |data: &DataType| -> Vec<&str> { made_for(data).into_iter().map(|info| info.id).collect() };
+    // Several made for it: asked.
+    assert_eq!(
+        ids(&DataType::LongText),
+        ["text.area", "text.doc", "text.code", "text.diagram"]
+    );
+    assert!(asked(&DataType::LongText));
+    assert_eq!(ids(&sheet()), ["image.frames", "image"]);
+    assert!(asked(&sheet()));
+    assert!(asked(&file("image/png", Some("tile_sheet@1"))));
+    // One made for it, beside the fallback: taken, with no call.
+    for (accepts, only) in [
+        ("image/*", "image"),
+        ("audio/*", "audio"),
+        ("video/mp4", "video"),
+    ] {
+        let data = file(accepts, None);
+        assert_eq!(ids(&data), [only]);
+        assert!(!asked(&data), "{accepts}");
+        assert_eq!(general(&data).component, only);
+    }
+    // Nothing made for it but a fallback: the fallback, with no call.
+    let pdf = file("application/pdf", None);
+    assert_eq!(ids(&pdf), Vec::<&str>::new());
+    assert!(!asked(&pdf));
+    assert_eq!(general(&pdf).component, "file");
+    assert!(!asked(&DataType::Data));
+    assert_eq!(general(&DataType::Data).component, "data");
+    assert!(!asked(&DataType::Toggle));
 }
 
 #[test]

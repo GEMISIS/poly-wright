@@ -462,3 +462,14 @@ fn every_entry_is_drawn_when_an_arrangement_asks_for_it() {
         }
     }
 }
+
+#[test]
+fn the_fallbacks_are_the_components_that_take_anything_of_a_sort() {
+    let fallbacks: Vec<&str> = described()
+        .filter(|info| info.fallback())
+        .map(|info| info.id)
+        .collect();
+    assert_eq!(fallbacks, ["data", "file"]);
+    assert!(Takes::AnyFile.anything() && Takes::Data.anything());
+    assert!(!Takes::LongText.anything() && !Takes::Family("image").anything());
+}

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use panel_spec::arrange::context::{Question, decision_text};
-use panel_spec::arrange::{ArrangeKind, candidates, check, decision};
+use panel_spec::arrange::{ArrangeKind, check, decision};
 use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -279,15 +279,15 @@ impl Task {
     }
 
     /// What a `component_choice` task must have: a piece the app would ask
-    /// about (more than one component can show it) and an expected choice
-    /// that is one of its candidates.
+    /// about (more than one component is made for it, [`decision::asked`])
+    /// and an expected choice that is one of its candidates.
     fn check_choice(&self) -> Result<()> {
         let Some((data, expect)) = self.choice() else {
             bail!("a component_choice task needs `[piece]` and `[expect]`");
         };
-        if candidates(data).len() < 2 {
+        if !decision::asked(data) {
             bail!(
-                "only one component shows a {}: the app never asks",
+                "one component is made for a {}: the app takes it and never asks",
                 data.said()
             );
         }
@@ -499,7 +499,7 @@ mod tests {
             "{ type = \"toggle\" }",
             "[expect]\ncomponent = \"toggle\"\n",
         );
-        assert!(error(toggle).contains("the app never asks"));
+        assert!(error(toggle).contains("never asks"));
         let wrong = choice_task(long, "[expect]\ncomponent = \"image\"\n");
         assert!(error(wrong).contains("`expect` is no valid choice"));
         let stray = Task::parse(
@@ -510,6 +510,38 @@ mod tests {
         assert!(error(stray).contains("only a component_choice task"));
         let empty = Task::parse("kind = \"code_report\"\n", "fast", "t");
         assert!(error(empty).contains("needs a `prompt`"));
+    }
+
+    /// Pieces that were in the set until the app stopped asking about
+    /// them: one component is made for each, beside the plain file view,
+    /// so it is taken with no call. Each with the component it gets.
+    const NEVER_ASKED: [(&str, &str, &str); 4] = [
+        (
+            "a game character's palette, one picture of swatches",
+            "image/png",
+            "image",
+        ),
+        ("a film's storyboard frame", "image/*", "image"),
+        ("a song's demo recording", "audio/*", "audio"),
+        ("a lesson's recording", "video/*", "video"),
+    ];
+
+    #[test]
+    fn a_piece_one_component_is_made_for_is_no_task_and_gets_that_component() {
+        for (what, accepts, component) in NEVER_ASKED {
+            let data = format!("{{ type = \"file\", accepts = [\"{accepts}\"], many = false }}");
+            let expect = format!("[expect]\ncomponent = \"{component}\"\n");
+            let refused = choice_task(&data, &expect).unwrap_err().to_string();
+            assert!(refused.contains("never asks"), "{what}: {refused}");
+            let shape = DataType::File {
+                accepts: vec![accepts.to_owned()],
+                many: false,
+                contract: None,
+                spec: Map::new(),
+            };
+            assert!(!decision::asked(&shape), "{what}");
+            assert_eq!(decision::general(&shape).component, component, "{what}");
+        }
     }
 
     #[test]
@@ -545,8 +577,8 @@ mod tests {
             "text.doc",
             "text.code",
             "text.diagram",
-            "image",
-            "audio",
+            "image.frames",
+            "image.tiles",
         ] {
             assert!(components.contains(wanted), "no piece expects {wanted}");
         }

@@ -1,13 +1,18 @@
 //! The choice of a piece's component, as a small model is asked for it
 //! and as its answer is read.
 //!
-//! A piece whose data more than one component can show ([`undecided`]) is
-//! put to a model as one narrow question ([`super::context::decision_text`])
+//! A piece whose data more than one component is made for ([`undecided`])
+//! is put to a model as one narrow question ([`super::context::decision_text`])
 //! under [`INSTRUCTIONS`]. Its reply is read by [`read`]: the first JSON
 //! object in it, held to the candidates and their options
 //! ([`super::check`]). A reply that can't be read, or that chooses what
 //! the data can't be shown by, is an error, and the asker takes
 //! [`general`]: the component the data gets when nobody chooses.
+//!
+//! A fallback (the component that shows any file, or any structured
+//! value: [`ComponentInfo::fallback`]) is always among the candidates, but
+//! is no reason to ask: a picture is shown as a picture without a model
+//! being asked whether it should be a plain file instead ([`asked`]).
 //!
 //! Nothing here calls a model. The app asks in its own code and the
 //! bake-off asks every candidate model; both use these words and this
@@ -15,7 +20,7 @@
 
 use serde_json::{Map, Value};
 
-use super::described::{candidates, check};
+use super::described::{ComponentInfo, candidates, check};
 use crate::piece::{DataType, Piece, Shown};
 
 /// What the model is told before the question.
@@ -58,10 +63,26 @@ pub struct Decision {
     pub hint: Option<String>,
 }
 
+/// The components made for `data`, the one it gets when none is chosen
+/// first: its candidates without the fallbacks
+/// ([`ComponentInfo::fallback`]).
+pub fn made_for(data: &DataType) -> Vec<&'static ComponentInfo> {
+    let fitting = candidates(data).into_iter();
+    fitting.filter(|info| !info.fallback()).collect()
+}
+
+/// Whether a model is asked which component shows `data`: only when more
+/// than one component is made for it. With one, or with nothing but a
+/// fallback, the first candidate is taken ([`general`]) and no call is
+/// made.
+pub fn asked(data: &DataType) -> bool {
+    made_for(data).len() > 1
+}
+
 /// Whether `piece` has a choice nobody made: no component chosen, and
-/// more than one that can show its data.
+/// more than one made for its data ([`asked`]).
 pub fn undecided(piece: &Piece) -> bool {
-    piece.shown.is_none() && candidates(&piece.data).len() > 1
+    piece.shown.is_none() && asked(&piece.data)
 }
 
 /// The component `data` gets when nobody chooses, or when a choice can't

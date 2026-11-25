@@ -105,6 +105,18 @@ fn a_model_that_cannot_be_asked_never_keeps_kinds_from_being_saved() {
 fn opening_or_reading_a_project_only_lists_what_could_be_chosen() {
     let rig = Rig::new(Vec::new());
     with_story(&rig);
+    let scene: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "scene"
+name = "Scene"
+fields = { type = "object", properties = { script = { type = "string", maxLength = 20000 } } }
+"#,
+    )
+    .unwrap();
+    {
+        use polywright_context::testing::Seed;
+        rig.store.inner.save_kind(&scene).unwrap();
+    }
     let unit = rig.unit();
     unit.service.handle(Command::LoadWorkspace);
     unit.service.handle(Command::ReadWorkspace);
@@ -118,14 +130,9 @@ fn opening_or_reading_a_project_only_lists_what_could_be_chosen() {
             (kind.kind.as_str(), pieces)
         })
         .collect();
-    assert_eq!(
-        listed,
-        [
-            ("character", vec!["sheet"]),
-            ("location", vec!["plate"]),
-            ("shot", vec!["frame", "boards"]),
-        ]
-    );
+    // The story's pictures are not listed: one component is made for a
+    // picture, so there is nothing to choose and no model to ask.
+    assert_eq!(listed, [("scene", vec!["script"])]);
     // No panel is kept as an arrangement, so none offers it.
     assert!(told[0].iter().all(|kind| kind.panels.is_empty()));
     // And no model was asked anything.
