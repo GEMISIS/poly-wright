@@ -314,7 +314,7 @@ impl Service {
             ));
         }
         // The items its files come from, which what it makes comes from.
-        let links = hookup.inputs.values();
+        let links = hookup.inputs.values().flat_map(|pieces| pieces.pieces());
         let links: Vec<&String> = links.filter_map(|at| at.link.as_ref()).collect();
         let item = self.item(&aim.target).ok().flatten();
         let refs = item.iter().flat_map(|item| &item.refs);

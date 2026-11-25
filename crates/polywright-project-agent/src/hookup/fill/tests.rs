@@ -172,10 +172,10 @@ fn record(fields: &[(&str, InputValue)]) -> InputValue {
     InputValue::Record(fields)
 }
 
-fn wires(pairs: &[(&str, &str)]) -> BTreeMap<String, PieceRef> {
+fn wires<T: From<PieceRef>>(pairs: &[(&str, &str)]) -> BTreeMap<String, T> {
     pairs
         .iter()
-        .map(|(name, at)| ((*name).to_owned(), at.parse().unwrap()))
+        .map(|(name, at)| ((*name).to_owned(), at.parse::<PieceRef>().unwrap().into()))
         .collect()
 }
 
@@ -709,6 +709,139 @@ fn at_most_sixteen_files_go_with_one_run_each_under_its_own_name() {
             ("poses/16/pose", "at most 16 files go with one run"),
             ("poses/17/pose", "at most 16 files go with one run"),
         ]
+    );
+}
+
+/// The pieces `texts` name, in order.
+fn several(texts: &[&str]) -> InputPieces {
+    let pieces = texts.iter().map(|text| text.parse().unwrap()).collect();
+    InputPieces::new(pieces).unwrap()
+}
+
+#[test]
+fn a_list_filled_from_several_pieces_gets_each_s_values_in_the_order_named() {
+    let world = World::new();
+    let frame = world.story();
+    world.item(
+        "location/cove",
+        json!({"name": "The cove"}),
+        vec![world.part("reference", "location/cove.png", "image/png", b"cove")],
+        &[],
+    );
+    let mut hookup = frame_artist();
+    hookup.inputs.insert(
+        "references".to_owned(),
+        several(&["frame.characters.reference", "frame.location.reference"]),
+    );
+    let filled = fill(
+        &hookup,
+        &make_image(),
+        &world.project(),
+        &frame,
+        &Asked::default(),
+    )
+    .unwrap();
+    // The cast in their order, then the location's one picture.
+    let found = values(&filled)
+        .into_iter()
+        .find(|(name, _)| *name == "references");
+    assert_eq!(
+        found,
+        Some((
+            "references",
+            &texts(&["zed.png", "mira.png", "mira-2.png", "cove.png"])
+        ))
+    );
+    let paths: Vec<&str> = filled.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "character/zed.png",
+            "character/mira.png",
+            "other/mira.png",
+            "location/cove.png"
+        ]
+    );
+    // Named the other way round, the location comes first.
+    hookup.inputs.insert(
+        "references".to_owned(),
+        several(&["frame.location.reference", "frame.characters.reference"]),
+    );
+    let filled = fill(
+        &hookup,
+        &make_image(),
+        &world.project(),
+        &frame,
+        &Asked::default(),
+    )
+    .unwrap();
+    let names: Vec<&str> = filled.files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["cove.png", "zed.png", "mira.png", "mira-2.png"]);
+    // Text from a link to many, the item's own and one link away: each
+    // in turn, a piece of one value giving one.
+    let shape = BlueprintShape {
+        name: "probe".to_owned(),
+        inputs: vec![input("lines", list(InputKind::Text), true)],
+        ..BlueprintShape::default()
+    };
+    let mut probe = Hookup::new("probe", "Probe", "probe", kind_id("frame"));
+    probe.inputs.insert(
+        "lines".to_owned(),
+        several(&["frame.characters.name", "frame.title", "frame.beat.summary"]),
+    );
+    let filled = fill(&probe, &shape, &world.project(), &frame, &Asked::default()).unwrap();
+    assert_eq!(
+        values(&filled),
+        [(
+            "lines",
+            &texts(&["Zed", "Mira", "Ann", "Opening", "The keeper wakes."])
+        )]
+    );
+}
+
+#[test]
+fn a_list_of_several_pieces_is_held_to_one_run_s_files_and_says_what_it_left_out() {
+    let world = World::new();
+    let poses: Vec<PartRef> = (0..MAX_FILES)
+        .map(|n| world.part("poses", &format!("poses/{n}/pose"), "image/png", b"p"))
+        .collect();
+    let mut parts = poses;
+    parts.push(world.part("reference", "character/many.png", "image/png", b"r"));
+    world.item("character/many", json!({}), parts, &[]);
+    world.item("character/none", json!({}), Vec::new(), &[]);
+    let shape = BlueprintShape {
+        name: "probe".to_owned(),
+        inputs: vec![input("pictures", list(file(&["image/*"])), true)],
+        ..BlueprintShape::default()
+    };
+    let mut hookup = Hookup::new("probe", "Probe", "probe", kind_id("character"));
+    hookup.inputs.insert(
+        "pictures".to_owned(),
+        several(&["character.poses", "character.reference"]),
+    );
+    let key = ItemKey::parse("character/many").unwrap();
+    let filled = fill(&hookup, &shape, &world.project(), &key, &Asked::default()).unwrap();
+    // The limit is the whole list's: the poses named first fill it, and
+    // the reference after them is left out, and said.
+    assert_eq!(filled.files.len(), MAX_FILES);
+    assert_eq!(
+        filled.left_out,
+        [LeftOut {
+            input: "pictures".to_owned(),
+            path: "character/many.png".to_owned(),
+            why: "at most 16 files go with one run".to_owned(),
+        }]
+    );
+    // Nothing in any of them is said as the list of pieces it named.
+    let none = ItemKey::parse("character/none").unwrap();
+    let refused = fill(&hookup, &shape, &world.project(), &none, &Asked::default());
+    assert_eq!(
+        refused,
+        Err(vec![
+            "character/none has nothing in `[character.poses, character.reference]` for the \
+             required input `pictures`"
+                .to_owned()
+        ])
     );
 }
 

@@ -154,6 +154,16 @@ fn a_blueprint_that_holds_is_ready_to_save_as_it_was_written() {
     )
     .unwrap();
     assert_eq!(hookup.name, "Checked frames");
+    // Its list of references may be filled from every linked kind's
+    // pictures, in the order named.
+    let both = changed(&|answer| {
+        answer["inputs"]["references"] = json!(["frame.cast.portrait", "frame.lead.portrait"]);
+    });
+    let (hookup, _) = read(&both).unwrap();
+    assert_eq!(
+        hookup.inputs["references"].to_string(),
+        "[frame.cast.portrait, frame.lead.portrait]"
+    );
 }
 
 #[test]

@@ -91,6 +91,50 @@ fn a_hookup_that_holds_is_ready_to_save() {
 }
 
 #[test]
+fn a_list_input_may_name_several_pieces_and_one_value_only_one() {
+    // The cast's portraits, the lead's, and the frame's own sketch: one
+    // list of references, in the order named.
+    let answer = changed(&|answer| {
+        answer["inputs"]["references"] =
+            json!(["frame.cast.portrait", "frame.lead.portrait", "frame.sketch"]);
+    });
+    let hookup = read(&answer, "frame.picture", None).unwrap();
+    assert!(
+        hookup.to_toml().contains(
+            "references = [\n    \"frame.cast.portrait\",\n    \"frame.lead.portrait\",\n    \
+             \"frame.sketch\",\n]\n"
+        ),
+        "{}",
+        hookup.to_toml()
+    );
+    // A list of one is the one piece.
+    let answer = changed(&|answer| answer["inputs"]["task"] = json!(["frame.shot"]));
+    let hookup = read(&answer, "frame.picture", None).unwrap();
+    assert_eq!(hookup.inputs["task"].to_string(), "frame.shot");
+    // Text takes one piece; an empty list or a piece misspelt in a list
+    // is said for its input.
+    let answer = changed(&|answer| {
+        answer["inputs"]["task"] = json!(["frame.shot", "frame.beat.summary"]);
+        answer["inputs"]["references"] = json!(["frame.cast.portrait", "frame cast"]);
+        answer["inputs"]["context"] = json!([]);
+    });
+    assert_eq!(
+        refused(&answer),
+        [
+            "the input `context`: an input's list of pieces is empty: name at least one piece, \
+             such as frame.shot, or leave the input out",
+            "the input `references`: `frame cast` doesn't name a piece: write kind.piece, such \
+             as frame.shot; kind.link.piece for a piece one link away, such as \
+             frame.beat.summary; or kind<other.piece for that piece of every item of another \
+             kind that links to this one, such as beat<frame.image",
+            "the input `task` takes text, one value, so it is filled from one piece, and \
+             `[frame.shot, frame.beat.summary]` names 2: keep one; only an input that takes a \
+             list (of files, paths, text or records) is filled from several",
+        ]
+    );
+}
+
+#[test]
 fn what_the_project_settles_is_set_and_what_is_left_out_is_wired() {
     // Proposed under an id and a name, it has them whatever it answered;
     // the piece its file lands on is the one it was asked to make.
@@ -400,6 +444,7 @@ fn a_refusal_and_the_last_report_say_every_problem_and_what_holds() {
          polywright-make-sound) as its `blueprint`, is `for` the kind `frame`, lands the \
          block's file on `frame.picture`, fills each input it wires from a piece of that kind \
          written `kind.piece`, `kind.link.piece` or `kind<other.piece` whose type the input \
-         takes, and says how the agent works in `with.instructions`."
+         takes (an input that takes a list may name a list of such pieces, put together in \
+         order), and says how the agent works in `with.instructions`."
     );
 }

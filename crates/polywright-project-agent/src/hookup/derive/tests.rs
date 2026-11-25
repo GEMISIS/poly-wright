@@ -8,10 +8,10 @@ use crate::hookup::InputKind;
 use crate::hookup::check;
 use crate::hookup::tests::{artifact, catalog, file, input, kind_id, list, make_image, movie};
 
-fn wires(pairs: &[(&str, &str)]) -> BTreeMap<String, PieceRef> {
+fn wires<T: From<PieceRef>>(pairs: &[(&str, &str)]) -> BTreeMap<String, T> {
     pairs
         .iter()
-        .map(|(name, at)| ((*name).to_owned(), at.parse().unwrap()))
+        .map(|(name, at)| ((*name).to_owned(), at.parse::<PieceRef>().unwrap().into()))
         .collect()
 }
 
@@ -25,7 +25,9 @@ fn inputs_and_artifacts_take_the_pieces_their_names_and_types_settle() {
             input("shot", InputKind::Text, true),
             // One link away, through the only link that has one.
             input("summary", InputKind::Text, false),
-            // Only the link to many gives a list of them.
+            // A list of pictures: the cast's and the location's are
+            // both taken, in the links' order. Taking every one is no
+            // guess between them.
             input("reference", list(file(&["image/*"])), false),
             // Two links have a `mood`: neither is taken.
             input("mood", InputKind::Text, false),
@@ -52,11 +54,12 @@ fn inputs_and_artifacts_take_the_pieces_their_names_and_types_settle() {
         &registry,
     );
     let mut expected = Hookup::new("frame-maker", "Frame maker", "frame-maker", frame);
-    expected.inputs = wires(&[
-        ("shot", "frame.shot"),
-        ("summary", "frame.beat.summary"),
-        ("reference", "frame.characters.reference"),
-    ]);
+    expected.inputs = wires(&[("shot", "frame.shot"), ("summary", "frame.beat.summary")]);
+    let both = ["frame.characters.reference", "frame.location.reference"];
+    let both = both.iter().map(|at| at.parse().unwrap()).collect();
+    expected
+        .inputs
+        .insert("reference".to_owned(), InputPieces::new(both).unwrap());
     // `image` has no piece of its name and takes the one picture slot;
     // `caption` takes its own.
     expected.outputs = wires(&[("image", "frame.picture"), ("caption", "frame.caption")]);

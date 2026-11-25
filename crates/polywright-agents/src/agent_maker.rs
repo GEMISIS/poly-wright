@@ -107,8 +107,11 @@ the piece. Where `kinds` says what a piece is made for, take the block made for 
 the agent makes, such as {\"image\": \"frame.picture\"}. Nothing else lands, so name nothing \
 else.
 - `inputs`: for each input of the block a piece should fill, the piece, such as \
-{\"task\": \"frame.shot\", \"references\": \"frame.cast.portrait\"}. Leave an input out when \
-no piece fits it: never invent one.
+{\"task\": \"frame.shot\", \"references\": \"frame.cast.portrait\"}. An input that takes a list \
+may name several pieces as a list, put together in the order given, such as \
+{\"references\": [\"frame.cast.portrait\", \"frame.set.picture\"]}: name every linked kind's \
+picture the work must stay consistent with. Leave an input out when no piece fits it: never \
+invent one.
 - `manifest`: null, for a hookup of one block. When one block can't do what `request` asks, \
 this is the agent's own blueprint instead, written as `own` says.
 - `with`: the inputs that are the same on every run. Always `instructions` (for a hookup of \
@@ -127,7 +130,8 @@ their order, such as `beat<frame.picture`. It is always a list.
 
 What a piece holds must fit the input (`kinds` says what each holds): a text input takes \
 one text piece; a file input one file piece of a type it accepts; a list of files takes a \
-piece of many linked items, or a piece that keeps many files.
+piece of many linked items, a piece that keeps many files, or one file piece, and a list of \
+any of those. Only a list input takes several pieces.
 
 - `task` says what to make. Wire it to the piece that says it (a frame's shot, a line's \
 words) when there is one; left out, the words the agent is started with fill it.
@@ -244,7 +248,17 @@ pub fn hookup_schema() -> Value {
                     { "pattern": OWN_NAME }
                 ]
             },
-            "inputs": pieces("The piece that fills each input, by the input's name."),
+            "inputs": {
+                "type": "object",
+                "description": "The piece that fills each input, by the input's name; for an \
+                    input that takes a list, a list of pieces, put together in order.",
+                "additionalProperties": {
+                    "anyOf": [
+                        { "type": "string" },
+                        { "type": "array", "items": { "type": "string" } }
+                    ]
+                }
+            },
             "with": {
                 "type": "object",
                 "description": "The inputs that are the same on every run.",

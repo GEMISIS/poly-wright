@@ -397,8 +397,9 @@ fn a_hookup_refused_every_time_ends_in_a_report_of_each_answer() {
              polywright-make-speech, polywright-make-sound) as its `blueprint`, is `for` the \
              kind `shot`, lands the block's file on `shot.frame`, fills each input it wires \
              from a piece of that kind written `kind.piece`, `kind.link.piece` or \
-             `kind<other.piece` whose type the input takes, and says how the agent works in \
-             `with.instructions`.\n{RETRY}"
+             `kind<other.piece` whose type the input takes (an input that takes a list may \
+             name a list of such pieces, put together in order), and says how the agent works \
+             in `with.instructions`.\n{RETRY}"
         )
     );
     // The user hears the same, and nothing was saved or started again.

@@ -83,3 +83,35 @@ fn what_it_reads_and_makes_is_read_from_its_hookup() {
         "Picked by its block, polywright-make-video, from the models you have connected"
     );
 }
+
+#[test]
+fn every_piece_of_an_input_filled_from_several_is_listed() {
+    let (catalog, registry) = studio();
+    let hookup: Hookup = toml::from_str(
+        r#"
+schema = 2
+id = "frame-artist"
+name = "Frame artist"
+blueprint = "polywright-make-image"
+for = "frame"
+
+[inputs]
+references = ["frame.cast.portrait", "frame.lead.portrait", "frame.boards"]
+
+[outputs]
+image = "frame.picture"
+"#,
+    )
+    .unwrap();
+    let shown = shown(&hookup, &catalog, &registry);
+    let named = |kind: &str, slot: &str| KindRef {
+        kind: KindId::new(kind).unwrap(),
+        slot: Some(slot.to_owned()),
+    };
+    // The cast's and the lead's portraits are one kind's piece, said once;
+    // the frame's own boards after them.
+    assert_eq!(
+        shown.consumes,
+        [named("character", "portrait"), named("frame", "boards")]
+    );
+}

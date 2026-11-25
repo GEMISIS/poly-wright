@@ -8,14 +8,18 @@
 //! wanted each input) keeps the last word. What stays unwired is for
 //! [`super::check()`] to say.
 //!
-//! Nothing is guessed: where two pieces would do, neither is taken.
+//! Nothing is guessed: where two pieces would do for one value, neither is
+//! taken. Taking every piece that fits into a list is no guess, since
+//! nothing is chosen between them: an input that takes a list of pictures,
+//! where the characters and the location a frame links to each have a
+//! picture of that name, is filled from both, in the links' order.
 
 use leviath_core::mime::MimeRegistry;
-use polywright_core::hookup::{Hookup, PieceRef};
+use polywright_core::hookup::{Hookup, InputPieces, PieceRef};
 use polywright_core::kind::{KindCatalog, KindDef, KindId};
 
 use super::check::holds;
-use super::{ArtifactDecl, BlueprintShape, InputDecl, find, takes};
+use super::{ArtifactDecl, BlueprintShape, InputDecl, InputKind, find, takes};
 
 /// A hookup of the blueprint `shape` describes for items of `for_kind`,
 /// wired as far as names and types settle ([`complete`]). It is not
@@ -37,9 +41,12 @@ pub fn derive(
 ///
 /// - an input no piece or fixed value fills takes the picked kind's piece
 ///   of the same name, when its type fits; else the piece of that name one
-///   link away, when exactly one link has one that fits; else that piece of
-///   the items that link to the picked kind (`beat<frame.image`), when
-///   exactly one kind's items have one that fits;
+///   link away, when exactly one link has one that fits, or, for an input
+///   that takes a list, from every link that has one that fits, in the
+///   links' order (taking all is no choice between them); else that piece
+///   of the items that link to the picked kind (`beat<frame.image`), when
+///   exactly one kind's items have one that fits (two such kinds' items
+///   are two sequences, and which the input wants is a choice);
 /// - an artifact that lands nowhere takes the picked kind's file piece of
 ///   the same name, when it accepts the artifact's type; else the only
 ///   file piece that does and that no other output lands on.
@@ -82,16 +89,17 @@ fn fills(at: &PieceRef, input: &InputDecl, catalog: &KindCatalog, registry: &Mim
     find(catalog, &at.kind, at).is_ok_and(|found| takes(&input.kind, &found, registry))
 }
 
-/// The piece that fills `input` for items of `kind`, by its name.
+/// The piece, or for a list the pieces, that fill `input` for items of
+/// `kind`, by its name.
 fn input_piece(
     input: &InputDecl,
     kind: &KindDef,
     catalog: &KindCatalog,
     registry: &MimeRegistry,
-) -> Option<PieceRef> {
+) -> Option<InputPieces> {
     let own = PieceRef::own(&kind.id, &input.name);
     if fills(&own, input, catalog, registry) {
-        return Some(own);
+        return Some(own.into());
     }
     let linked: Vec<PieceRef> = kind
         .refs
@@ -106,8 +114,12 @@ fn input_piece(
         .map(|other| PieceRef::linking(&kind.id, &other.id, None, &input.name))
         .filter(|at| fills(at, input, catalog, registry))
         .collect();
+    let list = matches!(input.kind, InputKind::List(_));
     match (linked.as_slice(), back.as_slice()) {
-        ([one], _) | ([], [one]) => Some(one.clone()),
+        ([one], _) | ([], [one]) => Some(one.clone().into()),
+        // A list takes that piece of every linked kind, in the links'
+        // order: all of them, so nothing is chosen.
+        ([_, _, ..], _) if list => InputPieces::new(linked).ok(),
         _ => None,
     }
 }

@@ -18,6 +18,9 @@
 //!   first, by it, then the others by id.
 //! - A slot of many files gives them in the order the item's record lists
 //!   them.
+//! - A list filled from several pieces gets each piece's values in turn,
+//!   in the order the hookup names the pieces, each in its own order
+//!   above.
 //!
 //! # What an input gets
 //!
@@ -32,9 +35,11 @@
 //! - An input with no value is left out, which is a problem only when it
 //!   is required.
 //!
-//! At most [`MAX_FILES`] files and [`MAX_BYTES`] bytes are attached. A
-//! file past either, of a type its input doesn't take, or that can't be
-//! read is left out and listed ([`LeftOut`]), never dropped in silence.
+//! At most [`MAX_FILES`] files and [`MAX_BYTES`] bytes are attached, in
+//! all: over every input and every piece of a list filled from several,
+//! so the pieces named first are the ones handed over. A file past either,
+//! of a type its input doesn't take, or that can't be read is left out and
+//! listed ([`LeftOut`]), never dropped in silence.
 
 use std::path::Path;
 
@@ -43,13 +48,13 @@ use panel_spec::piece::{Piece, PieceSource};
 use polywright_context::ItemStore;
 use polywright_context::query::ORDER_FIELD;
 use polywright_core::MARKER_DIR;
-use polywright_core::hookup::{Hookup, InputValue, PieceRef};
+use polywright_core::hookup::{Hookup, InputPieces, InputValue, PieceRef};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::{KindCatalog, KindId};
 use serde_json::Value;
 
 use super::check::resolve;
-use super::{BlueprintShape, Found, InputDecl, InputKind, takes_one};
+use super::{BlueprintShape, Found, InputDecl, InputKind, takes_list, takes_one};
 
 /// The most files one run is handed.
 pub const MAX_FILES: usize = crate::items::MAX_ATTACHED;
@@ -366,32 +371,50 @@ struct Filler<'a> {
 }
 
 impl Filler<'_> {
-    /// The value the piece `found` (which `at` names) gives `input` for
-    /// `item`; `None` when it holds nothing.
-    fn read(
-        &mut self,
-        input: &InputDecl,
-        at: &PieceRef,
-        found: &Found,
-        item: &ItemRecord,
-    ) -> Option<InputValue> {
-        let sources = match (&found.back, &at.link) {
+    /// The items the piece `found` (which `at` names) is read from, for
+    /// `item`: the item itself, the items it links to, or those that link
+    /// to it.
+    fn sources(&mut self, at: &PieceRef, found: &Found, item: &ItemRecord) -> Vec<ItemRecord> {
+        match (&found.back, &at.link) {
             (Some((from, link)), _) => self.linking(item, from, link),
             (None, Some(link)) => self.linked(item, link),
             (None, None) => vec![item.clone()],
-        };
-        let piece = &found.piece;
+        }
+    }
+
+    /// The value the pieces `found` (which `pieces` name, in order) give
+    /// `input` for `item`; `None` when they hold nothing. A list gets the
+    /// values of every piece, put together in the order they are named.
+    fn read(
+        &mut self,
+        input: &InputDecl,
+        pieces: &InputPieces,
+        found: &[Found],
+        item: &ItemRecord,
+    ) -> Option<InputValue> {
         let InputKind::List(each) = &input.kind else {
-            return self.one(input, &input.kind, piece, sources.first()?);
+            // An input of one value is filled from one piece, which the
+            // check found.
+            let (at, found) = (pieces.first(), &found[0]);
+            let sources = self.sources(at, found, item);
+            return self.one(input, &input.kind, &found.piece, sources.first()?);
         };
-        // Through a link to many, a piece that holds one value gives one
-        // of the list's; a piece that is a list itself gives all of its.
-        let single = found.listed && takes_one(each, &piece.data, self.project.registry);
         let mut values = Vec::new();
-        for source in &sources {
-            match single {
-                true => values.extend(self.one(input, each, piece, source)),
-                false => values.extend(self.many(input, each, piece, source)),
+        for (at, found) in pieces.pieces().iter().zip(found) {
+            let sources = self.sources(at, found, item);
+            let piece = &found.piece;
+            // Through a link to many, a piece that holds one value gives
+            // one of the list's; a piece that is a list itself gives all of
+            // its; and a piece of one value read from one item gives one.
+            let single = match found.listed {
+                true => takes_one(each, &piece.data, self.project.registry),
+                false => !takes_list(each, &piece.data),
+            };
+            for source in &sources {
+                match single {
+                    true => values.extend(self.one(input, each, piece, source)),
+                    false => values.extend(self.many(input, each, piece, source)),
+                }
             }
         }
         (!values.is_empty()).then_some(InputValue::List(values))

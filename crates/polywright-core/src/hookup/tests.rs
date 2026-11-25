@@ -34,10 +34,10 @@ fn frame_artist() -> Hookup {
     );
     hookup.description = "Draws one storyboard frame from its shot notes.".to_owned();
     hookup.inputs = [
-        ("task".to_owned(), PieceRef::own(&frame, "shot")),
+        ("task".to_owned(), PieceRef::own(&frame, "shot").into()),
         (
             "context".to_owned(),
-            PieceRef::linked(&frame, "beat", "summary"),
+            PieceRef::linked(&frame, "beat", "summary").into(),
         ),
     ]
     .into();
@@ -248,10 +248,91 @@ fn a_piece_of_the_items_that_link_to_the_picked_one_is_written_with_an_arrow() {
     assert_eq!(String::from(through), "beat<frame.scene.image");
     // It is kept in a hookup's file as it is written.
     let mut hookup = Hookup::new("clip-maker", "Clip maker", "polywright-make-video", beat);
-    hookup.inputs = [("frames".to_owned(), frames)].into();
+    hookup.inputs = [("frames".to_owned(), frames.into())].into();
     let text = hookup.to_toml();
     assert!(text.contains("frames = \"beat<frame.image\"\n"), "{text}");
     assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
+}
+
+#[test]
+fn an_input_is_filled_from_one_piece_or_several_in_order() {
+    let frame = kind("frame");
+    let (cast, place) = (
+        PieceRef::linked(&frame, "characters", "reference"),
+        PieceRef::linked(&frame, "location", "reference"),
+    );
+    // One piece is written and read as it always was.
+    let one = InputPieces::from(cast.clone());
+    assert_eq!(
+        (one.pieces(), one.first(), one.is_many()),
+        (std::slice::from_ref(&cast), &cast, false)
+    );
+    assert_eq!(one.to_string(), "frame.characters.reference");
+    let mut hookup = frame_artist();
+    hookup.inputs.insert("references".to_owned(), one.clone());
+    let text = hookup.to_toml();
+    assert!(
+        text.contains("references = \"frame.characters.reference\"\n"),
+        "{text}"
+    );
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
+    // Several are a list, kept in the order written.
+    let both = InputPieces::new(vec![place.clone(), cast.clone()]).unwrap();
+    assert_eq!(
+        (both.pieces(), both.first(), both.is_many()),
+        (&[place.clone(), cast.clone()][..], &place, true)
+    );
+    assert_eq!(
+        both.to_string(),
+        "[frame.location.reference, frame.characters.reference]"
+    );
+    let mut hookup = frame_artist();
+    hookup.inputs.insert("references".to_owned(), both);
+    let text = hookup.to_toml();
+    assert!(
+        text.contains(
+            "references = [\n    \"frame.location.reference\",\n    \
+             \"frame.characters.reference\",\n]\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(SavedAgent::parse(&text), Ok(SavedAgent::Hooked(hookup)));
+    // A list of one reads as the one piece, and is written so.
+    let listed = FRAME_ARTIST.replace("task = \"frame.shot\"", "task = [\"frame.shot\"]");
+    assert_eq!(
+        SavedAgent::parse(&listed),
+        Ok(SavedAgent::Hooked(frame_artist()))
+    );
+}
+
+#[test]
+fn an_input_s_pieces_that_name_nothing_are_refused_saying_what_is_valid() {
+    let empty = FRAME_ARTIST.replace("task = \"frame.shot\"", "task = []");
+    let error = SavedAgent::parse(&empty).unwrap_err();
+    assert!(
+        error.contains(
+            "an input's list of pieces is empty: name at least one piece, such as frame.shot, \
+             or leave the input out"
+        ),
+        "{error}"
+    );
+    let bad = FRAME_ARTIST.replace(
+        "task = \"frame.shot\"",
+        "task = [\"frame.shot\", \"frame..shot\"]",
+    );
+    let error = SavedAgent::parse(&bad).unwrap_err();
+    assert!(
+        error.contains("`frame..shot` doesn't name a piece"),
+        "{error}"
+    );
+    assert_eq!(
+        WrittenPieces::Many(Vec::new()).read(),
+        InputPieces::new(Vec::new())
+    );
+    assert_eq!(
+        WrittenPieces::One("frame.shot".to_owned()).read(),
+        Ok(InputPieces::from(PieceRef::own(&kind("frame"), "shot")))
+    );
 }
 
 #[test]

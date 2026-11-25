@@ -15,8 +15,9 @@
 //! 3. its blueprint is a block that hands back a file
 //!    ([`polywright_agents::blocks::file_makers`]);
 //! 4. it is for the kind of the piece it was asked to make;
-//! 5. every piece it names is written as a piece, and none fills an input
-//!    that is PolyWright's own;
+//! 5. every piece it names is written as a piece (an input's one piece, or
+//!    a list of pieces for an input that takes a list), and none fills an
+//!    input that is PolyWright's own;
 //! 6. it has standing instructions, and fixes no model;
 //! 7. it lands the block's file on the piece it was asked to make, and
 //!    nothing else;
@@ -31,7 +32,7 @@ use std::collections::BTreeMap;
 
 use leviath_core::mime::MimeRegistry;
 use polywright_agents::blocks::{self, Block};
-use polywright_core::hookup::{Hookup, InputValue, PieceRef};
+use polywright_core::hookup::{Hookup, InputValue, PieceRef, WrittenPieces};
 use polywright_core::kind::{KindCatalog, KindId};
 use serde::Deserialize;
 use serde_json::Value;
@@ -58,7 +59,7 @@ struct Written {
     #[serde(rename = "for")]
     for_kind: String,
     blueprint: String,
-    inputs: BTreeMap<String, String>,
+    inputs: BTreeMap<String, WrittenPieces>,
     with: BTreeMap<String, Value>,
     outputs: BTreeMap<String, String>,
 }
@@ -209,7 +210,7 @@ pub(crate) fn hookup_of(
             problems.push(own(input));
             continue;
         }
-        match at.parse::<PieceRef>() {
+        match at.read() {
             Ok(at) => {
                 hookup.inputs.insert(input.clone(), at);
             }
@@ -302,7 +303,8 @@ pub(crate) fn report_text(aim: &Aim, refused: &[Vec<String>]) -> String {
         "A hookup that holds names one block ({}) as its `blueprint`, is `for` the kind `{}`, \
          lands the block's file on `{}`, fills each input it wires from a piece of that kind \
          written `kind.piece`, `kind.link.piece` or `kind<other.piece` whose type the input \
-         takes, and says how the agent works in `with.{INSTRUCTIONS}`.",
+         takes (an input that takes a list may name a list of such pieces, put together in \
+         order), and says how the agent works in `with.{INSTRUCTIONS}`.",
         block_names(aim).join(", "),
         aim.kind,
         aim.said()

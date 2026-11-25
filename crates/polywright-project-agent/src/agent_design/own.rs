@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use polywright_backend::ShippedBlueprint;
 use polywright_backend::tools::CreateSpecialistArgs;
 use polywright_core::capability::limits::Ceiling;
-use polywright_core::hookup::{Hookup, InputValue, PieceRef};
+use polywright_core::hookup::{Hookup, InputValue, PieceRef, WrittenPieces};
 use polywright_core::kind::{KindCatalog, KindId, KindRef};
 use serde::Deserialize;
 use serde_json::Value;
@@ -53,7 +53,7 @@ struct Written {
     #[serde(rename = "for")]
     for_kind: String,
     blueprint: String,
-    inputs: BTreeMap<String, String>,
+    inputs: BTreeMap<String, WrittenPieces>,
     with: BTreeMap<String, Value>,
     outputs: BTreeMap<String, String>,
     manifest: Option<String>,
@@ -197,7 +197,7 @@ fn wired(
             problems.push(own(input));
             continue;
         }
-        match at.parse::<PieceRef>() {
+        match at.read() {
             Ok(at) => {
                 hookup.inputs.insert(input.clone(), at);
             }

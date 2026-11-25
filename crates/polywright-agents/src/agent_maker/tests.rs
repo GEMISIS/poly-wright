@@ -156,10 +156,18 @@ fn the_answer_is_a_hookup_with_its_instructions() {
             "manifest"
         ])
     );
-    for pieces in ["inputs", "outputs"] {
-        let pieces = &schema["properties"][pieces];
-        assert_eq!(pieces["additionalProperties"], json!({"type": "string"}));
-    }
+    // An output lands on one piece; an input is filled from one piece, or
+    // from a list of them when it takes a list.
+    let outputs = &schema["properties"]["outputs"];
+    assert_eq!(outputs["additionalProperties"], json!({"type": "string"}));
+    let inputs = &schema["properties"]["inputs"];
+    assert_eq!(
+        inputs["additionalProperties"],
+        json!({"anyOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"type": "string"}},
+        ]})
+    );
     let with = &schema["properties"]["with"];
     // A hookup of one block always has them; PolyWright says so when one
     // doesn't, and an agent's own blueprint may have none.
@@ -184,6 +192,8 @@ fn the_role_says_how_a_hookup_is_written_and_what_is_not_the_makers() {
         "`kind<other.piece`",
         "Nothing else lands",
         "never invent one",
+        "may name several pieces as a list, put together in the order given",
+        "Only a list input takes several pieces.",
         "Always `instructions`",
         "`spec` and `note` are PolyWright's own",
     ] {
