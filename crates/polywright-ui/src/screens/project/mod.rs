@@ -304,6 +304,10 @@ impl ProjectScreen {
         self.ui_state.watch = shell.prefs.agents;
         web::before(ui.ctx(), self);
         self.panels.sync(ui.ctx(), &mut self.model.panels);
+        // The panel the user asked for is ready: show it.
+        if let Some(panel) = self.model.panels.take_built() {
+            self.ui_state.page = crate::views::Page::Panel(panel);
+        }
         self.panels.sync_file(ui.ctx(), &mut self.model.files);
         let mut ctx = Ctx {
             project: &self.project,

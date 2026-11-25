@@ -120,6 +120,7 @@ mod no_media;
 mod outputs;
 mod own_calls;
 mod own_model;
+mod panel_build;
 mod panel_host;
 mod panel_look;
 mod panel_moves;

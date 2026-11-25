@@ -285,15 +285,14 @@ fn a_new_kind_whose_panel_id_is_taken_is_made_without_one() {
 
 fn shots_panel(list: &str) -> polywright_backend::tools::SetPanelArgs {
     polywright_backend::tools::SetPanelArgs {
-        id: "shots".to_owned(),
-        title: "Shots".to_owned(),
-        description: None,
-        layout: "columns".to_owned(),
-        areas: vec![
+        id: Some("shots".to_owned()),
+        title: Some("Shots".to_owned()),
+        layout: Some("columns".to_owned()),
+        areas: Some(vec![
             serde_json::json!({"list": list}),
             serde_json::json!({"item": "shot"}),
-        ],
-        summary: String::new(),
+        ]),
+        ..Default::default()
     }
 }
 
@@ -314,12 +313,24 @@ fn set_panel_makes_a_panel_changes_it_and_says_what_does_not_fit() {
         "{why}"
     );
     let mut unread = shots_panel("shot");
-    unread.areas = vec![serde_json::json!(7)];
+    unread.areas = Some(vec![serde_json::json!(7)]);
     let why = unit.service.set_panel(&unread).unwrap_err();
     assert!(
         why.starts_with("That doesn't read as an arrangement"),
         "{why}"
     );
+    // A part left out is named, and a layout left out is columns.
+    let mut untitled = shots_panel("shot");
+    untitled.title = None;
+    let why = unit.service.set_panel(&untitled).unwrap_err();
+    assert_eq!(
+        why,
+        "That doesn't read as an arrangement: missing field `title`"
+    );
+    let mut plain = shots_panel("shot");
+    plain.layout = None;
+    unit.service.set_panel(&plain).unwrap();
+    assert_eq!(unit.service.arrangements()[0].layout, "columns");
 }
 
 #[test]

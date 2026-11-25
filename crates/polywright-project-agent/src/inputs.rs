@@ -13,6 +13,12 @@ impl Service {
     /// map, how a shell here calls the project's programs, and how much the
     /// user wants to be consulted.
     pub(crate) fn give_inputs(self: &Arc<Self>, launch: &mut Launch) {
+        // The panel builder reads exactly the regions its launch filled,
+        // in their order, so its head is the same for every run: it has
+        // no tool to ask with and no shell to call a program from.
+        if launch.definition.id == self.catalog.panel_builder.id {
+            return;
+        }
         self.designer_inputs(launch);
         self.creator_inputs(launch);
         self.media_input(launch);

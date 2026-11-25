@@ -737,6 +737,26 @@ fn every_button_of_an_agent_that_can_t_run_is_off_in_the_header_and_in_its_view(
 }
 
 #[test]
+fn the_panel_a_person_asked_for_is_shown_once_it_is_made() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(hosted(Vec::new()));
+    let page = |rig: &Rig| rig.project_screen().ui_state.page.clone();
+    rig.project_screen_mut().ui_state.page = crate::views::Page::History;
+    settle(&mut rig);
+    assert_eq!(page(&rig), crate::views::Page::History);
+    // The worker says the panel they asked for was made: it is the one
+    // shown, once.
+    rig.emit(Event::Panel(PanelEvent::Built {
+        panel: "brand".to_owned(),
+    }));
+    settle(&mut rig);
+    assert_eq!(page(&rig), crate::views::Page::Panel("brand".to_owned()));
+    rig.project_screen_mut().ui_state.page = crate::views::Page::History;
+    settle(&mut rig);
+    assert_eq!(page(&rig), crate::views::Page::History);
+}
+
+#[test]
 fn a_new_item_is_selected_once_the_worker_says_it_was_made() {
     // Live run 8: New level made a level, and the panel was to move to it.
     let _trace = tracing_guard();

@@ -94,6 +94,11 @@ pub struct AgentCatalog {
     /// catalog whose model designer has no graph (`null`) keeps the kinds
     /// the Project Creator proposed.
     pub model_designer: SpecialistDefinition,
+    /// The panel builder: arranges one panel over the project's kinds for
+    /// a request, and answers with the arrangement. Not dispatchable
+    /// itself: the Project Agent's `set_panel` with a `request` starts it,
+    /// and so does a person asking for a panel.
+    pub panel_builder: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -104,8 +109,8 @@ impl AgentCatalog {
 
     /// The built-in specialists that run on a backend, each once: the
     /// dispatchable ones, then the agent creator, the provider scout, the
-    /// limit scout, the bug filer, the conflict resolver, the job deriver and the model
-    /// designer. A specialist with no graph (`null`) is left out, so is one
+    /// limit scout, the bug filer, the conflict resolver, the job deriver, the model
+    /// designer and the panel builder. A specialist with no graph (`null`) is left out, so is one
     /// whose models are named for each task
     /// ([`SpecialistDefinition::models_per_task`]), and so is
     /// the project explorer, whose graph is sized to each project as it
@@ -120,6 +125,7 @@ impl AgentCatalog {
             &self.conflict_resolver,
             &self.job_deriver,
             &self.model_designer,
+            &self.panel_builder,
         ]);
         all.retain(|definition| !definition.graph.is_null() && !definition.models_per_task());
         all
@@ -241,6 +247,7 @@ mod tests {
             project_explorer: specialist("project-explorer", true),
             job_deriver: specialist("job-deriver", true),
             model_designer: specialist("model-designer", true),
+            panel_builder: specialist("panel-builder", true),
         }
     }
 
@@ -315,6 +322,7 @@ mod tests {
                 "bug-filer",
                 "conflict_resolver",
                 "job-deriver",
+                "panel-builder",
             ]
         );
     }
@@ -324,7 +332,7 @@ mod tests {
         let mut catalog = catalog();
         catalog.specialists[1].graph = serde_json::json!({"nodes": [null]});
         let shipped = catalog.blueprints("1.2.3");
-        assert_eq!(shipped.len(), 8);
+        assert_eq!(shipped.len(), 9);
         let coder = catalog.shipped("coder", "1.2.3").expect("the coder ships");
         assert_eq!(coder.name, "polywright-coder");
         assert_eq!(coder.agent, "coder");

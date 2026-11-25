@@ -83,6 +83,11 @@
 //! One more sets a project up, and only reads: the job deriver, which
 //! lists the jobs that recur in it ([`polywright_core::jobs::JobsDerived`]),
 //! which the panel designer then plans from (its [`JOBS_INPUT`]).
+//!
+//! And one arranges a panel: the panel builder ([`panel_builder`]), a
+//! single output stage with no file tools, whose regions that never change
+//! are sent first, and whose answer is an arrangement
+//! ([`panel_spec::arrange::Arrangement`]) PolyWright compiles.
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
@@ -94,6 +99,7 @@ pub mod media_editor;
 pub mod media_reader;
 mod model;
 pub mod model_tools;
+pub mod panel_builder;
 mod panels;
 mod proposer;
 pub use proposer::PANEL_PROPOSER_ID;
@@ -148,6 +154,9 @@ pub const JOB_DERIVER_ID: &str = "job-deriver";
 
 /// The model designer's id.
 pub const MODEL_DESIGNER_ID: &str = "model-designer";
+/// The panel builder's id: arranges one panel for a request
+/// ([`panel_builder`]).
+pub const PANEL_BUILDER_ID: &str = "panel-builder";
 /// The media reader's id: reads a picture or recording for a heavy
 /// transform.
 pub const MEDIA_READER_ID: &str = "media-reader";
@@ -263,5 +272,6 @@ pub fn catalog() -> AgentCatalog {
         project_explorer: explorer::project_explorer(),
         job_deriver: setup::job_deriver(),
         model_designer: model::model_designer(),
+        panel_builder: panel_builder::panel_builder(),
     }
 }

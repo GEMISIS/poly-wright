@@ -230,13 +230,17 @@ impl Service {
     /// panel of its id, and say what was made or changed, or what in it
     /// doesn't fit the project.
     pub(crate) fn set_panel(&self, args: &SetPanelArgs) -> Result<String, String> {
-        let written = serde_json::json!({
+        // What the call left out is left out here too, so reading it says
+        // which part of an arrangement is missing.
+        let mut written = serde_json::json!({
             "id": args.id,
             "title": args.title,
             "description": args.description,
             "layout": args.layout,
             "areas": args.areas,
         });
+        let fields = written.as_object_mut().into_iter();
+        fields.for_each(|fields| fields.retain(|_, value| !value.is_null()));
         let arrangement: Arrangement = serde_json::from_value(written)
             .map_err(|error| format!("That doesn't read as an arrangement: {error}"))?;
         let id = arrangement.id.clone();
