@@ -54,12 +54,14 @@ notify-debouncer-full = { workspace = true }
 leviath-core = { workspace = true }
 # Leviath's region kinds, so a design's kind tables are read as it reads them.
 leviath-runtime = { workspace = true }
+# Leviath's own spawn-time check, run in process with no daemon: an agent's
+# own blueprint is held to it before it is saved, with the blocks it hands
+# work to installed as Leviath would have them. In tests, the fake backend
+# also refuses every launch Leviath would: a shipped graph with what its
+# launch sends, and a designed agent's own graph.
+polywright-leviath = { workspace = true, features = ["offline-check"] }
 
 [dev-dependencies]
-# Leviath's own spawn-time check, run in process, so the fake backend
-# refuses every launch Leviath would: a shipped graph with what its launch
-# sends, and a designed agent's own graph.
-polywright-leviath = { workspace = true, features = ["offline-check"] }
 polywright-context = { workspace = true, features = ["test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.

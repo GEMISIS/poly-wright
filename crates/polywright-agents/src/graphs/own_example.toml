@@ -1,0 +1,131 @@
+[blueprint]
+name = "polywright-example-000000-frame-checker"
+version = "1"
+description = "Draws a shot's frame, checks it against the film's rules, and draws it again when the check fails."
+
+[graph]
+entry = "draw"
+max_child_depth = 2
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to draw."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "rules"
+type = { kind = "text", multiline = true }
+description = "What every frame must show, one point per line."
+binds = [{ region = "rules" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 8 }
+description = "Pictures the frame stays consistent with, as files of the working directory."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time."
+binds = [{ region = "note" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "5%", required = true },
+    { name = "rules", kind = "pinned", budget = "5%" },
+    { name = "references", kind = "pinned", budget = "2%" },
+    { name = "note", kind = "pinned", budget = "2%" },
+    { name = "drawn", kind = "clearable", budget = { percent = "25%", max = 24000 } },
+    { name = "checked", kind = "clearable", budget = { percent = "10%", max = 12000 } },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20 }, budget = { percent = "30%", max = 24000 } },
+]
+
+[[graph.stages]]
+name = "draw"
+description = "Hand the frame to the picture block"
+model_role = "fast"
+max_revisits = 2
+
+[graph.stages.mode.fan_out]
+stage = "draw"
+workers_available = [
+    { name = "picture", blueprint = "polywright-make-image", use_for = "Drawing the frame" },
+]
+split_prompt = "Hand out one item with the id `frame`: its `task` is `task`, with `note` and every problem `checked` found that the new picture must fix; its `instructions` are `rules`; its `reference_paths` are `references`."
+merge_stage = "check"
+results_region = "drawn"
+max_items = 1
+max_attempts = 2
+on_worker_failure = "continue"
+
+[[graph.stages]]
+name = "check"
+description = "Hand the frame to the check block"
+model_role = "fast"
+
+[graph.stages.mode.fan_out]
+stage = "check"
+workers_available = [
+    { name = "judge", blueprint = "polywright-check", use_for = "Judging the frame against the rules" },
+]
+split_prompt = "Hand out one item with the id `verdict`: its `task` is `task`, its `criteria` are `rules`, and its `made_path` is the file of the picture `drawn` reports."
+merge_stage = "decide"
+results_region = "checked"
+max_items = 1
+max_attempts = 2
+on_worker_failure = "continue"
+
+[[graph.stages]]
+name = "decide"
+description = "Draw again when the check failed"
+model_role = "fast"
+tools = []
+max_iterations = 2
+system_prompt = "`checked` holds the check's verdict on the frame in `drawn`. Take `redraw` when it failed, `hand_back` when it passed."
+
+[[graph.stages]]
+name = "hand_back"
+description = "Hand the frame back"
+model_role = "fast"
+mode = "output"
+tools = ["submit_output", "context_list"]
+max_iterations = 4
+system_prompt = "Submit the frame the picture block drew, the part `frame/image`, as the artifact `image`, and one sentence on what it shows."
+
+[graph.stages.output]
+format = "json"
+schema = { type = "object", required = ["summary"], properties = { summary = { type = "string" } } }
+artifacts = [{ name = "image", mime_type = "image/*", required = true, description = "The checked frame." }]
+
+[[graph.edges]]
+name = "check"
+from = "draw"
+to = "check"
+
+[[graph.edges]]
+name = "decide"
+from = "check"
+to = "decide"
+
+[[graph.edges]]
+name = "redraw"
+from = "decide"
+to = "draw"
+hint = "The check failed"
+
+[[graph.edges]]
+name = "hand_back"
+from = "decide"
+to = "hand_back"
+hint = "The check passed"
+
+[[graph.edges]]
+name = "give_up"
+from = "decide"
+to = "hand_back"
+when = "dead_end"

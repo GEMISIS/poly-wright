@@ -16,6 +16,14 @@
 //! It names no model, region, tool or stage: the block it chooses owns
 //! those. The older agent creator (`graphs/agent_creator.toml`), which
 //! writes a whole graph, still makes every agent no one block serves.
+//!
+//! When one block can't do what was asked (the agent makes more than one
+//! piece, or its work needs a step a block doesn't take, such as a check
+//! against the project's rules and a redraw), the answer also holds a short
+//! blueprint of the agent's own (`manifest`), whose stages hand the work to
+//! blocks. [`OWN_ROLE`] says how one is written and the shape PolyWright
+//! holds it to, with a whole example ([`EXAMPLE`]); [`own_text`] adds the
+//! blocks only such a blueprint hands work to.
 
 use polywright_backend::SpecialistDefinition;
 use serde_json::{Value, json};
@@ -26,13 +34,23 @@ use crate::blocks::{self, Block};
 /// The agent maker's graph, as written.
 const AGENT_MAKER: &str = include_str!("graphs/agent_maker.toml");
 
+/// A blueprint of an agent's own, as the maker is shown one: draw, check,
+/// draw again when the check failed, hand back.
+pub const EXAMPLE: &str = include_str!("graphs/own_example.toml");
+
+/// The prefix the [`EXAMPLE`]'s name is written with, which an answer
+/// writes as its project's `prefix`.
+pub const EXAMPLE_PREFIX: &str = "polywright-example-000000-";
+
 /// The regions that are the same in every project, in the order they are
-/// sent: what the maker does, and the blocks it chooses between.
-pub const FIXED: [&str; 2] = ["role", BLOCKS];
+/// sent: what the maker does, the blocks it chooses between, and how an
+/// agent's own blueprint is written.
+pub const FIXED: [&str; 3] = ["role", BLOCKS, OWN];
 
 /// The regions that change with the project, sent next: its manifest, its
-/// kinds and the agents it has.
-pub const OF_PROJECT: [&str; 3] = ["project", KINDS, AGENTS];
+/// kinds, the agents it has and the prefix its own blueprints are named
+/// with.
+pub const OF_PROJECT: [&str; 4] = ["project", KINDS, AGENTS, PREFIX];
 
 /// The regions that change with the run, sent last: the agent asked for,
 /// and what was wrong with the last answer.
@@ -44,6 +62,11 @@ pub const BLOCKS: &str = "blocks";
 pub const KINDS: &str = "kinds";
 /// The input that holds the agents the project has.
 pub const AGENTS: &str = "agents";
+/// The region that says how an agent's own blueprint is written.
+pub const OWN: &str = "own";
+/// The input that holds what the name of each of the project's own
+/// blueprints starts with.
+pub const PREFIX: &str = "prefix";
 /// The input that holds the agent to set up. The one it must be given.
 pub const REQUEST: &str = "request";
 /// The region a refused answer's problems are delivered to when its run
@@ -86,8 +109,10 @@ else.
 - `inputs`: for each input of the block a piece should fill, the piece, such as \
 {\"task\": \"frame.shot\", \"references\": \"frame.cast.portrait\"}. Leave an input out when \
 no piece fits it: never invent one.
-- `with`: the inputs that are the same on every run. Always `instructions`: the agent's \
-standing instructions, written for this project in a few concrete sentences: the look, voice \
+- `manifest`: null, for a hookup of one block. When one block can't do what `request` asks, \
+this is the agent's own blueprint instead, written as `own` says.
+- `with`: the inputs that are the same on every run. Always `instructions` (for a hookup of \
+one block): the agent's standing instructions, written for this project in a few concrete sentences: the look, voice \
 or style to keep, what must stay the same from item to item, what the user asked for, and \
 what to avoid. Leave out sizes, lengths and formats (the piece's own spec carries them) and \
 anything an input already brings.
@@ -119,9 +144,77 @@ pub fn blocks_text() -> String {
     blocks::describe_these(blocks::file_makers())
 }
 
+/// The blocks a stage of an agent's own blueprint may hand work to: every
+/// block but the one that changes the project's code, whose commands an
+/// agent's own blueprint never runs, and the set blocks, around whose runs
+/// PolyWright plans and assembles a set.
+pub fn workers() -> Vec<&'static Block> {
+    let one = |block: &&Block| block.id != blocks::MAKE_CODE_ID && block.workers().is_none();
+    blocks::all().iter().filter(one).collect()
+}
+
+/// The agent maker's `own` region: [`OWN_ROLE`], with the [`EXAMPLE`]
+/// and the blocks a stage may hand work to that `blocks` doesn't list.
+pub fn own_text() -> String {
+    let listed = blocks::file_makers();
+    let others = workers()
+        .into_iter()
+        .filter(|block| !listed.contains(block));
+    format!(
+        "{OWN_ROLE}\n\nAn example: the frame checker, which draws a frame, checks it and draws \
+         it again when the check fails (its `prefix` is `{EXAMPLE_PREFIX}`):\n\n```toml\n{EXAMPLE}```\n\n\
+         Besides the blocks `blocks` lists, a stage may hand work to these:\n\n{}",
+        blocks::describe_these(others)
+    )
+}
+
+/// How an agent's own blueprint is written, and the shape PolyWright holds
+/// it to. The same in every project.
+pub const OWN_ROLE: &str = "\
+When one block can't do what `request` asks (the agent makes more than one piece, or its work \
+needs a step no block takes, such as checking what was made against the project's rules and \
+making it again), the agent gets a short blueprint of its own, whose stages hand the work to \
+blocks. Write it whole, as the TOML text of an `agent.toml`, in `manifest`; `blueprint` is \
+then its name. Prefer a hookup of one block whenever one does the job.
+
+PolyWright checks the blueprint and refuses one that breaks any of these:
+
+- `[blueprint]` has `name`, which is `prefix` followed by the agent's id, exactly, and \
+`version` and `description`. `[graph]` holds the rest.
+- At most 5 stages. Each names `model_role` (`fast` for a stage that hands work out or \
+decides, `defined` for one that writes, `vision` for one that looks at pictures) and never a \
+model.
+- Work goes only to blocks, or to the project's own agents with blueprints of their own \
+(`agents` says which): from a fan-out stage (`[graph.stages.mode.fan_out]`) whose \
+`workers_available` each name one by `blueprint`, with `max_items` and `max_attempts` set; or \
+from a stage with `spawn_agent` that sets `requires_children = true`, in a blueprint whose \
+`[graph] tool_permissions` set `spawn_raw_graph = \"deny\"`. A worker's item carries no file: \
+hand a block a file as a path of the working directory (`reference_paths`, `made_path`, \
+`frame_paths`), which is where a worker's files are written.
+- Tools are only `fan_out`, `spawn_agent`, `submit_output`, the `context_` tools but \
+`context_export`, and the `ask_user_` tools. No shell, no file written, no MCP server, no \
+dependency, no region seeded with anything but literal text, and `tool_permissions` only ever \
+say `deny`.
+- Its inputs are text or paths of the working directory (`{ kind = \"path\", names = \
+\"file\", must_exist = true }`), or lists of them: a file piece fills a path input. `task` is \
+text and required; `spec` and `note`, when declared, are PolyWright's own, as for a block.
+- Its last stage is an output stage (`mode = \"output\"`) that declares each file the agent \
+makes as an artifact (`[graph.stages.output] artifacts`, each with `name`, `mime_type` and \
+`required`) and submits the files its workers handed back, which arrive as parts named \
+`<item id>/<artifact>`. `outputs` lands each artifact on the piece of `request` it makes, \
+and every piece `request` says it makes gets one.
+
+`inputs` wires the blueprint's inputs to pieces exactly as for a block, and `with` may fix \
+any of them.";
+
+/// What the name of an agent's own blueprint looks like: PolyWright's
+/// prefix, the project's, then the agent's id.
+pub const OWN_NAME: &str = "^polywright-[a-z0-9-]+-[0-9a-f]{6}-[a-z0-9-]+$";
+
 /// The schema the maker's answer is held to: a hookup as it is written
 /// before PolyWright reads its pieces, its `blueprint` one of the blocks
-/// in [`blocks_text`].
+/// in [`blocks_text`] or the name of the agent's own blueprint, written in
+/// `manifest`.
 pub fn hookup_schema() -> Value {
     let text = |says: &str| json!({ "type": "string", "description": says });
     let pieces = |says: &str| {
@@ -144,8 +237,12 @@ pub fn hookup_schema() -> Value {
             "for": text("The kind an item is picked from."),
             "blueprint": {
                 "type": "string",
-                "description": "The block it is a hookup of.",
-                "enum": names
+                "description": "The block it is a hookup of, or its own blueprint's name when \
+                    `manifest` holds one.",
+                "anyOf": [
+                    { "enum": names },
+                    { "pattern": OWN_NAME }
+                ]
             },
             "inputs": pieces("The piece that fills each input, by the input's name."),
             "with": {
@@ -153,13 +250,18 @@ pub fn hookup_schema() -> Value {
                 "description": "The inputs that are the same on every run.",
                 "properties": {
                     "instructions": text("Its standing instructions, for this project.")
-                },
-                "required": ["instructions"]
+                }
             },
-            "outputs": pieces("The piece the block's file lands on, by the file's name.")
+            "outputs": pieces("The piece each file lands on, by the file's name."),
+            "manifest": {
+                "type": ["string", "null"],
+                "description": "Null for a hookup of one block; else the agent's own \
+                    blueprint, the whole agent.toml."
+            }
         },
         "required": [
-            "id", "name", "description", "for", "blueprint", "inputs", "with", "outputs"
+            "id", "name", "description", "for", "blueprint", "inputs", "with", "outputs",
+            "manifest"
         ],
         "additionalProperties": false
     })
@@ -177,7 +279,8 @@ pub(crate) fn agent_maker() -> SpecialistDefinition {
         AGENT_MAKER,
     );
     let graph = &mut definition.graph;
-    for (name, text) in FIXED.into_iter().zip([ROLE.to_owned(), blocks_text()]) {
+    let fixed = [ROLE.to_owned(), blocks_text(), own_text()];
+    for (name, text) in FIXED.into_iter().zip(fixed) {
         crate::specialists::seed(graph, name, text);
     }
     crate::specialists::set_schema(graph, hookup_schema());

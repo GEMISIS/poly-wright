@@ -41,6 +41,14 @@ pub struct ProjectManifest {
     /// with none, only relative paths are read as the project's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_prefix: Option<String>,
+    /// What the name of each blueprint of this project's own agents starts
+    /// with in Leviath, such as `polywright-movie-demo-3fa9c1-`: Leviath
+    /// keeps one blueprint per name for the whole machine, so two projects
+    /// with an agent of the same id install it under two names. Set the
+    /// first time one of its agents is saved with stages of its own, and
+    /// kept with the project, so a second machine installs the same names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_prefix: Option<String>,
 }
 
 impl ProjectManifest {
@@ -55,6 +63,7 @@ impl ProjectManifest {
             preferences: Preferences::default(),
             panel_storage: None,
             root_prefix: None,
+            agent_prefix: None,
         }
     }
 }
@@ -90,6 +99,7 @@ mod tests {
             },
             panel_storage: Some(PanelStorage::Local),
             root_prefix: Some("asset://".to_string()),
+            agent_prefix: Some("polywright-todo-web-3fa9c1-".to_string()),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         assert!(text.contains("kind = \"static web app\""), "{text}");

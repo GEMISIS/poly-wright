@@ -113,6 +113,34 @@ pub fn saved_manifest(
     write_with(SAVED_HEADER, (name, version, description), graph).map(|(manifest, _)| manifest)
 }
 
+/// The comment the installed copy of a project agent's own blueprint
+/// starts with ([`project_written`]): what tells it from a built-in's.
+pub const PROJECT_HEADER: &str = "# Installed by PolyWright from a project's agent \
+    (.polywright/agents/<id>/agent.toml), which\n# it keeps up to date. PolyWright asks before \
+    it replaces a copy that was changed here.\n";
+
+/// The manifest a project agent's own blueprint is installed from: as
+/// [`written`] writes a built-in's, under [`PROJECT_HEADER`], with its
+/// graph's digest.
+///
+/// # Errors
+///
+/// A graph that TOML cannot hold, as [`manifest`] says.
+pub fn project_written(
+    name: &str,
+    version: &str,
+    description: &str,
+    graph: &Value,
+) -> Result<(String, String), String> {
+    write_with(PROJECT_HEADER, (name, version, description), graph)
+}
+
+/// Whether `manifest` is a project agent's own blueprint as PolyWright
+/// installs it ([`project_written`]).
+pub fn is_project_manifest(manifest: &str) -> bool {
+    manifest.starts_with(PROJECT_HEADER)
+}
+
 /// A manifest under `header`, and its graph's digest, as [`written`] says.
 fn write_with(
     header: &str,
