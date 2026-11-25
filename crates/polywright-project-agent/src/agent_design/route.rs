@@ -1,20 +1,25 @@
 //! Which of the two creators sets an agent up: the rule, in one place.
 //!
 //! The agent maker hooks an agent up to one block. A run of such an agent
-//! lands the one file its block hands back on one piece, through the
-//! landing every piece gets ([`crate::run`]). So one block serves an agent
-//! exactly when what it is asked to make is one piece that keeps one
-//! picture, sound or clip that one request of a model makes. That is read
-//! from the piece's own contract, never from the request's words:
+//! lands what its block hands back on one piece, through the landing every
+//! piece gets ([`crate::run`]). So one block serves an agent exactly when
+//! what it is asked to make is one piece that keeps a picture, a sound or a
+//! clip, or a set a set block makes ([`crate::run::sets`]): an animated
+//! sprite's frames, a part of several pictures, or a sound or clip longer
+//! than one request, made in segments. That is read from the piece's own
+//! contract, never from the request's words:
 //!
 //! | The piece the agent makes | Set up by |
 //! |---|---|
 //! | one picture (`image@1`, one file) | the agent maker, as a hookup |
 //! | one sound or clip (`audio@1`, `video@1`) within one request's length | the agent maker, as a hookup |
 //! | one file of pictures, sounds or clips alone, with no contract | the agent maker, as a hookup |
-//! | a sheet of frames (`sprite_animation@1`) or of tiles (`tile_sheet@1`) | the agent creator, whole |
-//! | a piece that keeps many files (a set of stills) | the agent creator, whole |
-//! | a sound or clip longer than one request makes, joined from segments | the agent creator, whole |
+//! | a sheet of frames (`sprite_animation@1`) | the agent maker, as a hookup of `polywright-make-frames` |
+//! | a sheet of tiles (`tile_sheet@1`), or many pictures (`image@1`, many files) | the agent maker, as a hookup of `polywright-make-pieces` |
+//! | a sound or clip longer than one request makes, in at most ten segments | the agent maker, as a hookup of the long block for its purpose |
+//! | any other piece that keeps many files | the agent creator, whole |
+//! | a sound longer than one request whose purpose no long block makes, or that would take more than ten segments | the agent creator, whole |
+//! | a file piece a field of its kind shares a name with | the agent creator, whole |
 //! | a map, data, values, text, code or a 3D model | the agent creator, whole |
 //! | no piece, or more than one | the agent creator, whole |
 //!
@@ -26,9 +31,12 @@
 //! [`Whole::why`] says which row held, so a block added for one of them
 //! has one line here to change.
 
+use panel_spec::piece::PieceSource;
+use polywright_agents::blocks;
 use polywright_backend::tools::CreateSpecialistArgs;
-use polywright_core::capability::limits::Ceiling;
-use polywright_core::kind::{Contract, KindCatalog, KindId, PartSlot};
+use polywright_core::capability::limits::{Ceiling, slot_purpose};
+use polywright_core::kind::contracts::{MOST_SEGMENTS, segments_for};
+use polywright_core::kind::{Contract, KindCatalog, KindDef, KindId, PartSlot};
 
 /// The media families a block hands back a file of.
 const MADE: [&str; 3] = ["image", "audio", "video"];
@@ -40,6 +48,10 @@ pub(crate) struct Aim {
     pub(crate) kind: KindId,
     /// The file piece of it the block's file lands on.
     pub(crate) piece: String,
+    /// The set block it must be, by id, when what it makes is a set
+    /// ([`blocks::Workers`]); `None` when any block that hands back one
+    /// file of its kind serves it.
+    pub(crate) set: Option<&'static str>,
 }
 
 impl Aim {
@@ -66,8 +78,12 @@ pub(crate) enum Whole {
     /// The piece holds to a contract no block makes, or, with none, takes
     /// files no block makes.
     Contract(String, Option<Contract>),
-    /// The piece asks more seconds than one request makes.
+    /// The piece asks more seconds than one request makes, and no long
+    /// block can make it in segments.
     Long(String, f64, f64),
+    /// A field of the kind has the piece's name, so a hookup's `kind.piece`
+    /// names the field, never the file.
+    Shadowed(String),
     /// The id asked for is an agent's saved with a graph of its own.
     Saved(String),
 }
@@ -93,8 +109,11 @@ impl Whole {
                 format!("{piece} takes files that are not one picture, sound or clip")
             }
             Self::Long(piece, seconds, limit) => format!(
-                "{piece} asks {seconds} s and one request makes at most {limit} s, so it is \
-                 joined from segments, which no block does"
+                "{piece} asks {seconds} s and one request makes at most {limit} s, and no long \
+                 block makes it in at most {MOST_SEGMENTS} segments for what it is for"
+            ),
+            Self::Shadowed(piece) => format!(
+                "a field of its kind is also named as {piece}, so a hookup can't name the file"
             ),
             Self::Saved(id) => format!("\"{id}\" is an agent saved with a graph of its own"),
         }
@@ -139,13 +158,14 @@ pub(crate) fn route(
             let aim = Aim {
                 kind: named.kind.clone(),
                 piece: slot.name.clone(),
+                set: None,
             };
             if made.iter().all(|(known, _)| *known != aim) {
                 made.push((aim, slot));
             }
         }
     }
-    let (aim, slot) = match made.as_slice() {
+    let (mut aim, slot) = match made.as_slice() {
         [] => return Err(Whole::NoPiece),
         [only] => only.clone(),
         several => {
@@ -154,23 +174,55 @@ pub(crate) fn route(
         }
     };
     let piece = aim.said();
-    if slot.many {
-        return Err(Whole::ManyFiles(piece));
+    let def = catalog
+        .get(aim.kind.as_str())
+        .expect("a kind it names is known");
+    let field = def.piece(&slot.name).map(|piece| piece.source);
+    if field != Some(PieceSource::Part) {
+        return Err(Whole::Shadowed(piece));
     }
     let contract = slot.contract.map(|held| held.contract);
-    match contract {
-        Some(Contract::Image) => {}
-        Some(Contract::Audio | Contract::Video) => {
-            let def = catalog.get(aim.kind.as_str());
-            let over = def.and_then(|def| crate::segments::over_one_request(ceilings, def, slot));
-            if let Some((seconds, limit, _)) = over {
-                return Err(Whole::Long(piece, seconds, limit));
+    aim.set = match (contract, slot.many) {
+        (Some(Contract::Image), true) => Some(blocks::MAKE_PIECES_ID),
+        (_, true) => return Err(Whole::ManyFiles(piece)),
+        (Some(Contract::Image), false) => None,
+        (Some(Contract::SpriteAnimation), _) => Some(blocks::MAKE_FRAMES_ID),
+        (Some(Contract::TileSheet), _) => Some(blocks::MAKE_PIECES_ID),
+        (Some(Contract::Audio | Contract::Video), _) => {
+            let over = crate::segments::over_one_request(ceilings, def, slot);
+            match over {
+                Some((seconds, limit, _)) => match long_block(def, slot, (seconds, limit)) {
+                    Some(long) => Some(long),
+                    None => return Err(Whole::Long(piece, seconds, limit)),
+                },
+                None => None,
             }
         }
-        None if family(slot).is_some() => {}
-        other => return Err(Whole::Contract(piece, other)),
-    }
+        (None, _) if family(slot).is_some() => None,
+        (other, _) => return Err(Whole::Contract(piece, other)),
+    };
     Ok(aim)
+}
+
+/// The long block that makes `slot` of `def` in segments, `seconds` long
+/// where one request makes at most `limit`: the one for what it is for,
+/// when there is one and the length takes no more segments than a part is
+/// made in.
+fn long_block(
+    def: &KindDef,
+    slot: &PartSlot,
+    (seconds, limit): (f64, f64),
+) -> Option<&'static str> {
+    let family = family(slot)?;
+    let purpose = slot_purpose(def, slot, &format!("{family}/*"));
+    let long = match (family, purpose.as_deref()) {
+        ("video", _) => blocks::MAKE_LONG_VIDEO_ID,
+        ("audio", Some("music")) => blocks::MAKE_LONG_MUSIC_ID,
+        ("audio", Some("speech")) => blocks::MAKE_LONG_SPEECH_ID,
+        ("audio", Some("sound_effect")) => blocks::MAKE_LONG_SOUND_ID,
+        _ => return None,
+    };
+    (segments_for(seconds, limit) <= MOST_SEGMENTS).then_some(long)
 }
 
 #[cfg(test)]

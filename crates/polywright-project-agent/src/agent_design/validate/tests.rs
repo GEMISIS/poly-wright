@@ -27,6 +27,7 @@ fn aim(said: &str) -> Aim {
     Aim {
         kind: KindId::new(kind).unwrap(),
         piece: piece.to_owned(),
+        set: None,
     }
 }
 
@@ -206,6 +207,21 @@ fn a_blueprint_that_is_no_block_is_refused_with_the_blocks_there_are() {
              polywright-make-image, polywright-make-sprite, polywright-make-video, \
              polywright-make-music, polywright-make-speech, polywright-make-sound",
         ]
+    );
+}
+
+/// An agent that makes a set is held to its set block alone, and its
+/// report names that block.
+#[test]
+fn a_set_names_only_its_set_block() {
+    let sheet = Aim {
+        set: Some(blocks::MAKE_FRAMES_ID),
+        ..aim("creature.sprite")
+    };
+    let report = report_text(&sheet, &[vec!["wrong".to_owned()]]);
+    assert!(
+        report.contains("names one block (polywright-make-frames) as its `blueprint`"),
+        "{report}"
     );
 }
 
