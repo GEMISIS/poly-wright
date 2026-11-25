@@ -102,6 +102,9 @@ pub(crate) struct Panels {
     slices: Vec<(String, SliceNews)>,
     /// Creations not yet given to the views: panel, kind, key.
     created: Vec<(String, String, String)>,
+    /// The panel a person asked for that was just made, until the window
+    /// shows it.
+    built: Option<String>,
     /// The panels refused something since the views last heard, so a
     /// creation they wait on may never come.
     refused: BTreeSet<String>,
@@ -183,6 +186,7 @@ impl Panels {
             // panel waits on (a copy to select) still comes.
             PanelEvent::Noted { panel, notes } => self.say(panel, notes),
             PanelEvent::Created { panel, kind, key } => self.created.push((panel, kind, key)),
+            PanelEvent::Built { panel } => self.built = Some(panel),
             PanelEvent::Approval { panel, ask } => {
                 let waiting = self.approvals.entry(panel).or_default();
                 waiting.retain(|known| known.run != ask.run);
@@ -368,6 +372,12 @@ impl Panels {
     /// The creations since the last call.
     pub(crate) fn take_created(&mut self) -> Vec<(String, String, String)> {
         std::mem::take(&mut self.created)
+    }
+
+    /// The panel a person asked for that was made since the last call:
+    /// the one to show them.
+    pub(crate) fn take_built(&mut self) -> Option<String> {
+        self.built.take()
     }
 
     /// The panels refused something since the last call.

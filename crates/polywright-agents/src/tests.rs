@@ -430,6 +430,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "description": "Pick a beat and board its shots.",
             "layout": "columns",
             "areas": [{"list": "beat"}, {"item": "beat", "show": ["summary"]}],
+            "request": "Board a beat's shots beside its script.",
+            "panel": "storyboard",
             "summary": "made the storyboard"
         }),
     );
@@ -1760,6 +1762,8 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
             ..setup(Review, Some("design"), "medium")
         },
         (MODEL_DESIGNER_ID, "done") => setup(Fast, None, "low"),
+        // One arrangement, from regions alone, held to a schema.
+        (crate::PANEL_BUILDER_ID, "arrange") => setup(Defined, None, "low"),
         (PANEL_DESIGNER_ID, "plan" | "write_panel") => setup(Design, None, "medium"),
         (PANEL_DESIGNER_ID, "write") => StageSetup {
             hide: &["guide", "reading"],
@@ -3983,6 +3987,7 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.project_explorer,
         &catalog.job_deriver,
         &catalog.model_designer,
+        &catalog.panel_builder,
     ]);
     all
 }
@@ -4225,6 +4230,7 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.conflict_resolver,
         &catalog.job_deriver,
         &catalog.model_designer,
+        &catalog.panel_builder,
     ] {
         graphs.push((helper.id.as_str(), &helper.graph));
     }

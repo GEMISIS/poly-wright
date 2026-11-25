@@ -131,21 +131,6 @@ pub(crate) struct Caller {
     pub(crate) after: After,
 }
 
-impl Caller {
-    /// Whether the call waits for the task's result: the scaffolder's, and
-    /// the agent creator's until its design is saved or proposed (never for
-    /// the user's answer to a proposal, which comes later as a message). The
-    /// Project Agent's dispatch was told the task started, and the
-    /// conversation went on without it, and the proposal's call that sets a
-    /// new project's agents up was answered when setting up began.
-    pub(crate) fn waits(&self) -> bool {
-        !matches!(
-            self.after,
-            After::Report | After::Starting(_) | After::Setup(_)
-        )
-    }
-}
-
 /// What a dispatched task's result does once it finishes.
 #[derive(Debug, Clone)]
 pub(crate) enum After {
@@ -166,18 +151,10 @@ pub(crate) enum After {
     /// A part of setting a project up ([`crate::setup_flow`]): its end
     /// carries setting up on, with no call waiting.
     Setup(String),
-}
-
-impl After {
-    /// For the agent creator's task, what it was asked to design, and the
-    /// id the design must have when one was proposed for it.
-    pub(crate) fn design_request(&self) -> Option<(CreateSpecialistArgs, Option<&str>)> {
-        match self {
-            Self::Design(args) => Some(((**args).clone(), None)),
-            Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
-            Self::Report | Self::Scaffold(_) | Self::Setup(_) => None,
-        }
-    }
+    /// The panel builder's arrangement ([`crate::panel_build`]): compiled
+    /// and kept as a panel, or sent back once with what compiling found.
+    /// The call waits when the Project Agent asked; a person's ask has none.
+    PanelBuild(Box<crate::panel_build::PanelBuild>),
 }
 
 /// Everything a task needs to start.
@@ -977,7 +954,7 @@ impl Service {
         };
         let home = self.design_home(&self.state(), &caller);
         let id = &home;
-        if let Some((args, asked)) = caller.after.design_request() {
+        if let Some(checked) = caller.after.checked() {
             {
                 let mut state = self.state();
                 self.post(id, conversation(&mut state, id), Role::System, finished);
@@ -986,7 +963,7 @@ impl Service {
                 id: live.activity,
                 outcome,
             });
-            return self.designed(&caller, (&args, asked), (&record, stopped), &result);
+            return self.answer_checked(&caller, checked, (&record, stopped), &result);
         }
         let landed = match &caller.after {
             After::Scaffold(_) if record.status == TaskStatus::Succeeded => {
@@ -1173,6 +1150,7 @@ impl Service {
     }
 }
 
+mod after;
 mod batch;
 mod begin;
 mod call;

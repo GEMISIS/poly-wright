@@ -657,6 +657,11 @@ impl Service {
             PanelCommand::Cancel { panel, run } => self.cancel_run(&panel, run),
             PanelCommand::Stop { panel, action } => self.stop_action(&panel, &action),
             PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
+            PanelCommand::Build { request, panel } => {
+                self.spawn(Box::new(move |service| {
+                    service.build_asked(&request, panel)
+                }));
+            }
             PanelCommand::EditPrompt {
                 panel,
                 instance,

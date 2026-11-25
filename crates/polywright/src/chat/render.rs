@@ -339,6 +339,25 @@ pub fn finished_line(ended: &TaskStatus, summary: &str) -> Option<String> {
     })
 }
 
+/// Where a panel the chat was told of can be seen: the chat draws none.
+pub const PANEL_WHERE: &str = "  It is in your workspace: open it in the PolyWright window.\n";
+
+/// A panel made or changed, as the chat prints it: what it is called, then
+/// what it shows, a line for each area in words, in place of the look at
+/// it the window's card gives.
+pub fn panel_made(made: &polywright_core::conversation::PanelMade) -> String {
+    let what = match made.changed {
+        true => "changed",
+        false => "made",
+    };
+    let mut text = format!("panel {what}: {} ({})\n", made.title, made.panel);
+    for line in &made.shows {
+        text.push_str(&format!("  {line}\n"));
+    }
+    text.push_str(PANEL_WHERE);
+    text
+}
+
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod tests;

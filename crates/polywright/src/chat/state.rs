@@ -737,6 +737,7 @@ impl ChatState {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))
             }
+            MessageContent::PanelMade(made) => self.block(render::panel_made(&made)),
         }
     }
 

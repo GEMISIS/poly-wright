@@ -173,6 +173,8 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 &mut out,
                 ctx.wall,
             );
+            // The panels its cards show, drawn where the cards left room.
+            super::panels::look::fill(ui, ctx);
         }
         DrawerTab::Tasks => tasks::show(ui, ctx),
     }

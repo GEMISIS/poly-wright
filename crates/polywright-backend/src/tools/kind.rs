@@ -132,26 +132,43 @@ pub struct ItemText {
     pub content: String,
 }
 
-/// Make a panel, or change one, by writing its arrangement: which of the
+/// Make a panel, or change one: by writing its arrangement (which of the
 /// project's kinds it lists, which pieces of the selected item it shows,
-/// and how those areas sit beside each other.
+/// and how those areas sit beside each other), or by saying what it is for
+/// in `request`, which the panel builder arranges.
 pub const SET_PANEL: &str = "set_panel";
 
-/// Arguments of [`SET_PANEL`].
+/// Arguments of [`SET_PANEL`]: an arrangement written whole (`id`,
+/// `title`, `layout`, `areas`), or a `request` for the panel builder,
+/// never both.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetPanelArgs {
-    /// The panel's id: one the project has is replaced, a new id makes one.
-    pub id: String,
-    /// The title shown in the panel's tab.
-    pub title: String,
+    /// An arrangement's id: one the project has is replaced, a new id
+    /// makes one.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// An arrangement's title, shown in the panel's tab.
+    #[serde(default)]
+    pub title: Option<String>,
     /// What the panel is for, in a sentence.
     #[serde(default)]
     pub description: Option<String>,
-    /// How its areas share the panel: `columns`, `rows` or `tabs`.
-    pub layout: String,
-    /// What it shows, in order: each area as the arrangement format has
-    /// it.
-    pub areas: Vec<serde_json::Value>,
+    /// How an arrangement's areas share the panel: `columns`, `rows` or
+    /// `tabs`.
+    #[serde(default)]
+    pub layout: Option<String>,
+    /// What an arrangement shows, in order: each area as the arrangement
+    /// format has it.
+    #[serde(default)]
+    pub areas: Option<Vec<serde_json::Value>>,
+    /// What the panel is for, or what to change in it, in words: the
+    /// panel builder arranges it. In place of `areas`.
+    #[serde(default)]
+    pub request: Option<String>,
+    /// With `request`, the id of the panel to change; left out, a new
+    /// panel is made.
+    #[serde(default)]
+    pub panel: Option<String>,
     /// What the change is, in a few words, for its version.
     #[serde(default)]
     pub summary: String,

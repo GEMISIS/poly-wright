@@ -266,15 +266,23 @@ impl Service {
 
     /// set_panel: compile the arrangement `args` gives and keep it as the
     /// panel of its id, and say what was made or changed, or what in it
-    /// doesn't fit the project.
-    pub(crate) fn set_panel(&self, args: &SetPanelArgs) -> Result<String, String> {
-        let written = serde_json::json!({
+    /// doesn't fit the project. With what is said: the arrangement kept,
+    /// and whether it changed a panel that was there.
+    pub(crate) fn set_panel(
+        &self,
+        args: &SetPanelArgs,
+    ) -> Result<(String, Arrangement, bool), String> {
+        // What the call left out is left out here too, so reading it says
+        // which part of an arrangement is missing.
+        let mut written = serde_json::json!({
             "id": args.id,
             "title": args.title,
             "description": args.description,
             "layout": args.layout,
             "areas": args.areas,
         });
+        let fields = written.as_object_mut().into_iter();
+        fields.for_each(|fields| fields.retain(|_, value| !value.is_null()));
         let arrangement: Arrangement = serde_json::from_value(written)
             .map_err(|error| format!("That doesn't read as an arrangement: {error}"))?;
         let id = arrangement.id.clone();
@@ -290,13 +298,14 @@ impl Service {
                      call set_panel again.\n{why}"
                 )
             })?;
-        Ok(match had {
+        let said = match had {
             true => format!(
                 "Changed the panel \"{id}\". The version before is kept, so restore_panel puts \
                  it back."
             ),
             false => format!("Made the panel \"{id}\", \"{}\".", arrangement.title),
-        })
+        };
+        Ok((said, arrangement, had))
     }
 }
 

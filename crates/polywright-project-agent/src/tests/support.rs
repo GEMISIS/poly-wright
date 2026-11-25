@@ -526,6 +526,7 @@ fn shipped_graph(id: &str) -> Option<Value> {
         catalog.project_explorer,
         catalog.job_deriver,
         catalog.model_designer,
+        catalog.panel_builder,
     ];
     catalog
         .specialists
@@ -1484,6 +1485,8 @@ pub(crate) fn catalog() -> AgentCatalog {
             graph: Value::Null,
             ..specialist("model-designer", true)
         },
+        // A stand-in: a launch is checked against the graph it ships with.
+        panel_builder: specialist(polywright_agents::PANEL_BUILDER_ID, true),
     }
 }
 
