@@ -32,7 +32,7 @@ use crate::service::Service;
 /// Remove from the task's copy at `copy` each of `artifacts` its run wrote
 /// there that the project at `project` has no file for: a file the run
 /// added. One the project has is the run's change to it, and stays.
-fn clear_copies(copy: &Path, project: &Path, artifacts: &[RunArtifact]) {
+pub(crate) fn clear_copies(copy: &Path, project: &Path, artifacts: &[RunArtifact]) {
     let inside = artifacts
         .iter()
         .filter_map(|artifact| ProjectPath::new(&artifact.path).ok());
@@ -88,10 +88,17 @@ impl Service {
                 return result.notes.push(problem);
             }
         };
-        let workspace = self.lander.find(&record.id).into_iter();
-        workspace.for_each(|workspace| {
+        let workspace = self.lander.find(&record.id);
+        workspace.iter().for_each(|workspace| {
             clear_copies(&workspace.dir, &self.project.root, &handed.artifacts);
         });
+        // A set block's files are its workers' ([`crate::run::sets`]).
+        let plan = landing.and_then(|landing| landing.items.as_ref());
+        let workers = crate::run::sets::workers(&hooked.blueprint);
+        if let (Some(workers), Some(workspace), Some(plan)) = (workers, &workspace, plan) {
+            let task = (workspace.dir.as_path(), plan, hooked);
+            return self.set_outputs(task, (run, &handed), workers, &mut result.notes);
+        }
         for (name, piece) in &hooked.outputs {
             let Some(file) = handed.artifact(name) else {
                 result.notes.push(format!(

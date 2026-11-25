@@ -1,0 +1,264 @@
+# A PolyWright set block: draws a part of several still pictures (a tile
+# set's tiles, a deck's cards), one worker a piece. It hands back no file
+# of its own: each piece is the picture of the worker that drew it.
+#
+# plan -> draw (each piece in turn, one worker a piece) -> report
+#
+# PolyWright plans before the run and assembles after it. It works out the
+# pieces in code (how many, which to draw, what each is called, the shape
+# and look its spec gives it) and sends them as `pieces`, one record a
+# piece. When the run ends it reads each piece from the worker that drew
+# it, by the piece's id, never from a file here, and puts it in place: cut
+# to the part's picture rules, packed into the sheet's grid for a tile set
+# with one palette across its tiles, the set measured tile by tile and held
+# to the part's contract.
+#
+# The set keeps one look: the plan writes the look every piece shares, and
+# each piece after the first is drawn shown the first surface and the first
+# subject already drawn. So pieces are drawn in order, each handed to
+# `polywright-make-image` on its own, and what comes back is saved under
+# `.pw-sets/` for the pieces after it. A fan-out item cannot carry
+# a file, so a picture goes to a worker as a path in the shared working
+# directory. A run continued with what PolyWright's check of it found goes
+# back to `draw`, which draws only the pieces found wrong.
+
+[graph]
+title = "PolyWright make pieces"
+description = "Draws a part's still pictures in one look, a worker a piece"
+entry = "plan"
+continue_at = "draw"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`. The block writes only
+# the pictures it saves for later pieces to be shown, with context_export.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What the pieces are for: the set, and anything every piece must show."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the pieces should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the part is kept as: its pieces, their size, and for a tile set its sheet's grid."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of the pieces found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "set"
+type = { kind = "text", multiline = true }
+description = "What to draw, in words, which PolyWright fills: the part, each piece and the file it is saved as, and how they are laid out."
+binds = [{ region = "set" }]
+
+[[graph.inputs]]
+name = "pieces"
+type = { kind = "list", max = 64, item = { kind = "record", fields = [{ name = "id", type = "text", required = true }, { name = "called", type = "text", required = true }, { name = "shape", type = "text" }, { name = "look", type = "text" }, { name = "alone", type = "text", required = true }, { name = "save_as", type = "text", required = true }] } }
+description = "The pieces to draw, in order, which PolyWright fills, one record each: its id, what it is called, its shape and look when its spec gives them (empty when they are the plan's to decide), what its picture model is told first, and the file it is saved as for the pieces after it."
+binds = [{ region = "pieces" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "file", accepts = ["image/*"] }, max = 8 }
+description = "Pictures the pieces must stay consistent with, each an attachment whose region is `references`."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "reference_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 8 }
+description = "The same, as files of the working directory, for a caller that cannot attach one: each is attached before the pieces are planned."
+binds = [{ region = "reference_paths" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what the pieces are for.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "3%", volatility = "stable", description = "What the part is kept as. PolyWright fits each piece to it when the run ends.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "set", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "pieces", kind = "pinned", budget = "10%", volatility = "stable", description = "The pieces to draw, one record each, in order.", describe_in_prompt = true },
+    { name = "reference_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `references` before planning.", describe_in_prompt = true },
+    { name = "references", kind = "pinned", budget = "15%", volatility = "stable", accepts = ["image/*", "text/*"], description = "Pictures the pieces must stay consistent with.", describe_in_prompt = true },
+    # The look every piece shares, and what each piece the spec leaves
+    # undescribed shows.
+    { name = "brief", kind = "pinned", budget = "4%", accepts = ["text/*"] },
+    { name = "looks", kind = "pinned", budget = "6%", accepts = ["text/*"] },
+    # What the workers handed back.
+    { name = "results", kind = { kind = "sliding_window", max_items = 6 }, budget = { percent = "15%", max = 24000 } },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 24, eviction = { bulk = 12 } }, budget = { percent = "14%", max = 24000 } },
+]
+
+# ─── Stage 1: Plan ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Plan the look the pieces share and what each piece left open shows"
+model_role = "vision"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_attach", "context_write"]
+hide = ["results"]
+reset = ["conversation"]
+max_iterations = 14
+tool_routing = { default_region = "conversation", tool_regions = { context_attach = "references" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, planning a part made of separate pictures, one a
+piece. `task` says what they are for, `instructions` how this agent always
+works, `context` what else is known, `spec` what the part is kept as, `set`
+the pieces to draw and how they are laid out, `pieces` each piece, and
+`note` what to change this time.
+
+1. With context_attach ({"region": "references", "path": <the path>,
+   "key": <the path>}), attach once each file `reference_paths` lists. A
+   file that cannot be attached is left out. Never search for other files.
+2. Write to `brief` with context_write, whole, as one entry under the key
+   "brief", the look every piece shares: the style, lighting, scale and a
+   few shared colours, in the project's style. Every piece is drawn from
+   the brief, so never name, list or count the pieces in it, nor give any
+   one piece's colours or materials. Never a frame, border, margin or
+   outline around a whole picture, nor a background colour behind the
+   pieces.
+3. For each record of `pieces` whose `look` is empty, write what that piece
+   alone shows, in a sentence or two, to `looks` with context_write, as one
+   entry under the key "looks": one line a piece, `<id>: <name>: <shape>.
+   <what it shows>`. Its name is the one `called` gives, else a short one
+   of your own in lowercase words joined by dashes; its shape is the one
+   `shape` gives, else `fill` (a surface the set repeats side by side,
+   drawn edge to edge so it tiles seamlessly) or `subject` (a thing placed
+   on a surface, drawn alone on a plain flat background PolyWright
+   removes). Never rewrite a piece whose `look` is given.
+
+You are done when the brief is written, and the looks when any were left
+open. Never ask anything."""
+
+# ─── Stage 2: Draw each piece in turn ────────────────────────────────────────
+[[graph.stages]]
+name = "draw"
+description = "Draw each piece in turn, each by a worker of its own"
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
+tools = ["fan_out", "context_export"]
+hide = ["context", "references", "reference_paths"]
+max_iterations = 120
+tool_routing = { default_region = "conversation", tool_regions = { fan_out = "results" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, drawing a part's pieces one at a time, each by a
+worker that draws one picture. `pieces` lists them in order: each record's
+`id`, what it is `called`, its `shape` and `look` when its spec gives them,
+what its picture model is told first (`alone`), and the file it is saved as
+(`save_as`). `brief` is the look every piece shares, and `looks` what each
+piece left open shows.
+
+For each record, in order, one at a time:
+
+1. Call fan_out, alone in its turn, with {"agent": "polywright-make-image",
+   "items": [{"id": <the record's id>, "inputs": {"task": <what to draw>,
+   "instructions": <instructions, left out when empty>, "reference_paths":
+   <the pieces to match>}}]}.
+   - What to draw: the record's `alone`, whole, as it is; then the brief,
+     whole; then what the piece shows: its `look` when it has one, else its
+     line of `looks`.
+   - The pieces to match: of the pieces before it that were saved, the
+     `save_as` of the first whose shape is fill and of the first whose
+     shape is subject; none for the first piece. Never a file that was not
+     saved.
+2. When it comes back with the picture (a part named "<id>/image"), save
+   it with context_export ({"name": "<id>/image", "path": <the record's
+   save_as>}). A piece that failed is not saved: go on with the next.
+
+When `note` says PolyWright checked what this run handed back, draw again
+only the pieces it found wrong, in their order, each shown the pieces saved
+before. Never put two pieces in one call, hand out a piece twice, or one
+that is not in `pieces`. You are done when every record was handed out
+once."""
+
+# ─── Stage 3: Report ─────────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "report"
+description = "Report the pieces drawn"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+hide = ["context", "reference_paths", "references", "brief", "looks"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, reporting the pieces this run drew. `pieces` lists
+every piece asked for, and `results` what each piece's worker came to.
+
+Call submit_output once, with `artifacts` [] and `content` one JSON object,
+written whole as text: `verdict` is `pass` when every piece came back with
+its picture, else `fail`; `findings` has one entry per piece that did not,
+its `part` the piece's id, and is empty on a pass; `report` is one or two
+sentences on what was drawn; `beyond_focus` is always [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema; no artifacts."
+artifacts = [{ name = "pieces", mime_type = "image/*", required = false, description = "Never handed back by the run itself: each piece is the picture of the worker that drew it, which PolyWright reads from that worker by the piece's id and lays out as the part this is hooked up to." }]
+
+[[graph.edges]]
+name = "draw"
+from = "plan"
+to = "draw"
+hint = "The brief is written, and the looks left open"
+gate = { require_region_updated = "brief", max_attempts = 3, message = "Write the look the pieces share to `brief` with context_write first." }
+
+# A plan cut off at its limit still draws, from what it wrote.
+[[graph.edges]]
+name = "draw_anyway"
+from = "plan"
+to = "draw"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "plan_error"
+from = "plan"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "report"
+from = "draw"
+to = "report"
+hint = "Every piece was handed out once"
+
+[[graph.edges]]
+name = "report_anyway"
+from = "draw"
+to = "report"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "draw_error"
+from = "draw"
+to = "report"
+when = "error"

@@ -105,3 +105,102 @@ Inputs:
 
 Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
 Hands back the file `audio` (audio/*): The sound that was made.
+
+## polywright-make-frames
+
+Draws an animated sprite's frames, for a part kept as a sheet with an index. PolyWright works out each state's frames and their poses; the run draws a key pose first, or keeps the part's own, then each state's frames in order, one worker a frame, each from the key pose and the frame before it; PolyWright cuts them out and lays out the sheet. It also redraws one state, one frame or only the missing frames, or changes what the part has. For a sprite animation, never for one picture.
+
+Inputs:
+- `task` (text, required): What is animated: the subject, and anything every frame must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the frames should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the frames are kept as: the frame size, the states and their frame counts.
+- `note` (text): What to change this time: the user's note, or what a check of the frames found.
+- `animation` (text): What to draw, in words, which PolyWright fills: the frame size and rules, the background color, the key pose, and each state's frames.
+- `frames` (list of record): The frames to draw, in order, which PolyWright fills, one record each: its id, state and number, its pose (empty when it is the plan's to decide), the file it is saved as for the next frame, the picture it continues from when PolyWright gives one, and for a change the frame as it is now.
+- `key_pose` (path in the working directory): The key pose every frame keeps to, when the part keeps its own. Without it a key pose is drawn first.
+- `key_from` (path in the working directory): For a change of what the part has: its key pose as it is, which is redrawn with the change first.
+- `references` (list of file (image/*)): Pictures the subject must stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the frames are planned.
+- `model` (model): The model to draw the key pose with first, by its bare name. The block's own list stays behind it.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `key_pose` (image/*): The key pose this run drew, when it drew one. Each frame is the picture of the worker that drew it, which PolyWright reads from that worker by the frame's id and lays out as the sheet this is hooked up to.
+
+## polywright-make-pieces
+
+Draws a part made of several still pictures in one look: a tile set's tiles, packed into its sheet, or a set of cards or icons, a file each. PolyWright works out the pieces; the run plans the look they share and draws them in order, one worker a piece, each shown the pieces drawn before it; PolyWright cuts each to the part's rules and lays them out. It also draws only the missing pieces. For a part of many pictures, never for one picture.
+
+Inputs:
+- `task` (text, required): What the pieces are for: the set, and anything every piece must show.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that the pieces should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the part is kept as: its pieces, their size, and for a tile set its sheet's grid.
+- `note` (text): What to change this time: the user's note, or what a check of the pieces found.
+- `set` (text): What to draw, in words, which PolyWright fills: the part, each piece and the file it is saved as, and how they are laid out.
+- `pieces` (list of record): The pieces to draw, in order, which PolyWright fills, one record each: its id, what it is called, its shape and look when its spec gives them (empty when they are the plan's to decide), what its picture model is told first, and the file it is saved as for the pieces after it.
+- `references` (list of file (image/*)): Pictures the pieces must stay consistent with, each an attachment whose region is `references`.
+- `reference_paths` (list of path in the working directory): The same, as files of the working directory, for a caller that cannot attach one: each is attached before the pieces are planned.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `pieces` (image/*): Never handed back by the run itself: each piece is the picture of the worker that drew it, which PolyWright reads from that worker by the piece's id and lays out as the part this is hooked up to.
+
+## polywright-make-long-music
+
+Composes music longer than one request of its model makes, in segments. PolyWright works out how many from the longest a connected model was seen to make; the run plans how each carries on from the last and makes them in order, one worker a segment; PolyWright joins them, a short crossfade at each seam, at the length asked. Only for music longer than one request: the music block makes the rest.
+
+Inputs:
+- `task` (text, required): What to make: what the piece of music is and what it is for, whole.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that it should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the whole is kept as: its length, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of the joined piece of music found.
+- `segments` (list of record): The segments to make, in order, which PolyWright fills, one record each: its id, its place among them and how long it is in whole seconds.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `joined` (audio/*): Never handed back by the run itself: PolyWright reads each segment from the worker that made it, by the segment's id, joins them in order when the run ends, and lands the whole on the piece this is hooked up to.
+
+## polywright-make-long-speech
+
+Speaks a passage longer than one request of its model makes, in segments, one worker a segment, in order and in one voice; PolyWright joins them, a short crossfade at each seam. Only for speech longer than one request: the speech block speaks the rest.
+
+Inputs:
+- `task` (text, required): What to make: what the spoken passage is and what it is for, whole.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that it should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the whole is kept as: its length, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of the joined spoken passage found.
+- `segments` (list of record): The segments to make, in order, which PolyWright fills, one record each: its id, its place among them and how long it is in whole seconds.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `joined` (audio/*): Never handed back by the run itself: PolyWright reads each segment from the worker that made it, by the segment's id, joins them in order when the run ends, and lands the whole on the piece this is hooked up to.
+
+## polywright-make-long-sound
+
+Makes a sound effect longer than one request of its model makes, such as an ambience, in segments, one worker a segment, in order; PolyWright joins them, a short crossfade at each seam, at the length asked. Only for a sound longer than one request: the sound block makes the rest.
+
+Inputs:
+- `task` (text, required): What to make: what the sound is and what it is for, whole.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that it should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the whole is kept as: its length, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of the joined sound found.
+- `segments` (list of record): The segments to make, in order, which PolyWright fills, one record each: its id, its place among them and how long it is in whole seconds.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `joined` (audio/*): Never handed back by the run itself: PolyWright reads each segment from the worker that made it, by the segment's id, joins them in order when the run ends, and lands the whole on the piece this is hooked up to.
+
+## polywright-make-long-video
+
+Films a clip longer than one request of its model makes, in segments, one worker a segment, in order, each carrying on from where the last ended; PolyWright joins them cut to cut at the length asked, which it can do on macOS. Only for a clip longer than one request: the video block films the rest.
+
+Inputs:
+- `task` (text, required): What to make: what the clip is and what it is for, whole.
+- `instructions` (text): The standing instructions of the agent this run works as: its style, and what it always or never does.
+- `context` (text): What else is known that it should fit: the item's other pieces and the items it links to, in words.
+- `spec` (text): What the whole is kept as: its length, and its format.
+- `note` (text): What to change this time: the user's note, or what a check of the joined clip found.
+- `segments` (list of record): The segments to make, in order, which PolyWright fills, one record each: its id, its place among them and how long it is in whole seconds.
+
+Hands back a JSON answer (`verdict`: pass or fail, `findings`, `report`).
+Hands back the file `joined` (video/*): Never handed back by the run itself: PolyWright reads each segment from the worker that made it, by the segment's id, joins them in order when the run ends, and lands the whole on the piece this is hooked up to.

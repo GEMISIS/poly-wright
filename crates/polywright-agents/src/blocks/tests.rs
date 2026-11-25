@@ -95,7 +95,13 @@ fn the_blocks_that_hand_back_a_file_are_listed_and_described_alone() {
             MAKE_VIDEO_ID,
             MAKE_MUSIC_ID,
             MAKE_SPEECH_ID,
-            MAKE_SOUND_ID
+            MAKE_SOUND_ID,
+            MAKE_FRAMES_ID,
+            MAKE_PIECES_ID,
+            MAKE_LONG_MUSIC_ID,
+            MAKE_LONG_SPEECH_ID,
+            MAKE_LONG_SOUND_ID,
+            MAKE_LONG_VIDEO_ID,
         ]
     );
     let check = block(CHECK_ID).unwrap();
@@ -202,6 +208,12 @@ fn the_blocks_are_found_by_id_and_installed_under_polywrights_prefix() {
             MAKE_SPEECH_ID,
             MAKE_SOUND_ID,
             MAKE_CODE_ID,
+            MAKE_FRAMES_ID,
+            MAKE_PIECES_ID,
+            MAKE_LONG_MUSIC_ID,
+            MAKE_LONG_SPEECH_ID,
+            MAKE_LONG_SOUND_ID,
+            MAKE_LONG_VIDEO_ID,
         ]
     );
     assert_eq!(
@@ -222,7 +234,196 @@ fn the_blocks_are_found_by_id_and_installed_under_polywrights_prefix() {
             "polywright-make-speech",
             "polywright-make-sound",
             "polywright-make-code",
+            "polywright-make-frames",
+            "polywright-make-pieces",
+            "polywright-make-long-music",
+            "polywright-make-long-speech",
+            "polywright-make-long-sound",
+            "polywright-make-long-video",
         ]
+    );
+}
+
+/// A set block says which block its workers run and the file each hands
+/// back; any other block has no workers.
+#[test]
+fn a_set_block_names_its_workers_block_and_the_file_each_hands_back() {
+    let of = |id: &str| block(id).unwrap().workers();
+    let workers = |set, block, artifact| {
+        Some(Workers {
+            set,
+            block,
+            artifact,
+        })
+    };
+    assert_eq!(
+        of(MAKE_FRAMES_ID),
+        workers(Set::Frames, MAKE_SPRITE_ID, "image")
+    );
+    assert_eq!(
+        of(MAKE_PIECES_ID),
+        workers(Set::Pieces, MAKE_IMAGE_ID, "image")
+    );
+    assert_eq!(
+        of(MAKE_LONG_MUSIC_ID),
+        workers(Set::Long(Joined::Audio), MAKE_MUSIC_ID, "audio")
+    );
+    assert_eq!(
+        of(MAKE_LONG_SPEECH_ID),
+        workers(Set::Long(Joined::Audio), MAKE_SPEECH_ID, "audio")
+    );
+    assert_eq!(
+        of(MAKE_LONG_SOUND_ID),
+        workers(Set::Long(Joined::Audio), MAKE_SOUND_ID, "audio")
+    );
+    assert_eq!(
+        of(MAKE_LONG_VIDEO_ID),
+        workers(Set::Long(Joined::Video), MAKE_VIDEO_ID, "video")
+    );
+    assert_eq!(of(MAKE_IMAGE_ID), None);
+    // Each worker's block hands back the file named.
+    for set in all().iter().filter_map(Block::workers) {
+        let worker = block(set.block).unwrap();
+        let names: Vec<String> = worker.artifacts().into_iter().map(|a| a.name).collect();
+        assert_eq!(names, [set.artifact], "{}", set.block);
+    }
+}
+
+/// The frames block takes its frames as records PolyWright fills, the
+/// key pose and a change's pictures as paths, and hands back the key pose
+/// it drew; its key pose is drawn on the sprite models, by the sprite
+/// rules.
+#[test]
+fn the_frames_block_takes_its_frames_as_records_and_draws_its_key_pose_as_a_sprite() {
+    let mut expected = common();
+    expected.extend([
+        input("animation", "text", false),
+        input("frames", "list of record", false),
+        input("key_pose", "path in the working directory", false),
+        input("key_from", "path in the working directory", false),
+        input("references", "list of file (image/*)", false),
+        input(
+            "reference_paths",
+            "list of path in the working directory",
+            false,
+        ),
+        input("model", "model", false),
+    ]);
+    assert_eq!(inputs_of(MAKE_FRAMES_ID), expected);
+    let frames = block(MAKE_FRAMES_ID).unwrap();
+    let artifacts = frames.artifacts();
+    assert_eq!(
+        (artifacts[0].name.as_str(), artifacts[0].mime.as_str()),
+        ("key_pose", "image/*")
+    );
+    assert!(!artifacts[0].required);
+    let rendered = frames.render(&studio()).unwrap();
+    assert_eq!(
+        models_of(&rendered.graph, "draw_key"),
+        models_of(
+            &block(MAKE_SPRITE_ID)
+                .unwrap()
+                .render(&studio())
+                .unwrap()
+                .graph,
+            "draw"
+        )
+    );
+    let rules = region_of(&rendered.graph, "rules")["seed"]["literal"].clone();
+    assert_eq!(text(&rules), rules::Rules::Sprite.words());
+    // Its answer is a verdict on what its workers made, held to the schema.
+    assert_eq!(
+        stage_of(&rendered.graph, "report")["output"]["schema"],
+        CheckedReport::schema()
+    );
+    // Its workers are a stage of its own, which hands each frame to the
+    // sprite block, in the folder PolyWright puts their pictures in.
+    let worker = stage_of(&rendered.graph, "draw_state");
+    assert_eq!(worker["allow_as_worker"], true);
+    assert!(text(&worker["system_prompt"]).contains("polywright-make-sprite"));
+    assert!(text(&stage_of(&rendered.graph, "keep_key")["system_prompt"]).contains(SETS_FOLDER));
+}
+
+/// The pieces block takes its pieces as records, renders on any machine,
+/// and hands its pieces to the picture block.
+#[test]
+fn the_pieces_block_takes_its_pieces_as_records_and_hands_them_to_the_picture_block() {
+    let mut expected = common();
+    expected.extend([
+        input("set", "text", false),
+        input("pieces", "list of record", false),
+        input("references", "list of file (image/*)", false),
+        input(
+            "reference_paths",
+            "list of path in the working directory",
+            false,
+        ),
+    ]);
+    assert_eq!(inputs_of(MAKE_PIECES_ID), expected);
+    let pieces = block(MAKE_PIECES_ID).unwrap();
+    let rendered = pieces.shipped(&studio(), "1.0.0").unwrap();
+    assert_eq!(rendered.name, "polywright-make-pieces");
+    // With no picture model connected its workers couldn't draw, so it is
+    // not rendered either, saying what the picture block lacks.
+    let unrendered = pieces.render(&ModelSnapshot::default()).unwrap_err();
+    assert_eq!(
+        (unrendered.block.as_str(), unrendered.stage.as_str()),
+        (MAKE_IMAGE_ID, "draw")
+    );
+    let draw = stage_of(&rendered.graph, "draw");
+    assert!(text(&draw["system_prompt"]).contains("polywright-make-image"));
+    assert_eq!(pieces.artifacts()[0].name, "pieces");
+}
+
+/// The long template is rendered once a worker: the block each segment is
+/// made by, and the type of the whole, differ, and nothing of the
+/// template's own placeholders is left.
+#[test]
+fn the_long_template_is_rendered_for_each_worker_with_its_segments_as_records() {
+    let mut expected = common();
+    expected.push(input("segments", "list of record", false));
+    let mut models = studio();
+    models
+        .models
+        .push(maker("openai", "sound-maker-1", "audio/*"));
+    for (id, worker, mime) in [
+        (MAKE_LONG_MUSIC_ID, MAKE_MUSIC_ID, "audio/*"),
+        (MAKE_LONG_SPEECH_ID, MAKE_SPEECH_ID, "audio/*"),
+        (MAKE_LONG_SOUND_ID, MAKE_SOUND_ID, "audio/*"),
+        (MAKE_LONG_VIDEO_ID, MAKE_VIDEO_ID, "video/*"),
+    ] {
+        assert_eq!(inputs_of(id), expected, "{id}");
+        let long = block(id).unwrap();
+        assert_eq!(long.artifacts()[0].mime, mime, "{id}");
+        let shipped = long.shipped(&models, "1.0.0").unwrap();
+        for placeholder in ["@WORKER@", "@MIME@", "@WHAT@"] {
+            assert!(!shipped.manifest.contains(placeholder), "{id}");
+        }
+        let make = stage_of(&shipped.graph, "make");
+        let named = block(worker).unwrap().blueprint_name();
+        assert!(text(&make["system_prompt"]).contains(&named), "{id}");
+    }
+}
+
+/// A long block's entry is built as the list of blocks is: the same
+/// entry, built again, names its worker and the file each hands back.
+#[test]
+fn a_long_block_entry_names_its_worker_and_its_file() {
+    let built = |id: &'static str, worker, joined| {
+        let long = Long {
+            worker,
+            mime: "x/*",
+            what: "thing",
+        };
+        super::long(id, ("Name", "What it does."), long, joined)
+    };
+    let video = built(MAKE_LONG_VIDEO_ID, MAKE_VIDEO_ID, Joined::Video);
+    assert_eq!(video.workers, block(MAKE_LONG_VIDEO_ID).unwrap().workers);
+    let music = built(MAKE_LONG_MUSIC_ID, MAKE_MUSIC_ID, Joined::Audio);
+    assert_eq!(music.workers, block(MAKE_LONG_MUSIC_ID).unwrap().workers);
+    assert_eq!(
+        (music.id, music.answer),
+        (MAKE_LONG_MUSIC_ID, Answer::Checked)
     );
 }
 

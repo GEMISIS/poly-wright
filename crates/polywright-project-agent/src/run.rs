@@ -50,6 +50,7 @@ use crate::service::Service;
 
 pub(crate) mod begin;
 pub(crate) mod params;
+pub(crate) mod sets;
 pub(crate) mod shortfall;
 
 /// Where a hooked-up agent's dispatch is kept on the graph its task holds

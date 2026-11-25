@@ -178,8 +178,19 @@ impl Service {
     /// reached: the task then ends, and [`crate::mend`] reports.
     ///
     /// A part that also kept a file holding its contract is no shortfall,
-    /// as for any agent.
+    /// as for any agent. A run of a set block that is not continued is
+    /// over, and the folder its workers drew from goes
+    /// ([`Service::clear_sets`]).
     pub(crate) fn shortfall(&self, record: &mut TaskRecord, checked: &Checked) -> Option<Told> {
+        let told = self.continued_with(record, checked);
+        if told.is_none() {
+            self.clear_sets(record);
+        }
+        told
+    }
+
+    /// [`Service::shortfall`]'s continuation, if there is one.
+    fn continued_with(&self, record: &mut TaskRecord, checked: &Checked) -> Option<Told> {
         let landing = record.landing.as_ref()?;
         let hooked = landing.hookup.as_ref()?;
         if hooked.continued >= MAX_CONTINUES {

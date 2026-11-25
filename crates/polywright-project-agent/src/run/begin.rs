@@ -54,15 +54,18 @@ pub(crate) struct Start {
 }
 
 /// The arguments of `args` a hooked-up agent takes no part of, by name:
-/// its hookup says what it reads and where its output lands.
-fn not_taken(args: &DispatchArgs) -> Vec<&'static str> {
+/// its hookup says what it reads and where its output lands. One whose
+/// blueprint is a set block (`set`) takes what of its part to make: a
+/// state or frame of an animation, a change of it, or only what is
+/// missing ([`super::sets`]).
+fn not_taken(args: &DispatchArgs, set: bool) -> Vec<&'static str> {
     [
         ("inputs", !args.inputs.is_empty()),
-        ("animation", args.animation.is_some()),
+        ("animation", args.animation.is_some() && !set),
         ("new_panels", !args.new_panels.is_empty()),
         ("live_view", args.live_view),
         ("count", args.count.is_some()),
-        ("missing", args.missing),
+        ("missing", args.missing && !set),
         ("file", args.file.is_some()),
         ("copy", !args.copy.is_empty()),
     ]
@@ -84,6 +87,8 @@ struct Aim {
     plan: ItemPlan,
     target: ItemKey,
     hooked: HookedRun,
+    /// The kinds it was aimed on.
+    catalog: KindCatalog,
 }
 
 /// Aim the dispatch `args` of `hookup`'s agent, whose blueprint is
@@ -97,7 +102,8 @@ fn aim(
     catalog: &KindCatalog,
 ) -> Result<Aim, String> {
     let id = &hookup.id;
-    let not_taken = not_taken(args);
+    let set = super::sets::workers(&hookup.blueprint).is_some();
+    let not_taken = not_taken(args, set);
     if !not_taken.is_empty() {
         return Err(format!(
             "\"{id}\" is hooked up to the pieces of a `{}` item, so it takes a target, a task in \
@@ -151,7 +157,9 @@ fn aim(
             outputs,
             note_region: note.and_then(|note| note.region.clone()),
             continued: 0,
+            items: Vec::new(),
         },
+        catalog: catalog.clone(),
     })
 }
 
@@ -262,7 +270,13 @@ impl Service {
         let start = self.hooked_start(hookup);
         let prepared = start.and_then(|start| self.prepare(hookup, args, &start.shape));
         let unfilled = match prepared {
-            Ok((_, filled)) => filled.err()?,
+            // A set block's job is planned too: what it is asked to make
+            // may be none of its part's, or made already.
+            Ok((aim, Ok(_))) => {
+                let asked = (hookup, args);
+                return self.set_problem(asked, (&aim.plan, &aim.catalog));
+            }
+            Ok((_, Err(unfilled))) => unfilled,
             Err(why) => return Some(why),
         };
         self.missing_for(args, &[]).is_empty().then_some(unfilled)
@@ -305,7 +319,13 @@ impl Service {
         let from: BTreeSet<ItemKey> = handed.chain(linked.map(|to| to.key())).collect();
         aim.plan.from = from.into_iter().collect();
         let root = &self.project.root;
-        let (inputs, attachments) = request::request(&filled, &shape, copy, root);
+        let (mut inputs, attachments) = request::request(&filled, &shape, copy, root);
+        // A set block's job, planned, and sent as the inputs it declares
+        // for it ([`super::sets`]).
+        let set = self.hand_set((hookup, args), (&mut aim.plan, &aim.catalog), copy)?;
+        inputs.retain(|input| set.inputs.iter().all(|ours| ours.name != input.name));
+        inputs.extend(set.inputs);
+        aim.hooked.items = set.items;
         Ok(Handed {
             attachments,
             inputs,
@@ -379,6 +399,11 @@ impl Service {
             request.blueprint = Some(BlueprintRef { name, digest });
             return request;
         };
+        // A set block's workers run a block installed beside it.
+        let machine = self.block_machine().ok();
+        machine
+            .iter()
+            .for_each(|machine| self.ensure_workers(block, machine));
         // A run whose piece sets a model parameter is sent the block's
         // graph with it written in ([`super::params`]).
         let piece = (hooked["target"].as_str(), hooked["slot"].as_str());
@@ -387,7 +412,6 @@ impl Service {
             return request;
         }
         // A Leviath that keeps no blueprints is sent the block's graph.
-        let machine = self.block_machine().ok();
         let shipped = machine.and_then(|machine| block.shipped(&machine, VERSION).ok());
         if let (true, Some(shipped)) = (self.backend.keeps_blueprints(), shipped) {
             request.graph.clone_from(&shipped.graph);

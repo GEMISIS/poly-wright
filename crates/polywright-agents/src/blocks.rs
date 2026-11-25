@@ -76,6 +76,9 @@ const CHECK: &str = include_str!("graphs/blocks/check.toml");
 const MAKE_TEXT: &str = include_str!("graphs/blocks/make_text.toml");
 const MAKE_VIDEO: &str = include_str!("graphs/blocks/make_video.toml");
 const MAKE_AUDIO: &str = include_str!("graphs/blocks/make_audio.toml");
+const MAKE_FRAMES: &str = include_str!("graphs/blocks/make_frames.toml");
+const MAKE_PIECES: &str = include_str!("graphs/blocks/make_pieces.toml");
+const MAKE_LONG: &str = include_str!("graphs/blocks/make_long.toml");
 
 /// The block that makes one picture: a whole scene, a cut-out or a tile.
 pub const MAKE_IMAGE_ID: &str = "make-image";
@@ -98,6 +101,24 @@ pub const MAKE_SPEECH_ID: &str = "make-speech";
 pub const MAKE_SOUND_ID: &str = "make-sound";
 /// The block that changes the project's code: PolyWright's coder.
 pub const MAKE_CODE_ID: &str = "make-code";
+/// The set block that draws an animated sprite's frames, a worker a frame.
+pub const MAKE_FRAMES_ID: &str = "make-frames";
+/// The set block that draws a part's still pictures, a worker a piece.
+pub const MAKE_PIECES_ID: &str = "make-pieces";
+/// The set block that composes music longer than one request makes.
+pub const MAKE_LONG_MUSIC_ID: &str = "make-long-music";
+/// The set block that speaks a passage longer than one request makes.
+pub const MAKE_LONG_SPEECH_ID: &str = "make-long-speech";
+/// The set block that makes a sound effect longer than one request makes.
+pub const MAKE_LONG_SOUND_ID: &str = "make-long-sound";
+/// The set block that films a clip longer than one request makes.
+pub const MAKE_LONG_VIDEO_ID: &str = "make-long-video";
+
+/// The folder of a set block's working directory its runs keep the
+/// pictures their workers draw from: the key pose and frames before, the
+/// pieces drawn so far, and what PolyWright puts there for them. Never a
+/// project file: PolyWright reads what the workers made from the workers.
+pub const SETS_FOLDER: &str = ".pw-sets";
 
 /// The most models a media stage is rendered with.
 pub const MAX_MODELS: usize = 4;
@@ -129,6 +150,40 @@ pub struct Block {
     rules: Option<Rules>,
     /// What it answers with.
     answer: Answer,
+    /// For a set block, what its workers make.
+    workers: Option<Workers>,
+}
+
+/// What a set block's workers make, which PolyWright reads back from each
+/// worker by the item it was handed and puts together when the run ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Set {
+    /// An animated sprite's frames, laid out as its sheet.
+    Frames,
+    /// A part's still pictures, each put in place or packed into its sheet.
+    Pieces,
+    /// The segments of one sound or clip, joined in order.
+    Long(Joined),
+}
+
+/// What a long block's segments are joined into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joined {
+    /// One sound.
+    Audio,
+    /// One clip.
+    Video,
+}
+
+/// The workers of a set block: one a frame, a piece or a segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Workers {
+    /// What they make.
+    pub set: Set,
+    /// The block each one runs, by id.
+    pub block: &'static str,
+    /// The file each one hands back, by name.
+    pub artifact: &'static str,
 }
 
 /// Where a block's graph comes from.
@@ -138,6 +193,29 @@ enum Source {
     Template(&'static str),
     /// The built-in coder's graph ([`coder::definition`]).
     Coder,
+    /// The long-media template, for one worker block.
+    Long(Long),
+}
+
+/// What the long-media template is rendered for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Long {
+    /// The block each segment is made by, by id.
+    worker: &'static str,
+    /// What it makes.
+    mime: &'static str,
+    /// What one is, in words.
+    what: &'static str,
+}
+
+impl Long {
+    /// The template, rendered for this worker.
+    fn template(self) -> String {
+        MAKE_LONG
+            .replace("@WORKER@", &blueprints::blueprint_name(self.worker))
+            .replace("@MIME@", self.mime)
+            .replace("@WHAT@", self.what)
+    }
 }
 
 /// What a block answers with.
@@ -170,8 +248,36 @@ impl Answer {
     }
 }
 
+/// A long block's entry: the template rendered for `worker`, which makes
+/// `mime`, under `id`.
+const fn long(
+    id: &'static str,
+    (name, description): (&'static str, &'static str),
+    worker: Long,
+    joined: Joined,
+) -> Block {
+    let artifact = match joined {
+        Joined::Audio => "audio",
+        Joined::Video => "video",
+    };
+    Block {
+        id,
+        name,
+        description,
+        source: Source::Long(worker),
+        purpose: None,
+        rules: None,
+        answer: Answer::Checked,
+        workers: Some(Workers {
+            set: Set::Long(joined),
+            block: worker.worker,
+            artifact,
+        }),
+    }
+}
+
 /// Every block, in the order they are described.
-const BLOCKS: [Block; 9] = [
+const BLOCKS: [Block; 15] = [
     Block {
         id: MAKE_IMAGE_ID,
         name: "Make image",
@@ -183,6 +289,7 @@ const BLOCKS: [Block; 9] = [
         purpose: None,
         rules: Some(Rules::Image),
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: MAKE_SPRITE_ID,
@@ -195,6 +302,7 @@ const BLOCKS: [Block; 9] = [
         purpose: Some("sprite"),
         rules: Some(Rules::Sprite),
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: CHECK_ID,
@@ -207,6 +315,7 @@ const BLOCKS: [Block; 9] = [
         purpose: None,
         rules: None,
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: MAKE_TEXT_ID,
@@ -220,6 +329,7 @@ const BLOCKS: [Block; 9] = [
         purpose: None,
         rules: None,
         answer: Answer::Text,
+        workers: None,
     },
     Block {
         id: MAKE_VIDEO_ID,
@@ -233,6 +343,7 @@ const BLOCKS: [Block; 9] = [
         purpose: None,
         rules: None,
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: MAKE_MUSIC_ID,
@@ -245,6 +356,7 @@ const BLOCKS: [Block; 9] = [
         purpose: Some("music"),
         rules: Some(Rules::Music),
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: MAKE_SPEECH_ID,
@@ -256,6 +368,7 @@ const BLOCKS: [Block; 9] = [
         purpose: Some("speech"),
         rules: Some(Rules::Speech),
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: MAKE_SOUND_ID,
@@ -268,6 +381,7 @@ const BLOCKS: [Block; 9] = [
         purpose: Some("sound_effect"),
         rules: Some(Rules::Sound),
         answer: Answer::Checked,
+        workers: None,
     },
     Block {
         id: MAKE_CODE_ID,
@@ -281,7 +395,113 @@ const BLOCKS: [Block; 9] = [
         purpose: None,
         rules: None,
         answer: Answer::Code,
+        workers: None,
     },
+    Block {
+        id: MAKE_FRAMES_ID,
+        name: "Make frames",
+        description: "Draws an animated sprite's frames, for a part kept as a sheet with an \
+            index. PolyWright works out each state's frames and their poses; the run draws a \
+            key pose first, or keeps the part's own, then each state's frames in order, one \
+            worker a frame, each from the key pose and the frame before it; PolyWright cuts \
+            them out and lays out the sheet. It also redraws one state, one frame or only the \
+            missing frames, or changes what the part has. For a sprite animation, never for \
+            one picture.",
+        source: Source::Template(MAKE_FRAMES),
+        purpose: None,
+        rules: Some(Rules::Sprite),
+        answer: Answer::Checked,
+        workers: Some(Workers {
+            set: Set::Frames,
+            block: MAKE_SPRITE_ID,
+            artifact: "image",
+        }),
+    },
+    Block {
+        id: MAKE_PIECES_ID,
+        name: "Make pieces",
+        description: "Draws a part made of several still pictures in one look: a tile set's \
+            tiles, packed into its sheet, or a set of cards or icons, a file each. PolyWright \
+            works out the pieces; the run plans the look they share and draws them in order, \
+            one worker a piece, each shown the pieces drawn before it; PolyWright cuts each \
+            to the part's rules and lays them out. It also draws only the missing pieces. For \
+            a part of many pictures, never for one picture.",
+        source: Source::Template(MAKE_PIECES),
+        purpose: None,
+        rules: None,
+        answer: Answer::Checked,
+        workers: Some(Workers {
+            set: Set::Pieces,
+            block: MAKE_IMAGE_ID,
+            artifact: "image",
+        }),
+    },
+    long(
+        MAKE_LONG_MUSIC_ID,
+        (
+            "Make long music",
+            "Composes music longer than one request of its model makes, in segments. \
+            PolyWright works out how many from the longest a connected model was seen to make; \
+            the run plans how each carries on from the last and makes them in order, one \
+            worker a segment; PolyWright joins them, a short crossfade at each seam, at the \
+            length asked. Only for music longer than one request: the music block makes the \
+            rest.",
+        ),
+        Long {
+            worker: MAKE_MUSIC_ID,
+            mime: "audio/*",
+            what: "piece of music",
+        },
+        Joined::Audio,
+    ),
+    long(
+        MAKE_LONG_SPEECH_ID,
+        (
+            "Make long speech",
+            "Speaks a passage longer than one request of its model makes, in segments, one \
+            worker a segment, in order and in one voice; PolyWright joins them, a short \
+            crossfade at each seam. Only for speech longer than one request: the speech block \
+            speaks the rest.",
+        ),
+        Long {
+            worker: MAKE_SPEECH_ID,
+            mime: "audio/*",
+            what: "spoken passage",
+        },
+        Joined::Audio,
+    ),
+    long(
+        MAKE_LONG_SOUND_ID,
+        (
+            "Make long sound",
+            "Makes a sound effect longer than one request of its model makes, such as an \
+            ambience, in segments, one worker a segment, in order; PolyWright joins them, a \
+            short crossfade at each seam, at the length asked. Only for a sound longer than one \
+            request: the sound block makes the rest.",
+        ),
+        Long {
+            worker: MAKE_SOUND_ID,
+            mime: "audio/*",
+            what: "sound",
+        },
+        Joined::Audio,
+    ),
+    long(
+        MAKE_LONG_VIDEO_ID,
+        (
+            "Make long video",
+            "Films a clip longer than one request of its model makes, in segments, one worker \
+            a segment, in order, each carrying on from where the last ended; PolyWright joins \
+            them cut to cut at the length asked, which it can do on macOS. Only for a clip \
+            longer than one request: the video block films the rest.",
+        ),
+        Long {
+            worker: MAKE_VIDEO_ID,
+            mime: "video/*",
+            what: "clip",
+        },
+        Joined::Video,
+    ),
 ];
 
 /// Every block PolyWright ships.
@@ -377,6 +597,11 @@ impl Block {
                 file["graph"].take()
             }
             Source::Coder => coder::definition().graph,
+            Source::Long(long) => {
+                let mut file: Value =
+                    toml::from_str(&long.template()).expect("a block is valid TOML");
+                file["graph"].take()
+            }
         }
     }
 
@@ -398,6 +623,12 @@ impl Block {
         let mut named = stages.filter_map(|stage| stage[PURPOSE_KEY]["purpose"].as_str());
         let template = named.next()?;
         Some(self.purpose.unwrap_or(template).to_string())
+    }
+
+    /// For a set block, what its workers make: PolyWright plans the items
+    /// before the run and reads each worker's file back after it.
+    pub fn workers(&self) -> Option<Workers> {
+        self.workers
     }
 
     /// The inputs it declares, in order.
@@ -442,8 +673,15 @@ impl Block {
     ///
     /// # Errors
     ///
-    /// [`Unrendered`], when a media stage has no connected model.
+    /// [`Unrendered`], when a media stage has no connected model, its own or
+    /// that of the block a set block's workers run.
     pub fn render(&self, models: &ModelSnapshot) -> Result<SpecialistDefinition, Unrendered> {
+        // A set block hands its work to a block of its own: where that one
+        // can't be rendered, none of its workers could start.
+        let worker = self.workers.and_then(|workers| block(workers.block));
+        if let Some(worker) = worker {
+            worker.render(models)?;
+        }
         let mut graph = self.template_graph();
         graph["title"] = json!(format!("PolyWright {}", self.name.to_lowercase()));
         graph["description"] = json!(self.description);

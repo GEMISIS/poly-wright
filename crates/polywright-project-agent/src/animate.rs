@@ -677,6 +677,7 @@ mod cost;
 mod part;
 
 pub(crate) use cost::redraws;
+pub(crate) use part::job;
 
 #[cfg(test)]
 mod tests;
