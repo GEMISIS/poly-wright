@@ -1,6 +1,5 @@
-//! The readers of a running task's desks: a panel designer's look desk
-//! ([`crate::designer`]) and any task's made-file desk
-//! ([`crate::made_desk`]), each read every few seconds while the task runs.
+//! The readers of a running task's desks: any task's made-file desk
+//! ([`crate::made_desk`]), read every few seconds while the task runs.
 //!
 //! A task has at most one reader a desk, started only while it is live and
 //! stopped the moment it is taken out of the live tasks: none is left to
@@ -20,8 +19,6 @@ use crate::service::{BusyGuard, Service, State};
 /// A desk a running task's reader reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Desk {
-    /// A panel designer's looks.
-    Looks,
     /// The files a task asked for of what its run made.
     Made,
 }

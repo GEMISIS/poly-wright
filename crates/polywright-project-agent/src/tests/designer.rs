@@ -176,13 +176,10 @@ fn a_panel_change_the_user_asks_for_is_written_under_one_card() {
     write_spec(&request, "roadmap", &spec("roadmap", "Roadmap v2"));
     finish(&h, &task, TaskStatus::Succeeded, &designed(&["tests"], &[]));
     h.message("the task's card", &|c| {
-        // No look could be had of it here (no camera), so it is not called
-        // ready: that is said before what was kept out.
         matches!(c, MessageContent::TaskFinished { summary, .. }
             if summary.starts_with("Added How the tests stand.\n\n")
                 && summary.contains(&format!("{OUTSIDE}\n- roadmap: it is an existing panel"))
-                && summary.contains("The panel added isn't ready to use: tests isn't known to be ready")
-                && !summary.contains("is ready to use"))
+                && summary.contains("1 panel was added."))
     });
     let saved = record(&h, &task);
     assert_eq!(saved.disposition, TaskDisposition::Landed);

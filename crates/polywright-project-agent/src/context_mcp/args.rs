@@ -365,16 +365,6 @@ pub(super) struct PanelSpecText {
     pub spec: String,
 }
 
-/// `look_panel`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Look {
-    /// The panel's id.
-    pub panel: String,
-    /// What the panel is for.
-    pub brief: String,
-}
-
 /// `write_doc`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

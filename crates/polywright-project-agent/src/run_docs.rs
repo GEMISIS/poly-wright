@@ -2,20 +2,15 @@
 //! the project, as everything that reads one of the run's panels sees them.
 //!
 //! A document is in the copy until the task lands. The spec check while a
-//! panel is written, the check when the task ends, and the look all read
-//! the run's documents through one [`RunDocs`], so none of them sees a
+//! panel is written and the check when the task ends both read the run's
+//! documents through one [`RunDocs`], so none of them sees a
 //! different set:
 //!
 //! - **The model** ([`RunDocs::model`]): `file/docs/<path>` is a file of
 //!   the project when the copy has it.
-//! - **Slices** ([`RunDocs::store_for`]): a binding to one is resolved from
-//!   the copy.
 //! - **Diagrams** ([`RunDocs::diagram_errors`]): a `view.diagram` bound to
 //!   one whose Mermaid source does not parse is refused, with the line in
 //!   the document, so a delivered diagram is one that draws.
-//! - **The look's key** ([`RunDocs::look_key`]): what a look is known by
-//!   covers the spec and every document of the copy it binds, so a fix to
-//!   the document alone is looked at again.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,49 +51,6 @@ impl RunDocs {
     /// `known` with the copy's documents as files of the project.
     pub(crate) fn model<'a>(&'a self, known: KnownAgents<'a>) -> KnownAgents<'a> {
         known.with_docs(&self.copy, &self.store)
-    }
-
-    /// The store `binding` is resolved from, a named one through the
-    /// spec's `named` bindings: the copy's for a document the copy has,
-    /// else `project`.
-    pub(crate) fn store_for<'a>(
-        &'a self,
-        binding: &Binding,
-        named: &BTreeMap<String, Binding>,
-        project: &'a Store,
-    ) -> &'a Store {
-        match doc_key(binding, named) {
-            Some(key) if run_doc(&self.copy, key) => &self.store,
-            _ => project,
-        }
-    }
-
-    /// The documents of the copy `spec` binds, by project path, each once,
-    /// in order.
-    pub(crate) fn bound(&self, spec: &PanelSpec) -> Vec<String> {
-        let mut paths = bound_docs(spec);
-        paths.retain(|path| self.copy.join(path).is_file());
-        paths
-    }
-
-    /// What a look at the panel whose spec is `text` is known by: the
-    /// spec's hash when it binds no document of the copy, else the hash of
-    /// the spec and each document it binds, as they are now.
-    pub(crate) fn look_key(&self, text: &str) -> String {
-        let Ok(spec) = panel_spec::yaml::parse_panel(text) else {
-            return panel_hash(text);
-        };
-        let bound = self.bound(&spec);
-        if bound.is_empty() {
-            return panel_hash(text);
-        }
-        let mut seen = text.to_owned();
-        for path in bound {
-            // Read just now: gone since, it reads as empty, and differs.
-            let body = std::fs::read_to_string(self.copy.join(&path)).unwrap_or_default();
-            seen.push_str(&format!("\0{path}\0{body}"));
-        }
-        panel_hash(&seen)
     }
 
     /// Each `view.diagram` of `spec` bound to a document of the copy whose

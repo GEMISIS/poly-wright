@@ -1623,8 +1623,6 @@ pub(crate) struct Rig {
     /// A made-up home, with a projects folder and a `bin` folder on `PATH`,
     /// for the Project Creator's evidence.
     pub(crate) world: tempfile::TempDir,
-    /// Draws written panels for their visual check.
-    pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
 }
 
 impl Rig {
@@ -1704,7 +1702,6 @@ impl Rig {
             catalog: catalog(),
             fs_lander: None,
             world: tempfile::tempdir().unwrap(),
-            camera: None,
         }
     }
 
@@ -1754,7 +1751,6 @@ impl Rig {
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
             surroundings: self.surroundings(),
-            panel_camera: self.camera.clone(),
             watch_poll: Some(WATCH_POLL),
         }
     }

@@ -33,9 +33,7 @@
 //!   are problems, how many rounds of fixes the writer has left
 //!   (`spec_fixes`); `write_panel_spec` writes it into the run's copy of the
 //!   project, only for the panels the run was given and as many new ones
-//!   as its desk allows (the scope lock); `look_panel` has PolyWright draw
-//!   a written panel and judge its screenshot, and waits for the verdict
-//!   (the look desk). `read_panel_spec` reads a panel's spec as it is, and
+//!   as its desk allows (the scope lock). `read_panel_spec` reads a panel's spec as it is, and
 //!   `write_doc` writes a text document under `docs/` (a diagram's
 //!   Mermaid source, each diagram parsed first) in the run's copy
 //!   (the `docs` module); the plan stage records with `plan_main` what a panel is
@@ -59,7 +57,6 @@ use polywright_core::item::projected::WithCore;
 use polywright_core::panel::{PanelFile, PanelStorage};
 use serde_json::{Value, json};
 
-use crate::look_desk::LOOK_WAIT;
 use crate::spec_fixes::{Rounds, coach};
 
 /// The MCP version answered when a client offers none.
@@ -111,9 +108,6 @@ pub const PROPOSE_TOOLS: [&str; 9] = [
 /// The tools that check and write panel specs.
 pub const PANEL_TOOLS: [&str; 2] = ["check_panel_spec", "write_panel_spec"];
 
-/// The tool that has a written panel drawn and judged.
-pub const LOOK_TOOL: &str = "look_panel";
-
 /// The panel writer's validator: whether its answer names a panel written.
 pub const WRITTEN_TOOL: &str = "check_written";
 
@@ -162,7 +156,7 @@ pub enum Access {
     Propose,
     /// Read it and replace its selection.
     Slice,
-    /// Read it, and check, write and look at the panels the run was given:
+    /// Read it, and check and write the panels the run was given:
     /// the panel designer's.
     Design,
 }
@@ -180,7 +174,6 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
             let own = [
                 &NO_PLAN_TOOL,
                 &WRITTEN_TOOL,
-                &LOOK_TOOL,
                 &MAIN_TOOL,
                 &READ_SPEC_TOOL,
                 &DOC_TOOL,
@@ -453,7 +446,6 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         MAIN_TOOL => written::plan_main(&run, args).map(answered),
         DOC_TOOL => docs::write_doc(&run, args),
         READ_SPEC_TOOL => docs::read_panel_spec(&run, args),
-        LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
         _ => mutation(&run, name, args).and_then(|(mutation, on_duplicate, placement, note)| {
@@ -1048,9 +1040,6 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         .to_string();
     let mut answer = json!({"written": true, "path": shown});
     with_notes(&mut answer, notes);
-    // Written just now: gone since, it reads as nothing a look judged.
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    with_look(&mut answer, root, &file.id, &text);
     Ok(answered(notes_next(answer)))
 }
 
@@ -1058,7 +1047,6 @@ mod args;
 pub(crate) mod docs;
 mod in_place;
 mod join;
-mod look;
 mod model;
 mod parts;
 mod propose;
@@ -1067,7 +1055,6 @@ mod specs;
 mod written;
 pub(crate) use docs::{DOC_TOOL, READ_SPEC_TOOL};
 pub(crate) use join::{JOIN_TOOL, JOINED};
-use look::{look_panel, with_look};
 use propose::mutation;
 pub use specs::{is_proposal_tool, is_read_tool, is_two_way_tool};
 pub use written::{NoPlan, PlannedMain, left_out_of, mains_of, no_plan_of, was_written};

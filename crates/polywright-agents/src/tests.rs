@@ -4807,20 +4807,13 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     let writer = designer_stage(graph, PANEL_WRITER_STAGE);
     assert_eq!(writer["allow_as_worker"], true);
     // A writer starts from a preset, writes and checks through the context
-    // tools, fixes a few rounds at most, applies its notes, and is looked
-    // at once, and again after each repair, up to three looks.
+    // tools, fixes a few rounds at most, and applies its notes.
     let words = prompt_words(writer);
     for phrase in [
         "Start from the preset the brief names",
         "items__write_panel_spec",
         "the exact edit that fixes it",
         "`rounds_left` says how many rounds of fixes you have left",
-        "items__look_panel",
-        "`required` findings come before submitting: each names the `component`",
-        "then call items__look_panel once more",
-        "counts as repaired only when it finds them gone",
-        "up to three looks in all",
-        "Polish never holds it back",
         "apply each that fits the brief, with the edit its `suggestions` hold",
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");
@@ -4868,8 +4861,6 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     assert_eq!(schema["properties"]["id"]["pattern"], "^[a-z0-9-]{1,64}$");
     // It writes no file of its own, and only the plan stage asks the user.
     assert_eq!(graph["tool_permissions"]["write_file"], "deny");
-    // Its look only draws and judges a preview, so it never asks.
-    assert_eq!(graph["tool_permissions"]["items__look_panel"], "allow");
     assert!(tools_of(designer_stage(graph, "plan")).contains(&"ask_user_choice"));
     assert!(
         !tools_of(writer)

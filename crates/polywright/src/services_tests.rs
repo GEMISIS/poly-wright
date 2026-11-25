@@ -138,7 +138,6 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             legacy_panels: true,
         },
         surroundings: Default::default(),
-        panel_camera: None,
         watch_poll: None,
         project,
     };

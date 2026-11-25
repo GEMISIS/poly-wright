@@ -895,8 +895,7 @@ impl Service {
         }
         let result = crate::retired::note_retry(result, &live.retry);
         let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
-        let (mut record, result, checked, told) =
-            self.collect((live.record, live.activity), status, result);
+        let (mut record, result, checked, told) = self.collect(live.record, status, result);
         // A hooked-up agent's run that broke a contract goes on with it.
         if let Some(told) = told {
             return self.go_on(LiveTask { record, ..live }, told);
@@ -1019,20 +1018,16 @@ impl Service {
     /// Gather the task's result, with the files its workspace changed as
     /// the lander sees them, not as the specialist says. Saves and shows the
     /// record. And the parts its landing checked, to repair those that
-    /// break their contract. Its `activity` says what is done meanwhile.
+    /// break their contract.
     fn collect(
         self: &Arc<Self>,
-        (mut record, activity): (TaskRecord, polywright_core::ActivityId),
+        mut record: TaskRecord,
         status: TaskStatus,
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult, Checked, Option<Told>) {
         // The panel designer's panels are in its workspace already, and it
-        // is fenced; one stopped lands nothing, so its panels get no look.
-        let ending = crate::panels::Ending {
-            stopped: status == TaskStatus::Cancelled,
-            activity: Some(activity),
-        };
-        let panels = self.gather_panels(&record, result.as_ref(), &ending);
+        // is fenced.
+        let panels = self.gather_panels(&record, result.as_ref());
         let mut result = result.unwrap_or_default();
         // The floor comes first: PolyWright's own item records, written
         // next, are not the agent's. What the agent reported in its

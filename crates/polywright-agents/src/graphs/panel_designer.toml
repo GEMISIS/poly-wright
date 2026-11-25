@@ -8,8 +8,7 @@
 #
 # describe_catalog + a preset -> write_panel_spec -> check_panel_spec
 #   (errors: make each one's suggested edit; its answer counts the
-#   rounds left, three in all) -> look_panel
-#   (blocking: fix, write and look again, up to three looks) -> submit
+#   rounds left, three in all) -> submit
 #
 # A panel is a small YAML spec: components from PolyWright's catalog, each
 # bound to a query over the project's items, with controller packs that
@@ -26,9 +25,7 @@
 # draws from it must parse and draw a node, a file the project has is
 # written over only when this run wrote it for that panel or a panel it
 # may change binds it, and it lands only with a panel that binds it;
-# nothing else is written. A clean
-# spec is drawn by PolyWright and its screenshot judged (items__look_panel)
-# before the writer submits.
+# nothing else is written.
 #
 # The writers are stages of this graph (`allow_as_worker`), so the fan-out
 # works in an inline graph. A writer sees only its own item's inputs and the
@@ -50,9 +47,9 @@ entry = "plan"
 
 # It writes no file of its own: panels are written by the context tools.
 # The store's writes this graph lets run unasked: staged on the run's desk
-# and reversible; and the look, which only draws and judges a preview.
+# and reversible.
 # Leviath lets a graph only tighten, so PolyWright allows these at launch.
-tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__write_doc = "allow", items__look_panel = "allow", items__no_plan = "allow", items__plan_main = "allow" }
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__write_doc = "allow", items__no_plan = "allow", items__plan_main = "allow" }
 
 [[graph.inputs]]
 name = "task"
@@ -183,7 +180,7 @@ regions = [
     # Why the plan stage planned nothing, as items__no_plan noted it.
     { name = "no_plan", kind = "pinned", budget = "1%" },
     # What the context tools answered: the catalog, the registry, items,
-    # checks and looks.
+    # and checks.
     { name = "reading", kind = "clearable", budget = { percent = "18%", max = 24000 } },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 16 } }, budget = { percent = "24%", max = 24000 } },
 ]
@@ -195,7 +192,7 @@ description = "Decide which panels serve which jobs, and brief each one's writer
 model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 # Planning only reads the items: it names the context tools it uses, so it
-# is given no others (never the writers' write_panel_spec or look_panel).
+# is given no others (never the writers' write_panel_spec).
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__no_plan", "items__plan_main"]
 allow_blocking_tools = true
 max_iterations = 10
@@ -368,7 +365,7 @@ Hand the panels in `plan` to the writers."""
 [graph.stages.mode.fan_out]
 stage = "write"
 workers_available = [
-    { name = "panel", stage = "write_panel", use_for = "Writing one panel's spec, checking it, looking at it, then submitting it" },
+    { name = "panel", stage = "write_panel", use_for = "Writing one panel's spec, checking it, then submitting it" },
 ]
 merge_stage = "summary"
 results_region = "panel_reports"
@@ -390,13 +387,13 @@ when = "error"
 # ─── Worker: write one panel ─────────────────────────────────────────────────
 [[graph.stages]]
 name = "write_panel"
-description = "Write one panel's spec, check it, look at it, then submit it"
+description = "Write one panel's spec, check it, then submit it"
 model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 # Every store tool a designer run is granted, named, since Leviath calls
 # only a validator the stage is given (and naming one names them all).
-tools = ["context_read", "submit_output", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__read_asset", "items__describe_part", "items__check_made", "items__check_model", "items__check_panel_spec", "items__write_panel_spec", "items__look_panel", "items__check_written", "items__read_panel_spec", "items__write_doc"]
-# Room for its check rounds and up to three looks, each a write and a look.
+tools = ["context_read", "submit_output", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__read_asset", "items__describe_part", "items__check_made", "items__check_model", "items__check_panel_spec", "items__write_panel_spec", "items__check_written", "items__read_panel_spec", "items__write_doc"]
+# Room for its check rounds.
 max_iterations = 20
 allow_as_worker = true
 require_output = true
@@ -448,17 +445,7 @@ is the format, the catalog in brief and the presets.
    view.agent_status and no caption about it, since it may be made
    later: add it to left_out only, what being the
    agent's id and why the reason the brief gives.
-3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
-   draws it and judges the screenshot. When the verdict has problems, its
-   `required` findings come before submitting: each names the `component`
-   (by slot, or panel), the `action` (and the `pack` to add), the `problem`
-   and the `fix`. Make each fix, write the panel again, then call
-   items__look_panel once more. That look checks each
-   again, and the panel counts as repaired only when it finds them gone;
-   when it still finds some, repair them and look once more, up to three
-   looks in all. Polish never holds it back. A panel submitted with
-   problems left is added flagged as unrepaired.
-4. Submit {"id", "title"} with submit_output, once, only after a write
+3. Submit {"id", "title"} with submit_output, once, only after a write
    answered "written": true. When the brief asked for something the panel
    does not include (a column, a field, a control), never drop it
    silently: add "left_out", one {"what", "why"} object each, what being

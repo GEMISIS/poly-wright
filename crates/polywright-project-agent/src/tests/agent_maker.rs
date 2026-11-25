@@ -836,7 +836,8 @@ fn an_accepted_structures_agents_each_go_to_the_creator_that_serves_them() {
         "{}",
         unit.service.kinds_input()
     );
-    assert!(unit.service.seen().agents.contains(&"painter".to_string()));
+    let agents = unit.service.makers();
+    assert!(agents.iter().any(|agent| agent.id == "painter"));
     assert!(
         unit.service
             .button_agents()

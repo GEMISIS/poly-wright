@@ -2,7 +2,6 @@
 //! refused at once, and the panels it may write.
 
 use std::path::Path;
-use std::time::Duration;
 
 use panel_spec::slice::Region;
 use polywright_context::item::{ItemRecord, PartRef};
@@ -15,12 +14,7 @@ use serde_json::{Value, json};
 use polywright_context::backend::FsItems;
 use polywright_core::store::{FsStateStore, StateStore};
 
-use super::look::{
-    CHANGED_SINCE, FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED, UNCHECKED,
-};
 use super::*;
-use crate::look_desk;
-use crate::run_docs::panel_hash;
 
 /// The fixture's kinds.
 const KINDS: [&str; 3] = [
@@ -336,13 +330,11 @@ fn the_panel_designers_planner_only_reads_and_its_writers_write() {
     let plan = tools("plan");
     assert!(plan.contains(&tool_name("find_items")), "{plan:?}");
     assert!(!plan.contains(&tool_name("write_panel_spec")), "{plan:?}");
-    assert!(!plan.contains(&tool_name(LOOK_TOOL)), "{plan:?}");
     let writer = tools("write_panel");
     assert!(
         writer.contains(&tool_name("write_panel_spec")),
         "{writer:?}"
     );
-    assert!(writer.contains(&tool_name(LOOK_TOOL)), "{writer:?}");
 }
 
 #[test]
@@ -1044,7 +1036,7 @@ fn a_designer_writes_its_panels_and_as_many_new_ones_as_its_desk_allows() {
         desk.new_panels = 1;
         desk.local_panels = true;
     });
-    // Its tools: the reads, the panel tools and the look; nothing to propose.
+    // Its tools: the reads and the panel tools; nothing to propose.
     let listed = rpc(
         &f.site,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
@@ -1056,7 +1048,6 @@ fn a_designer_writes_its_panels_and_as_many_new_ones_as_its_desk_allows() {
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, tool_names(Access::Design));
-    assert!(names.contains(&LOOK_TOOL));
     assert!(!names.contains(&"propose_create"));
     // Its own panel, kept on this machine, then one new one, again and
     // again; never a second, nor one the project has.
@@ -1088,152 +1079,10 @@ fn a_designer_writes_its_panels_and_as_many_new_ones_as_its_desk_allows() {
 }
 
 #[test]
-fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
-    let f = fixture();
-    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
-    let run = Run::open(&f.site).unwrap();
-    // Nothing written yet: nothing to look at.
-    let args = json!({"panel": "shots", "brief": "The shots."});
-    let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();
-    assert_eq!(error.code, ErrorCode::BindingUnresolvable);
-    f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    let work = f.workspace.path();
-    // Asked with no time to wait: not looked at.
-    let looked = look_panel(&run, &args, Duration::ZERO).unwrap();
-    let said = looked["content"][0]["text"].as_str().unwrap();
-    assert!(said.contains("\"looked\":false"), "{said}");
-    // Its verdict, left by PolyWright for the file as written, is answered.
-    let text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
-    let verdict = look_desk::LookVerdict::unjudged(&panel_hash(&text), "no camera");
-    look_desk::write_verdict(work, "shots", &verdict);
-    let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
-    let said = answered["content"][0]["text"].as_str().unwrap();
-    assert!(said.contains("no camera"), "{said}");
-    // A verdict with problems makes them the writer's next step: a write
-    // of the same file says they are still required, and one that changed
-    // it says to check each was fixed.
-    let mut repair = look_desk::LookVerdict::unjudged(&panel_hash(&text), "x");
-    repair.judged = look_desk::Judged::Repair;
-    repair.problems = vec![crate::look_desk::tests::found("Show the shots.")];
-    let shown = json!([crate::look_desk::tests::found("Show the shots.")]);
-    look_desk::write_verdict(work, "shots", &repair);
-    let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
-    let said: Value =
-        serde_json::from_str(answered["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(said["required"], shown, "{said}");
-    assert_eq!(said["next"], REPAIR_FIRST);
-    let (again, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    assert_eq!(again["required"], shown, "{again}");
-    assert_eq!(again["next"], STILL_BLOCKED);
-    let fixed = spec("shots").replace("title: Shots", "title: All shots");
-    let (fixed, _) = f.call("write_panel_spec", json!({"spec": fixed}));
-    assert_eq!(fixed["repaired"], shown, "{fixed}");
-    assert_eq!(fixed["next"], LOOK_AGAIN);
-    // Looked at once more and still blocked: what is left stays flagged.
-    let fixed_text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
-    let mut second = repair.clone();
-    second.hash = panel_hash(&fixed_text);
-    second.round = look_desk::MOST_LOOKS;
-    look_desk::write_verdict(work, "shots", &second);
-    let third = spec("shots").replace("title: Shots", "title: Every shot");
-    let (third, _) = f.call("write_panel_spec", json!({"spec": third}));
-    assert_eq!(third["flagged"], shown, "{third}");
-    assert_eq!(third["next"], FLAGGED);
-    let (spent, _) = f.call(LOOK_TOOL, args.clone());
-    assert_eq!(spent["looked"], false, "{spent}");
-    assert_eq!(spent["why"], LOOKED_ENOUGH);
-    assert_eq!(spent["flagged"], shown);
-    // A second look that found nothing: repaired, nothing more said.
-    second.judged = look_desk::Judged::Good;
-    second.problems.clear();
-    look_desk::write_verdict(work, "shots", &second);
-    let (good, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    assert!(
-        good.get("flagged").is_none() && good.get("next").is_none(),
-        "{good}"
-    );
-    let (spent, _) = f.call(LOOK_TOOL, args.clone());
-    assert!(spent.get("flagged").is_none(), "{spent}");
-    // A first look that passed it, and the panel written again since: it
-    // is not known to be the panel that passed, so it is looked at again;
-    // written as the look saw it, nothing more is said.
-    let seen = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
-    second.hash = look_desk::LookRequest::for_file(work, &seen, String::new())
-        .unwrap()
-        .hash;
-    second.round = 1;
-    look_desk::write_verdict(work, "shots", &second);
-    let (same, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    assert!(same.get("next").is_none(), "{same}");
-    let changed = spec("shots").replace("title: Shots", "title: The shots");
-    let (changed, _) = f.call("write_panel_spec", json!({"spec": changed}));
-    assert_eq!(changed["next"], CHANGED_SINCE, "{changed}");
-    f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    // A file that isn't a panel says so.
-    std::fs::write(work.join(".polywright/panels/shots.yaml"), "- no").unwrap();
-    let error = look_panel(&run, &args, Duration::ZERO).unwrap_err();
-    assert_eq!(error.code, ErrorCode::ParseError);
-    // With nowhere to look, it is refused.
-    f.desk(|desk| {
-        desk.panels = vec!["shots".to_owned()];
-        desk.workspace = None;
-    });
-    assert_eq!(f.refused(LOOK_TOOL, args), "MutationNotPermitted");
-    assert!(own_program().is_absolute() || own_program() == Path::new(PROGRAM));
-}
-
-#[test]
-fn a_write_after_a_look_that_could_not_judge_it_says_its_problems_were_not_checked_again() {
-    let f = fixture();
-    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
-    let work = f.workspace.path();
-    let problem = crate::look_desk::tests::found("Show the shots.");
-    let shown = json!([problem.clone()]);
-    let path = work.join(".polywright/panels/shots.yaml");
-    // Each way the look after a repair can fail to judge the panel: no
-    // camera, a spec that can't be read, a bug, no verdict in time.
-    for why in [
-        crate::panel_look::NO_CAMERA,
-        crate::panel_look::UNREADABLE,
-        "PolyWright hit a bug looking at it: a bug",
-        look_desk::LATE,
-    ] {
-        f.call("write_panel_spec", json!({"spec": spec("shots")}));
-        let text = std::fs::read_to_string(&path).unwrap();
-        let first = look_desk::LookRequest::for_file(work, &text, String::new()).unwrap();
-        let asked = look_desk::LookRequest {
-            round: 2,
-            repairing: vec![problem.clone()],
-            ..first
-        };
-        let verdict = look_desk::LookVerdict::unjudged(&asked.hash, why).answering(&asked);
-        look_desk::write_verdict(work, "shots", &verdict);
-        let next = format!("{UNCHECKED} {why}.");
-        let said = |answer: &Value| {
-            assert_eq!(answer["unchecked"], shown, "{answer}");
-            assert_eq!(answer["next"], next.as_str(), "{answer}");
-            for wrong in ["required", "flagged", "repaired"] {
-                assert!(answer.get(wrong).is_none(), "{answer}");
-            }
-        };
-        // Written as it was judged, or changed: the same, true words.
-        let (same, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-        said(&same);
-        let changed = spec("shots").replace("title: Shots", "title: All shots");
-        let (changed, _) = f.call("write_panel_spec", json!({"spec": changed}));
-        said(&changed);
-        // And a look asked for once more.
-        let (looked, _) = f.call(LOOK_TOOL, json!({"panel": "shots", "brief": "The shots."}));
-        assert_eq!(looked["looked"], false, "{looked}");
-        said(&looked);
-    }
-}
-
-#[test]
 fn every_tool_names_the_argument_it_is_missing() {
     let f = fixture();
     f.desk(|_| {});
-    let tools: [(&str, &[&str]); 12] = [
+    let tools: [(&str, &[&str]); 11] = [
         ("propose_create", &["kind"]),
         ("propose_set_field", &["item", "path"]),
         ("propose_set_asset", &["item", "slot", "path"]),
@@ -1245,15 +1094,8 @@ fn every_tool_names_the_argument_it_is_missing() {
         ("read_asset", &["item", "slot"]),
         ("check_panel_spec", &["spec"]),
         ("write_panel_spec", &["spec"]),
-        (LOOK_TOOL, &["panel"]),
     ];
     for (tool, fields) in tools {
-        // The look is a designer's.
-        f.desk(|desk| {
-            if tool == LOOK_TOOL {
-                desk.panels = vec!["shots".to_owned()];
-            }
-        });
         for missing in fields {
             let args: serde_json::Map<String, Value> = fields
                 .iter()
@@ -1264,6 +1106,7 @@ fn every_tool_names_the_argument_it_is_missing() {
             assert_eq!(code, "SchemaViolation", "{tool} without {missing}");
         }
     }
+    assert!(own_program().is_absolute() || own_program() == Path::new(PROGRAM));
 }
 
 /// A writer that fails: on every write, or only when flushed.
@@ -1384,10 +1227,7 @@ fn a_run_is_answered_only_the_tools_its_access_gives() {
     assert_eq!(f.refused("propose_create", create), "OutOfScope");
     assert!(f.staged().is_empty());
     assert!(!f.call("find_items", json!({})).1);
-    // A run proposing may not look at panels; a designer may not propose.
-    f.desk(|_| {});
-    let look = json!({"panel": "shots"});
-    assert_eq!(f.refused(LOOK_TOOL, look), "OutOfScope");
+    // A designer may not propose.
     f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
     let create = json!({"kind": "shot", "id": "two"});
     assert_eq!(f.refused("propose_create", create), "OutOfScope");
@@ -1442,17 +1282,6 @@ fn a_slot_is_pointed_only_at_a_file_the_run_wrote() {
         "OutOfScope"
     );
     assert!(f.staged().len() == 1);
-}
-
-#[test]
-fn a_look_at_a_panel_id_that_escapes_its_folder_is_refused() {
-    let f = fixture();
-    f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
-    let outside = f.workspace.path().join("x.yaml");
-    std::fs::write(&outside, spec("x")).unwrap();
-    let args = json!({"panel": "../../x", "brief": "b"});
-    assert_eq!(f.refused(LOOK_TOOL, args), "SchemaViolation");
-    assert!(!f.workspace.path().join("x.request.json").exists());
 }
 
 #[test]
@@ -1582,7 +1411,7 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
 }
 
 #[test]
-fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_asks() {
+fn the_shipped_panel_designer_s_workers_write_panels_unasked() {
     let catalog = polywright_agents::catalog();
     let designer = catalog
         .specialists
@@ -1610,9 +1439,7 @@ fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_
     ] {
         assert!(allows(tool), "{tool} in {allow:?}");
     }
-    // The look, which only draws and judges a preview, as the graph
-    // allows it; never a write the graph does not allow.
-    assert!(allows("items__look_panel"), "{allow:?}");
+    // Never a write the graph does not allow.
     assert!(!allows("items__propose_create"), "{allow:?}");
 }
 

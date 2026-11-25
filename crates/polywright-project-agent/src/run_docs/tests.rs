@@ -28,26 +28,6 @@ fn a_file_is_known_by_its_hash() {
 }
 
 #[test]
-fn a_look_is_known_by_its_spec_and_the_documents_it_binds() {
-    let copy = copy_with("```mermaid\nflowchart TD\n  a --> b\n```\n");
-    let docs = RunDocs::new(copy.path());
-    assert_eq!(docs.bound(&spec()), ["docs/map.md"]);
-    let before = docs.look_key(SPEC);
-    assert_ne!(before, panel_hash(SPEC));
-    // The document alone changing changes the key.
-    std::fs::write(
-        copy.path().join("docs/map.md"),
-        "```mermaid\nflowchart TD\n  a --> c\n```\n",
-    )
-    .unwrap();
-    assert_ne!(docs.look_key(SPEC), before);
-    // A spec that binds none, or doesn't read, is known by its text.
-    let plain = "panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n    component: view.table\n    bind: { items: [file] }\n";
-    assert_eq!(docs.look_key(plain), panel_hash(plain));
-    assert_eq!(docs.look_key("- not a panel"), panel_hash("- not a panel"));
-}
-
-#[test]
 fn a_page_prop_that_is_not_a_plain_string_is_left_to_the_spec_check() {
     let here = tempfile::tempdir().unwrap();
     let places = [here.path()];
@@ -101,58 +81,18 @@ fn a_diagram_bound_to_a_document_that_does_not_draw_is_refused() {
     assert_eq!(drawn("flowchart TD\n  a --> b\n  b --> c"), Ok((3, 2)));
     std::fs::remove_file(copy.path().join("docs/map.md")).unwrap();
     assert!(docs.diagram_errors(&spec()).is_empty());
-    assert!(docs.bound(&spec()).is_empty());
 }
 
 #[test]
-fn a_binding_to_a_document_of_the_copy_is_read_from_the_copy() {
+fn a_diagram_bound_by_name_to_a_document_of_the_copy_is_checked() {
     let copy = copy_with("```mermaid\nflowchart TD\n  a --> b\n```\n");
     let docs = RunDocs::new(copy.path());
-    let project_dir = tempfile::tempdir().unwrap();
-    let project = crate::context_mcp::core_view(project_dir.path());
-    let spec = spec();
-    let named = &spec.bindings;
-    let doc = spec.components[0].bind.as_ref().unwrap();
-    let readme = spec.components[1].bind.as_ref().unwrap();
-    assert!(std::ptr::eq(
-        docs.store_for(doc, named, &project),
-        &docs.store
-    ));
-    assert!(std::ptr::eq(
-        docs.store_for(readme, named, &project),
-        &project
-    ));
-    // Bound by name, it is read from the copy too; a name that names no
-    // binding, or another name, is none.
+    // Bound by name, or by a name for that name, it is the copy's.
     let by_name = panel_spec::yaml::parse_panel(
         "panel_id: p\ntitle: P\nlayout: main\nbindings:\n  doc: { item: file/docs/map.md, asset: content }\n  again: doc\ncomponents:\n  - slot: main\n    component: view.diagram\n    bind: doc\n  - slot: other\n    component: view.diagram\n    bind: nothing\n  - slot: third\n    component: view.diagram\n    bind: again\n",
     )
     .unwrap();
-    let names = &by_name.bindings;
-    let [named_doc, unknown, twice] =
-        [0, 1, 2].map(|at| by_name.components[at].bind.as_ref().unwrap());
-    assert!(std::ptr::eq(
-        docs.store_for(named_doc, names, &project),
-        &docs.store
-    ));
-    assert!(std::ptr::eq(
-        docs.store_for(unknown, names, &project),
-        &project
-    ));
-    assert!(std::ptr::eq(
-        docs.store_for(twice, names, &project),
-        &project
-    ));
     assert_eq!(bound_docs(&by_name), ["docs/map.md"]);
-    let table = panel_spec::yaml::parse_panel(
-        "panel_id: p\ntitle: P\nlayout: main\ncomponents:\n  - slot: main\n    component: view.table\n    bind: { items: [file] }\n",
-    )
-    .unwrap();
-    let items = table.components[0].bind.as_ref().unwrap();
-    assert!(std::ptr::eq(
-        docs.store_for(items, named, &project),
-        &project
-    ));
     // A diagram bound by name to a document that does not draw is refused.
     std::fs::write(copy.path().join("docs/map.md"), "# Map\n\nNo diagram.\n").unwrap();
     let errors = docs.diagram_errors(&by_name);

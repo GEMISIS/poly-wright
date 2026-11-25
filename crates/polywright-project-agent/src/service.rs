@@ -55,7 +55,7 @@ use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
-use crate::designer::{LOOKS_EVERY_MS, PanelTask};
+use crate::designer::PanelTask;
 use crate::editor::Editor;
 use crate::panel_host::{Jobs, PanelHost};
 use crate::policy::{self, EffectivePreferences};
@@ -186,8 +186,6 @@ pub(crate) struct Service {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
-    /// Draws written panels off screen, for their visual check.
-    pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     pub(crate) catalog: AgentCatalog,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
@@ -240,15 +238,9 @@ pub(crate) struct Service {
     pub(crate) editor: Editor,
     /// The file browser's open folders.
     pub(crate) browser: Browser,
-    /// How often a running panel designer's look desk is read, in
-    /// milliseconds ([`crate::designer`]).
-    pub(crate) looks_poll_ms: AtomicU64,
-    /// How long one look at a panel may take, drawing and asking the vision model, in
-    /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
+    /// How long one look at a sheet's pictures may take, asking the
+    /// vision model, in milliseconds ([`crate::sheet_look::LOOK_BUDGET_MS`]).
     pub(crate) look_budget_ms: AtomicU64,
-    /// How long a look past its budget waits for the call it stopped, in
-    /// milliseconds ([`crate::look_desk::LOOK_GRACE_MS`]).
-    pub(crate) look_grace_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
     /// registrations, in milliseconds ([`crate::model_registry`]).
     pub(crate) model_desk_poll_ms: AtomicU64,
@@ -336,7 +328,6 @@ impl Service {
             credentials: parts.credentials,
             backend: parts.backend,
             reasoner: parts.reasoner,
-            camera: parts.panel_camera,
             catalog: parts.catalog,
             runtime,
             events,
@@ -359,9 +350,7 @@ impl Service {
             editor: Editor::default(),
             answers: crate::answered::Answers::default(),
             browser,
-            looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
-            look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
-            look_grace_ms: AtomicU64::new(crate::look_desk::LOOK_GRACE_MS),
+            look_budget_ms: AtomicU64::new(crate::sheet_look::LOOK_BUDGET_MS),
             model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
             made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),

@@ -193,9 +193,6 @@ pub(crate) fn hold_mains(
     }
     for id in &gone {
         gathered.added.retain(|(added, _)| added != id);
-        gathered.polish.remove(id);
-        gathered.unrepaired.remove(id);
-        gathered.unlooked.remove(id);
     }
     let landing = standing(gathered)
         .into_iter()

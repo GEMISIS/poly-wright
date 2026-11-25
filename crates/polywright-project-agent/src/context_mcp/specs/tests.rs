@@ -87,14 +87,7 @@ fn the_tools_that_only_read_are_marked_so() {
     assert_eq!(marked("propose_create"), json!(false));
     assert!(is_read_tool("items__describe_registry"));
     assert!(!is_read_tool("describe_registry"));
-    assert!(!is_read_tool("items__look_panel"));
-    assert_eq!(
-        marked("look_panel"),
-        json!(false),
-        "it draws, so it is no read"
-    );
-    assert!(is_two_way_tool("items__look_panel"));
     assert!(is_two_way_tool("items__find_items"));
     assert!(!is_two_way_tool("items__write_panel_spec"));
-    assert!(!is_two_way_tool("look_panel"));
+    assert!(!is_two_way_tool("find_items"));
 }

@@ -1,5 +1,5 @@
 //! A panel designer task: one run of the panel designer's graph, under one
-//! task card, with its writers' looks answered while it runs.
+//! task card.
 //!
 //! The Project Agent, setting a project up, the gap review and updating the
 //! panels dispatch the panel designer like any specialist. Its run is given
@@ -7,17 +7,13 @@
 //! and how many new ones it may write, which the context tools hold its
 //! writers to (the scope lock). Each writer writes its spec into the run's
 //! copy of the project with `write_panel_spec`, then asks for a look at it
-//! (`look_panel`), which waits on the look desk ([`crate::look_desk`]).
-//! While the run goes on, PolyWright reads the desk every
-//! [`Service::looks_poll_ms`] and draws and judges each panel asked about
-//! ([`crate::panel_look`]). When the run ends, its panels are read back from
+//! When the run ends, its panels are read back from
 //! its copy, checked again and its copy fenced ([`crate::panels`]): they
 //! land with the task, like any task's work.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use polywright_backend::StageTime;
 use polywright_context::stage::{Placement, RunDesk};
@@ -29,11 +25,7 @@ use serde_json::Value;
 use crate::context_mcp::Access;
 use crate::fence::{Scope, new_panels_in};
 use crate::panels::PANEL_DESIGNER;
-use crate::readers::Desk;
 use crate::service::{Service, State};
-
-/// How often a running designer's look desk is read, in milliseconds.
-pub(crate) const LOOKS_EVERY_MS: u64 = 2_500;
 
 /// A panel designer task while it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,9 +34,6 @@ pub(crate) struct PanelTask {
     pub(crate) storage: PanelStorage,
     /// What it may change.
     pub(crate) scope: Scope,
-    /// The looks its writers asked for that are answered or being
-    /// answered, each as its panel's id and file hash.
-    pub(crate) looking: BTreeSet<String>,
 }
 
 impl Service {
@@ -59,15 +48,14 @@ impl Service {
         let known = PanelTask {
             storage: self.panel_storage(),
             scope: self.scope_of(record),
-            looking: BTreeSet::new(),
         };
         state.panel_tasks.insert(task.clone(), known);
     }
 
     /// Give panel designer task `task`, working in `copy`, its desk: the
     /// existing panels its scope names and the new ones its task names,
-    /// and how many more new ones it may write; declare the context tools
-    /// on `graph`, and start answering its looks. Nothing for another task.
+    /// and how many more new ones it may write; and declare the context
+    /// tools on `graph`. Nothing for another task.
     pub(crate) fn designer_desk(self: &Arc<Self>, task: &TaskId, copy: &Path, graph: &mut Value) {
         let found = {
             let state = self.state();
@@ -95,14 +83,13 @@ impl Service {
             ..RunDesk::default()
         };
         if let Err(error) = self.open_desk(&desk, graph, Access::Design) {
-            return tracing::warn!(%error, task = %task.0, "a panel designer's desk could not be written");
+            tracing::warn!(%error, task = %task.0, "a panel designer's desk could not be written");
         }
-        self.poll_looks(task);
     }
 
-    /// Track panel designer task `task` again, picked up after a restart,
-    /// and go on answering its looks. Nothing for another task.
-    pub(crate) fn resume_designer(self: &Arc<Self>, task: &TaskId) {
+    /// Track panel designer task `task` again, picked up after a restart.
+    /// Nothing for another task.
+    pub(crate) fn resume_designer(&self, task: &TaskId) {
         let mut state = self.state();
         let record = state.tasks.get(task).map(|live| live.record.clone());
         let Some(record) = record.filter(|record| record.specialist == PANEL_DESIGNER) else {
@@ -111,49 +98,8 @@ impl Service {
         let known = PanelTask {
             storage: self.panel_storage(),
             scope: self.scope_of(&record),
-            looking: BTreeSet::new(),
         };
         state.panel_tasks.insert(task.clone(), known);
-        drop(state);
-        self.poll_looks(task);
-    }
-
-    /// Answer `task`'s looks every [`Service::looks_poll_ms`] while it
-    /// runs ([`crate::readers`]).
-    pub(crate) fn poll_looks(self: &Arc<Self>, task: &TaskId) {
-        let every = |service: &Service| service.looks_poll_ms.load(Ordering::SeqCst);
-        self.read_desk(task, Desk::Looks, every, |service, task| {
-            service.answer_looks(task);
-        });
-    }
-
-    /// Answer the looks `task`'s writers asked for in its copy of the
-    /// project that are not answered or being answered yet.
-    pub(crate) fn answer_looks(self: &Arc<Self>, task: &TaskId) {
-        let found = {
-            let state = self.state();
-            let known = state.panel_tasks.get(task).cloned();
-            known.zip(
-                state
-                    .tasks
-                    .get(task)
-                    .map(|live| live.record.workdir.clone()),
-            )
-        };
-        let Some((known, work)) = found else {
-            return;
-        };
-        for (id, request) in crate::look_desk::requests(&work) {
-            let asked = format!("{id} {}", request.hash);
-            let fresh = {
-                let mut state = self.state();
-                let known = state.panel_tasks.get_mut(task);
-                known.is_some_and(|known| known.looking.insert(asked))
-            };
-            if fresh {
-                self.judge_panel((task, &work), known.storage, &id, &request);
-            }
-        }
     }
 
     /// Log how long each stage of `task`'s run took, on its own task.

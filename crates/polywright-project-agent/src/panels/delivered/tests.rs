@@ -10,7 +10,7 @@ use polywright_core::task::{TaskResult, TaskStatus};
 use serde_json::json;
 
 use super::super::tests::{designer_task, entry, put, unit};
-use super::super::{Ending, Gathered, LEFT_OUT, NONE_ADDED, RUN_ENDED_EARLY};
+use super::super::{Gathered, LEFT_OUT, NONE_ADDED, RUN_ENDED_EARLY};
 use super::*;
 use crate::context_mcp::{ContextSite, MAIN_TOOL};
 
@@ -206,10 +206,7 @@ fn one_panel_of_three_undelivered_leaves_the_others_added_and_says_it() {
     let summary = &result.summary;
     assert!(summary.contains("Added Board and Files."), "{summary}");
     assert!(summary.contains(LEFT_OUT), "{summary}");
-    assert!(
-        summary.contains("All 2 panels added are ready to use."),
-        "{summary}"
-    );
+    assert!(summary.contains("2 panels were added."), "{summary}");
     assert!(
         summary.ends_with(
             "Not delivered: Architecture (it has no architecture diagram (view.diagram), which \
@@ -299,7 +296,7 @@ fn with_nothing_delivered_the_task_fails_saying_why_first() {
     only.report(&mut result);
     assert!(result.summary.ends_with(words), "{}", result.summary);
     assert!(
-        !result.summary.contains("ready to use"),
+        !result.summary.contains("0 panels were added"),
         "{}",
         result.summary
     );
@@ -386,10 +383,7 @@ fn a_diagram_panel_and_its_document_land_together_and_deliver_it() {
         ],
     );
     let mut result = designed("arch");
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     // The panel checks against the document in the copy, and both land.
     assert_eq!(
         gathered.added,
@@ -408,10 +402,7 @@ fn a_diagram_panel_and_its_document_land_together_and_deliver_it() {
     );
     // A diagram whose document does not draw is refused when the task ends.
     std::fs::write(work.join("docs/arch.md"), "# Arch\n\nNo diagram.\n").unwrap();
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert!(
         gathered.refused[0].1.contains("can't be drawn"),
         "{:?}",
@@ -431,10 +422,7 @@ fn a_diagram_panel_and_its_document_land_together_and_deliver_it() {
         vec![Landed::Added(".polywright/panels/arch.yaml".to_string())],
     );
     let mut result = designed("arch");
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert_eq!(gathered.undelivered.len(), 1, "{gathered:?}");
     assert!(gathered.added.is_empty(), "{gathered:?}");
     assert_eq!(gathered.reverted, [".polywright/panels/arch.yaml"]);
@@ -476,10 +464,7 @@ fn a_panel_that_shows_it_already_is_delivered_unchanged() {
     let main = |component: &str| format!(r#"{{"component": "{component}", "what": "x"}}"#);
     std::fs::write(kept.join("gone"), main("view.diagram")).unwrap();
     let mut result = designed("arch");
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert!(gathered.undelivered.is_empty(), "{gathered:?}");
     // Reported written, and no write reached it: it is there, as it was.
     assert!(gathered.unlanded.is_empty(), "{gathered:?}");
@@ -498,10 +483,7 @@ fn a_panel_that_shows_it_already_is_delivered_unchanged() {
     // delivered: not added.
     std::fs::write(kept.join("gone"), main("view.chart")).unwrap();
     let mut result = designed("arch");
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert!(gathered.stray_mains.is_empty());
     assert_eq!(gathered.undelivered[0].panel, "gone");
     assert_eq!(gathered.undelivered[0].title, None);
@@ -529,10 +511,7 @@ fn a_panel_that_shows_it_already_is_delivered_unchanged() {
         summary: serde_json::to_string(&failed).unwrap(),
         ..TaskResult::default()
     };
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert!(gathered.unchanged.is_empty(), "{gathered:?}");
     assert!(gathered.undelivered.is_empty(), "{gathered:?}");
     assert_eq!(gathered.unlanded[0].0, "arch");
@@ -543,10 +522,7 @@ fn a_panel_that_shows_it_already_is_delivered_unchanged() {
     assert!(message.starts_with(NONE_ADDED), "{message}");
     // With no answer to read the plan from, every main is held.
     std::fs::write(kept.join("gone"), main("view.chart")).unwrap();
-    let gathered = unit
-        .service
-        .gather_panels(&record, None, &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, None).unwrap();
     assert!(gathered.stray_mains.is_empty());
     assert_eq!(gathered.undelivered[0].panel, "gone");
     // A panel without it in the copy now is not delivered.
@@ -554,7 +530,7 @@ fn a_panel_that_shows_it_already_is_delivered_unchanged() {
     put(&work, "arch", table);
     let gathered = unit
         .service
-        .gather_panels(&record, Some(&designed("arch")), &Ending::default())
+        .gather_panels(&record, Some(&designed("arch")))
         .unwrap();
     assert_eq!(gathered.undelivered[0].title.as_deref(), Some("Arch"));
     assert_eq!(gathered.unlanded.len(), 1);
@@ -611,10 +587,7 @@ fn a_document_lands_only_with_a_panel_that_shows_it() {
         ],
     );
     let mut result = designed("arch");
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert_eq!(
         gathered.added,
         [("arch".to_string(), "Architecture".to_string())]
@@ -675,10 +648,7 @@ fn a_document_rewritten_for_a_panel_left_as_it_was_lands() {
         vec![Landed::Modified("docs/arch.md".to_string())],
     );
     let mut result = designed("arch");
-    let gathered = unit
-        .service
-        .gather_panels(&record, Some(&result), &Ending::default())
-        .unwrap();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
     assert!(gathered.undelivered.is_empty(), "{gathered:?}");
     assert!(gathered.docs_back.is_empty(), "{gathered:?}");
     assert!(gathered.shown_docs.contains("docs/arch.md"));

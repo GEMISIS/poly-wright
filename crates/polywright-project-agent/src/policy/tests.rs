@@ -430,8 +430,6 @@ fn a_request_s_door_follows_what_its_tool_would_do() {
         Door::TwoWay
     );
     assert_eq!(door("items__check_panel_spec"), Door::TwoWay);
-    // The look only draws the run's own panel and judges the picture.
-    assert_eq!(door("items__look_panel: {\"panel\":\"p\"}"), Door::TwoWay);
     // What reaches out, writes the store, or can't be told stays one-way.
     assert_eq!(door("shell: git push"), Door::OneWay);
     assert_eq!(door("items__write_panel_spec"), Door::OneWay);

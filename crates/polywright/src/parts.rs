@@ -100,7 +100,6 @@ pub fn build(project: Project, makers: Makers<'_>) -> ServiceParts {
         reasoner,
         catalog: (makers.catalog)(),
         surroundings: makers.surroundings,
-        panel_camera: None,
         watch_poll: None,
     }
 }

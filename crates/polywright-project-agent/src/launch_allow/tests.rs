@@ -55,17 +55,16 @@ fn a_launch_allows_the_store_s_reads_a_stage_is_given_and_keeps_what_it_was_aske
 }
 
 #[test]
-fn a_store_write_or_the_look_goes_unasked_only_where_the_graph_allows_it() {
+fn a_store_write_goes_unasked_only_where_the_graph_allows_it() {
     let graph = served(json!({
         "tool_permissions": {
             "items__write_panel_spec": "allow",
-            "items__look_panel": "allow",
             "items__propose_create": "ask",
             "read_file": "allow",
         },
         "stages": [
             // A fan-out worker that writes panels.
-            {"tools": ["items__write_panel_spec", "items__look_panel", "items__propose_create", "read_file"]},
+            {"tools": ["items__write_panel_spec", "items__propose_create", "read_file"]},
             // A stage may allow a tool the graph leaves unmarked.
             {"tools": ["items__propose_link", "items__write_panel_spec"],
              "tool_permissions": {"items__propose_link": "allow"}},
@@ -78,7 +77,6 @@ fn a_store_write_or_the_look_goes_unasked_only_where_the_graph_allows_it() {
         allows(&graph, Vec::new()),
         [
             "items__write_panel_spec",
-            "items__look_panel",
             "items__propose_link",
             "items__find_items"
         ]
@@ -256,11 +254,7 @@ fn the_panel_designer_s_marks_let_through_no_write_its_access_took_away() {
     };
     with_context_tools(&mut graph, Path::new(PROGRAM), &site, Access::Read);
     let allow = allows(&graph, Vec::new());
-    for write in [
-        "items__write_panel_spec",
-        "items__look_panel",
-        "items__no_plan",
-    ] {
+    for write in ["items__write_panel_spec", "items__no_plan"] {
         assert_eq!(
             graph["tool_permissions"][write], "allow",
             "{write} still marked"
