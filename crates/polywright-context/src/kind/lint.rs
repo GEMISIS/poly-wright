@@ -21,9 +21,17 @@
 //!   proposed with a jump of one frame. It is flagged with the fewest it
 //!   needs ([`Finding::FewFrames`]); a count kept as it is on a second
 //!   proposal stands, and one the user sets is never looked at.
+//! - **A tile map that says no fill**: how much of a level an agent
+//!   builds was a sentence in a prompt, and a 100x20 map came back as a
+//!   floor and four markers (2026-11-19). A map's spec can say it
+//!   (`fill`), as a value each item shows and the user sets; one that
+//!   doesn't is flagged ([`Finding::NoFill`]), and proposed again as it
+//!   is, it stands: any amount is then taken.
 
 use std::collections::BTreeSet;
 
+use panel_spec::contract::Contract;
+use panel_spec::contract::tile_map::Fill;
 use serde_json::{Map, Value};
 
 use super::KindDef;
@@ -83,6 +91,11 @@ pub enum Finding {
         /// Whether it plays over and over.
         looping: bool,
     },
+    /// A tile map part whose spec says no `fill`.
+    NoFill {
+        /// The part.
+        part: String,
+    },
 }
 
 impl Finding {
@@ -123,6 +136,15 @@ impl Finding {
                      still), propose it again as it is."
                 ))
             }
+            Self::NoFill { part } => Some(format!(
+                "The kind {kind:?}: its part {part:?} is a tile map whose spec says no \"fill\", \
+                 so nothing says how much of it an agent builds, and a level can come back as a \
+                 floor and little else. Give its spec \"fill\": \"sparse\", \"medium\" or \
+                 \"dense\" ({}); each item then shows it as a choice the user can change. On \
+                 an entity that stands on the tiles, say \"placed\" too. If any amount is \
+                 right, propose it again as it is.",
+                Fill::bands_in_words()
+            )),
         }
     }
 }
@@ -183,6 +205,7 @@ pub fn lint(def: &KindDef) -> Linted {
 pub fn lint_stored(def: &KindDef, fits: &dyn Fn(&str, &[String]) -> bool) -> Linted {
     let mut def = def.clone();
     let mut findings = few_frames(&def);
+    findings.extend(no_fill(&def));
     let Some(Value::Object(properties)) = def
         .fields
         .as_mut()
@@ -229,6 +252,19 @@ fn few_frames(def: &KindDef) -> Vec<Finding> {
         }
     }
     found
+}
+
+/// The tile map parts of `def` whose spec says no `fill`.
+fn no_fill(def: &KindDef) -> Vec<Finding> {
+    let maps = def
+        .parts
+        .iter()
+        .filter(|part| part.holds(Contract::TileMap));
+    maps.filter(|part| !part.spec.contains_key("fill"))
+        .map(|part| Finding::NoFill {
+            part: part.name.clone(),
+        })
+        .collect()
 }
 
 /// A value for a number to start from: its minimum when it has one (or

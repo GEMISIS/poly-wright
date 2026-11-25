@@ -59,7 +59,8 @@ pub fn kept_as_data(defs: &[KindDef]) -> Vec<String> {
                  on a kind that links to a tile set ({:?}), so it is a tile map, and data@1 is \
                  only shown as text. Give it \"contract\": \"tile_map@1\" and \"spec\": \
                  {{\"width\": <cells across>, \"height\": <cells down>, \"tileset\": {:?}, \
-                 \"entities\": [\"start\", \"goal\"]}} (the things placed on it), with no \
+                 \"entities\": [\"start\", \"goal\"], \"fill\": \"medium\"}} (the things placed on \
+                 it, and how much of it an agent builds: sparse, medium or dense), with no \
                  schema: PolyWright then draws it with that set's tiles and checks every cell. \
                  Keep data@1 only for JSON that is no grid, and leave width and height out of \
                  its schema then.",

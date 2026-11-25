@@ -263,8 +263,67 @@ pub fn part_context(
             Some((id, sheet)) => json!({"item": id, "tiles": sheet.names()}),
             None => Value::Null,
         };
+        // What a map laid out now is held to beyond its contract, said
+        // before it is made ([`review_made`]).
+        let rules = tile_map::rules(&map);
+        if !rules.is_empty() {
+            context["rules"] = json!(rules);
+        }
     }
     Some(Ok(context))
+}
+
+/// What a part an agent just made, which holds to its contract, is found
+/// to lack of what its spec asks of one made now, and what is only said
+/// of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Made {
+    /// What it lacks: its agent is sent these to put right.
+    pub lacks: Vec<ContractError>,
+    /// What is said of it and nothing more.
+    pub notes: Vec<String>,
+}
+
+/// `facts`, a file that holds to the contract of `record`'s part `slot`,
+/// held to what its spec asks of a part an agent makes now and no
+/// contract says ([`tile_map::review`]): a map as full as its `fill`
+/// says, every kind of entity placed, each where its kind stands. The
+/// tiles of its linked set (found with `load`) that it never uses are
+/// said. Nothing for any other part, and nothing of this is asked of a
+/// file a person edits: only whoever lands what an agent made asks.
+pub fn review_made(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    facts: &FileFacts,
+    load: Lookup<'_>,
+) -> Made {
+    let spec = catalog.part_spec(record.kind.as_str(), slot, &record.fields);
+    let spec = spec.and_then(Result::ok).and_then(|spec| spec.map());
+    let doc = match facts {
+        FileFacts::Json(doc) => Some(doc),
+        _ => None,
+    };
+    let read = doc.and_then(|doc| serde_json::from_value::<tile_map::TileMap>(doc.clone()).ok());
+    let Some((spec, map)) = spec.zip(read) else {
+        return Made::default();
+    };
+    let unused = tiles_of(catalog, record, &spec, load)
+        .map(|(_, sheet)| tile_map::unused(&map, &sheet.names()))
+        .unwrap_or_default();
+    let notes = match unused.as_slice() {
+        [] => Vec::new(),
+        [one] => vec![format!("One tile of its tile set is not used: {one}.")],
+        many => vec![format!(
+            "{} tiles of its tile set are not used: {}.",
+            many.len(),
+            many.join(", ")
+        )],
+    };
+    Made {
+        lacks: tile_map::review(&map, &spec),
+        notes,
+    }
 }
 
 #[cfg(test)]

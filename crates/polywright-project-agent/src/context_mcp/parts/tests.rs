@@ -446,6 +446,71 @@ fn a_proposal_pointing_a_set_s_part_at_one_picture_is_refused_by_the_one_check()
 }
 
 #[test]
+fn a_map_the_run_laid_out_is_told_what_it_lacks_before_it_is_handed_back() {
+    // A stage kind whose map says how full it is and where a start
+    // stands: the run's own check says what landing would send back.
+    let f = levels();
+    let items = FsItems::new(f.root());
+    let stage = "id: stage\nname: Stage\nparts:\n  - { name: map, accepts: [application/json], \
+                 contract: tile_map@1, spec: { width: 4, height: 2, tileset: tileset, \
+                 fill: dense, entities: [{ name: start, placed: above_tile }] } }\n\
+                 refs:\n  - { name: tileset, kind: tileset }\n";
+    let kind: KindDef = panel_spec::yaml::from_yaml(stage).unwrap();
+    items.save_kind(&kind).unwrap();
+    let mut one = ItemRecord::new(KindId::new("stage").unwrap(), ItemId("one".to_owned()));
+    one.refs.push(ItemRef {
+        name: "tileset".to_owned(),
+        kind: KindId::new("tileset").unwrap(),
+        id: ItemId("meadow".to_owned()),
+    });
+    items.save_item(&one).unwrap();
+    let args = json!({"item": "stage/one", "slot": "map", "path": "stages/one-map.json"});
+    wrote(
+        &f,
+        "stages/one-map.json",
+        r#"{"width":4,"height":2,"tileset":"meadow","grid":[[null,null,null,null],["grass",null,null,null]],"entities":[{"kind":"start","x":2,"y":0}]}"#,
+    );
+    let (thin, error) = f.call("check_part", args.clone());
+    assert!(!error, "{thin}");
+    assert_eq!(thin["holds"], false);
+    assert_eq!(thin["problem"], super::LACKS);
+    let said: Vec<(&str, &str)> = thin["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["pointer"].as_str().unwrap(),
+                e["actual"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("/grid", "1 of 8 cells hold a tile (13%)"),
+            ("/entities/0", "the cell below x 2, y 0 is empty: it floats"),
+        ]
+    );
+    // The item's own fields set how full it is and what is placed, and
+    // the check says so.
+    assert_eq!(
+        thin["set_by"],
+        json!(["stage/one's own fields `fill` and `entities` set its map's fill and entities."]),
+        "{thin}"
+    );
+    // Built up under the start, it holds.
+    wrote(
+        &f,
+        "stages/one-map.json",
+        r#"{"width":4,"height":2,"tileset":"meadow","grid":[[null,null,null,null],["grass","grass","grass",null]],"entities":[{"kind":"start","x":2,"y":0}]}"#,
+    );
+    let (held, _) = f.call("check_part", args);
+    assert_eq!(held["holds"], true, "{held}");
+    assert_eq!(held["problem"], json!(null));
+}
+
+#[test]
 fn a_data_file_the_run_wrote_is_held_to_its_part_s_contract_before_it_is_handed_back() {
     // A stage that writes a data part had no way to hold its file to the
     // part's contract, so "no parser was run on it" became a finding that

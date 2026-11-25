@@ -829,6 +829,11 @@ impl Service {
             let why = crate::sheet_look::REVIEW_SPENT.to_owned();
             return self.report(record, repair, (Some(why), &[]));
         }
+        // So does a picture that came back as one already made.
+        if crate::outputs::alike::spent(&repair) {
+            let why = crate::outputs::alike::SPENT.to_owned();
+            return self.report(record, repair, (Some(why), &[]));
+        }
         if repair.repairs.len() as u32 >= MAX_REPAIRS {
             return self.report(record, repair, (None, &[]));
         }

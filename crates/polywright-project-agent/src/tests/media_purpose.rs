@@ -202,6 +202,74 @@ fn a_tool_required_audio_verifier_keeps_its_tool_capable_model() {
 }
 
 #[test]
+fn a_sound_effect_piece_with_only_speech_and_music_models_is_held_and_says_what_is_missing() {
+    // Issue #416: nothing PolyWright can reach makes sound effects. With a
+    // speech model and a music model both set up, a sound-effect piece is
+    // made on neither: its dispatch is held, the user is asked whether to
+    // search for a model, and nothing is spent.
+    let mut designer = music_maker();
+    designer.name = "Sound Designer".to_string();
+    designer.description = "Makes spell sound effects".to_string();
+    designer.stages[1].purpose = polywright_core::specialist::Purpose::SoundEffect;
+    let rig = dispatching_as(
+        designer,
+        vec![spark(), speech_chat(), lyria(true)],
+        vec![
+            provider("meta", true),
+            provider("openai", true),
+            provider("google", true),
+        ],
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make a sound for Arcane Spark");
+    let event = h.next("the request", &|e| {
+        matches!(e, Event::CapabilityNeeded { .. })
+    });
+    let Event::CapabilityNeeded {
+        request,
+        for_what,
+        needs,
+        status,
+        ..
+    } = event
+    else {
+        unreachable!("{event:?}")
+    };
+    assert_eq!(for_what, "Sound Designer");
+    assert_eq!(status, CapabilityStatus::Unknown);
+    assert_eq!(needs.len(), 1, "{needs:?}");
+    assert_eq!(needs[0].purpose.as_deref(), Some("sound_effect"));
+    assert_eq!(
+        (needs[0].mime.as_str(), needs[0].direction),
+        ("audio/*", Direction::Write)
+    );
+    // The Project Agent hears the same, in words, to pass on.
+    assert!(
+        crate::capabilities::status_words(&needs, &status)
+            .starts_with("Nothing PolyWright knows of can write audio/* for sound_effect"),
+        "{}",
+        crate::capabilities::status_words(&needs, &status)
+    );
+    assert!(h.rig.backend.started().is_empty(), "nothing is spent");
+    // Left alone, the piece is said not to have run, and why.
+    h.rig.reasoner.push(reply("Told them."));
+    h.send(polywright_core::Command::DismissCapability(request));
+    let notice = h.next("the notice", &|e| matches!(e, Event::Notice { .. }));
+    let Event::Notice { text, .. } = notice else {
+        unreachable!("{notice:?}")
+    };
+    assert!(
+        text.starts_with(
+            "Sound Designer didn't run: it needs a model that can write audio/* for sound_effect"
+        ),
+        "{text}"
+    );
+    assert!(h.rig.backend.started().is_empty());
+    h.stop();
+}
+
+#[test]
 fn the_speech_model_is_not_used_for_music_and_google_is_offered_with_its_key_page() {
     let rig = dispatching(
         vec![spark(), speech_chat(), lyria(false)],

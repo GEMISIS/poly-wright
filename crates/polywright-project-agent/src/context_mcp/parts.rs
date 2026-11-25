@@ -199,6 +199,11 @@ fn contracted(
     })
 }
 
+/// What `check_part` says is wrong with a file that holds to its contract
+/// and lacks what its spec asks of a part made now.
+pub(super) const LACKS: &str = "the file holds to its contract, but not yet to what its spec asks \
+    of a part made now; fix each of these before handing it back";
+
 /// check_part: the file the run wrote at `path` in its copy of the
 /// project, measured and held to the contract of `item`'s part `slot`, as
 /// the run's proposals leave the item ([`record_of`]), by the one check a
@@ -215,8 +220,17 @@ pub(super) fn check_part(run: &Run, args: &Value) -> Result<Value, PanelError> {
     let mime = mime_of(run, &path, &bytes);
     let facts = measure::facts(bytes.as_slice(), mime.as_str()).ok();
     let held = held(run, (&catalog, &record), (&item, &slot), (&path, &bytes));
+    // A file that holds is held to what its spec asks of a part made now
+    // too, as landing will ([`files::review_made`]): a map too empty, or a
+    // marker in the ground, is said while the run can still put it right.
+    let lacks = |facts: &FileFacts| {
+        files::review_made(&catalog, &record, &slot, facts, &|key| lookup(run, key)).lacks
+    };
     let (problem, errors) = match held {
-        Ok(()) => (None, Vec::new()),
+        Ok(()) => match facts.as_ref().map(lacks).filter(|lacks| !lacks.is_empty()) {
+            Some(lacks) => (Some(LACKS.to_owned()), lacks),
+            None => (None, Vec::new()),
+        },
         Err(broken) => (Some(broken.what), broken.errors),
     };
     // Who sets each value it is held to, never how: the value is not the

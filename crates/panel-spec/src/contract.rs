@@ -357,7 +357,8 @@ impl Contract {
             }
             Self::TileMap => {
                 "a JSON grid of width x height cells, each the name of a tile of the linked \
-                 tile sheet or null, and the entities placed on it"
+                 tile sheet or null, and the entities placed on it; `fill` says how much of it \
+                 an agent builds, and an entity's `placed` where one stands"
             }
             Self::Values => "the item's values for the project's code: a JSON object of its fields",
             Self::Data => {
@@ -479,7 +480,7 @@ impl Contract {
                 "storage",
                 "states",
             ],
-            Self::TileMap => &["width", "height", "tileset", "entities"],
+            Self::TileMap => &["width", "height", "tileset", "fill", "entities"],
             Self::Values | Self::Model3d => &[],
             Self::Data => &["schema"],
             Self::Audio => &["seconds", "loop"],

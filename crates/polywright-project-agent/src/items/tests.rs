@@ -61,9 +61,10 @@ fn items_are_attached_and_described_with_what_they_link_to() {
         handed.attachments[1].content,
         AttachmentContent::Path("art/mira.png".into())
     );
+    // The shot links to her: her sheet is a reference for it.
     assert_eq!(
         handed.attachments[1].caption.as_deref(),
-        Some("character/mira: its sheet")
+        Some("reference, keep to its look: character/mira: its sheet")
     );
     assert_eq!(
         handed.attachments[0].content,
@@ -99,6 +100,64 @@ fn items_are_attached_and_described_with_what_they_link_to() {
     assert_eq!(plan.from.len(), 4);
     assert_eq!(plan.prompt, "Draw the opening shot's frame");
     assert_eq!(handed.landing().unwrap().items, Some(plan));
+}
+
+#[test]
+fn a_picture_handed_says_whether_it_is_a_reference_or_a_piece_already_made() {
+    let rig = rig();
+    // Another shot, its frame drawn already.
+    let root = rig.project.root.clone();
+    std::fs::create_dir_all(root.join("art/shots")).unwrap();
+    std::fs::write(root.join("art/shots/arrival-frame.png"), png()).unwrap();
+    let mut arrival = item("shot/arrival");
+    let frame = part("frame", "art/shots/arrival-frame.png", "image/png", &png());
+    arrival.parts.push(frame);
+    rig.store.inner.save_item(&arrival).unwrap();
+    let unit = rig.unit();
+    let captions = |handed: &Handed| -> Vec<String> {
+        let files = handed.attachments.iter();
+        files.filter_map(|file| file.caption.clone()).collect()
+    };
+    // The artist draws the opening, handed the arrival for continuity.
+    let args = handing(
+        "storyboard-artist",
+        &["shot/opening", "shot/arrival"],
+        Some("shot/opening"),
+    );
+    let handed = unit
+        .service
+        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
+        .unwrap();
+    assert_eq!(
+        captions(&handed),
+        [
+            "already made, for continuity only, never to be drawn again: shot/arrival: its frame",
+            "reference, keep to its look: character/mira: its sheet",
+        ]
+    );
+    let (_, text) = handed.context.unwrap();
+    assert!(
+        text.ends_with(
+            "\nAlready made, each another shot like shot/opening: shot/arrival. They show what \
+             is already drawn, for continuity only. shot/opening is a picture of its own, from \
+             its own fields: never one of them again, nor the same composition."
+        ),
+        "{text}"
+    );
+    // A task that fills no item makes nothing of what it is handed.
+    let loose = unit
+        .service
+        .hand_items(
+            &handing("coder", &["shot/opening", "shot/arrival"], None),
+            &artist_graph(),
+            &unit.rig.project.root,
+        )
+        .unwrap();
+    assert_eq!(
+        captions(&loose),
+        ["shot/arrival: its frame", "character/mira: its sheet"]
+    );
+    assert!(!loose.context.unwrap().1.contains("Already made"));
 }
 
 #[test]
