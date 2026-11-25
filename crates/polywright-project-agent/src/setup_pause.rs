@@ -161,8 +161,9 @@ impl Service {
             self.start_live_view(&agent);
         }
         // Its panels over, only a held live view kept it from ending; one
-        // over already says nothing again. Panels still waiting (for the
-        // scaffold's files) end it when they are made.
+        // over already says nothing again. Panels still waiting (for an
+        // agent's design, or the scaffold's files) end it when they are
+        // made.
         if self.with_record(|record| record.settled(CreationStep::Panels)) == Some(true) {
             self.finish_creation(agent);
         }

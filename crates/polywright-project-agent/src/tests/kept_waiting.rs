@@ -231,6 +231,7 @@ pub(crate) fn composer_waiting(unit: &Unit, home: &ConversationId) -> ProjectSpe
     let interview = ConversationId("conv_i".to_string());
     let mut record =
         CreationRecord::started(CreatorMode::NewProject, "magic-demo", &interview, "call_p");
+    record.agent = Some(home.clone());
     let scaffolded = CreationProgress::new(CreationStep::Scaffold, StepState::Done, None);
     record.progressed(scaffolded);
     unit.service.begin_record(record);

@@ -59,9 +59,10 @@ impl Service {
     ///
     /// It happens once, when the interview has ended (the kinds are the
     /// ones the user accepted): for any other conversation, or a setup
-    /// whose panels are over, nothing. It waits, and says so, while the
-    /// scaffold's files are being settled ([`crate::scaffold_wait`]): their
-    /// settling calls it again.
+    /// whose panels are over, nothing. It waits, and says so, while an
+    /// agent is still being designed or its design waits for the user's
+    /// answer, and while the scaffold's files are being settled
+    /// ([`crate::scaffold_wait`]): whatever ends that wait calls it again.
     /// In a setup read back as the project
     /// opened it is withheld, since making panels writes into the project
     /// and opening one is no gesture: the user's continue makes them

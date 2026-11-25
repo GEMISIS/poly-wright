@@ -362,6 +362,71 @@ fn each_agent_s_outcome_is_kept_and_setting_up_finishes_once_the_last_is_over() 
 }
 
 #[test]
+fn a_design_waiting_for_the_user_holds_setting_up_open_until_it_is_answered() {
+    for answer in [
+        AgentOutcome::Made,
+        AgentOutcome::Failed(DECLINED.to_string()),
+    ] {
+        let unit = Rig::new(Vec::new()).unit();
+        let home = unit.service.open_conversation();
+        let mut record = record_with(&[]);
+        record.agent = Some(home.clone());
+        unit.service.begin_record(record);
+        unit.service
+            .agents_starting(&[proposed("composer", "Composer")]);
+        unit.service
+            .agent_came_out("composer", AgentOutcome::AwaitingApproval);
+        let events = unit.events();
+        let finished = |events: &[Event]| {
+            events
+                .iter()
+                .any(|event| matches!(event, Event::CreationFinished { .. }))
+        };
+        assert!(!finished(&events), "{events:?}");
+        let record = unit.service.creation_record().unwrap();
+        assert!(!record.finished);
+        let panels = record.step(CreationStep::Panels).unwrap();
+        assert_eq!(panels.state, StepState::Pending);
+        assert_eq!(
+            panels.detail.as_deref(),
+            Some(crate::scaffold_wait::AWAITING_AGENTS)
+        );
+        // Asked again, it says so no more.
+        unit.service.own_panels(&home);
+        assert!(unit.events().is_empty());
+        // The user's answer carries it on to its end.
+        unit.service.agent_came_out("composer", answer.clone());
+        assert!(finished(&unit.events()), "{answer:?}");
+        assert!(unit.service.creation_record().unwrap().finished);
+    }
+}
+
+#[test]
+fn an_agent_tried_again_once_the_panels_are_made_ends_setting_up_when_it_is_over() {
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    let mut record = record_with(&[]);
+    record.agent = Some(home);
+    record.progressed(CreationProgress::new(
+        CreationStep::Panels,
+        StepState::Done,
+        None,
+    ));
+    unit.service.begin_record(record);
+    unit.service
+        .agents_starting(&[proposed("composer", "Composer")]);
+    unit.events();
+    unit.service.agent_came_out("composer", AgentOutcome::Made);
+    let events = unit.events();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::CreationFinished { .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn with_no_project_agent_conversation_the_agents_end_finishes_nothing() {
     let unit = Rig::new(Vec::new()).unit();
     unit.service.begin_record(record_with(&[]));
