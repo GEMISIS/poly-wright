@@ -413,9 +413,12 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.diagram",
-            "A Mermaid diagram",
-            one_of(vec![Shape::Document, Shape::asset("text/*")]),
-            none(),
+            "A Mermaid diagram, drawn; with ctl.text_edit, its source to write beside it",
+            one_of(vec![Shape::Document, record(), Shape::asset("text/*")]),
+            object(
+                json!({"field": named("field:text", "The text field drawn")}),
+                &[],
+            ),
             &[NodeSet],
             true,
         ),

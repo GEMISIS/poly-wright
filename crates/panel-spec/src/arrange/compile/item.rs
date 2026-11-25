@@ -45,7 +45,6 @@ use crate::catalog::{
 };
 use crate::contract::Contract;
 use crate::piece::{DataType, Piece};
-use crate::pointer;
 use crate::spec::{ComponentInstance, Direction, Layout, PackRef};
 
 /// The view an item's plain values share that names the item itself: a
@@ -70,6 +69,9 @@ const CONTRACTED: [(Contract, &str); 3] = [
     (Contract::TileSheet, "tile set"),
     (Contract::TileMap, "map"),
 ];
+
+/// The pack that edits a text field in place.
+const TEXT_EDIT: &str = "ctl.text_edit";
 
 /// What the part of an animated picture that shows its sheet is named
 /// after, beside the one that plays it.
@@ -317,11 +319,9 @@ impl Build<'_> {
                 told = Some(name);
                 captioned = false;
             }
-            Takes::TextValue => {
-                bind.source = Source::Field {
-                    item: picked,
-                    path: pointer::push("", &piece.name),
-                };
+            Takes::DrawnText => {
+                props.insert("field".to_owned(), name.clone());
+                told = Some(name);
             }
         }
         // A file told another name is called that.
@@ -350,7 +350,11 @@ impl Build<'_> {
         let mut controllers: Vec<PackRef> = surface
             .packs
             .iter()
-            .map(|id| pack(id, [("field", told.clone())]))
+            .map(|id| {
+                // Only the pack that edits the text is told which it is.
+                let field = told.clone().filter(|_| *id == TEXT_EDIT);
+                pack(id, [("field", field)])
+            })
             .collect();
         controllers.extend(buttons);
         let main = Part {

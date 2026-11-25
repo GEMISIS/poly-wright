@@ -12,4 +12,4 @@ candidates:
   Option rows: How many lines tall its box is, written {"min": 3, "max": 12}: it starts at the least and grows with the text to the most, then scrolls.
 - text.code: Source text in a fixed-width face, colored by its language. Use for: Text a program reads: code, a config, a query, a shader. Not for: Prose (text.doc).
   Option language: The language it is written in, which it is colored by; text for none of these. One of: text, bash, c, cpp, csharp, css, diff, gdscript, go, haskell, html, java, javascript, json, lua, makefile, markdown, php, python, ruby, rust, sql, xml, yaml.
-- text.diagram: A flowchart drawn from Mermaid text. Use for: A text piece that holds a Mermaid diagram. Not for: Any text that is not a Mermaid diagram.
+- text.diagram: A flowchart drawn from Mermaid text, with its source to write. Use for: A text piece that holds a Mermaid diagram. Not for: Any text that is not a Mermaid diagram.

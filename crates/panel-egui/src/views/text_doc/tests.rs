@@ -652,7 +652,7 @@ fn bold_is_the_host_s_bold_face_where_it_has_one() {
         ..Theme::default()
     };
     let draw = move |ui: &mut Ui, installed: &mut bool| {
-        markdown(ui, &theme, "Some **heavy** words");
+        markdown_with(ui, &theme, "Some **heavy** words");
         // The face arrives after the first frame: until then bold is
         // drawn without it, never a panic for a family egui lacks.
         if !*installed {
@@ -671,7 +671,7 @@ fn bold_is_the_host_s_bold_face_where_it_has_one() {
     assert_eq!(family_of(&harness, "Some "), egui::FontFamily::Proportional);
     // A host with no bold face: brighter only.
     let harness = crate::tests::ui_harness((), size(), |ui, ()| {
-        markdown(ui, &Theme::default(), "Some **heavy** words");
+        markdown_with(ui, &Theme::default(), "Some **heavy** words");
     });
     assert_eq!(family_of(&harness, "heavy"), egui::FontFamily::Proportional);
 }
@@ -823,4 +823,66 @@ fn code_is_colored_by_its_language_where_it_is_read_and_where_it_is_written() {
     let harness = view_harness(TextDoc, ViewBench::new(file), size());
     assert_eq!(code_color(&harness, "# Moves."), Some(theme.text_tertiary));
     assert_eq!(code_color(&harness, "func"), Some(theme.accent));
+}
+
+/// The text `slice` holds, in the field `props` name.
+fn text_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
+    source(slice, props.str("field")).map(|source| source.text)
+}
+
+#[test]
+fn a_mermaid_block_in_a_document_is_drawn_as_its_chart_and_one_that_is_none_stays_code() {
+    let node = |harness: &egui_kittest::Harness<'static, ViewBench>, label: &str| {
+        harness
+            .query_by_role_and_label(egui::Role::Button, label)
+            .is_some()
+    };
+    let text = "Before.\n\n```mermaid\nflowchart TD\nA[Alpha] --> B[Beta]\n```\n\nAfter.";
+    let harness = view_harness(TextDoc, ViewBench::new(doc(json!({"body": text}))), size());
+    assert!(node(&harness, "Alpha") && node(&harness, "Beta"));
+    assert!(harness.query_by_label("Before.").is_some());
+    assert!(harness.query_by_label("After.").is_some());
+    assert!(harness.query_by_label_contains("flowchart TD").is_none());
+    // A block that is no chart is shown as it is written.
+    let text = "```mermaid\nnot a chart at all\n```";
+    let harness = view_harness(TextDoc, ViewBench::new(doc(json!({"body": text}))), size());
+    assert!(harness.query_by_label("not a chart at all").is_some());
+    // A tall chart scrolls in its frame: the text after it stays near.
+    let chain: String = (0..30)
+        .map(|at| format!("N{at}[Step {at}] --> N{}[Step {}]\n", at + 1, at + 1))
+        .collect();
+    let text = format!("Before.\n\n```mermaid\nflowchart TD\n{chain}```\n\nAfter.");
+    let harness = view_harness(
+        TextDoc,
+        ViewBench::new(doc(json!({"body": text}))),
+        egui::vec2(520.0, 1400.0),
+    );
+    let before = harness.get_by_label("Before.").rect();
+    let after = harness.get_by_label("After.").rect();
+    assert!(node(&harness, "Step 0"));
+    let between = after.top() - before.bottom();
+    assert!(between <= FENCE_MOST + 40.0, "{between}");
+    assert!(between > FENCE_MOST / 2.0, "{between}");
+}
+
+/// Markdown drawn in `theme`, by a view with nothing else of its own.
+fn markdown_with(ui: &mut Ui, theme: &Theme, source: &str) {
+    let host = crate::tests::FakeHost::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        theme,
+        host: &host,
+        id: egui::Id::unique("markdown"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        linked: None,
+        fill: false,
+        alone: false,
+        screen: None,
+        kind: None,
+    };
+    markdown(ui, &cx, source);
 }

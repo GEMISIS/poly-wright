@@ -54,7 +54,7 @@ pub const BUILTIN: [TextFormat; 3] = [
 
 /// Markdown, drawn.
 fn markdown(ui: &mut Ui, cx: &ViewCx<'_>, text: &str) {
-    super::markdown(ui, cx.theme, text);
+    super::markdown(ui, cx, text);
 }
 
 /// Text as written, wrapped.

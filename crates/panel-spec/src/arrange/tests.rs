@@ -851,11 +851,19 @@ fn research_keeps_its_values_in_forms_around_a_file_of_any_type() {
 
     let flow = part(&spec, "note_flow");
     assert_eq!(flow.component.as_deref(), Some("view.diagram"));
+    // A diagram is bound to its item and told its field, as a document
+    // is: its source is written in place, and only the pack that edits it
+    // is told which field that is.
     assert_eq!(
         serde_json::to_value(&flow.bind).unwrap(),
-        json!({"field": ["$note", "/flow"]})
+        json!({"item": "$note"})
     );
-    assert_eq!(packs(flow), ["ctl.navigate"]);
+    assert_eq!(flow.props["field"], json!("flow"));
+    assert_eq!(flow.props["section_label"], json!("Flow"));
+    assert_eq!(
+        serde_json::to_value(&flow.controllers).unwrap(),
+        json!([{"pack": "ctl.text_edit", "field": "flow"}, "ctl.navigate"])
+    );
     let body = part(&spec, "note_body");
     assert_eq!(
         body.props,

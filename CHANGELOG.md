@@ -8,6 +8,12 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **A diagram can be written where it is drawn, and a document draws the charts in it.** `text.diagram` only drew its Mermaid text; to change it you had to show the same piece again as a document.
+  - A diagram piece now has two tabs, **Diagram** and **Source**. Source is a box to write the chart in, with the drawing under it following what you type before it is saved. It is saved when you leave the box, as a document is.
+  - While what is typed can't be drawn, the line and what is wrong are said under the box, and the last chart that could be drawn stays under that, so a half-typed arrow never blanks the drawing.
+  - A diagram with nothing in it opens on Source, and its box says how a chart is written.
+  - In a document (`text.doc`), a fenced `mermaid` block is drawn as its chart in the flow of the text, in a frame no taller than 360 points that scrolls for a taller chart. A block that is no chart is shown as its source, as before.
+  - A diagram in a panel file written by hand, with nothing that edits it, is drawn as it was.
 - **Code is colored by its language.** `text.code` showed source in one color. It now colors each part by what it is (comments, text in quotes, the language's own words, numbers, the names of functions and types, marks), where code is read and in the box it is written in, as you type. The colors are the panel's own, so code follows the app's look in light and dark.
   - A piece of code says its language with the component's `language` option, one of `text`, `bash`, `c`, `cpp`, `csharp`, `css`, `diff`, `gdscript`, `go`, `haskell`, `html`, `java`, `javascript`, `json`, `lua`, `makefile`, `markdown`, `php`, `python`, `ruby`, `rust`, `sql`, `xml`, `yaml`. `set_kind` refuses any other and lists these. `text`, and a piece that names none, is plain code in the one color.
   - A project file of code is colored by its extension (`scripts/player.gd`, `src/main.rs`); one whose language is not known is plain, as before.

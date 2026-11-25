@@ -86,13 +86,13 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
     ComponentInfo {
         id: "text.diagram",
         group: Group::Piece,
-        shows: "A flowchart drawn from Mermaid text.",
+        shows: "A flowchart drawn from Mermaid text, with its source to write.",
         takes: &[Takes::LongText],
         use_for: "A text piece that holds a Mermaid diagram.",
         not_for: "Any text that is not a Mermaid diagram.",
-        empty: "\"Nothing to draw yet\".",
+        empty: "Its source box, saying how a chart is written, and \"Nothing to draw yet\".",
         options: &[],
-        edits: false,
+        edits: true,
         draws: "view.diagram",
     },
     ComponentInfo {

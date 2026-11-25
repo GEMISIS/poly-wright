@@ -30,6 +30,7 @@
 //! | `fit.rs` | panels fitting their window: media over a long form, a list with a note and busy rows, tabs over a form, a sprite editor over its fields, a panel taller than its window | panels |
 //! | `media_files.rs` | pictures, sounds and videos opened from the file tree | editor |
 //! | `components_code.rs` | code colored by its language, read and written; code with no language, and empty | panels |
+//! | `components_diagram.rs` | a diagram written in place: its drawing, its source, a source that is no chart, nothing written; a document drawing the chart in it | panels |
 //! | `components_text.rs` | the form as an arrangement tells it to draw: a choice as segments or a dropdown, boxes of text at their heights, a structured value as a tree; filled and empty | panels |
 //! | `components_values.rs` | the value components: a date, a color and a web address in a form and a table; empty, wrong and read-only | panels |
 //! | `fit_diagram.rs` | a diagram taking its pane's room: a wide chart in groups and a tall one, alone and beside a list | panels |
@@ -44,6 +45,7 @@ mod catalog;
 mod common;
 mod components;
 mod components_code;
+mod components_diagram;
 mod components_text;
 mod components_values;
 mod creator;
@@ -207,5 +209,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(components_values::scenes());
     scenes.extend(components_text::scenes());
     scenes.extend(components_code::scenes());
+    scenes.extend(components_diagram::scenes());
     scenes
 }

@@ -48,6 +48,12 @@ fn a_host_adds_a_format_and_a_document_is_read_in_it() {
     );
     assert_eq!(ids().iter().filter(|id| **id == "lyrics").count(), 1);
     assert_eq!(ids()[..3], panel_spec::catalog::TEXT_FORMATS);
+    // One put in place of a built-in one (here, by the very same) is
+    // still listed once, where the built-in one was.
+    register(BUILTIN[1]);
+    assert_eq!(ids()[..3], panel_spec::catalog::TEXT_FORMATS);
+    assert_eq!(ids().iter().filter(|id| **id == "plain").count(), 1);
+    assert_eq!(named("plain").map(|format| format.said), Some("Plain text"));
 
     let item = crate::tests::item("song", "tide", json!({"words": "Low tide\nHigh tide"}));
     let slice = panel_spec::slice::ModelSlice::Item { item };

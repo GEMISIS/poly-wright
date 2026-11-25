@@ -62,20 +62,20 @@ pub fn open_mode(text: &str, writing: bool) -> u64 {
 pub struct TextDoc;
 
 /// The text to show, and where it lives, if it can be edited.
-struct Source {
+pub(crate) struct Source {
     /// The text.
-    text: String,
+    pub(crate) text: String,
     /// The item and JSON Pointer to edit, when it is a field of an item.
-    target: Option<(String, String)>,
+    pub(crate) target: Option<(String, String)>,
     /// The field it is, by name, when it is one.
     field: Option<String>,
     /// The kind of the item it is a field of, when the slice says.
     kind: Option<String>,
     /// Whether the item's edit policy permits editing it.
-    permitted: bool,
+    pub(crate) permitted: bool,
     /// Identifies where the text lives, so a draft is dropped when the
     /// view moves to another item or field.
-    base: Value,
+    pub(crate) base: Value,
     /// For a project file read as an item, the SHA-256 of the file as it
     /// is now: an edit saves its whole text, from that version.
     file: Option<String>,
@@ -166,7 +166,7 @@ impl Format {
 
 /// Where `slice` keeps its text, or `None` if it has none; of an item,
 /// in `field` when it names one.
-fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
+pub(crate) fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
     match slice {
         ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => {
             let field = field
@@ -224,9 +224,17 @@ fn source(slice: &ModelSlice, field: Option<&str>) -> Option<Source> {
     }
 }
 
-/// The text `slice` holds (for a view that shows it another way).
-pub fn text_of(slice: &ModelSlice, props: &Props<'_>) -> Option<String> {
-    source(slice, props.str("field")).map(|source| source.text)
+/// Start `state` again when the view moved to the text at `base` (another
+/// item or field): its draft is that text's alone. The tab chosen is the
+/// view's, and is kept.
+pub(crate) fn rebase(state: &mut ComponentState, base: &Value) {
+    let chosen = state.get("mode").and_then(Value::as_u64);
+    if state.get("base") != Some(base) {
+        *state = json!({"base": base});
+        if let Some(chosen) = chosen {
+            state["mode"] = json!(chosen);
+        }
+    }
 }
 
 /// What a text's kind says of it.
@@ -324,13 +332,8 @@ impl ViewComponent for TextDoc {
         let editable = cx.needs.edits && source.permitted && source.target.is_some();
         // The tab chosen is the view's, kept through a save and from one
         // item to the next; a draft is its item's and field's.
+        rebase(state, &source.base);
         let chosen = state.get("mode").and_then(Value::as_u64);
-        if state.get("base") != Some(&source.base) {
-            *state = json!({"base": source.base});
-            if let Some(chosen) = chosen {
-                state["mode"] = json!(chosen);
-            }
-        }
         // With no tab chosen, a piece of an item's area that has something
         // is read and an empty one written; one being written here stays
         // so once saved. Code, and a document a panel places by itself,
@@ -369,6 +372,7 @@ impl ViewComponent for TextDoc {
                 placeholder: hint.unwrap_or(WRITE_HERE),
                 rows: Rows::of(props.value("rows")),
                 language: language.as_deref(),
+                fill: cx.fill,
             };
             return edit(ui, cx, &source, target, look, state);
         }
@@ -414,7 +418,7 @@ impl ViewComponent for TextDoc {
 /// the draft be; and, for a file, once the file moved under a draft no
 /// longer being typed into: that draft was saved and refused, and what
 /// was refused is kept by the host to settle. How it looks is `look`'s.
-fn edit(
+pub(crate) fn edit(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     source: &Source,
@@ -427,6 +431,7 @@ fn edit(
         placeholder,
         rows,
         language,
+        fill,
     } = look;
     let mut out = ViewResponse::default();
     let id = cx.id.with("edit");
@@ -457,7 +462,7 @@ fn edit(
     }
     // In a slot of its own, the editor is the slot's height. Code is
     // colored as it is typed, as it is where it is read.
-    let response = match (language, cx.fill) {
+    let response = match (language, fill) {
         (Some(language), fill) => {
             let theme = cx.theme;
             let mut painter = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
@@ -500,15 +505,17 @@ fn edit(
 }
 
 /// How the box a document is written in looks.
-struct Look<'a> {
+pub(crate) struct Look<'a> {
     /// Whether it is written in mono.
-    mono: bool,
+    pub(crate) mono: bool,
     /// What it says while it is empty.
-    placeholder: &'a str,
-    /// How tall it is, where it has no pane of its own to fill.
-    rows: Rows,
+    pub(crate) placeholder: &'a str,
+    /// How tall it is, where it does not fill its pane.
+    pub(crate) rows: Rows,
     /// The language it is colored by as it is typed, when it is code.
-    language: Option<&'a str>,
+    pub(crate) language: Option<&'a str>,
+    /// Whether it takes the height left in its pane.
+    pub(crate) fill: bool,
 }
 
 /// Source in mono, on the inset background, wrapped to the room.
@@ -539,8 +546,10 @@ pub fn plain(ui: &mut Ui, theme: &Theme, text: &str) {
     ui.add(egui::Label::new(text).wrap());
 }
 
-/// Rendered Markdown.
-pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
+/// Rendered Markdown, for the view drawing with `cx`: a fenced `mermaid`
+/// block is drawn as the chart it is ([`fenced_diagram`]).
+pub fn markdown(ui: &mut Ui, cx: &ViewCx<'_>, source: &str) {
+    let theme = cx.theme;
     let blocks = parsed(ui.ctx(), source);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -549,7 +558,7 @@ pub fn markdown(ui: &mut Ui, theme: &Theme, source: &str) {
             if index > 0 && matches!(block, Block::Heading(..)) {
                 ui.add_space(theme.gap);
             }
-            ui.push_id(index, |ui| self::block(ui, theme, block));
+            ui.push_id(index, |ui| self::block(ui, cx, index, block));
         }
     });
 }
@@ -576,8 +585,51 @@ pub fn parsed(ctx: &egui::Context, source: &str) -> Arc<Vec<Block>> {
     })
 }
 
-/// One block.
-fn block(ui: &mut Ui, theme: &Theme, block: &Block) {
+/// The tallest a chart is drawn in the flow of a document; a taller one
+/// scrolls in that.
+pub const FENCE_MOST: f32 = 360.0;
+
+/// A fenced `mermaid` block of a document, drawn as its chart in the flow
+/// of the text, no taller than [`FENCE_MOST`]; as its source, like any
+/// other fenced block, when it is no chart that can be drawn. `index` is
+/// its place among the document's blocks: each chart pans by itself.
+fn fenced_diagram(ui: &mut Ui, cx: &ViewCx<'_>, index: usize, code: &str) {
+    let Ok(chart) = pipeui_graph::parse(code) else {
+        code_block(ui, cx.theme, code);
+        return;
+    };
+    let id = cx.id.with(("fence", index));
+    let needs = crate::view::ViewNeeds::default();
+    let inner = ViewCx {
+        theme: cx.theme,
+        host: cx.host,
+        id,
+        needs: &needs,
+        selected: &[],
+        empty_hint: cx.empty_hint,
+        region: None,
+        playback: cx.playback,
+        linked: None,
+        fill: false,
+        alone: false,
+        screen: None,
+        kind: cx.kind,
+    };
+    // Where it is panned to is kept while the panel is open, not saved.
+    let mut state: Value = ui.data(|data| data.get_temp(id)).unwrap_or_default();
+    let keys: Vec<String> = chart.nodes.iter().map(|node| node.id.clone()).collect();
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(FENCE_MOST)
+        .show(ui, |ui| {
+            crate::views::flow::draw(ui, &inner, &chart, &keys, &mut state);
+        });
+    ui.data_mut(|data| data.insert_temp(id, state));
+}
+
+/// One block, the `index`th of its document.
+fn block(ui: &mut Ui, cx: &ViewCx<'_>, index: usize, block: &Block) {
+    let theme = cx.theme;
     let body = theme.font(theme.body_size);
     match block {
         Block::Paragraph(spans) => runs(ui, theme, spans, &body),
@@ -591,7 +643,8 @@ fn block(ui: &mut Ui, theme: &Theme, block: &Block) {
         }
         Block::Bullet(spans) => item(ui, theme, "-", spans),
         Block::Numbered(number, spans) => item(ui, theme, number, spans),
-        Block::Code(code) | Block::Diagram(code) => code_block(ui, theme, code),
+        Block::Code(code) => code_block(ui, theme, code),
+        Block::Diagram(code) => fenced_diagram(ui, cx, index, code),
         Block::Quote(spans) => {
             let shown = egui::Frame::NONE
                 .inner_margin(Margin {

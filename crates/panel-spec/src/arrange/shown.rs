@@ -27,8 +27,9 @@ use crate::shape::{self, Shape};
 pub(super) enum Takes {
     /// The item, told which text field to show (`field`), and editing it.
     TextField,
-    /// The text field's value alone.
-    TextValue,
+    /// The item, told which text field to draw (`field`) and editing it,
+    /// under what the piece is called.
+    DrawnText,
     /// The file in the piece's slot.
     File,
     /// The file in the piece's slot, told what the piece is called
@@ -57,7 +58,7 @@ impl Surface {
     /// Whether it shows text someone writes at length: a document or a
     /// diagram, of a text field.
     pub(super) fn is_document(self) -> bool {
-        matches!(self.takes, Takes::TextField | Takes::TextValue)
+        matches!(self.takes, Takes::TextField | Takes::DrawnText)
     }
 }
 
@@ -78,11 +79,11 @@ const DOC: Surface = Surface {
     over: None,
 };
 
-/// A diagram drawn from a text field.
+/// A diagram drawn from a text field, its source written in place.
 const DIAGRAM: Surface = Surface {
     view: "view.diagram",
-    takes: Takes::TextValue,
-    packs: &["ctl.navigate"],
+    takes: Takes::DrawnText,
+    packs: &["ctl.text_edit", "ctl.navigate"],
     over: None,
 };
 
@@ -253,7 +254,7 @@ fn listed(table: &[(&str, Surface)], name: &str) -> Option<Surface> {
 /// file surface a file its view takes.
 fn fits(surface: Surface, piece: &Piece, catalog: &Catalog) -> bool {
     match (surface.takes, &piece.data) {
-        (Takes::TextField | Takes::TextValue, _) => is_text_field(piece),
+        (Takes::TextField | Takes::DrawnText, _) => is_text_field(piece),
         (Takes::MapFile, DataType::File { .. }) => true,
         (Takes::File | Takes::NamedFile, DataType::File { accepts, .. }) => {
             let file = Shape::asset(first_type(accepts));
@@ -306,8 +307,8 @@ pub(super) fn in_form(piece: &Piece) -> Option<Value> {
         return Some(serde_json::json!(shown));
     }
     let fitting = super::described::candidates(&piece.data);
-    let default = fitting.iter().find(|info| form(info.id))?;
-    Some(serde_json::json!({"component": default.id}))
+    let default = fitting.iter().find(|info| form(info.id));
+    default.map(|info| serde_json::json!({"component": info.id}))
 }
 
 /// The component whose text is code, and the view's prop that says which
