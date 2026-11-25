@@ -713,7 +713,7 @@ fn a_why_that_cant_be_written_says_so() {
 
 #[test]
 fn the_project_agent_calls_its_model_tools() {
-    use polywright_backend::tools::{EDIT_PANEL, FIND_ITEMS, MERGE_ITEMS, PLACE_OUTPUT};
+    use polywright_backend::tools::{FIND_ITEMS, MERGE_ITEMS, PLACE_OUTPUT};
     let rig = Rig::new(vec![
         calls(vec![
             call("f", FIND_ITEMS, json!({"kind": "shot"})),
@@ -727,7 +727,6 @@ fn the_project_agent_calls_its_model_tools() {
                 PLACE_OUTPUT,
                 json!({"entry": "e", "target": "shot/opening"}),
             ),
-            call("e", EDIT_PANEL, json!({"id": "ghost", "patch": {}})),
         ]),
         reply("Done."),
     ]);
@@ -741,7 +740,6 @@ fn the_project_agent_calls_its_model_tools() {
     assert!(!failed && found.contains("shot/opening"), "{found}");
     assert!(result_of(request, "m").1);
     assert!(result_of(request, "p").1);
-    assert!(result_of(request, "e").1);
     h.stop();
 }
 

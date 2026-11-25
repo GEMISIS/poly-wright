@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
-    DISPATCH_SPECIALIST, DispatchArgs, DispatchCall, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK,
-    FieldType, FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs,
-    MERGE_ITEMS, MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
+    DISPATCH_SPECIALIST, DispatchArgs, DispatchCall, FIND_ITEMS, FOLLOW_UP_TASK, FieldType,
+    FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MERGE_ITEMS,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
     PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposeProjectArgs,
     ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
     ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
@@ -577,7 +577,7 @@ fn the_project_agent_writes_a_panel_as_an_arrangement_never_as_a_spec() {
     // No tool of its opens a proposal or patches a spec any more, and
     // nothing it is told names one, the designer or the proposer.
     let tools = &catalog.project_agent.tools;
-    for gone in ["propose_panel", EDIT_PANEL] {
+    for gone in ["propose_panel", "edit_panel"] {
         assert!(tools.iter().all(|tool| tool.name != gone), "{gone}");
     }
     for gone in [

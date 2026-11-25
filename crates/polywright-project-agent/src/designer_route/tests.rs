@@ -106,16 +106,9 @@ fn a_change_is_a_rework_by_what_the_two_specs_show() {
     // Its one part showing something else.
     let mut table = before.clone();
     table["components"][0]["component"] = json!("view.table");
-    let why = reworked(&before, &table).unwrap();
     assert_eq!(
-        why,
+        reworked(&before, &table).unwrap(),
         "its main part shows view.table in place of view.field_grid"
-    );
-    assert_eq!(
-        rework_refused("shots", &why),
-        "The panel \"shots\" wasn't changed: this reworks it (its main part shows view.table in \
-         place of view.field_grid), and a rework is agreed with the user before it is made. \
-         Call propose_panel with `panel` \"shots\" and what they asked for."
     );
     // A document that is no spec is the check's to speak for.
     assert_eq!(reworked(&before, &json!(null)), None);

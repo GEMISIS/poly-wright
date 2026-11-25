@@ -909,7 +909,8 @@ fn a_button_attached_in_the_session_is_found_by_the_next_run_job() {
         refused.starts_with("No panel has a Run button"),
         "{refused}"
     );
-    // edit_panel attaches it: the next ask finds it, with no restart.
+    // A new version of the panel attaches it: the next ask finds it, with
+    // no restart.
     write_panels(&unit, &[("play", "Play")], &keys);
     let started = run_job(&unit, &id, "command/game").unwrap();
     assert!(started.starts_with("Started “Run game”"), "{started}");

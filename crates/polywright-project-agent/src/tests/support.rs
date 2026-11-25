@@ -1412,7 +1412,6 @@ pub(crate) fn catalog() -> AgentCatalog {
                 MERGE_ITEMS,
                 PLACE_OUTPUT,
                 READ_PANEL,
-                EDIT_PANEL,
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
                 REPORT_BUG,

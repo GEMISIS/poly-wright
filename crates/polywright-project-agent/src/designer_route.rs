@@ -1,16 +1,14 @@
 //! Which way a request to the retired panel designer goes, held in code
-//! rather than left to the Project Agent's judgement; only a small change
-//! is made in place.
+//! rather than left to the Project Agent's judgement.
 //!
-//! - `edit_panel` is refused a change that reworks the panel
-//!   ([`reworked`], read off the two specs by [`panel_spec::delta`]).
 //! - The Project Agent is refused a panel designer task that makes a new
 //!   panel ([`Service::routed`]): the designer builds only what
 //!   PolyWright itself starts (a setup's panels), which no model's call
 //!   dispatches.
 //!   One that names a panel that exists runs in place ([`IN_PLACE`]): it
 //!   adds no panel, and its writes may not rework one
-//!   (`context_mcp::in_place`).
+//!   (`context_mcp::in_place`, by [`reworked`], read off the two specs
+//!   by [`panel_spec::delta`]).
 
 use panel_spec::catalog::Catalog;
 use polywright_backend::tools::DispatchArgs;
@@ -38,16 +36,6 @@ pub(crate) const IN_PLACE: &str = "Change the panels this task names in place: a
 pub(crate) fn reworked(before: &Value, after: &Value) -> Option<String> {
     let spec = |doc: &Value| panel_spec::yaml::parse_panel(&panel_spec::yaml::to_yaml(doc)).ok();
     panel_spec::delta::reworks(&spec(before)?, &spec(after)?, &Catalog::builtin())
-}
-
-/// What `edit_panel` is told of a change to the panel `id` that reworks
-/// it, `why` being what makes it one.
-pub(crate) fn rework_refused(id: &str, why: &str) -> String {
-    format!(
-        "The panel \"{id}\" wasn't changed: this reworks it ({why}), and a rework is agreed with \
-         the user before it is made. Call propose_panel with `panel` \"{id}\" and what they \
-         asked for."
-    )
 }
 
 impl Service {
