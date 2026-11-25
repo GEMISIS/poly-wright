@@ -187,7 +187,7 @@ fn an_answer_that_cannot_be_used_says_why() {
     assert!(option.contains("format is one of"), "{option}");
     let unknown = read(
         &DataType::LongText,
-        r#"{"component": "text.area", "options": {"rows": "3"}}"#,
+        r#"{"component": "text.diagram", "options": {"rows": "3"}}"#,
     )
     .unwrap_err();
     assert!(unknown.contains("takes no options"), "{unknown}");
