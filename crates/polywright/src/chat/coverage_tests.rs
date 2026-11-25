@@ -143,6 +143,7 @@ fn event_role(event: &Event) -> Role {
         | Event::ReplyDelta { .. }
         | Event::TurnFinished { .. }
         | Event::Tasks(_)
+        | Event::Chains(_)
         | Event::TaskMessaged { .. }
         | Event::TaskInputSettled { .. }
         | Event::Decisions(_)

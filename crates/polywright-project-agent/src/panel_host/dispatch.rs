@@ -55,6 +55,20 @@ pub(crate) enum Dispatched {
     /// A task on the same agent, items and slot was going (or starting)
     /// already: its title.
     Going(String),
+    /// What it makes needs pieces that are still empty, so their makers
+    /// run first and its own task follows, as one plan
+    /// ([`crate::chains::press`]): what the panel is told.
+    Planned(String),
+    /// Such a plan was asked about already, and waits for the answer.
+    Asked,
+}
+
+/// What starting a press's dispatch came to.
+enum Pressed {
+    /// Its task started: its id and title.
+    Started(TaskId, String),
+    /// It became a plan with its pieces' makers in front.
+    Planned(crate::chains::press::Planned),
 }
 
 /// A press's claim on its key: starting, or the task it started.
@@ -212,25 +226,46 @@ impl Service {
         title: &str,
         ask: &InvokeAsk,
     ) -> Result<Dispatched, Refused> {
-        // A plan of the item's values whose end isn't handled yet goes on
-        // into the task it stood in for ([`crate::spec_first`]).
+        let key = ask.key();
+        if self.chains().asking(&key) {
+            return Ok(Dispatched::Asked);
+        }
+        let going = &self.panels.going;
+        if let Err(title) = self.claim_press(&key) {
+            return Ok(Dispatched::Going(title));
+        }
+        let pressed = self
+            .dispatch_items(panel, title, ask)
+            .inspect_err(|_| going.release(&key))?;
+        match pressed {
+            Pressed::Started(task, started) => {
+                going.started(&key, task.clone(), started.clone());
+                self.call_started(panel, key, &task, &started);
+                Ok(Dispatched::Started(task, started))
+            }
+            Pressed::Planned(planned) => {
+                // Asked about first, the button is free until the answer.
+                if !planned.started {
+                    going.release(&key);
+                }
+                Ok(Dispatched::Planned(planned.said))
+            }
+        }
+    }
+
+    /// Claim the button `key` for a press, unless its work is starting or
+    /// going: then the title of what is. A task a press started holds its
+    /// button while it is going, and while it is a plan of the item's
+    /// values whose end isn't handled yet, which goes on into the task it
+    /// stood in for ([`crate::spec_first`]).
+    pub(crate) fn claim_press(&self, key: &ActionKey) -> Result<(), String> {
         let live = |task: &TaskId| {
             let state = self.state();
             let record = state.tasks.get(task).map(|live| &live.record);
             let going = record.is_some_and(|record| !record.status.is_terminal());
             going | self.spec_plans().holds(task)
         };
-        let key = ask.key();
-        let going = &self.panels.going;
-        if let Err(title) = going.claim(&key, &live) {
-            return Ok(Dispatched::Going(title));
-        }
-        let (task, started) = self
-            .dispatch_items(panel, title, ask)
-            .inspect_err(|_| going.release(&key))?;
-        going.started(&key, task.clone(), started.clone());
-        self.call_started(panel, key, &task, &started);
-        Ok(Dispatched::Started(task, started))
+        self.panels.going.claim(key, &live)
     }
 
     /// How many files the item `item` keeps in its `slot`: none when it
@@ -245,13 +280,15 @@ impl Service {
     }
 
     /// Start `ask`, from the panel `panel` (titled `title`), as a task in
-    /// the open conversation: its id and title, or why it can't start.
+    /// the open conversation: its id and title, or why it can't start. A
+    /// dispatch made from pieces that are still empty becomes a plan with
+    /// their makers in front ([`crate::chains::press`]).
     fn dispatch_items(
         self: &Arc<Self>,
         panel: &str,
         title: &str,
         ask: &InvokeAsk,
-    ) -> Result<(TaskId, String), Refused> {
+    ) -> Result<Pressed, Refused> {
         if let Some(problem) = self.run_problem() {
             return Err(problem.into());
         }
@@ -299,6 +336,16 @@ impl Service {
         ];
         inputs.extend(selection_input(ask).map(|selection| (SELECTION.to_owned(), selection)));
         inputs.extend(scope.map(|scope| (crate::feed::SCOPE.to_owned(), scope)));
+        let missing = self.missing_for(&args, &[]);
+        if !missing.is_empty() {
+            let press = crate::chains::Press {
+                panel: panel.to_owned(),
+                key: ask.key(),
+                context: inputs,
+            };
+            let planned = self.press_plan(press, args, &conversation, &missing)?;
+            return Ok(Pressed::Planned(planned));
+        }
         self.launch_refusing(Launch {
             args,
             definition,
@@ -310,8 +357,7 @@ impl Service {
             filing: false,
             resolving: None,
         })
-        .map(|task| (task, task_title))
-        .inspect(|(task, _)| {
+        .inspect(|task| {
             tracing::info!(
                 %panel,
                 agent = %ask.agent,
@@ -321,6 +367,7 @@ impl Service {
                 "a panel started an agent with its rendered prompt"
             );
         })
+        .map(|task| Pressed::Started(task, task_title))
     }
 
     /// The agent `agent` as a task runs it: a built-in one, or the

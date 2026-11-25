@@ -875,6 +875,7 @@ impl Service {
     fn load_tasks(self: &Arc<Self>) {
         self.resume_tasks();
         self.retry_follows();
+        self.show_kept_chains();
         match self.store.load_tasks() {
             Ok(tasks) => self.emit(Event::Tasks(tasks)),
             Err(error) => self.warn(format!("Could not read the task records: {error}")),

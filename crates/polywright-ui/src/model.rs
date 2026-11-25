@@ -285,6 +285,7 @@ impl Model {
                 }
             }
             Event::Tasks(records) => self.tasks.loaded(records),
+            Event::Chains(chains) => self.tasks.chains = chains,
             Event::TaskAgents { task, tree } => self.tasks.agents.tree_arrived(task, tree),
             Event::AgentDetail { task, run, detail } => {
                 self.tasks.agents.detail_arrived(task, run, detail);

@@ -510,6 +510,7 @@ impl Service {
             handed,
         };
         Ok(Handed {
+            filming: false,
             attachments: vec![attachment],
             context: Some((ITEMS.to_owned(), text)),
             plan,

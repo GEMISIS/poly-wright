@@ -250,6 +250,17 @@ pub fn tasks(records: &[&TaskRecord]) -> String {
     text
 }
 
+/// The steps of plans of tasks in order that wait for the one before, a
+/// line each; nothing when none waits.
+pub fn queued(chains: &[polywright_core::chain::ChainView]) -> String {
+    let mut text = String::new();
+    for (label, after) in chains.iter().flat_map(|chain| chain.queued()) {
+        let follows = polywright_core::chain::queued_after(after);
+        text.push_str(&format!("  {label}: {follows}\n"));
+    }
+    text
+}
+
 /// The decision ledger for `/decisions`.
 pub fn decisions(records: &[DecisionRecord]) -> String {
     if records.is_empty() {

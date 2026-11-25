@@ -289,7 +289,13 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "count": 6,
             "missing": true,
             "file": "art/cover.png",
-            "inputs": {"topic": "tidiness"}
+            "inputs": {"topic": "tidiness"},
+            "then": [{
+                "specialist": "coder",
+                "title": "Show due dates",
+                "task": "Show each todo's due date in the list.",
+                "targets": ["shot/second"]
+            }]
         }),
     );
     // The panel designer's dispatch names its new panels and no items.
@@ -1168,12 +1174,17 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
         "stay available",
         // Tasks run side by side; dependent work waits.
         "Independent tasks may run at once",
-        "Work that depends on another task waits for it",
-        "once that task's card shows it finished, or when the user asks",
+        "Work that needs another task's result goes in `then`",
+        "each step starts by itself when the one before has landed",
+        "never dispatch a queued step yourself",
         "use follow_up_task",
         // No turn of its own when a task ends.
         "You get no turn of your own when a task ends",
-        "never promise to report back, or to start the next step, once a task lands",
+        "never promise to report back once a task lands",
+        "The steps you queued in `then` start by themselves",
+        // What must exist first is code's to know, and is chained.
+        "a dispatch made from a piece that is still empty is refused",
+        "put the refused dispatch in their `then`",
         // Questions about tasks are answered from their status.
         "Answer questions about tasks",
         "from their status in the `tasks` context",

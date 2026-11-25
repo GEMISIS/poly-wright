@@ -36,6 +36,9 @@ pub(crate) const NO_TASKS_BODY: &str = "When the Project Agent hands work to a s
 /// asking.
 pub(crate) const ALLOWED: &str = "Allowed without asking";
 
+/// The section of the list holding the steps that wait for the one before.
+pub(crate) const QUEUED: &str = "Queued";
+
 /// The groups the list shows, in order.
 pub(crate) const GROUPS: [&str; 3] = ["Needs you", "Running", "Done"];
 
@@ -90,6 +93,7 @@ fn list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         .id_salt("polywright-drawer-tasks")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            queued(ui, tasks);
             for (index, label) in GROUPS.iter().enumerate() {
                 let group: Vec<&&TaskRecord> = records
                     .iter()
@@ -116,6 +120,36 @@ fn list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         ctx.ui_state.chat.task = chosen;
         ctx.ui_state.chat.confirm_stop = None;
         ctx.ui_state.chat.agents.reveal = reveal;
+    }
+}
+
+/// The steps of plans in order that wait for the step before them: each
+/// its agent and title, and what it follows. They are no tasks yet.
+fn queued(ui: &mut Ui, tasks: &Tasks) {
+    let waiting: Vec<(&str, &str)> = tasks
+        .chains
+        .iter()
+        .flat_map(|chain| chain.queued())
+        .collect();
+    if waiting.is_empty() {
+        return;
+    }
+    let p = colors(ui);
+    ui.add_space(space::S12);
+    section_label(ui, QUEUED);
+    ui.add_space(space::S8);
+    for (label, after) in waiting {
+        let opts = CardOpts {
+            padding: space::S12,
+            name: label,
+            ..CardOpts::default()
+        };
+        card(ui, opts, |ui| {
+            ui.add(egui::Label::new(Text::Body.rich(label)).wrap());
+            let follows = polywright_core::chain::queued_after(after);
+            ui.add(egui::Label::new(Text::Callout.color(follows, p.text_secondary)).wrap());
+        });
+        ui.add_space(space::S8);
     }
 }
 

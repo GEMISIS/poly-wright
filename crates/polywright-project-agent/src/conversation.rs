@@ -49,6 +49,9 @@ pub(crate) enum Purpose {
     Dispatch(Box<DispatchArgs>),
     /// The same confirmation before one dispatch for each of several items.
     Batch(Vec<DispatchArgs>),
+    /// The same confirmation, once, before a plan of dispatches in order
+    /// ([`crate::chains`]).
+    Chain(Box<crate::chains::ChainPlan>),
     /// The Project Creator's proposal.
     Create(Proposal),
     /// The Project Creator's question whether to make the folder a git

@@ -18,6 +18,7 @@ fn asked(target: Option<&str>, targets: &[&str]) -> DispatchCall {
     DispatchCall {
         args: handing("storyboard-artist", &["character/mira"], target),
         targets: targets.iter().map(|text| (*text).to_string()).collect(),
+        then: Vec::new(),
     }
 }
 

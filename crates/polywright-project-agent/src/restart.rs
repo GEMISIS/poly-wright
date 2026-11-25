@@ -98,6 +98,8 @@ impl Service {
             }
             self.pick_up(record);
         }
+        // The plans in order, once their tasks are followed again.
+        self.restore_chains();
         if let Some(creation) = creation {
             self.continue_creation(&creation);
         }
