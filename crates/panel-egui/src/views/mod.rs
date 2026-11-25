@@ -38,7 +38,7 @@ pub use graph::GraphView;
 pub use log::Log;
 pub use status::{AgentStatus, Command};
 pub use table::{Table, cell as cell_text};
-pub use text_doc::TextDoc;
+pub use text_doc::{TextDoc, TextFormat, formats as text_formats};
 pub use tree::Tree;
 
 /// Every view this crate draws.

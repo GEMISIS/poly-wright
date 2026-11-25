@@ -11,6 +11,16 @@ const FORMAT: OptionInfo = OptionInfo {
     default: "markdown",
 };
 
+/// How tall a box of text is.
+const ROWS: OptionInfo = OptionInfo {
+    name: "rows",
+    about: "How many lines tall its box is, written {\"min\": 3, \"max\": 12}: it starts at \
+            the least and grows with the text to the most, then scrolls.",
+    kind: OptionKind::Range,
+    choices: &[],
+    default: "4 to 14 lines",
+};
+
 /// The language of a piece of code.
 const LANGUAGE: OptionInfo = OptionInfo {
     name: "language",
@@ -44,7 +54,7 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
         not_for: "Text someone writes at length and rereads (text.doc), or text a program reads \
                   (text.code).",
         empty: FIELD_EMPTY,
-        options: &[],
+        options: &[ROWS],
         edits: true,
         draws: FORM,
     },
@@ -57,7 +67,7 @@ pub(super) const ENTRIES: [ComponentInfo; 6] = [
         not_for: "A sentence or two (text.area).",
         empty: "Its label, the piece's hint where the text goes, and \"Nothing written yet\" \
                 when read.",
-        options: &[FORMAT],
+        options: &[FORMAT, ROWS],
         edits: true,
         draws: "view.text_doc",
     },

@@ -424,7 +424,9 @@ impl Grid<'_> {
     /// One field: an input when editable, else its label and value.
     fn field(&mut self, ui: &mut Ui, field: &Field) {
         let theme = self.cx.theme;
-        if let FieldKind::Object(children) = &field.kind {
+        if let FieldKind::Object(children) = &field.kind
+            && !children.is_empty()
+        {
             ui.label(egui::RichText::new(&field.label).strong().color(theme.text));
             egui::Frame::NONE
                 .inner_margin(Margin {
@@ -533,9 +535,17 @@ impl Grid<'_> {
         ))
     }
 
-    /// A label over the value as text.
+    /// A label over the value as text; a structured value nothing here
+    /// edits (an object, a list of anything but plain rows) as a tree
+    /// that opens level by level, never as a line of brackets.
     fn read_only(&self, ui: &mut Ui, field: &Field, value: &Value) {
         let theme = self.cx.theme;
+        let loose = matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_));
+        if loose && tree::is_tree(value) {
+            let id = self.cx.id.with(&field.pointer).with("tree");
+            tree::show(ui, theme, id, &field.label, value, 0);
+            return;
+        }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = theme.label_gap;
             ui.label(
@@ -715,6 +725,7 @@ impl Grid<'_> {
 mod control;
 mod picker;
 mod rows;
+mod tree;
 mod values;
 
 #[cfg(test)]

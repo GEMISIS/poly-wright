@@ -558,10 +558,7 @@ fn plain_text_reads_as_written() {
     // A language still makes it code.
     let bench = ViewBench::new(doc(json!({"body": "let x;"})))
         .props(json!({"format": "plain", "language": "rust"}));
-    assert_eq!(
-        Format::of(&bench.slice, &Props::new(&bench.props)),
-        Format::Code
-    );
+    assert!(Format::of(&bench.slice, &Props::new(&bench.props)).is_code());
 }
 
 #[test]

@@ -290,16 +290,24 @@ pub(super) fn draw(piece: &Piece, catalog: &Catalog) -> Draw {
     Draw::Surface(fitting.unwrap_or(FILE))
 }
 
-/// The component `piece` chose, with its options, when it is drawn as a
-/// field of its item's form and can show the piece's data
-/// ([`super::described::check`]): what the form is told
-/// ([`crate::catalog::FIELDS_SHOWN`]), so it draws what was chosen and not
-/// what the field's schema alone would get. `None` leaves the field to its
-/// schema.
+/// The component a piece drawn as a field of its item's form is shown by,
+/// with its options: the one it chose, when that is a form's and can show
+/// the piece's data ([`super::described::check`]), else the one its data
+/// gets when nobody chooses. It is what the form is told
+/// ([`crate::catalog::FIELDS_SHOWN`]), so it draws that component and not
+/// what the field's schema alone would get. `None` only for data no
+/// component of a form shows.
 pub(super) fn in_form(piece: &Piece) -> Option<Value> {
-    let shown = piece.shown.as_ref()?;
-    let form = chosen(piece) == Some(Draw::Form);
-    (form && super::described::check(&piece.data, shown).is_ok()).then(|| serde_json::json!(shown))
+    let form = |id: &str| COMPONENTS.contains(&(id, Draw::Form));
+    let chosen = piece.shown.as_ref().filter(|shown| {
+        form(&shown.component) && super::described::check(&piece.data, shown).is_ok()
+    });
+    if let Some(shown) = chosen {
+        return Some(serde_json::json!(shown));
+    }
+    let fitting = super::described::candidates(&piece.data);
+    let default = fitting.iter().find(|info| form(info.id))?;
+    Some(serde_json::json!({"component": default.id}))
 }
 
 /// The component whose text is code, and the view's prop that says which

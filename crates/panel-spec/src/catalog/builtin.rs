@@ -289,6 +289,17 @@ pub fn components() -> Vec<ComponentSpec> {
                         "maxLength": 200,
                         "description": "What its empty text says to write (default: the \
                                         field's own hint in its kind)"
+                    },
+                    "rows": {
+                        "type": "object",
+                        "properties": {
+                            "min": {"type": "integer", "minimum": 1},
+                            "max": {"type": "integer", "minimum": 1}
+                        },
+                        "additionalProperties": false,
+                        "description": "How many lines tall the box it is written in is, \
+                                        where it has no pane of its own to fill: it starts at \
+                                        min and grows to max, then scrolls (default 4 to 14)"
                     }
                 }),
                 &[],

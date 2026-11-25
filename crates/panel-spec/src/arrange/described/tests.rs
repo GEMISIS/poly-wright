@@ -207,12 +207,63 @@ fn a_choice_is_held_to_what_can_show_the_data_and_to_the_component_s_options() {
     );
     assert_eq!(
         check(&long, &shown("text.doc", json!({"size": "big"}))).unwrap_err(),
-        "text.doc has no option \"size\"; it takes: format"
+        "text.doc has no option \"size\"; it takes: format, rows"
     );
     assert_eq!(
         check(&long, &shown("text.area", json!({"format": "plain"}))).unwrap_err(),
-        "text.area takes no options; leave out \"format\""
+        "text.area has no option \"format\"; it takes: rows"
     );
+    assert_eq!(
+        check(&DataType::Toggle, &shown("toggle", json!({"big": true}))).unwrap_err(),
+        "toggle takes no options; leave out \"big\""
+    );
+    // A choice says how its values are offered, or leaves it to how many
+    // there are.
+    let choice = DataType::Choice { values: vec![] };
+    for offered in ["segmented", "dropdown"] {
+        assert_eq!(
+            check(&choice, &shown("choice", json!({"as": offered}))),
+            Ok(())
+        );
+    }
+    assert_eq!(
+        check(&choice, &shown("choice", json!({"as": "radio"}))).unwrap_err(),
+        "choice's as is one of: segmented, dropdown"
+    );
+    // A range is a least, a most, or both: whole numbers from 1, in order.
+    for rows in [
+        json!({"min": 3, "max": 12}),
+        json!({"min": 3}),
+        json!({"max": 8}),
+        json!({"min": 4, "max": 4}),
+    ] {
+        assert_eq!(
+            check(&long, &shown("text.area", json!({"rows": rows}))),
+            Ok(())
+        );
+        assert_eq!(
+            check(&long, &shown("text.doc", json!({"rows": rows}))),
+            Ok(())
+        );
+    }
+    for rows in [
+        json!(6),
+        json!("tall"),
+        json!(null),
+        json!({}),
+        json!({"min": 0}),
+        json!({"min": 2.5}),
+        json!({"max": "many"}),
+        json!({"min": 9, "max": 3}),
+        json!({"min": 3, "most": 9}),
+    ] {
+        assert_eq!(
+            check(&long, &shown("text.area", json!({"rows": rows}))).unwrap_err(),
+            "text.area's rows is a least and a most whole number, each 1 or more, such as \
+             {\"min\": 3, \"max\": 12}",
+            "{rows}"
+        );
+    }
     for bad in [json!("opera"), json!(3), json!(null)] {
         assert_eq!(
             check(&long, &shown("text.doc", json!({"format": bad}))).unwrap_err(),

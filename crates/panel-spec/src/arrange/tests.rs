@@ -337,6 +337,9 @@ components:
         - summary
       section: headed
       section_title: name
+      shown:
+        summary:
+          component: text.area
     controllers:
       - pack: ctl.field_edit
         fields:
@@ -402,6 +405,9 @@ components:
       fields:
         - shot
       section: next
+      shown:
+        shot:
+          component: text.line
     controllers:
       - pack: ctl.field_edit
         fields:
@@ -1768,6 +1774,7 @@ fn the_parts_of_an_items_area_say_so_and_the_item_is_named_once() {
             .map(|component| {
                 let mut props = component.props.clone();
                 props.remove("fields");
+                props.remove("shown");
                 (component.slot.clone().unwrap(), Value::Object(props))
             })
             .collect()
@@ -2133,10 +2140,18 @@ fn a_make_button_says_what_its_file_is_by_its_contract() {
 fn a_form_is_told_the_component_each_of_its_pieces_chose() {
     let pieces = vec![
         text("name"),
-        shown_by(field("summary", DataType::LongText), "text.area", json!({})),
-        shown_by(choice("status", &["draft", "final"]), "choice", json!({})),
-        // One that can't show its data, and one that is no component, are
-        // not the form's to be told.
+        shown_by(
+            field("summary", DataType::LongText),
+            "text.area",
+            json!({"rows": {"min": 2, "max": 6}}),
+        ),
+        shown_by(
+            choice("status", &["draft", "final"]),
+            "choice",
+            json!({"as": "dropdown"}),
+        ),
+        // One that chose what can't show its data, or what is no
+        // component, is told the one its data gets.
         shown_by(
             field("count", DataType::Number { whole: true }),
             "toggle",
@@ -2160,8 +2175,11 @@ fn a_form_is_told_the_component_each_of_its_pieces_chose() {
     assert_eq!(
         form.props["shown"],
         json!({
-            "summary": {"component": "text.area"},
-            "status": {"component": "choice"},
+            "name": {"component": "text.line"},
+            "summary": {"component": "text.area", "options": {"rows": {"min": 2, "max": 6}}},
+            "status": {"component": "choice", "options": {"as": "dropdown"}},
+            "count": {"component": "number"},
+            "line": {"component": "text.line"},
             "due": {"component": "date"},
             "accent": {"component": "color"},
             "source": {"component": "url"}
@@ -2172,14 +2190,18 @@ fn a_form_is_told_the_component_each_of_its_pieces_chose() {
     let spec = compiled(&card, &model);
     assert_eq!(
         part(&spec, "note_form").props["shown"]["status"],
-        json!({"component": "choice"})
+        json!({"component": "choice", "options": {"as": "dropdown"}})
     );
-    // With nothing chosen the form is told nothing, and draws by its schema.
+    // With nothing chosen the form is told the component each piece's
+    // data gets, so what the form does by default is the arrangement's.
     for piece in &mut model.kinds[0].pieces {
         piece.shown = None;
     }
     let spec = compiled(&automatic(&model.kinds[0], &model), &model);
-    assert_eq!(part(&spec, "note_form").props.get("shown"), None);
+    let told = &part(&spec, "note_form").props["shown"];
+    assert_eq!(told["summary"], json!({"component": "text.area"}));
+    assert_eq!(told["status"], json!({"component": "choice"}));
+    assert_eq!(told.as_object().map(serde_json::Map::len), Some(8));
 }
 
 #[test]
@@ -2200,4 +2222,25 @@ fn code_that_names_no_language_is_told_it_has_none() {
     assert!(shown::options(&doc, "view.text_doc", &catalog).is_empty());
     let picture = shown_by(file("art", &["image/png"], ""), "text.code", json!({}));
     assert!(shown::options(&picture, "view.image_canvas", &catalog).is_empty());
+}
+
+#[test]
+fn a_document_s_rows_reach_its_view_as_a_least_and_a_most() {
+    let catalog = Catalog::builtin();
+    let given = |rows: Value| {
+        let piece = shown_by(
+            field("words", DataType::LongText),
+            "text.doc",
+            json!({"rows": rows}),
+        );
+        Value::Object(shown::options(&piece, "view.text_doc", &catalog))
+    };
+    assert_eq!(
+        given(json!({"min": 3, "max": 9})),
+        json!({"rows": {"min": 3, "max": 9}})
+    );
+    // What is no least and most is not passed on.
+    assert_eq!(given(json!({"min": 0})), json!({}));
+    assert_eq!(given(json!({"tall": true})), json!({}));
+    assert_eq!(given(json!(9)), json!({}));
 }

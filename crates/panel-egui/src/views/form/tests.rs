@@ -1058,3 +1058,68 @@ fn a_form_draws_the_component_a_piece_chose_not_what_its_schema_alone_gets() {
     let node = harness.get_text_input("Licensed for 2026");
     assert_eq!(node.accesskit_node().role(), Role::TextInput);
 }
+
+#[test]
+fn a_choice_the_form_is_told_is_segments_for_a_few_values_and_a_dropdown_for_more() {
+    let schema = json!({"type": "object", "properties": {
+        "name": {"type": "string"},
+        "act": {"enum": ["setup", "turn", "end"]},
+        "mood": {"enum": ["calm", "tense", "dark", "light", "wry"]}
+    }});
+    let form = |shown: serde_json::Value| {
+        let item = crate::tests::item("beat", "opening", json!({"name": "Opening", "act": "turn"}));
+        let mut bench = editable(ModelSlice::Item { item }).props(json!({"shown": shown}));
+        bench.host.schemas.insert("beat".into(), schema.clone());
+        view_harness(FieldGrid, bench, size())
+    };
+    let segments = |harness: &egui_kittest::Harness<'static, ViewBench>| -> Vec<String> {
+        harness
+            .query_all_by_role(Role::RadioButton)
+            .map(|node| node.accesskit_node().label().unwrap_or_default())
+            .collect()
+    };
+    let dropdowns = |harness: &egui_kittest::Harness<'static, ViewBench>| {
+        harness.query_all_by_role(Role::ComboBox).count()
+    };
+    // Told nothing (a panel file written by hand), both are dropdowns.
+    let untold = form(json!({}));
+    assert_eq!((segments(&untold).len(), dropdowns(&untold)), (0, 2));
+    // Told its component, a choice of three is segments; one of five is
+    // still a dropdown.
+    let choice = json!({"component": "choice"});
+    let mut told = form(json!({"act": choice, "mood": choice}));
+    assert_eq!(segments(&told), ["setup", "turn", "end"]);
+    assert_eq!(dropdowns(&told), 1);
+    told.get_by_role_and_label(Role::RadioButton, "end").click();
+    told.run_ok();
+    let made = edits(&told);
+    assert_eq!(
+        (made[0].path.as_str(), &made[0].value),
+        ("/act", &json!("end"))
+    );
+    // The component's option decides either way.
+    let asked = form(json!({
+        "act": {"component": "choice", "options": {"as": "dropdown"}},
+        "mood": {"component": "choice", "options": {"as": "segmented"}}
+    }));
+    assert_eq!(segments(&asked), ["calm", "tense", "dark", "light", "wry"]);
+    assert_eq!(dropdowns(&asked), 1);
+}
+
+#[test]
+fn a_box_of_text_is_as_tall_as_its_component_s_rows() {
+    let height = |options: serde_json::Value| {
+        let props = json!({
+            "fields": ["rights_notes"],
+            "shown": {"rights_notes": {"component": "text.area", "options": options}}
+        });
+        let bench = editable(brand_item("honolulu")).props(props);
+        let harness = view_harness(FieldGrid, bench, size());
+        harness.get_text_input("Licensed for 2026").rect().height()
+    };
+    let usual = height(json!({}));
+    let tall = height(json!({"rows": {"min": 12, "max": 20}}));
+    let short = height(json!({"rows": {"min": 1, "max": 2}}));
+    assert!(tall > usual * 2.0, "{tall} over {usual}");
+    assert!(short < usual, "{short} under {usual}");
+}

@@ -8,6 +8,12 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **A choice shows its values, a box of text has a height, and a structured value opens as a tree.** Four changes to how a piece of an item reads in a panel made from an arrangement:
+  - A choice with up to four values is a row of segments, all in view and one press each; with more it is the dropdown it was. Its component's `as` option (`segmented` or `dropdown`) says which, whatever the count. In a table's cell, and in a panel file written by hand, it is still a dropdown.
+  - `text.area` and `text.doc` take a `rows` option, `{"min": 3, "max": 12}`: the box starts at the least lines and grows with the text to the most, then scrolls. Left out, it is 4 to 14 as before. `set_kind` refuses a `rows` that is not a least and a most, and says how it is written.
+  - A document's formats (Markdown, plain text, a screenplay) are one list the document view reads, so a new one is one entry, and a program that embeds the panels can add its own while it starts.
+  - A structured value (`data`) is read as a tree: an object or a list says how much is in it and opens to it, level by level, the first level open. It was one line of JSON, or for an object nothing at all. A list longer than 200 shows the first 200 and counts the rest.
+  - A form made from an arrangement is now told the component of every piece it draws, the one a piece chose or the one its data gets, so these defaults are the arrangement's and a hand-written panel file draws as it did.
 - **Dates, colors and web addresses are pieces of their own.** A kind could keep a day, a color or a link to a page only as a line of text, shown and edited like any other line. `set_kind` takes four more types for a piece: `date`, `date_time`, `color` and `url`. Each is still stored as text (`2026-11-24`, `2026-11-24T14:30`, `#3366cc`, the address as written) and told apart in the kind's schema by a `format`, and each has one component, so nobody is asked how to show it:
   - A date is typed as year-month-day and read in words ("24 Nov 2026", with its time when it has one).
   - A color has a swatch beside its hex value; pressing the swatch opens a palette to pick from.

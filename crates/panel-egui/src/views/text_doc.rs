@@ -20,12 +20,12 @@
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
-use egui::{Margin, Rect, Stroke, TextFormat, Ui, vec2};
+use egui::{Margin, Rect, Stroke, Ui, vec2};
 use panel_spec::catalog::SECTION;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem, SlicePart};
 use serde_json::{Value, json};
 
-use crate::controls::{self, settled};
+use crate::controls::{self, Rows, settled};
 use crate::fields::{humanize, lookup};
 use crate::mdparse::{self, Block, Span};
 use crate::states;
@@ -121,18 +121,16 @@ fn is_code_file(slice: &ModelSlice) -> bool {
     ext.is_some_and(|(stem, ext)| !stem.is_empty() && !PROSE.contains(&ext.as_str()))
 }
 
-/// How a document reads (code, or what its `format` prop says).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a document reads: as code, or in the format its `format` prop
+/// names ([`formats`]).
+#[derive(Debug, Clone, Copy)]
 pub enum Format {
     /// Code, as written, in mono on a well.
     Code,
-    /// Markdown (the default).
-    Markdown,
-    /// As written, wrapped.
-    Plain,
-    /// Plain screenplay text, laid out as a script page
-    /// ([`crate::screenplay`]).
-    Screenplay,
+    /// Text laid out by one of the formats a document can be read in:
+    /// Markdown (the default), plain text, a screenplay, or one a host
+    /// added.
+    Text(TextFormat),
 }
 
 impl Format {
@@ -142,17 +140,21 @@ impl Format {
         if props.str("language").is_some() || is_code_file(slice) {
             return Self::Code;
         }
-        match props.str("format") {
-            Some("plain") => Self::Plain,
-            Some("screenplay") => Self::Screenplay,
-            _ => Self::Markdown,
-        }
+        Self::Text(formats::of(props.str("format")))
     }
 
-    /// Whether it is written in mono: code, and a screenplay, whose
-    /// lines are told apart by where they stand.
+    /// Whether it is code.
+    fn is_code(self) -> bool {
+        matches!(self, Self::Code)
+    }
+
+    /// Whether it is written in mono: code, and a format whose lines are
+    /// told apart by where they stand (a screenplay).
     fn mono(self) -> bool {
-        matches!(self, Self::Code | Self::Screenplay)
+        match self {
+            Self::Code => true,
+            Self::Text(format) => format.mono,
+        }
     }
 }
 
@@ -328,7 +330,7 @@ impl ViewComponent for TextDoc {
         // so once saved. Code, and a document a panel places by itself,
         // open where they are written.
         let format = Format::of(slice, props);
-        let piece = props.str(SECTION).is_some() && format != Format::Code;
+        let piece = props.str(SECTION).is_some() && !format.is_code();
         let writing = state.get(WRITING).is_some() || !piece;
         let mode = chosen.unwrap_or(open_mode(&source.text, writing));
         if editable || label.is_some() {
@@ -355,7 +357,11 @@ impl ViewComponent for TextDoc {
             // run 13's Godot Build & Code).
             let rows = ui.text_style_height(&egui::TextStyle::Monospace) * controls::TEXT_ROWS;
             crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + rows);
-            let look = (format.mono(), hint.unwrap_or(WRITE_HERE));
+            let look = Look {
+                mono: format.mono(),
+                placeholder: hint.unwrap_or(WRITE_HERE),
+                rows: Rows::of(props.value("rows")),
+            };
             return edit(ui, cx, &source, target, look, state);
         }
         if source.text.trim().is_empty() {
@@ -364,9 +370,7 @@ impl ViewComponent for TextDoc {
         }
         let read = |ui: &mut Ui| match format {
             Format::Code => code_block(ui, cx.theme, &source.text),
-            Format::Markdown => markdown(ui, cx.theme, &source.text),
-            Format::Plain => plain(ui, cx.theme, &source.text),
-            Format::Screenplay => script::screenplay(ui, cx.theme, &source.text),
+            Format::Text(format) => (format.draw)(ui, cx, &source.text),
         };
         // Filling its pane, a document grows: it needs a few lines and
         // scrolls its own past the pane's height.
@@ -398,16 +402,20 @@ impl ViewComponent for TextDoc {
 /// shown), while a save of its own landing under a newer draft leaves
 /// the draft be; and, for a file, once the file moved under a draft no
 /// longer being typed into: that draft was saved and refused, and what
-/// was refused is kept by the host to settle. With `mono` it is edited
-/// in mono, and empty it says `placeholder`.
+/// was refused is kept by the host to settle. How it looks is `look`'s.
 fn edit(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     source: &Source,
     (item, path): (String, String),
-    (mono, placeholder): (bool, &str),
+    look: Look<'_>,
     state: &mut ComponentState,
 ) -> ViewResponse {
+    let Look {
+        mono,
+        placeholder,
+        rows,
+    } = look;
     let mut out = ViewResponse::default();
     let id = cx.id.with("edit");
     let typing = ui.memory(|memory| memory.has_focus(id));
@@ -438,7 +446,7 @@ fn edit(
     // In a slot of its own, the editor is the slot's height.
     let response = match cx.fill {
         true => controls::text_area_filling(ui, id, placeholder, &mut text),
-        false => controls::text_field(ui, id, "", placeholder, true, &mut text),
+        false => controls::text_area(ui, id, ("", placeholder), rows, &mut text),
     };
     if response.changed() {
         if state.get("draft").is_none() {
@@ -466,6 +474,16 @@ fn edit(
         }),
     }
     out
+}
+
+/// How the box a document is written in looks.
+struct Look<'a> {
+    /// Whether it is written in mono.
+    mono: bool,
+    /// What it says while it is empty.
+    placeholder: &'a str,
+    /// How tall it is, where it has no pane of its own to fill.
+    rows: Rows,
 }
 
 /// Source in mono, on the inset background, wrapped to the room.
@@ -670,7 +688,7 @@ fn job(
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
     for span in spans {
-        let mut format = TextFormat::simple(font.clone(), theme.text);
+        let mut format = egui::TextFormat::simple(font.clone(), theme.text);
         let text = match span {
             Span::Code(code) => {
                 format.font_id = egui::FontId::monospace(font.size - 1.0);
@@ -698,7 +716,10 @@ fn job(
     job
 }
 
+pub mod formats;
 mod script;
+
+pub use formats::TextFormat;
 
 #[cfg(test)]
 mod tests;

@@ -1,19 +1,28 @@
 //! The components that show a value that is no text and no file. Each is
 //! a field of its item's form.
 
-use super::{ComponentInfo, FIELD_EMPTY, FORM, Group, Takes};
+use super::{ComponentInfo, FIELD_EMPTY, FORM, Group, OptionInfo, OptionKind, Takes};
+
+/// How a choice's values are offered.
+const AS: OptionInfo = OptionInfo {
+    name: "as",
+    about: "Whether its values are a row of segments to press, all in view, or a dropdown.",
+    kind: OptionKind::Choice,
+    choices: &["segmented", "dropdown"],
+    default: "segmented for up to four values, a dropdown for more",
+};
 
 /// The value components.
 pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "choice",
         group: Group::Piece,
-        shows: "One of a fixed set of values, as a dropdown.",
+        shows: "One of a fixed set of values: a row of segments for a few, a dropdown for more.",
         takes: &[Takes::Choice],
         use_for: "A status, a category, a type.",
         not_for: "Several values at once (tags).",
-        empty: FIELD_EMPTY,
-        options: &[],
+        empty: "Its values with none picked.",
+        options: &[AS],
         edits: true,
         draws: FORM,
     },
@@ -116,7 +125,7 @@ pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "data",
         group: Group::Piece,
-        shows: "A structured value, shown as it is.",
+        shows: "A structured value, read as a tree that opens level by level.",
         takes: &[Takes::Data],
         use_for: "A value no other component edits.",
         not_for: "Anything a person edits by hand.",

@@ -284,6 +284,13 @@ pub fn check(data: &DataType, shown: &Shown) -> Result<(), String> {
                 ),
             });
         };
+        if option.kind == OptionKind::Range && !is_range(value) {
+            return Err(format!(
+                "{}'s {name} is a least and a most whole number, each 1 or more, such as \
+                 {{\"min\": 3, \"max\": 12}}",
+                info.id
+            ));
+        }
         let fits = option.choices.is_empty()
             || value
                 .as_str()
@@ -297,6 +304,24 @@ pub fn check(data: &DataType, shown: &Shown) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether `value` is a range: an object with `min`, `max` or both, each
+/// a whole number of 1 or more, the least no more than the most.
+fn is_range(value: &Value) -> bool {
+    let Some(range) = value.as_object().filter(|range| !range.is_empty()) else {
+        return false;
+    };
+    let ends = ["min", "max"].map(|end| range.get(end).map(Value::as_u64));
+    let whole = ends
+        .iter()
+        .all(|end| *end != Some(None) && *end != Some(Some(0)));
+    let known = range.keys().all(|key| key == "min" || key == "max");
+    let ordered = match ends {
+        [Some(least), Some(most)] => least <= most,
+        _ => true,
+    };
+    whole && known && ordered
 }
 
 /// One component as a model reads it: what it shows and is for on a line,
