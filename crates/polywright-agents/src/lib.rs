@@ -240,7 +240,9 @@ pub const MEDIA_INPUT: &str = "media";
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {
     let specialists = specialists::all();
-    let ids: Vec<&str> = specialists.iter().map(|s| s.id.as_str()).collect();
+    // The panel designer is no longer dispatched: panels are arrangements.
+    let ids = specialists.iter().map(|s| s.id.as_str());
+    let ids: Vec<&str> = ids.filter(|id| *id != PANEL_DESIGNER_ID).collect();
     let project_agent = AgentDefinition {
         id: PROJECT_AGENT_ID.to_string(),
         name: "Project Agent".to_string(),
@@ -274,5 +276,6 @@ pub fn catalog() -> AgentCatalog {
         job_deriver: setup::job_deriver(),
         model_designer: model::model_designer(),
         panel_builder: panel_builder::panel_builder(),
+        legacy_panels: false,
     }
 }

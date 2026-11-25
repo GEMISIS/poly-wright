@@ -147,9 +147,10 @@ pub(crate) const NO_JOBS: &str = "The job deriver didn't hand back the project's
 
 impl Service {
     /// Whether projects are set up through their jobs: the catalog has a
-    /// job deriver.
+    /// job deriver, and still makes panels the retired way
+    /// ([`crate::retired_panels`]).
     pub(crate) fn jobs_first(&self) -> bool {
-        !self.catalog.job_deriver.graph.is_null()
+        self.legacy_panels() && !self.catalog.job_deriver.graph.is_null()
     }
 
     /// Show the steps setting up through the jobs adds, pending.

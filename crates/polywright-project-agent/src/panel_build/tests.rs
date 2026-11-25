@@ -687,3 +687,31 @@ fn every_region_the_builder_reads_for_a_sample_project() {
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.builder_context(&build, None).is_err());
 }
+
+#[test]
+fn a_listed_panel_that_cannot_start_is_said_with_why() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let unit = rig.unit();
+    let panels = [polywright_backend::tools::ProposedPanel {
+        id: " board ".to_owned(),
+        title: "Board".to_owned(),
+        request: "Every shot by its location".to_owned(),
+    }];
+    unit.rig.store.fail.set("load_kinds");
+    let home = polywright_core::ConversationId("conv_home".to_owned());
+    let said = unit.service.build_listed(&home, &panels);
+    assert!(
+        said.starts_with(
+            "These panels could not be started, and nothing was made of them:\n- Board \
+             (board): PolyWright couldn't read this project's kinds"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("each can be asked for again with set_panel and a `request`."),
+        "{said}"
+    );
+    assert!(!said.contains("being arranged"), "{said}");
+    assert!(unit.rig.backend.started().is_empty());
+}

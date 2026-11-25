@@ -75,6 +75,8 @@ impl Service {
             return None;
         }
         tracing::info!(project = %self.project.name, "picking setting up back up");
+        // One begun through its jobs is carried on without them.
+        record.jobs_first = record.jobs_first && self.legacy_panels();
         self.begin_record(record);
         self.agents_left_designing();
         let record = self.creation_record().unwrap_or_default();

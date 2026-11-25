@@ -42,3 +42,67 @@ fn a_moved_entity_keeps_what_it_carries() {
     );
     assert_eq!(found[0].moved([0, 0]), None);
 }
+
+/// The pond map as a part's grid, written back to `target`.
+fn grid(target: Target) -> Grid<'static> {
+    let map = map();
+    Grid {
+        item: None,
+        target,
+        entities: entities_of(&map),
+        places: vec!["start".into(), "fly".into(), "goal".into()],
+        cells: map.grid,
+        sheet: None,
+        note: None,
+    }
+}
+
+fn part() -> Target {
+    Target::Part {
+        item: "level/one".into(),
+        slot: "layout".into(),
+    }
+}
+
+fn entities(value: serde_json::Value) -> Option<Mutation> {
+    Some(Mutation::SetPartValue {
+        item: "level/one".into(),
+        slot: "layout".into(),
+        path: ENTITIES.into(),
+        value,
+    })
+}
+
+#[test]
+fn a_thing_is_placed_after_the_ones_there_are() {
+    let map = grid(part());
+    assert_eq!(
+        map.place_entity("fly", [1, 3]),
+        entities(json!([
+            {"kind": "start", "x": 0, "y": 0},
+            {"kind": "fly", "x": 2, "y": 0, "props": {"buzz": true}},
+            {"kind": "goal", "x": 3, "y": 0},
+            {"kind": "fly", "x": 3, "y": 1}
+        ]))
+    );
+    // Another kind may share a cell; the same kind is there already.
+    assert!(map.place_entity("goal", [0, 0]).is_some());
+    assert_eq!(map.place_entity("start", [0, 0]), None);
+    // A kind the spec doesn't name, and a cell off the map.
+    assert_eq!(map.place_entity("boss", [1, 1]), None);
+    assert_eq!(map.place_entity("fly", [1, 4]), None);
+    assert_eq!(map.place_entity("fly", [3, 0]), None);
+    // A grid that is no part has nowhere to keep it.
+    assert_eq!(grid(Target::Nowhere).place_entity("fly", [1, 3]), None);
+}
+
+#[test]
+fn what_stands_on_the_cells_is_taken_off_together() {
+    let map = grid(part());
+    assert_eq!(
+        map.remove_entities(&[[0, 2], [0, 3], [2, 2]]),
+        entities(json!([{"kind": "start", "x": 0, "y": 0}]))
+    );
+    assert_eq!(map.remove_entities(&[[1, 1]]), None);
+    assert_eq!(map.remove_entities(&[]), None);
+}

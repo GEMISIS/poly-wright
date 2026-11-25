@@ -54,7 +54,7 @@ fn structure() -> Value {
         "summary": "A platformer with one slime to start.",
         "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}},
                   {"kind": "enemy", "item": "ghost", "fields": {"title": "Ghost", "hp": "lots"}}],
-        "panels": [{"id": "bestiary", "title": "Bestiary", "what": "browse every enemy with its sprite"}],
+        "panels": [{"id": "bestiary", "title": "Bestiary", "request": "browse every enemy with its sprite"}],
         "tasks": [
             {"title": "Draw the slime", "what": "its 64x64 sprite", "specialist": "coder"},
             {"title": "Lay out level one", "what": "a short level with the slime"}
@@ -376,9 +376,9 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     assert!(
         proposal.prompt.contains("- enemy/slime: Slime")
             && proposal.prompt.ends_with(
-                "Accepting saves the items (empty, for you and the agents to fill), drafts \
-                 the panels for you to look at before any is built and lists the tasks for \
-                 you to start one by one. Nothing runs until you ask."
+                "Accepting saves the items (empty, for you and the agents to fill), has \
+                 each panel arranged now (it shows here when it is made) and lists the tasks \
+                 for you to start one by one. Nothing else runs until you ask."
             ),
         "{}",
         proposal.prompt
@@ -412,23 +412,25 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         question: again.id,
         answer: Answer::Option(0),
     });
-    // Accepted: the item is saved, empty but for its fields; the panels
-    // are proposed as a set, none built; the tasks are listed, not started.
-    let listed = h.next("the panels, proposed", &|e| {
-        matches!(e, Event::Proposal(polywright_core::worker::ProposalEvent::Listed(proposals)) if !proposals.is_empty())
+    // Accepted: the item is saved, empty but for its fields; the panel
+    // builder is started on the panel, with its request, the id and the
+    // title it was promised; the tasks are listed, not started. No
+    // proposal is opened for it.
+    let build = h.task_started();
+    let request = started(&h, &build);
+    assert_eq!(request.specialist, polywright_agents::PANEL_BUILDER_ID);
+    let asked = request.context.iter().find(|(name, _)| name == "request");
+    assert_eq!(
+        asked.map(|(_, text)| text.as_str()),
+        Some(
+            "browse every enemy with its sprite\n\nCall the panel \"Bestiary\", with the id \
+             `bestiary`."
+        )
+    );
+    let opened = h.all().into_iter().any(|event| {
+        matches!(event, Event::Proposal(polywright_core::worker::ProposalEvent::Listed(proposals)) if !proposals.is_empty())
     });
-    let Event::Proposal(polywright_core::worker::ProposalEvent::Listed(proposals)) = listed else {
-        unreachable!()
-    };
-    assert_eq!(proposals.len(), 1);
-    let set = &proposals[0];
-    assert!(set.set && set.brief.is_none());
-    assert_eq!(set.origin.as_ref(), Some(&home));
-    assert_eq!(set.words, "A frog platformer; start with one slime enemy.");
-    let kept = crate::proposals::Proposals::new(&h.rig.project.root);
-    let passed = kept.passed(&set.id).unwrap();
-    assert!(passed.contains("- Bestiary (bestiary):"), "{passed}");
-    assert!(passed.contains("enemy/slime"), "{passed}");
+    assert!(!opened, "no proposal window");
     let slime = h
         .rig
         .store
@@ -473,7 +475,7 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         "{told}"
     );
     assert!(
-        told.contains("The panels bestiary are proposed together, in a window of their own"),
+        told.contains("The panels bestiary are being arranged now by the panel builder"),
         "{told}"
     );
     assert!(
@@ -494,13 +496,27 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     assert_eq!(
         started_now.iter().filter(|s| *s == PANEL_DESIGNER).count(),
         1,
-        "the starting panels only: the first step's are proposed, not built: {started_now:?}"
+        "the starting panels only: the first step's are arranged by the builder: {started_now:?}"
     );
+    // Its arrangement becomes the panel, under the id it was promised
+    // whatever the answer calls it, and shows in the conversation.
+    let answer = json!({
+        "id": "enemies", "title": "Bestiary", "layout": "columns",
+        "areas": [{"list": "enemy"}, {"item": "enemy"}]
+    });
+    crate::tests::designer::finish(&h, &build, TaskStatus::Succeeded, &answer.to_string());
+    let made = h.message("the panel's card", &|content| {
+        matches!(content, MessageContent::PanelMade(_))
+    });
+    let MessageContent::PanelMade(made) = made.content else {
+        unreachable!()
+    };
+    assert_eq!((made.panel.as_str(), made.changed), ("bestiary", false));
     h.stop();
 }
 
 #[test]
-fn a_structure_s_panels_are_proposed_with_no_designer_and_its_items_saved() {
+fn a_structure_s_panels_are_arranged_with_no_designer_and_its_items_saved() {
     let mut without_tasks = structure();
     without_tasks["tasks"] = json!([]);
     let (mut h, home) = set_up(
@@ -530,9 +546,10 @@ fn a_structure_s_panels_are_proposed_with_no_designer_and_its_items_saved() {
     assert_eq!(own_items(&h), ["enemy/slime"]);
     let told = result_for(&h, "s");
     assert!(
-        told.contains("The panels bestiary are proposed together"),
+        told.contains("The panels bestiary are being arranged now"),
         "{told}"
     );
+    assert!(!told.contains("could not be started"), "{told}");
     assert!(
         !told.contains("listed for the user"),
         "no tasks were proposed"

@@ -8,19 +8,26 @@ A long text is shown by one of:
   Option language: The language it is written in, which it is colored by; text for none of these. One of: text, bash, c, cpp, csharp, css, diff, gdscript, go, haskell, html, java, javascript, json, lua, makefile, markdown, php, python, ruby, rust, sql, xml, yaml.
 - text.diagram: A flowchart drawn from Mermaid text, with its source to write. Use for: A text piece that holds a Mermaid diagram. Not for: Any text that is not a Mermaid diagram.
 A image file is shown by one of:
-- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- image: One picture, with zoom and pan built in. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+  Option edit: Whether a person paints on the picture in place: pencil, eraser and fill, in layers, saved as a new version of its file. Off unless set to true. true or false.
+  Option select: Whether a person drags out a part of it (a rectangle of the picture), which the agent that makes the piece is then asked to work on alone. Off unless set to true. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.
 A image file held to sprite_animation@1 is shown by one of:
 - image.frames: A picture cut into frames: its sheet as it is, each frame's cell outlined, over the frames played, with a tab for each state. A cell clicked on the sheet plays its state. Use for: A picture that moves: a sprite sheet, an animation's frames. Not for: A single still picture (image).
   Option show: What of it is shown: the frames played, the sheet as it is, or both. One of: play, sheet, both.
-- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- image: One picture, with zoom and pan built in. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+  Option edit: Whether a person paints on the picture in place: pencil, eraser and fill, in layers, saved as a new version of its file. Off unless set to true. true or false.
+  Option select: Whether a person drags out a part of it (a rectangle of the picture), which the agent that makes the piece is then asked to work on alone. Off unless set to true. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.
 A image file held to tile_sheet@1 is shown by one of:
 - image.tiles: A picture cut into named tiles: each tile's own picture over its name, with how many there are and their size. A click picks one. Use for: A sheet of separate small pictures picked one at a time: a tile set, an icon set. Not for: A single picture (image).
-- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- image: One picture, with zoom and pan built in. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+  Option edit: Whether a person paints on the picture in place: pencil, eraser and fill, in layers, saved as a new version of its file. Off unless set to true. true or false.
+  Option select: Whether a person drags out a part of it (a rectangle of the picture), which the agent that makes the piece is then asked to work on alone. Off unless set to true. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.
 A application file held to tile_map@1 is shown by one of:
-- grid: A grid of cells drawn from a tile sheet. Use for: A map laid out in cells: a level, a board, a floor plan in tiles. Not for: A picture (image).
+- grid: A grid of cells drawn from a tile sheet, with what is placed on it as markers. Use for: A map laid out in cells: a level, a board, a floor plan in tiles. Not for: A picture (image).
+  Option paint: Whether a person changes the map in place: paints its cells with the linked tile set's tiles, and places, moves and takes off the things its spec names. On unless set to false. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.
 A CSV file is shown by one of:
 - table.file: A CSV or TSV file as a table of its rows, and its number columns as a chart. Use for: Rows of data kept in a file: measurements, a price list, an export from another program. Not for: A spreadsheet in another format, which opens in its own app (file); a few rows typed by hand (rows).
@@ -31,8 +38,10 @@ A PDF file is shown by one of:
 - document: A PDF to read, a page at a time, with its page count and a button that opens it in its own app. Use for: A paged document read as it was laid out: a paper, a report, a contract, a printed score. Not for: Text written and edited in the project (text.doc); a document in another format, which opens in its own app (file).
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.
 A audio file is shown by one of:
-- audio: A sound as a waveform, with play, step and scrub. Use for: Any sound: music, speech, an effect, a recording. Not for: A file that is not a sound (file).
+- audio: A sound as a waveform. Play, pause, step and scrub are part of it: nothing turns them on. Use for: Any sound: music, speech, an effect, a recording. Not for: A file that is not a sound (file).
+  Option select: Whether a person drags out a part of it (a stretch of its time), which the agent that makes the piece is then asked to work on alone. Off unless set to true. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.
 A video file is shown by one of:
-- video: A clip with play and scrub. Use for: Any moving picture: footage, a render, a screen recording. Not for: A file that is not a video (file).
+- video: A clip. Play, pause and scrub are part of it: nothing turns them on. Use for: Any moving picture: footage, a render, a screen recording. Not for: A file that is not a video (file).
+  Option select: Whether a person drags out a part of it (a stretch of its time), which the agent that makes the piece is then asked to work on alone. Off unless set to true. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.

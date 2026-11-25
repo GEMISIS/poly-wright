@@ -32,7 +32,7 @@ mod stages;
 use dispatch::dispatch_specialist;
 use first_step::propose_structure;
 use jobs::run_job;
-use model::{edit_panel, find_items, merge_items, place_output};
+use model::{find_items, merge_items, place_output};
 use stages::stage_decls;
 
 /// `Door`, as serde writes it.
@@ -90,10 +90,8 @@ const FOCUS_HELP: &str = "What its work centres on, in plain words about the wor
     agent whose work goes wherever each task leads.";
 
 /// What `new_panels` on a dispatch means.
-const NEW_PANELS_HELP: &str = "Leave it out: PolyWright sets it for the panels a setup or an \
-    accepted structure starts. A new panel goes through propose_panel, and a panel_designer \
-    task that names one here is refused; an existing panel it may change is named by its id in \
-    the task.";
+const NEW_PANELS_HELP: &str = "Leave it out: nothing a dispatch starts makes a panel. A panel \
+    is made or changed with set_panel.";
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -134,12 +132,10 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         merge_items(),
         place_output(),
         read_panel(),
-        edit_panel(),
         panel_versions(),
         restore_panel(),
         report_bug(),
         propose_structure(),
-        proposal::propose_panel(),
         proposal::suggest_panel(),
     ]
 }
@@ -515,7 +511,7 @@ fn read_panel() -> ToolSpec {
     spec(
         READ_PANEL,
         "Read a panel as it is now: its version, its file and its assets (web/, transforms/, \
-         schemas/). To change it: a small change with edit_panel, a rework with propose_panel.",
+         schemas/). To change what it shows, call set_panel.",
         panel_id(),
     )
 }

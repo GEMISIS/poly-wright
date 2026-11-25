@@ -260,7 +260,7 @@ areas:
 const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
 title: Storyboard
 description: Pick a beat, write it, board its shots.
-arranged: 3
+arranged: 4
 layout:
   split:
     a:
@@ -752,7 +752,10 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
             .as_object()
             .unwrap()
     );
-    assert_eq!(map.controllers[0].param_str("label"), Some("Generate map"));
+    // It is painted where it is shown, pans and zooms, and its agent's
+    // button comes last.
+    assert_eq!(packs(map), ["ctl.tile_paint", "ctl.navigate", "ctl.invoke"]);
+    assert_eq!(map.controllers[2].param_str("label"), Some("Generate map"));
     assert_eq!(
         part(&spec, "level_form_2").props["fields"],
         json!(["tileset", "hard"])
@@ -2682,6 +2685,72 @@ fn a_chart_with_nothing_to_plot_says_which_pieces_would_do() {
             "areas[0]: `sample` has no piece `when` for a chart's x axis; its short pieces are \
              weight",
             "areas[0]: `sample` has no piece `what`; `sample`'s number pieces are weight",
+        ]
+    );
+}
+
+#[test]
+fn a_piece_that_asks_to_be_edited_compiles_to_a_panel_that_validates() {
+    let art = shown_by(
+        file("art", &["image/png"], ""),
+        "image",
+        json!({"edit": true}),
+    );
+    let map = shown_by(
+        file("map", &["application/json"], "tile_map@1"),
+        "grid",
+        json!({"paint": false}),
+    );
+    let model = ArrangeModel {
+        kinds: vec![kind("card", "Card", vec![text("name"), art, map])],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    assert_eq!(
+        packs(part(&spec, "card_art")),
+        ["ctl.pixel_edit", "ctl.navigate"]
+    );
+    assert_eq!(packs(part(&spec, "card_map")), ["ctl.navigate"]);
+}
+
+#[test]
+fn a_piece_whose_part_is_dragged_out_compiles_to_a_panel_that_validates() {
+    let select = json!({"select": true});
+    let art = shown_by(file("art", &["image/png"], ""), "image", select.clone());
+    let sound = shown_by(file("sound", &["audio/wav"], ""), "audio", select.clone());
+    let clip = shown_by(file("clip", &["video/mp4"], ""), "video", select);
+    let model = ArrangeModel {
+        kinds: vec![kind("card", "Card", vec![text("name"), art, sound, clip])],
+        agents: vec![agent(
+            "maker",
+            "Maker",
+            &[("card", "art"), ("card", "sound"), ("card", "clip")],
+        )],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    assert_eq!(
+        packs(part(&spec, "card_art")),
+        ["ctl.select_region", "ctl.navigate", "ctl.invoke"]
+    );
+    assert_eq!(
+        packs(part(&spec, "card_sound")),
+        ["ctl.select_region", "ctl.transport", "ctl.invoke"]
+    );
+    assert_eq!(
+        packs(part(&spec, "card_clip")),
+        ["ctl.select_region", "ctl.transport", "ctl.invoke"]
+    );
+    let slices: Vec<Option<&str>> = ["card_art", "card_sound", "card_clip"]
+        .iter()
+        .map(|slot| part(&spec, slot).controllers[2].param_str("slice"))
+        .collect();
+    assert_eq!(
+        slices,
+        [
+            Some("$card_art_part"),
+            Some("$card_sound_part"),
+            Some("$card_clip_part")
         ]
     );
 }

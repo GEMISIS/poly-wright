@@ -78,7 +78,8 @@ impl Service {
 pub(crate) fn panel_text(id: &str, state: &PanelState, budget: usize) -> String {
     let mut text = panel_body(id, state, budget);
     text.push_str(&format!(
-        "\nTo change it, dispatch the `panel_designer` and name the panel \"{id}\" in the task."
+        "\nTo change what it shows, call set_panel with `panel` \"{id}\": write its arrangement, \
+         or give a `request` for the panel builder."
     ));
     text
 }

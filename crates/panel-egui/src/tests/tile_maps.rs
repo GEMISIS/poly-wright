@@ -585,3 +585,48 @@ fn a_wide_map_alone_in_its_pane_sits_in_the_middle_of_a_well_that_fills_it() {
     let button = harness.get_by_role_and_label(Role::Button, "Fit").rect();
     assert!(button.bottom() <= size.y, "Fit at {button:?}");
 }
+
+#[test]
+fn a_thing_is_placed_from_the_palette_and_taken_off_with_erase() {
+    let mut harness = harness_of(LEVELS, host());
+    // The palette offers each kind the map's spec names, after the tiles.
+    for kind in ["Place start", "Place fly", "Place goal"] {
+        assert!(harness.query_by_label(kind).is_some(), "{kind}");
+    }
+    harness.get_by_label("Place fly").click();
+    harness.run_ok();
+    let state = harness.state().view.view_state();
+    assert_eq!(
+        state.components["map/ctl.tile_paint"]["tile"],
+        json!("place:fly")
+    );
+    assert_eq!(state.components["map"]["tool"], json!("paint"));
+    assert_eq!(state.components["map"]["ink"], Value::Null);
+    changes(&mut harness);
+    let at = cell(&harness, [1.0, 1.0]);
+    tap(&mut harness, at);
+    let mut placed = pond_map()["entities"].as_array().unwrap().clone();
+    placed.push(json!({"kind": "fly", "x": 1, "y": 1}));
+    assert_eq!(
+        changes(&mut harness),
+        on_grid("/entities", Value::Array(placed))
+    );
+    // Erase on a cell with a thing on it takes the thing off.
+    harness.get_by_label("Erase").click();
+    harness.run_ok();
+    let at = cell(&harness, [0.0, 3.0]);
+    tap(&mut harness, at);
+    assert_eq!(
+        changes(&mut harness),
+        on_grid(
+            "/entities",
+            json!([
+                {"kind": "start", "x": 0, "y": 0},
+                {"kind": "fly", "x": 2, "y": 0, "props": {"buzz": true}}
+            ])
+        )
+    );
+    // A map looked at only offers none.
+    let harness = harness_of(LEVEL_CHECK, host());
+    assert!(harness.query_by_label("Place fly").is_none());
+}

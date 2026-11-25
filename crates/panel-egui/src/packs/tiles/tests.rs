@@ -436,3 +436,65 @@ fn a_press_of_the_views_fix_starts_the_map_over() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_kind_in_hand_is_placed_and_erase_takes_things_off_before_tiles() {
+    let slice = pond(Some(pond_map()), EditPolicy::Authored);
+    let on_part = || (json!({}), json!({"part": LAYOUT}));
+    let placed = |more: Value| {
+        let mut all = pond_map()["entities"].as_array().unwrap().clone();
+        all.extend(more.as_array().unwrap().clone());
+        part("/entities", Value::Array(all))
+    };
+    // A press puts one on its cell; a drag, on the cell it ends on.
+    let out = handle(
+        &slice,
+        &mut hand(json!("place:fly")),
+        &cells(&[[1, 1]]),
+        on_part(),
+    );
+    assert_eq!(
+        out.mutations,
+        [placed(json!([{"kind": "fly", "x": 1, "y": 1}]))]
+    );
+    let out = handle(
+        &slice,
+        &mut hand(json!("place:goal")),
+        &cells(&[[1, 1], [2, 1], [2, 2]]),
+        on_part(),
+    );
+    assert_eq!(
+        out.mutations,
+        [placed(json!([{"kind": "goal", "x": 2, "y": 2}]))]
+    );
+    // One of its kind stands there already, and a kind the spec lacks.
+    let again = handle(
+        &slice,
+        &mut hand(json!("place:start")),
+        &cells(&[[0, 0]]),
+        on_part(),
+    );
+    assert!(again.is_empty());
+    let unknown = handle(
+        &slice,
+        &mut hand(json!("place:boss")),
+        &cells(&[[1, 1]]),
+        on_part(),
+    );
+    assert!(unknown.is_empty());
+    // Erase over a thing takes it off and leaves the tile under it.
+    let out = handle(
+        &slice,
+        &mut hand(json!("erase")),
+        &cells(&[[0, 2]]),
+        on_part(),
+    );
+    assert_eq!(
+        out.mutations,
+        [part(
+            "/entities",
+            json!([{"kind": "start", "x": 0, "y": 0}, {"kind": "goal", "x": 3, "y": 0}])
+        )]
+    );
+    assert_eq!(place_label("spawn_point"), "Place spawn point");
+}

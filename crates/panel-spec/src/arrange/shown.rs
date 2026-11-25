@@ -141,7 +141,7 @@ const DOCUMENT: Surface = Surface {
 const GRID: Surface = Surface {
     view: "view.tile_grid",
     takes: Takes::MapFile,
-    packs: &[],
+    packs: &["ctl.navigate"],
     defaults: &[],
 };
 

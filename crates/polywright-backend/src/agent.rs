@@ -99,6 +99,15 @@ pub struct AgentCatalog {
     /// itself: the Project Agent's `set_panel` with a `request` starts it,
     /// and so does a person asking for a panel.
     pub panel_builder: SpecialistDefinition,
+    /// Whether the retired way of making panels still runs: the proposal
+    /// window and its Panel Proposer, the panel designer (dispatched, or
+    /// started by setting a project up through its jobs and the gap
+    /// review, or by an offer to update the panels). No catalog PolyWright
+    /// ships sets it: panels are arrangements, made by `set_panel`, the
+    /// panel builder and each kind's own panel. It is here only so the
+    /// retired code keeps its tests until that code is deleted, and goes
+    /// with it.
+    pub legacy_panels: bool,
 }
 
 impl AgentCatalog {
@@ -248,6 +257,7 @@ mod tests {
             job_deriver: specialist("job-deriver", true),
             model_designer: specialist("model-designer", true),
             panel_builder: specialist("panel-builder", true),
+            legacy_panels: false,
         }
     }
 

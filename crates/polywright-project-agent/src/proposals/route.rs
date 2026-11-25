@@ -66,6 +66,9 @@ impl Service {
         if args.specialist != polywright_agents::PANEL_DESIGNER_ID {
             return Ok(args);
         }
+        if !self.legacy_panels() {
+            return Err(crate::retired_panels::DESIGNER_GONE.to_owned());
+        }
         let mut texts = vec![args.title.as_str(), args.task.as_str()];
         texts.extend(args.constraints.iter().map(String::as_str));
         let names = !self.designer_scope(&texts).panels.is_empty();

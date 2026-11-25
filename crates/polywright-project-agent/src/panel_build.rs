@@ -2,11 +2,13 @@
 //! project and a request, and answers with one arrangement
 //! ([`panel_spec::arrange`]), which is compiled and kept here.
 //!
-//! Two things start it, each somebody's ask: the Project Agent's
+//! Three things start it, each somebody's ask: the Project Agent's
 //! `set_panel` with a `request` ([`Service::set_panel_call`]), whose call
-//! waits for the panel, and a person asking for a panel
-//! ([`Asker::User`]), who gets the task's card and the panel. Nothing
-//! here starts on its own.
+//! waits for the panel; a person asking for a panel ([`Asker::User`]),
+//! who gets the task's card and the panel; and a person accepting a
+//! structure that lists panels ([`Service::build_listed`]), which starts
+//! one run for each, side by side, once its kinds are made. Nothing here
+//! starts on its own.
 //!
 //! ```text
 //! request ─▶ panel builder ─▶ arrangement ─▶ compile ─┬─ fits ─▶ kept, listed, said
@@ -48,7 +50,7 @@ use panel_spec::arrange::context::{
 };
 use panel_spec::arrange::{self, ArrangeModel, Arrangement};
 use polywright_agents::panel_builder::{AGENTS, CURRENT, KINDS, PANELS, PROBLEMS, REQUEST};
-use polywright_backend::tools::SetPanelArgs;
+use polywright_backend::tools::{ProposedPanel, SetPanelArgs};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::kind::KindId;
 use polywright_core::panel_versions::ChangedBy;
@@ -103,6 +105,10 @@ pub(crate) struct PanelBuild {
     pub(crate) request: String,
     /// The panel to change, by id; `None` for a new panel.
     pub(crate) panel: Option<String>,
+    /// The id a new panel was promised, when its asker named one (a
+    /// structure lists each panel by id): it takes that id, or the nearest
+    /// one free, whatever the answer says.
+    pub(crate) named: Option<String>,
     /// What the change is, for the panel's version; empty when not said.
     pub(crate) summary: String,
     /// Whether this is the second try, started with the first's problems.
@@ -117,6 +123,7 @@ impl PanelBuild {
         Self {
             request: request.trim().to_owned(),
             panel: panel.filter(|panel| !panel.trim().is_empty()),
+            named: None,
             summary: String::new(),
             second: false,
             asker,
@@ -225,6 +232,51 @@ impl Service {
         if let Err(why) = started {
             self.refuse_with(NoticeLevel::Warning, subject, why);
         }
+    }
+
+    /// The user accepted a structure that lists `panels`: start the
+    /// builder on each, side by side, in the conversation `id` they
+    /// accepted it in, each run's card and then its panel showing there.
+    /// What the Project Agent is told of it: which are on their way, and
+    /// for each that couldn't start, why.
+    pub(crate) fn build_listed(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        panels: &[ProposedPanel],
+    ) -> String {
+        let (mut started, mut refused) = (Vec::new(), Vec::new());
+        for panel in panels {
+            let (panel_id, title) = (panel.id.trim(), panel.title.trim());
+            let request = format!(
+                "{}\n\nCall the panel \"{title}\", with the id `{panel_id}`.",
+                panel.request.trim()
+            );
+            let mut build = PanelBuild::new(&request, None, Asker::User);
+            build.named = Some(panel_id.to_owned());
+            match self.build_panel(id, USER_CALL, build) {
+                Ok(_) => started.push(panel_id),
+                Err(why) => refused.push(format!("- {title} ({panel_id}): {why}")),
+            }
+        }
+        let mut said = Vec::new();
+        if !started.is_empty() {
+            said.push(format!(
+                "The panels {} are being arranged now by the panel builder, each on a task of \
+                 its own. Each shows in this conversation when it is made, or says there what \
+                 kept it from being made. Say they are on their way, and write none of them \
+                 with set_panel in this turn.",
+                started.join(", ")
+            ));
+        }
+        if !refused.is_empty() {
+            said.push(format!(
+                "These panels could not be started, and nothing was made of them:\n{}\nTell \
+                 the user which and why. Once that is settled, each can be asked for again \
+                 with set_panel and a `request`.",
+                refused.join("\n")
+            ));
+        }
+        said.join("\n")
     }
 
     /// Whether the project has the panel `id`.
@@ -407,10 +459,12 @@ impl Service {
             }
         };
         // A changed panel keeps its id whatever the answer says, and a
-        // new one never takes a panel's place.
-        arrangement.id = match &build.panel {
-            Some(panel) => panel.clone(),
-            None => self.free_id(&arrangement.id),
+        // new one never takes a panel's place: it has the id it was
+        // promised, else the answer's, or the nearest one free.
+        arrangement.id = match (&build.panel, &build.named) {
+            (Some(panel), _) => panel.clone(),
+            (None, Some(named)) => self.free_id(named),
+            (None, None) => self.free_id(&arrangement.id),
         };
         let model = match self.arrange_model() {
             Ok(model) => model,

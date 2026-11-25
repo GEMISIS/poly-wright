@@ -75,8 +75,9 @@ impl Service {
             .map_err(|why| format!("{why} The `commands` context lists the jobs there are."))?;
         let Some(panel) = self.panel_running(key) else {
             return Err(format!(
-                "No panel has a Run button for {key} (“{}”), so nothing was started. Attach \
-                 its button to a panel with edit_panel first if the user wants it.",
+                "No panel has a Run button for {key} (“{}”), so nothing was started. Put \
+                 its button on a panel with set_panel first (an `action` area with the \
+                 command's id) if the user wants it.",
                 spec.label()
             ));
         };

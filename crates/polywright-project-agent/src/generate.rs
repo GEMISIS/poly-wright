@@ -180,6 +180,11 @@ impl Service {
     /// opened it is withheld, and keeps waiting too: the user's continue
     /// starts it ([`crate::setup_pause`]).
     pub(crate) fn start_designer(self: &Arc<Self>, id: &ConversationId) {
+        // No designer makes a setup's panels any more: each kind gets its
+        // own ([`crate::retired_panels`]).
+        if !self.legacy_panels() {
+            return self.own_panels(id);
+        }
         let waiting = {
             let mut state = self.state();
             let generation = conversation(&mut state, id).generation.as_ref();

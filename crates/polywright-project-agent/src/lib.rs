@@ -151,6 +151,7 @@ mod resolve;
 mod restart;
 mod resume;
 mod retired;
+mod retired_panels;
 mod reviews;
 mod roles_first;
 mod roots;

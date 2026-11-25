@@ -126,8 +126,7 @@ fn the_panel_block_says_a_panel_s_version_and_what_is_wrong_with_a_broken_one() 
     assert_eq!(
         block(&requests[1], "origin"),
         "The user is asking from the panel \"broken\", whose file, \
-         .polywright/local/panels/broken.yaml, has an error: not a panel file: EOF\nTo fix it, \
-         dispatch the `panel_designer` and name the panel \"broken\" in the task."
+         .polywright/local/panels/broken.yaml, has an error: not a panel file: EOF\nTo fix it, call set_panel with `panel` \"broken\" and a `request` saying what it should show: the panel builder arranges it anew."
     );
     h.stop();
 }

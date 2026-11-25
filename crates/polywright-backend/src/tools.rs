@@ -86,7 +86,8 @@ pub struct ProposeStructureArgs {
     /// The items to make first, in order.
     #[serde(default)]
     pub items: Vec<ProposedItem>,
-    /// The panels the user will work in, one per tool or editor.
+    /// The panels to arrange beyond each kind's own: one that shows kinds
+    /// together, or one kind arranged another way.
     #[serde(default)]
     pub panels: Vec<ProposedPanel>,
     /// The first tasks, in the order they should run. They are listed for
@@ -119,8 +120,11 @@ pub struct ProposedPanel {
     pub id: String,
     /// Its title.
     pub title: String,
-    /// What it shows and edits, and which items or kinds it binds to.
-    pub what: String,
+    /// What it is for, in plain words: what it shows and what the user
+    /// does there. The panel builder arranges the panel from it. Read
+    /// from `what` too, as a proposal kept before it was a request has it.
+    #[serde(alias = "what")]
+    pub request: String,
 }
 
 /// One task a structure lists for the user to start.

@@ -1532,6 +1532,17 @@ pub(crate) fn catalog() -> AgentCatalog {
         },
         // A stand-in: a launch is checked against the graph it ships with.
         panel_builder: specialist(polywright_agents::PANEL_BUILDER_ID, true),
+        // The retired panel path keeps its tests until it is deleted;
+        // what PolyWright ships is tested with it off ([`shipped`]).
+        legacy_panels: true,
+    }
+}
+
+/// [`catalog`] as PolyWright ships one: the retired panel path off.
+pub(crate) fn shipped() -> AgentCatalog {
+    AgentCatalog {
+        legacy_panels: false,
+        ..catalog()
     }
 }
 

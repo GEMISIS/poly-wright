@@ -106,6 +106,7 @@ pub mod context;
 pub mod decision;
 mod described;
 mod shown;
+mod tools;
 
 use std::fmt;
 
