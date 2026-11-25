@@ -25,7 +25,7 @@ use polywright_core::{Event, TaskId, blueprints};
 use polywright_testkit::wait_until;
 use serde_json::{Value, json};
 
-use super::designer::running_in;
+use super::following::running_in;
 use super::kinds::*;
 use super::media_lands::{ended, passed, timed_sound_of};
 use super::support::*;
@@ -277,7 +277,7 @@ fn a_hooked_agent_starts_its_block_by_name_with_typed_inputs_and_lands_its_artif
             Some("character/mira: its sheet")
         )
     );
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     assert_eq!(
         record.runs_as,
         Some(blueprints::by_name_words(IMAGE_BLOCK, &block.digest))
@@ -546,7 +546,7 @@ pub(crate) fn wait_continued(h: &Harness, count: usize) -> Vec<(String, Option<S
 /// continuations.
 fn running_again(h: &Harness, task: &TaskId, count: u32) -> TaskRecord {
     let find = || {
-        let record = super::designer::record(h, task);
+        let record = super::following::record(h, task);
         let hooked = record.landing.as_ref().and_then(|l| l.hookup.clone());
         let going = !record.status.is_terminal();
         (going && hooked.is_some_and(|hooked| hooked.continued == count)).then_some(record)
@@ -582,7 +582,7 @@ fn an_installed_blueprint_starts_pinned_with_only_the_inputs_it_declares() {
         (&request.constraints, &request.acceptance),
         (&Vec::new(), &Vec::new())
     );
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     assert_eq!(
         record.runs_as,
         Some(blueprints::by_name_words("sound-maker", &maker.digest))
@@ -857,7 +857,7 @@ fn an_agent_saved_whole_runs_as_before_beside_a_hooked_up_one() {
     assert_eq!(request.inputs, Vec::new());
     assert!(request.context.iter().any(|(name, _)| name == "project"));
     assert_eq!(request.graph["entry"], json!("brief"));
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     assert_eq!(record.landing.unwrap().hookup, None);
     // What it made lands by its type, as before.
     h.rig.backend.inner.on_run_file(Ok(wav(1.0)));
@@ -1257,7 +1257,7 @@ fn an_agent_whose_hookup_lands_nothing_only_answers() {
     let mut h = asked(rig);
     let task = h.task_started();
     h.rig.backend.started_task(&task);
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     let plan = record.landing.unwrap().items.unwrap();
     assert_eq!((plan.slot, plan.makes), (None, Vec::new()));
     finish(&h, &task, "run-s", "Listened: it loops cleanly.");

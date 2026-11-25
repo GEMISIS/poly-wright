@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::tests::animation::{animator, drawn};
-use crate::tests::designer::running_in;
+use crate::tests::following::running_in;
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 

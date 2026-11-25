@@ -24,8 +24,8 @@ fn graph() -> Value {
 fn names_are_namespaced_and_spelled_as_leviath_takes_them() {
     assert_eq!(blueprint_name("coder"), "polywright-coder");
     assert_eq!(
-        blueprint_name("panel_designer"),
-        "polywright-panel-designer"
+        blueprint_name("conflict_resolver"),
+        "polywright-conflict-resolver"
     );
     assert_eq!(
         blueprint_name("Agent Creator/2.0"),

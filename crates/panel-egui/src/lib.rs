@@ -27,8 +27,8 @@
 //!   ([`panel_spec::ViewState::playback`]), advanced by [`playback`].
 //!
 //! - [`cutoff::cut_off`] lists what the last frame drew smaller than it
-//!   holds (outside a collection scrolling its own rows), for tests, the
-//!   gallery and the designer's look step.
+//!   holds (outside a collection scrolling its own rows), for tests and
+//!   the gallery.
 //!
 //! Views never hold a store; packs never write one. Nothing here blocks:
 //! pictures come from the host as textures (uploaded through [`texture`],

@@ -5,7 +5,7 @@ use polywright_backend::ToolSpec;
 use polywright_backend::tools::{DISPATCH_SPECIALIST, MAX_STEPS};
 use serde_json::json;
 
-use super::{LIVE_VIEW_HELP, NEW_PANELS_HELP, installed, spec};
+use super::{LIVE_VIEW_HELP, installed, spec};
 
 /// `dispatch_specialist`, naming one of `specialists`.
 pub(super) fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
@@ -119,12 +119,6 @@ fn properties(specialists: &[&str]) -> serde_json::Value {
                     "description": "Only for the media-editor, and required for it: the one picture, sound or video it changes in place, by its path from the project root, such as \"art/cover.png\". Use it when the user asks to change what is there and keep the rest, an item's part included, whether or not an agent makes that part; making a part again, from its item's fields or new ones, is the work of the agent that makes it, with target and slot. Never the sheet of an animated part: the agent that makes the part changes it, with `animation` {\"change\": true}. Its changed file lands over it; when it is an item's part, that part is updated."
                 },
                 "inputs": installed::inputs(false),
-                "new_panels": {
-                    "type": "array",
-                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
-                    "maxItems": 6,
-                    "description": NEW_PANELS_HELP
-                },
                 "focus": {
                     "type": "string",
                     "description": "Optional: what this task centres on, in plain words about the work, such as \"the save dialog's layout\". Never folders or paths, and never a limit: the specialist still changes what the task needs elsewhere, and says why."

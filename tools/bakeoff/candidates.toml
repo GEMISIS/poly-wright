@@ -21,7 +21,8 @@ judge_order = [
 candidate_only = ["anthropic/claude-fable-5.1", "openai/gpt-6-astra"]
 
 [roles]
-# Well-defined coding: fix a failing test.
+# Well-defined work: fix a failing test, and arrange a panel as the panel
+# builder (a `defined` stage) does.
 defined = [
     "anthropic/claude-opus-5.5",
     "anthropic/claude-sonnet-5.5",
@@ -69,21 +70,6 @@ review = [
     "z-ai/glm-5.3-prime",
     "qwen/qwen3.8-max-prime",
     "meta/muse-wonder",
-]
-# Designing a panel spec over a project's items.
-design = [
-    "anthropic/claude-opus-5.5",
-    "anthropic/claude-sonnet-5.5",
-    "anthropic/claude-fable-5.1",
-    "openai/gpt-6.1-sol",
-    "openai/gpt-6.1-terra",
-    "openai/gpt-6-astra",
-    "google/gemini-4-argon",
-    "moonshotai/kimi-k3.1-pro",
-    "x-ai/grok-4.7",
-    "z-ai/glm-5.3-prime",
-    "qwen/qwen3.8-max-prime",
-    "meta/muse-spark-1.3",
 ]
 # Reading screenshots: image input only.
 vision = [

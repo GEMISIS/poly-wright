@@ -64,7 +64,6 @@ fn catalog() -> AgentCatalog {
         bug_filer: specialist("bug-filer"),
         conflict_resolver: specialist("conflict_resolver"),
         project_explorer: specialist("project-explorer"),
-        job_deriver: specialist("job-deriver"),
         model_designer: specialist("model-designer"),
         panel_builder: specialist("panel-builder"),
         agent_maker: specialist("agent-maker"),

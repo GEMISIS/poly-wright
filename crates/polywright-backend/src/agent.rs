@@ -79,11 +79,6 @@ pub struct AgentCatalog {
     /// catalog whose explorer has no graph (`null`) maps projects from
     /// PolyWright's scan alone.
     pub project_explorer: SpecialistDefinition,
-    /// The job deriver: lists the jobs that recur in a project, from the
-    /// project as it is, which its panels are planned from. Not
-    /// dispatchable itself. A catalog whose job deriver has no graph
-    /// (`null`) plans panels from the proposal alone.
-    pub job_deriver: SpecialistDefinition,
     /// The model designer: designs the project's kinds (each part's
     /// contract and spec) and reviews them against the request, before any
     /// agent, media or panel is made from them. Not dispatchable itself. A
@@ -112,12 +107,12 @@ impl AgentCatalog {
 
     /// The built-in specialists that run on a backend, each once: the
     /// dispatchable ones, then the agent creator, the provider scout, the
-    /// limit scout, the bug filer, the conflict resolver, the job deriver, the model
-    /// designer, the panel builder and the agent maker. A specialist with no graph (`null`) is left out, so is one
-    /// whose models are named for each task
-    /// ([`SpecialistDefinition::models_per_task`]), and so is
-    /// the project explorer, whose graph is sized to each project as it
-    /// starts, so it always runs inline.
+    /// limit scout, the bug filer, the conflict resolver, the model
+    /// designer, the panel builder and the agent maker. A specialist with no
+    /// graph (`null`) is left out, so is one whose models are named for each
+    /// task ([`SpecialistDefinition::models_per_task`]), and so is the
+    /// project explorer, whose graph is sized to each project as it starts,
+    /// so it always runs inline.
     pub fn built_ins(&self) -> Vec<&SpecialistDefinition> {
         let mut all: Vec<&SpecialistDefinition> = self.specialists.iter().collect();
         all.extend([
@@ -126,7 +121,6 @@ impl AgentCatalog {
             &self.limit_scout,
             &self.bug_filer,
             &self.conflict_resolver,
-            &self.job_deriver,
             &self.model_designer,
             &self.panel_builder,
             &self.agent_maker,
@@ -248,7 +242,6 @@ mod tests {
             bug_filer: specialist("bug-filer", true),
             conflict_resolver: specialist("conflict_resolver", false),
             project_explorer: specialist("project-explorer", true),
-            job_deriver: specialist("job-deriver", true),
             model_designer: specialist("model-designer", true),
             panel_builder: specialist("panel-builder", true),
             agent_maker: specialist("agent-maker", true),
@@ -283,7 +276,6 @@ mod tests {
         assert_eq!(catalog.specialist("bug-filer"), None);
         assert_eq!(catalog.conflict_resolver.id, "conflict_resolver");
         assert_eq!(catalog.specialist("conflict_resolver"), None);
-        assert_eq!(catalog.job_deriver.id, "job-deriver");
     }
 
     #[test]
@@ -325,7 +317,6 @@ mod tests {
                 "limit-scout",
                 "bug-filer",
                 "conflict_resolver",
-                "job-deriver",
                 "panel-builder",
                 "agent-maker",
             ]
@@ -337,7 +328,7 @@ mod tests {
         let mut catalog = catalog();
         catalog.specialists[1].graph = serde_json::json!({"nodes": [null]});
         let shipped = catalog.blueprints("1.2.3");
-        assert_eq!(shipped.len(), 10);
+        assert_eq!(shipped.len(), 9);
         let coder = catalog.shipped("coder", "1.2.3").expect("the coder ships");
         assert_eq!(coder.name, "polywright-coder");
         assert_eq!(coder.agent, "coder");

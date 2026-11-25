@@ -7,11 +7,11 @@
 //! (out of date, and why on hover), and a workshop whose tabs follow the
 //! system picked, one through a link.
 
-use polywright_core::clock::{Duration, Timestamp};
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::slice::{Actor, Mutation, Origin};
 use polywright_core::Event;
+use polywright_core::clock::{Duration, Timestamp};
 use polywright_core::inbox::{Envelope, InboxEntry};
 use polywright_core::timeline::{TimelineEntry, TimelineKind};
 use polywright_core::worker::{PanelEvent, RunAsk};
@@ -57,8 +57,8 @@ components:
     controllers: [ctl.field_edit]
 "#;
 
-/// A diagram panel bound to a document under `docs/`, as a panel
-/// designer writes one: the document's fenced `mermaid` block drawn.
+/// A diagram panel bound to a document under `docs/`: the document's
+/// fenced `mermaid` block drawn.
 const DIAGRAM_DOC: &str = r#"
 panel_id: architecture-doc
 title: "Architecture"

@@ -1,6 +1,6 @@
-//! A task's agents, as a tree: the runs it is made of (a panel designer's
-//! Planner and Builder, say), the sub-agents each of them spawned, theirs,
-//! and so on down.
+//! A task's agents, as a tree: the runs it is made of (a conflict
+//! resolver and its workers, one per file, say), the sub-agents each of
+//! them spawned, theirs, and so on down.
 //!
 //! The backend keeps the tree of each run it follows and sends it whole,
 //! at most four times a second while it changes

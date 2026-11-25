@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use polywright_core::clock::{Duration, Timestamp};
 use eframe::egui::accesskit::Role;
+use polywright_core::clock::{Duration, Timestamp};
 use polywright_core::diagnostics::{
     BugDraft, BundleFile, BundleItem, BundleItemKind, BundleResult, CrashReport,
 };

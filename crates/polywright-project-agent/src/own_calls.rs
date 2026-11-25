@@ -10,7 +10,7 @@
 //! - a conversation's turns by conversation, and toward setting up as well
 //!   while they are the setup conversation's
 //!   ([`polywright_core::creation::CreationRecord::turn_spent`]);
-//! - a call made for a task (a panel designer's looks) by task. It is
+//! - a call made for a task (a sprite sheet's look) by task. It is
 //!   never written into the task's record, which the task's own end, its
 //!   landing and an undo all write while a look may still be coming in:
 //!   kept apart, it can be neither lost nor written over. The task card,

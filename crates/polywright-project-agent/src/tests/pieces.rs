@@ -18,7 +18,7 @@ use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 use serde_json::json;
 
 use super::animation::drawn;
-use super::designer::running_in;
+use super::following::running_in;
 use super::kinds::*;
 use super::support::*;
 use crate::pieces::tests::{SHEET, hop_kinds, named_set, sheet_kind, sprite_artist};

@@ -90,10 +90,6 @@ const FOCUS_HELP: &str = "What its work centres on, in plain words about the wor
     it changes whatever its tasks need elsewhere, properly, and says why. Leave it out for an \
     agent whose work goes wherever each task leads.";
 
-/// What `new_panels` on a dispatch means.
-const NEW_PANELS_HELP: &str = "Leave it out: nothing a dispatch starts makes a panel. A panel \
-    is made or changed with set_panel.";
-
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
     and verification. dependencies: adding, removing or upgrading them. architecture: core \
@@ -413,12 +409,6 @@ fn follow_up_task(specialists: &[&str]) -> ToolSpec {
                 "live_view": {
                     "type": "boolean",
                     "description": LIVE_VIEW_HELP
-                },
-                "new_panels": {
-                    "type": "array",
-                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
-                    "maxItems": 6,
-                    "description": NEW_PANELS_HELP
                 },
                 "inputs": installed::inputs(true)
             },

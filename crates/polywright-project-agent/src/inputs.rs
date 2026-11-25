@@ -8,8 +8,7 @@ use crate::service::Service;
 use crate::tasks::{AUTONOMY, Launch};
 
 impl Service {
-    /// Give `launch`'s task what every task is given: the designer's and
-    /// the creator's inputs, the project's media, its focus, the project's
+    /// Give `launch`'s task what every task is given: the creator's inputs, the project's media, its focus, the project's
     /// map, how a shell here calls the project's programs, and how much the
     /// user wants to be consulted.
     pub(crate) fn give_inputs(self: &Arc<Self>, launch: &mut Launch) {

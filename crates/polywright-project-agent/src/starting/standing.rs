@@ -1,12 +1,10 @@
 //! The workflow the user accepted, with each agent as it stands when it is
 //! read.
 //!
-//! The panel designer of a project being set up starts once every agent the
-//! proposal named is made or failed ([`CreationRecord::agents_settled`]).
 //! The words written when the proposal was accepted say each agent is still
-//! being set up, so a designer given them planned buttons for an agent whose
-//! setup had failed, which the button check rejects and the gap review
-//! reports (issue #215). The record keeps the steps and the agents' order
+//! being set up, so a reader given them later would plan around an agent
+//! whose setup had failed (issue #215, when the retired panel designer
+//! planned buttons for one). The record keeps the steps and the agents' order
 //! ([`CreationRecord::accepted`]), each agent's brief and outcome
 //! ([`CreationRecord::agents`]), and the input is built from them and the
 //! project's saved agents each time it is read ([`workflow_now`]).
@@ -101,8 +99,8 @@ pub(crate) fn left_out_standing<'a>(
 /// which are read as they are. The agents' briefs are in the record from
 /// the moment they start ([`crate::Service::start_agents`]); a reader
 /// before that gets those words too, which are right then, since every
-/// agent is still being set up (none reads the input then: the job
-/// deriver, the agent creator and the panel designer all start after).
+/// agent is still being set up (none reads the input then: the agent
+/// creator starts after).
 /// So does one whose work can't be read back, which is logged.
 pub(crate) fn workflow_now(
     record: &CreationRecord,

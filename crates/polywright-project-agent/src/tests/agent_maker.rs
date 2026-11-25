@@ -25,7 +25,7 @@ use polywright_core::{Command, ConversationId, Event, SpecialistProposalId, Task
 use polywright_testkit::wait_until;
 use serde_json::{Value, json};
 
-use super::designer::running_in;
+use super::following::running_in;
 use super::hooked_agents::{
     continued, finish, handed, image_maker, input, landed, meta, saved, wait_continued,
 };
@@ -281,7 +281,7 @@ fn an_agent_one_block_serves_is_hooked_up_by_the_maker_and_then_runs() {
         input(&request, "references"),
         Some(InputValue::files(&["mira.png"]))
     );
-    let record = super::designer::record(&h, &drawing);
+    let record = super::following::record(&h, &drawing);
     std::fs::write(record.workdir.join("image.png"), png()).unwrap();
     let run = "make-image-1793005905-57702a5df581";
     let fake = &h.rig.backend.inner;
@@ -335,7 +335,7 @@ fn a_refused_hookup_continues_the_same_run_and_is_corrected() {
     assert_eq!(sent.as_deref(), Some(RUN));
     // The same task, running again: no second task, no card of an end,
     // and nothing saved or said to the Project Agent yet.
-    let record = super::designer::record(&h, &task);
+    let record = super::following::record(&h, &task);
     assert_eq!(record.status, TaskStatus::Running { stage: None });
     assert_eq!(h.rig.backend.started().len(), 1);
     assert_eq!(hookups(&h), Vec::new());

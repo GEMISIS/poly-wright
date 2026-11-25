@@ -31,7 +31,7 @@ fn setup_graphs_pass_the_pinned_leviath_validator() {
         .specialist(polywright_agents::CODER_ID)
         .expect("the coder is registered")
         .clone();
-    for definition in [catalog.job_deriver, catalog.agent_creator, coder] {
+    for definition in [catalog.agent_creator, coder] {
         let graph: RunGraph = serde_json::from_value(definition.graph)
             .expect("Leviath reads the declared setup graph");
         let checked = graph.validate(&SpecPath::root().field("graph"));

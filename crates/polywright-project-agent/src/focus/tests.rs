@@ -285,7 +285,6 @@ fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
             live_view: false,
             items: Vec::new(),
             target: None,
-            new_panels: Vec::new(),
             focus: focus.map(str::to_string),
             ambiguous: false,
             animation: None,

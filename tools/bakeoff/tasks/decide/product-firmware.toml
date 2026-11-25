@@ -1,0 +1,18 @@
+# The default is wrong: source a program reads, in a named language.
+kind = "component_choice"
+
+[piece]
+project_type = "product"
+project = "desk-lamp"
+about = "A 3D-printed desk lamp with a jointed arm and a touch dimmer."
+kind = "board"
+kind_about = "One circuit board in the lamp's base."
+name = "firmware"
+description = "The Arduino C++ sketch flashed onto the board."
+data = { type = "long_text" }
+samples = ["const int LED = 9;\n\nvoid setup() {\n  pinMode(LED, OUTPUT);\n}\n\nvoid loop() {\n  analogWrite(LED, map(analogRead(A0), 0, 1023, 0, 255));\n}"]
+siblings = ["name", "chip", "schematic", "power_draw"]
+
+[expect]
+component = "text.code"
+options = { language = "cpp" }

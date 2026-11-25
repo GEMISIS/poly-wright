@@ -104,7 +104,6 @@ mod leviath_agents;
 mod limit_reports;
 mod limit_scout;
 mod limits;
-mod live_gpu;
 mod live_view;
 mod made;
 mod made_desk;
@@ -191,7 +190,6 @@ mod waiting;
 
 pub use arrangements::{arrange_model, arranged_panel};
 pub use bugs::{MAX_ENTRY, read_bundle};
-pub use live_gpu::{LiveGpu, Textures};
 pub use panel_host::snapshot as model_snapshot;
 pub use scene_media::{NoMedia, SceneMedia, StoreMedia};
 pub use turn::MAX_TOOL_ROUNDS;

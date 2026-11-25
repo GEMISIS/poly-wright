@@ -18,9 +18,9 @@
 //! the disk stay the authority on what is there.
 //!
 //! The map is kept with the project's local state
-//! ([`PROJECT_MAP_FILE`]) and handed to the creator's interview, the panel
-//! designer and the agent creator, so none of them has to read the project
-//! from scratch.
+//! ([`PROJECT_MAP_FILE`]) and handed to the creator's interview, the agent
+//! creator and the specialists that work in the project, so none of them
+//! has to read the project from scratch.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

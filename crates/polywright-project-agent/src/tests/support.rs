@@ -544,7 +544,6 @@ fn shipped_graph(id: &str) -> Option<Value> {
         catalog.bug_filer,
         catalog.conflict_resolver,
         catalog.project_explorer,
-        catalog.job_deriver,
         catalog.model_designer,
         catalog.panel_builder,
         catalog.agent_maker,
@@ -1550,13 +1549,7 @@ pub(crate) fn catalog() -> AgentCatalog {
             graph: Value::Null,
             ..specialist("project-explorer", true)
         },
-        // No graphs: projects are set up with panels straight from the
-        // design, unless a test sets them up through their jobs
-        // ([`jobs_catalog`]).
-        job_deriver: SpecialistDefinition {
-            graph: Value::Null,
-            ..specialist("job-deriver", true)
-        },
+        // No graph: the kinds the Project Creator proposed are kept.
         model_designer: SpecialistDefinition {
             graph: Value::Null,
             ..specialist("model-designer", true)
@@ -1571,14 +1564,6 @@ pub(crate) fn catalog() -> AgentCatalog {
             ..specialist(polywright_agents::AGENT_MAKER_ID, true)
         },
     }
-}
-
-/// [`catalog`], setting projects up through their jobs: its job deriver
-/// has a graph.
-pub(crate) fn jobs_catalog() -> AgentCatalog {
-    let mut catalog = catalog();
-    catalog.job_deriver.graph = json!({"stages": ["study", "jobs"]});
-    catalog
 }
 
 /// [`catalog`], with the agent maker: an agent one block serves is hooked

@@ -87,7 +87,8 @@ pub enum TranscriptRecord {
         /// there were modes have none: they are new projects.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<CreatorMode>,
-        /// Whether it is the Panel Proposer's, about a panel proposal.
+        /// Whether it is the retired Panel Proposer's, about a panel
+        /// proposal: kept so an older transcript still reads.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         proposal: bool,
     },

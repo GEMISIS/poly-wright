@@ -193,7 +193,6 @@ impl Service {
             live_view: args.live_view,
             items: if installed { Vec::new() } else { items },
             target: target.filter(|_| !installed),
-            new_panels: args.new_panels,
             focus: None,
             // A follow-up on an ambiguous task is still part of that work.
             ambiguous: earlier.ambiguous && !installed,

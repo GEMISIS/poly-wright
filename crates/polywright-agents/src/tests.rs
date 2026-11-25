@@ -279,7 +279,6 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "copy": ["enemy/red-slime"],
             "target": "shot/opening",
             "targets": ["shot/opening", "shot/second"],
-            "new_panels": [],
             "focus": "the todo list's UI",
             "ambiguous": true,
             "animation": {"state": "walk", "frame": 2},
@@ -297,7 +296,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
         }),
     );
     // The panel designer is no longer dispatched: the schema offers it
-    // nowhere, though a dispatch kept from before still reads.
+    // nowhere, though a dispatch kept from before still reads, its
+    // `new_panels` left unread.
     let panels = json!({
         "specialist": "panel_designer",
         "title": "Level and sprite editors",
@@ -308,13 +308,17 @@ fn every_project_agent_tool_matches_its_argument_type() {
         "new_panels": ["level-editor", "sprite-editor"]
     });
     let schema = &tool(&tools, DISPATCH_SPECIALIST).parameters;
-    let refused = check(schema, &panels, DISPATCH_SPECIALIST).unwrap_err();
+    let mut asked = panels.clone();
+    asked.as_object_mut().unwrap().remove("new_panels");
+    let refused = check(schema, &asked, DISPATCH_SPECIALIST).unwrap_err();
     assert!(
         refused.contains("\"panel_designer\" is not one of"),
         "{refused}"
     );
+    let refused = check(schema, &panels, DISPATCH_SPECIALIST).unwrap_err();
+    assert!(refused.contains("unknown property new_panels"), "{refused}");
     let parsed: DispatchArgs = serde_json::from_value(panels).expect("deserializes");
-    assert_eq!(parsed.new_panels, ["level-editor", "sprite-editor"]);
+    assert_eq!(parsed.specialist, "panel_designer");
     assert!(parsed.items.is_empty() && parsed.target.is_none());
     holds::<FollowUpTaskArgs>(
         &tools,
@@ -327,28 +331,15 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "constraints": ["Keep the panel's id"],
             "acceptance": ["The preview shows the built app"],
             "live_view": true,
-            "new_panels": ["app-preview"],
             "inputs": {"topic": "paths"}
         }),
     );
-    // A dispatch names at most six new panels, each by a panel id.
+    // Nothing a dispatch starts makes a panel, so it names none.
     let dispatch = tools
         .iter()
         .find(|tool| tool.name == DISPATCH_SPECIALIST)
         .unwrap();
-    let new_panels = &dispatch.parameters["properties"]["new_panels"];
-    assert_eq!(new_panels["maxItems"], 6);
-    let says = new_panels["description"].as_str().unwrap();
-    assert!(
-        says.contains("A panel is made or changed with set_panel"),
-        "{says}"
-    );
-    let six = json!({"specialist": "coder", "title": "t", "task": "t",
-        "new_panels": ["a", "b", "c", "d", "e", "f"]});
-    assert_eq!(check(&dispatch.parameters, &six, "six"), Ok(()));
-    let seven = json!({"specialist": "coder", "title": "t", "task": "t",
-        "new_panels": ["a", "b", "c", "d", "e", "f", "g"]});
-    assert!(check(&dispatch.parameters, &seven, "seven").is_err());
+    assert_eq!(dispatch.parameters["properties"].get("new_panels"), None);
     holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
     holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
     holds::<RunJobArgs>(&tools, RUN_JOB, json!({"command": "command/test"}));
@@ -1566,7 +1557,7 @@ fn no_agent_recommends_out_of_habit() {
     // No ignore file out of habit: the plan makes one only when `rules`
     // calls for one, and the rules name when that is.
     let setup = &specialist(&catalog, SCAFFOLDER_ID).graph;
-    let plan = prompt_words(designer_stage(setup, "plan"));
+    let plan = prompt_words(stage_named(setup, "plan"));
     assert!(plan.contains("- the ignore file, whenever `rules` calls for one"));
     assert!(!plan.contains("- a .gitignore"));
     let rules = rules_region(setup)["seed"]["literal"]
@@ -1747,8 +1738,6 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         // the two are read.
         (crate::ITEM_WRITER_ID, "write") => setup(Defined, None, "medium"),
         (crate::ITEM_WRITER_ID, "report") => setup(Fast, None, "low"),
-        (JOB_DERIVER_ID, "study") => setup(Open, None, "medium"),
-        (JOB_DERIVER_ID, "jobs") => setup(Fast, None, "low"),
         (MODEL_DESIGNER_ID, "design") => setup(Open, None, "medium"),
         (MODEL_DESIGNER_ID, "review") => StageSetup {
             reset: &["findings"],
@@ -3468,7 +3457,7 @@ fn the_coder_fits_bodies_to_the_tiles_and_spawns_them_in_free_cells() {
 
 /// The prompt of `graph`'s stage `name`, its line breaks read as spaces.
 fn stage_words(graph: &Value, name: &str) -> String {
-    prompt_words(designer_stage(graph, name))
+    prompt_words(stage_named(graph, name))
 }
 
 /// The coder's and project setup's graphs, by id.
@@ -3651,7 +3640,7 @@ fn a_check_counts_what_the_rules_call_for_as_part_of_the_work() {
     // instructions" and to the plan, so the ignore file was a fault.
     let catalog = catalog();
     let setup = &specialist(&catalog, SCAFFOLDER_ID).graph;
-    let verify = designer_stage(setup, "verify");
+    let verify = stage_named(setup, "verify");
     let words = prompt_words(verify);
     assert!(words.contains("nothing beyond the instructions and what `rules` calls for was added"));
     let transition = verify["transition_prompt"].as_str().expect("a transition");
@@ -3692,7 +3681,7 @@ fn a_one_way_door_the_build_meets_stops_the_run_in_both_graphs() {
         assert_eq!(edge["to"], "summary", "{id}");
         assert_eq!(edge["gate"]["require_regions"], json!(["blockers"]), "{id}");
         assert_eq!(rules_region(graph)["kind"], "pinned");
-        let build = designer_stage(graph, builder);
+        let build = stage_named(graph, builder);
         assert!(tools_of(build).contains(&"context_write"), "{id}");
         assert!(prompt_words(build).contains("You cannot ask the user from this stage. The plan must settle any one-way door first."), "{id}");
         assert!(
@@ -3910,10 +3899,10 @@ fn the_bug_filer_files_word_for_word_on_polywright_s_repository_only() {
     assert_eq!(graph["tool_permissions"]["context_export"], "deny");
 }
 
-// ── The panel designer: the planner and the builder ──────────────────────────
+// ── Reading graphs: stages, keys and prompts ───────────────────────────────────
 
 /// The stage `name` of `graph`.
-fn designer_stage<'a>(graph: &'a Value, name: &str) -> &'a Value {
+fn stage_named<'a>(graph: &'a Value, name: &str) -> &'a Value {
     stages(graph)
         .iter()
         .find(|stage| stage["name"] == name)
@@ -3927,14 +3916,6 @@ fn keys(value: &Value) -> BTreeSet<&str> {
         .expect("an object")
         .keys()
         .map(String::as_str)
-        .collect()
-}
-
-/// The names of `graph`'s stages, in order.
-fn stage_order(graph: &Value) -> Vec<&str> {
-    stages(graph)
-        .iter()
-        .filter_map(|stage| stage["name"].as_str())
         .collect()
 }
 
@@ -3954,7 +3935,6 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.limit_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
-        &catalog.job_deriver,
         &catalog.model_designer,
         &catalog.panel_builder,
         &catalog.agent_maker,
@@ -4062,7 +4042,7 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
             AGENT_CREATOR_ID => &catalog.agent_creator.graph,
             _ => &specialist(&catalog, id).graph,
         };
-        prompt_words(designer_stage(graph, name))
+        prompt_words(stage_named(graph, name))
     };
     for (id, name) in [
         (CODER_ID, "discover"),
@@ -4087,7 +4067,7 @@ fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
     // the user's file, so it is only recommended, on the task's card.
     let resolver = &catalog.conflict_resolver.graph;
     for name in ["resolve", "resolve_file", "review"] {
-        let words = prompt_words(designer_stage(resolver, name));
+        let words = prompt_words(stage_named(resolver, name));
         assert!(!words.contains("ask_user"), "{name}");
         assert!(words.contains("recommendation"), "{name}");
     }
@@ -4177,7 +4157,6 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.conflict_resolver,
-        &catalog.job_deriver,
         &catalog.model_designer,
         &catalog.panel_builder,
         &catalog.agent_maker,
@@ -4242,7 +4221,7 @@ fn tool_results_land_in_named_regions_the_stage_can_read_back() {
 fn the_scaffolder_reads_into_a_region_and_the_coder_s_recovery_routes_its_shell() {
     let catalog = catalog();
     let scaffolder = &specialist(&catalog, SCAFFOLDER_ID).graph;
-    let plan = designer_stage(scaffolder, "plan");
+    let plan = stage_named(scaffolder, "plan");
     for tool in ["read_file", "read_files", "list_dir", "which_command"] {
         assert_eq!(
             plan["tool_routing"]["tool_regions"][tool], "reading",
@@ -4250,7 +4229,7 @@ fn the_scaffolder_reads_into_a_region_and_the_coder_s_recovery_routes_its_shell(
         );
     }
     let coder = &specialist(&catalog, CODER_ID).graph;
-    let recovery = designer_stage(coder, "error_recovery");
+    let recovery = stage_named(coder, "error_recovery");
     assert_eq!(
         recovery["tool_routing"]["tool_regions"]["shell"],
         "test_results"

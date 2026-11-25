@@ -18,7 +18,7 @@ use polywright_testkit::wait_until;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::tests::designer::finish;
+use crate::tests::following::finish;
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 

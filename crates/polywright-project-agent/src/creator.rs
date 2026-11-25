@@ -257,8 +257,8 @@ impl Service {
     }
 
     /// The project's model is in (the proposal's kinds, or the model
-    /// designer's once approved): design its agents, scaffold it and plan
-    /// its panels, or end the interview.
+    /// designer's once approved): design its agents, scaffold it and make
+    /// its kinds' panels, or end the interview.
     pub(crate) fn after_model(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -300,7 +300,6 @@ impl Service {
                     live_view: false,
                     items: Vec::new(),
                     target: None,
-                    new_panels: Vec::new(),
                     focus: None,
                     ambiguous: false,
                     animation: None,
@@ -403,8 +402,8 @@ impl Service {
 
     /// End the interview: carry over anything the user sent meanwhile, and
     /// open the Project Agent's conversation, which goes on with `notice`,
-    /// in its tone, and generates the workspace: a new project's with the
-    /// panel designer, otherwise on a turn of its own. It is the one the
+    /// in its tone, and generates the workspace: a new project's from its
+    /// kinds' own panels, otherwise on a turn of its own. It is the one the
     /// user had beside the interview when that is free to carry on
     /// ([`Service::take_beside`]), so what they said there stays with what
     /// follows; otherwise a fresh one. Returns its id.
@@ -527,4 +526,5 @@ pub(crate) const AGENTS_EFFECT: &str = " Each of its agents is designed for it, 
 
 /// What setting up an existing project does.
 pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your \
-    project, so its panels and preferences travel with it, and has the panel designer make its starting panels. Nothing else in your project's own files changes.";
+    project, so its panels and preferences travel with it, and gives each of its kinds a panel \
+    of its own. Nothing else in your project's own files changes.";

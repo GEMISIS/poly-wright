@@ -326,8 +326,7 @@ impl Service {
                 self.version_control_answered(id, call, &question, &choice, first);
             }
             Purpose::Structure(proposal) if first => {
-                // Saving items and starting the designer run git: not on
-                // the dispatcher.
+                // Saving items runs git: not on the dispatcher.
                 let (id, call) = (id.clone(), call.to_string());
                 self.spawn(Box::new(move |service| {
                     service.structure_accepted(&id, &call, &question, proposal, &choice);

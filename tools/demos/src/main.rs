@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use leviath_core::mime::MimeRegistry;
-use panel_spec::arrange::{self, ArrangeAgent, ArrangeKind, ArrangeModel, Area, Arrangement};
+use panel_spec::arrange::{self, Area, ArrangeAgent, ArrangeKind, ArrangeModel, Arrangement};
 use panel_spec::piece::{DataType, Piece, PieceSource, Shown};
 use panel_spec::slice::{Actor, Mutation, Origin};
 use polywright_context::Envelope;
@@ -274,9 +274,18 @@ fn area(value: Value) -> Area {
 /// letter paper, in the Helvetica every reader has.
 fn paper(pages: &[&[&str]]) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = Vec::new();
-    let kids: Vec<String> = (0..pages.len()).map(|n| format!("{} 0 R", 4 + n * 2)).collect();
+    let kids: Vec<String> = (0..pages.len())
+        .map(|n| format!("{} 0 R", 4 + n * 2))
+        .collect();
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
-    objects.push(format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()).into_bytes());
+    objects.push(
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
+        )
+        .into_bytes(),
+    );
     objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
     for (n, lines) in pages.iter().enumerate() {
         let mut text = String::from("BT /F1 22 Tf 72 700 Td 28 TL\n");
@@ -289,7 +298,8 @@ fn paper(pages: &[&[&str]]) -> Vec<u8> {
         }
         text.push_str("ET");
         objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>", 5 + n * 2).into_bytes());
-        objects.push(format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()).into_bytes());
+        objects
+            .push(format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len()).into_bytes());
     }
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
@@ -304,7 +314,13 @@ fn paper(pages: &[&[&str]]) -> Vec<u8> {
     for offset in offsets {
         out.extend(format!("{offset:010} 00000 n \n").into_bytes());
     }
-    out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).into_bytes());
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .into_bytes(),
+    );
     out
 }
 
@@ -322,8 +338,11 @@ fn picture(w: u32, h: u32, sky: [u8; 3], ground: [u8; 3], figure_at: f32) -> Vec
         if y < horizon && ((fx - sun_x).powi(2) + (fy - sun_y).powi(2)).sqrt() < sun_r {
             colour = [250, 232, 170];
         }
-        let in_body = (fx - fig_x).abs() < fig_w && fy > horizon as f32 - fig_h * 0.7 && fy < horizon as f32 + fig_h * 0.3;
-        let head = ((fx - fig_x).powi(2) + (fy - (horizon as f32 - fig_h * 0.85)).powi(2)).sqrt() < fig_w * 1.2;
+        let in_body = (fx - fig_x).abs() < fig_w
+            && fy > horizon as f32 - fig_h * 0.7
+            && fy < horizon as f32 + fig_h * 0.3;
+        let head = ((fx - fig_x).powi(2) + (fy - (horizon as f32 - fig_h * 0.85)).powi(2)).sqrt()
+            < fig_w * 1.2;
         if in_body || head {
             colour = [28, 30, 44];
         }
@@ -336,7 +355,10 @@ fn picture(w: u32, h: u32, sky: [u8; 3], ground: [u8; 3], figure_at: f32) -> Vec
     }
     let mut bytes = Vec::new();
     image::DynamicImage::ImageRgba8(image)
-        .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
         .expect("a picture encodes");
     bytes
 }
@@ -385,10 +407,27 @@ fn movie(out: &Path) -> Result<()> {
         "One story beat of the movie.",
         vec![
             short("name", "What the beat is called."),
-            choice("act", "Which act it belongs to.", &["setup", "confrontation", "resolution"]),
-            choice("status", "How far along it is.", &["idea", "outlined", "drafted", "final"]),
-            long("summary", "One or two sentences on what happens.", "What happens, in a sentence or two."),
-            doc("screenplay", "The beat's scene in script format.", "Write the scene: where, who, what is said.", "screenplay"),
+            choice(
+                "act",
+                "Which act it belongs to.",
+                &["setup", "confrontation", "resolution"],
+            ),
+            choice(
+                "status",
+                "How far along it is.",
+                &["idea", "outlined", "drafted", "final"],
+            ),
+            long(
+                "summary",
+                "One or two sentences on what happens.",
+                "What happens, in a sentence or two.",
+            ),
+            doc(
+                "screenplay",
+                "The beat's scene in script format.",
+                "Write the scene: where, who, what is said.",
+                "screenplay",
+            ),
             number("order", "Its place in the story, first is 1.", true),
         ],
     )?;
@@ -399,8 +438,17 @@ fn movie(out: &Path) -> Result<()> {
         vec![
             short("name", "What the frame is called."),
             link("beat", "The beat it belongs to.", "beat", false),
-            file("image", "The drawn frame.", "image/*", Some(("image@1", json!({"width": 640, "height": 360})))),
-            long("shot", "Camera and action notes.", "Camera, movement, what we see."),
+            file(
+                "image",
+                "The drawn frame.",
+                "image/*",
+                Some(("image@1", json!({"width": 640, "height": 360}))),
+            ),
+            long(
+                "shot",
+                "Camera and action notes.",
+                "Camera, movement, what we see.",
+            ),
             number("order", "Its place within the beat.", true),
         ],
     )?;
@@ -413,20 +461,69 @@ fn movie(out: &Path) -> Result<()> {
     });
     demo.item("beat", "the-date", json!({"name": "The date", "act": "setup", "status": "drafted", "order": 1,
         "summary": "Sam comes home to Mira, who lives on his wall screen. They plan a movie night.", "screenplay": SCENE}), &[])?;
-    demo.item("beat", "the-glitch", json!({"name": "The glitch", "act": "confrontation", "status": "outlined", "order": 2,
-        "summary": "Mira answers a question Sam never asked out loud.", "screenplay": ""}), &[])?;
-    demo.item("beat", "the-choice", json!({"name": "The choice", "act": "resolution", "status": "idea", "order": 3,
-        "summary": "Sam decides whether to keep the lights on.", "screenplay": ""}), &[])?;
+    demo.item(
+        "beat",
+        "the-glitch",
+        json!({"name": "The glitch", "act": "confrontation", "status": "outlined", "order": 2,
+        "summary": "Mira answers a question Sam never asked out loud.", "screenplay": ""}),
+        &[],
+    )?;
+    demo.item(
+        "beat",
+        "the-choice",
+        json!({"name": "The choice", "act": "resolution", "status": "idea", "order": 3,
+        "summary": "Sam decides whether to keep the lights on.", "screenplay": ""}),
+        &[],
+    )?;
     let frames = [
-        ("door", "Sam at the door", "the-date", [34, 44, 84], [30, 28, 40], 0.2, "Wide. Sam enters, rain behind him."),
-        ("screen", "Mira on the wall", "the-date", [70, 52, 110], [36, 30, 50], 0.5, "Over the shoulder. The wall screen glows."),
-        ("rooftop", "The rooftop", "the-date", [214, 120, 80], [40, 36, 52], 0.7, "Crane up. City below, tablet held high."),
+        (
+            "door",
+            "Sam at the door",
+            "the-date",
+            [34, 44, 84],
+            [30, 28, 40],
+            0.2,
+            "Wide. Sam enters, rain behind him.",
+        ),
+        (
+            "screen",
+            "Mira on the wall",
+            "the-date",
+            [70, 52, 110],
+            [36, 30, 50],
+            0.5,
+            "Over the shoulder. The wall screen glows.",
+        ),
+        (
+            "rooftop",
+            "The rooftop",
+            "the-date",
+            [214, 120, 80],
+            [40, 36, 52],
+            0.7,
+            "Crane up. City below, tablet held high.",
+        ),
     ];
     for (n, (id, name, beat, sky, ground, at, shot)) in frames.into_iter().enumerate() {
-        demo.item("frame", id, json!({"name": name, "shot": shot, "order": n + 1}), &[("beat", &format!("beat/{beat}"))])?;
-        demo.file(&format!("frame/{id}"), "image", &format!("frames/{id}-image.png"), &picture(640, 360, sky, ground, at))?;
+        demo.item(
+            "frame",
+            id,
+            json!({"name": name, "shot": shot, "order": n + 1}),
+            &[("beat", &format!("beat/{beat}"))],
+        )?;
+        demo.file(
+            &format!("frame/{id}"),
+            "image",
+            &format!("frames/{id}-image.png"),
+            &picture(640, 360, sky, ground, at),
+        )?;
     }
-    demo.item("frame", "blank", json!({"name": "Mira answers", "shot": "", "order": 1}), &[("beat", "beat/the-glitch")])?;
+    demo.item(
+        "frame",
+        "blank",
+        json!({"name": "Mira answers", "shot": "", "order": 1}),
+        &[("beat", "beat/the-glitch")],
+    )?;
     demo.automatic("beat")?;
     demo.panel(&arrangement(
         "storyboard",
@@ -465,12 +562,29 @@ fn game(out: &Path) -> Result<()> {
         "Anything that moves in the game.",
         vec![
             short("name", "Its name."),
-            choice("role", "What it is to the player.", &["hero", "enemy", "friend"]),
-            file("portrait", "How it looks.", "image/*", Some(("image@1", json!({"width": 256, "height": 256})))),
+            choice(
+                "role",
+                "What it is to the player.",
+                &["hero", "enemy", "friend"],
+            ),
+            file(
+                "portrait",
+                "How it looks.",
+                "image/*",
+                Some(("image@1", json!({"width": 256, "height": 256}))),
+            ),
             number("health", "Hits it can take.", true),
             number("speed", "Tiles per second.", false),
-            tags("abilities", "What it can do.", &["jump", "swim", "fly", "sting"]),
-            long("behaviour", "How it acts.", "What does it do when the player is near?"),
+            tags(
+                "abilities",
+                "What it can do.",
+                &["jump", "swim", "fly", "sting"],
+            ),
+            long(
+                "behaviour",
+                "How it acts.",
+                "What does it do when the player is near?",
+            ),
         ],
     )?;
     demo.kind(
@@ -481,24 +595,59 @@ fn game(out: &Path) -> Result<()> {
             short("name", "Its name."),
             choice("biome", "Where it is.", &["meadow", "swamp", "cave"]),
             link("creatures", "Who lives here.", "creature", true),
-            file("music", "Its theme.", "audio/*", Some(("audio@1", json!({"seconds": 4})))),
+            file(
+                "music",
+                "Its theme.",
+                "audio/*",
+                Some(("audio@1", json!({"seconds": 4}))),
+            ),
             long("goal", "What the player must do.", "What ends the level?"),
-            piece("checkpoints", DataType::TextList, "Where the player restarts."),
+            piece(
+                "checkpoints",
+                DataType::TextList,
+                "Where the player restarts.",
+            ),
         ],
     )?;
     demo.register()?;
     demo.item("creature", "hop", json!({"name": "Hop the frog", "role": "hero", "health": 3, "speed": 4.5, "abilities": ["jump", "swim"], "behaviour": "Leaps where the player points."}), &[])?;
     demo.item("creature", "beetle", json!({"name": "Meadow beetle", "role": "enemy", "health": 1, "speed": 1.5, "abilities": ["sting"], "behaviour": "Walks a ledge and turns at its end."}), &[])?;
     demo.item("creature", "heron", json!({"name": "Old heron", "role": "friend", "health": 9, "speed": 2.0, "abilities": ["fly"], "behaviour": ""}), &[])?;
-    demo.file("creature/hop", "portrait", "creatures/hop-portrait.png", &picture(256, 256, [96, 170, 120], [60, 110, 70], 0.5))?;
-    demo.file("creature/beetle", "portrait", "creatures/beetle-portrait.png", &picture(256, 256, [150, 120, 70], [90, 70, 40], 0.4))?;
+    demo.file(
+        "creature/hop",
+        "portrait",
+        "creatures/hop-portrait.png",
+        &picture(256, 256, [96, 170, 120], [60, 110, 70], 0.5),
+    )?;
+    demo.file(
+        "creature/beetle",
+        "portrait",
+        "creatures/beetle-portrait.png",
+        &picture(256, 256, [150, 120, 70], [90, 70, 40], 0.4),
+    )?;
     demo.item("level", "meadow", json!({"name": "Meadow hop", "biome": "meadow", "goal": "Reach the pond with three flies.", "checkpoints": ["The log", "The lily pad"]}), &[("creatures", "creature/hop"), ("creatures", "creature/beetle")])?;
-    demo.item("level", "swamp", json!({"name": "Sunken path", "biome": "swamp", "goal": ""}), &[("creatures", "creature/hop")])?;
-    demo.file("level/meadow", "music", "levels/meadow-music.wav", &tone(4.0, 330.0))?;
-    demo.panel(&arrangement("creatures", "Creatures", "Everyone in the game.", "columns", vec![
-        area(json!({"list": "creature", "as": "gallery"})),
-        area(json!({"item": "creature"})),
-    ]))?;
+    demo.item(
+        "level",
+        "swamp",
+        json!({"name": "Sunken path", "biome": "swamp", "goal": ""}),
+        &[("creatures", "creature/hop")],
+    )?;
+    demo.file(
+        "level/meadow",
+        "music",
+        "levels/meadow-music.wav",
+        &tone(4.0, 330.0),
+    )?;
+    demo.panel(&arrangement(
+        "creatures",
+        "Creatures",
+        "Everyone in the game.",
+        "columns",
+        vec![
+            area(json!({"list": "creature", "as": "gallery"})),
+            area(json!({"item": "creature"})),
+        ],
+    ))?;
     demo.automatic("level")?;
     demo.finish()
 }
@@ -511,12 +660,30 @@ fn song(out: &Path) -> Result<()> {
         "One part of the song.",
         vec![
             short("name", "Its name."),
-            choice("part", "What it plays.", &["drums", "bass", "keys", "vocals"]),
-            file("take", "The recording.", "audio/*", Some(("audio@1", json!({"seconds": 6})))),
+            choice(
+                "part",
+                "What it plays.",
+                &["drums", "bass", "keys", "vocals"],
+            ),
+            file(
+                "take",
+                "The recording.",
+                "audio/*",
+                Some(("audio@1", json!({"seconds": 6}))),
+            ),
             number("bpm", "Beats per minute.", true),
             choice("key", "Its key.", &["A minor", "C major", "E minor"]),
-            tags("mood", "How it feels.", &["warm", "sparse", "driving", "late"]),
-            doc("lyrics", "The words, when it has any.", "Verse, chorus, verse.", "plain"),
+            tags(
+                "mood",
+                "How it feels.",
+                &["warm", "sparse", "driving", "late"],
+            ),
+            doc(
+                "lyrics",
+                "The words, when it has any.",
+                "Verse, chorus, verse.",
+                "plain",
+            ),
         ],
     )?;
     demo.register()?;
@@ -524,11 +691,22 @@ fn song(out: &Path) -> Result<()> {
         ("drums", "Brushed kit", "drums", 110.0, ""),
         ("bass", "Upright", "bass", 82.0, ""),
         ("keys", "Rhodes", "keys", 262.0, ""),
-        ("vocals", "Lead", "vocals", 392.0, "Last bus leaves at ten past two\nwindow fog and nothing to do\n\nHold the rail, hold the line\nevery stop is yours and mine"),
+        (
+            "vocals",
+            "Lead",
+            "vocals",
+            392.0,
+            "Last bus leaves at ten past two\nwindow fog and nothing to do\n\nHold the rail, hold the line\nevery stop is yours and mine",
+        ),
     ] {
         demo.item("track", id, json!({"name": name, "part": part, "bpm": 92, "key": "A minor", "mood": ["warm", "late"], "lyrics": lyrics}), &[])?;
         if id != "keys" {
-            demo.file(&format!("track/{id}"), "take", &format!("tracks/{id}-take.wav"), &tone(6.0, hz))?;
+            demo.file(
+                &format!("track/{id}"),
+                "take",
+                &format!("tracks/{id}-take.wav"),
+                &tone(6.0, hz),
+            )?;
         }
     }
     demo.automatic("track")?;
@@ -536,7 +714,12 @@ fn song(out: &Path) -> Result<()> {
 }
 
 fn research(out: &Path) -> Result<()> {
-    let mut demo = Demo::new(out, "research", "Heat pumps", "A literature review on home heat pumps.")?;
+    let mut demo = Demo::new(
+        out,
+        "research",
+        "Heat pumps",
+        "A literature review on home heat pumps.",
+    )?;
     demo.kind(
         "source",
         "Source",
@@ -546,11 +729,28 @@ fn research(out: &Path) -> Result<()> {
             short("authors", "Who wrote it."),
             number("year", "When it was published.", true),
             short("url", "Where it is."),
-            choice("status", "How far you have read it.", &["to read", "skimmed", "read", "cited"]),
-            tags("topics", "What it is about.", &["cost", "efficiency", "cold climate", "policy", "noise"]),
+            choice(
+                "status",
+                "How far you have read it.",
+                &["to read", "skimmed", "read", "cited"],
+            ),
+            tags(
+                "topics",
+                "What it is about.",
+                &["cost", "efficiency", "cold climate", "policy", "noise"],
+            ),
             file("copy", "The document itself.", "*/*", None),
-            file("paper", "The paper as published, to read.", "application/pdf", None),
-            long("notes", "What matters in it.", "What does it claim, and how do they know?"),
+            file(
+                "paper",
+                "The paper as published, to read.",
+                "application/pdf",
+                None,
+            ),
+            long(
+                "notes",
+                "What matters in it.",
+                "What does it claim, and how do they know?",
+            ),
         ],
     )?;
     demo.kind(
@@ -559,11 +759,20 @@ fn research(out: &Path) -> Result<()> {
         "One thing the review concludes.",
         vec![
             short("claim", "The finding, in a sentence."),
-            choice("confidence", "How sure you are.", &["low", "medium", "high"]),
+            choice(
+                "confidence",
+                "How sure you are.",
+                &["low", "medium", "high"],
+            ),
             number("year", "When it was first shown.", true),
             number("effect", "How large the effect is, from 0 to 1.", false),
             link("sources", "What backs it.", "source", true),
-            doc("argument", "Why it holds.", "Lay out the evidence and its limits.", "markdown"),
+            doc(
+                "argument",
+                "Why it holds.",
+                "Lay out the evidence and its limits.",
+                "markdown",
+            ),
         ],
     )?;
     demo.kind(
@@ -585,14 +794,38 @@ fn research(out: &Path) -> Result<()> {
         "argument": "## Evidence\n\n- Field data from **Nordic homes** over three winters.\n- Lab ratings overstate by about 15%.\n\n## Limits\n\nSmall sample; mostly new builds."}), &[("sources", "source/nordic-field"), ("sources", "source/iea-2022")])?;
     demo.item("finding", "cost-barrier", json!({"claim": "Upfront cost, not running cost, is what stops adoption.", "confidence": "high", "year": 2014, "effect": 0.61, "argument": ""}), &[("sources", "source/iea-2022")])?;
     demo.item("finding", "quieter", json!({"claim": "Outdoor units have become quieter.", "confidence": "low", "year": 2023, "effect": 0.18, "argument": ""}), &[("sources", "source/noise-survey")])?;
-    demo.file("source/nordic-field", "paper", "sources/nordic-field.pdf", &paper(&[
-        &["Field performance in Nordic homes", "Lund, Aho. 2021.", "", "Three winters of measurements in forty homes."],
-        &["Method", "Each home's unit was metered at the compressor", "and at the indoor coil."],
-        &["Results", "Seasonal COP stayed above 2.5 down to -21 C."],
-    ]))?;
-    demo.item("dataset", "nordic-cop", json!({"title": "Seasonal COP by winter low"}), &[("source", "source/nordic-field")])?;
+    demo.file(
+        "source/nordic-field",
+        "paper",
+        "sources/nordic-field.pdf",
+        &paper(&[
+            &[
+                "Field performance in Nordic homes",
+                "Lund, Aho. 2021.",
+                "",
+                "Three winters of measurements in forty homes.",
+            ],
+            &[
+                "Method",
+                "Each home's unit was metered at the compressor",
+                "and at the indoor coil.",
+            ],
+            &["Results", "Seasonal COP stayed above 2.5 down to -21 C."],
+        ]),
+    )?;
+    demo.item(
+        "dataset",
+        "nordic-cop",
+        json!({"title": "Seasonal COP by winter low"}),
+        &[("source", "source/nordic-field")],
+    )?;
     demo.file("dataset/nordic-cop", "data", "data/nordic-cop.csv", b"home,place,winter low (C),seasonal COP,note\nH01,Oslo,-12,2.71,\nH02,Lund,-6,3.05,New build\nH03,Tampere,-21,2.48,\"Defrosts often, says the owner\"\nH04,Aarhus,-4,3.12,\nH05,Bergen,-8,2.94,\nH06,Oslo,-14,2.63,\n")?;
-    demo.item("dataset", "planned", json!({"title": "Noise at one metre"}), &[("source", "source/noise-survey")])?;
+    demo.item(
+        "dataset",
+        "planned",
+        json!({"title": "Noise at one metre"}),
+        &[("source", "source/noise-survey")],
+    )?;
     demo.automatic("source")?;
     demo.automatic("finding")?;
     demo.automatic("dataset")?;
@@ -617,10 +850,23 @@ fn book(out: &Path) -> Result<()> {
         "Someone in the story.",
         vec![
             short("name", "Their name."),
-            choice("role", "Their part in the story.", &["lead", "rival", "ally", "minor"]),
-            file("portrait", "How they look.", "image/*", Some(("image@1", json!({"width": 256, "height": 256})))),
+            choice(
+                "role",
+                "Their part in the story.",
+                &["lead", "rival", "ally", "minor"],
+            ),
+            file(
+                "portrait",
+                "How they look.",
+                "image/*",
+                Some(("image@1", json!({"width": 256, "height": 256}))),
+            ),
             short("wants", "What they want."),
-            long("history", "Where they come from.", "A paragraph on what made them."),
+            long(
+                "history",
+                "Where they come from.",
+                "A paragraph on what made them.",
+            ),
         ],
     )?;
     demo.kind(
@@ -630,7 +876,11 @@ fn book(out: &Path) -> Result<()> {
         vec![
             short("title", "Its title."),
             number("order", "Its place in the book.", true),
-            choice("status", "How far along it is.", &["outline", "draft", "revised", "done"]),
+            choice(
+                "status",
+                "How far along it is.",
+                &["outline", "draft", "revised", "done"],
+            ),
             link("cast", "Who appears.", "character", true),
             long("outline", "What happens.", "Three or four beats."),
             doc("text", "The chapter itself.", "Start anywhere.", "markdown"),
@@ -638,15 +888,36 @@ fn book(out: &Path) -> Result<()> {
     )?;
     demo.register()?;
     demo.item("character", "ines", json!({"name": "Ines Varga", "role": "lead", "wants": "To sell the last cargo and stop.", "history": "Raised on the salt flats by a father who weighed everything twice."}), &[])?;
-    demo.item("character", "tomas", json!({"name": "Tomas", "role": "rival", "wants": "The road itself.", "history": ""}), &[])?;
-    demo.file("character/ines", "portrait", "characters/ines-portrait.png", &picture(256, 256, [200, 170, 140], [150, 120, 90], 0.5))?;
+    demo.item(
+        "character",
+        "tomas",
+        json!({"name": "Tomas", "role": "rival", "wants": "The road itself.", "history": ""}),
+        &[],
+    )?;
+    demo.file(
+        "character/ines",
+        "portrait",
+        "characters/ines-portrait.png",
+        &picture(256, 256, [200, 170, 140], [150, 120, 90], 0.5),
+    )?;
     demo.item("chapter", "one", json!({"title": "The weigh station", "order": 1, "status": "draft", "outline": "Ines arrives late. The scale is wrong. Tomas is already there.",
         "text": "# The weigh station\n\nThe scale had been wrong since the rains, and *everyone* knew it.\n\nInes set the first sack down anyway.\n\n> \"Twice,\" her father used to say. \"Then once more.\"\n"}), &[("cast", "character/ines"), ("cast", "character/tomas")])?;
-    demo.item("chapter", "two", json!({"title": "Dry wells", "order": 2, "status": "outline", "outline": "", "text": ""}), &[("cast", "character/ines")])?;
-    demo.panel(&arrangement("manuscript", "Manuscript", "Write the book chapter by chapter.", "columns", vec![
-        area(json!({"list": "chapter", "as": "table", "show": ["title", "status"]})),
-        area(json!({"item": "chapter", "show": ["outline", "text", "cast"]})),
-    ]))?;
+    demo.item(
+        "chapter",
+        "two",
+        json!({"title": "Dry wells", "order": 2, "status": "outline", "outline": "", "text": ""}),
+        &[("cast", "character/ines")],
+    )?;
+    demo.panel(&arrangement(
+        "manuscript",
+        "Manuscript",
+        "Write the book chapter by chapter.",
+        "columns",
+        vec![
+            area(json!({"list": "chapter", "as": "table", "show": ["title", "status"]})),
+            area(json!({"item": "chapter", "show": ["outline", "text", "cast"]})),
+        ],
+    ))?;
     demo.automatic("character")?;
     demo.finish()
 }
@@ -662,9 +933,22 @@ fn atlas(out: &Path) -> Result<()> {
         "Somewhere worth stopping.",
         vec![
             short("name", "What it is called."),
-            choice("region", "Which stretch of coast.", &["north", "bay", "south"]),
-            file("photo", "How it looks.", "image/*", Some(("image@1", json!({"width": 320, "height": 240})))),
-            long("notes", "What to know before going.", "Tides, paths, where to leave the car."),
+            choice(
+                "region",
+                "Which stretch of coast.",
+                &["north", "bay", "south"],
+            ),
+            file(
+                "photo",
+                "How it looks.",
+                "image/*",
+                Some(("image@1", json!({"width": 320, "height": 240}))),
+            ),
+            long(
+                "notes",
+                "What to know before going.",
+                "Tides, paths, where to leave the car.",
+            ),
             piece("sightings", DataType::TextList, "What was seen there."),
         ],
     )?;
@@ -693,17 +977,28 @@ fn atlas(out: &Path) -> Result<()> {
     });
     demo.item("place", "arch", json!({"name": "The sea arch", "region": "north", "notes": "", "sightings": ["Seals", "A peregrine"]}), &[])?;
     demo.item("place", "harbour", json!({"name": "Old harbour", "region": "bay", "notes": "Park by the lifeboat station.", "sightings": []}), &[])?;
-    demo.file("place/harbour", "photo", "places/harbour-photo.png", &picture(320, 240, [120, 170, 200], [70, 90, 100], 0.4))?;
-    demo.panel(&arrangement("atlas", "Atlas", "Places and the walks between them.", "columns", vec![
-        area(json!({"layout": "rows", "areas": [
-            {"list": "place", "as": "gallery"},
-            {"list": "route", "as": "table"}
-        ]})),
-        area(json!({"layout": "rows", "areas": [
-            {"item": "place"},
-            {"layout": "columns", "areas": [{"item": "route"}, "history"]}
-        ]})),
-    ]))?;
+    demo.file(
+        "place/harbour",
+        "photo",
+        "places/harbour-photo.png",
+        &picture(320, 240, [120, 170, 200], [70, 90, 100], 0.4),
+    )?;
+    demo.panel(&arrangement(
+        "atlas",
+        "Atlas",
+        "Places and the walks between them.",
+        "columns",
+        vec![
+            area(json!({"layout": "rows", "areas": [
+                {"list": "place", "as": "gallery"},
+                {"list": "route", "as": "table"}
+            ]})),
+            area(json!({"layout": "rows", "areas": [
+                {"item": "place"},
+                {"layout": "columns", "areas": [{"item": "route"}, "history"]}
+            ]})),
+        ],
+    ))?;
     demo.finish()
 }
 

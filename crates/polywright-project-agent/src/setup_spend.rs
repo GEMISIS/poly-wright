@@ -11,21 +11,21 @@
 //! every task the project has.
 //!
 //! The tasks counted: the model designer, each agent creator (tries again
-//! included), the scaffolder, the job deriver, the panel designer and its
-//! gap round, and the live view client's coder, each with the calls
-//! PolyWright made for it itself (a panel designer's looks:
-//! [`Service::task_costs`]), kept apart from the run's on the step, so a
-//! look that ends after its task did replaces the calls' part and never
+//! included), the scaffolder, and the live view client's coder, and in a
+//! record an older build wrote, its job deriver, panel designer and gap
+//! round; each with the calls PolyWright made for it itself
+//! ([`Service::task_costs`]), kept apart from the run's on the step, so a
+//! call that ends after its task did replaces the calls' part and never
 //! what the run cost. What was priced and whether some part was not are
-//! kept apart too, so one unpriced look makes the step a floor and never
+//! kept apart too, so one unpriced call makes the step a floor and never
 //! erases the run's known cost. A task whose run was launched and said
 //! nothing of its cost is unknown; one that never launched a run cost
 //! nothing. The setup conversation's model calls count too, as a line
 //! of their own ([`polywright_core::creation::SetupSpend::turns`],
 //! [`crate::own_calls`]): the Project Creator's interview, and the Project
 //! Agent's calls while setting up runs. Not counted: a limit scout looking
-//! up a media model's clip length, a panel designer or job deriver started
-//! once setting up is over, and the Project Agent's calls after it.
+//! up a media model's clip length, and the Project Agent's calls after
+//! setting up is over.
 //!
 //! The live view client's coder is also a step of its own
 //! ([`CreationStep::LiveView`]): running while it runs, done or failed
@@ -64,8 +64,9 @@ pub(crate) const LIVE_VIEW_UNREAD: &str = "PolyWright couldn't read its task rec
     the live view's client ended. Ask the Project Agent to add it when you're ready.";
 
 /// The step a task of setting up playing `part` counts toward, as
-/// `record` stands when it starts: the panel designer's run after the gap
-/// review sent it back counts toward the gap review.
+/// `record` stands when it starts: in a record an older build wrote, the
+/// panel designer's run after the gap review sent it back counts toward
+/// the gap review.
 pub(crate) fn spend_step(part: &str, record: &CreationRecord) -> Option<CreationStep> {
     match part {
         SCAFFOLD_TASK => Some(CreationStep::Scaffold),
