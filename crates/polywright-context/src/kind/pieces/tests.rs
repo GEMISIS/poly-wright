@@ -283,3 +283,73 @@ fn a_piece_its_spec_gives_a_look_is_described_and_a_blank_look_is_none() {
         "{alone}"
     );
 }
+
+#[test]
+fn a_subject_s_background_is_the_color_chosen_for_the_set() {
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "tiles");
+    let mut job = PiecesJob::named(part, ("pond", &layout, "png"), &deck_pieces(), None).unwrap();
+    job.backdrop = "green (#00FF00)".to_owned();
+    let alone = job.alone(&job.pieces[0]);
+    assert!(
+        alone.contains(
+            "drawn alone on a plain flat green (#00FF00) background, a colour no part of it uses"
+        ),
+        "{alone}"
+    );
+}
+
+#[test]
+fn a_sheet_job_draws_only_the_tiles_it_is_narrowed_to() {
+    let kind = tiles();
+    let spec = sheet_of(&["grass", "dirt", "water"], 2);
+    let mut job = PiecesJob::packed((&kind, "tiles"), "art/pond.png", &spec);
+    // Tiles the set doesn't have narrow nothing.
+    job.only(&[7]);
+    assert_eq!(job.pieces.len(), 3);
+    job.only(&[3, 1, 9]);
+    let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
+    assert_eq!(drawn, [1, 3]);
+    assert_eq!(job.count, 3);
+    assert!(job.brief().contains("Draw only these 2 of them"));
+}
+
+#[test]
+fn a_small_cell_is_drawn_as_pixel_art_and_a_later_piece_is_shown_the_earlier_ones() {
+    let kind = tiles();
+    let spec = sheet_of(&["grass", "dirt"], 2);
+    let job = PiecesJob::packed((&kind, "tiles"), "art/pond.png", &spec);
+    assert_eq!(job.small_cell(), Some((16, 16)));
+    let first = job.alone(&job.pieces[0]);
+    assert!(
+        first.contains(
+            "It is kept at 16x16 pixels: draw it as pixel art on a grid that coarse, each pixel \
+             a clear square block of one colour, with hard edges and no gradients, soft shading \
+             or fine texture."
+        ),
+        "{first}"
+    );
+    assert!(!first.contains("pieces already drawn"), "{first}");
+    let second = job.alone(&job.pieces[1]);
+    assert!(
+        second.contains(
+            "Any pictures you are shown of pieces already drawn are there for the set's look \
+             alone"
+        ),
+        "{second}"
+    );
+    // A large cell is drawn as its spec says, and a set of files has none.
+    let mut large = spec.clone();
+    large.tile_size = 128;
+    let job = PiecesJob::packed((&kind, "tiles"), "art/pond.png", &large);
+    assert_eq!(job.small_cell(), None);
+    assert!(!job.alone(&job.pieces[0]).contains("pixel art on a grid"));
+    let layout = layout();
+    let named = PiecesJob::named(
+        (&kind, "tiles"),
+        ("pond", &layout, "png"),
+        &deck_pieces(),
+        None,
+    );
+    assert_eq!(named.unwrap().small_cell(), None);
+}

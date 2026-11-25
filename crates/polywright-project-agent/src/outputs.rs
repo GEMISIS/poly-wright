@@ -90,6 +90,9 @@ mod joined;
 mod naming;
 mod pictures;
 mod pieces;
+pub(crate) mod pixels;
+mod similar;
+mod tiles;
 
 pub(crate) use contract::packed;
 use file_edit::Held;
@@ -299,7 +302,7 @@ impl Service {
         }
         let pieces = plan.pieces.as_ref().zip(plan.target.as_ref());
         if let Some(drawn) =
-            pieces.and_then(|job| self.land_pieces(&landing, job, &mut result.notes))
+            pieces.and_then(|job| self.land_pieces(&landing, job, &mut result.notes, &mut checked))
         {
             landed += drawn.placed;
             kept.push(drawn.line);

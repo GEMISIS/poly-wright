@@ -113,6 +113,8 @@ pub(crate) fn prepare(
     let Some((mut job, part)) = part::job(specialist, args, aimed, root)? else {
         return Ok(None);
     };
+    // The background its pictures are drawn on is not the model's to pick.
+    job.backdrop = crate::key_color::for_item(root, part.target, &args.task);
     let read = |record| files::read(root, record, &part.slot, &part.spec);
     let animation = part.target.map(read);
     // A key pose its index names but whose file is gone is drawn anew; a
@@ -288,7 +290,8 @@ fn remake_load(
              subject as the key pose, seen from the key pose's view and facing its way \
              (as `task` names them, never turned to face the viewer unless the pose \
              says so), in its colors, the same size and place on the same plain \
-             background, moved on from the frame before.{enlarged} You are done when they \
+             background (in the color `task` gives it, when it gives one), moved on from the \
+             frame before.{enlarged} You are done when they \
              are attached and the brief is written."
         ),
         gate: format!("Attach {STAGING}/{KEY} to reference first."),
@@ -475,7 +478,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     };
     let (entry, mut stages, mut edges) = match job.change {
         true => change::first_steps(&regions, draws, &job.enlarged),
-        false => plan_steps(text, after_plan),
+        false => plan_steps(text, after_plan, &job.backdrop),
     };
     if draws {
         stages.push(json!({
@@ -530,8 +533,8 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         false => (
             vec![ANIMATION, "brief", "poses", "conversation"],
             "Call fan_out once, with one item per state in `animation`: its id and worker the \
-             state's name, and its inputs {\"task\": \"<the key pose's view, facing and \
-             colors, from brief; then the state's lines from animation, and its poses from \
+             state's name, and its inputs {\"task\": \"<the key pose's view, facing, \
+             colors and background color, from brief; then the state's lines from animation, and its poses from \
              poses: each frame's pose and the file it is saved as>\"}.",
         ),
     };
@@ -620,7 +623,20 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
 /// The plan step a remake starts with, on `text`'s models (the open
 /// role's, [`plan_model`]), and its edges on to `after_plan`: the entry,
 /// its stages and its edges.
-fn plan_steps(text: Value, after_plan: &str) -> (&'static str, Vec<Value>, Vec<Value>) {
+fn plan_steps(
+    text: Value,
+    after_plan: &str,
+    backdrop: &str,
+) -> (&'static str, Vec<Value>, Vec<Value>) {
+    // The key color the background is drawn in, when one was chosen.
+    let behind = match backdrop.is_empty() {
+        true => "a plain flat background".to_owned(),
+        false => format!(
+            "a plain flat {backdrop} background (say that color and its code in the brief: no \
+             part of the subject uses it, and nothing is drawn around the subject, no outline, \
+             glow, halo or shadow)"
+        ),
+    };
     let stages = vec![json!({
         "name": "plan",
         "description": "Plan the key pose and every frame's pose",
@@ -629,18 +645,18 @@ fn plan_steps(text: Value, after_plan: &str) -> (&'static str, Vec<Value>, Vec<V
         "max_iterations": 12,
         "max_revisits": 2,
         "tool_routing": routing(),
-        "system_prompt": "You work for PolyWright, planning an animated part's frames. \
+        "system_prompt": format!("You work for PolyWright, planning an animated part's frames. \
             `animation` says what to draw: the frame size, the key pose, each state's \
             frames, their poses and the files they are saved as. `task` and `items` say \
             what the subject is, and the regions of pictures show how it must look. Write \
             to `brief` with context_write the prompt for the key pose: the subject whole, \
             centered, in a neutral pose, seen from the view the project shows it in and \
-            facing one way, both named in words (a side view, facing right), on a plain \
-            flat background, in the project's style, naming what must stay the same in \
+            facing one way, both named in words (a side view, facing right), on {behind}, \
+            in the project's style, naming what must stay the same in \
             every frame (that view and facing, shape, colors, size). For each state whose \
             frames `animation` gives no pose, decide the poses through its motion, each \
             from that same view and facing, and write them to `poses`, one line per \
-            frame. Never ask the user. You are done when `brief` is written.",
+            frame. Never ask the user. You are done when `brief` is written."),
     })];
     let edges = vec![
         json!({"name": "draw", "from": "plan", "to": after_plan,

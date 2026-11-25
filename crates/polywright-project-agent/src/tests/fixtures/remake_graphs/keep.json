@@ -420,7 +420,7 @@
           "merge_stage": "report",
           "on_worker_failure": "continue",
           "results_region": "worker_results",
-          "split_prompt": "Call fan_out once, with one item per state in `animation`: its id and worker the state's name, and its inputs {\"task\": \"<the key pose's view, facing and colors, from brief; then the state's lines from animation, and its poses from poses: each frame's pose and the file it is saved as>\"}.",
+          "split_prompt": "Call fan_out once, with one item per state in `animation`: its id and worker the state's name, and its inputs {\"task\": \"<the key pose's view, facing, colors and background color, from brief; then the state's lines from animation, and its poses from poses: each frame's pose and the file it is saved as>\"}.",
           "stage": "states",
           "workers_available": [
             {
@@ -507,7 +507,7 @@
       "reset": [
         "conversation"
       ],
-      "system_prompt": "You work for PolyWright, drawing frame 1 of the walk-left state, saved as .pw-animation/walk-left-1.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". It is the state's first frame: attach the key pose alone. Then write to `brief` with context_write what to draw: frame 1 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background, moved on from the frame before. You are done when they are attached and the brief is written.",
+      "system_prompt": "You work for PolyWright, drawing frame 1 of the walk-left state, saved as .pw-animation/walk-left-1.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". It is the state's first frame: attach the key pose alone. Then write to `brief` with context_write what to draw: frame 1 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background (in the color `task` gives it, when it gives one), moved on from the frame before. You are done when they are attached and the brief is written.",
       "tool_routing": {
         "default_region": "conversation",
         "keep_results": true,
@@ -649,7 +649,7 @@
       "reset": [
         "conversation"
       ],
-      "system_prompt": "You work for PolyWright, drawing frame 2 of the walk-left state, saved as .pw-animation/walk-left-2.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". Under the key \"previous\", attach the frame before it: the first of .pw-animation/walk-left-1.png that is in .pw-animation (list_dir .pw-animation), or none when none is. Then write to `brief` with context_write what to draw: frame 2 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background, moved on from the frame before. You are done when they are attached and the brief is written.",
+      "system_prompt": "You work for PolyWright, drawing frame 2 of the walk-left state, saved as .pw-animation/walk-left-2.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". Under the key \"previous\", attach the frame before it: the first of .pw-animation/walk-left-1.png that is in .pw-animation (list_dir .pw-animation), or none when none is. Then write to `brief` with context_write what to draw: frame 2 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background (in the color `task` gives it, when it gives one), moved on from the frame before. You are done when they are attached and the brief is written.",
       "tool_routing": {
         "default_region": "conversation",
         "keep_results": true,
@@ -791,7 +791,7 @@
       "reset": [
         "conversation"
       ],
-      "system_prompt": "You work for PolyWright, drawing frame 3 of the walk-left state, saved as .pw-animation/walk-left-3.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". Under the key \"previous\", attach the frame before it: the first of .pw-animation/walk-left-2.png, .pw-animation/walk-left-1.png that is in .pw-animation (list_dir .pw-animation), or none when none is. Then write to `brief` with context_write what to draw: frame 3 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background, moved on from the frame before. You are done when they are attached and the brief is written.",
+      "system_prompt": "You work for PolyWright, drawing frame 3 of the walk-left state, saved as .pw-animation/walk-left-3.png. With context_attach, put .pw-animation/key.png in the `reference` region under the key \"key\". Under the key \"previous\", attach the frame before it: the first of .pw-animation/walk-left-2.png, .pw-animation/walk-left-1.png that is in .pw-animation (list_dir .pw-animation), or none when none is. Then write to `brief` with context_write what to draw: frame 3 and its pose from `task`, the same subject as the key pose, seen from the key pose's view and facing its way (as `task` names them, never turned to face the viewer unless the pose says so), in its colors, the same size and place on the same plain background (in the color `task` gives it, when it gives one), moved on from the frame before. You are done when they are attached and the brief is written.",
       "tool_routing": {
         "default_region": "conversation",
         "keep_results": true,

@@ -350,7 +350,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     let states = stage(&graph, "states");
     let split = states["mode"]["fan_out"]["split_prompt"].as_str().unwrap();
     assert!(
-        split.contains("the key pose's view, facing and colors, from brief"),
+        split.contains("the key pose's view, facing, colors and background color, from brief"),
         "{split}"
     );
     assert!(!states["hide"].as_array().unwrap().contains(&json!("brief")));
@@ -870,4 +870,20 @@ fn a_remake_s_graph_is_as_it_was_before_changes_were_drawn() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn the_plan_is_told_the_background_color_polywright_chose() {
+    let mut job = job(KeyPose::Draw);
+    job.backdrop = "magenta (#FF00FF)".to_owned();
+    let graph = graph(&artist_graph(), &job).unwrap();
+    let plan = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
+    assert!(
+        plan.contains(
+            "on a plain flat magenta (#FF00FF) background (say that color and its code in the \
+             brief: no part of the subject uses it, and nothing is drawn around the subject, no \
+             outline, glow, halo or shadow), in the project's style"
+        ),
+        "{plan}"
+    );
 }

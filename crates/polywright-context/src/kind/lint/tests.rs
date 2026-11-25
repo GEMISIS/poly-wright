@@ -314,3 +314,65 @@ fields:
     assert!(file_order("id: x").is_empty());
     assert!(file_order("a: [").is_empty());
 }
+
+#[test]
+fn a_state_with_too_few_frames_to_move_is_flagged_once_for_its_author() {
+    // The character kind the live run of 2026-11-19 was proposed with: a
+    // jump of one frame, said to play over and over as every state is
+    // unless it says otherwise.
+    let def: KindDef = toml::from_str(
+        r#"
+id = "character"
+name = "Character"
+[[parts]]
+name = "portrait"
+accepts = ["image/*"]
+contract = "image@1"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+contract = "sprite_animation@1"
+[parts.spec]
+frame_size = "32x32"
+states = [
+    { name = "idle", frames = 4 },
+    { name = "run", frames = 6 },
+    { name = "jump", frames = 1 },
+    { name = "blink", frames = 3 },
+    { name = "die", frames = 1, loop = false },
+    { name = "land", frames = 2, loop = false },
+]
+"#,
+    )
+    .unwrap();
+    let linted = lint(&def);
+    let few = |state: &str, frames: u32, looping: bool| Finding::FewFrames {
+        part: "sprite".to_owned(),
+        state: state.to_owned(),
+        frames,
+        looping,
+    };
+    assert_eq!(
+        linted.findings,
+        [
+            few("jump", 1, true),
+            few("blink", 3, true),
+            few("die", 1, false)
+        ]
+    );
+    // Nothing is changed: the count is its author's to set.
+    assert_eq!(linted.def.parts, def.parts);
+    assert_eq!(
+        linted.findings[0].advice("character").unwrap(),
+        "The kind \"character\": its part \"sprite\" gives the state \"jump\" 1 frame(s), and a \
+         state that plays over and over needs at least 4 to read as motion (or \"loop\": false \
+         when it plays once, and at least 2). Give it more; if it is right as it is (a pose held \
+         still), propose it again as it is."
+    );
+    assert_eq!(
+        linted.findings[2].advice("character").unwrap(),
+        "The kind \"character\": its part \"sprite\" gives the state \"die\" 1 frame(s), and a \
+         state needs at least 2 to move at all. Give it more; if it is right as it is (a pose \
+         held still), propose it again as it is."
+    );
+}

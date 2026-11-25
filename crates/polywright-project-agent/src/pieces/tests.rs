@@ -340,7 +340,8 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     assert_eq!(
         stages,
         [
-            "plan", "draw_1", "keep_1", "draw_2", "keep_2", "draw_3", "keep_3", "report"
+            "plan", "draw_1", "keep_1", "load_2", "draw_2", "keep_2", "load_3", "draw_3", "keep_3",
+            "report"
         ]
     );
     // Pictures on the design's picture models, the plan on its text model,
@@ -374,9 +375,32 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     );
     assert_eq!(draw["reset"], json!(["conversation", "drawn"]));
     assert_eq!(draw["output_routing"], json!({"image/*": "drawn"}));
+    // A piece after the first is shown the pieces drawn before it, for
+    // the set's look; the first has none to be shown.
     assert_eq!(
         shown(&graph, "draw_2"),
-        ["character", "tileset", "brief", "piece_2", "alone_2"]
+        [
+            "character",
+            "tileset",
+            "brief",
+            "piece_2",
+            "alone_2",
+            "look"
+        ]
+    );
+    assert!(!shown(&graph, "draw_1").contains(&"look".to_owned()));
+    let load = stage(&graph, "load_3");
+    assert_eq!(load["tools"], json!(["list_dir", "context_attach"]));
+    assert_eq!(load["reset"], json!(["conversation", "look"]));
+    assert_eq!(shown(&graph, "load_3"), ["conversation"]);
+    let loads = load["system_prompt"].as_str().unwrap();
+    assert!(
+        loads.contains(
+            "put in the `look` region, of the files in .pw-pieces (list_dir .pw-pieces): under \
+             the key \"surface\", the first of .pw-pieces/1.png, .pw-pieces/2.png that is there. \
+             Attach none that isn't there"
+        ),
+        "{loads}"
     );
     let alone = inputs(&job);
     let said = alone.iter().find(|(name, _)| name == "alone_2").unwrap();
@@ -409,9 +433,14 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     assert_eq!(edge_to(&graph, "draw_1", None), ["keep_1"]);
     assert_eq!(
         edge_to(&graph, "draw_1", Some("max_iterations")),
-        ["draw_2"]
+        ["load_2"]
     );
-    assert_eq!(edge_to(&graph, "keep_1", None), ["draw_2"]);
+    assert_eq!(edge_to(&graph, "keep_1", None), ["load_2"]);
+    // A load that attaches nothing, or is cut off, still draws its piece.
+    assert_eq!(edge_to(&graph, "load_2", None), ["draw_2"]);
+    for when in ["max_iterations", "error", "dead_end"] {
+        assert_eq!(edge_to(&graph, "load_2", Some(when)), ["draw_2"]);
+    }
     assert_eq!(edge_to(&graph, "keep_3", None), ["report"]);
     assert_eq!(edge_to(&graph, "draw_3", Some("error")), ["report"]);
     // And Leviath takes the graph as it is sent.
@@ -749,4 +778,60 @@ fn a_set_of_named_pictures_its_spec_describes_writes_the_brief_alone_too() {
         "{prompt}"
     );
     assert_eq!(plan["max_iterations"], 10);
+}
+
+#[test]
+fn a_piece_drawn_after_others_is_shown_a_surface_and_a_subject_of_them() {
+    let set = named_set(&["grass", "leaf", "dirt", "sign"], None);
+    let job = sheet_job(&sheet_catalog(SHEET), &set).unwrap().unwrap();
+    let graph = graph(&sprite_artist_graph(), &job).unwrap();
+    // The second has only a surface before it; the fourth has both.
+    let second = stage(&graph, "load_2")["system_prompt"].as_str().unwrap();
+    assert!(
+        second.contains("under the key \"surface\", the first of .pw-pieces/1.png that is there."),
+        "{second}"
+    );
+    assert!(!second.contains("\"subject\""), "{second}");
+    let fourth = stage(&graph, "load_4")["system_prompt"].as_str().unwrap();
+    assert!(
+        fourth.contains(
+            "under the key \"surface\", the first of .pw-pieces/1.png, .pw-pieces/3.png that is \
+             there; and under the key \"subject\", the first of .pw-pieces/2.png that is there."
+        ),
+        "{fourth}"
+    );
+    // The region they are shown in takes pictures.
+    let look = graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|region| region["name"] == "look")
+        .unwrap();
+    assert_eq!(look["accepts"], json!(["image/*"]));
+}
+
+#[test]
+fn a_repair_of_tiles_found_wrong_draws_those_tiles_alone() {
+    let set = named_set(&["grass", "leaf", "dirt"], None);
+    let root = tempfile::tempdir().unwrap();
+    let mut args = tiles_task();
+    args.animation = Some(polywright_core::kind::animation::job::AnimationAsk {
+        redo: vec![(String::new(), 3), (String::new(), 2)],
+        ..Default::default()
+    });
+    let aim = key("tileset/pond-tiles");
+    let agent = sprite_artist();
+    let catalog = sheet_catalog(SHEET);
+    let job = prepare(
+        (&agent, &agent.graph),
+        &args,
+        (&catalog, Some(&aim), Some(&set)),
+        root.path(),
+    );
+    let job = job.ok().flatten().unwrap();
+    let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
+    assert_eq!(drawn, [2, 3]);
+    // And the key its subjects are drawn on was chosen for it: a leaf is
+    // not drawn on green.
+    assert_eq!(job.backdrop, "magenta (#FF00FF)");
 }

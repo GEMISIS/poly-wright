@@ -81,12 +81,13 @@ fn ledger(first: &TaskRecord) -> Repair {
 #[test]
 fn a_change_whose_part_breaks_its_contract_is_said_repaired_only_when_a_repair_starts() {
     let unit = Rig::new(Vec::new()).unit();
-    let words = |task: &TaskRecord, walk: usize| {
+    let said = |task: &TaskRecord, walk: usize, redo: bool| {
         let index = index(walk);
         let part = (&knight(), "sprite");
         unit.service
-            .repairing_words(task, part, (&spec(), Some(&index)))
+            .repairing_words(task, part, (&spec(), Some(&index)), redo)
     };
+    let words = |task: &TaskRecord, walk: usize| said(task, walk, false);
     // After a change with every state whole, a repair would make the whole
     // part again: none starts, and none is said to.
     let change = landed(1, true);
@@ -99,6 +100,8 @@ fn a_change_whose_part_breaks_its_contract_is_said_repaired_only_when_a_repair_s
     let repairing = " It doesn't hold to its contract yet, so its agent is repairing it.";
     assert_eq!(words(&change, 1), repairing);
     assert_eq!(words(&landed(2, false), 3), repairing);
+    // So is a frame found wrong by measuring it: only it is drawn again.
+    assert_eq!(said(&change, 3, true), repairing);
 }
 
 #[test]
@@ -119,6 +122,14 @@ fn a_repair_after_a_change_asks_only_for_frames_a_state_lacks_or_none() {
     assert_eq!(
         unit.service.repair_ask(&change, &held, missing.clone()),
         Ok(missing)
+    );
+    let redo = Some(AnimationAsk {
+        redo: vec![("walk".to_owned(), 2)],
+        ..AnimationAsk::default()
+    });
+    assert_eq!(
+        unit.service.repair_ask(&change, &held, redo.clone()),
+        Ok(redo)
     );
     // A repair of a repair that followed a change is held to it too: the
     // ledger names the change first.
