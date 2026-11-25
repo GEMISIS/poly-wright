@@ -586,7 +586,7 @@ fn the_ledger_outlives_a_restart_and_forgets_a_task_undone() {
 fn a_sprite_s_repair_asks_for_the_frames_its_states_lack_or_the_whole_part_again() {
     let spec = sprite_spec();
     // No index yet: every state, for all its frames.
-    let ask = Service::sprite_ask(&spec, None);
+    let ask = Service::sprite_ask(&spec, None, Vec::new());
     assert_eq!(
         (ask.states.as_slice(), ask.missing),
         (
@@ -606,7 +606,7 @@ fn a_sprite_s_repair_asks_for_the_frames_its_states_lack_or_the_whole_part_again
         {"name": "run", "frames": [cell(4)]},
         {"name": "cast", "frames": [cell(12), cell(12)]},
     ]));
-    let ask = Service::sprite_ask(&spec, Some(&short));
+    let ask = Service::sprite_ask(&spec, Some(&short), vec![("idle".to_owned(), 2)]);
     assert_eq!(ask.states, ["run", "jump", "hurt"]);
     assert!(ask.missing);
     // Every state with all its frames (the problem is elsewhere, the
@@ -619,8 +619,17 @@ fn a_sprite_s_repair_asks_for_the_frames_its_states_lack_or_the_whole_part_again
         {"name": "hurt", "frames": [cell(16), cell(16)]},
     ]));
     assert_eq!(
-        Service::sprite_ask(&spec, Some(&whole)),
+        Service::sprite_ask(&spec, Some(&whole), Vec::new()),
         AnimationAsk::default()
+    );
+    // Unless frames were found wrong by measuring them: those alone.
+    let redo = vec![("run".to_owned(), 2)];
+    assert_eq!(
+        Service::sprite_ask(&spec, Some(&whole), redo.clone()),
+        AnimationAsk {
+            redo,
+            ..AnimationAsk::default()
+        }
     );
 }
 
@@ -2004,3 +2013,5 @@ fn a_change_that_lands_breaking_its_contract_is_never_made_again_from_nothing() 
     }
     assert!(brief.contains("Key pose: keep the one at"), "{brief}");
 }
+
+mod redo;

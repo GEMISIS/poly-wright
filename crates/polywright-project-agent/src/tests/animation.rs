@@ -111,6 +111,21 @@ pub(crate) fn drawn(side: u32) -> Vec<u8> {
             picture.put_pixel(x, y, Rgba([200, 30, 30, 255]));
         }
     }
+    // And its own pose: a dark mark on the square, an eighth of the
+    // picture across, stands in another of the sixteen places it has
+    // there each time a test draws one, so no two a test draws one after
+    // the other are the same picture once they are kept.
+    thread_local! {
+        static POSE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    let pose = POSE.replace(POSE.get() + 1);
+    let mark = (side / 8).max(1);
+    let places = (side / 2 / mark).max(1);
+    let (across, down) = (pose % places, pose / places % places);
+    let (left, top) = (side / 4 + across * mark, side / 4 + down * mark);
+    for (x, y) in (0..mark).flat_map(|y| (0..mark).map(move |x| (left + x, top + y))) {
+        picture.put_pixel(x, y, Rgba([40, 20, 20, 255]));
+    }
     picture.put_pixel(side / 2, side / 2, Rgba([200, 30, which, 255]));
     let mut out = Cursor::new(Vec::new());
     picture.write_to(&mut out, ImageFormat::Png).unwrap();

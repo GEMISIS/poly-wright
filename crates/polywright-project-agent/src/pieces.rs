@@ -18,8 +18,9 @@
 //! flowchart LR
 //!   plan["plan (open role)"] -->|brief, and each piece_n the spec leaves open| draw_1["draw_1 (image model)"]
 //!   draw_1 -->|drawn| keep_1["keep_1: export .pw-pieces/1.png"]
-//!   draw_1 -.->|not drawn| draw_2
-//!   keep_1 --> draw_2["draw_2"]
+//!   draw_1 -.->|not drawn| load_2
+//!   keep_1 --> load_2["load_2: attach the pieces drawn so far"]
+//!   load_2 -->|look| draw_2["draw_2"]
 //!   draw_2 --> more["... each piece in turn"]
 //!   more --> report["report: say what was saved"]
 //! ```
@@ -74,7 +75,11 @@ pub(crate) const PIECES: &str = "pieces";
 /// The regions the graph adds, beside the design's inputs, its references
 /// and each piece's own; and the design's region for what its media
 /// stages make, which no stage of the graph writes.
-const OWN_REGIONS: [&str; 5] = [PIECES, "brief", "drawn", "conversation", MADE_REGION];
+const OWN_REGIONS: [&str; 6] = [PIECES, "brief", "drawn", LOOK, "conversation", MADE_REGION];
+
+/// The region a piece drawn after others is shown them in, for the set's
+/// look ([`load_stage`]).
+const LOOK: &str = "look";
 
 /// The region, and the input, of what piece `n` alone shows.
 fn region(n: u32) -> String {
@@ -158,8 +163,16 @@ pub(crate) fn prepare(
     let layout = catalog.get(kind).and_then(|def| def.layout.clone());
     let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
     let target = target.filter(|record| record.key() == *aim);
+    // The background a subject is drawn on is not the model's to pick.
+    let backdrop = crate::key_color::for_item(root, target, &args.task);
     if slot.holds(Contract::TileSheet) {
-        return packed((aim, slot), (catalog, target), &layout).map(Some);
+        let mut job = packed((aim, slot), (catalog, target), &layout)?;
+        job.backdrop = backdrop;
+        // The repair of tiles found wrong draws those again, into the
+        // sheet the item has ([`crate::outputs::pixels`]).
+        let again = args.animation.iter().flat_map(|ask| &ask.redo);
+        job.only(&again.map(|(_, n)| *n).collect::<Vec<u32>>());
+        return Ok(Some(job));
     }
     if !many_stills(slot) {
         return Ok(None);
@@ -184,6 +197,7 @@ pub(crate) fn prepare(
     let part = (&aim.kind, slot.name.as_str());
     let mut job = PiecesJob::named(part, (&aim.id.0, &layout, ext), &named, have)?;
     job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
+    job.backdrop = backdrop;
     Ok(Some(job))
 }
 
@@ -364,6 +378,53 @@ fn plan_stage(text: Value, job: &PiecesJob, own: &[String]) -> (Value, &'static 
     (stage, hint)
 }
 
+/// The stage `name`, which shows the piece `called` the pieces of the set
+/// drawn before it (`earlier`), so the set keeps one look: it attaches to
+/// [`LOOK`] the first surface and the first subject among them that were
+/// saved. Drawn alone from the brief's words, each tile had its own
+/// palette and its own idea of a pixel; the live run's 21 tiles read as 21
+/// pictures. The stage is shown what `quiet` leaves, has only the tools
+/// that list and attach, and is cut off after a few turns: a piece it
+/// attaches nothing for is still drawn, from its words.
+fn load_stage(name: &str, earlier: &[Piece], (called, quiet): (&str, &[String])) -> Value {
+    let staged = |subject: bool| -> Vec<String> {
+        let of_shape = earlier
+            .iter()
+            .filter(|piece| (piece.shape == Some(PieceShape::Subject)) == subject);
+        of_shape.map(|piece| PiecesJob::staged(piece.n)).collect()
+    };
+    let mut asked = Vec::new();
+    for (key, files) in [("surface", staged(false)), ("subject", staged(true))] {
+        if !files.is_empty() {
+            asked.push(format!(
+                "under the key \"{key}\", the first of {} that is there",
+                files.join(", ")
+            ));
+        }
+    }
+    json!({
+        "name": name,
+        "description": format!("Show {called} the pieces drawn before it"),
+        "model": step_model(),
+        "hide": quiet,
+        // Emptied as it starts, so a piece is shown what this stage
+        // attached, never what the piece before was shown.
+        "reset": ["conversation", LOOK],
+        "tools": ["list_dir", "context_attach"],
+        OWN_TOOLS: true,
+        "max_iterations": 4,
+        "tool_routing": routing(),
+        "system_prompt": format!(
+            "You work for PolyWright. Pieces of a set are drawn one at a time, and each new \
+             one is shown pieces already drawn so the set keeps one look. With context_attach, \
+             put in the `{LOOK}` region, of the files in {STAGING} (list_dir {STAGING}): {}. \
+             Attach none that isn't there, and nothing else. You are done when they are \
+             attached, or none is there.",
+            asked.join("; and ")
+        ),
+    })
+}
+
 /// The graph `job`'s run follows, from the agent's `design`, in the shape
 /// the module docs draw. `None` when the design has no text stage or no
 /// stage that draws pictures.
@@ -404,6 +465,8 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
         }
     }
     regions.extend([
+        // Filled by a later piece's load stage (context_attach, by key).
+        json!({"name": LOOK, "kind": "pinned", "budget": "8%", "accepts": images}),
         json!({"name": "drawn", "kind": {"kind": "sliding_window", "max_items": 1},
                "budget": "15%", "accepts": images}),
         json!({"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 20},
@@ -428,14 +491,27 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
     let quiet = hidden(&regions, &["conversation"]);
     for (at, piece) in job.pieces.iter().enumerate() {
         let (draw, keep) = (format!("draw_{}", piece.n), format!("keep_{}", piece.n));
+        // A piece after the first is shown the pieces drawn before it.
         let next = match job.pieces.get(at + 1) {
-            Some(after) => format!("draw_{}", after.n),
+            Some(after) => format!("load_{}", after.n),
             None => "report".to_owned(),
         };
         let called = PiecesJob::called(piece);
         let file = PiecesJob::staged(piece.n);
         let mut shown = sees.clone();
         shown.extend([own[at].as_str(), solo[at].as_str()]);
+        if at > 0 {
+            shown.push(LOOK);
+            let load = format!("load_{}", piece.n);
+            stages.push(load_stage(&load, &job.pieces[..at], (&called, &quiet)));
+            edges.push(json!({"name": format!("{load}_draw"), "from": load, "to": draw}));
+            for when in ["max_iterations", "error", "dead_end"] {
+                edges.push(
+                    json!({"name": format!("{load}_{when}"), "from": load, "to": draw,
+                                  "when": when}),
+                );
+            }
+        }
         stages.push(json!({
             "name": draw,
             "description": format!("Draw {called}"),

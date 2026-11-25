@@ -77,7 +77,8 @@ fn a_tile_set_task_draws_a_tile_a_piece_and_packs_them_into_the_spec_s_grid() {
     assert_eq!(
         stages,
         [
-            "plan", "draw_1", "keep_1", "draw_2", "keep_2", "draw_3", "keep_3", "report"
+            "plan", "draw_1", "keep_1", "load_2", "draw_2", "keep_2", "load_3", "draw_3", "keep_3",
+            "report"
         ]
     );
     let sent = |name: &str| {

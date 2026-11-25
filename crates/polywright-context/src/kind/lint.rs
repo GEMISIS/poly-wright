@@ -15,6 +15,12 @@
 //!   ([`Finding::NoDefault`]); choosing one is the author's call.
 //! - **Reserved names**: a field named like a record's own keys, or like
 //!   one of the kind's parts or refs, is refused ([`reserved`]).
+//! - **A state too short to move**: an animated part's state of one frame
+//!   is a still picture, and one that plays over and over needs a few to
+//!   read as motion. The live run of 2026-11-19's character kind was
+//!   proposed with a jump of one frame. It is flagged with the fewest it
+//!   needs ([`Finding::FewFrames`]); a count kept as it is on a second
+//!   proposal stands, and one the user sets is never looked at.
 
 use std::collections::BTreeSet;
 
@@ -29,6 +35,13 @@ pub const RESERVED_FIELDS: [&str; 7] =
 /// The fewest options a description lists for the enum to be applied
 /// without asking: two options could as well be two synonyms.
 pub const APPLY_AT: usize = 3;
+
+/// The fewest frames a state has to move at all.
+pub const MIN_FRAMES: u32 = 2;
+
+/// The fewest frames a state that plays over and over has to read as
+/// motion.
+pub const MIN_LOOP_FRAMES: u32 = 4;
 
 /// The most characters an option has.
 const MAX_OPTION: usize = 24;
@@ -59,6 +72,17 @@ pub enum Finding {
         /// A value to start from, inside its bounds.
         suggested: Value,
     },
+    /// An animated part's state with too few frames to read as motion.
+    FewFrames {
+        /// The part.
+        part: String,
+        /// The state.
+        state: String,
+        /// The frames it is given.
+        frames: u32,
+        /// Whether it plays over and over.
+        looping: bool,
+    },
 }
 
 impl Finding {
@@ -79,6 +103,26 @@ impl Finding {
                  on 0. Give it a \"default\" that makes sense for it, such as {suggested}, and \
                  its \"minimum\" and \"maximum\" when it has them."
             )),
+            Self::FewFrames {
+                part,
+                state,
+                frames,
+                looping,
+            } => {
+                let needs = match looping {
+                    true => format!(
+                        "a state that plays over and over needs at least {MIN_LOOP_FRAMES} to \
+                         read as motion (or \"loop\": false when it plays once, and at least \
+                         {MIN_FRAMES})"
+                    ),
+                    false => format!("a state needs at least {MIN_FRAMES} to move at all"),
+                };
+                Some(format!(
+                    "The kind {kind:?}: its part {part:?} gives the state {state:?} {frames} \
+                     frame(s), and {needs}. Give it more; if it is right as it is (a pose held \
+                     still), propose it again as it is."
+                ))
+            }
         }
     }
 }
@@ -138,7 +182,7 @@ pub fn lint(def: &KindDef) -> Linted {
 #[must_use]
 pub fn lint_stored(def: &KindDef, fits: &dyn Fn(&str, &[String]) -> bool) -> Linted {
     let mut def = def.clone();
-    let mut findings = Vec::new();
+    let mut findings = few_frames(&def);
     let Some(Value::Object(properties)) = def
         .fields
         .as_mut()
@@ -160,6 +204,31 @@ pub fn lint_stored(def: &KindDef, fits: &dyn Fn(&str, &[String]) -> bool) -> Lin
     }
     order_fields(&mut def, &[]);
     Linted { def, findings }
+}
+
+/// The states of `def`'s animated parts given too few frames to read as
+/// motion: under [`MIN_LOOP_FRAMES`] for one that plays over and over,
+/// under [`MIN_FRAMES`] for one that plays once.
+fn few_frames(def: &KindDef) -> Vec<Finding> {
+    let mut found = Vec::new();
+    for part in &def.parts {
+        let states = part.animation().map(|spec| spec.states);
+        for state in states.into_iter().flatten() {
+            let least = match state.looping {
+                true => MIN_LOOP_FRAMES,
+                false => MIN_FRAMES,
+            };
+            if state.frames < least {
+                found.push(Finding::FewFrames {
+                    part: part.name.clone(),
+                    state: state.name,
+                    frames: state.frames,
+                    looping: state.looping,
+                });
+            }
+        }
+    }
+    found
 }
 
 /// A value for a number to start from: its minimum when it has one (or

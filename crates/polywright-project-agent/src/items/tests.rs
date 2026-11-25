@@ -6,6 +6,11 @@ use polywright_core::store::{ItemStore, StateStore};
 use serde_json::{Map, json};
 
 use super::*;
+
+/// What the cut-out guide says of the key its background is drawn in,
+/// when nothing rules magenta out.
+const KEYED: &str = " Draw that background in magenta (#FF00FF), with nothing around the subject: \
+     no outline, glow or halo.";
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 
@@ -685,7 +690,9 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
     // A set's guide is the exception to the subject's, which it follows:
     // its pieces are never taken for whole scenes, opaque as they are.
     assert!(
-        text.ends_with(&format!("{CUTOUT_GUIDE} {ONE_PICTURE}{PIECES_GUIDE}")),
+        text.ends_with(&format!(
+            "{CUTOUT_GUIDE}{KEYED} {ONE_PICTURE}{PIECES_GUIDE}"
+        )),
         "{text}"
     );
     assert!(!text.contains(SCENE_GUIDE), "{text}");
@@ -926,7 +933,9 @@ fn an_agent_that_makes_a_scene_and_a_cut_out_is_told_how_to_draw_each() {
     let cutout = text.find(CUTOUT_GUIDE).expect("the cut-out guide");
     assert!(scene < cutout, "{text}");
     assert!(
-        text.ends_with(&format!("{SCENE_GUIDE} {CUTOUT_GUIDE} {ONE_PICTURE}")),
+        text.ends_with(&format!(
+            "{SCENE_GUIDE} {CUTOUT_GUIDE}{KEYED} {ONE_PICTURE}"
+        )),
         "{text}"
     );
     assert_eq!(text.matches(ONE_PICTURE).count(), 1, "{text}");
@@ -937,7 +946,7 @@ fn an_agent_that_makes_a_scene_and_a_cut_out_is_told_how_to_draw_each() {
         .unwrap();
     assert!(!text.contains(SCENE_GUIDE), "{text}");
     assert!(
-        text.ends_with(&format!("{CUTOUT_GUIDE} {ONE_PICTURE}")),
+        text.ends_with(&format!("{CUTOUT_GUIDE}{KEYED} {ONE_PICTURE}")),
         "{text}"
     );
 }

@@ -87,6 +87,15 @@ pub struct AnimationAsk {
     /// another task's run left out, drawn again once.
     #[serde(skip)]
     pub redraw: Option<Redraw>,
+    /// Set by PolyWright alone, never by a dispatch: only these frames, by
+    /// state and number from 1, drawn again, keeping the key pose and
+    /// every other frame. It is what the repair of frames landing measured
+    /// as wrong asks for; a frame the state doesn't have is passed over.
+    /// The repair of a tile sheet's tiles is asked the same way, each tile
+    /// by its number under no state ([`crate::kind::pieces::PiecesJob::only`]):
+    /// a dispatch has no other word for "these pictures of the part".
+    #[serde(skip)]
+    pub redo: Vec<(String, u32)>,
 }
 
 /// A state another task's run handed back no frame of, drawn again on its
@@ -175,6 +184,11 @@ pub struct AnimationJob {
     /// alone; a file staged as it is, or not written, is not here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub enlarged: BTreeMap<String, u32>,
+    /// The color its pictures' background is drawn in, as a model is told
+    /// it (`magenta (#FF00FF)`): one the subject doesn't use, chosen by
+    /// PolyWright, which removes it. Empty when none was chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub backdrop: String,
 }
 
 /// A picture to put in the run's staging folder before it starts: the
@@ -310,9 +324,20 @@ impl AnimationJob {
                 .and_then(|index| index.states.iter().find(|state| state.name == name))
                 .map(|state| state.frames.len() as u32)
         };
-        let asked: Vec<String> = match &ask.state {
-            Some(name) => vec![name.clone()],
-            None => ask.states.clone(),
+        // The frames to draw again alone, by state, in the order asked.
+        let mut redo: Vec<(String, Vec<u32>)> = Vec::new();
+        for (state, n) in &ask.redo {
+            let at = redo.iter().position(|(name, _)| name == state);
+            let at = at.unwrap_or_else(|| {
+                redo.push((state.clone(), Vec::new()));
+                redo.len() - 1
+            });
+            redo[at].1.push(*n);
+        }
+        let asked: Vec<String> = match (&ask.state, redo.is_empty()) {
+            (Some(name), _) => vec![name.clone()],
+            (None, true) => ask.states.clone(),
+            (None, false) => redo.iter().map(|(name, _)| name.clone()).collect(),
         };
         let unknown = asked
             .iter()
@@ -358,6 +383,29 @@ impl AnimationJob {
             if first > count && ask.frame.is_none() {
                 continue;
             }
+            // Frames drawn again alone: those of them the state has.
+            let again = redo.iter().find(|(state, _)| *state == name);
+            let again = again.filter(|_| ask.frame.is_none()).map(|(_, frames)| {
+                let has = had(&name).unwrap_or(count).max(1);
+                let mut frames: Vec<u32> = frames.clone();
+                frames.retain(|n| (1..=has).contains(n));
+                frames.sort_unstable();
+                frames.dedup();
+                (frames, has)
+            });
+            if let Some((frames, has)) = again {
+                if frames.is_empty() {
+                    continue;
+                }
+                let poses = frames.iter().map_while(|n| pose(&name, *n, has)).collect();
+                states.push(StatePlan {
+                    name,
+                    frames,
+                    count: has,
+                    poses,
+                });
+                continue;
+            }
             let frames = match ask.frame {
                 None => (first..=count).collect(),
                 Some(frame) => {
@@ -391,7 +439,8 @@ impl AnimationJob {
             return Err("every state asked for already has all its frames".to_owned());
         }
         // A part drawn in part keeps the key pose its other frames keep to.
-        let narrowed = ask.state.is_some() || !ask.states.is_empty() || ask.missing;
+        let named = ask.state.is_some() || !ask.states.is_empty() || !redo.is_empty();
+        let narrowed = named || ask.missing;
         let kept = existing.is_some_and(|index| index.key.is_some());
         let key = match (narrowed, kept) {
             (true, true) => KeyPose::Keep,
@@ -410,6 +459,7 @@ impl AnimationJob {
             redraw: ask.redraw.clone(),
             change: false,
             enlarged: BTreeMap::new(),
+            backdrop: String::new(),
         })
     }
 
@@ -524,6 +574,19 @@ impl AnimationJob {
         seeds
     }
 
+    /// The background every picture is drawn on, in words: its key color,
+    /// when one was chosen.
+    fn background(&self) -> String {
+        match self.backdrop.is_empty() {
+            true => "plain background".to_owned(),
+            false => format!(
+                "plain flat {} background (no part of the subject uses that color, and nothing \
+                 is drawn around the subject: no outline, glow, halo or shadow)",
+                self.backdrop
+            ),
+        }
+    }
+
     /// The brief's first line: the part, and every frame's size and rules.
     fn head(&self) -> String {
         let rules = &self.rules;
@@ -604,10 +667,12 @@ impl AnimationJob {
                 );
             }
         }
-        text.push_str(
-            "Draw each frame from the key pose and the frame before it, on the same plain \
-             background, the subject the same size and place, so the frames play as one \
-             motion. Never a sheet or several frames in one picture.",
+        let _ = write!(
+            text,
+            "Draw each frame from the key pose and the frame before it, on the same {}, the \
+             subject the same size and place, so the frames play as one motion. Never a sheet \
+             or several frames in one picture.",
+            self.background()
         );
         text
     }

@@ -42,6 +42,13 @@ pub const STAGING: &str = ".pw-pieces";
 /// ([`panel_spec::contract::tile_sheet::MAX_TILES`]).
 pub const MAX_PIECES: u32 = panel_spec::contract::tile_sheet::MAX_TILES;
 
+/// A cell of a sheet at most this many pixels a side is drawn and cut as
+/// pixel art, whatever its spec says: reduced that far, nothing else of a
+/// picture survives. The live run that drew a 21 tile, 16 pixel set left
+/// `pixel_art` unsaid, and its tiles, drawn as paintings 1,024 pixels
+/// across and scaled smoothly to 16, landed as mud.
+pub const SMALL_TILE: u32 = 64;
+
 /// The one picture a part keeps its pieces in, a cell each: its size and
 /// its cells' size, in pixels, as width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +150,11 @@ pub struct PiecesJob {
     /// picture ([`PiecesJob::packed`]); its file is the one in `files`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sheet: Option<Sheet>,
+    /// The color a subject's background is drawn in, as a model is told
+    /// it (`magenta (#FF00FF)`): one the set doesn't use, chosen by
+    /// PolyWright, which removes it. Empty when none was chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub backdrop: String,
 }
 
 impl PiecesJob {
@@ -180,6 +192,7 @@ impl PiecesJob {
             files: vec![path.to_owned()],
             rules: String::new(),
             sheet: Some(sheet),
+            backdrop: String::new(),
         }
     }
 
@@ -228,7 +241,25 @@ impl PiecesJob {
             files,
             rules: String::new(),
             sheet: None,
+            backdrop: String::new(),
         })
+    }
+
+    /// Draw only the pieces numbered in `numbers`, keeping the rest as the
+    /// part has them: what the repair of pieces found wrong asks for. With
+    /// none of them among its pieces, it is left as it is.
+    pub fn only(&mut self, numbers: &[u32]) {
+        if self.pieces.iter().any(|piece| numbers.contains(&piece.n)) {
+            self.pieces.retain(|piece| numbers.contains(&piece.n));
+        }
+    }
+
+    /// The cell a piece is kept in, when it is small enough to be pixel
+    /// art whatever its spec says ([`SMALL_TILE`]).
+    #[must_use]
+    pub fn small_cell(&self) -> Option<(u32, u32)> {
+        let cell = self.sheet.map(|sheet| sheet.tile);
+        cell.filter(|(width, height)| *width.max(height) <= SMALL_TILE)
     }
 
     /// The staging file piece `n` is handed back as.
@@ -278,14 +309,39 @@ impl PiecesJob {
                 PieceShape::Subject.word()
             ),
         };
+        // A small cell is pixel art: drawn as blocks, it is reduced to
+        // blocks; drawn as a painting, to mud.
+        let coarse = self
+            .small_cell()
+            .map_or_else(String::new, |(width, height)| {
+                format!(
+                    " It is kept at {width}x{height} pixels: draw it as pixel art on a grid that \
+                 coarse, each pixel a clear square block of one colour, with hard edges and no \
+                 gradients, soft shading or fine texture."
+                )
+            });
+        // A piece drawn after others is shown them ([`STAGING`]).
+        let first = self.pieces.first().is_none_or(|first| first.n == piece.n);
+        let shown = match first {
+            true => "",
+            false => {
+                " Any pictures you are shown of pieces already drawn are there for the set's \
+                 look alone (its palette, the size of its pixels, its outlines and lighting): \
+                 match that look, and draw this piece, never those again."
+            }
+        };
+        let behind = match self.backdrop.is_empty() {
+            true => "background of one colour it doesn't use".to_owned(),
+            false => format!("{} background, a colour no part of it uses", self.backdrop),
+        };
         format!(
             "Draw exactly one picture of {what}, and none of the set's other pieces: never a \
              sheet, a grid, a row or a set of several pieces. {told}A {FILL} (ground, dirt, stone, water, sky: a surface \
              the set repeats side by side) covers the whole picture edge to edge and tiles \
              seamlessly, with no frame, border, outline or margin around it. A {SUBJECT} (a \
              leaf, a sign, a platform: a thing placed on a surface) is drawn alone on a plain \
-             flat background of one colour it doesn't use, with no frame, border, square or \
-             second colour behind it.",
+             flat {behind}, with no frame, border, square or \
+             second colour behind it.{coarse}{shown}",
             FILL = PieceShape::Fill.word(),
             SUBJECT = PieceShape::Subject.word(),
         )

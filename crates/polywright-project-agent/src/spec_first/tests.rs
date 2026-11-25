@@ -240,7 +240,8 @@ fn live_run_2026_11_10_a_tile_set_with_no_tiles_plans_them_then_draws_its_sheet(
     assert_eq!(
         stages(&request.graph),
         [
-            "plan", "draw_1", "keep_1", "draw_2", "keep_2", "draw_3", "keep_3", "report"
+            "plan", "draw_1", "keep_1", "load_2", "draw_2", "keep_2", "load_3", "draw_3", "keep_3",
+            "report"
         ],
         "the sheet drawn a tile a piece, from the saved tiles"
     );
