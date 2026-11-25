@@ -1,0 +1,174 @@
+# A PolyWright block: judges one made picture or text against what was
+# asked for, and hands back a verdict. Rendered as `polywright-check`
+# (`crate::blocks`).
+#
+# judge -> verdict
+#
+# It only looks. What it judges comes as the file `made`, attached by
+# PolyWright when it starts the block itself, or as `made_path`, a file of
+# the shared working directory, when a stage of another blueprint hands it
+# the work: a fan-out item cannot carry a file, so `judge` attaches it.
+#
+# It judges content, with a model that reads pictures. It never measures:
+# a part's size, length and format are held to its contract by PolyWright
+# when the file lands, and that check is the authority.
+
+[graph]
+title = "PolyWright check"
+description = "Judges one made picture or text against what was asked for, and hands back a verdict"
+entry = "judge"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What was asked for: the task the made file answers."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent that made it: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the made file should fit, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the made file is kept as. PolyWright measures it against this itself; it is here as background."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What this check should look at most closely, when something is in doubt."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "criteria"
+type = { kind = "text", multiline = true }
+description = "What the made file must show to pass, one point per line. Without it, `task` is the measure."
+binds = [{ region = "criteria" }]
+
+[[graph.inputs]]
+name = "made"
+type = { kind = "file", accepts = ["image/*", "text/*"] }
+description = "The picture or text to judge, as an attachment."
+binds = [{ region = "made" }]
+
+[[graph.inputs]]
+name = "made_path"
+type = { kind = "path", names = "file", must_exist = true }
+description = "The same, as a file of the working directory, for a caller that cannot attach one."
+binds = [{ region = "made_path" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what the made file was asked to be.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "2%", volatility = "stable", description = "What the made file is kept as. PolyWright measures it; never judge it here.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "criteria", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "made_path", kind = "pinned", budget = "1%", volatility = "stable", description = "A file of the working directory to attach to `made` before judging.", describe_in_prompt = true },
+    { name = "made", kind = "pinned", budget = "30%", volatility = "stable", accepts = ["image/*", "text/*"], description = "The file to judge.", describe_in_prompt = true },
+    # What the judge found, its first line `pass` or `fail`.
+    { name = "findings", kind = "pinned", budget = "4%", accepts = ["text/*"] },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20, eviction = { bulk = 10 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Judge ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "judge"
+description = "Look at the made file and judge it against what was asked"
+model_role = "vision"
+model = { allow_user_default = false, effort = "medium" }
+tools = ["context_attach", "context_write"]
+max_iterations = 8
+tool_routing = { default_region = "conversation", tool_regions = { context_attach = "made", context_write = "findings" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, checking one file an agent made. `task` says what
+was asked for, `criteria` what it must show to pass (without it, `task` is
+the measure), `instructions` how the agent that made it always works,
+`context` what else it should fit, and `note` what to look at most
+closely.
+
+1. The file is in `made`. When `made` is empty and `made_path` names a
+   file of the working directory, put it there with context_attach
+   ({"region": "made", "path": <the path>, "key": "made"}), once. Never
+   search for another file.
+2. Look at the file itself, and judge only what you can see or read in
+   it: whether it is what `task` asks for, whole; each point of
+   `criteria`; and whether anything in it contradicts `instructions` or
+   `context`.
+3. Never judge its size in pixels, its length, its file format or whether
+   a picture's background is already transparent: PolyWright measures
+   those against `spec` itself. A file that is good enough to use passes;
+   taste alone never fails one.
+
+Write your judgement to `findings` with context_write, whole, as one entry
+under the key "findings": the first line is the one word `pass` or `fail`,
+then, for a fail, one line per problem saying what it is about, what is
+wrong and what would fix it. When there is no file to judge (nothing in
+`made`, and none could be attached), that is a fail, and say so.
+
+You are done when the judgement is written. Never ask anything."""
+
+# ─── Stage 2: Verdict ────────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "verdict"
+description = "Hand back the verdict and what was found"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+hide = ["context", "note", "made_path", "made"]
+reset = ["conversation"]
+max_iterations = 4
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, handing back a check's verdict. `findings` holds
+what the check found: its first line is `pass` or `fail`.
+
+Call submit_output once, its `content` one JSON object written whole as
+text: `verdict` is the first line of `findings` (`fail` when `findings` is
+empty); `findings` has one entry per problem listed there, with its
+`part`, `problem` and `fix`, and is empty on a pass; `report` is one or
+two sentences on what was checked and what it came to; `beyond_focus` is
+always [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema."
+
+[[graph.edges]]
+name = "verdict"
+from = "judge"
+to = "verdict"
+hint = "The judgement is written"
+gate = { require_region_updated = "findings", max_attempts = 3, message = "Write your judgement to `findings` with context_write, its first line `pass` or `fail`, before handing it back." }
+
+# A judge that cannot go on still ends in a verdict: an empty `findings`
+# reads as a fail.
+[[graph.edges]]
+name = "verdict_error"
+from = "judge"
+to = "verdict"
+when = "error"

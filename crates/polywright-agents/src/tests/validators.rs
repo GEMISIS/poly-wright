@@ -7,10 +7,8 @@ use super::*;
 
 #[test]
 fn every_built_in_stage_is_given_the_tool_that_checks_its_answers() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/graphs");
     let mut checked = 0;
-    for entry in std::fs::read_dir(dir).expect("the graphs directory") {
-        let path = entry.expect("an entry").path();
+    for path in super::caps::graph_files() {
         let source = std::fs::read_to_string(&path).expect("a graph");
         let mut file: Value = toml::from_str(&source).expect("valid TOML");
         let graph = file["graph"].take();

@@ -1,0 +1,273 @@
+# A PolyWright block: makes one picture, and hands it back as the artifact
+# `image`. Rendered twice (`crate::blocks`): as `polywright-make-image` on
+# the models connected for illustration, and as `polywright-make-sprite` on
+# the ones connected for sprites, each with its own `rules`.
+#
+# prepare -> draw -> check -> hand_back
+#    ^                 |
+#    +---- redo -------+   (at most twice)
+#
+# A block owns its regions, tools, routing and models. Whoever starts it (a
+# hooked-up project agent, or a stage of another blueprint that hands it
+# work) gives it typed inputs and reads its artifact; nothing reaches into
+# PolyWright from inside the run.
+#
+# Files reach it two ways. PolyWright, starting it itself, attaches each
+# reference and names it in `references`, with the attachment's region set
+# to `references` (Leviath places only a top-level file input in its bound
+# region; a file named in a list lands where its attachment says). A parent
+# stage cannot attach a file to a fan-out item, so it names files of the
+# shared working directory in `reference_paths`, and `prepare` attaches
+# them.
+#
+# `draw` names a purpose, not models: PolyWright renders its list on each
+# machine from the models connected for that purpose, bare names only. The
+# `model` input puts the caller's pick first for one run.
+#
+# `check` judges what the picture shows. It never measures: PolyWright fits
+# the picture to its part's size and holds it to the part's contract when it
+# lands, and that check is the authority.
+
+[graph]
+title = "PolyWright make image"
+description = "Makes one picture from a task and its references, checks it, and hands it back"
+entry = "prepare"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`. The block reads the
+# files it is pointed at and writes none: its picture is handed back as an
+# artifact.
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to draw: the subject, and anything about it that this picture must show."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "instructions"
+type = { kind = "text", multiline = true }
+description = "The standing instructions of the agent this run works as: its style, and what it always or never does."
+binds = [{ region = "instructions" }]
+
+[[graph.inputs]]
+name = "context"
+type = { kind = "text", multiline = true }
+description = "What else is known that the picture should fit: the item's other pieces and the items it links to, in words."
+binds = [{ region = "context" }]
+
+[[graph.inputs]]
+name = "spec"
+type = { kind = "text", multiline = true }
+description = "What the picture is kept as: its size in pixels and whether its background is transparent."
+binds = [{ region = "spec" }]
+
+[[graph.inputs]]
+name = "note"
+type = { kind = "text", multiline = true }
+description = "What to change this time: the user's note, or what a check of an earlier picture found."
+binds = [{ region = "note" }]
+
+[[graph.inputs]]
+name = "references"
+type = { kind = "list", item = { kind = "file", accepts = ["image/*"] }, max = 8 }
+description = "Pictures to keep the look consistent with, each an attachment whose region is `references`."
+binds = [{ region = "references" }]
+
+[[graph.inputs]]
+name = "reference_paths"
+type = { kind = "list", item = { kind = "path", names = "file", must_exist = true }, max = 8 }
+description = "The same, as files of the working directory, for a caller that cannot attach one: each is attached before the picture is planned."
+binds = [{ region = "reference_paths" }]
+
+[[graph.inputs]]
+name = "model"
+type = "model"
+description = "The model to draw with first, by its bare name. The block's own list stays behind it."
+binds = [{ stage_model = "draw" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "4%", required = true, required_message = "This block needs a task: what to draw.", volatility = "stable" },
+    { name = "instructions", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "context", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "spec", kind = "pinned", budget = "2%", volatility = "stable", description = "What the picture is kept as. PolyWright fits the picture to it when it lands.", describe_in_prompt = true },
+    { name = "note", kind = "pinned", budget = "2%", volatility = "stable" },
+    # How this block's pictures are drawn, which PolyWright seeds as it
+    # renders the block: the one text that differs between its two names.
+    { name = "rules", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "reference_paths", kind = "pinned", budget = "1%", volatility = "stable", description = "Files of the working directory to attach to `references` before planning.", describe_in_prompt = true },
+    { name = "references", kind = "pinned", budget = "20%", volatility = "stable", accepts = ["image/*", "text/*"], description = "Pictures the new one must stay consistent with.", describe_in_prompt = true },
+    # The prompt the picture is drawn from, and nothing else.
+    { name = "brief", kind = "pinned", budget = "5%", accepts = ["text/*"] },
+    # What the check found, its first line `pass` or `fail`.
+    { name = "verdict", kind = "pinned", budget = "3%", accepts = ["text/*"] },
+    # The newest picture only: a redrawn one replaces the one it corrects.
+    { name = "made", kind = { kind = "sliding_window", max_items = 1 }, budget = { percent = "15%", max = 24000 }, accepts = ["image/*"] },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20, eviction = { bulk = 10 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+# ─── Stage 1: Prepare ────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "prepare"
+description = "Attach the references and write the prompt for the picture"
+model_role = "vision"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_attach", "context_write"]
+hide = ["made"]
+reset = ["conversation"]
+max_iterations = 14
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { context_attach = "references" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, preparing one picture for a model that draws it
+from your words. `task` says what to draw, `instructions` how this agent
+always works, `context` what else is known, `spec` what the picture is kept
+as, `note` what to change this time, and `rules` how pictures here are
+drawn: the rules hold whatever the rest says.
+
+1. `reference_paths`, when it holds any, lists files of the working
+   directory: put each one not yet in `references` there with
+   context_attach ({"region": "references", "path": <the path>, "key": <the
+   path>}), once each. A file that cannot be attached is left out: say so
+   in the brief's last line and carry on. Never search for other files.
+2. Look at the pictures in `references`: they show the subject, the style
+   and the palette the new picture keeps. A reference wins over words about
+   the look.
+3. Write to `brief` with context_write the prompt for the picture, whole,
+   as one entry under the key "brief": the subject and what it is doing,
+   the view and the way it faces in words, the style and palette, what must
+   stay the same as the references, and every rule of `rules` that applies,
+   in the image model's own terms. Describe; never give a pixel size, never
+   ask for text, a caption, a border or several pictures in one.
+
+When `verdict` holds a failed check, this is a second try: the picture it
+judged was drawn from the brief you see. Rewrite the brief so it fixes
+exactly what the check found, keeping what it did not fault.
+
+You are done when every listed file is attached and the brief is written.
+Never ask anything."""
+
+# ─── Stage 2: Draw ───────────────────────────────────────────────────────────
+# A model that makes media reads one prompt and takes no tools: the brief,
+# with the references beside it. What it makes goes to `made`.
+[[graph.stages]]
+name = "draw"
+description = "Draw the picture from the brief"
+model_purpose = { mime = "image/*", purpose = "illustration" }
+model = { allow_user_default = false }
+tools = []
+max_iterations = 3
+prompt_regions = ["brief"]
+hide = ["task", "instructions", "context", "spec", "note", "rules", "reference_paths", "verdict", "made", "error_report", "conversation"]
+reset = ["conversation"]
+output_routing = { "image/*" = "made" }
+
+# ─── Stage 3: Check ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "check"
+description = "Judge the picture against what was asked"
+model_role = "vision"
+model = { allow_user_default = false, effort = "low" }
+tools = ["context_write"]
+hide = ["reference_paths", "note"]
+reset = ["conversation"]
+max_iterations = 6
+tool_routing = { default_region = "conversation", tool_regions = { context_write = "verdict" }, keep_results = true }
+system_prompt = """
+You work for PolyWright, checking one picture another model just drew. It
+is the picture in `made`. `task` says what was asked for, `instructions`
+how this agent always works, `rules` how pictures here are drawn, `brief`
+the prompt it was drawn from, and `references` the pictures it must stay
+consistent with.
+
+Look at the picture itself and judge only what you can see in it:
+
+- it shows what `task` asks for, whole, and nothing that contradicts it;
+- it keeps every rule of `rules` that can be seen (one picture, never a
+  sheet or grid; its background; no text, caption or border unless asked);
+- it keeps the subject, style and palette of `references`, when there are
+  any.
+
+Never judge its size in pixels, its file format or whether its background
+is already transparent: PolyWright fits the picture and removes a plain
+background when it lands, and checks those itself. A picture that is good
+enough to use passes; taste alone never fails one.
+
+Write your judgement to `verdict` with context_write, whole, as one entry
+under the key "verdict": the first line is the one word `pass` or `fail`,
+then, for a fail, one line per problem saying what is wrong and what would
+fix it. Then take the edge that fits. Never ask anything."""
+
+# ─── Stage 4: Hand back ──────────────────────────────────────────────────────
+# PolyWright sets this stage's schema and example as it renders the block
+# (`polywright_core::report::CheckedReport`).
+[[graph.stages]]
+name = "hand_back"
+description = "Hand the picture back with the check's verdict"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output", "context_list"]
+hide = ["context", "note", "rules", "reference_paths", "references", "brief"]
+reset = ["conversation"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You work for PolyWright, handing back the picture this run drew. It is the
+one picture in `made`: context_list with {"region": "made"} gives its file
+name. `verdict` holds what the check of it came to.
+
+Call submit_output once:
+
+- `artifacts` is [{"name": "image", "path": <the picture's file name,
+  exactly as listed>}]: the picture itself, never a description of it;
+- `content` is one JSON object, written whole as text: `verdict` is the
+  first line of the `verdict` region (`fail` when that region is empty);
+  `findings` has one entry per problem the check listed, its `part`
+  "image", and is empty on a pass; `report` is one or two sentences on what
+  the picture shows; `beyond_focus` is always [].
+
+Judge nothing anew. When submit_output is accepted you are done: end your
+turn with a short reply and no tool call."""
+
+[graph.stages.output]
+format = "json"
+instructions = "One JSON object in the fields of the schema, with the picture named in `artifacts` as `image`."
+artifacts = [{ name = "image", mime_type = "image/*", required = true, description = "The picture that was made." }]
+
+[[graph.edges]]
+name = "draw"
+from = "prepare"
+to = "draw"
+hint = "The references are attached and the brief is written"
+gate = { require_region_updated = "brief", max_attempts = 3, message = "Write the prompt for the picture to `brief` with context_write before it is drawn." }
+
+[[graph.edges]]
+name = "check"
+from = "draw"
+to = "check"
+hint = "The picture is drawn"
+gate = { require_region_updated = "made", message = "Draw the picture from the brief." }
+
+# Offered while `prepare` has a revisit left; after two, only `hand_back`
+# is, and the picture goes back with the check's failing verdict for
+# whoever started the run to act on.
+[[graph.edges]]
+name = "redo"
+from = "check"
+to = "prepare"
+hint = "The verdict is fail: the picture has a problem a new brief can fix"
+gate = { require_region_updated = "verdict", message = "Write your judgement to `verdict` with context_write first." }
+
+[[graph.edges]]
+name = "hand_back"
+from = "check"
+to = "hand_back"
+hint = "The verdict is pass, or the picture is the best this run will make"
+gate = { require_region_updated = "verdict", message = "Write your judgement to `verdict` with context_write first." }

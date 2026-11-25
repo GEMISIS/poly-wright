@@ -32,12 +32,12 @@ use leviath_runtime::spec::inputs::{PathKind, RawInput};
 use leviath_runtime::spec::issues::{IssueCode, SpawnIssue, SpawnIssues, SpecPath};
 use leviath_runtime::spec::launch::Unattended;
 use leviath_runtime::spec::names::{
-    BlueprintRef, Digest, IdempotencyKey, McpServerName, MimePattern, ModelId, ModelRef,
-    ProviderName, RegionName, RunId, ToolName, WorkdirPath, mint_run_id,
+    BlueprintName, BlueprintRef, Digest, IdempotencyKey, McpServerName, MimePattern, ModelId,
+    ModelRef, ProviderName, RegionName, RunId, ToolName, WorkdirPath, mint_run_id,
 };
 use leviath_runtime::spec::request::{Attachment, Bytes, SpawnRequest, SpawnSource};
 use leviath_runtime::spec::run_spec::{ChosenModel, SeededContent, ToolDef, ToolSource};
-use polywright_backend::{AttachmentContent, TaskRequest};
+use polywright_backend::{AttachmentContent, ShippedBlueprint, TaskRequest, VERSION};
 use serde_json::Value;
 
 use crate::inputs::spawn_request;
@@ -65,16 +65,18 @@ pub struct OfflineEnv {
     workdir: PathBuf,
     installed: Vec<ToolDef>,
     mcp: BTreeMap<McpServerName, Vec<ToolDef>>,
+    blueprints: BTreeMap<String, LoadedBlueprint>,
 }
 
 impl OfflineEnv {
     /// A machine whose runs work in `workdir`, with Leviath's built-in
-    /// tools alone.
+    /// tools alone and no blueprint installed.
     pub fn new(workdir: impl Into<PathBuf>) -> Self {
         Self {
             workdir: workdir.into(),
             installed: Vec::new(),
             mcp: BTreeMap::new(),
+            blueprints: BTreeMap::new(),
         }
     }
 
@@ -108,6 +110,28 @@ impl OfflineEnv {
         self.mcp.insert(name, tools);
         Ok(self)
     }
+
+    /// This machine with `shipped` installed under its name, at its
+    /// digest, so a graph that names it resolves: a fan-out stage whose
+    /// worker is that blueprint, or a start by name. A name, a digest or a
+    /// graph Leviath does not read is refused.
+    pub fn with_blueprint(mut self, shipped: &ShippedBlueprint) -> Result<Self, String> {
+        let name = BlueprintName::new(&shipped.name).map_err(|error| error.to_string())?;
+        let digest = Digest::new(&shipped.digest).map_err(|error| error.to_string())?;
+        let graph: RunGraph = serde_json::from_value(shipped.graph.clone())
+            .map_err(|error| format!("Leviath does not read {name}'s graph: {error}"))?;
+        let loaded = LoadedBlueprint {
+            graph,
+            reference: BlueprintRef {
+                name,
+                digest: Some(digest),
+            },
+            version: VERSION.to_string(),
+            base_dir: self.workdir.clone(),
+        };
+        self.blueprints.insert(shipped.name.clone(), loaded);
+        Ok(self)
+    }
 }
 
 /// `spec`, an MCP server's description of one tool, as Leviath offers it
@@ -128,15 +152,28 @@ fn mcp_tool(server: &McpServerName, spec: &Value) -> Option<ToolDef> {
 
 #[async_trait]
 impl ResolveEnv for OfflineEnv {
+    /// The blueprint this machine was given under the name
+    /// ([`OfflineEnv::with_blueprint`]), at the revision asked for when
+    /// one is: a name it was not given, or another revision, is refused
+    /// as Leviath refuses a blueprint that is not installed.
     async fn blueprint(&self, reference: &BlueprintRef) -> Result<LoadedBlueprint, SpawnIssue> {
-        Err(SpawnIssue::new(
-            SpecPath::root(),
-            IssueCode::Unresolvable,
-            format!(
-                "PolyWright sends every graph inline, so no blueprint '{}' is installed here",
+        let refused = |why: String| SpawnIssue::new(SpecPath::root(), IssueCode::Unresolvable, why);
+        let Some(loaded) = self.blueprints.get(reference.name.as_str()) else {
+            return Err(refused(format!(
+                "no blueprint '{}' is installed here: an offline check has only the blueprints \
+                 it was given",
                 reference.name
-            ),
-        ))
+            )));
+        };
+        match &reference.digest {
+            Some(digest) if loaded.reference.digest.as_ref() != Some(digest) => {
+                Err(refused(format!(
+                    "blueprint '{}' is installed here at another revision than {digest}",
+                    reference.name
+                )))
+            }
+            _ => Ok(loaded.clone()),
+        }
     }
 
     fn limits(&self) -> SpawnLimits {

@@ -416,6 +416,40 @@ impl BlueprintState {
     }
 }
 
+/// What PolyWright does about the installed copy of a blueprint it renders
+/// for this machine ([`BlueprintState::rendered_upkeep`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Upkeep {
+    /// Install it: nothing has its name.
+    Install,
+    /// Leave it: it is the one this machine renders.
+    Leave,
+    /// Replace it without asking: it is the copy PolyWright last wrote.
+    Update,
+    /// Ask the user first: it is theirs, or someone else's.
+    Ask,
+}
+
+impl BlueprintState {
+    /// What to do about the installed copy of a blueprint rendered for
+    /// this machine, such as a block whose model lists follow the
+    /// connected providers. Its digest changes with the machine, with no
+    /// new version of PolyWright behind it, so a copy PolyWright itself
+    /// last wrote ([`BlueprintState::Outdated`]) is brought up to date
+    /// without a question: there is nothing of the user's in it to lose,
+    /// and a run keeps the copy it started with. A copy changed since, or
+    /// one PolyWright has no record of, is the user's, and asks as any
+    /// built-in's does.
+    pub fn rendered_upkeep(self) -> Upkeep {
+        match self {
+            Self::Missing => Upkeep::Install,
+            Self::Current => Upkeep::Leave,
+            Self::Outdated => Upkeep::Update,
+            Self::Modified | Self::Foreign => Upkeep::Ask,
+        }
+    }
+}
+
 /// One built-in agent's blueprint as it stands, for the settings that
 /// list them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
