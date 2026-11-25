@@ -1364,6 +1364,7 @@ fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
 }
 
 mod handed;
+mod made;
 
 #[test]
 fn a_record_lands_without_the_fields_its_kind_does_not_name() {

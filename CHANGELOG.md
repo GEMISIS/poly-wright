@@ -8,6 +8,13 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **A level an agent lays out is held to how full it should be, and its markers are checked.** A generated level came back as a floor, a few one-tile platforms and four markers, and nothing but a sentence in a prompt said how much to build. A tile map's spec now says it in values you can see and change:
+  - `fill` is how much of the map holds a tile: sparse (2% to 15% of its cells), medium (15% to 35%) or dense (35% and over). A kind that gives it shows it on every item as a choice, so one level can be sparse and the next dense.
+  - Each kind of thing the map names (a start, a goal, an enemy) must be placed at least once.
+  - A kind of thing can say where it stands with `placed`: `above_tile` (on the ground, in a side view) or `on_tile` (on the floor, seen from above). One left floating over an empty cell, or buried in a tile, is found.
+  - The agent is told these rules, with the numbers, before it starts, and its own check of the file says the same. A map that still falls short is kept, so you see what was made, and goes back to its agent with what it lacks ("110 of 2000 cells hold a tile (6%)"). When repairing it does not put it right, the chat gets the report: what was asked, what each attempt came back lacking, and the field that sets the value.
+  - A new kind whose tile map says no `fill` is sent back to the Project Agent once to say one; proposed again without, it stands, and any amount is taken.
+  - Only a map an agent lays out is held to this. A map you paint by hand, and a spec that says neither, are as before.
 - **A clip is filmed from its frames, in order, and never from a reference picture.** A beat's clip closed on its location's reference picture: a video model opens on the first picture its stage is sent and can close on the last, and which pictures those were was left to the agent's design and to the order the items happened to be listed in. PolyWright now decides it from the items themselves when a task that makes video starts:
   - The frames are the pictures of the item the clip is for and of the items that link to it (a beat's storyboard frames), in the order their `order` field gives, then of anything else handed over to film. Frames that link to the item are handed even when the request did not list them. More than eight are cut from the middle: only the ends reach the model.
   - They go into a region of their own, and that is the only region with pictures the video stage sees, whatever the agent's design says. The pictures of what the frames link to (a character, a place, a post's brand asset) still reach the stage that writes the brief, which puts them into words.

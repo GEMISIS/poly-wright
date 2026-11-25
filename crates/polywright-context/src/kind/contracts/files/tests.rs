@@ -338,3 +338,144 @@ fn a_set_whose_item_gives_a_spec_it_cannot_read_is_that_problem() {
         .unwrap_err();
     assert!(errors[0].pointer.starts_with("/pieces"), "{errors:?}");
 }
+
+/// A tile set kind, a note kind, and a stage kind whose 4x3 map says how
+/// full it is and where a start stands.
+fn staged() -> KindCatalog {
+    let kinds: Vec<KindDef> = [
+        r#"
+id = "tileset"
+name = "Tile set"
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "tile_sheet@1"
+spec = { tile_size = 16 }
+"#,
+        r#"
+id = "note"
+name = "Note"
+[[parts]]
+name = "data"
+accepts = ["application/json"]
+contract = "data@1"
+spec = { schema = { type = "object" } }
+"#,
+        r#"
+id = "stage"
+name = "Stage"
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+contract = "tile_map@1"
+[parts.spec]
+width = 4
+height = 3
+tileset = "tileset"
+fill = "medium"
+entities = [{ name = "start", placed = "above_tile" }, { name = "coin" }]
+[[refs]]
+name = "tileset"
+kind = "tileset"
+"#,
+    ]
+    .iter()
+    .map(|text| toml::from_str(text).unwrap())
+    .collect();
+    let (catalog, problems) = KindCatalog::with_project(kinds);
+    assert!(problems.is_empty(), "{problems:?}");
+    catalog
+}
+
+/// A stage linked to the meadow set.
+fn stage() -> ItemRecord {
+    let mut stage = level();
+    stage.kind = KindId::new("stage").unwrap();
+    stage
+}
+
+#[test]
+fn a_map_an_agent_made_is_held_to_its_fill_and_its_entities_and_its_writer_is_told_first() {
+    let catalog = staged();
+    // The item sees the kind's fill as a field of its own, a choice.
+    let fields = catalog.get("stage").unwrap().fields.clone().unwrap();
+    let fill = &fields["properties"]["fill"];
+    assert_eq!(fill["enum"], json!(["sparse", "medium", "dense"]));
+    assert_eq!(fill["default"], "medium");
+    let context = part_context(&catalog, &stage(), "map", &found)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        context["rules"],
+        json!([
+            "Lay it out with 15% to 35% of its cells holding a tile (2 to 4 of 12), as its \
+             fill, medium, says.",
+            "Place each kind of entity at least once: start, coin.",
+            "Place every start in an empty cell directly above a cell that holds a tile.",
+        ])
+    );
+    // A map whose spec asks nothing more is told no rules.
+    let plain = part_context(&self::catalog(), &level(), "map", &found).unwrap();
+    assert_eq!(plain.unwrap().get("rules"), None);
+
+    let thin = json!({"width": 4, "height": 3, "tileset": "meadow",
+        "grid": [[null, null, null, null], [null, null, null, null], ["grass", null, null, null]],
+        "entities": [{"kind": "start", "x": 2, "y": 1}]});
+    let thin = FileFacts::Json(thin);
+    let made = review_made(&catalog, &stage(), "map", &thin, &found);
+    let said: Vec<(&str, &str)> = made
+        .lacks
+        .iter()
+        .map(|e| (e.pointer.as_str(), e.actual.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("/grid", "1 of 12 cells hold a tile (8%)"),
+            ("/entities", "no coin"),
+            ("/entities/0", "the cell below x 2, y 1 is empty: it floats"),
+        ]
+    );
+    assert_eq!(
+        made.notes,
+        ["One tile of its tile set is not used: flower."]
+    );
+    // Laid out as asked, it lacks nothing.
+    let good = json!({"width": 4, "height": 3, "tileset": "meadow",
+        "grid": [[null, null, null, null], [null, null, null, "flower"], ["grass", "grass", "grass", null]],
+        "entities": [{"kind": "start", "x": 0, "y": 1}, {"kind": "coin", "x": 3, "y": 0}]});
+    let made = review_made(&catalog, &stage(), "map", &FileFacts::Json(good), &found);
+    assert_eq!(made, Made::default());
+    let empty = json!({"width": 4, "height": 3, "tileset": "meadow",
+        "grid": [[null, null, null, null], [null, null, null, null], [null, null, null, null]],
+        "entities": []});
+    let made = review_made(&catalog, &stage(), "map", &FileFacts::Json(empty), &found);
+    assert_eq!(
+        made.notes,
+        ["2 tiles of its tile set are not used: grass, flower."]
+    );
+    // With no set found, no tile is said unused.
+    let alone = review_made(&catalog, &stage(), "map", &thin, &unlinked);
+    assert_eq!((alone.lacks.len(), alone.notes.len()), (3, 0));
+    // The item's own fill is the one it is held to.
+    let mut sparse = stage();
+    sparse.fields.insert("fill".to_owned(), json!("sparse"));
+    let made = review_made(&catalog, &sparse, "map", &thin, &found);
+    assert_eq!(made.lacks.len(), 2);
+    // Nothing is asked of a part that is no map, of a file that is no
+    // JSON or does not read as a map, or of a map whose spec asks nothing.
+    let none = Made::default();
+    let sound = FileFacts::Audio {
+        seconds: 1.0,
+        channels: 1,
+        sample_rate: 44_100,
+    };
+    assert_eq!(review_made(&catalog, &stage(), "map", &sound, &found), none);
+    let other = FileFacts::Json(json!({"beats": []}));
+    assert_eq!(review_made(&catalog, &stage(), "map", &other, &found), none);
+    let note = record("note/a");
+    assert_eq!(review_made(&catalog, &note, "data", &other, &found), none);
+    let map = FileFacts::Json(serde_json::from_str(MAP).unwrap());
+    let plain = self::catalog();
+    assert_eq!(review_made(&plain, &level(), "map", &map, &found), none);
+}

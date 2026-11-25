@@ -87,6 +87,7 @@ mod cutout;
 mod file_edit;
 mod handed_back;
 mod joined;
+mod made;
 mod naming;
 mod pictures;
 mod pieces;
@@ -147,6 +148,8 @@ struct Landing<'a> {
     /// Whether that change was kept: held to its part's contract, landed
     /// there, and its item recorded.
     edit_kept: std::cell::Cell<bool>,
+    /// What is said of the parts kept, for the task's notes ([`made`]).
+    said: std::cell::RefCell<Vec<String>>,
 }
 
 impl Landing<'_> {
@@ -261,6 +264,7 @@ impl Service {
         let landing = Landing {
             edited,
             edit_kept: std::cell::Cell::new(false),
+            said: Default::default(),
             record,
             run,
             plan,
@@ -288,6 +292,7 @@ impl Service {
         let (lines, joins) = self.land_joined(&landing, (&mut result.notes, &mut checked));
         kept.extend(lines);
         landed += joins;
+        result.notes.append(&mut landing.said.borrow_mut());
         result.summary = restated(&result.summary, &misnamed);
         retyped(&mut result.outputs, &misnamed);
         // Fewer files than were asked for is said, never taken as done.
@@ -579,9 +584,12 @@ impl Service {
         let part = (&landing.catalog, &record, slot);
         let own = fetched && edited.is_none();
         match holding {
-            Ok(Some(_)) => {
+            Ok(Some(facts)) => {
                 self.note_landed(landing.record, part, (&bytes, mime.as_str()), own);
-                checked.sound.push((key.clone(), slot.to_owned()));
+                match made::review(landing, &record, (key, slot), (&facts, &bytes)) {
+                    Some(lacking) => checked.findings.push(lacking),
+                    None => checked.sound.push((key.clone(), slot.to_owned())),
+                }
             }
             Ok(None) => {}
             Err(errors) => {

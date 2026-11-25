@@ -17,11 +17,20 @@
 //! a cell is the `name` of one of the sheet's tiles, or `null` for an empty
 //! cell. An entity is at the cell `x` (column) and `y` (row), its `kind` one
 //! of the spec's entities, and `props` anything else it carries.
+//!
+//! Those are the rules every map holds to, drawn or painted by hand. A map
+//! an agent lays out is held to more, which its spec says ([`review`]): how
+//! much of it holds a tile (`fill`), every kind of entity placed, and each
+//! where its kind stands (`placed`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::{Contract, ContractError, ContractRef, FileFacts, Linked, NAME_PATTERN};
+
+mod review;
+
+pub use review::{Fill, Placed, review, rules, unused};
 
 /// The most cells a side has.
 pub const MAX_SIDE: u32 = 1000;
@@ -36,6 +45,10 @@ pub struct EntitySpec {
     /// What it is.
     #[serde(default)]
     pub description: String,
+    /// Where on the grid one of it stands, when its kind says: a map an
+    /// agent lays out is held to it ([`review`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placed: Option<Placed>,
 }
 
 /// A `tile_map@1` spec, read.
@@ -50,6 +63,10 @@ pub struct MapSpec {
     /// The kinds of thing placed on it.
     #[serde(default)]
     pub entities: Vec<EntitySpec>,
+    /// How much of it holds a tile, when its spec says: a map an agent
+    /// lays out is held to it ([`review`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Fill>,
 }
 
 /// One thing placed on a map.
@@ -90,9 +107,11 @@ pub(super) fn spec_properties() -> Value {
                    "description": "Its height in cells."},
         "tileset": {"type": "string", "pattern": NAME_PATTERN,
                     "description": "The kind's one-item ref to the tile set its cells name tiles of."},
+        "fill": {"type": "string", "enum": Fill::NAMES,
+                 "description": format!("How much of it holds a tile when an agent lays it out: {}. Left out, any amount is taken.", Fill::bands_in_words())},
         "entities": {
             "type": "array", "maxItems": MAX_ENTITIES, "default": [],
-            "description": "The kinds of thing placed on it, such as start, goal, enemy.",
+            "description": "The kinds of thing placed on it, such as start, goal, enemy. A map an agent lays out places each at least once.",
             "items": {
                 "type": "object",
                 "required": ["name"],
@@ -100,6 +119,8 @@ pub(super) fn spec_properties() -> Value {
                 "properties": {
                     "name": {"type": "string", "pattern": NAME_PATTERN},
                     "description": {"type": "string"},
+                    "placed": {"type": "string", "enum": Placed::NAMES,
+                               "description": format!("Where one stands when an agent lays the map out: {}. Left out, anywhere on the map.", Placed::in_words())},
                 },
             },
         },
