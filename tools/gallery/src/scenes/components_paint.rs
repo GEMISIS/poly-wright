@@ -11,6 +11,10 @@
 //! | `component-image-edit` | `image`, `edit` on | a picture with its paint tools |
 //! | `component-image-look` | `image` | the same picture looked at only |
 //! | `component-image-empty` | `image`, `edit` on | a picture not made yet |
+//! | `component-image-select` | `image`, `select` on | a picture a part of which is dragged out |
+//! | `component-audio-select` | `audio`, `select` on | a sound, playing and scrubbing as ever, a stretch of which is dragged out |
+//! | `component-video-select` | `video`, `select` on | a clip, the same |
+//! | `component-audio-empty` | `audio` | a sound not made yet |
 
 use panel_spec::arrange::{self, ArrangeKind, ArrangeModel};
 use polywright_context::kind::KindDef;
@@ -86,6 +90,26 @@ parts:
 /// The picture's piece, edited in place.
 const EDITED: &str = "x-pieces: { art: { shown: { component: image, options: { edit: true } } } }";
 
+/// The picture's piece, a part of it dragged out.
+const PART_OF_ART: &str =
+    "x-pieces: { art: { shown: { component: image, options: { select: true } } } }";
+
+/// A recording: one file, `PIECE`, of the type `TYPE`, a stretch of it
+/// dragged out.
+const RECORDING: &str = r#"
+id: recording
+name: Recording
+fields:
+  type: object
+  properties:
+    name: { type: string }
+  x-pieces:
+    sound: { shown: { component: audio, options: { select: true } } }
+    clip: { shown: { component: video, options: { select: true } } }
+parts:
+  - { name: PIECE, accepts: ["TYPE"] }
+"#;
+
 /// The automatic panel of the kind `id` among `kinds`, as PolyWright
 /// compiles it, as YAML.
 fn own_panel(kinds: &[&str], id: &str) -> String {
@@ -150,10 +174,23 @@ fn plans(look: bool, made: bool) -> (Model, String) {
     (model, own_panel(&kinds, "plan"))
 }
 
-/// A picture's kind, edited in place or (`look`) not, and one picture:
+/// A recording's kind holding one file `piece` of the type `accepts`, and
+/// one recording: with `bytes`, its file made.
+fn recordings(piece: &str, accepts: &str, bytes: Option<(&str, Vec<u8>)>) -> (Model, String) {
+    let kind = RECORDING.replace("PIECE", piece).replace("TYPE", accepts);
+    let kinds = [kind.as_str()];
+    let model = Model::new(&kinds);
+    model.create("recording", "take", json!({"name": "First take"}));
+    if let Some((path, bytes)) = bytes {
+        model.asset("recording/take", piece, path, &bytes);
+    }
+    (model, own_panel(&kinds, "recording"))
+}
+
+/// A picture's kind, its piece told `how` it is shown, and one picture:
 /// with `made`, a shoreline.
-fn pictures(look: bool, made: bool) -> (Model, String) {
-    let picture = PICTURE.replace("EDIT", if look { "" } else { EDITED });
+fn pictures_shown(how: &str, made: bool) -> (Model, String) {
+    let picture = PICTURE.replace("EDIT", how);
     let kinds = [picture.as_str()];
     let model = Model::new(&kinds);
     model.create("picture", "shore", json!({"name": "Shore"}));
@@ -162,6 +199,12 @@ fn pictures(look: bool, made: bool) -> (Model, String) {
         model.asset("picture/shore", "art", "pictures/shore.png", &art);
     }
     (model, own_panel(&kinds, "picture"))
+}
+
+/// A picture's kind, edited in place or (`look`) not, and one picture:
+/// with `made`, a shoreline.
+fn pictures(look: bool, made: bool) -> (Model, String) {
+    pictures_shown(if look { "" } else { EDITED }, made)
 }
 
 /// Open the one panel of `made`.
@@ -193,6 +236,20 @@ pub fn scenes() -> Vec<Scene> {
         }),
         Scene::script("component-image-empty", |stage| {
             open(stage, pictures(false, false));
+        }),
+        Scene::script("component-image-select", |stage| {
+            open(stage, pictures_shown(PART_OF_ART, true));
+        }),
+        Scene::script("component-audio-select", |stage| {
+            let sound = ("recordings/take.wav", art::wav());
+            open(stage, recordings("sound", "audio/*", Some(sound)));
+        }),
+        Scene::script("component-video-select", |stage| {
+            let clip = ("recordings/take.mp4", b"\0\0\0\x18ftypmp42".to_vec());
+            open(stage, recordings("clip", "video/*", Some(clip)));
+        }),
+        Scene::script("component-audio-empty", |stage| {
+            open(stage, recordings("sound", "audio/*", None));
         }),
     ]
 }

@@ -5,6 +5,7 @@ sample values: (none yet)
 sibling pieces: beat, shot, order
 
 candidates:
-- image: One picture, with zoom. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
+- image: One picture, with zoom and pan built in. Use for: Any still picture: a drawing, a photo, a frame, a cover, a texture. Not for: A picture cut into frames (image.frames) or into tiles (image.tiles).
   Option edit: Whether a person paints on the picture in place: pencil, eraser and fill, in layers, saved as a new version of its file. Off unless set to true. true or false.
+  Option select: Whether a person drags out a part of it (a rectangle of the picture), which the agent that makes the piece is then asked to work on alone. Off unless set to true. true or false.
 - file: Any file: its name, type and size, its first lines when it is text, and a button that opens it in its own app. Use for: A file no other component shows: a word-processor document, a spreadsheet, an archive. Not for: A picture, a sound, a video, a model, a CSV file or a PDF, which have components of their own.

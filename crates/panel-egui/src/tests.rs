@@ -37,6 +37,7 @@ mod media_fill;
 pub(crate) mod media_panels;
 mod overflow;
 mod panel_fit;
+mod part_dragged;
 mod room_sizing;
 mod run13_layouts;
 mod stable_layout;

@@ -8,7 +8,7 @@ use super::super::{ArrangeKind, ArrangeModel, Arrangement, automatic, compile};
 use super::*;
 use crate::catalog::Catalog;
 use crate::piece::{DataType, PieceSource, Shown};
-use crate::spec::PanelSpec;
+use crate::spec::{PanelSpec, RegionShape};
 
 /// A file slot taking `accepts`, held to `contract` when it names one.
 fn file(name: &str, accepts: &str, contract: &str) -> Piece {
@@ -107,7 +107,11 @@ fn a_picture_is_edited_only_when_its_piece_says_so() {
         ["ctl.navigate"]
     );
     // A tool is its own view's: a sound has none of a picture's.
-    let sound = shown_by(file("sound", "audio/wav", ""), "audio", json!({}));
+    let sound = shown_by(
+        file("sound", "audio/wav", ""),
+        "audio",
+        json!({"edit": true}),
+    );
     assert!(attached(&sound, "view.audio").is_empty());
     assert!(attached(&picture(), "view.audio").is_empty());
     // A picture cut into frames is played, on a view with no tools.
@@ -180,5 +184,129 @@ fn a_flag_is_true_or_false() {
     assert!(
         text.contains("On unless set to false. true or false."),
         "{text}"
+    );
+}
+
+/// A project with one kind, `thing`, holding `piece`, and an agent that
+/// makes that piece.
+fn made(piece: Piece) -> ArrangeModel {
+    let makes = vec![("thing".to_owned(), piece.name.clone())];
+    ArrangeModel {
+        kinds: vec![ArrangeKind {
+            id: "thing".to_owned(),
+            name: "Thing".to_owned(),
+            pieces: vec![piece],
+            ..ArrangeKind::default()
+        }],
+        agents: vec![super::super::ArrangeAgent {
+            id: "maker".to_owned(),
+            name: "Maker".to_owned(),
+            makes,
+            ..Default::default()
+        }],
+        ..ArrangeModel::default()
+    }
+}
+
+#[test]
+fn a_part_of_a_picture_a_sound_or_a_clip_is_dragged_out_when_its_piece_says_so() {
+    let (rect, time) = (RegionShape::Rect, RegionShape::TimeRange);
+    for (piece, component, view, carried, shape) in [
+        (
+            picture(),
+            "image",
+            "view.image_canvas",
+            "ctl.navigate",
+            rect,
+        ),
+        (
+            file("sound", "audio/wav", ""),
+            "audio",
+            "view.audio",
+            "ctl.transport",
+            time,
+        ),
+        (
+            file("clip", "video/mp4", ""),
+            "video",
+            "view.video",
+            "ctl.transport",
+            time,
+        ),
+    ] {
+        // Left out, nothing is dragged out, and what the component does by
+        // itself is there all the same: zoom and pan, or play and scrub.
+        let name = piece.name.clone();
+        let spec = panel(piece.clone());
+        assert_eq!(packs(&spec, view), [carried], "{component}");
+        assert_eq!(spec.selections.len(), 1, "{component}");
+
+        let model = made(shown_by(piece, component, json!({"select": true})));
+        let spec = compile(&automatic(&model.kinds[0], &model), &model).unwrap();
+        assert_eq!(
+            packs(&spec, view),
+            [REGION_PACK, carried, "ctl.invoke"],
+            "{component}"
+        );
+        // What is dragged out is kept in a selection of its own, in the
+        // piece's slot, and the piece's agent is handed it.
+        let slot = format!("thing_{name}");
+        let region = format!("thing_{name}_part");
+        let part = spec.component_in(&slot).unwrap();
+        assert_eq!(part.controllers[0].param_str("into"), Some(region.as_str()));
+        assert_eq!(spec.selections[&region].of.as_deref(), Some(slot.as_str()));
+        assert_eq!(spec.selections[&region].kind, None);
+        // It says what is dragged out: an area, or a stretch of time.
+        assert_eq!(spec.selections[&region].shape, Some(shape), "{component}");
+        assert_eq!(
+            part.controllers[2].param_str("slice"),
+            Some(format!("${region}").as_str())
+        );
+    }
+}
+
+#[test]
+fn a_piece_with_nothing_dragged_out_hands_its_agent_no_part() {
+    let model = made(picture());
+    let spec = compile(&automatic(&model.kinds[0], &model), &model).unwrap();
+    let part = spec.component_in("thing_art").unwrap();
+    assert_eq!(
+        packs(&spec, "view.image_canvas"),
+        ["ctl.navigate", "ctl.invoke"]
+    );
+    assert_eq!(part.controllers[1].param_str("slice"), None);
+}
+
+#[test]
+fn a_picture_edited_and_dragged_out_has_both_tools_and_shown_twice_two_selections() {
+    let both = shown_by(picture(), "image", json!({"edit": true, "select": true}));
+    assert_eq!(
+        attached(&both, "view.image_canvas"),
+        ["ctl.pixel_edit", REGION_PACK]
+    );
+    let model = made(both);
+    let twice: Arrangement = serde_json::from_value(json!({
+        "id": "twice", "title": "Twice", "layout": "columns",
+        "areas": [{"list": "thing"}, {"item": "thing"}, {"item": "thing"}]
+    }))
+    .unwrap();
+    let spec = compile(&twice, &model).unwrap();
+    let regions: Vec<(&str, Option<&str>)> = spec
+        .selections
+        .iter()
+        .filter(|(_, decl)| decl.is_region())
+        .map(|(name, decl)| (name.as_str(), decl.of.as_deref()))
+        .collect();
+    assert_eq!(
+        regions,
+        [
+            ("thing_art_part", Some("thing_art")),
+            ("thing_art_part_2", Some("thing_art_2"))
+        ]
+    );
+    let second = spec.component_in("thing_art_2").unwrap();
+    assert_eq!(
+        second.controllers[1].param_str("into"),
+        Some("thing_art_part_2")
     );
 }

@@ -37,7 +37,9 @@ use serde_json::{Map, Value, json};
 use super::super::shown::{self, Draw, Surface, Takes};
 use super::super::tools;
 use super::super::{Area, ArrangeAgent, ArrangeKind};
-use super::{Build, ITEM_VIEWS, MAIN_SHARE, Node, called_by, named_by, pack, share, words};
+use super::{
+    Build, ITEM_VIEWS, MAIN_SHARE, Node, called_by, named_by, pack, plain, share, unique, words,
+};
 use crate::binding::{Binding, ItemRef, Source};
 use crate::catalog::Catalog;
 use crate::catalog::{
@@ -46,7 +48,7 @@ use crate::catalog::{
 };
 use crate::contract::Contract;
 use crate::piece::{DataType, Piece};
-use crate::spec::{ComponentInstance, Direction, Layout, PackRef};
+use crate::spec::{ComponentInstance, Direction, Layout, PackRef, SelectionDecl};
 
 /// The view an item's plain values share that names the item itself: a
 /// card is headed by its item's title.
@@ -133,6 +135,9 @@ struct Part {
     /// The fields of a form (none named is every field); `None` for a
     /// surface.
     fields: Option<Vec<String>>,
+    /// The selection that holds the part of it a person drags out, when
+    /// its piece has that tool: it selects in this part's slot.
+    region: Option<String>,
 }
 
 /// The pieces of an item's area that share one form.
@@ -199,8 +204,13 @@ impl Build<'_> {
         let mut parts: Vec<Part> = Vec::new();
         let mut open: Option<Group> = None;
         for piece in shown {
-            let buttons = self.makers(kind, &selection, piece);
-            match shown::draw(piece, &self.catalog) {
+            let draw = shown::draw(piece, &self.catalog);
+            let region = match draw {
+                Draw::Surface(surface) => self.region(&selection, piece, surface),
+                Draw::Form => None,
+            };
+            let buttons = self.makers(kind, &selection, piece, region.as_deref());
+            match draw {
                 Draw::Form => {
                     let group = open.get_or_insert_with(Default::default);
                     group.fields.push(piece.name.clone());
@@ -213,7 +223,8 @@ impl Build<'_> {
                 Draw::Surface(surface) => {
                     let group = open.take();
                     parts.extend(group.map(|group| Self::form(form, &selection, &item, group)));
-                    parts.push(self.surface(surface, &selection, piece, buttons));
+                    let tools = (buttons, region);
+                    parts.push(self.surface(surface, &selection, piece, tools));
                 }
             }
         }
@@ -242,7 +253,7 @@ impl Build<'_> {
             if let (SECTION_HEADED, Some(piece)) = (section, named) {
                 props.insert(SECTION_TITLE.to_owned(), json!(piece.name));
             }
-            placed.push(self.place(&part.name, part.component));
+            placed.push(self.place(&part.name, part.component, part.region));
         }
         let first = placed.remove(0);
         Some(Node {
@@ -279,17 +290,41 @@ impl Build<'_> {
             },
             name: format!("{selection}_form"),
             fields: Some(fields),
+            region: None,
         }
     }
 
+    /// The selection that holds the part of `piece` a person drags out on
+    /// `surface`, when the piece has that tool ([`tools`]): named after the
+    /// piece, and kept from here on, to select in the slot the piece's
+    /// part is placed in ([`Build::place`]). It says the shape of what
+    /// its view selects (a rectangle, a stretch of time), so what the
+    /// panel says with nothing dragged out is about the right thing.
+    fn region(&mut self, selection: &str, piece: &Piece, surface: Surface) -> Option<String> {
+        let tools = tools::attached(piece, surface.view);
+        if !tools.contains(&tools::REGION_PACK) {
+            return None;
+        }
+        let base = plain(&format!("{selection}_{}_part", piece.name));
+        let name = unique(&base, |name| self.selections.contains_key(name));
+        let view = self.catalog.component(surface.view);
+        let decl = SelectionDecl {
+            shape: view.and_then(|view| view.selectors.first().copied()),
+            ..SelectionDecl::default()
+        };
+        self.selections.insert(name.clone(), decl);
+        Some(name)
+    }
+
     /// `piece` of the picked item on `surface`, under what the piece is
-    /// called, with the `buttons` of the agents that make it.
+    /// called, with its tools: the `buttons` of the agents that make it
+    /// and the selection its dragged out part is kept in, when it has one.
     fn surface(
         &self,
         surface: Surface,
         selection: &str,
         piece: &Piece,
-        buttons: Vec<PackRef>,
+        (buttons, region): (Vec<PackRef>, Option<String>),
     ) -> Part {
         let picked = ItemRef::Selection(selection.to_owned());
         let name = json!(piece.name);
@@ -330,7 +365,12 @@ impl Build<'_> {
         }
         // Its tools first: what a drag does is theirs before it pans.
         let tools = tools::attached(piece, surface.view);
-        let mut controllers: Vec<PackRef> = tools.into_iter().map(PackRef::new).collect();
+        let into = region.as_ref().map(|name| json!(name));
+        let tool = |id: &str| match id == tools::REGION_PACK {
+            true => pack(id, [("into", into.clone())]),
+            false => PackRef::new(id),
+        };
+        let mut controllers: Vec<PackRef> = tools.into_iter().map(tool).collect();
         controllers.extend(surface.packs.iter().map(|id| {
             // Only the pack that edits the text is told which it is.
             let field = told.clone().filter(|_| *id == TEXT_EDIT);
@@ -347,13 +387,23 @@ impl Build<'_> {
             },
             name: format!("{selection}_{}", piece.name),
             fields: None,
+            region,
         }
     }
 
     /// `component` in a slot of its own named `name`: its place in a
-    /// stack, with the weight its view wants.
-    fn place(&mut self, name: &str, mut component: ComponentInstance) -> (Layout, f64) {
+    /// stack, with the weight its view wants. The selection `region`
+    /// holds what is dragged out in it.
+    fn place(
+        &mut self,
+        name: &str,
+        mut component: ComponentInstance,
+        region: Option<String>,
+    ) -> (Layout, f64) {
         let slot = self.slot(name);
+        if let Some(decl) = region.and_then(|region| self.selections.get_mut(&region)) {
+            decl.of = Some(slot.clone());
+        }
         let wants_room = component
             .component
             .as_deref()
@@ -371,8 +421,16 @@ impl Build<'_> {
     /// A button for each agent that makes `piece` of `kind`, working on
     /// the item `selection` holds; none for a button the panel has. It
     /// says what it does ([`make_label`]) and, on hover, the agent's name;
-    /// where several agents make the piece, each says its name too.
-    fn makers(&mut self, kind: &ArrangeKind, selection: &str, piece: &Piece) -> Vec<PackRef> {
+    /// where several agents make the piece, each says its name too. With
+    /// a `region` (the selection a part of the piece is dragged out into),
+    /// the agent is handed that part to work on.
+    fn makers(
+        &mut self,
+        kind: &ArrangeKind,
+        selection: &str,
+        piece: &Piece,
+        region: Option<&str>,
+    ) -> Vec<PackRef> {
         let model = self.model;
         let makes = |agent: &&ArrangeAgent| {
             agent
@@ -404,6 +462,7 @@ impl Build<'_> {
                     ("agent", Some(json!(agent.id))),
                     ("item", Some(json!(format!("${selection}")))),
                     ("slot", slot.clone()),
+                    ("slice", region.map(|region| json!(format!("${region}")))),
                     ("prompt", Some(json!(prompt))),
                     ("label", Some(json!(label))),
                     ("tip", name.map(|name| json!(name))),

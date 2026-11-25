@@ -10,6 +10,16 @@
 //! |---|---|---|---|
 //! | `grid` | `paint` | on | `ctl.tile_paint`: paint cells with the linked tile set's tiles; place, move and take off the things the map's spec names |
 //! | `image` | `edit` | off | `ctl.pixel_edit`: paint on the picture in layers, saved as a new version of its file |
+//! | `image`, `audio`, `video` | `select` | off | `ctl.select_region`: drag out a rectangle of the picture, or a stretch of the sound's or clip's time |
+//!
+//! Zoom and pan on a picture, and play, pause and scrub on a sound or a
+//! clip, are no tools: they are part of the component, carried by its
+//! surface whatever its options say.
+//!
+//! What is dragged out is kept in a selection of its own
+//! ([`REGION_PACK`], declared where the piece is placed), and the button
+//! of each agent that makes the piece hands it over: the agent is asked
+//! to work on that part alone.
 //!
 //! A tool is keyed to the view that draws the piece ([`Tool::view`]), so a
 //! piece that chose nothing has the tools of what its data is drawn by: a
@@ -36,8 +46,12 @@ pub(super) struct Tool {
     pub pack: &'static str,
 }
 
+/// The pack that drags out a part of what a view shows. It writes into a
+/// selection of its own, which compiling declares.
+pub(super) const REGION_PACK: &str = "ctl.select_region";
+
 /// Every tool.
-pub(super) const TOOLS: [Tool; 2] = [
+pub(super) const TOOLS: [Tool; 5] = [
     Tool {
         view: "view.tile_grid",
         option: "paint",
@@ -49,6 +63,24 @@ pub(super) const TOOLS: [Tool; 2] = [
         option: "edit",
         on: false,
         pack: "ctl.pixel_edit",
+    },
+    Tool {
+        view: "view.image_canvas",
+        option: "select",
+        on: false,
+        pack: REGION_PACK,
+    },
+    Tool {
+        view: "view.audio",
+        option: "select",
+        on: false,
+        pack: REGION_PACK,
+    },
+    Tool {
+        view: "view.video",
+        option: "select",
+        on: false,
+        pack: REGION_PACK,
     },
 ];
 

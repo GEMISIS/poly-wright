@@ -63,7 +63,7 @@ pub(super) const ENTRIES: [ComponentInfo; 10] = [
     ComponentInfo {
         id: "image",
         group: Group::Piece,
-        shows: "One picture, with zoom.",
+        shows: "One picture, with zoom and pan built in.",
         // A picture cut into frames or tiles is still a picture.
         takes: &[
             Takes::Family("image"),
@@ -73,38 +73,63 @@ pub(super) const ENTRIES: [ComponentInfo; 10] = [
         use_for: "Any still picture: a drawing, a photo, a frame, a cover, a texture.",
         not_for: "A picture cut into frames (image.frames) or into tiles (image.tiles).",
         empty: FILE_EMPTY,
-        options: &[OptionInfo {
-            name: "edit",
-            about: "Whether a person paints on the picture in place: pencil, eraser and fill, \
+        options: &[
+            OptionInfo {
+                name: "edit",
+                about: "Whether a person paints on the picture in place: pencil, eraser and fill, \
                     in layers, saved as a new version of its file. Off unless set to true.",
-            kind: OptionKind::Flag,
-            choices: &[],
-            default: "false",
-        }],
+                kind: OptionKind::Flag,
+                choices: &[],
+                default: "false",
+            },
+            OptionInfo {
+                name: "select",
+                about: "Whether a person drags out a part of it (a rectangle of the picture), which the agent that \
+                    makes the piece is then asked to work on alone. Off unless set to true.",
+                kind: OptionKind::Flag,
+                choices: &[],
+                default: "false",
+            },
+        ],
         edits: false,
         draws: "view.image_canvas",
     },
     ComponentInfo {
         id: "audio",
         group: Group::Piece,
-        shows: "A sound as a waveform, with play, step and scrub.",
+        shows: "A sound as a waveform. Play, pause, step and scrub are part of it: nothing \
+                turns them on.",
         takes: &[Takes::Family("audio")],
         use_for: "Any sound: music, speech, an effect, a recording.",
         not_for: "A file that is not a sound (file).",
         empty: FILE_EMPTY,
-        options: &[],
+        options: &[OptionInfo {
+            name: "select",
+            about: "Whether a person drags out a part of it (a stretch of its time), which the agent that \
+                    makes the piece is then asked to work on alone. Off unless set to true.",
+            kind: OptionKind::Flag,
+            choices: &[],
+            default: "false",
+        }],
         edits: false,
         draws: "view.audio",
     },
     ComponentInfo {
         id: "video",
         group: Group::Piece,
-        shows: "A clip with play and scrub.",
+        shows: "A clip. Play, pause and scrub are part of it: nothing turns them on.",
         takes: &[Takes::Family("video")],
         use_for: "Any moving picture: footage, a render, a screen recording.",
         not_for: "A file that is not a video (file).",
         empty: FILE_EMPTY,
-        options: &[],
+        options: &[OptionInfo {
+            name: "select",
+            about: "Whether a person drags out a part of it (a stretch of its time), which the agent that \
+                    makes the piece is then asked to work on alone. Off unless set to true.",
+            kind: OptionKind::Flag,
+            choices: &[],
+            default: "false",
+        }],
         edits: false,
         draws: "view.video",
     },

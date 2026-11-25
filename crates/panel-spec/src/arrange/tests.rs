@@ -2712,3 +2712,45 @@ fn a_piece_that_asks_to_be_edited_compiles_to_a_panel_that_validates() {
     );
     assert_eq!(packs(part(&spec, "card_map")), ["ctl.navigate"]);
 }
+
+#[test]
+fn a_piece_whose_part_is_dragged_out_compiles_to_a_panel_that_validates() {
+    let select = json!({"select": true});
+    let art = shown_by(file("art", &["image/png"], ""), "image", select.clone());
+    let sound = shown_by(file("sound", &["audio/wav"], ""), "audio", select.clone());
+    let clip = shown_by(file("clip", &["video/mp4"], ""), "video", select);
+    let model = ArrangeModel {
+        kinds: vec![kind("card", "Card", vec![text("name"), art, sound, clip])],
+        agents: vec![agent(
+            "maker",
+            "Maker",
+            &[("card", "art"), ("card", "sound"), ("card", "clip")],
+        )],
+        ..ArrangeModel::default()
+    };
+    let spec = compiled(&automatic(&model.kinds[0], &model), &model);
+    assert_eq!(
+        packs(part(&spec, "card_art")),
+        ["ctl.select_region", "ctl.navigate", "ctl.invoke"]
+    );
+    assert_eq!(
+        packs(part(&spec, "card_sound")),
+        ["ctl.select_region", "ctl.transport", "ctl.invoke"]
+    );
+    assert_eq!(
+        packs(part(&spec, "card_clip")),
+        ["ctl.select_region", "ctl.transport", "ctl.invoke"]
+    );
+    let slices: Vec<Option<&str>> = ["card_art", "card_sound", "card_clip"]
+        .iter()
+        .map(|slot| part(&spec, slot).controllers[2].param_str("slice"))
+        .collect();
+    assert_eq!(
+        slices,
+        [
+            Some("$card_art_part"),
+            Some("$card_sound_part"),
+            Some("$card_clip_part")
+        ]
+    );
+}
