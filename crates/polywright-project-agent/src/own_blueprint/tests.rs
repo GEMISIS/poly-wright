@@ -100,10 +100,9 @@ fn a_prefix_is_the_project_s_name_and_a_digest() {
     );
     // Two projects of one name have two prefixes.
     assert_ne!(new_prefix("demo", "/a"), new_prefix("demo", "/b"));
-    // Every one is a name Leviath takes, as the maker's schema says.
-    let pattern = polywright_agents::agent_maker::OWN_NAME;
-    assert!(pattern.starts_with("^polywright-"));
+    // Every one is a name Leviath takes.
     let name = format!("{}{AGENT}", new_prefix("demo", "s"));
+    assert!(name.starts_with("polywright-"), "{name}");
     assert!(
         name.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')

@@ -170,9 +170,12 @@ pub(crate) fn frame_artist() -> polywright_core::hookup::Hookup {
     );
     let wire = |text: &str| -> PieceRef { text.parse().unwrap() };
     hookup.inputs = [
-        ("task".to_owned(), wire("frame.shot")),
-        ("context".to_owned(), wire("frame.beat.summary")),
-        ("references".to_owned(), wire("frame.characters.reference")),
+        ("task".to_owned(), wire("frame.shot").into()),
+        ("context".to_owned(), wire("frame.beat.summary").into()),
+        (
+            "references".to_owned(),
+            wire("frame.characters.reference").into(),
+        ),
     ]
     .into();
     hookup.with = [(
@@ -261,12 +264,22 @@ fn each_input_type_takes_the_pieces_its_row_names() {
         (InputKind::Blueprint, vec![]),
         (InputKind::Duration, vec!["short"]),
         (InputKind::Url, vec!["short"]),
-        (list(InputKind::Text), vec!["lines", "tags"]),
+        // A list takes a piece that is a list of its item type, or one
+        // value of it, a list of one.
+        (
+            list(InputKind::Text),
+            vec![
+                "choice", "doc", "lines", "long", "number", "short", "tags", "toggle", "whole",
+            ],
+        ),
         (list(InputKind::Record), vec!["data", "rows"]),
-        (list(file(&["image/*"])), vec!["images"]),
-        (list(file(&["text/plain"])), vec!["docs"]),
-        (list(InputKind::Path), vec!["docs", "images"]),
-        (list(InputKind::Int), vec![]),
+        (list(file(&["image/*"])), vec!["any", "image", "images"]),
+        (list(file(&["text/plain"])), vec!["any", "doc", "docs"]),
+        (
+            list(InputKind::Path),
+            vec!["any", "doc", "docs", "image", "images"],
+        ),
+        (list(InputKind::Int), vec!["whole"]),
         (list(list(InputKind::Text)), vec![]),
     ];
     for (kind, expected) in rows {
@@ -645,7 +658,7 @@ fn a_piece_of_the_items_that_link_here_is_found_checked_and_derived() {
     };
     let mut hookup =
         polywright_core::hookup::Hookup::new("clip-maker", "Clip maker", "clip", beat.clone());
-    hookup.inputs = [("frames".to_owned(), at("beat<frame.picture"))].into();
+    hookup.inputs = [("frames".to_owned(), at("beat<frame.picture").into())].into();
     hookup.outputs = [("clip".to_owned(), at("beat.clip"))].into();
     assert_eq!(
         check(&hookup, &shape, &kinds, &registry),
@@ -653,7 +666,7 @@ fn a_piece_of_the_items_that_link_here_is_found_checked_and_derived() {
     );
     hookup
         .inputs
-        .insert("cover".to_owned(), at("beat<frame.picture"));
+        .insert("cover".to_owned(), at("beat<frame.picture").into());
     hookup
         .outputs
         .insert("clip".to_owned(), at("beat<frame.picture"));
@@ -681,7 +694,7 @@ fn a_piece_of_the_items_that_link_here_is_found_checked_and_derived() {
     let derived = derive("clip-maker", "Clip maker", &shape, &beat, &kinds, &registry);
     assert_eq!(
         derived.inputs.get("picture"),
-        Some(&at("beat<frame.picture"))
+        Some(&at("beat<frame.picture").into())
     );
     let picture = json!({"name": "picture", "accepts": ["image/*"]});
     let link = json!({"name": "beat", "kind": "beat"});

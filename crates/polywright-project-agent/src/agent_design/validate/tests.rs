@@ -15,7 +15,7 @@ fn frame_artist() -> Value {
         "description": "Draws a frame from its shot and its cast's portraits.",
         "for": "frame",
         "blueprint": "polywright-make-image",
-        "inputs": {"task": "frame.shot", "references": "frame.cast.portrait"},
+        "inputs": {"task": ["frame.shot"], "references": ["frame.cast.portrait"]},
         "with": {"instructions": "Wide cinematic frames, muted palette, no text."},
         "outputs": {"image": "frame.picture"}
     })
@@ -79,7 +79,7 @@ fn a_hookup_that_holds_is_ready_to_save() {
     let clip = json!({
         "id": "clip-maker", "name": "Clip maker", "description": "Films a beat from its frames.",
         "for": "beat", "blueprint": "polywright-make-video",
-        "inputs": {"task": "beat.summary", "frames": "beat<frame.picture"},
+        "inputs": {"task": ["beat.summary"], "frames": ["beat<frame.picture"]},
         "with": {"instructions": "Slow, steady camera.", "seconds": 6, "context": null},
         "outputs": {"video": "beat.clip"}
     });
@@ -88,6 +88,57 @@ fn a_hookup_that_holds_is_ready_to_save() {
     assert_eq!(hookup.with["seconds"], InputValue::Int(6));
     // A null fixes nothing.
     assert_eq!(hookup.with.get("context"), None);
+}
+
+#[test]
+fn a_list_input_may_name_several_pieces_and_one_value_only_one() {
+    // The cast's portraits, the lead's, and the frame's own sketch: one
+    // list of references, in the order named.
+    let answer = changed(&|answer| {
+        answer["inputs"]["references"] =
+            json!(["frame.cast.portrait", "frame.lead.portrait", "frame.sketch"]);
+    });
+    let hookup = read(&answer, "frame.picture", None).unwrap();
+    assert!(
+        hookup.to_toml().contains(
+            "references = [\n    \"frame.cast.portrait\",\n    \"frame.lead.portrait\",\n    \
+             \"frame.sketch\",\n]\n"
+        ),
+        "{}",
+        hookup.to_toml()
+    );
+    // A list of one is the one piece.
+    let answer = changed(&|answer| answer["inputs"]["task"] = json!(["frame.shot"]));
+    let hookup = read(&answer, "frame.picture", None).unwrap();
+    assert_eq!(hookup.inputs["task"].to_string(), "frame.shot");
+    // The answer always writes a list: a bare piece is not one.
+    let bare = changed(&|answer| answer["inputs"]["task"] = json!("frame.shot"));
+    let problems = refused(&bare);
+    assert!(
+        problems[0].starts_with("the answer doesn't read as a hookup (invalid type: string"),
+        "{problems:?}"
+    );
+    // Text takes one piece; an empty list or a piece misspelt in a list
+    // is said for its input.
+    let answer = changed(&|answer| {
+        answer["inputs"]["task"] = json!(["frame.shot", "frame.beat.summary"]);
+        answer["inputs"]["references"] = json!(["frame.cast.portrait", "frame cast"]);
+        answer["inputs"]["context"] = json!([]);
+    });
+    assert_eq!(
+        refused(&answer),
+        [
+            "the input `context`: an input's list of pieces is empty: name at least one piece, \
+             such as frame.shot, or leave the input out",
+            "the input `references`: `frame cast` doesn't name a piece: write kind.piece, such \
+             as frame.shot; kind.link.piece for a piece one link away, such as \
+             frame.beat.summary; or kind<other.piece for that piece of every item of another \
+             kind that links to this one, such as beat<frame.image",
+            "the input `task` takes text, one value, so it is filled from one piece, and \
+             `[frame.shot, frame.beat.summary]` names 2: keep one; only an input that takes a \
+             list (of files, paths, text or records) is filled from several",
+        ]
+    );
 }
 
 #[test]
@@ -197,7 +248,7 @@ fn a_blueprint_that_is_no_block_is_refused_with_the_blocks_there_are() {
         answer["blueprint"] = json!("polywright-make-text");
         answer["name"] = json!("");
         // Nothing past the block is read without one.
-        answer["inputs"] = json!({"task": "no piece"});
+        answer["inputs"] = json!({"task": ["no piece"]});
     });
     assert_eq!(
         refused(&whole),
@@ -229,7 +280,7 @@ fn a_set_names_only_its_set_block() {
 fn a_hookup_for_another_kind_is_refused() {
     let other = changed(&|answer| {
         answer["for"] = json!("beat");
-        answer["inputs"] = json!({"task": "beat.summary"});
+        answer["inputs"] = json!({"task": ["beat.summary"]});
     });
     assert_eq!(
         refused(&other),
@@ -250,12 +301,12 @@ fn a_hookup_for_another_kind_is_refused() {
 fn an_input_no_piece_can_fill_is_refused_saying_what_is_valid() {
     let wired = changed(&|answer| {
         answer["inputs"] = json!({
-            "task": "frame shot",
-            "context": "frame.plot",
-            "references": "frame.shot",
-            "pose": "frame.shot",
-            "spec": "frame.shot",
-            "note": "frame.shot",
+            "task": ["frame shot"],
+            "context": ["frame.plot"],
+            "references": ["frame.shot"],
+            "pose": ["frame.shot"],
+            "spec": ["frame.shot"],
+            "note": ["frame.shot"],
         });
     });
     let problems = refused(&wired);
@@ -343,7 +394,7 @@ fn a_block_made_for_something_else_than_the_piece_is_refused() {
     let line = |blueprint: &str| {
         json!({
             "id": "voice", "name": "Voice", "description": "Speaks a line.", "for": "line",
-            "blueprint": blueprint, "inputs": {"task": "line.words"},
+            "blueprint": blueprint, "inputs": {"task": ["line.words"]},
             "with": {"instructions": "Warm and unhurried."}, "outputs": {}
         })
     };
@@ -400,6 +451,7 @@ fn a_refusal_and_the_last_report_say_every_problem_and_what_holds() {
          polywright-make-sound) as its `blueprint`, is `for` the kind `frame`, lands the \
          block's file on `frame.picture`, fills each input it wires from a piece of that kind \
          written `kind.piece`, `kind.link.piece` or `kind<other.piece` whose type the input \
-         takes, and says how the agent works in `with.instructions`."
+         takes (each input a list of one or more such pieces, several only for an input that \
+         takes a list, put together in order), and says how the agent works in `with.instructions`."
     );
 }

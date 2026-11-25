@@ -41,7 +41,7 @@
 
 use polywright_agents::blocks::{self, Block};
 use polywright_core::clock::Timestamp;
-use polywright_core::hookup::{Hookup, PieceRef};
+use polywright_core::hookup::{Hookup, InputPieces, PieceRef};
 use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::task::TaskRecord;
@@ -124,7 +124,8 @@ pub(crate) fn as_specialist(hookup: &Hookup, catalog: &KindCatalog) -> ProjectSp
         read_only: false,
         focus: None,
         needs: Vec::new(),
-        consumes: named(&mut hookup.inputs.values()),
+        // Every piece of every input, an input filled from several too.
+        consumes: named(&mut hookup.inputs.values().flat_map(InputPieces::pieces)),
         produces: named(&mut hookup.outputs.values()),
         regions: Vec::new(),
         route: None,

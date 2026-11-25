@@ -35,7 +35,7 @@ use serde_json::Value;
 
 use super::route::{Aim, route};
 use super::shape::{self, Allowed};
-use super::validate::Held;
+use super::validate::{Held, pieces_of};
 use crate::hookup::{BlueprintShape, check, complete, listing};
 use crate::own_blueprint::render;
 
@@ -53,7 +53,7 @@ struct Written {
     #[serde(rename = "for")]
     for_kind: String,
     blueprint: String,
-    inputs: BTreeMap<String, String>,
+    inputs: BTreeMap<String, Vec<String>>,
     with: BTreeMap<String, Value>,
     outputs: BTreeMap<String, String>,
     manifest: Option<String>,
@@ -197,7 +197,7 @@ fn wired(
             problems.push(own(input));
             continue;
         }
-        match at.parse::<PieceRef>() {
+        match pieces_of(at) {
             Ok(at) => {
                 hookup.inputs.insert(input.clone(), at);
             }

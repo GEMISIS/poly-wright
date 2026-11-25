@@ -18,6 +18,7 @@
 //! [inputs]
 //! task = "frame.shot"
 //! context = "frame.beat.summary"
+//! references = ["frame.characters.reference", "frame.location.reference"]
 //!
 //! [with]
 //! instructions = "Wide cinematic frames, muted palette."
@@ -29,7 +30,8 @@
 //! A piece is named by a [`PieceRef`]: `kind.piece`; `kind.link.piece` for
 //! a piece of the items one link away; or `kind<other.piece` for a piece
 //! of the `other` items that link to the picked one, such as the frames of
-//! a beat. Nothing reaches deeper.
+//! a beat. Nothing reaches deeper. An input that takes a list may be filled
+//! from several pieces, written as a list of them ([`InputPieces`]).
 //!
 //! This module holds the file and its grammar only. Whether a hookup is
 //! sound against a project's kinds and a blueprint, and what an item's
@@ -196,6 +198,128 @@ impl fmt::Display for PieceRef {
     }
 }
 
+/// The piece, or the pieces in order, that fill one input.
+///
+/// One piece is written as its [`PieceRef`] alone, as every hookup file
+/// before it was written, and means what it always meant:
+///
+/// ```toml
+/// [inputs]
+/// task = "frame.shot"
+/// references = ["frame.characters.reference", "frame.location.reference"]
+/// ```
+///
+/// Several fill only an input that takes a list (of files, paths, text or
+/// records): their values are put together in the order written, each
+/// piece's own in its own order (the linked items', or those that link
+/// here). An input of one value takes one piece; the check says so
+/// (`polywright_project_agent::hookup::check`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "WrittenPieces", into = "WrittenPieces")]
+pub struct InputPieces(Vec<PieceRef>);
+
+impl InputPieces {
+    /// Filled from `pieces`, in that order; the message says what is valid
+    /// when there are none.
+    pub fn new(pieces: Vec<PieceRef>) -> Result<Self, String> {
+        match pieces.is_empty() {
+            true => Err(
+                "an input's list of pieces is empty: name at least one piece, such as \
+                         frame.shot, or leave the input out"
+                    .to_owned(),
+            ),
+            false => Ok(Self(pieces)),
+        }
+    }
+
+    /// The pieces, in order: never none.
+    pub fn pieces(&self) -> &[PieceRef] {
+        &self.0
+    }
+
+    /// The first piece, the only one when it is filled from one.
+    pub fn first(&self) -> &PieceRef {
+        &self.0[0]
+    }
+
+    /// Whether it is filled from more than one piece.
+    pub fn is_many(&self) -> bool {
+        self.0.len() > 1
+    }
+}
+
+impl From<PieceRef> for InputPieces {
+    fn from(piece: PieceRef) -> Self {
+        Self(vec![piece])
+    }
+}
+
+impl FromStr for InputPieces {
+    type Err = String;
+
+    /// One piece, written as a [`PieceRef`] is.
+    fn from_str(text: &str) -> Result<Self, String> {
+        text.parse::<PieceRef>().map(Self::from)
+    }
+}
+
+impl fmt::Display for InputPieces {
+    /// One piece as it is written; several as a list, `[a, b]`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.as_slice() {
+            [one] => write!(f, "{one}"),
+            many => {
+                let said: Vec<String> = many.iter().map(ToString::to_string).collect();
+                write!(f, "[{}]", said.join(", "))
+            }
+        }
+    }
+}
+
+/// An input's pieces as a file, or a model's answer, writes them: one
+/// piece's name, or a list of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WrittenPieces {
+    /// One piece, `"frame.shot"`.
+    One(String),
+    /// Several, in order, `["frame.a.reference", "frame.b.reference"]`.
+    Many(Vec<String>),
+}
+
+impl WrittenPieces {
+    /// The pieces it names. The message says what is wrong with the first
+    /// that names none, and what is valid.
+    pub fn read(&self) -> Result<InputPieces, String> {
+        match self {
+            Self::One(text) => text.parse(),
+            Self::Many(texts) => {
+                let read: Result<Vec<PieceRef>, String> =
+                    texts.iter().map(|text| text.parse()).collect();
+                InputPieces::new(read?)
+            }
+        }
+    }
+}
+
+impl TryFrom<WrittenPieces> for InputPieces {
+    type Error = String;
+
+    fn try_from(written: WrittenPieces) -> Result<Self, String> {
+        written.read()
+    }
+}
+
+impl From<InputPieces> for WrittenPieces {
+    fn from(pieces: InputPieces) -> Self {
+        let mut written: Vec<String> = pieces.0.into_iter().map(String::from).collect();
+        match written.len() {
+            1 => Self::One(written.remove(0)),
+            _ => Self::Many(written),
+        }
+    }
+}
+
 /// A typed input value: what a hookup's `[with]` table fixes, and what
 /// filling an input from an item's pieces gives.
 ///
@@ -279,9 +403,10 @@ pub struct Hookup {
     /// The kind an item is picked from.
     #[serde(rename = "for")]
     pub for_kind: KindId,
-    /// The piece that fills each input, by the input's name.
+    /// The piece, or pieces in order, that fill each input, by the input's
+    /// name ([`InputPieces`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub inputs: BTreeMap<String, PieceRef>,
+    pub inputs: BTreeMap<String, InputPieces>,
     /// The inputs that are the same every run, by name: an agent's
     /// instructions, when it is a preset of a block.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

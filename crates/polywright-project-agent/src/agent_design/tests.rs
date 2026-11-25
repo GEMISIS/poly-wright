@@ -219,6 +219,17 @@ image = "frame.picture"
         "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
          and it reads frame.cast.portrait, frame.shot and lands its file on frame.picture."
     );
+    // Each piece of an input filled from several is said.
+    let pieces = ["frame.cast.portrait", "frame.lead.portrait"];
+    let pieces = pieces.iter().map(|at| at.parse().unwrap()).collect();
+    let pieces = polywright_core::hookup::InputPieces::new(pieces).unwrap();
+    hookup.inputs.insert("references".to_owned(), pieces);
+    assert_eq!(
+        hooked_words(&hookup),
+        "It is a hookup of the block polywright-make-image: give it frame items in `items`, \
+         and it reads frame.cast.portrait, frame.lead.portrait, frame.shot and lands its file \
+         on frame.picture."
+    );
     hookup.inputs.clear();
     assert_eq!(
         hooked_words(&hookup),
