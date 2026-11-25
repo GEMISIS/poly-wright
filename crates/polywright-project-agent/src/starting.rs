@@ -41,8 +41,7 @@ use std::sync::Arc;
 
 use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
-    DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
-    StepBy, WorkflowStep,
+    FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind, StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
 use polywright_core::capability::limits::{Ceilings, ceiling_of};
@@ -162,11 +161,7 @@ impl Service {
                 }
             }
         }
-        let known: BTreeSet<String> = self
-            .project_specialists()
-            .into_iter()
-            .map(|known| known.id)
-            .collect();
+        let known: BTreeSet<String> = self.makers().into_iter().map(|known| known.id).collect();
         for step in &args.workflow {
             for kind in step.from.iter().chain(&step.to) {
                 if catalog.get(kind).is_none() {
@@ -358,9 +353,11 @@ impl Service {
         starting_task(agent, &needs)
     }
 
-    /// Have the agent creator design each of `agents` on its own task, for
-    /// the proposal `call` in the conversation `id`. One that can't start
-    /// is warned about, and the rest go on.
+    /// Have each of `agents` set up on its own task, for the proposal
+    /// `call` in the conversation `id`: one a single block serves is hooked
+    /// up to it by the agent maker ([`crate::agent_design`]), and the agent
+    /// creator designs the rest. One that can't start is warned about, and
+    /// the rest go on.
     pub(crate) fn start_agents(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -370,34 +367,24 @@ impl Service {
         let creator = self.catalog.agent_creator.clone();
         self.agents_starting(agents);
         for agent in agents {
-            let args = DispatchArgs {
-                copy: Vec::new(),
-                repairing: None,
-                specialist: creator.id.clone(),
-                title: format!("Design the {} agent", agent.name),
-                task: self.starting_brief(agent),
-                constraints: Vec::new(),
-                acceptance: Vec::new(),
-                live_view: false,
-                items: Vec::new(),
-                target: None,
-                new_panels: Vec::new(),
-                focus: None,
-                ambiguous: false,
-                animation: None,
-                slot: None,
-                count: None,
-                missing: false,
-                file: None,
-                inputs: Default::default(),
-            };
             self.state()
                 .starting_agents
                 .insert(agent.id.clone(), agent.clone());
             let after = After::Starting(Box::new(agent.clone()));
-            let started = match self.run_problem() {
-                Some(problem) => Err(problem),
-                None => self.begin_call(id, call, args, after, creator.clone()),
+            let asked = agent.create_args();
+            let one_block = self.one_block(&asked, Some(&agent.id));
+            let started = match (self.run_problem(), one_block) {
+                (Some(problem), _) => Err(problem),
+                (None, Some(one_block)) => {
+                    let named = Some((agent.id.as_str(), agent.name.as_str()));
+                    self.begin_maker((id, call), after, (&asked, named), one_block)
+                }
+                (None, None) => {
+                    let title = format!("Design the {} agent", agent.name);
+                    let brief = self.starting_brief(agent);
+                    let args = crate::setup_flow::setup_args(&creator.id, &title, brief);
+                    self.begin_call(id, call, args, after, creator.clone())
+                }
             };
             if let Err(problem) = started {
                 self.state().starting_agents.remove(&agent.id);
@@ -501,7 +488,7 @@ impl Service {
                 .unwrap_or_default();
             let _ = write!(text, "\n- {} fields: {fields}", kind.id);
         }
-        let saved = self.project_specialists();
+        let saved = self.makers();
         let listed: Vec<_> = saved
             .iter()
             .filter(|known| !known.consumes.is_empty() || !known.produces.is_empty())
@@ -538,18 +525,14 @@ impl Service {
     /// from what.
     pub(crate) fn workflow_input(&self) -> String {
         let record = self.creation_record().filter(|record| !record.finished);
-        let saved: Vec<String> = self
-            .project_specialists()
-            .into_iter()
-            .map(|known| known.id)
-            .collect();
+        let saved: Vec<String> = self.makers().into_iter().map(|known| known.id).collect();
         let saved = |id: &str| saved.iter().any(|known| known == id);
         let accepted = record.and_then(|record| workflow_now(&record, &saved));
         if let Some(workflow) = accepted {
             return workflow;
         }
         let steps: Vec<String> = self
-            .project_specialists()
+            .makers()
             .iter()
             .filter(|known| !known.produces.is_empty())
             .map(|known| {

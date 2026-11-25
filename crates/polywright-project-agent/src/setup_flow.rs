@@ -386,11 +386,7 @@ impl Service {
         let kinds = self.store.load_kinds().unwrap_or_default();
         Seen {
             kinds: kinds.iter().map(|kind| kind.id.to_string()).collect(),
-            agents: self
-                .project_specialists()
-                .into_iter()
-                .map(|agent| agent.id)
-                .collect(),
+            agents: self.makers().into_iter().map(|agent| agent.id).collect(),
         }
     }
 

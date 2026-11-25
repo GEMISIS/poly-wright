@@ -1734,6 +1734,9 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         // Repairs exactly what PolyWright refused, in a whole definition
         // that must otherwise come back unchanged: the strongest text model.
         (AGENT_CREATOR_ID, "fix_design") => setup(Open, None, "high"),
+        // One hookup, from regions alone, held to a schema; its
+        // instructions are written for the project, so more than low.
+        (crate::AGENT_MAKER_ID, "wire") => setup(Defined, None, "medium"),
         (BUG_FILER_ID, "file") => setup(Defined, None, "low"),
         (BUG_FILER_ID, "report") => setup(Fast, None, "low"),
         (CODER_ID, "discover" | "plan") => setup(Open, None, "medium"),
@@ -3995,6 +3998,7 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.job_deriver,
         &catalog.model_designer,
         &catalog.panel_builder,
+        &catalog.agent_maker,
     ]);
     all
 }
@@ -4238,6 +4242,7 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.job_deriver,
         &catalog.model_designer,
         &catalog.panel_builder,
+        &catalog.agent_maker,
     ] {
         graphs.push((helper.id.as_str(), &helper.graph));
     }

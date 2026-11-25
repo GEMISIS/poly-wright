@@ -16,11 +16,7 @@ impl Service {
     /// the requests still open.
     pub(crate) fn setup_made(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        let agents: Vec<String> = self
-            .project_specialists()
-            .into_iter()
-            .map(|agent| agent.name)
-            .collect();
+        let agents: Vec<String> = self.makers().into_iter().map(|agent| agent.name).collect();
         lines.push(listed("Agents", &agents, ", "));
         let failed: Vec<String> = self
             .state()

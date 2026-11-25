@@ -99,6 +99,13 @@ pub struct AgentCatalog {
     /// itself: the Project Agent's `set_panel` with a `request` starts it,
     /// and so does a person asking for a panel.
     pub panel_builder: SpecialistDefinition,
+    /// The agent maker: sets one project agent up as a hookup of a block
+    /// PolyWright ships, and answers with the hookup. Not dispatchable
+    /// itself: `create_specialist` and an accepted structure start it for
+    /// each agent one block can serve; the agent creator designs the rest.
+    /// A catalog whose agent maker has no graph (`null`) has the agent
+    /// creator design every agent.
+    pub agent_maker: SpecialistDefinition,
     /// Whether the retired way of making panels still runs: the proposal
     /// window and its Panel Proposer, the panel designer (dispatched, or
     /// started by setting a project up through its jobs and the gap
@@ -119,7 +126,7 @@ impl AgentCatalog {
     /// The built-in specialists that run on a backend, each once: the
     /// dispatchable ones, then the agent creator, the provider scout, the
     /// limit scout, the bug filer, the conflict resolver, the job deriver, the model
-    /// designer and the panel builder. A specialist with no graph (`null`) is left out, so is one
+    /// designer, the panel builder and the agent maker. A specialist with no graph (`null`) is left out, so is one
     /// whose models are named for each task
     /// ([`SpecialistDefinition::models_per_task`]), and so is
     /// the project explorer, whose graph is sized to each project as it
@@ -135,6 +142,7 @@ impl AgentCatalog {
             &self.job_deriver,
             &self.model_designer,
             &self.panel_builder,
+            &self.agent_maker,
         ]);
         all.retain(|definition| !definition.graph.is_null() && !definition.models_per_task());
         all
@@ -257,6 +265,7 @@ mod tests {
             job_deriver: specialist("job-deriver", true),
             model_designer: specialist("model-designer", true),
             panel_builder: specialist("panel-builder", true),
+            agent_maker: specialist("agent-maker", true),
             legacy_panels: false,
         }
     }
@@ -333,6 +342,7 @@ mod tests {
                 "conflict_resolver",
                 "job-deriver",
                 "panel-builder",
+                "agent-maker",
             ]
         );
     }
@@ -342,7 +352,7 @@ mod tests {
         let mut catalog = catalog();
         catalog.specialists[1].graph = serde_json::json!({"nodes": [null]});
         let shipped = catalog.blueprints("1.2.3");
-        assert_eq!(shipped.len(), 9);
+        assert_eq!(shipped.len(), 10);
         let coder = catalog.shipped("coder", "1.2.3").expect("the coder ships");
         assert_eq!(coder.name, "polywright-coder");
         assert_eq!(coder.agent, "coder");

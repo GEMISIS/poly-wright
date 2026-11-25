@@ -36,7 +36,7 @@ const IMAGE_BLOCK: &str = "polywright-make-image";
 const RUN: &str = "make-image-1793005905-57702a5df581";
 
 /// A model that makes pictures, connected.
-fn image_maker() -> ModelInfo {
+pub(crate) fn image_maker() -> ModelInfo {
     ModelInfo {
         provider: "meta".to_string(),
         model: "muse-image-1.0".to_string(),
@@ -51,7 +51,7 @@ fn image_maker() -> ModelInfo {
 }
 
 /// The providers of the models, connected, in the user's order.
-fn meta() -> (Vec<ProviderInfo>, Vec<String>) {
+pub(crate) fn meta() -> (Vec<ProviderInfo>, Vec<String>) {
     let provider = |id: &str| ProviderInfo {
         id: id.to_string(),
         name: id.to_uppercase(),
@@ -159,7 +159,7 @@ fn refused(rig: Rig) -> String {
 }
 
 /// What the run `run` handed back: `files`, each `(name, mime, path)`.
-fn handed(run: &str, files: &[(&str, &str, &str)]) -> RunOutputs {
+pub(crate) fn handed(run: &str, files: &[(&str, &str, &str)]) -> RunOutputs {
     RunOutputs {
         run_id: run.to_string(),
         standing: RunStanding::Done,
@@ -180,7 +180,7 @@ fn handed(run: &str, files: &[(&str, &str, &str)]) -> RunOutputs {
 }
 
 /// The run `run` of `task` ends well, answering `summary`.
-fn finish(h: &Harness, task: &TaskId, run: &str, summary: &str) {
+pub(crate) fn finish(h: &Harness, task: &TaskId, run: &str, summary: &str) {
     running_in(h, task, run, "hand_back");
     h.rig.backend.emit(
         task,
@@ -196,20 +196,20 @@ fn finish(h: &Harness, task: &TaskId, run: &str, summary: &str) {
 }
 
 /// The typed input `name` of `request`.
-fn input(request: &TaskRequest, name: &str) -> Option<InputValue> {
+pub(crate) fn input(request: &TaskRequest, name: &str) -> Option<InputValue> {
     let mut inputs = request.inputs.iter();
     let found = inputs.find(|input| input.name == name);
     found.map(|input| input.value.clone())
 }
 
 /// The item `key` as the project has it.
-fn saved(h: &Harness, key: &str) -> ItemRecord {
+pub(crate) fn saved(h: &Harness, key: &str) -> ItemRecord {
     let item = h.rig.store.inner.load_item(&super::kinds::key(key));
     item.unwrap().unwrap()
 }
 
 /// Wait until `task` has landed.
-fn landed(h: &mut Harness, task: &TaskId) {
+pub(crate) fn landed(h: &mut Harness, task: &TaskId) {
     let task = task.clone();
     h.until("the task lands", &|seen: &[Event]| {
         seen.iter().any(|e| {
@@ -524,7 +524,7 @@ fn composed(h: &Harness, task: &TaskId) {
 }
 
 /// The continuations sent so far: the text and the region of each.
-fn continued(h: &Harness) -> Vec<(String, Option<String>)> {
+pub(crate) fn continued(h: &Harness) -> Vec<(String, Option<String>)> {
     let calls = h.rig.backend.calls().into_iter();
     calls
         .filter_map(|call| match call {
@@ -535,7 +535,7 @@ fn continued(h: &Harness) -> Vec<(String, Option<String>)> {
 }
 
 /// Wait until `count` continuations were sent.
-fn wait_continued(h: &Harness, count: usize) -> Vec<(String, Option<String>)> {
+pub(crate) fn wait_continued(h: &Harness, count: usize) -> Vec<(String, Option<String>)> {
     wait_until("the run to be continued", &mut || {
         continued(h).len() >= count
     });

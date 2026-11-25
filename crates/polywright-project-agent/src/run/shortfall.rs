@@ -59,9 +59,43 @@ pub(crate) struct Told {
     /// The context region it is delivered to; `None` sends it as a
     /// message.
     pub(crate) region: Option<String>,
+    /// Why it is continued.
+    pub(crate) cause: Cause,
 }
 
-/// What a task's failure says when its run could not be continued.
+/// Why a finished run is continued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// What it made broke its piece's contract ([`Service::shortfall`]).
+    Contract,
+    /// PolyWright checked its answer and did not keep it: the agent
+    /// maker's hookup ([`crate::agent_design`]).
+    Answer,
+}
+
+impl Cause {
+    /// What the task's activity says while its run goes on.
+    pub(crate) fn doing(self) -> &'static str {
+        match self {
+            Self::Contract => "What it made broke its piece's contract: making it again",
+            Self::Answer => "Its answer was checked and not kept: answering again",
+        }
+    }
+
+    /// What the task's failure says when its run could not be continued.
+    pub(crate) fn not_continued(self, error: &BackendError) -> String {
+        match self {
+            Self::Contract => not_continued(error),
+            Self::Answer => format!(
+                "Its answer was checked and not kept, and PolyWright couldn't continue its run \
+                 to have it answer again: {error}"
+            ),
+        }
+    }
+}
+
+/// What a task's failure says when its run could not be continued after
+/// what it made broke its piece's contract.
 pub(crate) fn not_continued(error: &BackendError) -> String {
     format!(
         "What it made breaks its piece's contract, and PolyWright couldn't continue its run to \
@@ -208,6 +242,7 @@ impl Service {
             run,
             text: told_text(&parts),
             region,
+            cause: Cause::Contract,
         })
     }
 
@@ -222,7 +257,7 @@ impl Service {
         self.emit(Event::TaskUpdated(Box::new(live.record.clone())));
         self.emit(Event::ActivityUpdated {
             id: live.activity,
-            detail: "What it made broke its piece's contract: making it again".to_owned(),
+            detail: told.cause.doing().to_owned(),
         });
         {
             let mut state = self.state();

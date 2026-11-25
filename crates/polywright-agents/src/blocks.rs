@@ -380,6 +380,26 @@ impl Block {
         }
     }
 
+    /// Its `[graph]` table as it is written, before it is rendered for a
+    /// machine. What it declares (its inputs, where each is bound, and the
+    /// files it hands back) is the same on every machine, so a hookup can
+    /// be checked against this with no model connected. The schema of its
+    /// answer is not in it: rendering adds that.
+    pub fn declared(&self) -> Value {
+        self.template_graph()
+    }
+
+    /// What the media it makes is for, as a part's `purpose` says it
+    /// (`illustration`, `sprite`, `music`): the purpose its media stage's
+    /// models are picked for. `None` for a block that makes no media.
+    pub fn purpose(&self) -> Option<String> {
+        let graph = self.template_graph();
+        let stages = graph["stages"].as_array().into_iter().flatten();
+        let mut named = stages.filter_map(|stage| stage[PURPOSE_KEY]["purpose"].as_str());
+        let template = named.next()?;
+        Some(self.purpose.unwrap_or(template).to_string())
+    }
+
     /// The inputs it declares, in order.
     pub fn inputs(&self) -> Vec<BlockInput> {
         let graph = self.template_graph();
@@ -605,19 +625,19 @@ fn connected(models: &ModelSnapshot, query: &Query) -> (Vec<String>, Vec<MakerOp
     (names, makers)
 }
 
-/// Every block as whoever builds an agent from them reads it: its
-/// installed name and what it is for, then each input and each file it
-/// hands back, its answer first.
-pub fn describe() -> String {
-    let mut words = String::new();
-    for block in all() {
+impl Block {
+    /// The block as whoever builds an agent from it reads it: its
+    /// installed name and what it is for, then each input and each file it
+    /// hands back, its answer first.
+    pub fn described(&self) -> String {
+        let mut words = String::new();
         let _ = writeln!(
             words,
             "## {}\n\n{}\n\nInputs:",
-            block.blueprint_name(),
-            block.description
+            self.blueprint_name(),
+            self.description
         );
-        for input in block.inputs() {
+        for input in self.inputs() {
             let required = match input.required {
                 true => ", required",
                 false => "",
@@ -628,17 +648,36 @@ pub fn describe() -> String {
                 input.name, input.kind, input.description
             );
         }
-        let _ = writeln!(words, "\n{}", block.answer.words());
-        for artifact in block.artifacts() {
+        let _ = writeln!(words, "\n{}", self.answer.words());
+        for artifact in self.artifacts() {
             let _ = writeln!(
                 words,
                 "Hands back the file `{}` ({}): {}",
                 artifact.name, artifact.mime, artifact.description
             );
         }
-        words.push('\n');
+        words
     }
-    words.trim_end().to_string() + "\n"
+}
+
+/// `blocks` as whoever builds an agent from them reads them: each as
+/// [`Block::described`], a blank line between.
+pub fn describe_these<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> String {
+    let described: Vec<String> = blocks.into_iter().map(Block::described).collect();
+    described.join("\n").trim_end().to_string() + "\n"
+}
+
+/// Every block as whoever builds an agent from them reads it
+/// ([`describe_these`]).
+pub fn describe() -> String {
+    describe_these(all())
+}
+
+/// The blocks that hand back a file, in the order they are described: what
+/// an agent that makes one file piece is a preset of.
+pub fn file_makers() -> Vec<&'static Block> {
+    let makes = |block: &&Block| !block.artifacts().is_empty();
+    all().iter().filter(makes).collect()
 }
 
 #[cfg(test)]

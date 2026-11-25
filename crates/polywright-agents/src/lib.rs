@@ -88,9 +88,14 @@
 //! single output stage with no file tools, whose regions that never change
 //! are sent first, and whose answer is an arrangement
 //! ([`panel_spec::arrange::Arrangement`]) PolyWright compiles.
+//!
+//! And one sets a project agent up as a hookup of a block: the agent maker
+//! ([`agent_maker`]), built the same way, whose answer is a hookup
+//! ([`polywright_core::hookup::Hookup`]) PolyWright checks.
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
+pub mod agent_maker;
 pub mod blocks;
 pub mod diagram;
 mod explorer;
@@ -137,6 +142,9 @@ pub const PANEL_WRITER_STAGE: &str = "write_panel";
 pub const NOT_WRITTEN_ANSWER: &str = r#"{"id", "title", "written": false, "why"}"#;
 /// The agent creator's id: designs a specialist for one project.
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
+/// The agent maker's id: sets a project agent up as a hookup of a block
+/// ([`agent_maker`]).
+pub const AGENT_MAKER_ID: &str = "agent-maker";
 /// The provider scout's id: finds a model that handles some content.
 pub const PROVIDER_SCOUT_ID: &str = "provider-scout";
 /// The limit scout's id: looks up the most a media model makes per request.
@@ -268,6 +276,7 @@ pub fn catalog() -> AgentCatalog {
         panel_proposer: proposer::panel_proposer(),
         specialists,
         agent_creator: specialists::agent_creator(),
+        agent_maker: agent_maker::agent_maker(),
         provider_scout: specialists::provider_scout(),
         limit_scout: specialists::limit_scout(),
         bug_filer: specialists::bug_filer(),

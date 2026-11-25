@@ -527,6 +527,7 @@ fn shipped_graph(id: &str) -> Option<Value> {
         catalog.job_deriver,
         catalog.model_designer,
         catalog.panel_builder,
+        catalog.agent_maker,
     ];
     catalog
         .specialists
@@ -1532,6 +1533,13 @@ pub(crate) fn catalog() -> AgentCatalog {
         },
         // A stand-in: a launch is checked against the graph it ships with.
         panel_builder: specialist(polywright_agents::PANEL_BUILDER_ID, true),
+        // No graph: the agent creator designs every agent, unless a test
+        // has the agent maker hook up those one block serves
+        // ([`maker_catalog`]).
+        agent_maker: SpecialistDefinition {
+            graph: Value::Null,
+            ..specialist(polywright_agents::AGENT_MAKER_ID, true)
+        },
         // The retired panel path keeps its tests until it is deleted;
         // what PolyWright ships is tested with it off ([`shipped`]).
         legacy_panels: true,
@@ -1551,6 +1559,15 @@ pub(crate) fn shipped() -> AgentCatalog {
 pub(crate) fn jobs_catalog() -> AgentCatalog {
     let mut catalog = catalog();
     catalog.job_deriver.graph = json!({"stages": ["study", "jobs"]});
+    catalog
+}
+
+/// [`catalog`], with the agent maker: an agent one block serves is hooked
+/// up to it, as in the app. Its graph is a stand-in: a launch is checked
+/// against the graph it ships with.
+pub(crate) fn maker_catalog() -> AgentCatalog {
+    let mut catalog = catalog();
+    catalog.agent_maker.graph = json!({"stages": ["wire"]});
     catalog
 }
 

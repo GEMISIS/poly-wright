@@ -1,0 +1,109 @@
+# PolyWright's agent maker: sets one project agent up as a hookup of a block,
+# and hands the hookup back as JSON.
+#
+# wire (one output stage)
+#
+# An agent that makes one piece of a kind is not designed from scratch: it
+# is one of the blocks PolyWright ships, with the pieces that fill its
+# inputs and its standing instructions. So this graph writes no stage, no
+# region and no model: it chooses the block, names the pieces and writes
+# the instructions. PolyWright checks the answer against the project's
+# kinds and what the block declares. A refused answer continues this same
+# run with what was wrong in `refused`, twice at most; after that whoever
+# asked gets the whole report.
+#
+# It reads nothing but its regions and calls nothing but submit_output: no
+# file tool, no shell, no MCP server, no question to the user.
+#
+# The regions are in the order they are sent, the ones that never change
+# first, so every run in every project shares one cached head: `role` and
+# `blocks` are the same text everywhere (PolyWright seeds them at load,
+# `blocks` from the blocks' own manifests), then what changes with the
+# project (`project`, `kinds`, `agents`), then what changes with the run
+# (`request`, `refused`).
+#
+# The stage's output `schema` is set by PolyWright to the hookup's own, which
+# Leviath holds the answer to. Its stage carries a role whose models
+# PolyWright fills in at load, naming no provider (the provider route is
+# Leviath's), and there is no compaction model.
+
+[graph]
+title = "PolyWright agent maker"
+description = "Sets one project agent up as a hookup of a block: the block, the pieces that fill its inputs, its standing instructions and the piece its file lands on"
+entry = "wire"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "kinds"
+type = { kind = "text", multiline = true }
+description = "The project's kinds: each piece with what it holds, each link with the kind it leads to, and the kinds whose items link back."
+binds = [{ region = "kinds" }]
+
+[[graph.inputs]]
+name = "agents"
+type = { kind = "text", multiline = true }
+description = "The agents the project has, with what each reads and makes, so a new one repeats none."
+binds = [{ region = "agents" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+required = true
+description = "The agent to set up: what it is for, the piece it makes, and what it works from."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "refused"
+type = { kind = "text", multiline = true }
+description = "What PolyWright found wrong with the last answer, a line each. Filled only when a run is continued."
+binds = [{ region = "refused" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    # The same in every project.
+    { name = "role", kind = "pinned", budget = "5%", volatility = "stable", seed = { literal = "" } },
+    { name = "blocks", kind = "pinned", budget = "12%", volatility = "stable", seed = { literal = "" } },
+    # The project.
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "kinds", kind = "pinned", budget = "25%", volatility = "stable" },
+    { name = "agents", kind = "pinned", budget = "5%", volatility = "stable" },
+    # This run.
+    { name = "request", kind = "pinned", budget = "5%", required = true, required_message = "The agent maker needs a request: the agent to set up.", volatility = "stable" },
+    { name = "refused", kind = "pinned", budget = "5%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 12, eviction = { bulk = 6 } }, budget = { percent = "10%", max = 12000 } },
+]
+
+[[graph.stages]]
+name = "wire"
+description = "Hook the agent the request asks for up to one block"
+model_role = "defined"
+model = { allow_user_default = false, effort = "medium" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 3
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: the hookup, as `role` describes it." }
+system_prompt = """
+You are PolyWright's agent maker. Everything you need is in the regions:
+`role` says what to do and how the answer is written, `blocks` lists the
+blocks an agent can be, and `kinds` and `agents` what this project has.
+`request` is the agent to set up. When `refused` holds something, your last
+answer was checked and not kept: fix every line of the latest refusal and
+answer with the whole hookup again.
+
+Answer with one hookup as one JSON object (submit_output), nothing around
+it. Never ask anything.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

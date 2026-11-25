@@ -70,13 +70,17 @@ pub(crate) fn joins(graph: &Value, slot: &str) -> bool {
 
 /// A part longer than one request makes: the length its kind's spec
 /// asks, the most one request makes, and the finding.
-type Over = (f64, f64, ContractError);
+pub(crate) type Over = (f64, f64, ContractError);
 
 /// What is over about `slot` of `def` when the length its kind's spec
 /// asks is more than `ceilings` say one request of any model that could
 /// make it makes ([`over_limit`]); `None` within it, for a part that is no
 /// sound or clip, or asks no length, or when nothing is known to be short.
-fn over_one_request(ceilings: &[Ceiling], def: &KindDef, slot: &PartSlot) -> Option<Over> {
+pub(crate) fn over_one_request(
+    ceilings: &[Ceiling],
+    def: &KindDef,
+    slot: &PartSlot,
+) -> Option<Over> {
     let contract = slot.contract?.contract;
     let timed = matches!(contract, Contract::Audio | Contract::Video);
     let seconds = slot.spec.get("seconds").and_then(Value::as_f64)?;

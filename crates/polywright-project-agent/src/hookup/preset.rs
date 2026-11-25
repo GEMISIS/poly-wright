@@ -9,8 +9,10 @@
 //! ready to save, or every problem is said.
 //!
 //! This is the whole of saving such an agent but the write itself
-//! (`StateStore::save_hookup`). Nothing in the app calls it yet: the agent
-//! creator that makes hooked-up agents is its caller.
+//! (`StateStore::save_hookup`). The agent maker's answer, which also names
+//! the pieces it wants for its inputs, is held to the same completion and
+//! check (`crate::agent_design::validate`); this is for an agent worked out
+//! from names and types alone, with no answer to read.
 
 use leviath_core::mime::MimeRegistry;
 use polywright_core::hookup::{Hookup, InputValue, PieceRef};

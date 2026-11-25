@@ -29,6 +29,7 @@ pub fn agents() -> Vec<SpecialistDefinition> {
     all.push(catalog.job_deriver);
     all.push(catalog.model_designer);
     all.push(catalog.panel_builder);
+    all.push(catalog.agent_maker);
     all.push(crate::media_reader::media_reader(&[], json!({})));
     all
 }

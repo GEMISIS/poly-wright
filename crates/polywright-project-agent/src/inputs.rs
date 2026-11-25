@@ -16,7 +16,8 @@ impl Service {
         // The panel builder reads exactly the regions its launch filled,
         // in their order, so its head is the same for every run: it has
         // no tool to ask with and no shell to call a program from.
-        if launch.definition.id == self.catalog.panel_builder.id {
+        let own = [&self.catalog.panel_builder.id, &self.catalog.agent_maker.id];
+        if own.contains(&&launch.definition.id) {
             return;
         }
         self.designer_inputs(launch);

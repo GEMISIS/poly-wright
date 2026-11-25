@@ -124,6 +124,9 @@ pub(crate) struct State {
     /// How many times each design went back to the agent creator with its
     /// problems, by its call and agent ([`crate::designing`]).
     pub(crate) design_rounds: BTreeMap<String, u32>,
+    /// The agents the agent maker is hooking up to a block, by its call and
+    /// agent, until its task ends ([`crate::agent_design`]).
+    pub(crate) agent_makes: BTreeMap<String, crate::agent_design::Making>,
     /// The designs whose run was stopped for its refusals, by their key:
     /// what its task fails with ([`crate::design_check`]).
     pub(crate) refused_designs: BTreeMap<String, String>,

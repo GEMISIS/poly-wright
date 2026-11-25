@@ -66,7 +66,7 @@ pub(crate) const UNREAD: &str = "What waited for your answer (agent designs, and
     anything you still want.";
 
 /// Everything kept.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Waiting {
     /// The proposed agents, by proposal.
@@ -79,7 +79,7 @@ pub(crate) struct Waiting {
 }
 
 /// A proposal as it is kept: everything answering it needs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct KeptProposal {
     /// The conversation that asked for it.
     conversation: ConversationId,
@@ -95,6 +95,10 @@ pub(crate) struct KeptProposal {
     /// What the project held under its agent's id when it was proposed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<ProjectSpecialist>,
+    /// For an agent that is a hookup of a block, the hookup accepting it
+    /// saves ([`Proposed::hookup`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hookup: Option<polywright_core::hookup::Hookup>,
 }
 
 impl KeptProposal {
@@ -114,6 +118,7 @@ impl KeptProposal {
             },
             specialist: self.specialist,
             routing: self.routing,
+            hookup: self.hookup,
         }
     }
 }
@@ -224,6 +229,7 @@ impl Service {
             specialist: proposed.specialist.clone(),
             routing: proposed.routing.clone(),
             before: self.project_specialist(&proposed.specialist.id),
+            hookup: proposed.hookup.clone(),
         };
         self.kept
             .change(|waiting| waiting.proposals.insert(id.clone(), kept));
