@@ -1163,6 +1163,16 @@ fn an_old_agent_is_kept_apart_from_the_agents_and_forgotten_on_its_own() {
     // A kept file that can't be read is said, not skipped.
     std::fs::create_dir(dir.join("folder.toml")).unwrap();
     assert_eq!(variant(&store.load_old_agents().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.remove_old_agent("folder").unwrap_err()),
+        "Io"
+    );
+    let error = store.remove_old_agent("../evil").unwrap_err();
+    assert_eq!(variant(&error), "Invalid");
+    let temp = TempProject::new();
+    let bare = FsStateStore::new(temp.path());
+    let error = bare.remove_old_agent("a").unwrap_err();
+    assert_eq!(variant(&error), "NotInitialized");
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::write(&dir, "").unwrap();
     assert_eq!(variant(&store.load_old_agents().unwrap_err()), "Io");
