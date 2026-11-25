@@ -162,6 +162,7 @@ mod setup_flow;
 mod setup_pause;
 mod setup_spend;
 mod setup_summary;
+mod sheet_look;
 mod shell_command;
 mod slice_dispatch;
 mod spec_first;

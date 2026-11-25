@@ -120,3 +120,65 @@ fn tiles_found_wrong_are_the_tiles_their_repair_draws_into_the_sheet() {
     assert_eq!(job.count, 3);
     assert!(job.brief().contains("Draw only these 1 of them"));
 }
+
+#[test]
+fn a_review_that_still_finds_problems_after_its_one_repair_ends_in_the_report() {
+    let rig = Rig::new(Vec::new()).with_lander();
+    for kind in animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    rig.store.inner.save_specialist(&animator("hero")).unwrap();
+    rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    let (knight, _) = knight_sheet(&rig.project.root, [0, 0, 255, 255]);
+    rig.store.inner.save_item(&knight).unwrap();
+    let unit = rig.unit();
+    unit.service.snapshot().unwrap();
+    let conversation = unit.service.open_conversation();
+    let part = ("hero/knight", "sprite");
+    let reviewed = |problem: &str| {
+        let pointer = pixels::frame_pointer("walk", 2);
+        let found = format!("walk frame 2: {problem}");
+        let error = ContractError::new(&pointer, crate::sheet_look::REVIEWED, found);
+        finding(part.0, part.1, vec![error.fix("draw walk frame 2 again")])
+    };
+    // The review finds a frame wrong: its repair is sent.
+    let mut task = landed_for("task_0", "hero-animator", part, &conversation);
+    unit.service
+        .mend(&mut task, reviewed("a second knight stands behind"));
+    assert_eq!(titles(&unit), ["Repair hero/knight's sprite (1 of 3)"]);
+    let held = unit.service.repairs().get(&key(part.0), part.1).unwrap();
+    assert!(!held.exhausted);
+    // The repair lands, and its review finds the frame wrong still: no
+    // second repair, but the report to whoever asked.
+    let mut back = landed_for(&held.repairs[0].0, "hero-animator", part, &conversation);
+    let plan = back.landing.as_mut().unwrap().items.as_mut().unwrap();
+    plan.repairing = Some(held.asked.clone());
+    unit.service
+        .mend(&mut back, reviewed("the knight has three arms"));
+    let held = unit.service.repairs().get(&key(part.0), part.1).unwrap();
+    assert_eq!(held.repairs.len(), 1);
+    assert!(held.exhausted);
+    let note = first_note(&back);
+    assert!(
+        note.contains(
+            "repairing stopped: its pictures were reviewed, those found wrong were drawn again \
+             once, and the review of that still finds problems."
+        ),
+        "{note}"
+    );
+    // The report says what each attempt came back lacking, in full.
+    let text = report_text(
+        &held,
+        None,
+        Some(crate::sheet_look::REVIEW_SPENT),
+        (None, &[]),
+        None,
+    );
+    for needle in [
+        "walk frame 2: a second knight stands behind",
+        "walk frame 2: the knight has three arms",
+        "What can be done",
+    ] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
+}

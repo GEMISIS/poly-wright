@@ -50,7 +50,8 @@ use polywright_core::task::RunOutput;
 use panel_spec::contract::ContractError;
 
 use super::{Landing, cutout, item_key, pixels, record, similar};
-use crate::mend::{Checked, Finding};
+use crate::mend::{Checked, Finding, Repair};
+use crate::sheet_look::{self, Cell};
 
 /// The picture rules a frame is made to fit: the frame size, and the
 /// part's own background and pixel-art rules (a transparent background
@@ -248,6 +249,22 @@ fn drawn(
         found.put(frame.clone(), seated.picture);
     }
     found
+}
+
+/// `animation`'s frames as its review is shown them: a row a state, each
+/// frame under the pointer a finding about it has.
+fn rows(animation: &Animation) -> Vec<Vec<Cell>> {
+    let row = |strip: &files::Strip| -> Vec<Cell> {
+        let frames = strip.frames.iter().zip(1..);
+        frames
+            .map(|(frame, n)| Cell {
+                pointer: pixels::frame_pointer(&strip.name, n),
+                label: format!("{} frame {n}", strip.name),
+                picture: frame.clone(),
+            })
+            .collect()
+    };
+    animation.states.iter().map(row).collect()
 }
 
 /// What landing an animation's frames kept.
@@ -482,12 +499,33 @@ impl crate::service::Service {
         errors.extend(measured);
         // A repair that didn't draw again a frame the last attempt was
         // found wrong in leaves it as it was: still a finding.
-        if landing.plan.repairing.is_some() {
-            let last = self.repairs().get(&key, &slot.name);
-            let last = last.map(|repair| repair.last_diffs()).unwrap_or_default();
-            errors.extend(pixels::carried(&last, &|pointer| {
-                redrawn.iter().any(|drawn| drawn == pointer)
-            }));
+        let ledger = self.repairs().get(&key, &slot.name);
+        let ledger = ledger.filter(|_| landing.plan.repairing.is_some());
+        let last = ledger.as_ref().map(Repair::last_diffs).unwrap_or_default();
+        errors.extend(pixels::carried(&last, &|pointer| {
+            redrawn.iter().any(|drawn| drawn == pointer)
+        }));
+        // Measuring found something wrong, or this is the repair of what a
+        // review found: the frames are reviewed by eye, all of them side by
+        // side, and what the review finds is found too
+        // ([`crate::sheet_look`]).
+        let wrong = errors
+            .iter()
+            .any(|error| pixels::of_picture(&error.pointer));
+        if wrong || ledger.as_ref().is_some_and(sheet_look::owed) {
+            let what = format!(
+                "The frames of {key}'s {}, an animated sprite: each row is one state, its \
+                 frames in the order they play.",
+                slot.name
+            );
+            let asked = (what.as_str(), landing.plan.prompt.as_str());
+            match self.review_sheet(&landing.record.id, &rows(&animation), asked) {
+                Ok(found) => errors.extend(found),
+                Err(why) => notes.push(format!(
+                    "{key}'s {} frames weren't reviewed by eye: {why}.",
+                    slot.name
+                )),
+            }
         }
         let redo = errors
             .iter()

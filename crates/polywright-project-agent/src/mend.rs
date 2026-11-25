@@ -816,6 +816,11 @@ impl Service {
     /// Send `repair`'s part for repair once more, or report it when the
     /// cap is reached or the repair can't start.
     fn next(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair) {
+        // The review of its pictures gets one round of repair.
+        if crate::sheet_look::spent(&repair) {
+            let why = crate::sheet_look::REVIEW_SPENT.to_owned();
+            return self.report(record, repair, (Some(why), &[]));
+        }
         if repair.repairs.len() as u32 >= MAX_REPAIRS {
             return self.report(record, repair, (None, &[]));
         }

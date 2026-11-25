@@ -410,3 +410,103 @@ states = [{ name = "fall", frames = 2, loop = false }]
         [(key("rock/grey"), "sprite".to_owned())]
     );
 }
+
+/// The knight's sprite on the repairs ledger, its last attempt found
+/// wrong by the review of its pictures, at walk frame 2.
+fn reviewed_on_ledger(unit: &Unit) {
+    on_ledger(unit, &["sprite_animation@1 /drawn/frames/walk/2"]);
+    let mut held = unit
+        .service
+        .repairs()
+        .get(&key("hero/knight"), "sprite")
+        .unwrap();
+    held.failures[0].diffs[0].expected = crate::sheet_look::REVIEWED.to_owned();
+    unit.service.repairs().put(held);
+}
+
+fn review(problems: serde_json::Value) -> Step {
+    let answer = serde_json::json!({ "problems": problems });
+    calls(vec![call(
+        "review",
+        crate::sheet_look::SUBMIT_REVIEW,
+        answer,
+    )])
+}
+
+#[test]
+fn frames_measured_wrong_are_reviewed_by_eye_and_so_is_the_repair_of_what_a_review_found() {
+    let (unit, dir) = rig();
+    stage(
+        &dir,
+        &[
+            ("key.png", standing()),
+            ("idle-1.png", standing()),
+            ("idle-2.png", picture(&[(1, 1, 14, 14)])),
+            ("walk-1.png", standing()),
+            ("walk-2.png", standing()),
+            ("walk-3.png", standing()),
+        ],
+    );
+    // Measuring finds idle frame 2 too large, so every frame is shown to
+    // a model that reads pictures: it finds walk frame 2 wrong too, the
+    // fourth picture of the five.
+    unit.rig.reasoner.push(review(serde_json::json!([
+        {"picture": 4, "problem": "A second knight stands behind the first; draw one knight."}
+    ])));
+    let (kept, result) = landed(&unit, &record(job("hero", &whole()), Some("hero/knight")));
+    let found: Vec<&str> = kept.checked.findings[0]
+        .errors
+        .iter()
+        .map(|error| error.pointer.as_str())
+        .collect();
+    assert_eq!(found, ["/drawn/frames/idle/2", "/drawn/frames/walk/2"]);
+    assert!(
+        !says(&result.notes, "reviewed by eye"),
+        "{:?}",
+        result.notes
+    );
+    let asked = unit.rig.reasoner.requests();
+    assert_eq!(asked.len(), 1);
+    let polywright_backend::TurnItem::User { text, .. } = &asked[0].history[0] else {
+        panic!("a user turn");
+    };
+    assert!(
+        text.starts_with("The frames of hero/knight's sprite, an animated sprite"),
+        "{text}"
+    );
+    assert!(text.contains("Animate a knight"), "{text}");
+    assert!(text.ends_with("4: walk frame 2\n5: walk frame 3"), "{text}");
+    // The repair of what the review found is reviewed again, though
+    // measuring finds nothing wrong with it: nothing is, and it holds.
+    reviewed_on_ledger(&unit);
+    stage(&dir, &[("walk-2.png", standing())]);
+    unit.rig.reasoner.push(review(serde_json::json!([])));
+    let (kept, _) = landed(&unit, &repair_of(&dir, &[("walk", 2)]));
+    assert_eq!(kept.checked.findings, []);
+    assert_eq!(
+        kept.checked.sound,
+        [(key("hero/knight"), "sprite".to_owned())]
+    );
+    assert_eq!(unit.rig.reasoner.request_count(), 2);
+    // A review that can't be had is said, and what was measured stands.
+    stage(&dir, &[("walk-2.png", standing())]);
+    let (kept, result) = landed(&unit, &repair_of(&dir, &[("walk", 2)]));
+    assert_eq!(kept.checked.findings, []);
+    assert!(
+        says(
+            &result.notes,
+            "hero/knight's sprite frames weren't reviewed by eye: the model that reads pictures \
+             failed:"
+        ),
+        "{:?}",
+        result.notes
+    );
+    // A sheet nothing was measured wrong in, and no review asked for, is
+    // never shown to a model.
+    unit.service
+        .repairs()
+        .release(&key("hero/knight"), "sprite");
+    stage(&dir, &[("walk-2.png", standing())]);
+    landed(&unit, &repair_of(&dir, &[("walk", 2)]));
+    assert_eq!(unit.rig.reasoner.request_count(), 3);
+}

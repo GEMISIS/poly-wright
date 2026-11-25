@@ -1,6 +1,9 @@
 //! What landing finds by measuring the pictures a run drew, which no
 //! contract of a file says: a frame drawn too large for its sheet, a frame
-//! that is the frame before it again.
+//! that is the frame before it again, a tile with next to nothing in it.
+//! When it finds any, the part's pictures are also reviewed by a model
+//! that reads pictures ([`crate::sheet_look`]), whose findings name their
+//! pictures the same way.
 //!
 //! Each is a [`ContractError`] like any other, so it goes to the part's
 //! agent through the same repair loop ([`crate::mend`]) and ends, when it
@@ -42,6 +45,12 @@ pub(crate) fn redo(diffs: &[RepairDiff]) -> Vec<(String, u32)> {
         frame_at(&diff.check).or(tile)
     };
     diffs.iter().filter_map(named).collect()
+}
+
+/// Whether `pointer` is of a finding about a picture, made here or by the
+/// review of the pictures ([`crate::sheet_look`]).
+pub(crate) fn of_picture(pointer: &str) -> bool {
+    pointer.starts_with(LEAD)
 }
 
 /// The findings among `last`, what a part's last attempt was found

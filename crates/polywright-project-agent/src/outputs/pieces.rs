@@ -41,9 +41,10 @@ use polywright_core::kind::pieces::{Piece, PieceShape, PiecesJob, SMALL_TILE, ST
 use super::{
     Landing, STILL_FORMATS, cutout, draw, piece_fitted, piece_to_fit, pixels, record, redraw, tiles,
 };
-use crate::mend::{Checked, Finding};
+use crate::mend::{Checked, Finding, Repair};
+use crate::sheet_look::{self, Cell};
+use panel_spec::contract;
 use panel_spec::contract::tile_sheet::SheetSpec;
-use panel_spec::contract::{self, ContractError};
 use polywright_core::files;
 use polywright_core::kind::contracts::files::check_pieces;
 
@@ -116,12 +117,10 @@ impl Packing {
         Ok(())
     }
 
-    /// What is wrong with the tiles `spec` names, as the sheet holds them
-    /// now ([`tiles::check`]).
-    fn measured(&self, spec: &SheetSpec) -> Vec<ContractError> {
+    /// The tiles `spec` names, as the sheet holds them now.
+    fn tiles<'a>(&self, spec: &'a SheetSpec) -> Vec<tiles::Tile<'a>> {
         let (width, height) = self.sheet.tile;
-        let cells: Vec<tiles::Tile<'_>> = spec
-            .tiles
+        spec.tiles
             .iter()
             .zip(1..)
             .map(|(tile, n)| {
@@ -135,14 +134,27 @@ impl Packing {
                     pixels: cell.to_image(),
                 }
             })
-            .collect();
-        tiles::check(&cells)
+            .collect()
     }
 
     /// The sheet as a PNG.
     fn encoded(self) -> Result<Vec<u8>, String> {
         let png = MimeType::parse(STILL_FORMATS[0]).expect("a still format is a mime type");
         draw(image::DynamicImage::ImageRgba8(self.pixels), &png)
+    }
+}
+
+/// `tile` as its set's review is shown it: under the pointer a finding
+/// about it has, said as its set names it and, when it does, describes it.
+fn shown(tile: &tiles::Tile<'_>) -> Cell {
+    let (n, name) = (tile.n, tile.name);
+    Cell {
+        pointer: pixels::tile_pointer(n),
+        label: match tile.look.trim() {
+            "" => format!("tile {n} ({name})"),
+            look => format!("tile {n} ({name}): {look}"),
+        },
+        picture: tile.pixels.clone(),
     }
 }
 
@@ -224,6 +236,9 @@ impl crate::service::Service {
                 Err(problem) => notes.push(format!("{called} wasn't kept: {problem}")),
             }
         }
+        let (kind, fields) = (job.kind.as_str(), &item.fields);
+        let named = landing.catalog.sheet_spec(kind, &job.slot, fields).ok();
+        let mut cells: Vec<tiles::Tile<'_>> = Vec::new();
         let mut measured = Vec::new();
         if let Some(mut packing) = packing.filter(|_| !placed.is_empty()) {
             // A pixel-art set keeps one palette across its tiles, and is
@@ -232,9 +247,9 @@ impl crate::service::Service {
                 let most = tiles::colors_for(job.count as usize);
                 tiles::one_palette(&mut packing.pixels, most);
             }
-            let (kind, fields) = (job.kind.as_str(), &item.fields);
-            let named = landing.catalog.sheet_spec(kind, &job.slot, fields).ok();
-            measured = named.map_or_else(Vec::new, |(spec, _)| packing.measured(&spec));
+            let named = named.as_ref();
+            cells = named.map_or_else(Vec::new, |(spec, _)| packing.tiles(spec));
+            measured = tiles::check(&cells);
             let path = packing.path.clone();
             let written = packing
                 .encoded()
@@ -275,12 +290,36 @@ impl crate::service::Service {
             .map(|piece| pixels::tile_pointer(piece.n))
             .collect();
         measured.retain(|error| now.contains(&error.pointer));
-        if landing.plan.repairing.is_some() {
-            let last = self.repairs().get(&key, &job.slot);
-            let last = last.map(|repair| repair.last_diffs()).unwrap_or_default();
-            measured.extend(pixels::carried(&last, &|pointer| {
-                now.iter().any(|drawn| drawn == pointer)
-            }));
+        let ledger = self.repairs().get(&key, &job.slot);
+        let ledger = ledger.filter(|_| landing.plan.repairing.is_some());
+        let last = ledger.as_ref().map(Repair::last_diffs).unwrap_or_default();
+        measured.extend(pixels::carried(&last, &|pointer| {
+            now.iter().any(|drawn| drawn == pointer)
+        }));
+        // Measuring found something wrong, or this is the repair of what a
+        // review found: the whole set is reviewed by eye, and what the
+        // review finds is found too ([`crate::sheet_look`]).
+        let look = !measured.is_empty() || ledger.as_ref().is_some_and(sheet_look::owed);
+        if look && !cells.is_empty() {
+            let columns = job.sheet.map_or(1, |sheet| sheet.columns().max(1));
+            let shown: Vec<Cell> = cells.iter().map(shown).collect();
+            let rows: Vec<Vec<Cell>> = shown
+                .chunks(columns as usize)
+                .map(<[Cell]>::to_vec)
+                .collect();
+            let what = format!(
+                "The tiles of {key}'s {}, a tile set: every tile is one piece of one set, drawn \
+                 in one look, and each is said below as its set names and describes it.",
+                job.slot
+            );
+            let asked = (what.as_str(), landing.plan.prompt.as_str());
+            match self.review_sheet(&landing.record.id, &rows, asked) {
+                Ok(found) => measured.extend(found),
+                Err(why) => notes.push(format!(
+                    "{key}'s {} weren't reviewed by eye: {why}.",
+                    job.slot
+                )),
+            }
         }
         let found = match (job.sheet.is_some(), measured.len()) {
             (false, _) => String::new(),

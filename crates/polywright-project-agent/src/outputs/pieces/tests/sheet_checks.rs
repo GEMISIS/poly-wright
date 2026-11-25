@@ -248,3 +248,66 @@ fn a_sheet_of_large_tiles_that_are_not_pixel_art_keeps_its_own_colors() {
         .collect();
     assert!(colors.len() > 32, "{}", colors.len());
 }
+
+#[test]
+fn a_set_measured_wrong_is_reviewed_by_eye_tile_by_tile() {
+    let (unit, dir) = rig();
+    let job = packed_pond(&unit, &dir, "", None);
+    stage(
+        &dir,
+        &[
+            ("1.png", painted([40, 110, 40])),
+            ("2.png", flat([110, 70, 30])),
+            ("3.png", painted([30, 60, 150])),
+        ],
+    );
+    // Measuring finds the dirt flat, so the set is shown to a model that
+    // reads pictures, which finds the grass wrong too.
+    let answer = serde_json::json!({"problems": [
+        {"picture": 1, "problem": "It is water, not grass; draw grass."}
+    ]});
+    let call = call("review", crate::sheet_look::SUBMIT_REVIEW, answer);
+    unit.rig.reasoner.push(calls(vec![call]));
+    let (result, kept) = keep_as(&unit, &record(job.clone()), TaskStatus::Succeeded);
+    assert_eq!(pointers(&kept), ["/drawn/tiles/2", "/drawn/tiles/1"]);
+    assert!(
+        !says(&result.notes, "reviewed by eye"),
+        "{:?}",
+        result.notes
+    );
+    let asked = unit.rig.reasoner.requests();
+    let polywright_backend::TurnItem::User { text, .. } = &asked[0].history[0] else {
+        panic!("a user turn");
+    };
+    assert!(
+        text.starts_with("The tiles of tileset/pond's tiles, a tile set"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("1: tile 1 (grass)\n2: tile 2 (dirt)\n3: tile 3 (water)"),
+        "{text}"
+    );
+    // With no model to ask, it is said, and what was measured stands.
+    stage(&dir, &[("2.png", flat([110, 70, 30]))]);
+    let (result, kept) = keep_as(&unit, &record(job), TaskStatus::Succeeded);
+    assert_eq!(pointers(&kept), ["/drawn/tiles/2"]);
+    assert!(
+        says(
+            &result.notes,
+            "tileset/pond's tiles weren't reviewed by eye: the model that reads pictures failed:"
+        ),
+        "{:?}",
+        result.notes
+    );
+    // A tile is said to its review as its set names and describes it.
+    let tile = tiles::Tile {
+        n: 3,
+        name: "moss",
+        shape: PieceShape::Fill,
+        look: " A mossy cap. ",
+        pixels: RgbaImage::new(2, 2),
+    };
+    let cell = shown(&tile);
+    assert_eq!(cell.label, "tile 3 (moss): A mossy cap.");
+    assert_eq!(cell.pointer, "/drawn/tiles/3");
+}
