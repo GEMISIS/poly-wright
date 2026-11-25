@@ -27,7 +27,11 @@ use polywright_context::Store;
 
 use crate::fence::DOCS;
 use crate::known_agents::KnownAgents;
-use crate::look_desk::panel_hash;
+
+/// The hash a panel file's `text` is known by.
+pub(crate) fn panel_hash(text: &str) -> String {
+    leviath_core::mime::sha256_hex(text.as_bytes())
+}
 
 /// The component that draws a document's Mermaid.
 pub(crate) const DIAGRAM: &str = "view.diagram";

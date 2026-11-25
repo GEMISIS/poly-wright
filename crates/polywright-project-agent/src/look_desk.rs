@@ -8,7 +8,7 @@
 //! ([`crate::designer`]). So they meet there, in [`LOOK_DIR`]:
 //!
 //! 1. `look_panel` leaves a request, `<id>.request.json`, naming the panel
-//!    file's hash ([`panel_hash`]), and waits up to [`LOOK_WAIT`] for its
+//!    file's hash ([`crate::run_docs::panel_hash`]), and waits up to [`LOOK_WAIT`] for its
 //!    verdict.
 //! 2. The service picks the request up ([`requests`]), draws the panel and
 //!    asks the vision model ([`crate::panel_look`]), within [`LOOK_BUDGET_MS`], and
@@ -39,7 +39,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use leviath_core::mime::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 /// Where, in a panel designer's copy of the project, looks are asked for
@@ -72,7 +71,7 @@ pub(crate) const MOST_LOOKS: u32 = 3;
 /// A writer's request for a look at a panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct LookRequest {
-    /// The hash of the panel file to judge ([`panel_hash`]).
+    /// The hash of the panel file to judge ([`crate::run_docs::panel_hash`]).
     pub(crate) hash: String,
     /// The panel's title.
     pub(crate) title: String,
@@ -381,11 +380,6 @@ pub(crate) enum Looked {
     Skipped,
     /// The verdict on this file.
     Verdict(LookVerdict),
-}
-
-/// The hash a panel file's `text` is known by.
-pub(crate) fn panel_hash(text: &str) -> String {
-    sha256_hex(text.as_bytes())
 }
 
 /// The file in the workspace at `work` for panel `id`, ending `suffix`;

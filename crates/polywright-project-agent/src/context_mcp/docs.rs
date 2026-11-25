@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 
 use super::{Run, answered, args, copy, failed, text};
 use crate::fence::DOCS;
-use crate::look_desk::panel_hash;
+use crate::run_docs::panel_hash;
 
 /// The tool that writes a document under `docs/`.
 pub(crate) const DOC_TOOL: &str = "write_doc";

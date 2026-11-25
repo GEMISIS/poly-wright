@@ -143,7 +143,7 @@ fn asked_of(yaml: Option<&str>) -> (TempDir, LookRequest) {
         std::fs::write(path, yaml).unwrap();
     }
     let request = LookRequest {
-        hash: look_desk::panel_hash(yaml.unwrap_or(BOARD)),
+        hash: crate::run_docs::panel_hash(yaml.unwrap_or(BOARD)),
         title: "Board".to_owned(),
         description: "Every shot.".to_owned(),
         brief: "Show every shot, with New.".to_owned(),

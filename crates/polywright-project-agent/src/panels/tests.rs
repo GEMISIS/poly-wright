@@ -481,7 +481,7 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
     };
     // The shots were submitted as judged; the cards were written again
     // and their second look found the problem gone.
-    write_verdict(&work, "shots", &repair(crate::look_desk::panel_hash(&text)));
+    write_verdict(&work, "shots", &repair(crate::run_docs::panel_hash(&text)));
     let mut fixed = repair("the cards as written again".to_string());
     fixed.repairing = std::mem::take(&mut fixed.problems);
     (fixed.judged, fixed.round) = (Judged::Good, 2);
@@ -531,7 +531,7 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     };
     write_verdict(&work, "shots", &left);
     let unjudged = LookVerdict::unjudged(
-        &crate::look_desk::panel_hash(&shots_spec("cards")),
+        &crate::run_docs::panel_hash(&shots_spec("cards")),
         "no answer",
     );
     let unjudged = LookVerdict {

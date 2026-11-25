@@ -6,6 +6,7 @@ use std::time::Duration;
 use polywright_testkit::{tracing_guard, wait_until};
 
 use super::*;
+use crate::run_docs::panel_hash;
 
 /// A finding about the main component, saying `problem`.
 pub(crate) fn found(problem: &str) -> LookFinding {
@@ -89,13 +90,6 @@ fn verdict(hash: &str, judged: Judged) -> LookVerdict {
 
 const WAIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(5);
-
-#[test]
-fn a_file_is_known_by_its_hash() {
-    assert_eq!(panel_hash("{}"), panel_hash("{}"));
-    assert_ne!(panel_hash("{}"), panel_hash("{ }"));
-    assert_eq!(panel_hash("").len(), 64);
-}
 
 #[test]
 fn no_wait_asks_for_no_look() {

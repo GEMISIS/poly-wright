@@ -19,7 +19,8 @@ use super::look::{
     CHANGED_SINCE, FLAGGED, LOOK_AGAIN, LOOKED_ENOUGH, REPAIR_FIRST, STILL_BLOCKED, UNCHECKED,
 };
 use super::*;
-use crate::look_desk::{self, panel_hash};
+use crate::look_desk;
+use crate::run_docs::panel_hash;
 
 /// The fixture's kinds.
 const KINDS: [&str; 3] = [

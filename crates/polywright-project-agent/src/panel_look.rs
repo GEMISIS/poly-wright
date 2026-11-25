@@ -706,13 +706,6 @@ impl Shots {
     }
 }
 
-/// The agents `spec`'s agent buttons start, one for each button.
-pub(crate) fn started_agents(spec: &PanelSpec) -> impl Iterator<Item = &str> {
-    let instances = spec.header.iter().chain(&spec.components);
-    let packs = instances.flat_map(|instance| &instance.controllers);
-    packs.filter_map(panel_spec::PackRef::started_agent)
-}
-
 /// The agents `spec` names: its agent buttons' and its agent status
 /// views', each once.
 pub(crate) fn named_agents(spec: &PanelSpec) -> Vec<String> {

@@ -21,6 +21,13 @@ fn spec() -> PanelSpec {
 }
 
 #[test]
+fn a_file_is_known_by_its_hash() {
+    assert_eq!(panel_hash("{}"), panel_hash("{}"));
+    assert_ne!(panel_hash("{}"), panel_hash("{ }"));
+    assert_eq!(panel_hash("").len(), 64);
+}
+
+#[test]
 fn a_look_is_known_by_its_spec_and_the_documents_it_binds() {
     let copy = copy_with("```mermaid\nflowchart TD\n  a --> b\n```\n");
     let docs = RunDocs::new(copy.path());
