@@ -61,8 +61,8 @@ areas:
 === components ===
 Many items, a list's `as`:
 - table: Items as rows, their pieces as columns. Use for: Many items told apart and compared by a few short pieces: a name, a status, a number, a link. What a kind with no picture gets when `as` is left out. Not for: Items best recognised by a picture (gallery), or filed under paths (tree).
-  Option show: The pieces shown as columns, in order. A file piece's column says whether the file is made. The piece that names the items leads the row when it is not among them.
-- gallery: Items as thumbnails with a caption. Use for: A kind with an image file piece, picked by eye. What a kind with a picture gets when `as` is left out. Not for: A kind with no picture, or items compared by several values (table).
+  Option show: The pieces shown as columns, in order. A file piece's column says whether the file is made, and a link's the names of the items linked. The piece that names the items leads the row when it is not among them.
+- gallery: Items as thumbnails, one card each, with a caption. Use for: A kind with an image file piece, picked by eye. What a kind with a picture gets when `as` is left out. Not for: A kind with no picture, or items compared by several values (table).
   Option show: The first image file piece named is the thumbnail, and the first piece named that is no file is the caption.
 - tree: Items nested in folders that fold, by a path. Use for: Items filed under slash-separated paths, such as docs/guide/intro: files, sections of an outline, anything kept in folders. Not for: Items with no path, which would all sit at the top (table).
   Option show: The first text piece named holds each item's path.
