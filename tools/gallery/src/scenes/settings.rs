@@ -475,7 +475,8 @@ fn limit_unknown(stage: &mut Stage) {
         landed: Vec::new(),
         learned: false,
     };
-    let again = polywright_core::clock::Timestamp::now() + polywright_core::clock::Duration::days(29);
+    let again =
+        polywright_core::clock::Timestamp::now() + polywright_core::clock::Duration::days(29);
     let rows = vec![
         unknown("lyria-3-clip-preview", LimitSource::Looking),
         unknown("stable-audio-2.5", LimitSource::Unknown),

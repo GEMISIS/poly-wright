@@ -69,7 +69,12 @@ fn homes() -> String {
 fn measured() -> Model {
     let model = Model::new(&[STUDY]);
     model.create("study", "nordic", json!({"title": "Nordic homes"}));
-    model.asset("study/nordic", "data", "data/nordic.csv", homes().as_bytes());
+    model.asset(
+        "study/nordic",
+        "data",
+        "data/nordic.csv",
+        homes().as_bytes(),
+    );
     model
 }
 
@@ -83,7 +88,11 @@ fn table() -> Scene {
 /// The file opened on the chart of its number columns.
 fn chart() -> Scene {
     Scene::script("component-table-file-chart", |stage| {
-        kit::open(stage, measured(), &[&table_panel("nordic", ", start: chart")]);
+        kit::open(
+            stage,
+            measured(),
+            &[&table_panel("nordic", ", start: chart")],
+        );
     })
 }
 
@@ -94,7 +103,12 @@ fn empty() -> Scene {
         let model = Model::new(&[STUDY]);
         model.create("study", "planned", json!({"title": "Planned"}));
         model.create("study", "started", json!({"title": "Started"}));
-        model.asset("study/started", "data", "data/started.csv", b"home,place,year\n");
+        model.asset(
+            "study/started",
+            "data",
+            "data/started.csv",
+            b"home,place,year\n",
+        );
         let yaml = "panel_id: measurements\ntitle: \"Measurements\"\nlayout: { split: { direction: vertical, a: none, b: header } }\ncomponents:\n  - slot: none\n    component: view.table_file\n    bind: { item: study/planned, asset: data }\n    props: { label: Data }\n  - slot: header\n    component: view.table_file\n    bind: { item: study/started, asset: data }\n    props: { label: Data }\n";
         kit::open(stage, model, &[yaml]);
     })
@@ -132,8 +146,17 @@ fn document_panel() -> String {
 fn document() -> Scene {
     Scene::script("component-document", |stage| {
         let model = Model::new(&[SOURCE]);
-        model.create("source", "field-study", json!({"title": "Field performance in Nordic homes"}));
-        model.asset("source/field-study", "paper", "papers/field-study.pdf", b"%PDF-1.4\n");
+        model.create(
+            "source",
+            "field-study",
+            json!({"title": "Field performance in Nordic homes"}),
+        );
+        model.asset(
+            "source/field-study",
+            "paper",
+            "papers/field-study.pdf",
+            b"%PDF-1.4\n",
+        );
         kit::open(stage, model, &[&document_panel()]);
     })
 }
@@ -142,7 +165,11 @@ fn document() -> Scene {
 fn document_empty() -> Scene {
     Scene::script("component-document-empty", |stage| {
         let model = Model::new(&[SOURCE]);
-        model.create("source", "field-study", json!({"title": "Field performance in Nordic homes"}));
+        model.create(
+            "source",
+            "field-study",
+            json!({"title": "Field performance in Nordic homes"}),
+        );
         kit::open(stage, model, &[&document_panel()]);
     })
 }

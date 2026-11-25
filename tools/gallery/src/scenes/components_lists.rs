@@ -45,14 +45,50 @@ fn board() -> Scene {
     Scene::script("component-board", |stage| {
         let model = Model::new(&[TICKET]);
         for (id, title, at, owner, estimate, order) in [
-            ("brief", "Agree the brief with the client", Some("done"), "Ada", "2 days", 1),
-            ("script", "Write the shooting script", Some("doing"), "Grace", "1 week", 1),
-            ("cast", "Cast the two leads", Some("doing"), "Ada", "3 days", 2),
-            ("locations", "Scout the harbour and the market at dawn and at dusk", Some("todo"), "Linus", "2 days", 2),
-            ("permits", "Apply for filming permits", Some("todo"), "Grace", "", 1),
+            (
+                "brief",
+                "Agree the brief with the client",
+                Some("done"),
+                "Ada",
+                "2 days",
+                1,
+            ),
+            (
+                "script",
+                "Write the shooting script",
+                Some("doing"),
+                "Grace",
+                "1 week",
+                1,
+            ),
+            (
+                "cast",
+                "Cast the two leads",
+                Some("doing"),
+                "Ada",
+                "3 days",
+                2,
+            ),
+            (
+                "locations",
+                "Scout the harbour and the market at dawn and at dusk",
+                Some("todo"),
+                "Linus",
+                "2 days",
+                2,
+            ),
+            (
+                "permits",
+                "Apply for filming permits",
+                Some("todo"),
+                "Grace",
+                "",
+                1,
+            ),
             ("music", "Find a composer", None, "", "", 1),
         ] {
-            let mut fields = json!({"title": title, "owner": owner, "estimate": estimate, "order": order});
+            let mut fields =
+                json!({"title": title, "owner": owner, "estimate": estimate, "order": order});
             if let Some(at) = at {
                 fields["stage"] = json!(at);
             }
@@ -113,8 +149,16 @@ fn chart() -> Scene {
 fn chart_empty() -> Scene {
     Scene::script("component-chart-empty", |stage| {
         let model = Model::new(&[FINDING]);
-        model.create("finding", "cold", json!({"claim": "Units keep working in the cold"}));
-        model.create("finding", "noise", json!({"claim": "Outdoor units are quieter"}));
+        model.create(
+            "finding",
+            "cold",
+            json!({"claim": "Units keep working in the cold"}),
+        );
+        model.create(
+            "finding",
+            "noise",
+            json!({"claim": "Outdoor units are quieter"}),
+        );
         kit::open(stage, model, &[&chart_panel()]);
     })
 }

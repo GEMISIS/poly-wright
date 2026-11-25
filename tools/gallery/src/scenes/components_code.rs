@@ -73,11 +73,21 @@ fn panel(id: &str, title: &str, left: (&str, &str), right: (&str, &str)) -> Stri
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::script("component-text-code", |stage| {
-            let yaml = panel("code", "Player code", ("rust", "rust"), ("gdscript", "gdscript"));
+            let yaml = panel(
+                "code",
+                "Player code",
+                ("rust", "rust"),
+                ("gdscript", "gdscript"),
+            );
             kit::open(stage, model(), &[&yaml]);
         }),
         Scene::script("component-text-code-plain", |stage| {
-            let yaml = panel("code-plain", "Settings", ("plain", "text"), ("empty", "text"));
+            let yaml = panel(
+                "code-plain",
+                "Settings",
+                ("plain", "text"),
+                ("empty", "text"),
+            );
             kit::open(stage, model(), &[&yaml]);
         }),
     ]

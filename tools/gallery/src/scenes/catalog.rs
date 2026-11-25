@@ -167,7 +167,9 @@ fn can_update() -> Scene {
             can_update: true,
             ..studio::model().hosted(&yaml)
         };
-        stage.emit(polywright_core::Event::Panel(PanelEvent::Listed(vec![older])));
+        stage.emit(polywright_core::Event::Panel(PanelEvent::Listed(vec![
+            older,
+        ])));
     })
 }
 

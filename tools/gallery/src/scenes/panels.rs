@@ -7,11 +7,11 @@
 //! (out of date, and why on hover), and a workshop whose tabs follow the
 //! system picked, one through a link.
 
-use polywright_core::clock::{Duration, Timestamp};
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 use panel_spec::slice::{Actor, Mutation, Origin};
 use polywright_core::Event;
+use polywright_core::clock::{Duration, Timestamp};
 use polywright_core::inbox::{Envelope, InboxEntry};
 use polywright_core::timeline::{TimelineEntry, TimelineKind};
 use polywright_core::worker::{PanelEvent, RunAsk};
