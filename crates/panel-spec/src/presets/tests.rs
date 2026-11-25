@@ -1,18 +1,12 @@
-//! Tests for presets: template expansion, bundles, and layering.
+//! Tests for presets: loading templates and expanding them.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::catalog::Catalog;
 use crate::error::ErrorCode;
 use crate::fixture_tests::model;
-use crate::model::KindInfo;
-use crate::shape::Shape;
 use crate::validate::validate;
-
-fn params(value: Value) -> Map<String, Value> {
-    value.as_object().cloned().unwrap_or_default()
-}
 
 fn template(value: Value) -> Layout {
     Layout::from_value(value).unwrap()
@@ -22,13 +16,10 @@ fn template(value: Value) -> Layout {
 fn the_builtin_presets_load() {
     let presets = PresetLayers::builtin();
     assert_eq!(&presets, PresetLayers::builtin_ref());
-    assert_eq!(presets.template_layer("editor"), Some(Layer::Builtin));
-    assert_eq!(presets.bundle_layer("task-board"), Some(Layer::Builtin));
-    assert_eq!(presets.template_layer("nope"), None);
-    assert_eq!(presets.bundle_layer("nope"), None);
-    let described = presets.describe();
-    assert_eq!(described["templates"].as_array().unwrap().len(), 3);
-    assert_eq!(described["bundles"].as_array().unwrap().len(), 11);
+    for id in ["editor", "browser", "dashboard"] {
+        assert!(presets.template(id).is_some(), "{id}");
+    }
+    assert!(presets.template("nope").is_none());
 }
 
 #[test]
@@ -99,9 +90,7 @@ fn template_errors() {
 fn every_stack_and_empty_templates() {
     let mut presets = PresetLayers::empty();
     presets
-        .add_layer(
-            Layer::User,
-            "templates:\n  t:\n    summary: s\n    slots:\n      a: { stack: horizontal }\n      b: { stack: tabs }\n      c: {}\n      d: {}\n    tree: { tabs: [{ title: A, content: a }, { title: B, content: { grid: { rows: 1, cols: 2, cells: [b, c] } } }, { title: D, content: d }] }\n",
+        .load("templates:\n  t:\n    summary: s\n    slots:\n      a: { stack: horizontal }\n      b: { stack: tabs }\n      c: {}\n      d: {}\n    tree: { tabs: [{ title: A, content: a }, { title: B, content: { grid: { rows: 1, cols: 2, cells: [b, c] } } }, { title: D, content: d }] }\n",
         )
         .unwrap();
     let all = presets
@@ -136,178 +125,24 @@ fn every_stack_and_empty_templates() {
 }
 
 #[test]
-fn layers_override_by_precedence() {
-    let mut presets = PresetLayers::builtin();
-    let project = "templates:\n  editor:\n    summary: mine\n    slots: { main: { required: true } }\n    tree: main\nbundles:\n  task-board: &tb\n    summary: mine\n    spec: { layout: x }\n  extra:\n    <<: *tb\n    summary: extra\n";
-    presets.add_layer(Layer::Project, project).unwrap();
-    assert_eq!(presets.template("editor").unwrap().summary, "mine");
-    assert_eq!(presets.bundle("task-board").unwrap().summary, "mine");
-    assert_eq!(presets.bundle("extra").unwrap().summary, "extra");
-    let team = "templates:\n  editor:\n    summary: team\n    slots: { main: {} }\n    tree: main\nbundles:\n  task-board:\n    summary: team\n    spec: {}\n";
-    presets.add_layer(Layer::Team, team).unwrap();
-    assert_eq!(presets.template("editor").unwrap().summary, "mine");
-    assert_eq!(presets.bundle("task-board").unwrap().summary, "mine");
-    assert_eq!(presets.template_layer("editor"), Some(Layer::Project));
-    assert_eq!(presets.bundle_layer("item-editor"), Some(Layer::Builtin));
-}
-
-#[test]
-fn bad_layers_add_nothing() {
+fn bad_files_add_nothing() {
     let mut presets = PresetLayers::empty();
-    let bad_yaml = presets.add_layer(Layer::User, "templates: [").unwrap_err();
+    let bad_yaml = presets.load("templates: [").unwrap_err();
     assert_eq!(bad_yaml.code, ErrorCode::ParseError);
-    let bad_type = presets.add_layer(Layer::User, "bogus: 1").unwrap_err();
+    let bad_type = presets.load("bogus: 1").unwrap_err();
     assert_eq!(bad_type.code, ErrorCode::ParseError);
-    let bad_merged = presets
-        .add_layer(Layer::User, "a: &a { x: 1 }\n<<: *a\n")
-        .unwrap_err();
+    let bad_merged = presets.load("a: &a { x: 1 }\n<<: *a\n").unwrap_err();
     assert_eq!(bad_merged.code, ErrorCode::ParseError);
     let stray_leaf = "templates:\n  t:\n    summary: s\n    slots: { a: {} }\n    tree: { split: { direction: vertical, a: a, b: b } }\n";
-    let error = presets.add_layer(Layer::User, stray_leaf).unwrap_err();
+    let error = presets.load(stray_leaf).unwrap_err();
     assert_eq!(
         error.message,
         "template t's tree names \"b\", which is not one of its slots"
     );
     let unused = "templates:\n  t:\n    summary: s\n    slots: { a: {}, b: {} }\n    tree: a\n";
-    let error = presets.add_layer(Layer::User, unused).unwrap_err();
+    let error = presets.load(unused).unwrap_err();
     assert_eq!(error.message, "template t's slot \"b\" is not in its tree");
     assert_eq!(presets, PresetLayers::empty());
-}
-
-#[test]
-fn every_builtin_bundle_expands_to_a_clean_spec() {
-    let presets = PresetLayers::builtin();
-    let cases = [
-        ("item-editor", json!({"item": "game.sprite/hero"})),
-        (
-            "item-board",
-            json!({"kind": "brand_asset", "columns": ["title"]}),
-        ),
-        ("item-sprite-editor", json!({"item": "game.sprite/hero"})),
-        (
-            "sprite-viewer",
-            json!({"item": "game.sprite/hero", "part": "frames"}),
-        ),
-        ("item-map-editor", json!({"item": "level/level-1"})),
-        ("tileset-editor", json!({"kind": "tile", "tiles": "image"})),
-        ("item-clip-timeline", json!({"item": "clip_track/main"})),
-        ("task-board", json!({})),
-        ("check-runner", json!({"command": "command/test"})),
-        (
-            "workspace",
-            json!({"command": "command/test", "agent": "coder", "kind": "tile"}),
-        ),
-        ("diagram", json!({"doc": "file/docs/overview.md"})),
-    ];
-    for (id, values) in cases {
-        let expansion = presets.expand_bundle(id, &params(values)).unwrap();
-        let spec = expansion.into_spec("from-bundle", id);
-        // A document is a project file, its text its content.
-        let model = model()
-            .with_kind(
-                "file",
-                KindInfo::new(Shape::any_record()).part("content", "*/*"),
-            )
-            .with_item("file/docs/overview.md")
-            .with_item_part("file/docs/overview.md", "content", "text/markdown")
-            // The agent a workspace's request box asks.
-            .with_item("agent/coder")
-            .with_agent("coder");
-        let errors = validate(&spec, &Catalog::builtin(), &model);
-        assert_eq!(errors, vec![], "{id}");
-        let text = crate::yaml::to_canonical_yaml(&spec);
-        assert_eq!(crate::yaml::parse_panel(&text).unwrap(), spec, "{id}");
-    }
-}
-
-#[test]
-fn the_tileset_editor_paints_the_tile_its_gallery_picks() {
-    // Live run 11: a tile set's Tiles tab was a gallery and fields; a
-    // tile clicked there had nothing to open in. The preset's gallery
-    // picks into the selection its canvas shows, and the canvas paints
-    // the same part.
-    let expansion = PresetLayers::builtin()
-        .expand_bundle("tileset-editor", &params(json!({"kind": "tileset"})))
-        .unwrap();
-    let slot = |name: &str| {
-        expansion
-            .components
-            .iter()
-            .find(|c| c.slot.as_deref() == Some(name))
-            .unwrap()
-    };
-    let packs = |name: &str| -> Vec<&str> {
-        slot(name)
-            .controllers
-            .iter()
-            .map(|pack| pack.id.as_str())
-            .collect()
-    };
-    let gallery = slot("tiles");
-    assert_eq!(gallery.component.as_deref(), Some("view.gallery"));
-    assert_eq!(gallery.props["asset"], json!("tiles"));
-    assert_eq!(gallery.controllers[0].params["into"], json!("tileset"));
-    let canvas = slot("canvas");
-    assert_eq!(canvas.component.as_deref(), Some("view.image_canvas"));
-    let bind = canvas.bind.as_ref().unwrap();
-    assert_eq!(bind.selections(), ["tileset"]);
-    assert_eq!(bind.asset.as_deref(), Some("tiles"));
-    assert_eq!(packs("canvas"), ["ctl.pixel_edit", "ctl.navigate"]);
-    assert_eq!(packs("fields"), ["ctl.field_edit"]);
-    assert_eq!(
-        expansion.selections["tileset"].kind.as_deref(),
-        Some("tileset")
-    );
-}
-
-#[test]
-fn bundle_errors() {
-    let presets = PresetLayers::builtin();
-    let unknown = presets
-        .expand_bundle("item-edtor", &Map::new())
-        .unwrap_err();
-    assert_eq!(unknown.suggestions, vec!["item-editor"]);
-    let missing = presets
-        .expand_bundle("item-editor", &Map::new())
-        .unwrap_err();
-    assert_eq!(
-        missing.message,
-        "bundle item-editor params: it needs the property \"item\""
-    );
-    let mut custom = PresetLayers::empty();
-    custom
-        .add_layer(
-            Layer::Project,
-            "bundles:\n  stray:\n    summary: s\n    spec: { layout: \"${nope}\" }\n  inline:\n    summary: s\n    params: { type: object }\n    spec: { layout: \"pre-${n}-${s}-${open\" }\n  inline-missing:\n    summary: s\n    spec: { layout: \"a-${nope}\" }\n  broken:\n    summary: s\n    spec: { layout: 5 }\n  listy:\n    summary: s\n    params: { type: object }\n    spec: { layout: main, components: [{ slot: main, component: \"${c}\", props: { n: 1, b: true } }] }\n",
-        )
-        .unwrap();
-    let stray = custom.expand_bundle("stray", &Map::new()).unwrap_err();
-    assert_eq!(
-        stray.message,
-        "bundle stray uses ${nope}, which is not one of its params"
-    );
-    let inline = custom
-        .expand_bundle("inline", &params(json!({"n": 3, "s": "x"})))
-        .unwrap();
-    assert_eq!(inline.layout, Layout::Single("pre-3-x-${open".into()));
-    assert_eq!(
-        custom
-            .expand_bundle("inline-missing", &Map::new())
-            .unwrap_err()
-            .code,
-        ErrorCode::SchemaViolation
-    );
-    let broken = custom.expand_bundle("broken", &Map::new()).unwrap_err();
-    assert!(
-        broken
-            .message
-            .starts_with("bundle broken does not expand to a spec fragment"),
-        "{broken}"
-    );
-    let listy = custom
-        .expand_bundle("listy", &params(json!({"c": "view.web"})))
-        .unwrap();
-    assert_eq!(listy.components[0].component.as_deref(), Some("view.web"));
 }
 
 #[test]

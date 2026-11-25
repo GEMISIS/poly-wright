@@ -1,50 +1,26 @@
-//! Presets: layout templates and component bundles, in layers.
+//! Presets: layout templates.
 //!
 //! A **layout template** is a macro over the raw layout tree: a tree whose
 //! leaves are template slots, each filled by a spec with one component
 //! slot or several (stacked, side by side, tabbed or in a grid, as the
 //! template slot says). Unfilled optional slots drop out of the tree.
 //!
-//! A **bundle** (the successor of a recipe) is a parameterized spec
-//! fragment: layout, selections, bindings, header and components with
-//! `${param}` placeholders. A string that is exactly `${name}` becomes the
-//! param's value; elsewhere `${name}` is replaced by its text.
-//!
-//! Both come from YAML files with `templates:` and `bundles:` maps, layered
-//! built-in < team < user < project: a later layer's entry replaces an
-//! earlier layer's entry with the same id. This crate reads no files; the
-//! host passes each layer's text to [`PresetLayers::add_layer`].
+//! The templates are built in ([`BUILTIN_YAML`]): panels saved with
+//! `template: editor` and the like, and the compiler, name them. The
+//! component bundles and the team, user and project layers that once sat
+//! beside them had no caller and are gone.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 
-use crate::binding::{Binding, typed};
 use crate::error::{ErrorCode, PanelError};
-use crate::schema;
-use crate::spec::{
-    ComponentInstance, Direction, Grid, Layout, PanelSpec, SelectionDecl, SlotFill, Split, Tab,
-};
+use crate::spec::{Direction, Grid, Layout, SlotFill, Split, Tab};
 use crate::suggest;
 
-/// The built-in presets.
+/// The built-in layout templates.
 pub const BUILTIN_YAML: &str = include_str!("presets/builtin.yaml");
-
-/// Where a preset came from, lowest precedence first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Layer {
-    /// Shipped with the crate.
-    Builtin,
-    /// Shared by a team.
-    Team,
-    /// The person's own.
-    User,
-    /// The project's (`.polywright/presets/`).
-    Project,
-}
 
 /// How a template slot holds several component slots.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,77 +61,20 @@ pub struct LayoutTemplate {
     pub tree: Layout,
 }
 
-/// A component bundle.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Bundle {
-    /// One line on what panel it makes.
-    pub summary: String,
-    /// The JSON Schema its params follow (`properties.*.default` fills
-    /// omitted ones).
-    #[serde(default = "crate::catalog::empty_object_schema")]
-    pub params: Value,
-    /// The fragment, with `${param}` placeholders.
-    pub spec: Value,
-}
-
-/// What a bundle expands into: everything a spec has but its id and
-/// title.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BundleExpansion {
-    /// The layout.
-    pub layout: Layout,
-    /// Declared selections.
-    #[serde(default)]
-    pub selections: BTreeMap<String, SelectionDecl>,
-    /// Named bindings.
-    #[serde(default)]
-    pub bindings: BTreeMap<String, Binding>,
-    /// Header entries.
-    #[serde(default)]
-    pub header: Vec<ComponentInstance>,
-    /// Components.
-    #[serde(default)]
-    pub components: Vec<ComponentInstance>,
-}
-
-impl BundleExpansion {
-    /// A whole spec with this id and title.
-    pub fn into_spec(self, panel_id: &str, title: &str) -> PanelSpec {
-        PanelSpec {
-            panel_id: panel_id.to_owned(),
-            title: title.to_owned(),
-            description: None,
-            arranged: None,
-            layout: self.layout,
-            selections: self.selections,
-            bindings: self.bindings,
-            header: self.header,
-            components: self.components,
-        }
-    }
-}
-
-/// One preset file: templates and bundles by id.
+/// One preset file: templates by id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetFile {
     /// Layout templates.
     #[serde(default)]
     pub templates: BTreeMap<String, LayoutTemplate>,
-    /// Bundles.
-    #[serde(default)]
-    pub bundles: BTreeMap<String, Bundle>,
 }
 
-/// The presets of every layer, the highest layer winning per id.
+/// The layout templates a panel may name.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PresetLayers {
-    /// Templates by id, with the layer each came from.
-    templates: BTreeMap<String, (Layer, LayoutTemplate)>,
-    /// Bundles by id, with the layer each came from.
-    bundles: BTreeMap<String, (Layer, Bundle)>,
+    /// Templates by id.
+    templates: BTreeMap<String, LayoutTemplate>,
 }
 
 impl PresetLayers {
@@ -164,12 +83,12 @@ impl PresetLayers {
         Self::default()
     }
 
-    /// The built-in presets alone.
+    /// The built-in templates.
     pub fn builtin() -> Self {
         let mut layers = Self::empty();
         // The built-in file is tested to load; a broken one would show
         // as no presets.
-        let _ = layers.add_layer(Layer::Builtin, BUILTIN_YAML);
+        let _ = layers.load(BUILTIN_YAML);
         layers
     }
 
@@ -179,64 +98,20 @@ impl PresetLayers {
         BUILTIN.get_or_init(PresetLayers::builtin)
     }
 
-    /// Add the presets in `yaml` as `layer`. An entry replaces one with the
-    /// same id from the same or a lower layer, never a higher one. A bad
-    /// file adds nothing.
-    pub fn add_layer(&mut self, layer: Layer, yaml: &str) -> Result<(), PanelError> {
+    /// Add the templates in `yaml`, each replacing one with the same id. A
+    /// bad file adds nothing.
+    fn load(&mut self, yaml: &str) -> Result<(), PanelError> {
         let file: PresetFile = crate::yaml::from_yaml(yaml)?;
         for (id, template) in &file.templates {
             check_template(id, template)?;
         }
-        for (id, template) in file.templates {
-            if self
-                .templates
-                .get(&id)
-                .is_none_or(|(have, _)| *have <= layer)
-            {
-                self.templates.insert(id, (layer, template));
-            }
-        }
-        for (id, bundle) in file.bundles {
-            if self.bundles.get(&id).is_none_or(|(have, _)| *have <= layer) {
-                self.bundles.insert(id, (layer, bundle));
-            }
-        }
+        self.templates.extend(file.templates);
         Ok(())
     }
 
     /// The template `id`.
     pub fn template(&self, id: &str) -> Option<&LayoutTemplate> {
-        self.templates.get(id).map(|(_, template)| template)
-    }
-
-    /// The bundle `id`.
-    pub fn bundle(&self, id: &str) -> Option<&Bundle> {
-        self.bundles.get(id).map(|(_, bundle)| bundle)
-    }
-
-    /// The layer the template `id` came from.
-    pub fn template_layer(&self, id: &str) -> Option<Layer> {
-        self.templates.get(id).map(|(layer, _)| *layer)
-    }
-
-    /// The layer the bundle `id` came from.
-    pub fn bundle_layer(&self, id: &str) -> Option<Layer> {
-        self.bundles.get(id).map(|(layer, _)| *layer)
-    }
-
-    /// Every template and bundle, compactly, for agents.
-    pub fn describe(&self) -> Value {
-        let templates: Vec<Value> = self
-            .templates
-            .iter()
-            .map(|(id, (_, t))| json!({"id": id, "summary": t.summary, "slots": t.slots}))
-            .collect();
-        let bundles: Vec<Value> = self
-            .bundles
-            .iter()
-            .map(|(id, (_, b))| json!({"id": id, "summary": b.summary, "params": b.params}))
-            .collect();
-        json!({"templates": templates, "bundles": bundles})
+        self.templates.get(id)
     }
 
     /// `layout` as a raw tree: every template in it expanded, at the top
@@ -315,55 +190,6 @@ impl PresetLayers {
                 format!("the {template} template is empty with these slots"),
             )
         })
-    }
-
-    /// The bundle `id` expanded with `params`.
-    pub fn expand_bundle(
-        &self,
-        id: &str,
-        params: &Map<String, Value>,
-    ) -> Result<BundleExpansion, PanelError> {
-        let known: Vec<&str> = self.bundles.keys().map(String::as_str).collect();
-        let Some(bundle) = self.bundle(id) else {
-            return Err(PanelError::new(
-                ErrorCode::SchemaViolation,
-                format!("there is no bundle {id:?}"),
-            )
-            .expected(format!("one of {}", known.join(", ")))
-            .suggest(suggest::near(id, &known)));
-        };
-        let mut values = params.clone();
-        for (name, property) in bundle
-            .params
-            .get("properties")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(default) = property.get("default")
-                && !values.contains_key(name)
-            {
-                values.insert(name.clone(), default.clone());
-            }
-        }
-        let problems = schema::validate(&bundle.params, &Value::Object(values.clone()));
-        if let Some(problem) = problems.first() {
-            return Err(PanelError::new(
-                ErrorCode::SchemaViolation,
-                format!("bundle {id} params{}: {}", problem.pointer, problem.message),
-            ));
-        }
-        let filled = substitute(&bundle.spec, &values).map_err(|name| {
-            PanelError::new(
-                ErrorCode::SchemaViolation,
-                format!("bundle {id} uses ${{{name}}}, which is not one of its params"),
-            )
-        })?;
-        typed(
-            filled,
-            &format!("bundle {id} does not expand to a spec fragment"),
-        )
-        .map_err(|why| PanelError::new(ErrorCode::SchemaViolation, why))
     }
 }
 
@@ -494,56 +320,6 @@ fn chain(leaves: Vec<Layout>, direction: Direction) -> Option<Layout> {
             (split, count)
         })
         .map(|(layout, _)| layout)
-}
-
-/// `value` with every `${name}` replaced from `params`; the first unknown
-/// name otherwise.
-fn substitute(value: &Value, params: &Map<String, Value>) -> Result<Value, String> {
-    match value {
-        Value::String(text) => {
-            if let Some(name) = text
-                .strip_prefix("${")
-                .and_then(|rest| rest.strip_suffix('}'))
-                && !name.contains("${")
-            {
-                return params.get(name).cloned().ok_or_else(|| name.to_owned());
-            }
-            interpolate(text, params).map(Value::String)
-        }
-        Value::Array(items) => items
-            .iter()
-            .map(|item| substitute(item, params))
-            .collect::<Result<_, _>>()
-            .map(Value::Array),
-        Value::Object(map) => map
-            .iter()
-            .map(|(key, item)| substitute(item, params).map(|item| (key.clone(), item)))
-            .collect::<Result<_, _>>()
-            .map(Value::Object),
-        other => Ok(other.clone()),
-    }
-}
-
-/// `text` with each `${name}` replaced by the param's text.
-fn interpolate(text: &str, params: &Map<String, Value>) -> Result<String, String> {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once("${") {
-        out.push_str(before);
-        let Some((name, tail)) = after.split_once('}') else {
-            out.push_str("${");
-            rest = after;
-            continue;
-        };
-        let value = params.get(name).ok_or_else(|| name.to_owned())?;
-        match value {
-            Value::String(s) => out.push_str(s),
-            other => out.push_str(&other.to_string()),
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    Ok(out)
 }
 
 #[cfg(test)]
