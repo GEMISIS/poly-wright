@@ -59,7 +59,10 @@ impl Service {
     ///
     /// It happens once, when the interview has ended (the kinds are the
     /// ones the user accepted): for any other conversation, or a setup
-    /// whose panels are over, nothing. In a setup read back as the project
+    /// whose panels are over, nothing. It waits, and says so, while the
+    /// scaffold's files are being settled ([`crate::scaffold_wait`]): their
+    /// settling calls it again.
+    /// In a setup read back as the project
     /// opened it is withheld, since making panels writes into the project
     /// and opening one is no gesture: the user's continue makes them
     /// ([`crate::setup_pause`]).
@@ -73,7 +76,14 @@ impl Service {
             let over = record.finished || record.settled(CreationStep::Panels);
             !over && record.agent.as_ref() == Some(id)
         };
-        if self.with_record(waits) != Some(true) || self.withhold() {
+        let Some(record) = self.creation_record().filter(waits) else {
+            return;
+        };
+        // Held, it starts nothing, so it says no pause either.
+        if let Some(why) = self.panels_held(&record) {
+            return self.say_panels_held(&record, why);
+        }
+        if self.withhold() {
             return;
         }
         let kinds = self.store.load_kinds().unwrap_or_default();
