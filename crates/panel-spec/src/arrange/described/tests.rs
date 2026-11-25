@@ -107,7 +107,7 @@ fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
     assert_eq!(ids(Group::Piece).len(), 24);
     // What draws them, each once.
     let drawn = drawn();
-    assert_eq!(drawn.len(), 22);
+    assert_eq!(drawn.len(), 23);
     assert!(drawn.windows(2).all(|pair| pair[0] < pair[1]), "{drawn:?}");
     assert!(drawn.contains(&"view.field_grid") && drawn.contains(&"ctl.create"));
 }

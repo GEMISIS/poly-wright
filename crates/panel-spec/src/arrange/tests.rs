@@ -662,32 +662,23 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         serde_json::to_value(&sheet.bind).unwrap(),
         json!({"item": "$sprite", "asset": "sheet"})
     );
-    assert_eq!(packs(sheet), ["ctl.transport", "ctl.invoke"]);
-    // An animated picture is two things to look at: the sheet as it is,
-    // under what the piece is called, over its frames played. The button
-    // that makes it is under both.
-    let raw = part(&spec, "sprite_sheet_sheet");
-    assert_eq!(raw.component.as_deref(), Some("view.image_canvas"));
-    assert_eq!(raw.bind, sheet.bind);
-    assert_eq!(packs(raw), ["ctl.navigate"]);
+    // An animated picture is two things to look at, in one component:
+    // the sheet as it is over its frames played, under what the piece is
+    // called, zoomed and played by the one part. The button that makes it
+    // is under both.
     assert_eq!(
-        raw.props,
-        *json!({"section": "next", "section_label": "Sheet"})
-            .as_object()
-            .unwrap()
+        packs(sheet),
+        ["ctl.transport", "ctl.navigate", "ctl.invoke"]
     );
     assert_eq!(
         sheet.props,
-        *json!({"section": "next"}).as_object().unwrap()
+        *json!({"show": "both", "section": "next", "section_label": "Sheet"})
+            .as_object()
+            .unwrap()
     );
-    let slots = spec.layout.slots();
-    let at = |slot: &str| slots.iter().position(|known| *known == slot);
+    assert!(!spec.layout.slots().contains(&"sprite_sheet_sheet"));
     assert_eq!(
-        at("sprite_sheet_sheet").map(|at| at + 1),
-        at("sprite_sheet")
-    );
-    assert_eq!(
-        sheet.controllers[1].params,
+        sheet.controllers[2].params,
         *json!({
             "agent": "sprite-artist",
             "item": "$sprite",
@@ -726,9 +717,9 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         json!(["tileset", "hard"])
     );
 
-    // A tile sheet is its tiles: the picked set's own gallery.
+    // A tile sheet is its named tiles, in the view that cuts it.
     let tiles = part(&spec, "tileset_sheet");
-    assert_eq!(tiles.component.as_deref(), Some("view.gallery"));
+    assert_eq!(tiles.component.as_deref(), Some("view.tile_set"));
     assert_eq!(
         serde_json::to_value(&tiles.bind).unwrap(),
         json!({"item": "$tileset", "asset": "sheet"})
@@ -1448,7 +1439,7 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     for (id, shows) in [
         ("image", "view.image_canvas"),
         ("image.frames", "view.animation"),
-        ("image.tiles", "view.gallery"),
+        ("image.tiles", "view.tile_set"),
         ("grid", "view.tile_grid"),
         ("audio", "view.image_canvas"),
         ("video", "view.image_canvas"),
@@ -1467,7 +1458,7 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     // one that is no picture is a file.
     assert_eq!(
         view(&file("sheet", &["image/png"], "tile_sheet@1")),
-        "view.gallery"
+        "view.tile_set"
     );
     let json_file = |contract: &str| file("made", &["application/json"], contract);
     assert_eq!(view(&json_file("tile_map@1")), "view.tile_grid");
@@ -1570,6 +1561,37 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
     );
     model.kinds[1].pieces[0] = told;
     assert_eq!(label(&model), json!("Sample pack"));
+}
+
+#[test]
+fn a_picture_cut_into_frames_shows_what_its_piece_chose_of_it() {
+    // Told nothing, its sheet over its frames played; told, the one it
+    // says, in the same one part.
+    let mut model = game();
+    let shows = |model: &ArrangeModel| {
+        let spec = compiled(&automatic(&model.kinds[0], model), model);
+        let part = part(&spec, "sprite_sheet");
+        assert_eq!(part.component.as_deref(), Some("view.animation"));
+        part.props["show"].clone()
+    };
+    assert_eq!(shows(&model), json!("both"));
+    for show in ["play", "sheet", "both"] {
+        let sheet = model.kinds[0].pieces[1].clone();
+        let chosen = shown_by(sheet, "image.frames", json!({"show": show}));
+        assert_eq!(check(&chosen.data, chosen.shown.as_ref().unwrap()), Ok(()));
+        model.kinds[0].pieces[1] = chosen;
+        assert_eq!(shows(&model), json!(show));
+    }
+    // Anything else is refused where it is chosen, with what it may be.
+    let sheet = model.kinds[0].pieces[1].clone();
+    let odd = shown_by(sheet, "image.frames", json!({"show": "strip"}));
+    assert_eq!(
+        check(&odd.data, odd.shown.as_ref().unwrap()).unwrap_err(),
+        "image.frames's show is one of: play, sheet, both"
+    );
+    // And never reaches the view, which shows both.
+    model.kinds[0].pieces[1] = odd;
+    assert_eq!(shows(&model), json!("both"));
 }
 
 #[test]
@@ -1866,9 +1888,13 @@ fn the_parts_of_an_items_area_say_so_and_the_item_is_named_once() {
         .collect();
     views.sort_unstable();
     views.dedup();
+    // So does the gallery, which a tile sheet was compiled to once: a
+    // panel kept from then still reads.
     let mut sectioned = crate::catalog::SECTIONED.to_vec();
+    sectioned.retain(|view| *view != "view.gallery");
     sectioned.sort_unstable();
     assert_eq!(views, sectioned);
+    assert_eq!(crate::catalog::SECTIONED.len(), sectioned.len() + 1);
     for view in views {
         let props = &catalog.component(view).unwrap().props["properties"];
         for prop in ["section", "section_title", "section_label"] {
@@ -2022,7 +2048,6 @@ fn a_file_s_spec_values_follow_it_in_its_contract_s_order() {
             "character_form",
             "character_reference",
             "character_form_2",
-            "character_sprite_sheet",
             "character_sprite",
             "character_form_3"
         ]
@@ -2061,12 +2086,7 @@ fn a_file_s_spec_values_follow_it_in_its_contract_s_order() {
     );
     assert_eq!(
         told.layout.slots(),
-        [
-            "character_form",
-            "character_sprite_sheet",
-            "character_sprite",
-            "character_form_2"
-        ]
+        ["character_form", "character_sprite", "character_form_2"]
     );
 }
 

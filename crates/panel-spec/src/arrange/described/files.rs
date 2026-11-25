@@ -1,6 +1,7 @@
 //! The components that show a file, each on a surface of its own.
 
-use super::{ComponentInfo, FILE_EMPTY, Group, Takes};
+use super::{ComponentInfo, FILE_EMPTY, Group, OptionInfo, OptionKind, Takes};
+use crate::catalog::FRAMES_SHOWN;
 
 /// The file components. The ones for a file cut a particular way (held to
 /// a contract) come before the one for any picture, so a file that several
@@ -9,26 +10,35 @@ pub(super) const ENTRIES: [ComponentInfo; 8] = [
     ComponentInfo {
         id: "image.frames",
         group: Group::Piece,
-        shows: "A picture cut into frames: its sheet as it is, over the frames played.",
+        shows: "A picture cut into frames: its sheet as it is, each frame's cell outlined, over \
+                the frames played, with a tab for each state. A cell clicked on the sheet plays \
+                its state.",
         takes: &[Takes::Contract("sprite_animation")],
         use_for: "A picture that moves: a sprite sheet, an animation's frames.",
         not_for: "A single still picture (image).",
         empty: FILE_EMPTY,
-        options: &[],
+        options: &[OptionInfo {
+            name: "show",
+            about: "What of it is shown: the frames played, the sheet as it is, or both.",
+            kind: OptionKind::Choice,
+            choices: &FRAMES_SHOWN,
+            default: "both",
+        }],
         edits: false,
         draws: "view.animation",
     },
     ComponentInfo {
         id: "image.tiles",
         group: Group::Piece,
-        shows: "A picture cut into named tiles, one card each.",
+        shows: "A picture cut into named tiles: each tile's own picture over its name, with how \
+                many there are and their size. A click picks one.",
         takes: &[Takes::Contract("tile_sheet")],
         use_for: "A sheet of separate small pictures picked one at a time: a tile set, an icon set.",
         not_for: "A single picture (image).",
         empty: FILE_EMPTY,
         options: &[],
         edits: false,
-        draws: "view.gallery",
+        draws: "view.tile_set",
     },
     ComponentInfo {
         id: "grid",

@@ -366,17 +366,33 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.animation",
-            "Frames played as an animation",
+            "Frames played as an animation; with show, the sheet they are cut from too",
             one_of(vec![
                 Shape::asset("image/*"),
                 records(),
                 Shape::collection(Shape::asset("image/*")),
             ]),
             object(
-                json!({"state": {"type": "string", "description": "The state played first, by name"}}),
+                json!({
+                    "state": {"type": "string", "description": "The state played first, by name"},
+                    super::FRAMES_SHOW: {
+                        "enum": super::FRAMES_SHOWN,
+                        "description": "play (default): the frames played; sheet: the sheet as \
+                                        it is, each frame's cell outlined; both: the sheet over \
+                                        the frames played"
+                    }
+                }),
                 &[],
             ),
             &[TimeRange],
+            false,
+        ),
+        component(
+            "view.tile_set",
+            "One item's tile sheet as its named tiles, cut by its tile_sheet@1 spec",
+            Shape::asset("image/*"),
+            none(),
+            &[],
             false,
         ),
         component(

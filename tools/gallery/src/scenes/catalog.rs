@@ -20,6 +20,8 @@
 //! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
 //! | `view-sprite-sheet` | `view.sprite_sheet` | `ctl.transport` |
 //! | `view-animation` | `view.animation` | `ctl.transport` |
+//! | `view-animation-whole` | `view.animation` (`show: both`: a sprite's sheet over its frames played, as `image.frames` compiles) | `ctl.transport`, `ctl.navigate` |
+//! | `view-tile-set` | `view.tile_set` (a tile set's named tiles; beside it, a set whose sheet isn't made) | — |
 //! | `view-tile-grid` | `view.tile_grid` | `ctl.tile_paint`, `ctl.navigate` |
 //! | `view-lanes` | `view.lanes` | `ctl.arrange`, `ctl.select_region`, `ctl.transport` |
 //! | `view-graph` | `view.graph` | `ctl.navigate`, `ctl.select` |
@@ -142,6 +144,17 @@ fields:
             "    controllers: [ctl.field_edit]\n",
         );
         kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// A tile set as its named tiles, and beside it a set whose sheet isn't
+/// made yet: the empty state of `image.tiles`.
+fn tile_sets() -> Scene {
+    Scene::script("view-tile-set", |stage| {
+        let model = studio::model();
+        model.create("tile-set", "dunes", json!({"name": "Dunes"}));
+        let yaml = "panel_id: tile-sets-cut\ntitle: \"Tile sets\"\nlayout: { split: { direction: horizontal, a: beach, b: dunes } }\ncomponents:\n  - slot: beach\n    component: view.tile_set\n    bind: { item: tile-set/beach, asset: sheet }\n  - slot: dunes\n    component: view.tile_set\n    bind: { item: tile-set/dunes, asset: sheet }\n";
+        kit::open(stage, model, &[yaml]);
     })
 }
 
@@ -414,6 +427,17 @@ pub fn scenes() -> Vec<Scene> {
                 "    props: { fps: 8 }\n    controllers: [ctl.transport]\n",
             ),
         ),
+        scene(
+            "view-animation-whole",
+            single(
+                "slime-whole",
+                "Slime",
+                "view.animation",
+                "{ item: sprite/slime, asset: sprite }",
+                "    props: { show: both }\n    controllers: [ctl.transport, ctl.navigate]\n",
+            ),
+        ),
+        tile_sets(),
         scene(
             "view-tile-grid",
             single(

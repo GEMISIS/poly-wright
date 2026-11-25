@@ -7,7 +7,7 @@ use super::*;
 use crate::schema;
 
 /// The ids the plan's catalog table and additions name.
-const COMPONENTS: [&str; 23] = [
+const COMPONENTS: [&str; 24] = [
     "view.field_grid",
     "view.item_card",
     "view.table",
@@ -16,6 +16,7 @@ const COMPONENTS: [&str; 23] = [
     "view.image_canvas",
     "view.sprite_sheet",
     "view.animation",
+    "view.tile_set",
     "view.tile_grid",
     "view.lanes",
     "view.graph",
@@ -191,7 +192,7 @@ fn hosts_extend_and_describe() {
             .includes("view.table")
     );
     let described = catalog.describe();
-    assert_eq!(described["components"].as_array().unwrap().len(), 24);
+    assert_eq!(described["components"].as_array().unwrap().len(), 25);
     let table = described["components"]
         .as_array()
         .unwrap()

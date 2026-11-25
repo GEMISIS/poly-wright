@@ -866,3 +866,199 @@ fn a_frame_that_failed_is_called_so_to_a_screen_reader() {
     let line = format!("Frame 2 of 4: {COULDNT_LOAD}");
     assert!(harness.query_all_by_label_contains(&line).next().is_some());
 }
+
+/// What the frog's raw sheet is called on a canvas.
+const FROG_SHEET: &str = "frog (frog.png)";
+
+/// The frog as a piece shown by `image.frames` is drawn: an animation
+/// told what of it to `show`, in a tall room.
+fn shown_as(show: &str) -> egui_kittest::Harness<'static, ViewBench> {
+    view_harness(
+        Animation,
+        frog_bench(json!({"show": show})),
+        vec2(400.0, 900.0),
+    )
+}
+
+/// Where the frog's sheet's pixel `at` is on screen.
+fn on_sheet(harness: &egui_kittest::Harness<'static, ViewBench>, at: [f64; 2]) -> egui::Pos2 {
+    let well = harness
+        .get_by_role_and_label(Role::Image, FROG_SHEET)
+        .rect();
+    crate::media::Viewport::new(well, [128, 64], [0.0, 0.0], 1.0).to_screen(at)
+}
+
+#[test]
+fn told_to_show_both_an_animation_is_the_sheet_over_its_frames_played() {
+    let mut harness = shown_as("both");
+    // The raw sheet, then the states' tabs, then the stage: one view.
+    let sheet = harness
+        .get_by_role_and_label(Role::Image, FROG_SHEET)
+        .rect();
+    let tabs = harness.get_by_label("hop").rect();
+    let stage = harness
+        .query_all_by_role(Role::Image)
+        .map(|node| node.rect())
+        .find(|rect| rect.top() > sheet.bottom())
+        .unwrap();
+    assert!(sheet.bottom() <= tabs.top() && tabs.bottom() <= stage.top());
+    assert!(
+        harness
+            .query_all_by_label_contains("128 x 64 px")
+            .next()
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 4 ")
+            .next()
+            .is_some()
+    );
+    let timeline = harness.state().responses[0].timeline.unwrap();
+    assert_eq!(timeline.duration_ms, 4 * 125);
+    // A cell of hop clicked on the sheet plays hop, held on that frame:
+    // x 32-64, y 32-64 is its second.
+    let at = on_sheet(&harness, [48.0, 48.0]);
+    harness.hover_at(at);
+    harness.run_ok();
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+    harness.run_ok();
+    assert_eq!(
+        picked(&harness),
+        Some(FramePick {
+            state: "hop".into(),
+            frame: Some(1)
+        })
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("Frame 2 of 2")
+            .next()
+            .is_some()
+    );
+    // A state's tab plays it from its start again.
+    harness.get_by_label("idle").click();
+    harness.run_ok();
+    harness.run_ok();
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 4 ")
+            .next()
+            .is_some()
+    );
+    // It zooms only when navigation is wanted, with the sheet's own row.
+    assert!(harness.query_by_label("Zoom in").is_none());
+    let mut bench = frog_bench(json!({"show": "both"}));
+    bench.needs.navigate = true;
+    let mut harness = view_harness(Animation, bench, vec2(400.0, 900.0));
+    harness.get_by_label("Zoom in").click();
+    harness.run_ok();
+    let zoomed = harness.state().responses.iter().find_map(|r| r.zoom);
+    assert!(zoomed.is_some_and(|zoom| zoom > 1.0));
+    // Still the frames' length, for the transport under both.
+    assert!(
+        harness
+            .state()
+            .responses
+            .iter()
+            .all(|r| r.timeline.is_some())
+    );
+}
+
+#[test]
+fn told_to_show_the_sheet_or_nothing_an_animation_is_that_alone() {
+    // The sheet alone: no stage, no tabs, nothing to play.
+    let harness = shown_as("sheet");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, FROG_SHEET)
+            .is_some()
+    );
+    assert!(harness.query_by_label("hop").is_none());
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 4 ")
+            .next()
+            .is_none()
+    );
+    assert_eq!(harness.state().responses[0].timeline, None);
+    // Told nothing, or anything else, it is the frames played as it
+    // always was: an old panel's animation has no sheet over it.
+    for props in [json!({}), json!({"show": "play"}), json!({"show": "strip"})] {
+        let harness = animation(frog_bench(props));
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Image, FROG_SHEET)
+                .is_none()
+        );
+        assert!(
+            harness
+                .query_all_by_label_contains(" of 4 ")
+                .next()
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn a_sprite_not_made_or_not_readable_says_so_once_with_its_sheet() {
+    // Not made: said once, where the frames would play, with no well of
+    // a sheet over it; the sheet alone says it itself.
+    let unmade = |show: &str| {
+        let mut bench = frog_bench(json!({"show": show}));
+        let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+            unreachable!()
+        };
+        item.parts.clear();
+        view_harness(Animation, bench, vec2(400.0, 900.0))
+    };
+    assert_eq!(unmade("both").query_all_by_label("Not made yet").count(), 1);
+    assert_eq!(
+        unmade("sheet").query_all_by_label("Not made yet").count(),
+        1
+    );
+    // An index that doesn't hold to its spec: the notice once, over the
+    // sheet as it is, and nothing played under it.
+    let mut bench = frog_bench(json!({"show": "both"}));
+    let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+        unreachable!()
+    };
+    item.parts[0].value = Some(json!({"frame_size": "32x32", "fps": 8, "sheet": "frog.png",
+        "states": [{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]}));
+    let mut harness = view_harness(Animation, bench, vec2(400.0, 900.0));
+    assert_eq!(harness.query_all_by_label(INVALID_SPRITE).count(), 1);
+    assert!(
+        harness
+            .query_all_by_label_contains("same as above")
+            .next()
+            .is_none()
+    );
+    let sheet = harness
+        .get_by_role_and_label(Role::Image, FROG_SHEET)
+        .rect();
+    assert!(sheet.top() > harness.get_by_label(INVALID_SPRITE).rect().bottom());
+    assert!(harness.query_by_label("hop").is_none());
+    // Its cells are unmarked: a click on one picks nothing.
+    let at = on_sheet(&harness, [48.0, 48.0]);
+    harness.hover_at(at);
+    harness.run_ok();
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+    assert_eq!(picked(&harness), None);
+    // A slice that is no part has no sheet to show: its notice alone.
+    for show in ["both", "sheet"] {
+        let harness = animation(bench_of(three(), show));
+        invalid_with(&harness, "a list of items");
+        assert_eq!(harness.query_all_by_role(Role::Image).count(), 0);
+    }
+}
+
+/// A bench of `slice` told what to `show`.
+fn bench_of(slice: ModelSlice, show: &str) -> ViewBench {
+    bench(slice, json!({"show": show}))
+}

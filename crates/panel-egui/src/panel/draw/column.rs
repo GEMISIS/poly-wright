@@ -85,9 +85,10 @@ pub fn filled(room: Option<f32>, rest: Option<f32>) -> Option<f32> {
 
 /// What a part whose file isn't made yet is called in its line, by its
 /// view: `No picture yet`.
-const MADE: [(&str, &str); 7] = [
+const MADE: [(&str, &str); 8] = [
     ("view.image_canvas", "picture"),
     ("view.animation", "sprite sheet"),
+    ("view.tile_set", "tile set"),
     ("view.gallery", "picture"),
     ("view.audio", "sound"),
     ("view.video", "video"),

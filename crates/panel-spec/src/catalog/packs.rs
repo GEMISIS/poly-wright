@@ -105,8 +105,9 @@ const REGIONS: [&str; 13] = [
 ];
 
 /// The components that pan, zoom or pick.
-const NAVIGABLE: [&str; 9] = [
+const NAVIGABLE: [&str; 10] = [
     "view.image_canvas",
+    "view.animation",
     "view.tile_grid",
     "view.graph",
     "view.diagram",

@@ -17,7 +17,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::catalog::{Catalog, Names};
+use crate::catalog::{Catalog, FRAMES_BOTH, FRAMES_SHOW, Names};
 use crate::piece::{DataType, Piece, PieceSource};
 use crate::schema;
 use crate::shape::{self, Shape};
@@ -48,10 +48,10 @@ pub(super) struct Surface {
     pub takes: Takes,
     /// The packs it carries.
     pub packs: &'static [&'static str],
-    /// A view of the same file drawn over it, with its packs, when the
-    /// piece is two things to look at: an animated picture's raw sheet
-    /// over its playback.
-    pub over: Option<(&'static str, &'static [&'static str])>,
+    /// The props it is given when the piece sets none for them: what the
+    /// component shows by default, where the view alone (as an old panel
+    /// file names it) shows less.
+    pub defaults: &'static [(&'static str, &'static str)],
 }
 
 impl Surface {
@@ -76,7 +76,7 @@ const DOC: Surface = Surface {
     view: "view.text_doc",
     takes: Takes::TextField,
     packs: &["ctl.text_edit"],
-    over: None,
+    defaults: &[],
 };
 
 /// A diagram drawn from a text field, its source written in place.
@@ -84,7 +84,7 @@ const DIAGRAM: Surface = Surface {
     view: "view.diagram",
     takes: Takes::DrawnText,
     packs: &["ctl.text_edit", "ctl.navigate"],
-    over: None,
+    defaults: &[],
 };
 
 /// A picture.
@@ -92,25 +92,25 @@ const IMAGE: Surface = Surface {
     view: "view.image_canvas",
     takes: Takes::File,
     packs: &["ctl.navigate"],
-    over: None,
+    defaults: &[],
 };
 
-/// A picture's frames: the sheet as it is, its cells outlined, over the
-/// frames played with a tab for each state. A pick in one shows in the
-/// other.
+/// A picture's frames, in one component: the sheet as it is, its cells
+/// outlined, over the frames played with a tab for each state. A pick in
+/// one shows in the other.
 const FRAMES: Surface = Surface {
     view: "view.animation",
     takes: Takes::File,
-    packs: &["ctl.transport"],
-    over: Some(("view.image_canvas", &["ctl.navigate"])),
+    packs: &["ctl.transport", "ctl.navigate"],
+    defaults: &[(FRAMES_SHOW, FRAMES_BOTH)],
 };
 
-/// One item's tile sheet, as its tiles.
+/// One item's tile sheet, as its named tiles.
 const TILES: Surface = Surface {
-    view: "view.gallery",
+    view: "view.tile_set",
     takes: Takes::File,
     packs: &[],
-    over: None,
+    defaults: &[],
 };
 
 /// A file of any type: what it is, and its first lines when it is text.
@@ -118,7 +118,7 @@ const FILE: Surface = Surface {
     view: "view.file",
     takes: Takes::NamedFile,
     packs: &[],
-    over: None,
+    defaults: &[],
 };
 
 /// A tile map.
@@ -126,7 +126,7 @@ const GRID: Surface = Surface {
     view: "view.tile_grid",
     takes: Takes::MapFile,
     packs: &[],
-    over: None,
+    defaults: &[],
 };
 
 /// A sound.
@@ -134,7 +134,7 @@ const AUDIO: Surface = Surface {
     view: "view.audio",
     takes: Takes::File,
     packs: &["ctl.transport"],
-    over: None,
+    defaults: &[],
 };
 
 /// A video.
@@ -142,7 +142,7 @@ const VIDEO: Surface = Surface {
     view: "view.video",
     takes: Takes::File,
     packs: &["ctl.transport"],
-    over: None,
+    defaults: &[],
 };
 
 /// A 3D model.
@@ -150,7 +150,7 @@ const MODEL: Surface = Surface {
     view: "view.model3d",
     takes: Takes::File,
     packs: &[],
-    over: None,
+    defaults: &[],
 };
 
 /// Every component a piece may choose, with what draws it.

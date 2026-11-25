@@ -73,10 +73,6 @@ const CONTRACTED: [(Contract, &str); 3] = [
 /// The pack that edits a text field in place.
 const TEXT_EDIT: &str = "ctl.text_edit";
 
-/// What the part of an animated picture that shows its sheet is named
-/// after, beside the one that plays it.
-const SHEET: &str = "sheet";
-
 /// The contract the file piece `piece` holds to, when it names one.
 fn contract_of(piece: &Piece) -> Option<Contract> {
     match &piece.data {
@@ -216,7 +212,7 @@ impl Build<'_> {
                 Draw::Surface(surface) => {
                     let group = open.take();
                     parts.extend(group.map(|group| Self::form(form, &selection, &item, group)));
-                    parts.extend(self.surface(surface, &selection, piece, buttons));
+                    parts.push(self.surface(surface, &selection, piece, buttons));
                 }
             }
         }
@@ -285,21 +281,22 @@ impl Build<'_> {
         }
     }
 
-    /// `piece` of the picked item on `surface`, with the `buttons` of the
-    /// agents that make it: one part, or two when the surface has a view
-    /// of the same file over it ([`Surface::over`]), the first under what
-    /// the piece is called and the buttons on the last.
+    /// `piece` of the picked item on `surface`, under what the piece is
+    /// called, with the `buttons` of the agents that make it.
     fn surface(
         &self,
         surface: Surface,
         selection: &str,
         piece: &Piece,
         buttons: Vec<PackRef>,
-    ) -> Vec<Part> {
+    ) -> Part {
         let picked = ItemRef::Selection(selection.to_owned());
         let name = json!(piece.name);
         let mut bind = Binding::new(Source::Item(picked.clone()));
         let mut props = shown::options(piece, surface.view, &self.catalog);
+        for (prop, value) in surface.defaults {
+            props.entry((*prop).to_owned()).or_insert(json!(value));
+        }
         let mut told = None;
         // What the piece is called stands over its surface, but for a
         // document, which says its field's name beside its tabs.
@@ -324,27 +321,10 @@ impl Build<'_> {
                 told = Some(name);
             }
         }
-        // A file told another name is called that.
-        let said = props.get("label").cloned();
-        let said = said.unwrap_or_else(|| json!(piece.label));
-        // The view over it is the same file: it stands under the piece's
-        // name, and what follows needs none.
-        let over = surface.over.map(|(view, packs)| {
-            let mut props = Map::new();
-            props.insert(SECTION_LABEL.to_owned(), said.clone());
-            Part {
-                component: ComponentInstance {
-                    slot: None,
-                    component: Some(view.to_owned()),
-                    bind: Some(bind.clone()),
-                    props,
-                    controllers: packs.iter().map(|id| PackRef::new(*id)).collect(),
-                },
-                name: format!("{selection}_{}_{SHEET}", piece.name),
-                fields: None,
-            }
-        });
-        if captioned && over.is_none() {
+        if captioned {
+            // A file told another name is called that.
+            let said = props.get("label").cloned();
+            let said = said.unwrap_or_else(|| json!(piece.label));
             props.insert(SECTION_LABEL.to_owned(), said);
         }
         let mut controllers: Vec<PackRef> = surface
@@ -357,7 +337,7 @@ impl Build<'_> {
             })
             .collect();
         controllers.extend(buttons);
-        let main = Part {
+        Part {
             component: ComponentInstance {
                 slot: None,
                 component: Some(surface.view.to_owned()),
@@ -367,8 +347,7 @@ impl Build<'_> {
             },
             name: format!("{selection}_{}", piece.name),
             fields: None,
-        };
-        over.into_iter().chain([main]).collect()
+        }
     }
 
     /// `component` in a slot of its own named `name`: its place in a

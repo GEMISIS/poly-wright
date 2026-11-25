@@ -14,7 +14,7 @@ use crate::view::ViewNeeds;
 fn every_media_view_is_in_the_catalog() {
     let catalog = panel_spec::Catalog::builtin();
     let all = views();
-    assert_eq!(all.len(), 10);
+    assert_eq!(all.len(), 11);
     for view in all {
         assert!(catalog.component(view.id()).is_some(), "{}", view.id());
     }

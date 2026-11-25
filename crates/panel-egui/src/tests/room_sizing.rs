@@ -59,6 +59,10 @@ fn asset(one: SliceItem, slot: &str) -> ModelSlice {
     }
 }
 
+/// A view drawn a second way in the sweep, named by its id and that way:
+/// an animation told to show its sheet over its frames.
+const FRAMES_WHOLE: &str = "view.animation both";
+
 /// What `id` is drawn from in the sweep, or `None` when it has no sample.
 fn sample(id: &str) -> Option<Sample> {
     let long: String = (0..80).map(|n| format!("Paragraph {n}.\n\n")).collect();
@@ -96,6 +100,17 @@ fn sample(id: &str) -> Option<Sample> {
             Sample::of(asset(shore, "content")).host(host)
         }
         "view.sprite_sheet" | "view.animation" => sprite(),
+        // A picture cut into frames, as its component is compiled: the
+        // sheet over the frames played.
+        FRAMES_WHOLE => sprite().props(json!({"show": "both"})),
+        "view.tile_set" => {
+            let set = super::contracts::tile_set();
+            let mut host = FakeHost::default();
+            host.images
+                .insert(set.key.clone(), egui::TextureId::Managed(0));
+            host.sizes.insert(set.key.clone(), [128, 16]);
+            Sample::of(asset(set, super::contracts::SHEET)).host(host)
+        }
         "view.tile_grid" => {
             let mut level = item(
                 "level",
@@ -205,7 +220,7 @@ fn drawn_in(id: &'static str, room: f32) -> (f32, Option<f32>) {
                 );
                 let top = child.cursor().top();
                 let props = sample.props.as_object().cloned().unwrap_or_default();
-                let view = registry.view_or_none(id);
+                let view = registry.view_or_none(id.split(' ').next().unwrap_or(id));
                 let _ = view.render(
                     &mut child,
                     &cx,
@@ -242,7 +257,7 @@ fn every_view_that_sizes_itself_by_its_room_says_the_same_least_in_any_room() {
          have it say its least (`keep_least_height`)"
     );
     let mut grows = Vec::new();
-    for id in ids {
+    for id in ids.into_iter().chain([FRAMES_WHOLE]) {
         let (tall, tall_said) = drawn_in(id, 700.0);
         let (short, short_said) = drawn_in(id, 300.0);
         if (tall - short).abs() > 1.0 {

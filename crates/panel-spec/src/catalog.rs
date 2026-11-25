@@ -250,13 +250,14 @@ pub const SECTION_LABEL: &str = "section_label";
 
 /// The components that may be a part of an item's area: the ones whose
 /// props take [`SECTION`].
-pub const SECTIONED: [&str; 12] = [
+pub const SECTIONED: [&str; 13] = [
     "view.field_grid",
     "view.item_card",
     "view.text_doc",
     "view.diagram",
     "view.image_canvas",
     "view.animation",
+    "view.tile_set",
     "view.gallery",
     "view.tile_grid",
     "view.audio",
@@ -264,6 +265,23 @@ pub const SECTIONED: [&str; 12] = [
     "view.model3d",
     "view.file",
 ];
+
+/// The animation prop saying what of a picture cut into frames is shown,
+/// one of [`FRAMES_SHOWN`].
+pub const FRAMES_SHOW: &str = "show";
+
+/// What [`FRAMES_SHOW`] may say: the frames played (what an animation told
+/// nothing shows), the sheet as it is, or the sheet over the frames played.
+pub const FRAMES_SHOWN: [&str; 3] = [FRAMES_PLAY, FRAMES_SHEET, FRAMES_BOTH];
+
+/// The [`FRAMES_SHOW`] of the frames played alone.
+pub const FRAMES_PLAY: &str = "play";
+
+/// The [`FRAMES_SHOW`] of the sheet alone.
+pub const FRAMES_SHEET: &str = "sheet";
+
+/// The [`FRAMES_SHOW`] of the sheet over the frames played.
+pub const FRAMES_BOTH: &str = "both";
 
 /// The gallery prop saying what a card of a gallery bound to items is.
 pub const GALLERY_CARDS: &str = "cards";
