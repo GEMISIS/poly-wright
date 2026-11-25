@@ -276,6 +276,7 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadDiff(_)
         | Command::LoadHistory
         | Command::LoadWorkspace
+        | Command::DecideKind(_)
         | Command::Panel(_)
         | Command::Proposal(ProposalCommand::Open(_) | ProposalCommand::Discard(_))
         | Command::RenameView { .. }

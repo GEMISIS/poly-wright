@@ -17,7 +17,10 @@
 //!   the agent page and the setup step add it to the run's cost when they
 //!   read it, and a setup step keeps the two apart, so a look that ends
 //!   after its task replaces the calls' part and never the run's
-//!   ([`polywright_core::creation::CreationRecord::task_recosted`]).
+//!   ([`polywright_core::creation::CreationRecord::task_recosted`]);
+//! - a call that chose how a piece of a kind is shown ([`crate::decide`])
+//!   on a line of its own, which the project's total takes with the
+//!   conversations' turns.
 //!
 //! The ledger is read when the service starts. A file that can't be read
 //! is set aside, never written over, and the ledger knows earlier spend is
@@ -202,6 +205,12 @@ impl Service {
         }
         self.change_record(&mut |setup| setup.task_recosted(task, self.calls_of(&what)));
         self.say_spent();
+    }
+
+    /// A call that chose how a piece is shown used `usage`: count it on the
+    /// ledger's line for those choices.
+    pub(crate) fn decide_spent(&self, usage: &Usage) {
+        self.calls_spent(&CallFor::Decide, usage);
     }
 
     /// What `task`'s run cost, and apart what the calls made for it cost.

@@ -279,6 +279,12 @@ pub enum Command {
     /// `polywright chat` reads it as it opens, where `LoadWorkspace` is the
     /// window opening its panels. Answers with [`Event::Workspace`].
     ReadWorkspace,
+    /// Choose how the pieces of this kind (by id) that nobody chose a
+    /// component for are shown: a small model is asked about each, and
+    /// what it chooses is kept on the kind. "Choose how N pieces are
+    /// shown" in a panel's menu and `/decide` in the chat, only ever from
+    /// the user's own gesture. Answers with a notice of what was chosen.
+    DecideKind(String),
     /// Accept a proposed view.
     AcceptView(String),
     /// Remove a view.

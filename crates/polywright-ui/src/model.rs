@@ -566,6 +566,7 @@ impl Model {
             | Command::AcceptSpecialist(_)
             | Command::DeclineSpecialist(_)
             | Command::RetrySetupAgent(_)
+            | Command::DecideKind(_)
             | Command::ContinueSetup
             | Command::LoadSuggestions
             | Command::LookDeeper
@@ -723,6 +724,7 @@ impl Model {
             | Command::ForgetSeenLimit { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. }
+            | Command::DecideKind(_)
             | Command::ReadWorkspace => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,
             Command::AcceptView(view)

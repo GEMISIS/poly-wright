@@ -584,6 +584,9 @@ impl Service {
                 self.start_panels();
             }
             Command::ReadWorkspace => self.load_workspace(),
+            Command::DecideKind(kind) => {
+                self.spawn(Box::new(move |service| service.decide_command(&kind)));
+            }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
             Command::RenameView { view, title } => self.rename_view(&view, &title),
