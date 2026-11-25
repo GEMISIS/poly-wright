@@ -26,7 +26,9 @@
 //!   Agent's and a panel button's. Each says the one finding
 //!   ([`over_limit`]), whose fix is segments and a join: a part an agent
 //!   makes in segments and joins ([`crate::segments`]) is never refused
-//!   for its length.
+//!   for its length. The media editor's repair of a part whose length
+//!   fell short is not started when every model the change runs on is
+//!   known to miss that length ([`Service::edit_length_refusal`]).
 //! - **Between models**: a length every model that could make a part is
 //!   known to miss, some making less and some more ([`limits::reach`]),
 //!   is no ceiling, so only a dispatch refuses it, with what each model
@@ -169,12 +171,6 @@ impl Service {
         let (catalog, _) = self.kinds().ok()?;
         let def = catalog.get(key.kind.as_str())?;
         let part = timed_slot(def, slot).filter(|part| !self.joins_for(agent, &part.name))?;
-        let record = self
-            .item(&key)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
-        let (contract, asked) = asked_length(&catalog, &record, &part.name)?;
         // The models that make it are those that make its type for its
         // purpose ([`crate::pass_over`]).
         let timed = timed_need((def, part));
@@ -185,12 +181,56 @@ impl Service {
             order: &snapshot.2,
         };
         let makers = makers_for(&cast, &self.unfit_marks(), &timed.mime, timed.purpose);
+        let models = makers.iter().map(|maker| bare_id(&maker.model).to_string());
+        self.missed_length((&key, &catalog, part), &limits, models.collect())
+    }
+
+    /// Why the media editor's repair of `repair`'s part, on the models of
+    /// `graph` (the editor as it would run), can't start: its last
+    /// shortfall was the part's length, and every one of those models is
+    /// known to miss the length its spec asks, so changing the file again
+    /// would be refused at landing as the last change was. `None` when the
+    /// shortfall was something else, or a model may well reach it.
+    pub(crate) fn edit_length_refusal(
+        &self,
+        repair: &crate::mend::Repair,
+        graph: &Value,
+    ) -> Option<LengthRefusal> {
+        let diffs = repair.last_diffs();
+        let held = |param: &String| param == "seconds";
+        if !diffs.iter().any(|diff| diff.params.iter().any(held)) {
+            return None;
+        }
+        let limits = Some(self.user_settings().limits).filter(|seen| !seen.is_empty())?;
+        let (catalog, _) = self.kinds().ok()?;
+        let def = catalog.get(repair.item.kind.as_str())?;
+        let part = timed_slot(def, Some(&repair.slot))?;
+        let models = crate::capabilities::named_models(graph);
+        self.missed_length((&repair.item, &catalog, part), &limits, models)
+    }
+
+    /// Why a run on `key`'s part `part` (of a kind in `catalog`) can't
+    /// start when it would run on `models`: every one is known to miss the
+    /// length the part's spec asks for the item ([`limits::reach`]). `None`
+    /// when its spec asks no length, or a model may well make it.
+    fn missed_length(
+        &self,
+        (key, catalog, part): (&ItemKey, &KindCatalog, &PartSlot),
+        limits: &limits::Limits,
+        models: Vec<String>,
+    ) -> Option<LengthRefusal> {
+        let def = catalog.get(key.kind.as_str())?;
+        let record = self
+            .item(key)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
+        let (contract, asked) = asked_length(catalog, &record, &part.name)?;
         // Each model that could make it, as its records stand to the ask:
         // refused only when every one is known to miss it.
         let mut each: Vec<(String, Reach)> = Vec::new();
-        for maker in &makers {
-            let model = bare_id(&maker.model).to_string();
-            let reach = limits::reach(&limits, &model, asked);
+        for model in models {
+            let reach = limits::reach(limits, &model, asked);
             if reach.reaches() {
                 return None;
             }

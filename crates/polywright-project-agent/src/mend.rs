@@ -922,6 +922,15 @@ impl Service {
             .and_then(|landing| landing.edit.as_ref())
             .ok_or_else(|| "its task named no file to change again".to_string())?;
         let definition = self.edit_definition(&edit.path)?;
+        // A length every model the change runs on is known to miss would be
+        // refused at landing again: nothing is spent on it.
+        if let Some(refusal) = self.edit_length_refusal(repair, &definition.graph) {
+            let why = Stop::from(refusal.said);
+            return Err(Stop {
+                held: refusal.held,
+                ..why
+            });
+        }
         let (item, slot) = (&repair.item, repair.slot.as_str());
         let n = repair.repairs.len() + 1;
         let title = format!("Repair {item}'s {slot} ({n} of {MAX_REPAIRS})");

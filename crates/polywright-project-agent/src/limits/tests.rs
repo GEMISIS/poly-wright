@@ -523,3 +523,136 @@ fn the_model_designer_is_told_the_least_a_model_makes_beside_the_most() {
         })
     );
 }
+
+// ── The media editor's repair ─────────────────────────────────────────
+
+/// The media editor's repair of the level's part `slot`, its last change
+/// found short of what its spec holds as `params`.
+fn editor_repair(slot: &str, params: &[&str]) -> crate::mend::Repair {
+    let diff = crate::mend::RepairDiff {
+        check: "audio@1 /seconds".to_string(),
+        expected: "60 s".to_string(),
+        found: "30.8 s".to_string(),
+        repair_hint: String::new(),
+        file: None,
+        params: params.iter().map(ToString::to_string).collect(),
+        off: None,
+    };
+    crate::mend::Repair {
+        item: polywright_core::item::ItemKey::parse("level/pond-hop").unwrap(),
+        slot: slot.to_string(),
+        agent: polywright_agents::MEDIA_EDITOR_ID.to_string(),
+        asked: "Make the theme loop.".to_string(),
+        failures: vec![crate::mend::Failure {
+            task: polywright_core::TaskId("t".to_string()),
+            diffs: vec![diff],
+            late: false,
+        }],
+        repairs: Vec::new(),
+        running: false,
+        sha256: None,
+        exhausted: false,
+        conversation: None,
+    }
+}
+
+/// The media editor's graph, on `model`.
+fn editing_on(model: &str) -> serde_json::Value {
+    json!({"stages": [{"name": "edit", "model": {"models": [{"model": model}]}}]})
+}
+
+#[test]
+fn an_editor_s_repair_of_a_length_its_models_are_known_to_miss_is_refused() {
+    let unit = project(60, vec![muse(), lyria()], seen_short());
+    let service = &unit.service;
+    let short = editor_repair("music", &["seconds"]);
+    let refusal = service
+        .edit_length_refusal(&short, &editing_on("lyria-3-clip-preview"))
+        .unwrap();
+    assert!(
+        refusal
+            .said
+            .starts_with("Not started, so nothing was spent")
+    );
+    assert!(refusal.said.contains(&finding(60)), "{}", refusal.said);
+    assert_eq!(refusal.held, ["seconds"]);
+    // A model nothing is known of may well reach it.
+    assert_eq!(
+        service.edit_length_refusal(&short, &editing_on("gpt-audio-mini")),
+        None
+    );
+    // A shortfall that isn't its length, a part with no length, an item of
+    // no kind the project has: nothing to refuse.
+    let format = editor_repair("music", &["format"]);
+    let graph = editing_on("lyria-3-clip-preview");
+    assert_eq!(service.edit_length_refusal(&format, &graph), None);
+    let cover = editor_repair("cover", &["seconds"]);
+    assert_eq!(service.edit_length_refusal(&cover, &graph), None);
+    let mut elsewhere = editor_repair("music", &["seconds"]);
+    elsewhere.item = polywright_core::item::ItemKey::parse("song/one").unwrap();
+    assert_eq!(service.edit_length_refusal(&elsewhere, &graph), None);
+    // Nothing was ever seen short: nothing is read.
+    let unit = project(60, vec![muse(), lyria()], Limits::new());
+    assert_eq!(unit.service.edit_length_refusal(&short, &graph), None);
+}
+
+#[test]
+fn the_editor_s_repair_is_not_started_for_a_length_its_models_miss() {
+    use crate::mend::{Checked, Finding};
+    use polywright_core::task::{FileEdit, ItemPlan, TaskLanding, TaskStatus};
+    // The one model that changes sounds was seen to make 30.8 s of 60.
+    let mut limits = Limits::new();
+    note_take(&mut limits, "sound-forge-1", (60.0, 30.8), Timestamp::now());
+    let audio = ModelInfo {
+        provider: "acme".to_string(),
+        model: "sound-forge-1".to_string(),
+        input_types: vec!["text/*".to_string(), "audio/*".to_string()],
+        output_types: vec!["audio/*".to_string()],
+        ..crate::tests::media_edit::gpt_image()
+    };
+    let unit = project(60, vec![muse(), audio], limits);
+    let root = &unit.rig.project.root;
+    std::fs::create_dir_all(root.join("levels")).unwrap();
+    std::fs::write(root.join("levels/pond-hop-music.mp3"), b"ID3\x04").unwrap();
+    let pond = polywright_core::item::ItemKey::parse("level/pond-hop").unwrap();
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.conversation = Some(unit.service.open_conversation());
+    task.landing = Some(TaskLanding {
+        items: Some(ItemPlan {
+            repairing: None,
+            agent: polywright_agents::MEDIA_EDITOR_ID.to_string(),
+            produces: Vec::new(),
+            from: Vec::new(),
+            target: Some(pond.clone()),
+            slot: Some("music".to_string()),
+            count: None,
+            prompt: "Make the theme loop.".to_string(),
+            animation: None,
+            pieces: None,
+            makes: Vec::new(),
+            passed_over: None,
+        }),
+        edit: Some(FileEdit {
+            path: "levels/pond-hop-music.mp3".to_string(),
+            mime: "audio/mpeg".to_string(),
+            handed: None,
+        }),
+        ..TaskLanding::default()
+    });
+    let short = panel_spec::contract::ContractError::new("/seconds", "60 s", "30.8 s")
+        .held_by(&["seconds"]);
+    let checked = Checked {
+        findings: vec![Finding {
+            item: pond,
+            slot: "music".to_string(),
+            errors: vec![short],
+            file: None,
+            sha256: None,
+        }],
+        sound: Vec::new(),
+    };
+    unit.service.mend(&mut task, checked);
+    let note = task.result.unwrap().notes[0].clone();
+    assert!(note.contains("Not started, so nothing was spent"), "{note}");
+    assert!(unit.rig.backend.started().is_empty());
+}
