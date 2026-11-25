@@ -5,6 +5,7 @@
 //!   zoom, and the strokes and regions the user drags out.
 //! - [`SpriteSheet`] and [`Animation`] (`view.sprite_sheet`,
 //!   `view.animation`): a sprite's frames as a strip, and played.
+//! - [`TileSet`] (`view.tile_set`): one tile sheet as its named tiles.
 //! - [`TileGrid`] (`view.tile_grid`): cells drawn from linked tiles.
 //! - [`Lanes`] and [`Audio`] (`view.lanes`, `view.audio`): clips on lanes
 //!   over time, and a sound's waveform, with a playhead.
@@ -20,6 +21,7 @@ mod composite;
 pub(crate) mod contracted;
 mod frames;
 mod surface;
+mod tile_cards;
 mod tiles;
 pub mod tileset;
 mod timeline;
@@ -38,6 +40,7 @@ pub use frames::{
     Animation, Frame, INVALID_SPRITE, SheetState, SpriteSheet, frame_at, frames_of, sprite_states,
 };
 pub use surface::{CANT_SHOW, Model3d, PreviewFrame, Video, Web};
+pub use tile_cards::{INVALID_SET, NO_TILES, TileSet, tiles_readout};
 pub use tiles::{
     CELL as TILE_CELL, CELLS, GRID, Grid, INVALID_MAP, INVALID_ROWS, Look, Read, START_EMPTY,
     Swatch, Target, TileGrid, Unreadable, grid_of, link_of,
@@ -52,6 +55,7 @@ pub fn views() -> Vec<Box<dyn ViewComponent>> {
         Box::new(ImageCanvas),
         Box::new(SpriteSheet),
         Box::new(Animation),
+        Box::new(TileSet),
         Box::new(TileGrid),
         Box::new(Lanes),
         Box::new(Audio),

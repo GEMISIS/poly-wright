@@ -11,6 +11,7 @@ pub(crate) fn hosted(id: &str) -> HostedPanel {
         spec: None,
         errors: Vec::new(),
         saved: None,
+        can_update: false,
     }
 }
 
@@ -136,6 +137,23 @@ fn refusals_approvals_and_runs_follow_the_list() {
         run: 1,
     });
     assert!(panels.answering.is_empty());
+    // A panel asked to be updated is updating until it is listed again,
+    // or refused.
+    let update = |panel: &str| PanelCommand::Recompile {
+        panel: panel.to_owned(),
+    };
+    panels.sent(&update("a"));
+    panels.sent(&update("b"));
+    assert!(panels.updating.contains("a") && panels.updating.contains("b"));
+    panels.apply(PanelEvent::Refused {
+        panel: "a".to_owned(),
+        errors: Vec::new(),
+    });
+    assert!(!panels.updating.contains("a") && panels.updating.contains("b"));
+    panels.apply(PanelEvent::Listed(vec![hosted("a"), hosted("b")]));
+    assert!(panels.updating.is_empty());
+    panels.dismiss("a");
+    panels.take_refused();
     panels.apply(PanelEvent::ApprovalClosed {
         panel: "a".to_owned(),
         run: 2,

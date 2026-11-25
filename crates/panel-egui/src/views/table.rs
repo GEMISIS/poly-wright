@@ -9,7 +9,9 @@
 //! yet", one named `part_length:<slot>` how long its sound or clip runs, and
 //! one named for a link the names of the items linked. The selected rows are highlighted; a click is reported (a
 //! `ctl.select` or `ctl.navigate` turns it into a selection), a header
-//! click sorts, and with `ctl.arrange` a row drags to a new place.
+//! click sorts, and with `ctl.arrange` a row drags to a new place. With
+//! `ctl.copy` on its rows, a row's own menu (a right click) offers to
+//! duplicate its item.
 
 use std::collections::BTreeMap;
 
@@ -23,7 +25,7 @@ use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::{
-    RUNNING_BADGE, TITLE_FIELDS, busy_items, drag_item, item_title, part_status_text,
+    RUNNING_BADGE, TITLE_FIELDS, busy_items, drag_item, item_menu, item_title, part_status_text,
     running_badge, share_leading,
 };
 
@@ -641,6 +643,7 @@ impl Table {
                             if arrange {
                                 drag_item(ui, cx, state, &item.key, at, &response, &mut out);
                             }
+                            item_menu(cx, &item.key, &response, &mut out);
                         }
                     });
             });

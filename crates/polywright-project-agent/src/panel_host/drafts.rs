@@ -37,6 +37,7 @@ pub(crate) fn acting(command: &PanelCommand) -> Option<&str> {
         | PanelCommand::Stop { panel, .. }
         | PanelCommand::AskFix { panel, .. }
         | PanelCommand::EditPrompt { panel, .. }
+        | PanelCommand::Recompile { panel }
         | PanelCommand::SaveViewState { panel, .. }
         | PanelCommand::Preview { panel, .. } => Some(panel),
         _ => None,

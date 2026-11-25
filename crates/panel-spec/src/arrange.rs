@@ -111,7 +111,7 @@ use serde_json::{Value, json};
 use crate::piece::Piece;
 use crate::schema::{humanize, plural};
 
-pub use compile::compile;
+pub use compile::{REVISION, compile, outdated};
 pub use described::{
     BUILDER_GROUPS, ComponentInfo, Group, OptionInfo, OptionKind, Takes, candidates,
     candidates_text, check, choices_text, component, components_text, described, drawn, grouped,

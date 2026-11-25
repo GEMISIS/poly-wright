@@ -18,17 +18,25 @@
 //! (`view.image_canvas`) plays its state here, the animation going to its
 //! frame.
 //!
+//! Told to (`show: sheet` or `show: both`, as a piece shown by
+//! `image.frames` is compiled), the animation is the whole of an animated
+//! picture in one view: its raw sheet, drawn as `view.image_canvas` draws
+//! it (cells outlined, zoom, a click on a cell), alone or over the frames
+//! played. Told nothing it is the frames played, as it always was.
+//!
 //! The strip highlights the selected frame (and, while it plays, the one
 //! playing, and the one picked) and reports a click on a frame. The
 //! animation plays by itself, or with `ctl.transport` follows its
 //! playhead. Both report their length for the transport.
 
 use egui::{Rect, Sense, Stroke, TextureId, Ui, pos2, vec2};
+use panel_spec::catalog::{FRAMES_BOTH, FRAMES_SHEET, FRAMES_SHOW};
 use panel_spec::contract::sprite::SpriteSpec;
 use panel_spec::contract::{self, Contract, ContractError, ContractRef, FileFacts, Linked};
 use panel_spec::slice::{ModelSlice, SliceItem, split_slot};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
+use crate::media::canvas::ImageCanvas;
 use crate::media::contracted::spec_of;
 use crate::media::{
     COULDNT_LOAD, NOT_MADE, aspect, contained, file_name, file_of, is_made, note, picture_size,
@@ -302,6 +310,82 @@ fn shown_states(
         .then(|| picture_size(ui, cx, &item.key, &part.slot, None))
         .flatten();
     sprite_states(item, &part.slot, size)
+}
+
+/// What of an animated picture an animation shows, by its `show` prop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Show {
+    /// Its frames played: what an animation told nothing shows.
+    Play,
+    /// Its sheet as it is.
+    Sheet,
+    /// Its sheet over its frames played.
+    Both,
+}
+
+impl Show {
+    /// What `props` say to show.
+    fn of(props: &Props<'_>) -> Self {
+        match props.str(FRAMES_SHOW) {
+            Some(FRAMES_SHEET) => Self::Sheet,
+            Some(FRAMES_BOTH) => Self::Both,
+            _ => Self::Play,
+        }
+    }
+
+    /// Whether the sheet of `slice` is drawn: asked for alone, whenever
+    /// the slice is a part (which then says it isn't made); over the
+    /// frames played, once it is made (they say it isn't, once).
+    fn sheet(self, slice: &ModelSlice) -> bool {
+        let part = slot_file(slice, "image/");
+        match self {
+            Self::Play => false,
+            Self::Sheet => part.is_some(),
+            Self::Both => part.is_some_and(|(_, part)| is_made(&part)),
+        }
+    }
+}
+
+/// The raw sheet of the animated part `slice` shows, as `view.image_canvas`
+/// draws it, in the animation's own state (so a cell clicked on it is
+/// picked for the frames played under it in the same frame). `alone` when
+/// nothing follows it, so it may take its pane's height; over the frames
+/// played it is as tall as its own shape makes it, whatever the room, so
+/// what the view needs at least never moves with its pane. `cells` unless
+/// the index can't be read, which the notice over it says.
+fn raw_sheet(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    slice: &ModelSlice,
+    state: &mut ComponentState,
+    (alone, cells): (bool, bool),
+) -> ViewResponse {
+    let sheet = ViewCx {
+        theme: cx.theme,
+        host: cx.host,
+        id: cx.id.with("sheet"),
+        needs: cx.needs,
+        selected: cx.selected,
+        empty_hint: cx.empty_hint,
+        region: cx.region,
+        playback: cx.playback,
+        linked: cx.linked,
+        fill: cx.fill && alone,
+        alone: cx.alone && alone,
+        screen: cx.screen,
+        kind: cx.kind,
+    };
+    let mut props = Map::new();
+    props.insert("grid".to_owned(), json!(cells));
+    let height = match alone {
+        true => ui.available_height(),
+        false => f32::INFINITY,
+    };
+    let room = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+        ImageCanvas.render(ui, &sheet, slice, &Props::new(&props), state)
+    })
+    .inner
 }
 
 /// The states `slice` shows, drawing its invalid state when its index
@@ -618,10 +702,21 @@ impl ViewComponent for Animation {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
-        let Some(sheet) = readable(ui, cx, slice) else {
+        let top = ui.cursor().top();
+        let read = readable(ui, cx, slice);
+        let show = Show::of(props);
+        if show.sheet(slice) {
+            // With nothing to play under it, the sheet is all there is.
+            let alone = show == Show::Sheet || read.is_none();
+            out = raw_sheet(ui, cx, slice, state, (alone, read.is_some()));
+            if alone {
+                return out;
+            }
+            ui.add_space(cx.theme.gap);
+        }
+        let Some(sheet) = read else {
             return out;
         };
-        let top = ui.cursor().top();
         let shown = state_picker(ui, cx, (slice, &sheet), props, state);
         let name = shown.as_ref().map(|shown| shown.state.as_str());
         let frames = frames_of(ui, cx, slice, (&sheet, name));

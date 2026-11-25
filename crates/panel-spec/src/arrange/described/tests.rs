@@ -45,7 +45,7 @@ fn every_component_that_is_drawn_is_described_once_and_in_full() {
     }
     assert_eq!(drawn.len(), pieces.len());
     let all: Vec<&ComponentInfo> = described().collect();
-    assert_eq!(all.len(), 37);
+    assert_eq!(all.len(), 38);
     for info in &all {
         let same = all.iter().filter(|other| other.id == info.id).count();
         assert_eq!(same, 1, "{} is described once", info.id);
@@ -102,12 +102,12 @@ fn the_words_of_an_arrangement_are_the_described_components_of_each_group() {
     assert_eq!(ids(Group::Many), crate::arrange::list_ways());
     assert_eq!(ids(Group::One), ["form", "card"]);
     assert_eq!(ids(Group::One), crate::arrange::item_ways());
-    assert_eq!(ids(Group::Action), ["make", "command", "new"]);
+    assert_eq!(ids(Group::Action), ["make", "command", "new", "duplicate"]);
     assert_eq!(ids(Group::Project), ["live", "web", "history"]);
     assert_eq!(ids(Group::Piece).len(), 24);
     // What draws them, each once.
     let drawn = drawn();
-    assert_eq!(drawn.len(), 22);
+    assert_eq!(drawn.len(), 24);
     assert!(drawn.windows(2).all(|pair| pair[0] < pair[1]), "{drawn:?}");
     assert!(drawn.contains(&"view.field_grid") && drawn.contains(&"ctl.create"));
 }
@@ -311,7 +311,9 @@ fn the_components_of_a_group_read_under_what_the_group_is() {
     let text = components_text(&BUILDER_GROUPS);
     assert!(
         text.starts_with(
-            "Many items, a list's `as`:\n- table: Items as rows, their pieces as columns. Use for: "
+            "Many items, a list's `as`:\n- table: Items as rows, their pieces as columns. A click \
+             picks a row; rows drag into another order when the kind has a number piece named \
+             `order`. Use for: "
         ),
         "{text}"
     );
@@ -327,7 +329,7 @@ fn the_components_of_a_group_read_under_what_the_group_is() {
     assert!(!text.contains("- text.doc") && !text.ends_with('\n'));
     assert_eq!(
         text.lines().filter(|line| line.starts_with("- ")).count(),
-        13
+        14
     );
     let pieces = components_text(&[Group::Piece]);
     assert!(

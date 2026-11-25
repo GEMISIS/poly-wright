@@ -38,6 +38,15 @@
 //!   Stop beside it; once it ended it is on again, saying how it went for
 //!   as long as the host reports it. A press shows as starting at once,
 //!   until the host has heard of it, so a double click asks once.
+//! - **Where its agent stands.** With `status: true` (the button an
+//!   arrangement's `action` area makes for an agent), the button also says
+//!   where its agent stands by its newest task, wherever that was started
+//!   ([`crate::ViewHost::agent_state`]), while its own work is not going:
+//!   working on another task, waiting on the user, or how its last task
+//!   ended, with the task's title when the host knows it and why it failed
+//!   on hover. It is what `view.agent_status` shows beside an agent's
+//!   name, where the button is; that view stays for the panel files that
+//!   name it. The button itself stays as it is: on, and pressed as ever.
 //! - **Can't run.** A button whose agent no model runs
 //!   ([`crate::ViewHost::agent_unavailable`]), or whose command's program
 //!   isn't there ([`crate::ViewHost::command_unavailable`]), is off with
@@ -163,6 +172,62 @@ pub const FAILED: &str = "Failed";
 /// What a button whose work was stopped says.
 pub const STOPPED: &str = "Stopped";
 
+/// What a button that says where its agent stands says while the agent
+/// works on something this button did not start, when the host knows no
+/// title for it.
+pub const BUSY_ELSEWHERE: &str = "Working on another task";
+/// What such a button says once its agent's newest task ended well.
+pub const LAST_DONE: &str = "Last task done";
+/// What such a button says once its agent's newest task ended badly (the
+/// reason on hover).
+pub const LAST_FAILED: &str = "Last task failed";
+/// What such a button says once its agent's newest task was stopped.
+pub const LAST_STOPPED: &str = "Last task stopped";
+
+/// Where a button's agent stands by its newest task, as the button says
+/// it beside itself.
+#[derive(Debug, Clone, PartialEq)]
+struct Standing {
+    /// What it says: the task's title after a word for how it stands, or a
+    /// line of its own when the host knows no title.
+    words: String,
+    /// The color it says it in.
+    tone: egui::Color32,
+    /// Why it failed, shown on hover; empty when it did not.
+    why: String,
+    /// Whether the agent is working now: a spinner stands before it.
+    working: bool,
+}
+
+/// Where the agent `agent` of the button of `cx` stands, when the button
+/// is told to say (`status: true`) and the host knows: see the module
+/// docs.
+fn standing(cx: &PackCx<'_>, agent: &str) -> Option<Standing> {
+    let told = cx.attached.params.get("status") == Some(&Value::Bool(true));
+    let state = cx.host.agent_state(agent).filter(|_| told)?;
+    let title = cx.host.agent_last_task(agent);
+    let theme = cx.theme;
+    let (word, plain, tone) = match &state {
+        ActionState::Starting | ActionState::Running => {
+            ("Working", BUSY_ELSEWHERE, theme.text_secondary)
+        }
+        ActionState::Waiting => ("Waiting for you", WAITING_YOU, theme.warn),
+        ActionState::Done => (DONE, LAST_DONE, theme.ok),
+        ActionState::Failed { .. } => (FAILED, LAST_FAILED, theme.error),
+        ActionState::Stopped => (STOPPED, LAST_STOPPED, theme.text_tertiary),
+    };
+    let why = match &state {
+        ActionState::Failed { reason } => reason.clone(),
+        _ => String::new(),
+    };
+    Some(Standing {
+        words: title.map_or_else(|| plain.to_owned(), |title| format!("{word}: {title}")),
+        tone,
+        why,
+        working: matches!(state, ActionState::Starting | ActionState::Running),
+    })
+}
+
 /// How long a press shows as starting when the host never hears of it.
 pub const PRESS_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -254,12 +319,14 @@ pub fn said_short(said: &str) -> String {
 /// state beside it: a spinner while it
 /// starts or goes, a caption while it waits, Stop while there is
 /// something to stop, and how it ended once it did, in the host's words
-/// when it `said` them ("Built in 12 s"), else in one.
+/// when it `said` them ("Built in 12 s"), else in one. With no work of
+/// its own to show, it says where its agent stands (`standing`), when it
+/// is given that.
 fn live_button(
     ui: &mut Ui,
     cx: &PackCx<'_>,
     (label, hint, missing): (&str, &str, Option<&str>),
-    (live, said): (Option<&ActionState>, &str),
+    (live, said, standing): (Option<&ActionState>, &str, Option<&Standing>),
     whose: Whose,
 ) -> Drawn {
     let theme = cx.theme;
@@ -290,7 +357,18 @@ fn live_button(
                 caption(ui, STARTING, theme.text_secondary);
                 ui.ctx().request_repaint_after(Duration::from_millis(250));
             }
-            (_, Whose::Shown) | (None, _) => {}
+            (_, Whose::Shown) => {}
+            (None, _) => {
+                if let Some(standing) = standing {
+                    if standing.working {
+                        controls::spinner(ui, theme.body_size + 2.0, theme.pending);
+                    }
+                    let line = caption(ui, &said_short(&standing.words), standing.tone);
+                    if !standing.why.is_empty() {
+                        line.on_hover_text(&standing.why);
+                    }
+                }
+            }
             (Some(ActionState::Running), _) => {
                 controls::spinner(ui, theme.body_size + 2.0, theme.pending);
                 caption(ui, RUNNING, theme.text_secondary);
@@ -462,7 +540,10 @@ impl ControllerPack for Invoke {
         // What its `tip` says on hover: who does what the label says.
         let tip = cx.attached.param_str("tip").unwrap_or_default();
         let shown = (label.as_str(), tip, missing.as_deref());
-        let drawn = live_button(ui, cx, shown, (live.as_ref(), ""), Whose::Agent);
+        // Beside it, with no work of its own going: where its agent stands.
+        let standing = standing(cx, &agent);
+        let beside = (live.as_ref(), "", standing.as_ref());
+        let drawn = live_button(ui, cx, shown, beside, Whose::Agent);
         // Enter in a one-line request box sends, when the button is on.
         let going = live.as_ref().is_some_and(ActionState::is_live);
         let sent = drawn.pressed || (entered && missing.is_none() && !going);
@@ -554,7 +635,7 @@ impl ControllerPack for Run {
         };
         let shown = (label, "", missing.as_deref());
         let said = action::find(actions, &key).map_or("", |action| action.said.as_str());
-        let drawn = live_button(ui, cx, shown, (live.as_ref(), said), whose);
+        let drawn = live_button(ui, cx, shown, (live.as_ref(), said, None), whose);
         // Once its program is there, a press asks again; nothing runs.
         let check = unavailable.is_some()
             && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();

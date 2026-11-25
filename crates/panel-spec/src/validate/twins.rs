@@ -60,7 +60,14 @@ impl Button<'_> {
 
 /// The buttons `instance` carries.
 fn buttons_of(instance: &ComponentInstance) -> impl Iterator<Item = Button<'_>> {
-    instance.controllers.iter().filter_map(move |pack| {
+    // A copy offered in each row's menu is no button of the panel: every
+    // list has its own rows.
+    let in_rows = |pack: &&PackRef| pack.params.contains_key(crate::catalog::COPY_ROWS);
+    let pressed = instance
+        .controllers
+        .iter()
+        .filter(move |pack| !in_rows(pack));
+    pressed.filter_map(move |pack| {
         let (_, target) = BUTTONS.iter().find(|(id, _)| *id == pack.id)?;
         Some(Button {
             slot: instance.slot.as_deref().unwrap_or("header"),

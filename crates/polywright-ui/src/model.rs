@@ -772,6 +772,7 @@ impl Model {
         self.files.worker_stopped(WORKER_STOPPED);
         self.browse.worker_stopped();
         self.panels.answering.clear();
+        self.panels.updating.clear();
     }
 }
 

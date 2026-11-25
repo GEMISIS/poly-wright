@@ -40,6 +40,7 @@ fn play() -> HostedPanel {
         spec: None,
         errors: Vec::new(),
         saved: None,
+        can_update: false,
     }
 }
 

@@ -409,6 +409,26 @@ pub fn drag_item(
     }
 }
 
+/// What an item's own menu calls making another like it.
+pub const DUPLICATE: &str = "Duplicate";
+
+/// The menu of an item's row or card (a right click on `response`), when
+/// a pack offers one (`ctl.copy` on a list's rows): Duplicate, which `out`
+/// then carries with the item's `key`. Nothing is copied here: the pack
+/// that asked for the menu does it.
+pub fn item_menu(cx: &ViewCx<'_>, key: &str, response: &Response, out: &mut ViewResponse) {
+    if !cx.needs.duplicate {
+        return;
+    }
+    response.context_menu(|ui| {
+        let style = crate::controls::ButtonStyle::Secondary;
+        if crate::controls::button(ui, DUPLICATE, style, true).clicked() {
+            out.duplicate = Some(key.to_owned());
+            ui.close();
+        }
+    });
+}
+
 /// How columns of `natural` widths share `room`, never more than `room`
 /// in all: scaled up when they all fit; otherwise the narrow ones keep
 /// theirs and the wide ones share the rest in proportion, none narrower

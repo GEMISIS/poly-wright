@@ -112,6 +112,7 @@ fn with_assets(stage: &mut Stage, folder: &str, files: &[&str]) {
         spec: Some(Arc::new(spec)),
         errors: Vec::new(),
         saved: None,
+        can_update: false,
     }])));
     stage.click("Close the Project Agent");
     stage.emit(listing(

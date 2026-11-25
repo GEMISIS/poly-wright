@@ -77,6 +77,7 @@ fn panels_tasks_and_pages_open_and_what_isn_t_there_is_toasted() {
         spec: None,
         errors: Vec::new(),
         saved: None,
+        can_update: false,
     };
     parts.model.panels.apply(PanelEvent::Listed(vec![todos]));
     parts

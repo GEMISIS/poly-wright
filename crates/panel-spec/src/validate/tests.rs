@@ -1576,6 +1576,23 @@ fn a_copy_button_names_items_there_are_and_a_kind_that_takes_the_copy() {
             "{pack}"
         );
     }
+    // On a list's rows it names no item: each row's menu copies its own.
+    // What it copies is still said one way or the other.
+    let rows = "{ pack: ctl.copy, rows: true, select: asset }";
+    assert_eq!(errors(&panel(rows)), vec![], "{rows}");
+    for unsaid in [
+        "{ pack: ctl.copy, select: asset }",
+        "{ pack: ctl.copy, rows: false, select: asset }",
+    ] {
+        let found = problems(&panel(unsaid));
+        assert!(!found.is_empty(), "{unsaid}");
+        assert!(
+            found
+                .iter()
+                .all(|(code, _)| *code == ErrorCode::SchemaViolation),
+            "{unsaid}: {found:?}"
+        );
+    }
     // An agent button's `copy` names an item there is, or a selection.
     let handed = [
         "{ pack: ctl.invoke, agent: a, copy: $asset, prompt: Make a task of it }",

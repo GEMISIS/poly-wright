@@ -143,6 +143,15 @@ pub enum PanelCommand {
         /// The problems, as the panel shows them.
         errors: Vec<PanelError>,
     },
+    /// The user asked for a panel that can be updated
+    /// ([`HostedPanel::can_update`]) to be: its arrangement is compiled
+    /// again and saved as a new version of the panel, the one before kept
+    /// to go back to. A panel that no longer compiles is left as it was,
+    /// and why comes back as [`PanelEvent::Refused`].
+    Recompile {
+        /// The panel.
+        panel: String,
+    },
     /// The user edited an agent button's prompt template in the Spec
     /// drawer: checked, and saved into the panel's spec as a new version.
     /// Problems come back as [`PanelEvent::Refused`].
@@ -534,6 +543,11 @@ pub struct HostedPanel {
     pub errors: Vec<PanelError>,
     /// Its view state, as last saved on this machine.
     pub saved: Option<ViewState>,
+    /// Whether it can be updated: it was compiled from an arrangement the
+    /// project keeps, by an older compiler than this build's, so compiling
+    /// it again would draw it as panels are drawn now. Only said; nothing
+    /// compiles it again until a person asks ([`PanelCommand::Recompile`]).
+    pub can_update: bool,
 }
 
 impl HostedPanel {
@@ -787,6 +801,7 @@ mod tests {
             spec: None,
             errors: Vec::new(),
             saved: None,
+            can_update: false,
         };
         assert!(panel.failed());
         let spec = panel_spec::parse_panel("panel_id: a\ntitle: A\nlayout: main\n").unwrap();

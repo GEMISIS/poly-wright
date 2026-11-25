@@ -247,6 +247,7 @@ impl Model {
                     spec: Some(Arc::new(spec)),
                     errors,
                     saved: None,
+                    can_update: false,
                 }
             }
             Err(error) => {
@@ -257,6 +258,7 @@ impl Model {
                     spec: None,
                     errors: vec![error],
                     saved: None,
+                    can_update: false,
                 }
             }
         }

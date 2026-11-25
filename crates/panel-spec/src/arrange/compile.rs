@@ -12,7 +12,9 @@ use serde_json::{Map, Value, json};
 use super::shown;
 use super::{Area, ArrangeKind, ArrangeModel, ArrangeProblem, Arrangement, LAYOUTS, NESTING};
 use crate::binding::{Binding, ItemRef, LogFilter, Source};
-use crate::catalog::{CARDS_ITEMS, Catalog, GALLERY_CARDS, LEAD_COLUMN, PART_LENGTH_COLUMN};
+use crate::catalog::{
+    CARDS_ITEMS, COPY_ROWS, Catalog, GALLERY_CARDS, LEAD_COLUMN, PART_LENGTH_COLUMN,
+};
 use crate::path;
 use crate::piece::{DataType, Piece, PieceSource};
 use crate::schema::{humanize, plural};
@@ -25,6 +27,33 @@ mod item;
 
 #[cfg(test)]
 pub(super) use item::make_label;
+
+/// The revision of this compiler, written into every panel it makes
+/// ([`PanelSpec::arranged`]). It goes up by one whenever the same
+/// arrangement over the same kinds would compile to a panel that draws or
+/// behaves differently, so a panel kept from before can be told apart
+/// ([`outdated`]) and offered to be compiled again. Nothing compiles one
+/// again because of it: a person asks.
+///
+/// - 1: the compiler as it first kept arrangements. It wrote no revision,
+///   so a panel that says none is one of its.
+/// - 2: a list is one card for each item; a sprite is one part, its sheet
+///   over its frames played; a tile set is its named tiles; a piece that
+///   feeds a file's spec stands with its file; a button says what it
+///   makes; a form is told the component each piece chose; a diagram's
+///   source is written in place; rows drag into order and duplicate; an
+///   agent's button says where its agent stands. Some of these were
+///   compiled for a while with no revision written, so those panels read
+///   as revision 1 and are offered the update too.
+pub const REVISION: u32 = 2;
+
+/// Whether `spec`, a panel compiled from an arrangement, was made by an
+/// older compiler than this one, so compiling its arrangement again would
+/// change it. A panel that says no revision was compiled before revisions
+/// were kept.
+pub fn outdated(spec: &PanelSpec) -> bool {
+    spec.arranged.unwrap_or(1) < REVISION
+}
 
 /// The share of a row a list takes beside anything that is no list.
 const LIST_SHARE: f64 = 0.28;
@@ -47,6 +76,19 @@ const NAMES: [&str; 2] = ["title", "name"];
 /// reads an item's title: with one of these (or its key) among its
 /// columns it puts no title in front.
 const TITLES: [&str; 4] = ["title", "name", "label", "summary"];
+
+/// The piece a kind keeps its items' places in: a number named this. The
+/// store lists a kind's items by it, so a list whose kind has it can be
+/// dragged into another order, and one whose kind has none can't.
+pub(super) const ORDER: &str = "order";
+
+/// Whether `kind` keeps its items' places: it has a number among its
+/// fields named [`ORDER`].
+fn is_ordered(kind: &ArrangeKind) -> bool {
+    kind.piece(ORDER).is_some_and(|piece| {
+        piece.source == PieceSource::Field && matches!(piece.data, DataType::Number { .. })
+    })
+}
 
 /// How a list is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +180,7 @@ pub fn compile(
             panel_id: arrangement.id.clone(),
             title: arrangement.title.clone(),
             description: arrangement.description.clone(),
+            arranged: Some(REVISION),
             layout: top.layout,
             selections: build.selections,
             bindings: BTreeMap::new(),
@@ -766,6 +809,20 @@ impl<'a> Build<'a> {
                 ],
             ));
         }
+        // Rows and cards: each offers to duplicate its item, and they drag
+        // into another order when the kind keeps one.
+        if matches!(way, ListWay::Table | ListWay::Gallery) {
+            if is_ordered(kind) {
+                controllers.push(pack("ctl.arrange", [("field", Some(json!(ORDER)))]));
+            }
+            controllers.push(pack(
+                "ctl.copy",
+                [
+                    (COPY_ROWS, Some(json!(true))),
+                    ("select", Some(json!(selection))),
+                ],
+            ));
+        }
         let slot = self.slot(&format!("{selection}_list"));
         self.components.push(ComponentInstance {
             slot: Some(slot.clone()),
@@ -783,8 +840,9 @@ impl<'a> Build<'a> {
 
     /// The `action` areas' buttons, above the panel: an agent's works on
     /// the picked item of the first kind it makes a piece of that the
-    /// panel has a selection for, a command's runs it. One for each, and a
-    /// problem for an id that is neither.
+    /// panel has a selection for, and says beside it where the agent
+    /// stands; a command's runs it. One for each, and a problem for an id
+    /// that is neither.
     fn actions(&mut self) {
         let model = self.model;
         for (id, at) in std::mem::take(&mut self.actions) {
@@ -822,6 +880,9 @@ impl<'a> Build<'a> {
                         ("prompt", Some(json!(prompt))),
                         ("label", Some(json!(label))),
                         ("tip", tip),
+                        // No part of the panel says where the agent
+                        // stands: its button does.
+                        ("status", Some(json!(true))),
                     ],
                 )
             } else if model.commands.iter().any(runs) {

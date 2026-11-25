@@ -65,6 +65,7 @@ fn hosted(errors: Vec<PanelError>) -> HostedPanel {
         spec: Some(Arc::new(spec)),
         errors,
         saved: None,
+        can_update: false,
     }
 }
 
@@ -322,6 +323,59 @@ fn problems_show_above_the_panel_and_ask_to_fix_sends_them() {
             .iter()
             .any(|command| matches!(command, PanelCommand::AskFix { .. }))
     );
+}
+
+#[test]
+fn a_panel_that_can_be_updated_says_so_and_is_updated_on_one_click() {
+    use crate::screens::project::panels::{CAN_UPDATE, UPDATE};
+    let _trace = tracing_guard();
+    // A panel as this build makes it says nothing.
+    let rig = rig_with(hosted(Vec::new()));
+    assert!(!rig.has_label(CAN_UPDATE));
+    assert!(!rig.has_label(UPDATE));
+    // One an older build made says it can be updated, and showing it
+    // asks the worker for nothing of the kind: only a click does.
+    let older = HostedPanel {
+        can_update: true,
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_with(older.clone());
+    assert!(rig.has_label(CAN_UPDATE));
+    let asked = |commands: &[PanelCommand]| {
+        commands
+            .iter()
+            .filter(
+                |command| matches!(command, PanelCommand::Recompile { panel } if panel == "brand"),
+            )
+            .count()
+    };
+    assert_eq!(asked(&panel_commands(&rig)), 0);
+    rig.click(UPDATE);
+    assert_eq!(asked(&panel_commands(&rig)), 1);
+    // Asked, the button is busy until the worker answers: a second click
+    // asks nothing more.
+    settle(&mut rig);
+    let button = rig.harness.get_by_label(UPDATE);
+    assert!(button.accesskit_node().is_disabled());
+    // Listed again as this build makes it, the notice is gone.
+    rig.emit(Event::Panel(PanelEvent::Listed(vec![hosted(Vec::new())])));
+    settle(&mut rig);
+    assert!(!rig.has_label(CAN_UPDATE));
+    // Refused, it is offered again, under why.
+    let mut rig = rig_with(older);
+    rig.click(UPDATE);
+    settle(&mut rig);
+    rig.emit(Event::Panel(PanelEvent::Refused {
+        panel: "brand".to_owned(),
+        errors: vec![PanelError::new(
+            panel_spec::ErrorCode::OutOfScope,
+            "The panel \"brand\" was left as it was: no kind `asset`",
+        )],
+    }));
+    settle(&mut rig);
+    assert!(rig.has_label_containing("was left as it was"));
+    let button = rig.harness.get_by_label(UPDATE);
+    assert!(!button.accesskit_node().is_disabled());
 }
 
 #[test]

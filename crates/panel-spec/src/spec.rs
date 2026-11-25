@@ -37,6 +37,13 @@ pub struct PanelSpec {
     /// A sentence on what the panel is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// For a panel compiled from an arrangement, the revision of the
+    /// compiler that made it ([`crate::arrange::REVISION`] then): a panel
+    /// an older one made can be compiled again when a person asks. None
+    /// for a panel written by hand, and for one compiled before revisions
+    /// were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arranged: Option<u32>,
     /// How the components' slots are arranged.
     pub layout: Layout,
     /// Named, panel-scoped selections that packs write and bindings read

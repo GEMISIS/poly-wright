@@ -7,6 +7,11 @@
 //! file could not be read, is listed with its error and no spec; one with
 //! validation problems is listed with its spec and its problems, so the UI
 //! shows what it can and says what is wrong.
+//!
+//! A panel compiled from an arrangement the project keeps, by an older
+//! compiler than this build's, is listed as one that can be updated
+//! ([`can_update`]). That is all listing does about it: reading a project
+//! never compiles a panel again or writes into it.
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -43,12 +48,23 @@ pub(crate) fn list(
             HostedPanel {
                 id: view.id.clone(),
                 title: view.title.clone(),
+                can_update: can_update(root, &view.id, spec.as_deref()),
                 spec,
                 errors,
                 saved: sessions.load(&view.id),
             }
         })
         .collect()
+}
+
+/// Whether the panel `id` of the project at `root`, whose spec is `spec`,
+/// can be updated: the project keeps the arrangement it was compiled from,
+/// and an older compiler than this build's made it
+/// ([`panel_spec::arrange::outdated`]). A panel written by hand keeps no
+/// arrangement, and is never one.
+pub(crate) fn can_update(root: &Path, id: &str, spec: Option<&panel_spec::PanelSpec>) -> bool {
+    let kept = crate::arrangements::arrangement_path(root, id).is_file();
+    kept && spec.is_some_and(panel_spec::arrange::outdated)
 }
 
 /// `view`'s spec and what is wrong with it.

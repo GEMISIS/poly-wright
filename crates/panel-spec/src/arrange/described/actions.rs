@@ -1,16 +1,18 @@
 //! The buttons a panel has. Two are asked for with an `action` area, by
-//! the id of what they start; the third comes with every list.
+//! the id of what they start; the other two come with a list.
 
 use super::{ComponentInfo, Group, OptionInfo, OptionKind};
 
 /// The buttons.
-pub(super) const ENTRIES: [ComponentInfo; 3] = [
+pub(super) const ENTRIES: [ComponentInfo; 4] = [
     ComponentInfo {
         id: "make",
         group: Group::Action,
         shows: "A button that starts an agent, written `action: <agent id>`. It sits above the \
                 panel, says the agent's name, and works on the picked item of a kind the agent \
-                makes a piece of.",
+                makes a piece of. Beside it, it says how its work goes and, when it has none \
+                going, where the agent stands: working on another task, waiting for you, or \
+                how its last task ended.",
         takes: &[],
         use_for: "An agent whose work is not one shown piece: one that works on a whole item, \
                   or on the project.",
@@ -62,5 +64,20 @@ pub(super) const ENTRIES: [ComponentInfo; 3] = [
         options: &[],
         edits: false,
         draws: "ctl.create",
+    },
+    ComponentInfo {
+        id: "duplicate",
+        group: Group::Action,
+        shows: "Duplicate, in the menu of each row of a table and each card of a gallery (a \
+                right click): a new item like that one, with its values, its files and its \
+                links, picked once it is made. No agent runs.",
+        takes: &[],
+        use_for: "Nothing to write: it comes with each table and gallery.",
+        not_for: "Making an item from nothing (new), or making its content, which is an agent's \
+                  work (make).",
+        empty: "A list with no items has no row to duplicate.",
+        options: &[],
+        edits: false,
+        draws: "ctl.copy",
     },
 ];

@@ -260,6 +260,7 @@ areas:
 const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
 title: Storyboard
 description: Pick a beat, write it, board its shots.
+arranged: 2
 layout:
   split:
     a:
@@ -310,6 +311,7 @@ header:
         item: $frame
         label: Generate picture
         prompt: "Work on {{item.id}}."
+        status: true
         tip: Frame artist
 components:
   - slot: beat_list
@@ -327,6 +329,9 @@ components:
         into: beat
       - pack: ctl.create
         kind: beat
+        select: beat
+      - pack: ctl.copy
+        rows: true
         select: beat
   - slot: beat_form
     component: view.field_grid
@@ -379,6 +384,11 @@ components:
         kind: frame
         links:
           beat: $beat
+        select: frame
+      - pack: ctl.arrange
+        field: order
+      - pack: ctl.copy
+        rows: true
         select: frame
   - slot: frame_image
     component: view.image_canvas
@@ -630,6 +640,37 @@ fn the_storyboard_compiles_to_its_spec() {
 }
 
 #[test]
+fn a_compiled_panel_says_which_compiler_made_it() {
+    // Every panel this compiler makes carries its revision, and is no
+    // older than itself.
+    let spec = compiled(&arrangement(STORYBOARD), &storyboard());
+    assert_eq!(spec.arranged, Some(REVISION));
+    assert!(!outdated(&spec));
+    // One an earlier compiler made can be compiled again: one that says
+    // an older revision, and one from before revisions were kept, which
+    // says none.
+    let mut older = spec.clone();
+    older.arranged = Some(REVISION - 1);
+    assert!(outdated(&older));
+    older.arranged = None;
+    assert!(outdated(&older));
+    // A newer build's panel is not this one's to update.
+    older.arranged = Some(REVISION + 1);
+    assert!(!outdated(&older));
+    // The revision is kept with the panel and read back, and a panel
+    // written by hand, which says none, reads as it always did.
+    let yaml = to_canonical_yaml(&spec);
+    assert!(
+        yaml.contains(&format!("\narranged: {REVISION}\n")),
+        "{yaml}"
+    );
+    assert_eq!(parse_panel(&yaml).unwrap().arranged, Some(REVISION));
+    let by_hand = parse_panel("panel_id: p\ntitle: P\nlayout: a\n").unwrap();
+    assert_eq!(by_hand.arranged, None);
+    assert!(!to_canonical_yaml(&by_hand).contains("arranged"));
+}
+
+#[test]
 fn every_example_compiles_and_validates() {
     for (arrangement, model) in examples() {
         compiled(&arrangement, &model);
@@ -662,32 +703,23 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         serde_json::to_value(&sheet.bind).unwrap(),
         json!({"item": "$sprite", "asset": "sheet"})
     );
-    assert_eq!(packs(sheet), ["ctl.transport", "ctl.invoke"]);
-    // An animated picture is two things to look at: the sheet as it is,
-    // under what the piece is called, over its frames played. The button
-    // that makes it is under both.
-    let raw = part(&spec, "sprite_sheet_sheet");
-    assert_eq!(raw.component.as_deref(), Some("view.image_canvas"));
-    assert_eq!(raw.bind, sheet.bind);
-    assert_eq!(packs(raw), ["ctl.navigate"]);
+    // An animated picture is two things to look at, in one component:
+    // the sheet as it is over its frames played, under what the piece is
+    // called, zoomed and played by the one part. The button that makes it
+    // is under both.
     assert_eq!(
-        raw.props,
-        *json!({"section": "next", "section_label": "Sheet"})
-            .as_object()
-            .unwrap()
+        packs(sheet),
+        ["ctl.transport", "ctl.navigate", "ctl.invoke"]
     );
     assert_eq!(
         sheet.props,
-        *json!({"section": "next"}).as_object().unwrap()
+        *json!({"show": "both", "section": "next", "section_label": "Sheet"})
+            .as_object()
+            .unwrap()
     );
-    let slots = spec.layout.slots();
-    let at = |slot: &str| slots.iter().position(|known| *known == slot);
+    assert!(!spec.layout.slots().contains(&"sprite_sheet_sheet"));
     assert_eq!(
-        at("sprite_sheet_sheet").map(|at| at + 1),
-        at("sprite_sheet")
-    );
-    assert_eq!(
-        sheet.controllers[1].params,
+        sheet.controllers[2].params,
         *json!({
             "agent": "sprite-artist",
             "item": "$sprite",
@@ -726,9 +758,9 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
         json!(["tileset", "hard"])
     );
 
-    // A tile sheet is its tiles: the picked set's own gallery.
+    // A tile sheet is its named tiles, in the view that cuts it.
     let tiles = part(&spec, "tileset_sheet");
-    assert_eq!(tiles.component.as_deref(), Some("view.gallery"));
+    assert_eq!(tiles.component.as_deref(), Some("view.tile_set"));
     assert_eq!(
         serde_json::to_value(&tiles.bind).unwrap(),
         json!({"item": "$tileset", "asset": "sheet"})
@@ -759,6 +791,7 @@ fn a_game_shows_its_animation_its_map_and_its_tiles() {
                 "prompt": "Work on {{item.title}}.",
                 "label": "Generate map",
                 "tip": "Level designer",
+                "status": true,
             }),
         ]
     );
@@ -1030,7 +1063,7 @@ fn a_list_picks_only_when_something_follows_its_pick() {
         &arrangement("{id: a, title: A, areas: [{list: beat}]}"),
         &model,
     );
-    assert_eq!(packs(part(&alone, "beat_list")), ["ctl.create"]);
+    assert_eq!(packs(part(&alone, "beat_list")), ["ctl.create", "ctl.copy"]);
     // A button that works on the picked frame follows it.
     let worked = compiled(
         &arrangement("{id: a, title: A, areas: [{list: frame}, {action: frame-artist}]}"),
@@ -1038,7 +1071,7 @@ fn a_list_picks_only_when_something_follows_its_pick() {
     );
     assert_eq!(
         packs(part(&worked, "frame_list")),
-        ["ctl.select", "ctl.create"]
+        ["ctl.select", "ctl.create", "ctl.arrange", "ctl.copy"]
     );
     // An item with no list of its kind is the first one.
     let item = compiled(
@@ -1049,6 +1082,79 @@ fn a_list_picks_only_when_something_follows_its_pick() {
         item.selections["frame"].default,
         crate::spec::SelectionDefault::First
     );
+}
+
+#[test]
+fn rows_drag_into_order_only_when_the_kind_keeps_one() {
+    let model = storyboard();
+    let listed = |model: &ArrangeModel, kind: &str, way: &str| {
+        let yaml =
+            format!("{{id: a, title: A, areas: [{{list: {kind}, as: {way}}}, {{item: {kind}}}]}}");
+        let spec = compiled(&arrangement(&yaml), model);
+        part(&spec, &format!("{kind}_list")).clone()
+    };
+    // A frame has a number named `order`: its table and its gallery drag,
+    // and what the drag writes is that piece.
+    for way in ["table", "gallery"] {
+        let frames = listed(&model, "frame", way);
+        assert_eq!(
+            packs(&frames),
+            ["ctl.select", "ctl.create", "ctl.arrange", "ctl.copy"],
+            "{way}"
+        );
+        assert_eq!(
+            frames.controllers[2].to_value(),
+            json!({"pack": "ctl.arrange", "field": "order"})
+        );
+    }
+    // A beat has none: nothing to drag by, so no drag.
+    for way in ["table", "gallery"] {
+        let beats = listed(&model, "beat", way);
+        assert_eq!(packs(&beats), ["ctl.select", "ctl.create", "ctl.copy"]);
+    }
+    // A piece named `order` that is no number, or a link, keeps no place.
+    let mut worded = storyboard();
+    worded.kinds[1].pieces[3] = text("order");
+    assert!(!packs(&listed(&worded, "frame", "table")).contains(&"ctl.arrange"));
+    let mut linked = storyboard();
+    linked.kinds[1].pieces[3] = link("order", "beat", false);
+    assert!(!packs(&listed(&linked, "frame", "table")).contains(&"ctl.arrange"));
+    // A tree, a timeline and a graph place their items by something else.
+    for way in ["tree", "timeline", "graph"] {
+        assert_eq!(
+            packs(&listed(&model, "frame", way)),
+            ["ctl.select", "ctl.create"],
+            "{way}"
+        );
+    }
+}
+
+#[test]
+fn each_row_of_a_table_or_a_gallery_offers_to_duplicate_its_item() {
+    let model = storyboard();
+    // Two lists of one kind each have their rows' menu, and the panel
+    // still passes its check: a row's menu is no second button.
+    let spec = compiled(
+        &arrangement(
+            "{id: a, title: A, layout: tabs, areas: [{list: beat}, {list: beat, as: gallery}, \
+             {item: beat}]}",
+        ),
+        &model,
+    );
+    for slot in ["beat_list", "beat_list_2"] {
+        let copy = part(&spec, slot).controllers.last().unwrap();
+        assert_eq!(
+            copy.to_value(),
+            json!({"pack": "ctl.copy", "rows": true, "select": "beat"}),
+            "{slot}"
+        );
+    }
+    // It names no selection to read, so it alone keeps no list picking.
+    let alone = compiled(
+        &arrangement("{id: a, title: A, areas: [{list: beat}]}"),
+        &model,
+    );
+    assert!(!packs(part(&alone, "beat_list")).contains(&"ctl.select"));
 }
 
 #[test]
@@ -1108,7 +1214,7 @@ fn a_list_of_a_picked_item_lists_what_points_at_it_and_links_what_it_makes() {
     // The list follows the picked beat, so the beats' list picks.
     assert_eq!(
         packs(part(&spec, "beat_list")),
-        ["ctl.select", "ctl.create"]
+        ["ctl.select", "ctl.create", "ctl.copy"]
     );
     // A kind may point at its own: the beats under the picked one.
     let mut nested = storyboard();
@@ -1329,7 +1435,9 @@ fn an_agent_gets_one_button_for_each_piece_it_makes() {
     );
     assert_eq!(packs(part(&spec, "frame_image_2")), ["ctl.navigate"]);
     // A button above the panel works on the picked item of the first kind
-    // its agent makes a piece of that the panel shows, or on none.
+    // its agent makes a piece of that the panel shows, or on none, and
+    // says where its agent stands. A piece's own button says only how its
+    // own work goes.
     let header: Vec<Value> = spec
         .header
         .iter()
@@ -1345,12 +1453,14 @@ fn an_agent_gets_one_button_for_each_piece_it_makes() {
                 "prompt": "Work on {{item.id}}.",
                 "label": "Generate picture",
                 "tip": "Director",
+                "status": true,
             }),
             json!({
                 "pack": "ctl.invoke",
                 "agent": "screenwriter",
                 "prompt": "Start your work on this project.",
                 "label": "Screenwriter",
+                "status": true,
             }),
         ]
     );
@@ -1448,7 +1558,7 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     for (id, shows) in [
         ("image", "view.image_canvas"),
         ("image.frames", "view.animation"),
-        ("image.tiles", "view.gallery"),
+        ("image.tiles", "view.tile_set"),
         ("grid", "view.tile_grid"),
         ("audio", "view.image_canvas"),
         ("video", "view.image_canvas"),
@@ -1467,7 +1577,7 @@ fn each_component_a_piece_may_choose_draws_what_can_show_it() {
     // one that is no picture is a file.
     assert_eq!(
         view(&file("sheet", &["image/png"], "tile_sheet@1")),
-        "view.gallery"
+        "view.tile_set"
     );
     let json_file = |contract: &str| file("made", &["application/json"], contract);
     assert_eq!(view(&json_file("tile_map@1")), "view.tile_grid");
@@ -1570,6 +1680,37 @@ fn a_piece_s_options_reach_its_view_only_as_props_it_takes() {
     );
     model.kinds[1].pieces[0] = told;
     assert_eq!(label(&model), json!("Sample pack"));
+}
+
+#[test]
+fn a_picture_cut_into_frames_shows_what_its_piece_chose_of_it() {
+    // Told nothing, its sheet over its frames played; told, the one it
+    // says, in the same one part.
+    let mut model = game();
+    let shows = |model: &ArrangeModel| {
+        let spec = compiled(&automatic(&model.kinds[0], model), model);
+        let part = part(&spec, "sprite_sheet");
+        assert_eq!(part.component.as_deref(), Some("view.animation"));
+        part.props["show"].clone()
+    };
+    assert_eq!(shows(&model), json!("both"));
+    for show in ["play", "sheet", "both"] {
+        let sheet = model.kinds[0].pieces[1].clone();
+        let chosen = shown_by(sheet, "image.frames", json!({"show": show}));
+        assert_eq!(check(&chosen.data, chosen.shown.as_ref().unwrap()), Ok(()));
+        model.kinds[0].pieces[1] = chosen;
+        assert_eq!(shows(&model), json!(show));
+    }
+    // Anything else is refused where it is chosen, with what it may be.
+    let sheet = model.kinds[0].pieces[1].clone();
+    let odd = shown_by(sheet, "image.frames", json!({"show": "strip"}));
+    assert_eq!(
+        check(&odd.data, odd.shown.as_ref().unwrap()).unwrap_err(),
+        "image.frames's show is one of: play, sheet, both"
+    );
+    // And never reaches the view, which shows both.
+    model.kinds[0].pieces[1] = odd;
+    assert_eq!(shows(&model), json!("both"));
 }
 
 #[test]
@@ -1866,9 +2007,13 @@ fn the_parts_of_an_items_area_say_so_and_the_item_is_named_once() {
         .collect();
     views.sort_unstable();
     views.dedup();
+    // So does the gallery, which a tile sheet was compiled to once: a
+    // panel kept from then still reads.
     let mut sectioned = crate::catalog::SECTIONED.to_vec();
+    sectioned.retain(|view| *view != "view.gallery");
     sectioned.sort_unstable();
     assert_eq!(views, sectioned);
+    assert_eq!(crate::catalog::SECTIONED.len(), sectioned.len() + 1);
     for view in views {
         let props = &catalog.component(view).unwrap().props["properties"];
         for prop in ["section", "section_title", "section_label"] {
@@ -2022,7 +2167,6 @@ fn a_file_s_spec_values_follow_it_in_its_contract_s_order() {
             "character_form",
             "character_reference",
             "character_form_2",
-            "character_sprite_sheet",
             "character_sprite",
             "character_form_3"
         ]
@@ -2061,12 +2205,7 @@ fn a_file_s_spec_values_follow_it_in_its_contract_s_order() {
     );
     assert_eq!(
         told.layout.slots(),
-        [
-            "character_form",
-            "character_sprite_sheet",
-            "character_sprite",
-            "character_form_2"
-        ]
+        ["character_form", "character_sprite", "character_form_2"]
     );
 }
 

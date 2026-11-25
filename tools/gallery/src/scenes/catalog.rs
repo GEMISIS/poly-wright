@@ -9,17 +9,19 @@
 //! | `view-field-grid-unset-cells` | `view.field_grid` (rows leaving a number, a number with a default and a tick box unset) | `ctl.field_edit` |
 //! | `view-field-grid-where` | `view.field_grid` (links that take only some items: none held, two, one flagged) | `ctl.field_edit` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
-//! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
+//! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange`, `ctl.copy` (in each row's menu) |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
 //! | `view-table-unnamed` | `view.table` (themes led by a name none holds; defaults for unset fields) | — |
 //! | `view-table-files` | `view.table` (the project's files: path and size) | — |
-//! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
+//! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange`, `ctl.copy` (in each card's menu) |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
 //! | `view-text-doc-formats` | `view.text_doc` (a screenplay, Markdown and plain text, each headed by its field) | — |
 //! | `view-text-doc-empty` | `view.text_doc` (the same three with nothing written: the hint to write by, and the empty page) | `ctl.text_edit` |
 //! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
 //! | `view-sprite-sheet` | `view.sprite_sheet` | `ctl.transport` |
 //! | `view-animation` | `view.animation` | `ctl.transport` |
+//! | `view-animation-whole` | `view.animation` (`show: both`: a sprite's sheet over its frames played, as `image.frames` compiles) | `ctl.transport`, `ctl.navigate` |
+//! | `view-tile-set` | `view.tile_set` (a tile set's named tiles; beside it, a set whose sheet isn't made) | — |
 //! | `view-tile-grid` | `view.tile_grid` | `ctl.tile_paint`, `ctl.navigate` |
 //! | `view-lanes` | `view.lanes` | `ctl.arrange`, `ctl.select_region`, `ctl.transport` |
 //! | `view-graph` | `view.graph` | `ctl.navigate`, `ctl.select` |
@@ -34,6 +36,8 @@
 //! | `view-web` | `view.web` | `ctl.web_bridge` |
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
+//! | `panel-can-update` | `view.table` in a panel an older build compiled from its arrangement: the notice that it can be updated, with its one button | — |
+//! | `make-status` | `view.table` under an agent's button that says where its agent stands (`status: true`, as an arrangement's `action` area compiles): working on a task the button did not start | `ctl.invoke` (header), `ctl.select` |
 //! | `view-gallery-tiles` | `view.gallery` (one tile set's sheet, as its tiles) | — |
 //! | `view-gallery-items` | `view.gallery` (tile sets as a list: one card each, the sheet whole over its name) | — |
 //! | `view-file` | `view.file` (a text file, a PDF, a file not made yet) | — |
@@ -142,6 +146,58 @@ fields:
             "    controllers: [ctl.field_edit]\n",
         );
         kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// A panel compiled from its arrangement by an older build, as the
+/// worker lists it: it says it can be updated, and does nothing until its
+/// button is pressed.
+fn can_update() -> Scene {
+    Scene::script("panel-can-update", |stage| {
+        use polywright_core::worker::{HostedPanel, PanelEvent};
+        let yaml = single(
+            "assets-older",
+            "Brand assets",
+            "view.table",
+            "{ items: [brand_asset] }",
+            "    props: { columns: [title] }\n",
+        );
+        kit::open(stage, studio::model(), &[&yaml]);
+        let older = HostedPanel {
+            can_update: true,
+            ..studio::model().hosted(&yaml)
+        };
+        stage.emit(polywright_core::Event::Panel(PanelEvent::Listed(vec![older])));
+    })
+}
+
+/// An agent's button above a list, as an arrangement's `action` area
+/// compiles it, while the agent works on a task started elsewhere: the
+/// button says so beside it, with no status view on the panel.
+fn make_status() -> Scene {
+    Scene::script("make-status", |stage| {
+        let model = studio::model();
+        let yaml = "panel_id: assets-made\ntitle: \"Brand assets\"\nlayout: { single: list }\nselections:\n  asset: { kind: brand_asset, default: first }\nheader:\n  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, prompt: \"Work on {{item.title}}.\", label: Generate picture, tip: Brand Asset Maker, status: true }]\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [brand_asset] }\n    props: { columns: [title] }\n    controllers: [{ pack: ctl.select, into: asset }]\n";
+        kit::open(stage, model, &[yaml]);
+        let working = crate::fixtures::task(
+            "t1",
+            "Draw the spring banner",
+            "brand-asset-maker",
+            polywright_core::TaskStatus::Running { stage: None },
+            2,
+        );
+        stage.emit(polywright_core::Event::Tasks(vec![working]));
+    })
+}
+
+/// A tile set as its named tiles, and beside it a set whose sheet isn't
+/// made yet: the empty state of `image.tiles`.
+fn tile_sets() -> Scene {
+    Scene::script("view-tile-set", |stage| {
+        let model = studio::model();
+        model.create("tile-set", "dunes", json!({"name": "Dunes"}));
+        let yaml = "panel_id: tile-sets-cut\ntitle: \"Tile sets\"\nlayout: { split: { direction: horizontal, a: beach, b: dunes } }\ncomponents:\n  - slot: beach\n    component: view.tile_set\n    bind: { item: tile-set/beach, asset: sheet }\n  - slot: dunes\n    component: view.tile_set\n    bind: { item: tile-set/dunes, asset: sheet }\n";
+        kit::open(stage, model, &[yaml]);
     })
 }
 
@@ -357,7 +413,7 @@ pub fn scenes() -> Vec<Scene> {
         ),
         scene(
             "view-table-long",
-            "panel_id: issues\ntitle: \"Issues\"\nlayout: { single: list }\nselections:\n  issue: { kind: issue, cardinality: one, default: first }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [issue] }\n    props: { columns: [title, status, owner, points] }\n    controllers: [{ pack: ctl.select, into: issue }, ctl.arrange]\n".to_owned(),
+            "panel_id: issues\ntitle: \"Issues\"\nlayout: { single: list }\nselections:\n  issue: { kind: issue, cardinality: one, default: first }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [issue] }\n    props: { columns: [title, status, owner, points] }\n    controllers: [{ pack: ctl.select, into: issue }, ctl.arrange, { pack: ctl.copy, rows: true, select: issue }]\n".to_owned(),
         ),
         scene(
             "view-table-caption",
@@ -375,7 +431,7 @@ pub fn scenes() -> Vec<Scene> {
                 "Brand gallery",
                 "view.gallery",
                 "{ items: [brand_asset] }",
-                "    props: { asset: content, caption: title }\n    controllers: [ctl.arrange]\n",
+                "    props: { asset: content, caption: title }\n    controllers: [ctl.arrange, { pack: ctl.copy, rows: true }]\n",
             ),
         ),
         scene(
@@ -414,6 +470,19 @@ pub fn scenes() -> Vec<Scene> {
                 "    props: { fps: 8 }\n    controllers: [ctl.transport]\n",
             ),
         ),
+        scene(
+            "view-animation-whole",
+            single(
+                "slime-whole",
+                "Slime",
+                "view.animation",
+                "{ item: sprite/slime, asset: sprite }",
+                "    props: { show: both }\n    controllers: [ctl.transport, ctl.navigate]\n",
+            ),
+        ),
+        tile_sets(),
+        make_status(),
+        can_update(),
         scene(
             "view-tile-grid",
             single(

@@ -27,6 +27,7 @@ use crate::view::{
     ComponentState, Props, ViewComponent, ViewCx, ViewHost, ViewNeeds, ViewResponse,
 };
 
+mod arranged_lists;
 mod chart_fit;
 pub(crate) mod contracts;
 mod diagram_height;

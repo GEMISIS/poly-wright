@@ -17,9 +17,10 @@ const KEPT_FOR_OLD_FILES: [&str; 4] = [
 ];
 
 /// The packs a described component carries as part of how it behaves
-/// (picking, panning, playing, editing in place): compiling attaches them,
+/// (picking, dragging into order, panning, playing, editing in place): compiling attaches them,
 /// and nobody chooses them.
-const BEHAVIOURS: [&str; 5] = [
+const BEHAVIOURS: [&str; 6] = [
+    "ctl.arrange",
     "ctl.field_edit",
     "ctl.navigate",
     "ctl.select",
@@ -30,10 +31,8 @@ const BEHAVIOURS: [&str; 5] = [
 /// The packs this crate still has that no arrangement compiles to: an old
 /// panel file may name them. A pack leaves this list when a component is
 /// described for it, or carries it.
-const PACKS_FOR_OLD_FILES: [&str; 6] = [
+const PACKS_FOR_OLD_FILES: [&str; 4] = [
     "ctl.annotate",
-    "ctl.arrange",
-    "ctl.copy",
     "ctl.pixel_edit",
     "ctl.select_region",
     "ctl.tile_paint",
@@ -48,7 +47,7 @@ fn an_empty_registry_draws_nothing_and_a_builtin_one_draws_this_crates_views_and
     let builtin = Registry::builtin();
     assert_eq!(builtin.view("view.table").unwrap().id(), "view.table");
     assert_eq!(builtin.pack("ctl.select").unwrap().id(), "ctl.select");
-    assert_eq!(builtin.view_ids().len(), 23);
+    assert_eq!(builtin.view_ids().len(), 24);
     assert_eq!(builtin.pack_ids().len(), 14);
 }
 
