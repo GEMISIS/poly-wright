@@ -16,20 +16,23 @@ pub mod agent;
 pub mod backend;
 pub mod credentials;
 pub mod fake;
+pub mod inputs;
 pub mod reasoner;
 pub mod tools;
 
 pub use agent::{AgentCatalog, AgentDefinition, ShippedBlueprint, SpecialistDefinition, VERSION};
 pub use backend::{
-    AttachmentContent, Backend, BackendError, BlueprintAgent, BlueprintRef, InstalledBlueprint,
-    Interaction, InteractionAnswer, InteractionKind, McpServer, MimeRows, Parameters, Providers,
-    RunFile, RunPart, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    AttachmentContent, Backend, BackendError, BlueprintAgent, BlueprintRef, ChildOutputs,
+    InstalledBlueprint, Interaction, InteractionAnswer, InteractionKind, McpServer, MimeRows,
+    Parameters, Providers, RunAnswer, RunArtifact, RunFile, RunOutputs, RunPart, RunStanding,
+    StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput, by_work_item,
     github_server,
 };
 pub use credentials::{
     CredentialError, CredentialProvider, ProviderSecret, ProviderSecrets, RoutingDefaults,
     SlowRead, own_only_key,
 };
+pub use inputs::{InputValue, Real, TaskInput, place_listed_files};
 pub use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderCredential};
 pub use reasoner::{
     BlobSource, CancelToken, FetchBlob, NOT_CONNECTED, Reasoner, ReasonerError, StopReason,

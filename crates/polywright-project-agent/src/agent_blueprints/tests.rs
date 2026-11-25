@@ -255,6 +255,7 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
         },
     );
     let request = TaskRequest {
+        inputs: Vec::new(),
         task: task.clone(),
         specialist: "coder".to_string(),
         title: "Code".to_string(),

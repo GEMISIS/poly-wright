@@ -22,6 +22,7 @@ fn config() -> LeviathConfig {
 
 fn request(task: &str) -> TaskRequest {
     TaskRequest {
+        inputs: Vec::new(),
         task: TaskId(task.into()),
         specialist: "coder".into(),
         title: "Add a button".into(),
@@ -1179,5 +1180,76 @@ async fn a_sub_agent_s_question_is_answered_on_the_sub_agent_s_run() {
         sent[0].variables["request"],
         json!({ "interactionId": "r2-ask-1", "answer": { "choice": 1 } })
     );
+    backend.shutdown().await;
+}
+
+/// An installed blueprint started with typed inputs sends each as its type
+/// is written, by the blueprint's name, with the files its values name.
+#[tokio::test]
+async fn an_installed_blueprint_starts_with_typed_inputs_and_its_files() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock
+        .on("PolywrightSpawn", spawned("r1"))
+        .on("PolywrightRun", run_reply(run("r1", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Drawn"));
+    let (sink, events) = recorder();
+    let mut req = crate::inputs::tests::typed_request();
+    req.task = TaskId("t1".into());
+    backend.start(req, sink).await.expect("started");
+    wait_finished(&events).await;
+    let sent = &rig.mock.requests("PolywrightSpawn")[0].variables["request"];
+    assert_eq!(
+        sent["source"],
+        json!({ "blueprint": { "name": "frame-artist", "digest": "d1" } })
+    );
+    let value = |name: &str| {
+        let inputs = sent["inputs"].as_array().expect("inputs");
+        let entry = inputs.iter().find(|input| input["name"] == name);
+        entry.expect("sent")["value"].clone()
+    };
+    assert_eq!(value("style"), json!({ "text": "ink" }));
+    assert_eq!(
+        value("spec"),
+        json!({ "record": [
+            { "name": "scale", "value": { "float": 0.5 } },
+            { "name": "tile", "value": { "bool": false } },
+            { "name": "width", "value": { "int": 1920 } },
+        ] })
+    );
+    assert_eq!(
+        value("tags"),
+        json!({ "list": [{ "text": "night" }, { "text": "rain" }] })
+    );
+    assert_eq!(value("key_pose"), json!({ "text": "key.png" }));
+    assert_eq!(
+        value("references"),
+        json!({ "list": [{ "text": "mira.png" }, { "text": "tor.png" }] })
+    );
+    assert_eq!(value("sheet"), json!({ "text": "art/sheet.png" }));
+    let attached: Vec<&str> = sent["attachments"]
+        .as_array()
+        .expect("attachments")
+        .iter()
+        .filter_map(|file| file["name"].as_str())
+        .collect();
+    assert_eq!(attached, ["key.png", "mira.png", "tor.png"]);
+    backend.shutdown().await;
+}
+
+/// A typed input the request cannot carry refuses the start before
+/// anything is sent, as a refusal that proves no run started.
+#[tokio::test]
+async fn a_typed_input_naming_a_file_that_is_not_attached_starts_nothing() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    let (sink, _events) = recorder();
+    let mut req = crate::inputs::tests::typed_request();
+    req.attachments.clear();
+    let refused = backend.start(req, sink).await.expect_err("refused");
+    assert!(refused.refused_start(), "{refused:?}");
+    assert!(rig.mock.requests("PolywrightSpawn").is_empty());
     backend.shutdown().await;
 }

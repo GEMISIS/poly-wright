@@ -6,7 +6,9 @@ use std::path::Path;
 
 use leviath_runtime::resolve::{ResolveMode, resolve};
 use leviath_runtime::spec::env::Caller;
-use polywright_backend::{AgentCatalog, SpecialistDefinition, TaskAttachment};
+use polywright_backend::{
+    AgentCatalog, InputValue, SpecialistDefinition, TaskAttachment, place_listed_files,
+};
 use polywright_core::TaskId;
 use serde_json::json;
 
@@ -75,6 +77,7 @@ fn launch(definition: &SpecialistDefinition, dispatched: bool, workdir: &Path) -
         false => Vec::new(),
     };
     TaskRequest {
+        inputs: Vec::new(),
         task: TaskId("task_1".into()),
         specialist: definition.id.clone(),
         title: "Check the graph".into(),
@@ -602,4 +605,139 @@ async fn inline_code_is_checked_and_attachments_are_typed() {
         refusal.contains("stages.work.hooks.on_stage_enter"),
         "{refusal}"
     );
+}
+
+/// A graph Leviath reads that declares an input of each type a hooked
+/// agent is given, each bound to a region that takes it.
+fn typed_graph() -> Value {
+    let pinned = |name: &str, accepts: &[&str]| {
+        json!({"name": name, "kind": "pinned", "budget": "5%", "volatility": "stable",
+               "accepts": accepts})
+    };
+    let mut graph = graph_with("items", &["read_file"], &[]);
+    graph["layout"]["regions"] = json!([
+        pinned("task", &["text/*"]),
+        pinned("brief", &["text/*"]),
+        pinned("pose", &["image/*"]),
+        pinned("references", &["image/*"]),
+        {"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 10, "eviction": {"bulk": 2}}, "budget": "20%"}
+    ]);
+    let brief = json!([{"region": "brief"}]);
+    graph["inputs"] = json!([
+        {"name": "task", "type": "text", "required": true, "binds": [{"region": "task"}]},
+        {"name": "style", "type": {"kind": "choice", "options": ["flat", "ink"]}, "binds": brief},
+        {"name": "spec", "type": {"kind": "record", "fields": [
+            {"name": "width", "type": {"kind": "int", "min": 1}},
+            {"name": "scale", "type": "float"},
+            {"name": "tile", "type": "bool"}
+        ]}, "binds": brief},
+        {"name": "tags", "type": {"kind": "list", "item": "text"}, "binds": brief},
+        {"name": "key_pose", "type": {"kind": "file", "accepts": ["image/*"]}, "binds": [{"region": "pose"}]},
+        {"name": "references", "type": {"kind": "list", "item": {"kind": "file", "accepts": ["image/*"]}}, "binds": [{"region": "references"}]},
+        {"name": "sheet", "type": {"kind": "path", "names": "file", "must_exist": true}, "binds": brief}
+    ]);
+    graph
+}
+
+/// A PNG, as far as its type goes.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+/// A launch of [`typed_graph`] in `workdir` with a value of every type,
+/// its files in the workdir.
+fn typed_launch(graph: &Value, workdir: &Path) -> TaskRequest {
+    std::fs::create_dir_all(workdir.join("art")).unwrap();
+    for name in ["key.png", "mira.png", "tor.png", "sheet.png"] {
+        std::fs::write(workdir.join("art").join(name), PNG).unwrap();
+    }
+    let typed = crate::inputs::tests::typed_request();
+    TaskRequest {
+        context: Vec::new(),
+        blueprint: None,
+        attachments: typed.attachments,
+        inputs: typed.inputs,
+        ..own_launch(graph, workdir)
+    }
+}
+
+/// Every typed value reaches Leviath's resolver as the daemon's GraphQL
+/// door would read it, and the real resolver takes the whole launch: the
+/// choice among its options, the record field by field, the files by
+/// their attachments, the path in the workdir.
+#[tokio::test]
+async fn a_typed_launch_is_read_back_value_by_value_and_resolves() {
+    let workdir = tempfile::tempdir().unwrap();
+    let graph = typed_graph();
+    let request = typed_launch(&graph, workdir.path());
+    let spawn = offline_request(&request, &graph, "w1", "k1").unwrap();
+    let text = |text: &str| RawInput::Text(text.to_string());
+    let expected = BTreeMap::from([
+        (
+            "task".to_string(),
+            text("Check the graph\n\nResolve every stage."),
+        ),
+        ("style".to_string(), text("ink")),
+        (
+            "spec".to_string(),
+            RawInput::Record(BTreeMap::from([
+                ("width".to_string(), RawInput::Int(1920)),
+                ("scale".to_string(), RawInput::Float(0.5)),
+                ("tile".to_string(), RawInput::Bool(false)),
+            ])),
+        ),
+        (
+            "tags".to_string(),
+            RawInput::List(vec![text("night"), text("rain")]),
+        ),
+        ("key_pose".to_string(), text("key.png")),
+        (
+            "references".to_string(),
+            RawInput::List(vec![text("mira.png"), text("tor.png")]),
+        ),
+        ("sheet".to_string(), text("art/sheet.png")),
+    ]);
+    assert_eq!(spawn.inputs, expected);
+    let env = OfflineEnv::new(workdir.path());
+    assert_eq!(check_launch(&request, &graph, &env).await, Ok(()));
+    // Leviath holds each value to its declared type: an option the choice
+    // does not list, and a path that leaves the workdir.
+    let mut wrong = request.clone();
+    wrong.inputs[0].value = InputValue::Choice("oil".to_string());
+    let refusal = check_launch(&wrong, &graph, &env).await.unwrap_err();
+    assert!(refusal.contains("inputs.style"), "{refusal}");
+    let mut wrong = request.clone();
+    wrong.inputs[5].value = InputValue::Path("../sheet.png".to_string());
+    let refusal = check_launch(&wrong, &graph, &env).await.unwrap_err();
+    assert!(refusal.contains("inputs.sheet"), "{refusal}");
+}
+
+/// Leviath places a file named in a list where the file's own attachment
+/// says, not in the region its input binds: left to itself it lands in the
+/// task region, which here takes no picture. Sent to its input's region
+/// ([`place_listed_files`]), the launch resolves.
+#[tokio::test]
+async fn a_listed_file_needs_its_own_region_and_gets_its_input_s() {
+    let workdir = tempfile::tempdir().unwrap();
+    let graph = typed_graph();
+    let env = OfflineEnv::new(workdir.path());
+    let mut request = typed_launch(&graph, workdir.path());
+    for attachment in &mut request.attachments {
+        attachment.region = None;
+    }
+    let refusal = check_launch(&request, &graph, &env).await.unwrap_err();
+    assert!(refusal.contains("attachments[1].region"), "{refusal}");
+    assert!(refusal.contains("attachments[2].region"), "{refusal}");
+    // The file that is an input's whole value is placed by its input.
+    assert!(!refusal.contains("attachments[0]"), "{refusal}");
+    let regions: BTreeMap<String, String> = polywright_core::graph_inputs::typed(&graph)
+        .iter()
+        .filter_map(|input| Some((input.name.clone(), input.region()?.to_string())))
+        .collect();
+    place_listed_files(&request.inputs, &regions, &mut request.attachments);
+    let placed: Vec<Option<&str>> = request
+        .attachments
+        .iter()
+        .map(|attachment| attachment.region.as_deref())
+        .collect();
+    assert_eq!(placed, [None, Some("references"), Some("references")]);
+    assert_eq!(check_launch(&request, &graph, &env).await, Ok(()));
 }

@@ -14,6 +14,7 @@ use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId, ToolCall};
 
 use crate::BoxFuture;
+use crate::inputs::TaskInput;
 
 /// One bounded task for one specialist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,14 @@ pub struct TaskRequest {
     /// sends `graph` inline. `graph` is the graph either way, which the
     /// request's inputs are checked against.
     pub blueprint: Option<BlueprintRef>,
+    /// Typed values for inputs its graph declares, each by the input's
+    /// name, beside the text ones above: how an installed blueprint is
+    /// started with a choice, a record, a list, a file or a path. A file
+    /// value names one of `attachments`. One named `task` is the task's
+    /// input in place of the title and instructions; any other name must
+    /// not also be a `context` block. Empty for a task that sends text
+    /// alone.
+    pub inputs: Vec<TaskInput>,
 }
 
 /// An installed blueprint, by the name it is installed under and the
@@ -439,6 +448,108 @@ pub struct WorkerOutput {
     pub running: bool,
 }
 
+/// One file a run handed back beside its answer: an artifact its output
+/// stage declared, or any other file its submission named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunArtifact {
+    /// The name the run handed it back under, which is the name a
+    /// blueprint declares it by and the key its bytes are fetched by
+    /// ([`RunFile::Artifact`]).
+    pub name: String,
+    /// The mime type the run declared for it.
+    pub mime_type: String,
+    /// Where the run wrote it, relative to its working directory. What the
+    /// run recorded: workers that share a folder can replace each other's
+    /// files, so read the bytes by `name` from the run, never by this.
+    pub path: String,
+    /// Its SHA-256 in lowercase hex, when the backend computed it.
+    pub sha256: Option<String>,
+    /// Its size in bytes, when the backend knows it.
+    pub size: Option<u64>,
+}
+
+/// The answer a run handed back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAnswer {
+    /// The answer itself.
+    pub content: String,
+    /// The stage that submitted it.
+    pub stage: String,
+    /// The format the submission said it is in, such as `json`.
+    pub format: Option<String>,
+    /// Whether the backend cut the stored answer to fit.
+    pub truncated: bool,
+}
+
+/// Where a run stands, as far as reading its outputs goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunStanding {
+    /// Still going: what it handed back so far may be replaced.
+    Running,
+    /// Finished.
+    Done,
+    /// Failed, with what went wrong when the backend says.
+    Failed(Option<String>),
+    /// Stopped from outside.
+    Cancelled,
+}
+
+/// What one run handed back: its answer and its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunOutputs {
+    /// The backend's id for the run.
+    pub run_id: String,
+    /// Where the run stands.
+    pub standing: RunStanding,
+    /// Its answer; `None` when it handed back none.
+    pub answer: Option<RunAnswer>,
+    /// Every file it handed back, by name.
+    pub artifacts: Vec<RunArtifact>,
+    /// The number of the segment the run is in, from 1: a run continued
+    /// after it finished starts a new one.
+    pub segment: u32,
+    /// The names of the files that segment handed back: after a
+    /// continuation, which of `artifacts` are new.
+    pub segment_artifacts: Vec<String>,
+}
+
+impl RunOutputs {
+    /// The file it handed back under `name`.
+    pub fn artifact(&self, name: &str) -> Option<&RunArtifact> {
+        self.artifacts.iter().find(|file| file.name == name)
+    }
+}
+
+/// What one run below another handed back, with where it sits: the run
+/// that started it, and the work item it ran when it is a fan-out worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildOutputs {
+    /// The run that started it.
+    pub parent_id: String,
+    /// The id of the work item it ran, as the fan-out's split named it;
+    /// `None` for a run that is not a fan-out worker.
+    pub work_item: Option<String>,
+    /// The blueprint it runs, by name.
+    pub blueprint: String,
+    /// What it handed back.
+    pub outputs: RunOutputs,
+}
+
+/// The runs among `children` that `parent` started as fan-out workers,
+/// each by the work item it ran. A work item run more than once (a failed
+/// try, then another) is answered by its last run in the order of
+/// `children`, which [`Backend::child_outputs`] gives oldest first.
+pub fn by_work_item<'a>(
+    children: &'a [ChildOutputs],
+    parent: &str,
+) -> BTreeMap<&'a str, &'a ChildOutputs> {
+    children
+        .iter()
+        .filter(|child| child.parent_id == parent)
+        .filter_map(|child| Some((child.work_item.as_deref()?, child)))
+        .collect()
+}
+
 /// How long one stage of a run took, for the logs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StageTime {
@@ -622,6 +733,21 @@ pub trait Backend: Send + Sync {
         &self,
         run_id: String,
     ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>>;
+    /// What the run `run_id` handed back: its answer and the files beside
+    /// it, such as the artifacts its blueprint declares. For any run by
+    /// its id, a task's own or one below it, finished or not. Fetch a
+    /// file's bytes with [`Backend::run_file`] and [`RunFile::Artifact`].
+    fn run_outputs(&self, run_id: String) -> BoxFuture<'_, Result<RunOutputs, BackendError>>;
+    /// What every run below the run `run_id` handed back, at any depth,
+    /// oldest first, each with the run that started it and the work item
+    /// it ran: how a set job reads each worker's file by the item it was
+    /// handed ([`by_work_item`]). A run that handed back nothing is
+    /// listed too, so an item that failed or never answered can be told
+    /// from one that was never run.
+    fn child_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<ChildOutputs>, BackendError>>;
     /// Cancel the run `run_id` itself, such as a fan-out worker whose answer
     /// is already in, rather than a task. Its task goes on.
     fn cancel_run(&self, run_id: String) -> BoxFuture<'_, Result<(), BackendError>>;
@@ -755,6 +881,53 @@ mod tests {
         assert_eq!(github_server(&servers), Some(&servers[2]));
         assert_eq!(github_server(&servers[..2]), None);
         assert_eq!(servers[2].tool("create_issue"), "github__create_issue");
+    }
+
+    #[test]
+    fn workers_are_found_by_the_item_each_ran_under_one_parent() {
+        let child = |run: &str, parent: &str, item: Option<&str>, files: &[&str]| ChildOutputs {
+            parent_id: parent.to_string(),
+            work_item: item.map(str::to_string),
+            blueprint: "polywright-make-sprite".to_string(),
+            outputs: RunOutputs {
+                run_id: run.to_string(),
+                standing: RunStanding::Done,
+                answer: None,
+                artifacts: files
+                    .iter()
+                    .map(|name| RunArtifact {
+                        name: (*name).to_string(),
+                        mime_type: "image/png".to_string(),
+                        path: format!("{name}.png"),
+                        sha256: None,
+                        size: None,
+                    })
+                    .collect(),
+                segment: 1,
+                segment_artifacts: Vec::new(),
+            },
+        };
+        let children = [
+            child("a", "root", Some("walk_1"), &["image"]),
+            child("b", "root", Some("walk_2"), &[]),
+            // Not a worker, and a worker of another fan-out.
+            child("c", "root", None, &["image"]),
+            child("d", "a", Some("walk_1"), &["image"]),
+            // The second item, tried again.
+            child("e", "root", Some("walk_2"), &["image", "mask"]),
+        ];
+        let found: Vec<(&str, &str)> = by_work_item(&children, "root")
+            .into_iter()
+            .map(|(item, child)| (item, child.outputs.run_id.as_str()))
+            .collect();
+        assert_eq!(found, [("walk_1", "a"), ("walk_2", "e")]);
+        assert!(by_work_item(&children, "nobody").is_empty());
+        let outputs = &children[4].outputs;
+        assert_eq!(
+            outputs.artifact("mask").map(|file| file.path.as_str()),
+            Some("mask.png")
+        );
+        assert_eq!(outputs.artifact("video"), None);
     }
 
     #[test]

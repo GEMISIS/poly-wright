@@ -706,7 +706,7 @@ impl TestBackend {
         self.calls()
             .into_iter()
             .filter_map(|call| match call {
-                FakeBackendCall::Start(request) => Some(request),
+                FakeBackendCall::Start(request) => Some(*request),
                 _ => None,
             })
             .collect()
@@ -902,6 +902,18 @@ impl Backend for TestBackend {
         run_id: String,
     ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>> {
         self.inner.worker_outputs(run_id)
+    }
+    fn run_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::RunOutputs, BackendError>> {
+        self.inner.run_outputs(run_id)
+    }
+    fn child_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::ChildOutputs>, BackendError>> {
+        self.inner.child_outputs(run_id)
     }
     fn cancel_run(&self, run_id: String) -> BoxFuture<'_, Result<(), BackendError>> {
         self.inner.cancel_run(run_id)

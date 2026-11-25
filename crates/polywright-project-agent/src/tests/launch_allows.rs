@@ -115,6 +115,7 @@ fn attached(definition: &SpecialistDefinition) -> (Value, Vec<String>) {
 fn launched(definition: &SpecialistDefinition, graph: Value, allow: Vec<String>) -> TaskRequest {
     let allow = crate::launch_allow::launch_allows(&graph, allow, &own_program());
     TaskRequest {
+        inputs: Vec::new(),
         task: TaskId("t".into()),
         specialist: definition.id.clone(),
         title: "Check the launch".into(),

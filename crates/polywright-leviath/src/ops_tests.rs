@@ -39,6 +39,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("mime rows", catalog_ops::MIME_ROWS),
         ("upsert mime row", catalog_ops::UPSERT_MIME_ROW),
         ("workers", crate::workers::WORKERS),
+        ("run outputs", crate::outputs::RUN_OUTPUTS),
+        ("child outputs", crate::outputs::CHILD_OUTPUTS),
         ("blueprints", crate::blueprints::BLUEPRINTS),
         ("create blueprint", crate::blueprints::CREATE_BLUEPRINT),
         ("update blueprint", crate::blueprints::UPDATE_BLUEPRINT),

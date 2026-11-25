@@ -282,6 +282,7 @@ impl Service {
         let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
         let autonomy = crate::policy::for_specialists(&self.preferences());
         let request = TaskRequest {
+            inputs: Vec::new(),
             task: task.clone(),
             specialist: definition.id,
             title: EXPLORE_TITLE.to_string(),

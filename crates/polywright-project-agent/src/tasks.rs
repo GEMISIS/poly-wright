@@ -605,15 +605,13 @@ impl Service {
         self.note_output(&task, &graph);
         let program = crate::context_mcp::own_program();
         let allow = crate::launch_allow::launch_allows(&graph, allow, &program);
-        // What it is handed may add to its constraints for this run alone.
-        let mut constraints = args.constraints;
-        constraints.extend(handed.constraints);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
             title: args.title,
             instructions: args.task,
-            constraints,
+            // What it is handed may add to its constraints for this run alone.
+            constraints: [args.constraints, handed.constraints].concat(),
             acceptance: args.acceptance,
             workdir,
             graph,
@@ -624,6 +622,7 @@ impl Service {
             allow,
             attachments: handed.attachments,
             blueprint: None,
+            inputs: Vec::new(),
         };
         self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
         Ok(task)

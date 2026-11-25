@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BlueprintAgent, BoxFuture, InstalledBlueprint,
-    InteractionAnswer, McpServer, MimeRows, Providers, RunFile, StageTime, TaskAttachment,
-    TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    Backend, BackendError, BackendStatus, BlueprintAgent, BoxFuture, ChildOutputs,
+    InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers, RunFile, RunOutputs,
+    StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
@@ -55,6 +55,7 @@ mod messages;
 #[cfg(feature = "offline-check")]
 pub mod offline;
 mod ops;
+mod outputs;
 mod preference;
 mod preflight;
 mod resolve;
@@ -74,7 +75,7 @@ use crate::watch::{Stream, Watcher, open, read_run};
 
 pub use catalog::WEB_TOOL_NAMES;
 pub use check::{check, check_now};
-pub use inputs::{launch as spawn_launch, spawn_inputs};
+pub use inputs::{input_value, launch as spawn_launch, spawn_inputs};
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{
@@ -853,6 +854,25 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             workers::worker_outputs(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn run_outputs(&self, run_id: String) -> BoxFuture<'_, Result<RunOutputs, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            outputs::run_outputs(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn child_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<ChildOutputs>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            outputs::child_outputs(&live.client, &run_id, timeout).await
         })
     }
 

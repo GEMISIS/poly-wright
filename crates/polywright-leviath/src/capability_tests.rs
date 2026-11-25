@@ -244,6 +244,8 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .map(drop),
     );
     unavailable(backend.run_parts("run_1".into()).await.map(drop));
+    unavailable(backend.run_outputs("run_1".into()).await.map(drop));
+    unavailable(backend.child_outputs("run_1".into()).await.map(drop));
     unavailable(
         backend
             .run_file("run_1".into(), RunFile::Blob("ab".into()))

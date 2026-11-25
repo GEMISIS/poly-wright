@@ -101,6 +101,168 @@ fn a_blueprint_reads_back_as_the_graph_polywright_writes() {
     assert_eq!(type_word("Odd"), "odd");
 }
 
+/// A sprite-sheet maker as Leviath answers it: an input of each type with
+/// its detail, the places their values go, and the files it hands back.
+fn frame_maker() -> Value {
+    let text = json!({ "__typename": "TextInputTypeOutput" });
+    let record = json!({ "__typename": "RecordInputTypeOutput", "fields": [
+        { "name": "id", "required": true, "description": "The frame.", "type": text },
+        { "name": "index", "required": false, "description": null,
+          "type": { "__typename": "IntInputTypeOutput" } },
+        { "name": "poses", "required": false, "description": null,
+          "type": { "__typename": "ListInputTypeOutput", "item": text } },
+    ] });
+    json!({
+        "name": "polywright-make-frames",
+        "digest": "d3",
+        "version": "1",
+        "description": "Draws a sprite sheet's frames.",
+        "entryStageName": null,
+        "inputs": [
+            { "name": "task", "required": true, "description": null, "type": text,
+              "binds": [
+                { "kind": "REGION", "region": "task", "template": null, "stage": null },
+                { "kind": "REGION", "region": "brief", "template": "Draw: {task}",
+                  "stage": null },
+              ] },
+            { "name": "style", "required": false, "description": null,
+              "type": { "__typename": "ChoiceInputTypeOutput", "options": ["flat", "ink"] },
+              "binds": [{ "kind": "OUTPUT_FORMAT", "region": null, "template": null,
+                          "stage": null }] },
+            { "name": "frames", "required": true, "description": "One per frame.",
+              "type": { "__typename": "ListInputTypeOutput", "item": record },
+              "binds": [] },
+            { "name": "references", "required": false, "description": null,
+              "type": { "__typename": "ListInputTypeOutput",
+                        "item": { "__typename": "FileInputTypeOutput",
+                                  "accepts": ["image/*"] } },
+              "binds": [{ "kind": "REGION", "region": "references", "template": null,
+                          "stage": null }] },
+            { "name": "key_pose", "required": false, "description": null,
+              "type": { "__typename": "PathInputTypeOutput", "names": "FILE",
+                        "mustExist": true } },
+            { "name": "model", "required": false, "description": null,
+              "type": { "__typename": "ModelInputTypeOutput" },
+              "binds": [{ "kind": "STAGE_MODEL", "region": null, "template": null,
+                          "stage": "draw" }] },
+        ],
+        "output": { "artifacts": [
+            { "name": "summary", "mimeType": "text/markdown", "required": false,
+              "description": null },
+        ] },
+        "stages": [
+            { "name": "draw", "mode": "FAN_OUT", "description": null,
+              "availableTools": ["fan_out"], "maxIterations": null,
+              "model": { "models": [], "effort": null }, "transitions": [],
+              "output": { "artifacts": [] } },
+            { "name": "report", "mode": "OUTPUT", "description": null,
+              "availableTools": [], "maxIterations": null,
+              "model": { "models": [], "effort": null }, "transitions": [],
+              "output": { "artifacts": [
+                  { "name": "sheet", "mimeType": "image/png", "required": true,
+                    "description": "The whole sheet." },
+              ] } },
+        ],
+    })
+}
+
+#[test]
+fn a_blueprint_s_inputs_and_artifacts_read_back_in_full() {
+    use polywright_core::graph_inputs::{DeclaredArtifact, InputType, artifacts, typed};
+
+    let agent: Agent = serde_json::from_value(frame_maker()).unwrap();
+    let graph = graph(&agent);
+    // Written as a manifest writes them.
+    assert_eq!(
+        graph["inputs"],
+        json!([
+            { "name": "task", "required": true, "description": "",
+              "type": { "kind": "text" },
+              "binds": [{ "region": "task" },
+                        { "region": "brief", "template": "Draw: {task}" }] },
+            { "name": "style", "required": false, "description": "",
+              "type": { "kind": "choice", "options": ["flat", "ink"] },
+              "binds": ["output_format"] },
+            { "name": "frames", "required": true, "description": "One per frame.",
+              "type": { "kind": "list", "item": { "kind": "record", "fields": [
+                  { "name": "id", "required": true, "description": "The frame.",
+                    "type": { "kind": "text" } },
+                  { "name": "index", "required": false, "description": "",
+                    "type": { "kind": "int" } },
+                  { "name": "poses", "required": false, "description": "",
+                    "type": { "kind": "list", "item": { "kind": "text" } } },
+              ] } } },
+            { "name": "references", "required": false, "description": "",
+              "type": { "kind": "list",
+                        "item": { "kind": "file", "accepts": ["image/*"] } },
+              "binds": [{ "region": "references" }] },
+            { "name": "key_pose", "required": false, "description": "",
+              "type": { "kind": "path", "names": "file", "must_exist": true } },
+            { "name": "model", "required": false, "description": "",
+              "type": { "kind": "model" },
+              "binds": [{ "stage_model": "draw" }] },
+        ])
+    );
+    assert_eq!(
+        graph["output"],
+        json!({ "artifacts": [
+            { "name": "summary", "mime_type": "text/markdown", "required": false },
+        ] })
+    );
+    // A stage that declares no file writes no output.
+    assert_eq!(graph["stages"][0].get("output"), None);
+    assert_eq!(
+        graph["stages"][1]["output"],
+        json!({ "artifacts": [
+            { "name": "sheet", "mime_type": "image/png", "required": true,
+              "description": "The whole sheet." },
+        ] })
+    );
+    // And read back typed, as a hookup is checked against them.
+    let inputs = typed(&graph);
+    let kinds: Vec<(&str, &str, Option<&str>)> = inputs
+        .iter()
+        .map(|input| (input.name.as_str(), input.kind.word(), input.region()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("task", "text", Some("task")),
+            ("style", "choice", None),
+            ("frames", "list", None),
+            ("references", "list", Some("references")),
+            ("key_pose", "path", None),
+            ("model", "model", None),
+        ]
+    );
+    assert!(inputs[3].kind.takes_files());
+    assert_eq!(
+        inputs[4].kind,
+        InputType::Path {
+            names: "file".to_string(),
+            must_exist: true,
+        }
+    );
+    let handed: Vec<(Option<String>, String, bool)> = artifacts(&graph)
+        .into_iter()
+        .map(
+            |DeclaredArtifact {
+                 stage,
+                 name,
+                 required,
+                 ..
+             }| (stage, name, required),
+        )
+        .collect();
+    assert_eq!(
+        handed,
+        [
+            (None, "summary".to_string(), false),
+            (Some("report".to_string()), "sheet".to_string(), true),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn every_installed_blueprint_is_read_page_by_page() {
     let (mock, client) = mock().await;
