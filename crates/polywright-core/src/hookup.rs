@@ -265,6 +265,30 @@ impl Hookup {
     }
 }
 
+/// How a task of a hooked-up agent was started, kept on its record
+/// ([`crate::task::TaskLanding::hookup`]) so its end lands what the hookup
+/// said when it started, however the agent's file has changed since.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookedRun {
+    /// The agent, by its hookup's id.
+    pub agent: String,
+    /// The installed blueprint its run was started from, by name.
+    pub blueprint: String,
+    /// The piece of the task's target each declared artifact lands on, by
+    /// the artifact's name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, String>,
+    /// The context region what a landing check found is delivered to when
+    /// the run is continued: the one the blueprint's `note` input binds.
+    /// `None` delivers it as a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_region: Option<String>,
+    /// How many times its run was continued with what the landing check
+    /// found.
+    #[serde(default)]
+    pub continued: u32,
+}
+
 /// A project agent's file, in either format.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SavedAgent {

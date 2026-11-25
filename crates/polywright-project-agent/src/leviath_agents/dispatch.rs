@@ -77,14 +77,16 @@ impl Service {
             .iter()
             .map(|known| known.id.clone());
         let own = self.project_specialists().into_iter().map(|known| known.id);
+        let hooked = self.hooked_agents().into_iter().map(|known| known.id);
         let installed = self.installed_agents().into_iter().map(|known| known.name);
-        built_in.chain(own).chain(installed).collect()
+        built_in.chain(own).chain(hooked).chain(installed).collect()
     }
 
     /// Whether `id` names an agent a task can be dispatched to.
     pub(crate) fn knows_agent(&self, id: &str) -> bool {
         self.catalog.specialist(id).is_some()
             || self.project_specialist(id).is_some()
+            || self.hooked(id).is_some()
             || self.installed_agent(id).is_some()
     }
 
@@ -94,6 +96,10 @@ impl Service {
     /// ([`super::dispatch`]).
     pub(crate) fn inputs_problem(&self, args: &DispatchArgs) -> Option<String> {
         let id = &args.specialist;
+        // A hooked-up agent's inputs are its hookup's to fill ([`crate::run`]).
+        if let Some(hookup) = self.hooked(id) {
+            return self.hooked_problem(&hookup, args);
+        }
         let Some(agent) = self.installed_agent(id) else {
             return (!args.inputs.is_empty()).then(|| {
                 format!(

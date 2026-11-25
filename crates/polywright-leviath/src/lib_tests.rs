@@ -943,6 +943,89 @@ async fn following_a_run_that_already_ended_finishes_at_once() {
 }
 
 #[tokio::test]
+async fn a_finished_run_is_continued_with_what_was_found_and_followed_again() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    let continued =
+        json!({ "continueRun": { "segment": 2, "run": { "id": "r1", "status": "RUNNING" } } });
+    rig.mock
+        .on("PolywrightContinue", crate::mock_tests::data(continued))
+        .on("PolywrightRun", run_reply(run("r1", "CANCELLED")))
+        .on("PolywrightResult", cancelled_run());
+    let (sink, events) = recorder();
+    let told = (
+        "the picture is 32 wide".to_string(),
+        Some("note".to_string()),
+    );
+    backend
+        .continue_run(t1(), "r1".into(), told, sink)
+        .await
+        .expect("continuing");
+    assert_eq!(
+        rig.mock.requests("PolywrightContinue")[0].variables,
+        json!({ "request": {
+            "runId": "r1", "text": "the picture is 32 wide", "region": { "name": "note" },
+        } })
+    );
+    // It is followed like any run picked up again: this one ends at once.
+    assert_eq!(backend.run_id(&t1()), Ok("r1".into()));
+    let all = wait_finished(&events).await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_run_leviath_wont_continue_is_refused_and_not_followed() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock.on(
+        "PolywrightContinue",
+        crate::mock_tests::gql_error("CONFLICT", "the run has not finished"),
+    );
+    let told = ("again".to_string(), None);
+    let continued = backend
+        .continue_run(t1(), "r1".into(), told, recorder().0)
+        .await;
+    assert!(
+        format!("{continued:?}").starts_with("Err(Rejected("),
+        "{continued:?}"
+    );
+    // As a message, with no region named.
+    assert_eq!(
+        rig.mock.requests("PolywrightContinue")[0].variables,
+        json!({ "request": { "runId": "r1", "text": "again" } })
+    );
+    assert!(rig.mock.requests("PolywrightRun").is_empty());
+    assert!(backend.tasks.lock().expect("lock").is_empty());
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn continuing_needs_leviath() {
+    let rig = Rig::new(true).await;
+    let spawner = Arc::new(crate::mock_tests::FakeSpawner::default());
+    spawner.on(
+        "--version",
+        crate::mock_tests::error(std::io::ErrorKind::NotFound),
+    );
+    let rig = Rig {
+        mock: rig.mock,
+        spawner,
+    };
+    let backend = backend(&rig);
+    let told = ("again".to_string(), None);
+    let continued = backend
+        .continue_run(t1(), "r1".into(), told, recorder().0)
+        .await;
+    assert!(
+        format!("{continued:?}").starts_with("Err(Unavailable(\"Leviath is not installed"),
+        "{continued:?}"
+    );
+}
+
+#[tokio::test]
 async fn following_a_run_leviath_no_longer_has_ends_the_task() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();

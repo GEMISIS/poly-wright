@@ -86,6 +86,7 @@ mod contract;
 mod cutout;
 mod file_edit;
 mod handed_back;
+mod hooked;
 mod joined;
 mod naming;
 mod pictures;
@@ -203,6 +204,8 @@ impl Service {
         status: &TaskStatus,
         result: &mut TaskResult,
     ) -> Kept {
+        // A hooked-up agent's run hands back what its hookup lands.
+        self.hooked_outputs(record, status, result);
         // The media editor's change goes where its file is first.
         let edited = match self.land_edit(record, status, result) {
             Ok(edited) => edited,
@@ -825,7 +828,8 @@ fn place<'a>(
     lone: bool,
 ) -> Option<(&'a KindRef, &'a PartSlot, MimeType)> {
     let mime = MimeType::parse(&output.mime).ok()?;
-    let slots = filled(landing.plan, &landing.catalog, &output.name, lone);
+    let named = || filled(landing.plan, &landing.catalog, &output.name, lone);
+    let slots = hooked::slots(landing, output).unwrap_or_else(named);
     let fits = |mime: &MimeType| {
         slots
             .iter()

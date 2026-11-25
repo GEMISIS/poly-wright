@@ -43,6 +43,17 @@ pub enum FakeBackendCall {
         /// The run it follows.
         run_id: String,
     },
+    /// `continue_run`.
+    Continue {
+        /// The task.
+        task: TaskId,
+        /// The finished run it continues.
+        run_id: String,
+        /// What the run was told.
+        text: String,
+        /// The region it was delivered to.
+        region: Option<String>,
+    },
     /// `cancel`.
     Cancel(TaskId),
     /// `answer`.
@@ -276,6 +287,7 @@ struct Replies {
     parts: VecDeque<RunPartsReply>,
     outputs: VecDeque<RunOutputsReply>,
     children: VecDeque<ChildOutputsReply>,
+    continued: VecDeque<DoneReply>,
     blueprints: VecDeque<BlueprintsReply>,
     install_blueprint: VecDeque<DoneReply>,
     update_blueprint: VecDeque<DoneReply>,
@@ -516,6 +528,13 @@ impl FakeBackend {
         self
     }
 
+    /// Queue an answer for `continue_run`; none queued, a run is continued
+    /// and followed. A refusal follows nothing.
+    pub fn on_continue_run(&self, reply: DoneReply) -> &Self {
+        self.replies().continued.push_back(reply);
+        self
+    }
+
     /// Queue an answer for `child_outputs`; none queued, a run has no runs
     /// below it.
     pub fn on_child_outputs(&self, reply: ChildOutputsReply) -> &Self {
@@ -660,6 +679,26 @@ impl Backend for FakeBackend {
         self.keep_sink(&task, &sink);
         self.record(FakeBackendCall::Follow { task, run_id });
         Box::pin(async { Ok(()) })
+    }
+
+    fn continue_run(
+        &self,
+        task: TaskId,
+        run_id: String,
+        (text, region): (String, Option<String>),
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let reply = next(&mut self.replies().continued, Ok(()));
+        if reply.is_ok() {
+            self.keep_sink(&task, &sink);
+        }
+        self.record(FakeBackendCall::Continue {
+            task,
+            run_id,
+            text,
+            region,
+        });
+        Box::pin(async move { reply })
     }
 
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {

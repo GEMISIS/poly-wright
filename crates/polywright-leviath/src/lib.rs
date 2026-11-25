@@ -644,6 +644,24 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn continue_run(
+        &self,
+        task: TaskId,
+        run_id: String,
+        (text, region): (String, Option<String>),
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            // The run is going again once this answers, so following it
+            // sees its new segment through to its end.
+            messages::continue_run(&live.client, &run_id, &text, region.as_deref(), timeout)
+                .await?;
+            self.follow(task, run_id, sink).await
+        })
+    }
+
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move {
             let Some(run_id) = self.mark_cancelled(&task)? else {

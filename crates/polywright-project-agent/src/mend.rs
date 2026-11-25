@@ -501,10 +501,14 @@ pub(crate) fn report_text(
     let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
     let def = def.filter(|_| !editor);
     let (item, slot, agent) = (&repair.item, &repair.slot, &repair.agent);
-    let tried = match repair.repairs.len() {
-        0 => "no repair could be sent".to_owned(),
-        1 => "one repair was sent".to_owned(),
-        n => format!("{n} repairs were sent"),
+    // A hooked-up agent's run is continued, where another agent is sent
+    // repair tasks ([`crate::run::shortfall`]).
+    let continued = crate::run::shortfall::continued(repair);
+    let tried = match (continued, repair.repairs.len()) {
+        (true, n) => crate::run::shortfall::tried(n),
+        (false, 0) => "no repair could be sent".to_owned(),
+        (false, 1) => "one repair was sent".to_owned(),
+        (false, n) => format!("{n} repairs were sent"),
     };
     let stopped = match why {
         Some(why) => format!("repairing stopped: {why}."),
@@ -519,25 +523,13 @@ pub(crate) fn report_text(
         parts.push(format!("What it is held to:\n{context}"));
     }
     for (n, failure) in repair.failures.iter().enumerate() {
-        let what = match n {
-            0 => format!("The first task ({}) came back lacking:", failure.task.0),
-            n => format!("Repair {n} ({}) came back lacking:", failure.task.0),
+        let what = match (continued, n) {
+            (true, n) => crate::run::shortfall::attempt(n, &failure.task),
+            (false, 0) => format!("The first task ({}) came back lacking:", failure.task.0),
+            (false, n) => format!("Repair {n} ({}) came back lacking:", failure.task.0),
         };
-        let lines: Vec<String> = failure
-            .diffs
-            .iter()
-            .map(|diff| {
-                let file = diff
-                    .file
-                    .as_ref()
-                    .map_or_else(String::new, |file| format!(" ({file})"));
-                format!(
-                    "- {}{file}: expected {}, found {}. {}",
-                    diff.check, diff.expected, diff.found, diff.repair_hint
-                )
-            })
-            .collect();
-        parts.push(format!("{what}\n{}", lines.join("\n")));
+        let lines = crate::run::shortfall::diff_lines(&failure.diffs);
+        parts.push(format!("{what}\n{lines}"));
     }
     if let Some(pattern) = pattern(repair) {
         parts.push(pattern);
@@ -829,7 +821,9 @@ impl Service {
             let why = crate::sheet_look::REVIEW_SPENT.to_owned();
             return self.report(record, repair, (Some(why), &[]));
         }
-        if repair.repairs.len() as u32 >= MAX_REPAIRS {
+        // A hooked-up agent's run was continued as far as it goes before
+        // its task ended: no repair task follows it.
+        if repair.repairs.len() as u32 >= MAX_REPAIRS || crate::run::is_hooked(record) {
             return self.report(record, repair, (None, &[]));
         }
         match self.start_repair(record, &repair) {
@@ -863,7 +857,7 @@ impl Service {
 
     /// The contract `item`'s part `slot` holds to, its animation spec when
     /// it is a sprite, and its index as it is in the project.
-    fn part_shape(
+    pub(crate) fn part_shape(
         &self,
         item: &ItemKey,
         slot: &str,

@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use polywright_backend::{
     InstalledBlueprint, Interaction, InteractionKind, ShippedBlueprint, TaskRequest,
 };
-use polywright_core::blueprints::{self, BlueprintState, InstalledAgent};
+use polywright_core::blueprints::{self, BlueprintState, InstalledAgent, Upkeep};
 use polywright_core::decision::Door;
 use polywright_core::task::{AnswerChoice, TaskAnswer};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
@@ -246,6 +246,14 @@ impl Service {
             (_, Some(installed)) => match planned.inline {
                 // Only a run by name is worth asking for.
                 Some(why) => Err(why),
+                // A block is rendered for this machine, so the copy
+                // PolyWright last wrote follows it without a question:
+                // nothing of the user's is in it ([`crate::blocks`]).
+                None if state.rendered_upkeep() == Upkeep::Update
+                    && polywright_agents::blocks::block(&shipped.specialist).is_some() =>
+                {
+                    self.replace_shipped(shipped, &installed.digest)
+                }
                 None if settings.keeps_agent(
                     &shipped.name,
                     &installed.digest,

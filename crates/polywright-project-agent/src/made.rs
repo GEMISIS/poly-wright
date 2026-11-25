@@ -92,15 +92,26 @@ impl Service {
     /// target's part says one ([`Self::spec_length`]), to the stages of
     /// `graph` that make it on a model that takes it ([`set_length`]).
     pub(crate) fn send_length(&self, args: &DispatchArgs, graph: &mut Value) {
-        let seconds = self.spec_length(args.target.as_deref(), args.slot.as_deref());
-        if let (Some(seconds), Ok((_, registry))) = (seconds, self.kinds()) {
-            let known = self.model_parameters();
-            let takes = |model: &str| {
-                let listed = known.get(bare_id(model));
-                listed.is_some_and(|listed| listed.iter().any(|name| name == DURATION))
-            };
-            set_length(graph, &registry, seconds, &takes);
-        }
+        self.length_to((args.target.as_deref(), args.slot.as_deref()), graph);
+    }
+
+    /// [`Service::send_length`] for a task filling the part `slot` of the
+    /// item `target` (`kind/id`): the stages of `graph` it was sent to.
+    pub(crate) fn length_to(
+        &self,
+        (target, slot): (Option<&str>, Option<&str>),
+        graph: &mut Value,
+    ) -> Vec<String> {
+        let seconds = self.spec_length(target, slot);
+        let (Some(seconds), Ok((_, registry))) = (seconds, self.kinds()) else {
+            return Vec::new();
+        };
+        let known = self.model_parameters();
+        let takes = |model: &str| {
+            let listed = known.get(bare_id(model));
+            listed.is_some_and(|listed| listed.iter().any(|name| name == DURATION))
+        };
+        set_length(graph, &registry, seconds, &takes)
     }
 
     /// The request parameters each model takes, by its bare name, where the

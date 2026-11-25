@@ -35,12 +35,15 @@
 
 use leviath_core::mime::{MimeRegistry, MimeType};
 use panel_spec::piece::{DataType, Piece};
+use polywright_core::graph_inputs::{self, InputType};
 use polywright_core::hookup::{InputValue, PieceRef};
 use polywright_core::kind::{KindCatalog, KindDef, KindId};
+use serde_json::Value;
 
 pub mod check;
 pub mod derive;
 pub mod fill;
+pub mod request;
 
 pub use check::check;
 pub use derive::{complete, derive};
@@ -69,6 +72,41 @@ pub struct BlueprintShape {
 }
 
 impl BlueprintShape {
+    /// What the blueprint installed as `name` declares, read from its
+    /// `graph`: its inputs in order, each artifact its output stages
+    /// declare (once, however many stages declare it), and the fields of
+    /// the answer the first output stage with a schema is held to.
+    pub fn of_graph(name: &str, graph: &Value) -> Self {
+        let inputs = graph_inputs::typed(graph)
+            .into_iter()
+            .map(|input| InputDecl {
+                region: input.region().map(str::to_owned),
+                name: input.name,
+                kind: InputKind::of(&input.kind),
+                required: input.required,
+            });
+        let mut artifacts: Vec<ArtifactDecl> = Vec::new();
+        for declared in graph_inputs::artifacts(graph) {
+            if artifacts.iter().all(|known| known.name != declared.name) {
+                artifacts.push(ArtifactDecl {
+                    name: declared.name,
+                    mime: declared.mime_type,
+                    required: declared.required,
+                });
+            }
+        }
+        let stages = graph["stages"].as_array().into_iter().flatten();
+        let mut schemas =
+            stages.filter_map(|stage| stage["output"]["schema"]["properties"].as_object());
+        let fields = schemas.next().into_iter().flatten();
+        Self {
+            name: name.to_owned(),
+            inputs: inputs.collect(),
+            artifacts,
+            answer_fields: fields.map(|(field, _)| field.clone()).collect(),
+        }
+    }
+
     /// Its input named `name`.
     pub fn input(&self, name: &str) -> Option<&InputDecl> {
         self.inputs.iter().find(|input| input.name == name)
@@ -134,6 +172,34 @@ pub enum InputKind {
 }
 
 impl InputKind {
+    /// The type a graph declares as `declared`, with the detail a hookup
+    /// is checked against. A type this build has no name for is read as
+    /// text, which is how its values are written.
+    pub fn of(declared: &InputType) -> Self {
+        match declared {
+            InputType::Text => Self::Text,
+            InputType::Bool => Self::Bool,
+            InputType::Int => Self::Int,
+            InputType::Float => Self::Float,
+            InputType::Choice { options } => Self::Choice {
+                options: options.clone(),
+            },
+            InputType::List { item } => Self::List(Box::new(Self::of(item))),
+            InputType::Record { .. } => Self::Record,
+            InputType::File { accepts } => Self::File {
+                accepts: accepts.clone(),
+            },
+            InputType::Path { .. } => Self::Path,
+            InputType::Other(word) => match word.as_str() {
+                "model" => Self::Model,
+                "blueprint" => Self::Blueprint,
+                "duration" => Self::Duration,
+                "url" => Self::Url,
+                _ => Self::Text,
+            },
+        }
+    }
+
     /// What it takes, in the words a refusal uses.
     pub fn said(&self) -> String {
         match self {

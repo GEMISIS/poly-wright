@@ -163,6 +163,11 @@ pub(crate) struct Handed {
     /// Whether the task films: its video stages are handed their frames
     /// in a region of their own ([`crate::video_frames`]).
     pub(crate) filming: bool,
+    /// For a hooked-up agent, the typed inputs its hookup filled from the
+    /// item's pieces ([`crate::run`]).
+    pub(crate) inputs: Vec<polywright_backend::TaskInput>,
+    /// For a hooked-up agent, what its record keeps of the hookup.
+    pub(crate) hooked: Option<polywright_core::hookup::HookedRun>,
 }
 
 impl Handed {
@@ -172,6 +177,7 @@ impl Handed {
         (self.plan.is_some() || self.edit.is_some()).then(|| TaskLanding {
             items: self.plan.clone(),
             edit: self.edit.clone(),
+            hookup: self.hooked.clone(),
             ..TaskLanding::default()
         })
     }
@@ -262,7 +268,7 @@ impl Service {
             return Err(why);
         }
         let produces = self
-            .project_specialist(&args.specialist)
+            .maker(&args.specialist)
             .map(|specialist| specialist.produces)
             .unwrap_or_default();
         let Some(target) = &args.target else {
@@ -291,7 +297,11 @@ impl Service {
             return Ok(());
         };
         let key = ItemKey::parse(target)?;
-        if !produces.iter().any(|kind| kind.kind == key.kind) {
+        // A hooked-up agent is aimed at an item of the kind it is for,
+        // whatever of it it fills ([`crate::run`]).
+        let hooked = self.hooked(&args.specialist);
+        let picked = hooked.is_some_and(|hookup| hookup.for_kind == key.kind);
+        if !picked && !produces.iter().any(|kind| kind.kind == key.kind) {
             return Err(format!(
                 "The {} specialist doesn't make {} items, so its output can't fill {key}. \
                  Leave target out, or dispatch a specialist that produces them.",
@@ -327,6 +337,11 @@ impl Service {
         // The media editor is handed its one file ([`crate::media_edit`]).
         if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
             return self.hand_edit(args, graph, copy).map_err(Unmade::from);
+        }
+        // A hooked-up agent is handed what its hookup reads ([`crate::run`]).
+        if let Some(hookup) = self.hooked(&args.specialist) {
+            let handed = self.hand_hooked(&hookup, args, (graph, copy));
+            return handed.map_err(Unmade::from);
         }
         let agent = self.project_specialist(&args.specialist);
         let plan = agent
@@ -435,9 +450,8 @@ impl Service {
             guide,
             animation,
             pieces,
-            edit: None,
-            constraints: Vec::new(),
             filming: filming.is_some(),
+            ..Handed::default()
         })
     }
 

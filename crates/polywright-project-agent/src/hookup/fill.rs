@@ -261,6 +261,12 @@ fn conventional(
         ("note", InputKind::Text) => said(asked.note),
         ("focus", InputKind::Text) => said(asked.focus),
         ("spec", InputKind::Record) => spec(hookup, shape, catalog, item),
+        ("spec", InputKind::Text) => {
+            let record = spec(hookup, shape, catalog, item)?;
+            // A record of text and plain values always writes as JSON.
+            let written = serde_json::to_string_pretty(&record).unwrap_or_default();
+            Some(InputValue::Text(written))
+        }
         _ => None,
     }
 }

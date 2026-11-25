@@ -61,6 +61,36 @@ fn a_hookup_is_written_and_read_as_its_file() {
 }
 
 #[test]
+fn a_task_s_record_keeps_how_its_hooked_up_run_was_started() {
+    let bare = HookedRun {
+        agent: "frame-artist".to_owned(),
+        blueprint: "polywright-make-image".to_owned(),
+        ..HookedRun::default()
+    };
+    let written = serde_json::to_value(&bare).unwrap();
+    assert_eq!(
+        written,
+        serde_json::json!({
+            "agent": "frame-artist", "blueprint": "polywright-make-image", "continued": 0,
+        })
+    );
+    assert_eq!(serde_json::from_value::<HookedRun>(written).unwrap(), bare);
+    let full = HookedRun {
+        outputs: [("image".to_owned(), "frame".to_owned())].into(),
+        note_region: Some("note".to_owned()),
+        continued: 2,
+        ..bare
+    };
+    let written = serde_json::to_value(&full).unwrap();
+    assert_eq!(written["outputs"], serde_json::json!({ "image": "frame" }));
+    assert_eq!(written["note_region"], "note");
+    assert_eq!(serde_json::from_value::<HookedRun>(written).unwrap(), full);
+    // A landing written before hookups reads as one with none.
+    let landing: crate::task::TaskLanding = serde_json::from_str("{}").unwrap();
+    assert_eq!(landing.hookup, None);
+}
+
+#[test]
 fn a_bare_hookup_leaves_its_empty_tables_out() {
     let hookup = Hookup::new("writer", "Writer", "polywright-make-text", kind("beat"));
     let text = hookup.to_toml();

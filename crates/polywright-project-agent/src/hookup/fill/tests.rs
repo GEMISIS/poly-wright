@@ -750,6 +750,23 @@ fn the_spec_is_of_the_first_artifact_whose_slot_has_a_complete_one() {
         unreachable!("a spec's values are a record")
     };
     assert_eq!(values.get("width"), Some(&InputValue::Int(64)));
+    // A blueprint that takes its spec as text is given the same, written
+    // out; and nothing where there is none.
+    let worded = BlueprintShape {
+        inputs: vec![input("spec", InputKind::Text, false)],
+        ..shape.clone()
+    };
+    let filled = fill(&hookup, &worded, &world.project(), &key, &Asked::default()).unwrap();
+    let InputValue::Text(written) = &filled.inputs[0].value else {
+        unreachable!("a spec in words is text")
+    };
+    let read: serde_json::Value = serde_json::from_str(written).unwrap();
+    assert_eq!(
+        (&read["piece"], &read["contract"], &read["spec"]["width"]),
+        (&json!("portrait"), &json!("image@1"), &json!(64))
+    );
+    let filled = fill(&hookup, &worded, &world.project(), &odd, &Asked::default()).unwrap();
+    assert_eq!(filled, Filled::default());
     // An item whose own values break the spec has none to hand over.
     let fields = json!({"width": "wide"});
     let broken = world

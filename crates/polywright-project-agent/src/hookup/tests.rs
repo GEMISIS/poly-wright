@@ -488,3 +488,87 @@ fn a_shape_finds_its_inputs_and_artifacts_by_name() {
     assert_eq!(shape.artifact("nope"), None);
     assert_eq!(BlueprintShape::default().inputs, vec![]);
 }
+
+#[test]
+fn a_shape_is_read_from_a_blueprint_s_graph() {
+    let graph = json!({
+        "inputs": [
+            {"name": "task", "required": true, "binds": [{"region": "task"}]},
+            {"name": "sure", "type": "bool"},
+            {"name": "count", "type": "int"},
+            {"name": "ratio", "type": "float"},
+            {"name": "mood", "type": {"kind": "choice", "options": ["calm", "tense"]}},
+            {"name": "references", "binds": [{"region": "references"}],
+             "type": {"kind": "list", "item": {"kind": "file", "accepts": ["image/*"]}}},
+            {"name": "spec", "type": {"kind": "record", "fields": []}},
+            {"name": "sheet", "type": {"kind": "path", "names": "file"}},
+            {"name": "model", "type": "model", "binds": [{"stage_model": "draw"}]},
+            {"name": "worker", "type": "blueprint"},
+            {"name": "length", "type": "duration"},
+            {"name": "source", "type": "url"},
+            {"name": "odd", "type": "something-new"},
+        ],
+        "stages": [
+            {"name": "draw"},
+            {"name": "hand_back", "output": {
+                "artifacts": [{"name": "image", "mime_type": "image/*", "required": true}],
+                "schema": {"type": "object", "properties": {"report": {}, "verdict": {}}},
+            }},
+            // A second stage that hands the same file back, with a schema
+            // of its own: the first of each is the blueprint's.
+            {"name": "retry", "output": {
+                "artifacts": [{"name": "image", "mime_type": "image/png"}, {"name": "notes"}],
+                "schema": {"type": "object", "properties": {"other": {}}},
+            }},
+        ],
+    });
+    let shape = BlueprintShape::of_graph("polywright-probe", &graph);
+    assert_eq!(shape.name, "polywright-probe");
+    let kinds: Vec<(&str, InputKind)> = shape
+        .inputs
+        .iter()
+        .map(|input| (input.name.as_str(), input.kind.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("task", InputKind::Text),
+            ("sure", InputKind::Bool),
+            ("count", InputKind::Int),
+            ("ratio", InputKind::Float),
+            ("mood", choice(&["calm", "tense"])),
+            ("references", list(file(&["image/*"]))),
+            ("spec", InputKind::Record),
+            ("sheet", InputKind::Path),
+            ("model", InputKind::Model),
+            ("worker", InputKind::Blueprint),
+            ("length", InputKind::Duration),
+            ("source", InputKind::Url),
+            ("odd", InputKind::Text),
+        ]
+    );
+    let task = shape.input("task").unwrap();
+    assert_eq!(
+        (task.required, task.region.as_deref()),
+        (true, Some("task"))
+    );
+    let model = shape.input("model").unwrap();
+    assert_eq!((model.required, model.region.as_deref()), (false, None));
+    assert_eq!(
+        shape.artifacts,
+        vec![
+            artifact("image", "image/*", true),
+            artifact("notes", "", false)
+        ]
+    );
+    assert_eq!(shape.answer_fields, ["report", "verdict"]);
+    // A graph that declares nothing has an empty shape.
+    let bare = BlueprintShape::of_graph("bare", &json!({}));
+    assert_eq!(
+        bare,
+        BlueprintShape {
+            name: "bare".to_owned(),
+            ..BlueprintShape::default()
+        }
+    );
+}
