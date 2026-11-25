@@ -5,9 +5,10 @@
 //! `dispatch_specialist` call it stands for ([`DispatchCall`]): the agent,
 //! its items as the targets it fills, its piece as the slot, and the note
 //! as the task in words. From there it is started exactly as a dispatch
-//! is, so a hooked-up agent and one saved with a graph of its own both run
-//! ([`crate::run`]), several items are asked about once and run side by
-//! side, and `then` is a plan in order ([`crate::chains`]).
+//! is, so a hooked-up agent runs ([`crate::run`]), one saved in the old
+//! format is refused before anything is asked ([`crate::agent_convert`]),
+//! several items are asked about once and run side by side, and `then` is
+//! a plan in order ([`crate::chains`]).
 
 use std::sync::Arc;
 

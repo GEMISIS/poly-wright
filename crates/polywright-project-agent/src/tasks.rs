@@ -36,13 +36,11 @@ pub(crate) use crate::approvals::answer_help;
 pub(crate) use crate::backend_problem::backend_problem;
 use crate::calls::NO_STATE;
 use crate::conversation::{Outstanding, Purpose};
-use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::mend::Checked;
 use crate::policy;
 use crate::prereqs::Made;
 use crate::resolve::Resolving;
-use crate::retired::{Again, Retry};
 use crate::run::shortfall::Told;
 use crate::service::{Service, Target};
 use crate::spec_first::Refused;
@@ -95,8 +93,6 @@ pub(crate) struct LiveTask {
     /// Whether it takes messages where it stands now, as the backend last
     /// said; `None` while it has not said.
     pub(crate) accepts: Option<bool>,
-    /// Whether it starts again when its models are gone ([`crate::retired`]).
-    pub(crate) retry: Retry,
     /// For a built-in, what its run starts from, until its watcher resolves
     /// it ([`crate::agent_blueprints`]).
     pub(crate) blueprint: Option<crate::agent_blueprints::Planned>,
@@ -105,9 +101,6 @@ pub(crate) struct LiveTask {
     pub(crate) waiting: Option<Box<TaskRequest>>,
     /// Whether its watcher is working its agent's installed copy out.
     pub(crate) resolving: bool,
-    /// Whether its failure opened a request to the user for a model, whose
-    /// card then speaks for it ([`crate::task_news`]).
-    pub(crate) asked: bool,
 }
 
 impl LiveTask {
@@ -274,7 +267,8 @@ impl Service {
             .is_some_and(|turn| turn.cancel.is_cancelled())
     }
 
-    /// Why `specialist` cannot run now, in words that say what to do.
+    /// Why `specialist` cannot run now, in words that say what to do: one
+    /// saved in the old format never does ([`Service::old_agent_problem`]).
     pub(crate) fn dispatch_problem(&self, specialist: &str) -> Option<String> {
         if !self.knows_agent(specialist) {
             let known = self.known_agents().join(", ");
@@ -282,7 +276,8 @@ impl Service {
                 "There is no specialist called \"{specialist}\". Choose one of: {known}."
             ));
         }
-        self.run_problem()
+        self.old_agent_problem(specialist)
+            .or_else(|| self.run_problem())
     }
 
     /// Why no specialist can run now, in words that say what to do: tasks
@@ -297,10 +292,11 @@ impl Service {
 
     /// Start the dispatch `args` for `call`, whose result then does
     /// `creator`'s step (the scaffolder's) or is posted as the task's card.
-    /// A built-in specialist starts at once. A project specialist with
-    /// content needs starts once a model handles them: routed to it when one
-    /// does, or held until the user connects one. Returns whether it
-    /// started or is held; when it cannot start, says why.
+    /// A built-in specialist starts at once, a hooked-up one by its block,
+    /// one installed in Leviath by its name. One saved in the old format
+    /// is refused, saying what to do ([`Service::old_agent_problem`]): it
+    /// may have been put back since its dispatch was asked about. Returns
+    /// how it started; when it cannot start, says why.
     pub(crate) fn begin_task(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -322,22 +318,11 @@ impl Service {
             let begun = self.begin_hooked((id, call), args, after, &hookup);
             return begun.map(Began::Started);
         }
-        let Some(specialist) = self.project_specialist(&args.specialist) else {
-            return self
-                .begin_installed(id, call, args, after)
-                .map(Began::Started);
-        };
-        match self.ready(&specialist)? {
-            Ready::Run(definition) => self
-                .begin_call(id, call, args, after, *definition)
-                .map(Began::Started),
-            Ready::Hold(waiting) => {
-                let (need, status) = *waiting;
-                let needs = (need.content(), status);
-                self.hold((id, call), args, after, specialist, needs);
-                Ok(Began::Held)
-            }
+        if let Some(problem) = self.old_agent_problem(&args.specialist) {
+            return Err(problem);
         }
+        self.begin_installed(id, call, args, after)
+            .map(Began::Started)
     }
 
     /// [`Service::launch_task`], for a caller that does not need the task.
@@ -349,41 +334,18 @@ impl Service {
     /// Returns the task; when it cannot start, its activity fails with the
     /// reason, which is returned.
     pub(crate) fn launch_task(self: &Arc<Self>, launch: Launch) -> Result<TaskId, String> {
-        self.launch_with(launch, None).map_err(String::from)
+        self.launch_refusing(launch).map_err(String::from)
     }
 
     /// [`Service::launch_task`], refused with the item's fields to fill
     /// when that is why ([`Refused`]), for a panel to say where, or with
     /// an item not saved yet, for the Project Agent's call to say which tool
     /// saves it.
-    pub(crate) fn launch_refusing(self: &Arc<Self>, launch: Launch) -> Result<TaskId, Refused> {
-        self.launch_with(launch, None)
-    }
-
-    /// [`Service::launch_task`], for a task started again because its
-    /// models were gone, which `note` says: it never starts again itself.
-    pub(crate) fn launch_again(
-        self: &Arc<Self>,
-        launch: Launch,
-        note: String,
-    ) -> Result<TaskId, String> {
-        self.launch_with(launch, Some(note)).map_err(String::from)
-    }
-
-    /// [`Service::launch_task`], `note` saying why when it starts again.
-    fn launch_with(
-        self: &Arc<Self>,
-        mut launch: Launch,
-        note: Option<String>,
-    ) -> Result<TaskId, Refused> {
-        let retry = self.retry_for(&launch, note);
-        // How it was asked, before PolyWright's own inputs: what a plan's
-        // dispatch is started with again ([`crate::spec_first`]).
-        let began = crate::retired::began(&launch);
+    pub(crate) fn launch_refusing(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, Refused> {
         self.give_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
-        let started = self.start_task(launch, activity, (retry, began));
+        let started = self.start_task(launch, activity);
         if let Err(problem) = &started {
             let message = problem.said.clone();
             let outcome = ActivityOutcome::Failed { message };
@@ -395,13 +357,11 @@ impl Service {
         started
     }
 
-    /// Start `launch` in a new workspace, as `activity`, and follow it,
-    /// starting again as `retry` says; `began` is how it was asked.
+    /// Start `launch` in a new workspace, as `activity`, and follow it.
     fn start_task(
         self: &Arc<Self>,
         launch: Launch,
         activity: ActivityId,
-        (retry, began): (Retry, Again),
     ) -> Result<TaskId, Refused> {
         let Launch {
             args,
@@ -421,44 +381,20 @@ impl Service {
             .map_err(|error| Refused::from(with_details(NO_COPY, &error.to_string())))?;
         // Its items are handed from its copy: what the copy lacks goes as
         // bytes, or is said to be out of reach.
-        let found = self.hand_or_plan(&args, &definition.graph, &workspace.dir);
-        let (mut handed, ask) = match found {
-            Ok(found) => found,
+        let found = self.hand_items(&args, &definition.graph, &workspace.dir);
+        let mut handed = match found {
+            Ok(handed) => handed,
             Err(problem) => {
                 let _ = self.lander.close(&workspace);
                 return Err(problem);
             }
         };
-        // A part whose spec the item can complete is planned first: this
-        // task asks for the item's values ([`crate::spec_first`]).
         let mut graph = definition.graph;
-        let planning = ask.is_some();
-        let (args, pending) = match ask {
-            Some(ask) => self.plan_first(
-                &task,
-                (ask, &mut graph),
-                (&owner, args, &mut context),
-                &began,
-            ),
-            None => (args, None),
-        };
-        // A sound or clip asked longer than a model was recorded to make
-        // runs on the next model of the agent's list, and says so.
-        if !planning {
-            self.pass_over_short(&args, &mut graph, &mut handed.plan);
-            context.extend(self.told_models(&args, &graph, handed.plan.as_ref()));
-        }
         context.extend(handed.context.clone());
-        context.extend(handed.guide.clone());
-        context.extend(handed.animation.clone());
-        context.extend(handed.pieces.clone());
-        // What it was handed to place elsewhere, not to change. A plan of
-        // an item's values places nothing: the part's own run gets it.
-        if !planning {
-            let copied = self.hand_copied(&args, &graph, &workspace.dir);
-            handed.attachments.extend(copied.attachments);
-            context.extend(copied.context);
-        }
+        // What it was handed to place elsewhere, not to change.
+        let copied = self.hand_copied(&args, &graph, &workspace.dir);
+        handed.attachments.extend(copied.attachments);
+        context.extend(copied.context);
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }
@@ -491,8 +427,6 @@ impl Service {
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error).into());
         }
-        // A plan's dispatch is kept once its task is, and holds the call.
-        let caller = self.spec_plans().hold(&task, pending, caller);
         self.record_task(caller.as_ref(), &task);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
@@ -541,8 +475,6 @@ impl Service {
                 blueprint: None,
                 waiting: None,
                 resolving: false,
-                retry,
-                asked: false,
             },
         );
         drop(state);
@@ -559,43 +491,6 @@ impl Service {
             self.model_desk(&task, &workdir, &mut graph);
         }
         tracker.note(&graph, why::DESK);
-        // An agent drawing a job's frames or pieces runs the job's graph.
-        let built = crate::job_graph::for_plan(&graph, handed.plan.as_ref());
-        let replaced = built.is_some();
-        if let Some(built) = built {
-            graph = built;
-        }
-        tracker.note(&graph, why::JOB);
-        // A project agent's graph is a design, so what this task sends is
-        // declared on it; a built-in graph declares its own inputs, and a
-        // plan's is built whole.
-        let designed = self.project_specialist(&args.specialist);
-        if let Some(specialist) = designed.filter(|_| !planning) {
-            // A saved agent may predate the rules: its conversation is
-            // kept a dialogue, and a gated brief is seeded before the
-            // context is declared, so the brief's input binds its region.
-            crate::regions::keep_dialogue(&mut graph);
-            // And its media stages for different kinds may run one after
-            // another: they branch by the task, as a new design's do.
-            if let (false, Ok((catalog, _))) = (replaced, self.kinds()) {
-                let made = (specialist.produces.as_slice(), &catalog);
-                crate::repair::route_by_kind(&mut graph, &specialist.stages, made);
-            }
-            // Its report, a job's included, hands back its verdict in
-            // fields.
-            crate::self_check::hold(&mut graph);
-            self.seed_briefs(&args, &mut graph, &mut context);
-            // It works on the model through its context tools, fed and
-            // fenced by its desk.
-            let what = (&specialist, &args);
-            self.give_context(&task, what, &workdir, &mut context, &mut graph);
-            crate::declared::declare_context(&mut graph, &context);
-            crate::declared::declare_brief(&mut graph, &args.constraints, &args.acceptance);
-            // A stage that makes video sees its frames and no other picture.
-            if handed.filming {
-                crate::video_frames::hand_frames(&mut graph, &handed.attachments);
-            }
-        }
         // However its context tools went, Leviath is sent no mark of
         // PolyWright's own.
         crate::context_mcp::unmark(&mut graph);
@@ -868,25 +763,19 @@ impl Service {
         status: TaskStatus,
         result: Option<TaskResult>,
     ) {
-        let mut live = self.take_live(task);
+        let live = self.take_live(task);
         let stopped = live.stopping;
         let status = match live.stopping {
             true => TaskStatus::Cancelled,
             false => {
-                // A task whose models are gone starts again, or says why not.
                 let plain = crate::refusals::plain(status, &live.record.refused);
-                match self.gone_models(&mut live, plain.clone()) {
-                    same if same == plain => self.failed_as(&mut live, same),
-                    recovered => recovered,
-                }
+                self.failed_as(&live, plain)
             }
         };
         // The agent maker's run whose hookup was refused goes on with why.
         if let Some(told) = self.hookup_refused(&live, &status, result.as_ref()) {
             return self.go_on(live, told);
         }
-        let result = crate::retired::note_retry(result, &live.retry);
-        let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
         let (mut record, result, checked, told) = self.collect(live.record, status, result);
         // A hooked-up agent's run that broke a contract goes on with it.
         if let Some(told) = told {
@@ -900,12 +789,10 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
-        let news = self.failed_task_news((live.caller.as_ref(), live.asked), &record, &checked);
+        let news = self.failed_task_news(live.caller.as_ref(), &record, &checked);
         // A part that breaks its contract is sent for repair once what it
         // made is in the project.
         self.mend(&mut record, checked);
-        // A plan of an item's values starts what it stood in for.
-        self.plan_ended(&mut record);
         // A step of a plan in order ended: its next starts, or it stops.
         let news = self.chain_task_ended(&record, news);
         self.setup_task_spent(&record);

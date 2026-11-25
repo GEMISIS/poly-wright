@@ -330,6 +330,46 @@ fn a_hooked_agent_starts_its_block_by_name_with_typed_inputs_and_lands_its_artif
 }
 
 #[test]
+fn a_panel_button_of_a_hooked_agent_starts_its_block_on_the_part_it_remakes() {
+    let rig = rig_with(Vec::new());
+    rig.backend.inner.keep_blueprints();
+    let unit = rig.unit();
+    unit.service.open_conversation();
+    let ask = polywright_core::worker::InvokeAsk {
+        agent: "frame-artist".to_owned(),
+        prompt: "Draw this shot's frame".to_owned(),
+        items: vec!["shot/opening".to_owned()],
+        slot: Some("frame".to_owned()),
+        only: true,
+        ..polywright_core::worker::InvokeAsk::default()
+    };
+    let started = unit.service.invoke_once("shots", "Shots", &ask);
+    let Ok(crate::panel_host::Dispatched::Started(task, _)) = started else {
+        panic!("{started:?}");
+    };
+    let request = unit.rig.backend.started_task(&task);
+    let named = request.blueprint.clone().unwrap();
+    assert_eq!(named.name, IMAGE_BLOCK);
+    assert_eq!(
+        input(&request, "context"),
+        Some(InputValue::text("The opening"))
+    );
+    // One whose blueprint isn't there starts nothing, and says why.
+    let mut sheets = sheet_artist();
+    sheets.blueprint = "storyboarder".to_string();
+    unit.rig.store.inner.save_hookup(&sheets).unwrap();
+    let ask = polywright_core::worker::InvokeAsk {
+        agent: "sheet-artist".to_owned(),
+        items: vec!["character/mira".to_owned()],
+        slot: Some("sheet".to_owned()),
+        ..ask
+    };
+    let refused = unit.service.invoke_once("cast", "Cast", &ask).map(drop);
+    let said = refused.map_err(String::from).unwrap_err();
+    assert!(said.contains("runs the blueprint `storyboarder`"), "{said}");
+}
+
+#[test]
 fn on_a_leviath_that_keeps_no_blueprints_the_block_s_graph_is_sent_with_the_same_inputs() {
     // This frame artist's task is a piece of the shot: what the dispatch
     // says in words is then the note for this run.
@@ -745,6 +785,74 @@ fn an_artifact_of_a_type_its_piece_does_not_take_is_refused_and_nothing_lands() 
     h.stop();
 }
 
+/// An MP3's first bytes: what live run 7's composer made and called a WAV.
+const MP3: &[u8] = b"ID3\x04\x00\x00\x00\x00\x00\x00 a forest loop";
+
+/// [`composing`] into a sound kind of `kind`'s text, its run handing back
+/// an MP3 it calls `audio/wav`, ended with `summary`.
+fn composed_mp3(kind: &str, summary: &str) -> (Harness, TaskId, TaskRecord) {
+    let rig = composing();
+    let sound: KindDef = toml::from_str(kind).unwrap();
+    rig.store.inner.save_kind(&sound).unwrap();
+    let mut h = asked(rig);
+    let task = h.task_started();
+    h.rig.backend.started_task(&task);
+    let fake = &h.rig.backend.inner;
+    fake.on_run_outputs(Ok(handed("run-s", &[("audio", "audio/wav", "audio.wav")])));
+    fake.on_run_file(Ok(MP3.to_vec()));
+    finish(&h, &task, "run-s", summary);
+    let record = ended(&mut h, &task);
+    (h, task, record)
+}
+
+#[test]
+fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
+    let said = "Produced audio (audio/wav, 724 KB).";
+    let (mut h, task, record) = composed_mp3(super::media_lands::SOUND, said);
+    assert_eq!(record.status, TaskStatus::Succeeded);
+    landed(&mut h, &task);
+    let root = h.rig.project.root.clone();
+    assert_eq!(
+        std::fs::read(root.join("sounds/theme-audio.mp3")).unwrap(),
+        MP3
+    );
+    assert!(!root.join("sounds/theme-audio.wav").exists());
+    // The task's record of what the run handed back says what the file is
+    // too (live run 11), and so does what the run said it made (run 7).
+    let result = record.result.unwrap();
+    let mimes: Vec<&str> = result.outputs.iter().map(|o| o.mime.as_str()).collect();
+    assert_eq!(mimes, ["audio/mpeg"]);
+    assert!(
+        result
+            .summary
+            .contains("Produced audio (audio/mpeg, 724 KB)."),
+        "{}",
+        result.summary
+    );
+    assert!(!result.summary.contains("audio/wav"), "{}", result.summary);
+    h.stop();
+}
+
+#[test]
+fn music_whose_bytes_its_piece_takes_none_of_is_not_kept_and_says_why() {
+    let only_wav =
+        super::media_lands::SOUND.replace(r#"accepts = ["audio/*"]"#, r#"accepts = ["audio/wav"]"#);
+    let (h, _, record) = composed_mp3(&only_wav, "A loop.");
+    let failed = matches!(&record.status,
+        TaskStatus::Failed { message } if message.starts_with("Nothing landed"));
+    assert!(failed, "{:?}", record.status);
+    let notes = record.result.unwrap().notes.join("\n");
+    assert!(
+        notes.contains(
+            "its bytes are audio/mpeg, not the audio/wav the run said, and sound/theme's \
+             audio takes no audio/mpeg"
+        ),
+        "{notes}"
+    );
+    assert!(!h.rig.project.root.join("sounds").exists());
+    h.stop();
+}
+
 #[test]
 fn a_run_that_hands_back_no_declared_artifact_or_whose_listing_cant_be_read_says_so() {
     let mut h = asked(composing());
@@ -818,78 +926,6 @@ fn a_required_input_whose_piece_is_empty_is_refused_before_anything_starts() {
 /// `graph` as the manifest the sound maker is installed from.
 fn manifest_of(graph: &Value) -> String {
     blueprints::saved_manifest("sound-maker", "1", "Makes a sound.", graph).unwrap()
-}
-
-#[test]
-fn an_agent_saved_whole_runs_as_before_beside_a_hooked_up_one() {
-    // The music composer of `media_lands`, saved with its whole graph, in
-    // a project that also has a hooked-up agent.
-    let args = json!({
-        "specialist": "composer",
-        "title": "Slice: sound/whispering-gate-theme",
-        "task": "Whispering Gate forest music loop",
-        "target": "sound/whispering-gate-theme",
-    });
-    let rig = Rig::new(vec![
-        calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
-        reply("Started."),
-    ])
-    .settings(UserSettings {
-        autonomy: AutonomyLevel::Autonomous,
-        ..UserSettings::default()
-    })
-    .with_lander();
-    let sound: KindDef = toml::from_str(super::media_lands::SOUND).unwrap();
-    rig.store.inner.save_kind(&sound).unwrap();
-    let whole = super::media_lands::composer();
-    rig.store.inner.save_specialist(&whole).unwrap();
-    rig.store.inner.save_hookup(&sheet_artist()).unwrap();
-    let models = vec![muse(), super::media_lands::lyria()];
-    rig.backend.inner.on_models(Ok(models));
-    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
-    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
-    let mut h = asked(rig);
-    let task = h.task_started();
-    let request = h.rig.backend.started_task(&task);
-    // Its own graph, rewritten for the task and sent inline, with context
-    // blocks and no typed input: nothing of the hooked-up path.
-    assert_eq!(request.blueprint, None);
-    assert_eq!(request.inputs, Vec::new());
-    assert!(request.context.iter().any(|(name, _)| name == "project"));
-    assert_eq!(request.graph["entry"], json!("brief"));
-    let record = super::following::record(&h, &task);
-    assert_eq!(record.landing.unwrap().hookup, None);
-    // What it made lands by its type, as before.
-    h.rig.backend.inner.on_run_file(Ok(wav(1.0)));
-    running_in(&h, &task, "run-c", "report");
-    let made = polywright_core::task::RunOutput {
-        name: "audio-1.wav".to_string(),
-        path: "audio-1.wav".to_string(),
-        mime: "audio/wav".to_string(),
-        sha256: Some("c917a8f7a4de".to_string()),
-        size: None,
-        part: true,
-    };
-    h.rig.backend.emit(
-        &task,
-        TaskEvent::Finished {
-            task: task.clone(),
-            status: TaskStatus::Succeeded,
-            result: Some(TaskResult {
-                summary: passed("## Composed\nThe loop."),
-                outputs: vec![made],
-                ..TaskResult::default()
-            }),
-        },
-    );
-    let record = ended(&mut h, &task);
-    assert_eq!(record.status, TaskStatus::Succeeded);
-    let calls = h.rig.backend.calls();
-    assert!(!calls.iter().any(|call| matches!(
-        call,
-        FakeBackendCall::RunOutputs(_) | FakeBackendCall::Continue { .. }
-    )));
-    h.stop();
 }
 
 #[test]

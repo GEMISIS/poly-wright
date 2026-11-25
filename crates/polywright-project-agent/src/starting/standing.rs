@@ -14,8 +14,6 @@ pub(crate) const LEFT_OUT: &str = "not wanted: left out of the plan";
 /// How an agent the accepted proposal names stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// It is saved in the project.
-    Made,
     /// It is still being designed, or waits for the user's OK.
     SettingUp,
     /// It is not in the project, for the reason this says in words
@@ -36,18 +34,10 @@ pub(crate) fn accepted_work(args: &ProposeProjectArgs, left_out: &[String]) -> A
 }
 
 /// How the agents the user left out of a plan (`left_out`, by id) stand:
-/// not wanted ([`LEFT_OUT`]), unless the project has one all the same (as
-/// `saved` says), made since on the user's own request. `None` for any
-/// other agent.
-pub(crate) fn left_out_standing<'a>(
-    left_out: &'a [String],
-    saved: &'a dyn Fn(&str) -> bool,
-) -> impl Fn(&str) -> Option<Standing> + 'a {
+/// not wanted ([`LEFT_OUT`]). `None` for any other agent.
+pub(crate) fn left_out_standing(left_out: &[String]) -> impl Fn(&str) -> Option<Standing> + '_ {
     move |id| {
         let left = left_out.iter().any(|left| left == id);
-        left.then(|| match saved(id) {
-            true => Standing::Made,
-            false => Standing::Absent(LEFT_OUT),
-        })
+        left.then_some(Standing::Absent(LEFT_OUT))
     }
 }

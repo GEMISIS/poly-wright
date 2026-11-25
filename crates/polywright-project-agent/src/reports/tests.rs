@@ -4,13 +4,11 @@ use std::path::PathBuf;
 
 use polywright_core::TaskId;
 use polywright_core::clock::Timestamp;
-use polywright_core::report::{CheckedReport, Outcome};
-use polywright_core::store::StateStore;
+use polywright_core::report::Outcome;
 use polywright_core::task::{TaskDisposition, TaskStatus};
 use serde_json::json;
 
 use super::*;
-use crate::tests::routing::mine;
 use crate::tests::support::*;
 
 /// A finished task of `specialist`'s.
@@ -105,13 +103,8 @@ fn a_cancelled_run_has_no_report_to_read() {
 }
 
 #[test]
-fn a_project_agent_s_answer_is_its_checked_report_and_others_are_left_alone() {
+fn an_agent_that_answers_in_prose_is_left_alone() {
     let unit = Rig::new(Vec::new()).unit();
-    unit.rig
-        .store
-        .inner
-        .save_specialist(&mine("tidy", Vec::new(), false))
-        .unwrap();
     let answer = json!({
         "verdict": "pass",
         "findings": [],
@@ -119,17 +112,6 @@ fn a_project_agent_s_answer_is_its_checked_report_and_others_are_left_alone() {
         "beyond_focus": [],
     })
     .to_string();
-    let mut result = TaskResult {
-        summary: answer.clone(),
-        ..TaskResult::default()
-    };
-    unit.service
-        .read_report(&record("tidy"), &TaskStatus::Succeeded, &mut result);
-    assert_eq!(result.summary, "## Tidied");
-    assert_eq!(
-        result.report,
-        Some(TaskReport::Checked(CheckedReport::parse(&answer).unwrap()))
-    );
     // The investigator answers in prose, read by people.
     let mut investigated = TaskResult {
         summary: answer.clone(),

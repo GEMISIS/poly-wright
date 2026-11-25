@@ -9,17 +9,10 @@ use polywright_core::TaskId;
 use polywright_core::item::ItemKey;
 use polywright_core::kind::AnimationSpec;
 use polywright_core::kind::animation::files::Index;
-use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::task::TaskRecord;
 
 use crate::mend::Repair;
 use crate::service::Service;
-
-/// Why no repair starts after a change, said where repairing stops.
-pub(crate) const NO_REPAIR: &str = "the part was changed from what it had, and none of its \
-    states is short of frames, so a repair would make the whole part again from nothing, a \
-    new picture in place of the one kept; none was started, so what to do next is the \
-    asker's to decide";
 
 /// What landing says of a part that breaks its contract, its agent sent
 /// to repair it.
@@ -67,25 +60,6 @@ impl Service {
         match short || redo || !self.came_from_change(record, item, slot) {
             true => REPAIRING,
             false => NOT_REPAIRING,
-        }
-    }
-
-    /// The ask of the repair of `repair`'s part after `record`'s task
-    /// landed it, `ask` being what a remake's repair asks: after a change,
-    /// only the frames short states lack or the frames named to draw again
-    /// alone ([`AnimationAsk::redo`]), or no repair ([`NO_REPAIR`]).
-    pub(crate) fn repair_ask(
-        &self,
-        record: &TaskRecord,
-        repair: &Repair,
-        ask: Option<AnimationAsk>,
-    ) -> Result<Option<AnimationAsk>, String> {
-        let whole = ask
-            .as_ref()
-            .is_some_and(|ask| !ask.missing && ask.redo.is_empty());
-        match whole && self.came_from_change(record, &repair.item, &repair.slot) {
-            true => Err(NO_REPAIR.to_owned()),
-            false => Ok(ask),
         }
     }
 }

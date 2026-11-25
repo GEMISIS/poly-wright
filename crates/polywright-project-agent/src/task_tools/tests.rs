@@ -9,13 +9,11 @@ use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 use super::*;
 
 #[test]
-fn a_dispatch_that_began_says_whether_it_started_or_is_held() {
+fn a_dispatch_that_began_says_whether_it_started() {
     let task = TaskId("task_7".to_string());
     let started = Began::Started(task.clone());
     assert_eq!(started.words("Fix"), "Started “Fix” (task task_7)");
     assert_eq!(started.task(), Some(task.clone()));
-    assert_eq!(Began::Held.words("Fix"), crate::capabilities::held("Fix"));
-    assert_eq!(Began::Held.task(), None);
     // Started on a model PolyWright can't vouch for: said after.
     let noted = Began::Noted(task.clone(), "It may not edit.".to_string());
     assert_eq!(

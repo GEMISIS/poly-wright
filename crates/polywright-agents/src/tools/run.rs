@@ -14,8 +14,9 @@ use super::spec;
 /// What `run` does, for the model.
 const ABOUT: &str = "Run one of this project's own agents (those made for it, listed in your \
     instructions) on one or more of its items: one task an item, side by side, each filling the \
-    piece of the item the agent makes. It works for every agent made for the project, whether it \
-    is a hookup of a block or keeps a graph of its own. Like dispatch_specialist, it returns at \
+    piece of the item the agent makes. It works for every agent made for the project that is a \
+    hookup of a block; one saved in the old format, with a graph of its own, no longer runs, and \
+    run says so and what the user can do. Like dispatch_specialist, it returns at \
     once, saying what started; each task's card appears in the conversation when it finishes, \
     and its result is in the `tasks` context. Built-in agents are not run with it: hand them \
     work with dispatch_specialist.";

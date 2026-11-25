@@ -290,6 +290,10 @@ fn made_here(
 /// project agent the worst stage speaks, by name and with only its own
 /// needs: "Generate stage: no model you have can make audio".
 pub(crate) fn status_words(agent: &AgentSummary) -> (String, Tone) {
+    // One saved in the old format never runs: it says so, whatever else.
+    if update::is_old(agent) {
+        return (update::CANT_RUN.to_owned(), Tone::Warning);
+    }
     let blocked = agent.blocked();
     let needs = blocked.map_or(agent.needs.as_slice(), |stage| stage.needs.as_slice());
     let said = match &agent.status {

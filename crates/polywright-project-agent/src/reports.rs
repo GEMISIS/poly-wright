@@ -23,15 +23,14 @@ impl Service {
         status: &TaskStatus,
         result: &mut TaskResult,
     ) {
-        // A plan of an item's values answers with them, never a report.
-        if self.read_plan(record, status, result) || *status == TaskStatus::Cancelled {
+        if *status == TaskStatus::Cancelled {
             return;
         }
         if record.specialist == CODER || crate::run::codes(record) {
             return read_code(result);
         }
         // A block answers in the same fields ([`crate::run::reports`]).
-        if crate::run::reports(record) || self.project_specialist(&record.specialist).is_some() {
+        if crate::run::reports(record) {
             crate::self_check::read(result);
         }
     }

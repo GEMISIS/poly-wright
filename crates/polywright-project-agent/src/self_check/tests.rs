@@ -3,6 +3,7 @@
 use polywright_core::report::{Finding, Verdict};
 
 use super::*;
+use serde_json::{Value, json};
 
 /// A report answering in fields: `verdict`, with `findings`.
 pub(crate) fn answer(verdict: &str, findings: &[(&str, &str, &str)]) -> String {
@@ -79,98 +80,6 @@ fn only_the_verdict_field_says_a_check_failed_and_no_verdict_is_a_failure() {
         ..TaskResult::default()
     };
     assert_eq!(failure(&handed), None);
-}
-
-#[test]
-fn each_reporting_output_stage_is_held_to_the_verdict_schema_once() {
-    let mut graph = json!({"stages": [
-        {"name": "brief"},
-        {"name": "report", "mode": "output", "output": {"format": "markdown",
-            "instructions": " Sections: Made; Checks. "}},
-        {"name": "bare", "mode": "output"},
-        {"name": "draw", "mode": "output",
-            "output": {"artifacts": [{"name": "image", "mime_type": "image/*"}]}},
-    ]});
-    assert!(hold(&mut graph));
-    let report = &graph["stages"][1]["output"];
-    assert_eq!(report["format"], VERDICT_FORMAT);
-    assert_eq!(report["schema"], CheckedReport::schema());
-    assert_eq!(
-        report["instructions"],
-        format!("{VERDICT_RULE} {VERDICT_SCOPE} Sections: Made; Checks.")
-    );
-    // It is told to hand its answer in whole, and shown one.
-    assert!(VERDICT_RULE.starts_with(polywright_core::report::WHOLE_IN_CONTENT));
-    assert_eq!(report["example"], CheckedReport::example());
-    let bare = &graph["stages"][2]["output"];
-    assert_eq!(
-        bare["instructions"],
-        format!("{VERDICT_RULE} {VERDICT_SCOPE}")
-    );
-    assert_eq!(bare["schema"], CheckedReport::schema());
-    assert_eq!(graph["stages"][0].get("output"), None);
-    assert_eq!(graph["stages"][3]["output"].get("schema"), None);
-    let held = graph.clone();
-    assert!(!hold(&mut graph), "already held");
-    assert_eq!(graph, held);
-    // A stage whose output was written as something else is held too.
-    let mut odd = json!({"stages": [{"name": "report", "mode": "output", "output": "markdown"}]});
-    assert!(hold(&mut odd));
-    assert_eq!(
-        odd["stages"][0]["output"]["schema"],
-        CheckedReport::schema()
-    );
-    assert!(!hold(&mut json!({})));
-}
-
-#[test]
-fn a_report_held_before_the_verdict_s_scope_was_said_gets_it_once() {
-    let lead = format!("{VERDICT_RULE} {VERDICT_SCOPE}");
-    // A saved agent's report, held by the rule alone, gets the scope after
-    // it, its own sections kept, and never a second rule.
-    let older = format!("{VERDICT_RULE} Sections: Made; Checks.");
-    assert_eq!(
-        held_instructions(&older),
-        format!("{lead} Sections: Made; Checks.")
-    );
-    assert_eq!(held_instructions(VERDICT_RULE), lead);
-    assert_eq!(held_instructions(&lead), lead);
-    // One held under the rule's older words ("a check failed") is moved on
-    // to the rule, never given a second one.
-    let oldest = format!("{OLDER_RULE} Sections: Made; Checks.");
-    assert_eq!(
-        held_instructions(&oldest),
-        format!("{lead} Sections: Made; Checks.")
-    );
-    assert!(VERDICT_RULE.contains("`fail` when a check of it failed"));
-    assert!(!OLDER_RULE.contains("a check of it failed"));
-}
-
-#[test]
-fn a_report_held_under_the_older_scope_is_moved_on_to_the_scope_never_given_two() {
-    // A saved agent's report stage kept the scope that failed a usable
-    // take over a missed detail: it gets the scope that passes one and
-    // lists the misses, in the older one's place, its own sections kept.
-    let lead = format!("{VERDICT_RULE} {VERDICT_SCOPE}");
-    assert_ne!(OLDER_SCOPE, VERDICT_SCOPE);
-    assert!(OLDER_SCOPE.contains("Three things never fail it"));
-    assert!(VERDICT_SCOPE.contains("Four things never fail it"));
-    let older = format!("{VERDICT_RULE} {OLDER_SCOPE} Sections: Made; Checks.");
-    let moved = held_instructions(&older);
-    assert_eq!(moved, format!("{lead} Sections: Made; Checks."));
-    assert!(!moved.contains("Three things never fail it"), "{moved}");
-    assert_eq!(
-        held_instructions(&format!("{VERDICT_RULE} {OLDER_SCOPE}")),
-        lead
-    );
-    // Under the rule's older words too.
-    let oldest = format!("{OLDER_RULE} {OLDER_SCOPE} Sections: Made; Checks.");
-    assert_eq!(
-        held_instructions(&oldest),
-        format!("{lead} Sections: Made; Checks.")
-    );
-    // Moved on once, it is left as it is.
-    assert_eq!(held_instructions(&moved), moved);
 }
 
 /// A usable picture was thrown away because its agent's own check found a

@@ -26,26 +26,8 @@ pub(crate) fn tile_pointer(n: u32) -> String {
     format!("{TILE_LEAD}{n}")
 }
 
-/// The tile `check` (a repair's check, which ends with its pointer) is
-/// about, by number; `None` when it is about no one tile.
-pub(crate) fn tile_at(check: &str) -> Option<u32> {
-    let (_, n) = check.split_once(TILE_LEAD)?;
-    n.parse().ok()
-}
-
 /// How the pointer of every finding made here begins.
 const LEAD: &str = "/drawn/";
-
-/// The pictures `diffs`, what a part was found lacking, name to draw
-/// again: a sprite's frames by state and number, a set's tiles by number
-/// under no state.
-pub(crate) fn redo(diffs: &[RepairDiff]) -> Vec<(String, u32)> {
-    let named = |diff: &RepairDiff| {
-        let tile = tile_at(&diff.check).map(|n| (String::new(), n));
-        frame_at(&diff.check).or(tile)
-    };
-    diffs.iter().filter_map(named).collect()
-}
 
 /// Whether `pointer` is of a finding about a picture, made here or by the
 /// review of the pictures ([`crate::sheet_look`]).

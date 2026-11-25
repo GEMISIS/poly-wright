@@ -144,3 +144,13 @@ fn the_kept_answers_are_bounded_and_the_oldest_goes_first() {
     unit.service.answered_on(&run(0), "compose");
     assert_eq!(asked(&unit).len(), KEPT_ANSWERS + 2);
 }
+
+#[test]
+fn only_the_media_editor_s_task_has_a_list_of_models_to_read() {
+    let unit = Rig::new(Vec::new()).unit();
+    let mut task = task_of(None);
+    task.landing = None;
+    assert_eq!(unit.service.listed(&task, "compose"), Vec::<String>::new());
+    task.landing = Some(Default::default());
+    assert_eq!(unit.service.only_listed(&task, "compose"), None);
+}

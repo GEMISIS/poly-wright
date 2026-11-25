@@ -23,37 +23,20 @@
 
 use polywright_backend::BackendError;
 use polywright_core::agent_page::AgentPageEvent;
-use polywright_core::agent_versions;
-use polywright_core::blueprints;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::saved_agents::{self, NameTaken, SavedAgent};
-use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::worker::Event;
 
 use crate::service::Service;
-use crate::specialists::{as_definition, user_decision};
-
-/// Why a project agent can't be saved into a task runner that keeps no
-/// installed agents.
-pub(crate) const NO_SAVING: &str = "Update Leviath to save agents for every project.";
-
-/// Why a name can't be one of PolyWright's built-ins' ids.
-pub(crate) const BUILT_IN_NAME: &str =
-    "That’s the name of one of PolyWright’s built-in agents. Choose another.";
+use crate::specialists::user_decision;
 
 /// Why an agent PolyWright didn't save can't be removed here.
 pub(crate) const NOT_SAVED: &str =
     "PolyWright removes only the agents you saved from it. This one was installed another way.";
 
-/// How a save is undone.
-pub(crate) const UNSAVE: &str = "Remove it from Leviath on the agent's page.";
-
 /// What a page's request about Leviath came to.
 pub(crate) enum Answer {
     /// Show the page as it is now.
     Page,
-    /// The name is taken: ask.
-    Taken(NameTaken),
     /// The installed agent the page showed is gone.
     Removed,
     /// Why not, in plain words.
@@ -61,12 +44,16 @@ pub(crate) enum Answer {
 }
 
 impl Service {
-    /// Install: save the project agent `agent` into Leviath as `name`, or
-    /// replace what is installed there at the revision `replace` the user
-    /// chose to replace; then tell its page.
-    pub(crate) fn install_agent(&self, agent: &str, name: &str, replace: Option<&str>) {
-        let answer = self.save_agent(agent, name.trim(), replace);
-        self.answer_leviath(agent, answer);
+    /// Install: saving the project agent `agent` into Leviath, refused. An
+    /// agent saved in the old format no longer runs, here or there, and its
+    /// page offers to update or recreate it instead
+    /// ([`Service::old_agent_problem`]); a hookup of a block runs its
+    /// block, which Leviath has already.
+    pub(crate) fn install_agent(&self, agent: &str) {
+        let why = self.old_agent_problem(agent).unwrap_or_else(|| {
+            format!("There's no agent called \"{agent}\" in this project any more.")
+        });
+        self.answer_leviath(agent, Answer::Refused(why));
     }
 
     /// Uninstall: remove the blueprint `name`, at the revision `digest`,
@@ -85,7 +72,6 @@ impl Service {
                 self.emit(Event::Agents(self.agent_summaries()));
                 return self.emit_page(&agent);
             }
-            Answer::Taken(taken) => AgentPageEvent::NameTaken { agent, taken },
             Answer::Removed => {
                 self.emit(Event::Agents(self.agent_summaries()));
                 AgentPageEvent::Removed { agent }
@@ -96,144 +82,6 @@ impl Service {
             },
         };
         self.emit(Event::AgentPage(event));
-    }
-
-    /// Save `agent` as `name`, replacing the revision `replace` if the
-    /// user chose to.
-    fn save_agent(&self, agent: &str, name: &str, replace: Option<&str>) -> Answer {
-        let Some(specialist) = self.project_specialist(agent) else {
-            return Answer::Refused(format!(
-                "There's no agent called \"{agent}\" in this project any more."
-            ));
-        };
-        if !self.backend.keeps_blueprints() {
-            return Answer::Refused(NO_SAVING.to_string());
-        }
-        if let Some(problem) = saved_agents::name_problem(name) {
-            return Answer::Refused(problem);
-        }
-        if self.catalog.specialist(name).is_some() {
-            return Answer::Refused(BUILT_IN_NAME.to_string());
-        }
-        if let Some(why) = bound_to_project(&specialist) {
-            return Answer::Refused(why);
-        }
-        let manifest = match self.saved_manifest(&specialist, name) {
-            Ok(manifest) => manifest,
-            Err(problem) => {
-                return Answer::Refused(format!("PolyWright couldn't write this agent: {problem}"));
-            }
-        };
-        let (name, manifest) = (name.to_string(), manifest);
-        let written = match replace {
-            None => self
-                .runtime
-                .block_on(self.backend.install_blueprint(name.clone(), manifest)),
-            Some(digest) => self.runtime.block_on(self.backend.update_blueprint(
-                name.clone(),
-                digest.to_string(),
-                manifest,
-            )),
-        };
-        self.forget_leviath();
-        match (written, replace) {
-            (Ok(installed), _) => {
-                self.saved(
-                    &specialist,
-                    &installed.name,
-                    &installed.digest,
-                    replace.is_some(),
-                );
-                Answer::Page
-            }
-            (Err(error), None) => self.taken_or(&name, &error),
-            (Err(error), Some(_)) => Answer::Refused(format!(
-                "Leviath couldn't replace “{name}” ({error}). It may have changed since you \
-                 looked: try again."
-            )),
-        }
-    }
-
-    /// The manifest `specialist` is saved as, as `name`: its graph after
-    /// the repairs every launch applies that don't depend on the project
-    /// ([`Service::ready`]'s and the launch's), every model by its bare
-    /// name; or why it can't run.
-    fn saved_manifest(&self, specialist: &ProjectSpecialist, name: &str) -> Result<String, String> {
-        let mut graph = as_definition(specialist).graph;
-        crate::repair::region_shapes(&mut graph);
-        let facts = crate::regions::Facts {
-            read_only: specialist.read_only,
-            drawing: false,
-        };
-        crate::regions::declare_inputs(&mut graph, &facts);
-        let registry = leviath_core::mime::MimeRegistry::builtin();
-        crate::repair::media_stages(&mut graph, &registry);
-        let problems = crate::repair::workflow_problems(&graph);
-        if expects_output(&graph) && !problems.is_empty() {
-            return Err(format!(
-                "its output workflow is invalid ({}), so it wouldn't run",
-                problems.join("; ")
-            ));
-        }
-        crate::regions::keep_dialogue(&mut graph);
-        crate::self_check::hold(&mut graph);
-        let given = |name: &str| (name.to_string(), name.to_string());
-        crate::declared::declare_context(&mut graph, &[given("project"), given("request")]);
-        let brief = ["-".to_string()];
-        crate::declared::declare_brief(&mut graph, &brief, &brief);
-        crate::context_mcp::unmark(&mut graph);
-        crate::bare_names::bare_models(&mut graph);
-        let versions = agent_versions::list(&self.project.root, &specialist.id);
-        let version = versions.first().map_or(1, |newest| newest.seq).to_string();
-        blueprints::saved_manifest(name, &version, &specialist.description, &graph)
-    }
-
-    /// A save refused with `error`: what holds `name` when Leviath has it,
-    /// else why the save failed.
-    fn taken_or(&self, name: &str, error: &BackendError) -> Answer {
-        let listed = self
-            .runtime
-            .block_on(self.backend.blueprints(vec![name.to_string()]));
-        let holder = listed.ok().into_iter().flatten().find(|b| b.name == name);
-        match holder {
-            Some(holder) => Answer::Taken(NameTaken {
-                saved: self.still_saved(name, &holder.digest),
-                name: holder.name,
-                digest: holder.digest,
-            }),
-            None => Answer::Refused(format!("Leviath couldn't save this agent ({error}).")),
-        }
-    }
-
-    /// Record that `specialist` was saved as `name` at revision `digest`,
-    /// replacing what was there if `replaced`.
-    fn saved(&self, specialist: &ProjectSpecialist, name: &str, digest: &str, replaced: bool) {
-        let saved = SavedAgent {
-            digest: digest.to_string(),
-            project: self.project.root.display().to_string(),
-            agent: specialist.id.clone(),
-        };
-        self.record_in_settings(&format!("that you saved {name}"), &mut |settings| {
-            settings
-                .saved_agents
-                .insert(name.to_string(), saved.clone());
-        });
-        let (door, choice) = match replaced {
-            true => (
-                Door::OneWay,
-                format!("Replace the agent installed as \"{name}\""),
-            ),
-            false => (Door::TwoWay, format!("Save it into Leviath as \"{name}\"")),
-        };
-        let record = user_decision(
-            None,
-            format!("Saved the agent \"{}\" for every project", specialist.name),
-            choice,
-            (door, DecisionCategory::Code, Impact::Low),
-            DecisionStatus::Accepted,
-            Some(UNSAVE.to_string()),
-        );
-        self.record_decision(&mut self.state(), record);
     }
 
     /// Remove `name` at `digest`, which the user saved, from `agent`'s
@@ -308,37 +156,4 @@ impl Service {
         });
         false
     }
-}
-
-/// Why `specialist` can't run outside its project, if it can't: it works
-/// on the project's items, which reach it through tools only its own
-/// project's runs get.
-fn bound_to_project(specialist: &ProjectSpecialist) -> Option<String> {
-    let mut kinds: Vec<String> = specialist
-        .consumes
-        .iter()
-        .chain(&specialist.produces)
-        .map(|kind| kind.kind.to_string())
-        .collect();
-    kinds.sort();
-    kinds.dedup();
-    (!kinds.is_empty()).then(|| {
-        format!(
-            "It works on this project's {} items, which reach it through tools only this              project's runs get, so it can't run in other projects.",
-            kinds.join(", ")
-        )
-    })
-}
-
-/// Whether `graph` hands an answer back, which is when a launch checks its
-/// output workflow.
-pub(crate) fn expects_output(graph: &serde_json::Value) -> bool {
-    let stages = graph["stages"].as_array().into_iter().flatten();
-    stages.into_iter().any(|stage| {
-        stage["mode"] == "output"
-            || stage["require_output"] == true
-            || stage["tools"]
-                .as_array()
-                .is_some_and(|tools| tools.iter().any(|tool| tool == "submit_output"))
-    })
 }

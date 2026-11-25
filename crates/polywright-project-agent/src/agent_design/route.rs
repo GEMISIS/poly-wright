@@ -261,8 +261,8 @@ pub(crate) fn route(
         (Some(Contract::Image), false) => {}
         (Some(Contract::SpriteAnimation), _) => aim.set = Some(blocks::MAKE_FRAMES_ID),
         (Some(Contract::TileSheet), _) => aim.set = Some(blocks::MAKE_PIECES_ID),
-        (Some(Contract::Audio | Contract::Video), _) => {
-            let over = crate::segments::over_one_request(ceilings, def, slot);
+        (Some(timed @ (Contract::Audio | Contract::Video)), _) => {
+            let over = crate::segments::over_one_request(ceilings, (def, slot), timed);
             if let Some((seconds, limit, _)) = over {
                 match long_block(def, slot, (seconds, limit)) {
                     Some(long) => aim.set = Some(long),

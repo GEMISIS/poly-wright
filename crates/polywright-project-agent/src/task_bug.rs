@@ -24,9 +24,6 @@ impl Service {
     pub(crate) fn task_hit_bug(self: &Arc<Self>, task: &TaskId, panic: &str) {
         tracing::error!(task = %task.0, %panic, "a bug in following a task was contained");
         if !self.state().tasks.contains_key(task) {
-            // A bug after the task ended, in handling its end: a plan it
-            // was is let go, never left waiting ([`crate::spec_first`]).
-            self.spec_plans().done(task);
             return;
         }
         let stopped = self.runtime.block_on(self.backend.cancel(task.clone()));

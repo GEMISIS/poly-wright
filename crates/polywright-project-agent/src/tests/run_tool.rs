@@ -155,30 +155,6 @@ fn run_starts_a_hooked_up_agent_s_block_with_the_note_as_its_task() {
 }
 
 #[test]
-fn run_starts_an_agent_saved_whole_on_its_own_graph() {
-    let args = json!({"agent": "composer", "items": ["sound/forest-theme"]});
-    let mut h = asked(running(args));
-    let task = h.task_started();
-    let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.specialist, "composer");
-    // Its own graph, sent inline, with no typed input: as a dispatch.
-    assert_eq!(request.blueprint, None);
-    assert_eq!(request.inputs, Vec::new());
-    assert_eq!(request.graph["entry"], json!("brief"));
-    let record = super::following::record(&h, &task);
-    assert_eq!(record.title, "Run Music Composer");
-    assert!(
-        request.instructions.starts_with(
-            "Make what you make for the item you are given, from its pieces and the items it \
-             links to, as your instructions say."
-        ),
-        "{}",
-        request.instructions
-    );
-    h.stop();
-}
-
-#[test]
 fn run_on_several_items_starts_one_task_each() {
     let rig = running(json!({
         "agent": "sheet-artist",
@@ -285,4 +261,87 @@ fn a_built_in_agent_an_unknown_one_and_a_run_with_no_item_are_refused() {
         none.unwrap_err(),
         "this project has no agent \"ghost\"; its own agents are none yet"
     );
+}
+
+/// The sheet artist's dispatch for the call `targets` stand for.
+fn sheets(targets: &[&str], target: Option<&str>) -> polywright_backend::tools::DispatchCall {
+    let mut args: polywright_backend::tools::DispatchArgs = serde_json::from_value(json!({
+        "specialist": "sheet-artist",
+        "title": "Draw",
+        "task": "Draw the sheets",
+        "slot": "sheet",
+    }))
+    .unwrap();
+    args.target = target.map(str::to_owned);
+    polywright_backend::tools::DispatchCall {
+        args,
+        targets: targets.iter().map(|target| (*target).to_owned()).collect(),
+        then: Vec::new(),
+    }
+}
+
+#[test]
+fn run_on_several_items_is_asked_about_once_under_guide_me_and_starts_each_on_yes() {
+    let rig = running(json!({
+        "agent": "sheet-artist",
+        "items": ["character/mira", "character/nia"],
+        "piece": "sheet",
+    }));
+    rig.store.inner.save_item(&item("character/nia")).unwrap();
+    let rig = rig.settings(UserSettings {
+        autonomy: AutonomyLevel::GuideMe,
+        ..UserSettings::default()
+    });
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Draw both sheets");
+    let question = h.question();
+    assert!(
+        question.prompt.contains("once for each of 2 items"),
+        "{}",
+        question.prompt
+    );
+    assert!(h.rig.backend.started().is_empty(), "nothing before the yes");
+    h.send(polywright_core::Command::AnswerQuestion {
+        conversation,
+        question: question.id,
+        answer: polywright_core::conversation::Answer::Option(0),
+    });
+    assert_eq!(h.rig.backend.wait_started(2).len(), 2);
+    h.stop();
+}
+
+#[test]
+fn several_items_that_cannot_all_start_say_why_before_anything_starts() {
+    let unit = running(json!({})).unit();
+    let conversation = unit.service.open_conversation();
+    // A target and targets both: refused as the call is read.
+    let both = sheets(&["character/nia"], Some("character/mira"));
+    assert!(
+        unit.service
+            .dispatch_call(&conversation, "c", both)
+            .is_err()
+    );
+    // One that can't run stops them all before anything starts.
+    let one_bad = sheets(&["character/mira", "nope/x"], None);
+    let said = unit.service.dispatch_call(&conversation, "c", one_bad);
+    assert!(said.is_err(), "{said:?}");
+    assert!(unit.rig.backend.started().is_empty());
+}
+
+#[test]
+fn several_items_none_of_which_start_say_so_a_line_each() {
+    let mut rig = running(json!({}));
+    rig.real_lander = None;
+    rig.fs_lander = None;
+    rig.lander.fail("open");
+    rig.store.inner.save_item(&item("character/nia")).unwrap();
+    let unit = rig.unit();
+    let conversation = unit.service.open_conversation();
+    let asked = sheets(&["character/mira", "character/nia"], None);
+    let said = unit
+        .service
+        .dispatch_call(&conversation, "c", asked)
+        .unwrap_err();
+    assert_eq!(said.matches(" did not start: ").count(), 2, "{said}");
 }

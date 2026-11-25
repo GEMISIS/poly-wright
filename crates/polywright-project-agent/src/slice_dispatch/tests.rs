@@ -3,7 +3,7 @@
 
 use base64::Engine as _;
 use panel_spec::slice::Region;
-use polywright_context::item::ItemKey;
+use polywright_context::item::{ItemKey, ItemRecord};
 use polywright_context::stage::{RunDesk, SliceScope};
 use polywright_context::testing::Seed;
 use serde_json::json;
@@ -48,54 +48,6 @@ fn record(f: &Fixture, key: &str) -> ItemRecord {
 
 fn code(error: PanelError) -> ErrorCode {
     error.code
-}
-
-#[test]
-fn a_selection_is_in_the_part_its_shape_takes() {
-    let f = fixture();
-    f.desk(|_| {});
-    let catalog = Run::open(&f.site).unwrap().store.catalog().unwrap();
-    let mira = record(&f, "character/mira");
-    let picked = slice_scope(&mira, &catalog, &rect(1.0, 1.0), Some(0.1)).unwrap();
-    assert_eq!(picked.slot.as_deref(), Some("sheet"));
-    assert_eq!(picked.halo, Some(0.1));
-    let mask = Region::Mask {
-        width: 2,
-        height: 2,
-        runs: vec![0, 4],
-    };
-    assert!(slice_scope(&mira, &catalog, &mask, None).is_some());
-    let mut opening = record(&f, "shot/opening");
-    // No picture to select in.
-    assert_eq!(slice_scope(&opening, &catalog, &rect(1.0, 1.0), None), None);
-    let text = Region::TextRange { start: 0, end: 2 };
-    let field = slice_scope(&opening, &catalog, &text, None).unwrap();
-    assert_eq!(field.field.as_deref(), Some("/title"));
-    let cells = Region::CellRange {
-        row0: 0,
-        col0: 0,
-        row1: 0,
-        col1: 0,
-    };
-    assert_eq!(
-        slice_scope(&opening, &catalog, &cells, None),
-        None,
-        "no rows yet"
-    );
-    opening.fields.insert("grid".to_owned(), json!([[1]]));
-    let grid = slice_scope(&opening, &catalog, &cells, None).unwrap();
-    assert_eq!(grid.field.as_deref(), Some("/grid"));
-    let time = Region::TimeRange {
-        start_ms: 0,
-        end_ms: 1,
-    };
-    assert_eq!(slice_scope(&opening, &catalog, &time, None), None);
-    // A kind with no fields has nothing to splice.
-    let note = ItemRecord::new(
-        polywright_context::kind::KindId::new("ghost").unwrap(),
-        polywright_context::ids::ItemId("x".to_owned()),
-    );
-    assert_eq!(slice_scope(&note, &catalog, &text, None), None);
 }
 
 #[test]

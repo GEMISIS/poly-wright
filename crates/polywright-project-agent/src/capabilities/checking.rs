@@ -59,7 +59,7 @@ impl Service {
             return words;
         }
         let for_what = "The Project Agent".to_string();
-        if !self.raise(id, for_what, needs, status, None) {
+        if !self.raise(id, for_what, needs, status) {
             return format!("{words} {DECLINED_BEFORE}");
         }
         words

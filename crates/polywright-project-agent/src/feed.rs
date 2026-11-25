@@ -21,17 +21,11 @@
 //! target, the user's inbox when it named none.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::path::Path;
 
-use panel_spec::slice::Region;
-use polywright_backend::tools::DispatchArgs;
+use polywright_context::Store;
 use polywright_context::item::ItemKey;
 use polywright_context::registry::FindQuery;
-use polywright_context::stage::{Placement, RunDesk, StagedRun};
-use polywright_context::{RunScope, Store};
-use polywright_core::TaskId;
-use polywright_core::specialist::ProjectSpecialist;
+use polywright_context::stage::{RunDesk, StagedRun};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -40,9 +34,6 @@ use crate::service::Service;
 
 /// The most items one run is fed.
 pub(crate) const MAX_FED: usize = 32;
-
-/// The most items of one consumed kind a run is fed by default.
-pub(crate) const PER_KIND: usize = 8;
 
 /// `items(kind, filter)`: the items of a kind whose fields match.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -153,181 +144,11 @@ pub(crate) fn feed(store: &Store, spec: &ContextSpec) -> Fed {
     fed
 }
 
-/// The spec a dispatch of `specialist` on `args` is fed by default: what it
-/// names, what its task mentions, and the items of the kinds it consumes.
-pub(crate) fn default_spec(specialist: &ProjectSpecialist, args: &DispatchArgs) -> ContextSpec {
-    let mut ids: Vec<String> = args.items.clone();
-    ids.extend(args.target.clone());
-    ids.extend(
-        crate::selector::mentions(&args.task)
-            .into_iter()
-            .map(|key| key.to_string()),
-    );
-    let mut items: Vec<ItemsQuery> = Vec::new();
-    for consumed in &specialist.consumes {
-        let kind = consumed.kind.to_string();
-        if !items.iter().any(|query| query.kind == kind) {
-            items.push(ItemsQuery {
-                kind,
-                limit: Some(PER_KIND),
-                ..ItemsQuery::default()
-            });
-        }
-    }
-    ContextSpec {
-        ids,
-        items,
-        ..ContextSpec::default()
-    }
-}
-
-/// What a run of `specialist` fed `fed` may change: create the kinds it
-/// produces (and the kinds it registers among them), change the items it
-/// was fed.
-pub(crate) fn run_scope(specialist: &ProjectSpecialist, fed: &Fed) -> RunScope {
-    RunScope {
-        create_kinds: specialist
-            .produces
-            .iter()
-            .map(|kind| kind.kind.to_string())
-            .collect(),
-        mutate_items: fed.items.iter().map(|(key, _)| key.clone()).collect(),
-        mutate_kinds: Default::default(),
-    }
-}
-
 /// The input that fixes a panel button's run to its one item: it says, in
 /// words, what the run may change, and only that item is fed and in scope.
 pub(crate) const SCOPE: &str = "scope";
 
-/// The one item `args` is fixed to, when `context` has the [`SCOPE`] input
-/// and `args` names exactly one item.
-pub(crate) fn fixed_item<'a>(
-    args: &'a DispatchArgs,
-    context: &[(String, String)],
-) -> Option<&'a str> {
-    let [item] = args.items.as_slice() else {
-        return None;
-    };
-    context
-        .iter()
-        .any(|(name, _)| name == SCOPE)
-        .then_some(item.as_str())
-}
-
-/// The items `fed` holds beyond those `named`, in words, for the run's
-/// items context; `None` when there are none.
-pub(crate) fn fed_text(fed: &Fed, named: &[String]) -> Option<String> {
-    let rest: Vec<String> = fed
-        .items
-        .iter()
-        .filter(|(key, _)| !named.contains(key))
-        .map(|(key, version)| format!("{key} (version {version})"))
-        .collect();
-    if rest.is_empty() {
-        return None;
-    }
-    let mut text = String::new();
-    let _ = write!(
-        text,
-        "Also in your context, to read with read_item when the work needs them: {}.",
-        rest.join(", ")
-    );
-    Some(text)
-}
-
 impl Service {
-    /// Give `task`, a run of `specialist` on `args` working in `copy`, its
-    /// context: feed it, write its desk, and declare the context tools on
-    /// `graph`. A `selection` input (a region and its halo) on a single
-    /// item makes it a slice run ([`crate::slice_dispatch`]). The items it
-    /// is fed beyond those handed go in its `items` context, and a sound's
-    /// or clip's length goes to the stage that makes it, from its target's
-    /// spec ([`Service::send_length`]). Nothing fails the task: a desk that
-    /// can't be written is logged, and the run works without the tools.
-    pub(crate) fn give_context(
-        &self,
-        task: &TaskId,
-        (specialist, args): (&ProjectSpecialist, &DispatchArgs),
-        copy: &Path,
-        context: &mut Vec<(String, String)>,
-        graph: &mut Value,
-    ) {
-        // Only an agent that works on items works through the store.
-        if specialist.consumes.is_empty() && specialist.produces.is_empty() {
-            return;
-        }
-        self.send_length(args, graph);
-        let store = self.model();
-        // A button with a fixed context feeds its one item, and it may
-        // change only that.
-        let fixed = fixed_item(args, context);
-        let spec = match fixed {
-            Some(item) => ContextSpec {
-                ids: vec![item.to_owned()],
-                ..ContextSpec::default()
-            },
-            None => default_spec(specialist, args),
-        };
-        let fed = feed(store, &spec);
-        let slice = self.slice_of(store, args, context);
-        let (scope, access) = match (&slice, specialist.read_only) {
-            (_, false) if fixed.is_some() && slice.is_none() => {
-                let only = RunScope {
-                    mutate_items: fed.items.iter().map(|(key, _)| key.clone()).collect(),
-                    ..RunScope::default()
-                };
-                (only, Access::Propose)
-            }
-            (Some(slice), _) => {
-                let only = RunScope {
-                    mutate_items: [slice.item.clone()].into(),
-                    ..RunScope::default()
-                };
-                (only, Access::Slice)
-            }
-            (None, true) => (RunScope::default(), Access::Read),
-            (None, false) => (run_scope(specialist, &fed), Access::Propose),
-        };
-        // What it was handed to copy from is read, never changed, unless
-        // the task names it as what it works on too.
-        let mut scope = scope;
-        let worked = |key: &String| args.items.contains(key) || args.target.as_ref() == Some(key);
-        scope
-            .mutate_items
-            .retain(|key| !args.copy.contains(key) || worked(key));
-        let placement = match args.items.is_empty() && args.target.is_none() {
-            true => Placement::Review,
-            false => Placement::Direct,
-        };
-        let desk = RunDesk {
-            run: task.0.clone(),
-            agent: specialist.id.clone(),
-            scope,
-            fed: fed.versions(),
-            placement,
-            workspace: Some(copy.to_path_buf()),
-            slice,
-            ..RunDesk::default()
-        };
-        if let Err(error) = self.open_desk(&desk, graph, access) {
-            return tracing::warn!(%error, task = %task.0, "a run's context desk could not be written");
-        }
-        let Some(text) = fed_text(&fed, &args.items) else {
-            return;
-        };
-        match context
-            .iter_mut()
-            .find(|(name, _)| name == crate::items::ITEMS)
-        {
-            Some((_, items)) => {
-                items.push_str("\n\n");
-                items.push_str(&text);
-            }
-            None => context.push((crate::items::ITEMS.to_string(), text)),
-        }
-    }
-
     /// Write `desk` for its run and declare the context tools on `graph`
     /// for a run with `access`.
     pub(crate) fn open_desk(
@@ -346,30 +167,6 @@ impl Service {
         let program = crate::context_mcp::own_program();
         with_context_tools(graph, &program, &site, access);
         Ok(())
-    }
-
-    /// The slice `context`'s `selection` input names on `args`'s one item,
-    /// when it names a region of a part the item has.
-    fn slice_of(
-        &self,
-        store: &Store,
-        args: &DispatchArgs,
-        context: &[(String, String)],
-    ) -> Option<polywright_context::stage::SliceScope> {
-        let [item] = args.items.as_slice() else {
-            return None;
-        };
-        let (_, input) = context
-            .iter()
-            .find(|(name, _)| name == crate::panel_host::SELECTION)?;
-        let input: Value = serde_json::from_str(input).ok()?;
-        let region: Region = serde_json::from_value(input["region"].clone()).ok()?;
-        let record = ItemKey::parse(item)
-            .ok()
-            .and_then(|key| store.backend().load_item(&key).ok().flatten())?;
-        store.catalog().ok().and_then(|catalog| {
-            crate::slice_dispatch::slice_scope(&record, &catalog, &region, input["halo"].as_f64())
-        })
     }
 }
 

@@ -7,12 +7,12 @@ use std::sync::atomic::Ordering;
 
 use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
-use polywright_backend::tools::{CHECK_CAPABILITY, CheckCapabilityArgs, DISPATCH_SPECIALIST};
+use polywright_backend::tools::{CHECK_CAPABILITY, CheckCapabilityArgs};
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ConnectOutcome, ProviderAuth, ScoutFinding,
 };
 use polywright_core::conversation::MessageContent;
-use polywright_core::decision::{DecisionCategory, DecisionStatus, Door};
+use polywright_core::decision::DecisionStatus;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskStatus;
 use polywright_core::worker::NoticeLevel;
@@ -78,28 +78,6 @@ fn result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
     );
     let requests = h.requests(2);
     result_of(requests.last().unwrap(), id)
-}
-
-/// A rig that dispatches the saved mesh checker, which needs a model that
-/// reads meshes, then says "Reported.".
-fn dispatching() -> Rig {
-    let rig = Rig::new(vec![
-        calls(vec![call(
-            "d",
-            DISPATCH_SPECIALIST,
-            dispatch_args("mesh-checker"),
-        )]),
-        reply("Reported."),
-    ]);
-    let mut specialist = mine("mesh-checker", vec![obj()], true);
-    // This blueprint explicitly asks for the model that reads meshes, so
-    // connecting it makes the held task runnable without rewriting it.
-    for stage in specialist.graph["stages"].as_array_mut().unwrap() {
-        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
-    }
-    specialist.graph["stages"][0]["layout"] = layout(vec![taking("meshes", "model/stl")]);
-    rig.store.inner.save_specialist(&specialist).unwrap();
-    rig
 }
 
 fn decision(h: &mut Harness) -> polywright_core::decision::DecisionRecord {
@@ -209,168 +187,6 @@ fn a_check_needs_needs_and_a_readable_catalog() {
 }
 
 #[test]
-fn a_dispatch_routes_to_a_model_that_handles_its_content() {
-    let rig = dispatching();
-    rig.backend.inner.on_models(Ok(vec![mesh_model(true)]));
-    let h = started(rig);
-    let started = h.rig.backend.wait_started(1);
-    assert_eq!(
-        started[0].graph["stages"][0]["model"]["models"][0],
-        json!({"model": "mesh-1"})
-    );
-    assert!(!started[0].unattended, "it only reads");
-    h.stop();
-}
-
-#[test]
-fn a_dispatch_whose_needs_cannot_be_checked_fails() {
-    let rig = dispatching();
-    rig.backend
-        .inner
-        .on_models(Err(BackendError::Transport("reset".to_string())));
-    let mut h = started(rig);
-    let (text, is_error) = result(&mut h, "Reported.", "d");
-    assert!(is_error);
-    assert!(text.starts_with("Could not read which models"), "{text}");
-    h.stop();
-}
-
-#[test]
-fn a_held_dispatch_runs_once_a_provider_is_connected() {
-    let rig = dispatching();
-    rig.backend
-        .inner
-        // The Project Agent's first turn reads the catalog for its models.
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(vec![mesh_model(true)]));
-    let mut h = started(rig);
-    h.rig.reasoner.push(reply("It started."));
-    let (request, status) = needed(&mut h);
-    assert_eq!(status, CapabilityStatus::Unknown);
-    // Held: nothing runs, and the call hears so at once.
-    assert_eq!(
-        result(&mut h, "Reported.", "d"),
-        (crate::capabilities::held("Make it blue"), false)
-    );
-    h.sync();
-    assert!(h.rig.backend.started().is_empty());
-    h.send(Command::ConnectProvider {
-        request: request.clone(),
-        how: api_key(),
-        key: Some(Secret::new("sk-acme".to_string())),
-    });
-    let record = decision(&mut h);
-    assert_eq!(record.summary, "Connect acme for mesh-checker name");
-    assert_eq!(
-        (record.door, record.category),
-        (Door::OneWay, DecisionCategory::Environment)
-    );
-    h.next("the resolution", &|e| {
-        *e == Event::CapabilityResolved {
-            request: request.clone(),
-            route: mesh_route(),
-        }
-    });
-    let task = h.task_started();
-    let started = h.rig.backend.wait_started(1);
-    // Named bare: Leviath picks the provider, in the user's order.
-    assert_eq!(
-        started[0].graph["stages"][0]["model"]["models"][0],
-        json!({"model": "mesh-1"})
-    );
-    assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
-        how: api_key(),
-        key: Some(Secret::new("sk-acme".to_string())),
-    }));
-    // Once it starts, the Project Agent hears so as a message; the task's
-    // result is its card.
-    assert_eq!(
-        news(&mut h, "It started."),
-        format!(
-            "About “Make it blue”, which waited for a model: Started “Make it blue” (task {})",
-            task.0
-        )
-    );
-    answer(&h, &task, TaskStatus::Succeeded, "All meshes are closed.");
-    h.message("the task's card", &|c| {
-        matches!(c, MessageContent::TaskFinished { summary, .. } if summary == "All meshes are closed.")
-    });
-    h.stop();
-}
-
-#[test]
-fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
-    let rig = dispatching();
-    rig.backend
-        .inner
-        // The Project Agent's first turn reads the catalog for its models.
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(vec![mesh_model(true)]));
-    rig.lander.fail("open");
-    let mut h = started(rig);
-    h.rig.reasoner.push(reply("It couldn't start."));
-    let (request, _) = needed(&mut h);
-    h.send(Command::ConnectProvider {
-        request,
-        how: api_key(),
-        key: None,
-    });
-    let text = news(&mut h, "It couldn't start.");
-    let said = format!(
-        "About “Make it blue”, which waited for a model: {}",
-        crate::tasks::NO_COPY
-    );
-    assert!(text.starts_with(&said), "{text}");
-    h.stop();
-}
-
-/// What the Project Agent was told, as a message of its own, before it
-/// said `text`.
-fn news(h: &mut Harness, text: &str) -> String {
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text: t } if t == text),
-    );
-    match last_item(h.rig.reasoner.requests().last().unwrap()) {
-        polywright_backend::TurnItem::User { text, .. } => text,
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn a_confirmed_dispatch_is_held_too_and_its_call_hears_so() {
-    let rig = dispatching().settings(polywright_core::settings::UserSettings {
-        autonomy: polywright_core::decision::AutonomyLevel::GuideMe,
-        ..Default::default()
-    });
-    let mut h = started(rig);
-    h.rig.reasoner.push(reply("Told them."));
-    let question = h.question();
-    let conversation = h.open();
-    h.send(Command::AnswerQuestion {
-        conversation,
-        question: question.id,
-        answer: polywright_core::conversation::Answer::Option(0),
-    });
-    let (request, _) = needed(&mut h);
-    assert_eq!(
-        result(&mut h, "Reported.", "d"),
-        (crate::capabilities::held("Make it blue"), false)
-    );
-    h.send(Command::DismissCapability(request));
-    let text = news(&mut h, "Told them.");
-    assert!(
-        text.starts_with(
-            "About “Make it blue”, which waited for a model: Not run: the user dismissed"
-        ),
-        "{text}"
-    );
-    h.stop();
-}
-
-#[test]
 fn a_finding_for_a_dismissed_request_is_only_shown() {
     let (mut h, request, task) = scouting(checking());
     h.send(Command::DismissCapability(request));
@@ -380,36 +196,6 @@ fn a_finding_for_a_dismissed_request_is_only_shown() {
     scout_finished(&mut h).expect("a finding");
     h.sync();
     assert_eq!(h.count(&|e| matches!(e, Event::CapabilityNeeded { .. })), 1);
-    h.stop();
-}
-
-#[test]
-fn a_dismissed_request_releases_its_dispatch_with_a_notice() {
-    let mut h = started(dispatching());
-    h.rig.reasoner.push(reply("Told them."));
-    let (request, _) = needed(&mut h);
-    h.send(Command::DismissCapability(request.clone()));
-    assert_eq!(
-        h.next("the notice", &|e| matches!(e, Event::Notice { .. })),
-        Event::Notice {
-            level: NoticeLevel::Info,
-            // The held stage's own needs: the one that waits for a model.
-            text: "mesh-checker name didn't run: it needs a model that can read model/stl (its \
-                   inspect stage reads it)."
-                .to_string(),
-        }
-    );
-    let text = news(&mut h, "Told them.");
-    assert!(
-        text.starts_with(
-            "About “Make it blue”, which waited for a model: Not run: the user dismissed the \
-             request for a model"
-        ),
-        "{text}"
-    );
-    h.send(Command::DismissCapability(request.clone()));
-    assert_eq!(h.refused(&Subject::Capability(request)), NO_REQUEST);
-    assert!(h.rig.backend.started().is_empty());
     h.stop();
 }
 
@@ -615,34 +401,6 @@ fn checking_for_a_sign_in_stops_when_it_is_dismissed_or_after_a_while() {
     unit.service.dismiss_capability(&request);
     watcher_stopped(&unit);
     assert_eq!(models(), before, "it never looked");
-}
-
-#[test]
-fn not_now_to_web_research_releases_the_dispatch() {
-    let mut h = started(dispatching());
-    h.rig.reasoner.push(reply("Told them."));
-    let (request, _) = needed(&mut h);
-    h.send(Command::AllowWebResearch {
-        request,
-        allow: false,
-        brave_key: None,
-    });
-    let record = decision(&mut h);
-    assert_eq!(record.status, DecisionStatus::Rejected);
-    assert_eq!(record.door, Door::OneWay);
-    let text = news(&mut h, "Told them.");
-    assert!(
-        text.contains("Not run: the user chose not to search the web"),
-        "{text}"
-    );
-    assert!(
-        !h.rig
-            .backend
-            .calls()
-            .iter()
-            .any(|c| matches!(c, FakeBackendCall::InstallWebTools { .. }))
-    );
-    h.stop();
 }
 
 #[test]
@@ -1255,109 +1013,6 @@ fn a_sign_in_the_scout_found_is_watched_until_it_lands_and_learned() {
 }
 
 #[test]
-fn a_held_stage_asks_for_a_model_once_with_its_needs() {
-    let unit = dispatching().unit();
-    let specialist = unit.service.project_specialist("mesh-checker").unwrap();
-    let Ok(crate::designing::Ready::Hold(waiting)) = unit.service.ready(&specialist) else {
-        unreachable!("nothing set up reads meshes")
-    };
-    // A stage that waits ran on nothing: no model is named for it.
-    let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
-    record.specialist = "mesh-checker".to_string();
-    assert_eq!(unit.service.answered_by(&record, Some("check")), None);
-    let (need, status) = *waiting;
-    let conversation = ConversationId("conv_1".to_string());
-    unit.service
-        .ask_for_stage(&conversation, &specialist, (need.clone(), status.clone()));
-    let asked: Vec<Event> = unit
-        .events()
-        .into_iter()
-        .filter(|e| matches!(e, Event::CapabilityNeeded { .. }))
-        .collect();
-    let [
-        Event::CapabilityNeeded {
-            for_what, needs, ..
-        },
-    ] = asked.as_slice()
-    else {
-        unreachable!("{asked:?}")
-    };
-    assert_eq!(
-        for_what,
-        &format!("mesh-checker name ({} stage)", need.stage)
-    );
-    assert_eq!(needs, &need.content());
-    // Asked again, for the same content, it is the same request.
-    unit.service
-        .ask_for_stage(&conversation, &specialist, (need, status));
-    let again = unit
-        .events()
-        .into_iter()
-        .filter(|e| matches!(e, Event::CapabilityNeeded { .. }))
-        .count();
-    assert_eq!(again, 0);
-}
-
-/// The requests `unit` opened since last asked.
-fn opened_requests(unit: &Unit) -> Vec<CapabilityRequestId> {
-    let events = unit.events().into_iter();
-    events
-        .filter_map(|e| match e {
-            Event::CapabilityNeeded { request, .. } => Some(request),
-            _ => None,
-        })
-        .collect()
-}
-
-/// The live setup: the user declined the Sound Designer's request, and its
-/// stage opened the same request again at once, and again after that.
-#[test]
-fn a_stage_asks_no_more_once_the_user_says_no_until_the_catalog_changes() {
-    let unit = dispatching().unit();
-    let specialist = unit.service.project_specialist("mesh-checker").unwrap();
-    let Ok(crate::designing::Ready::Hold(waiting)) = unit.service.ready(&specialist) else {
-        unreachable!("nothing set up reads meshes")
-    };
-    let conversation = ConversationId("conv_1".to_string());
-    let ask = || {
-        unit.service
-            .ask_for_stage(&conversation, &specialist, (*waiting).clone());
-    };
-    ask();
-    let Ok([request]) = <[_; 1]>::try_from(opened_requests(&unit)) else {
-        unreachable!("one request")
-    };
-    // Not now to the web search, then the stage waits again: no request.
-    unit.service.allow_web_research(request, false, None);
-    ask();
-    assert_eq!(opened_requests(&unit), []);
-    // Nor does the Project Agent's own check ask the user again; it hears why.
-    let args = CheckCapabilityArgs {
-        needs: waiting.0.content(),
-    };
-    let words = unit.service.check_capability(&conversation, args).unwrap();
-    assert!(
-        words.ends_with(crate::capabilities::DECLINED_BEFORE),
-        "{words}"
-    );
-    assert_eq!(opened_requests(&unit), []);
-    // Once what the user can reach changes, the stage asks again.
-    let (models, mut providers, order) = unit.service.snapshot().unwrap();
-    providers.push(acme(true));
-    unit.service.keep_snapshot(&(models, providers, order));
-    ask();
-    let Ok([request]) = <[_; 1]>::try_from(opened_requests(&unit)) else {
-        unreachable!("asked again")
-    };
-    // Dismissed, it stays answered; Find a model for… asks all the same.
-    unit.service.dismiss_capability(&request);
-    ask();
-    assert_eq!(opened_requests(&unit), []);
-    unit.service.find_model(waiting.0.content().remove(0));
-    assert_eq!(opened_requests(&unit).len(), 1);
-}
-
-#[test]
 fn what_cannot_be_learned_is_said_and_nothing_is_learned_without_purposes() {
     use polywright_core::capability::purposes::{self, Fitness};
     use polywright_core::settings::SettingsStore;
@@ -1396,4 +1051,24 @@ fn what_the_scout_finds_twice_is_kept_once() {
     unit.service.learn_purposes(&found);
     unit.service.learn_purposes(&found);
     assert_eq!(unit.rig.settings.inner.load().unwrap().purposes.len(), 1);
+}
+
+#[test]
+fn not_now_to_web_research_closes_the_request_and_the_need_is_not_asked_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    let request = opened(&unit);
+    unit.service.allow_web_research(request, false, None);
+    unit.events();
+    assert!(unit.service.state().capabilities.is_empty());
+    let decided = unit.rig.store.inner.load_decisions().unwrap();
+    assert_eq!(decided.last().unwrap().choice, "Not now");
+    // Checked again for the same need: nothing opens, and the words say why.
+    let conversation = ConversationId("conv_1".to_string());
+    let args = CheckCapabilityArgs { needs: vec![obj()] };
+    let said = unit.service.check_capability(&conversation, args).unwrap();
+    assert!(
+        said.ends_with(crate::capabilities::DECLINED_BEFORE),
+        "{said}"
+    );
+    assert!(unit.service.state().capabilities.is_empty());
 }

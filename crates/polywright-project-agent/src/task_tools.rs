@@ -29,16 +29,13 @@ pub(crate) fn started(title: &str, task: &TaskId) -> String {
     format!("Started “{title}” (task {})", task.0)
 }
 
-/// How a dispatch began: its task started, or it is held until the user
-/// connects a model that handles its content
-/// ([`Service::hold`](crate::service::Service::hold)). The call is told
+/// How a dispatch began: its task started, perhaps with a note, or
+/// nothing started and the user is asked for a model. The call is told
 /// which either way ([`Began::words`]): it never waits on the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Began {
     /// Its task started.
     Started(TaskId),
-    /// It is held for a model.
-    Held,
     /// Its task started on a model PolyWright can't vouch for, which these
     /// words say ([`crate::media_edit::editors`]).
     Noted(TaskId, String),
@@ -52,7 +49,6 @@ impl Began {
     pub(crate) fn words(&self, title: &str) -> String {
         match self {
             Self::Started(task) => started(title, task),
-            Self::Held => crate::capabilities::held(title),
             Self::Noted(task, note) => format!("{} {note}", started(title, task)),
             Self::Unmet(words) => words.clone(),
         }
@@ -62,14 +58,14 @@ impl Began {
     pub(crate) fn task(self) -> Option<TaskId> {
         match self {
             Self::Started(task) | Self::Noted(task, _) => Some(task),
-            Self::Held | Self::Unmet(_) => None,
+            Self::Unmet(_) => None,
         }
     }
 }
 
 impl Service {
     /// Guide me's dispatch, once the user said to run it: start it, and tell
-    /// its call it started, or that it is held for a model.
+    /// its call how it began.
     pub(crate) fn dispatch_confirmed(
         self: &Arc<Self>,
         id: &ConversationId,

@@ -6,7 +6,6 @@
 use panel_spec::slice::{Actor, Origin};
 use polywright_backend::BackendStatus;
 use polywright_context::{Envelope, Mutation};
-use polywright_core::capability::{ConnectHow, ProviderAuth, ProviderInfo, ProviderOffer};
 use polywright_core::worker::{Event, PanelCommand, PanelEvent};
 use polywright_testkit::wait_until;
 use serde_json::json;
@@ -18,8 +17,8 @@ use crate::panel_host::tests::wait_for;
 use crate::tests::routing::{mine, obj};
 use crate::tests::support::{Rig, Unit};
 
-/// A unit whose project has the mesh checker: it reads meshes, which no
-/// model the user set up does.
+/// A unit whose project has the mesh checker, saved in the old format: it
+/// never runs.
 fn mesh_unit(status: BackendStatus) -> Unit {
     let rig = Rig::with(Vec::new(), Vec::new(), status);
     let mut specialist = mine("mesh-checker", vec![obj()], true);
@@ -54,13 +53,13 @@ fn ready() -> BackendStatus {
 }
 
 #[test]
-fn an_agent_no_model_runs_is_published_with_why_and_the_check_starts_nothing() {
+fn an_old_agent_is_published_with_why_and_the_check_starts_nothing() {
     let unit = mesh_unit(ready());
     unit.link.drain();
     unit.service.check_agents(None);
     let blocked = unit.service.panels.availability.blocked();
     let why = &blocked["mesh-checker"];
-    assert!(why.contains("model/stl"), "{why}");
+    assert!(why.contains("saved in the old format"), "{why}");
     assert_eq!(blocked.len(), 1, "the built-in agents can run: {blocked:?}");
     let sent = published(&unit);
     assert_eq!(sent.last(), Some(&blocked));
@@ -103,7 +102,10 @@ fn no_task_runner_means_no_agent_can_run() {
     unit.service.check_agents(None);
     let blocked = unit.service.panels.availability.blocked();
     assert_eq!(blocked.len(), unit.service.button_agents().len());
-    assert!(blocked.values().all(|why| why.contains("not installed")));
+    // An old agent says what it always says; every other, the runner.
+    let mut runner = blocked.iter().filter(|(id, _)| *id != "mesh-checker");
+    assert!(runner.all(|(_, why)| why.contains("not installed")));
+    assert!(blocked["mesh-checker"].contains("saved in the old format"));
 }
 
 #[test]
@@ -293,49 +295,4 @@ fn a_change_of_a_command_and_check_again_look_again() {
     });
     wait_until("checked when asked", &mut || blocked().is_empty());
     unit.service.stop_panels();
-}
-
-#[test]
-fn a_waiting_stage_says_what_it_needs_and_what_could_give_it() {
-    let need = StageNeed {
-        stage: "generate".to_owned(),
-        reads: vec!["model/stl".to_owned()],
-        writes: Vec::new(),
-        tools: false,
-        purpose: None,
-        clarity: Default::default(),
-    };
-    let unknown = waiting(&need, &CapabilityStatus::Unknown);
-    assert_eq!(
-        unknown,
-        "no model you set up handles model/stl for its generate stage; nothing PolyWright knows \
-         of can yet"
-    );
-    let offer = ProviderOffer {
-        provider: ProviderInfo {
-            id: "chime".to_owned(),
-            name: "Chime".to_owned(),
-            auth: ProviderAuth::ApiKey,
-            configured: false,
-        },
-        models: Vec::new(),
-        how: ConnectHow::ApiKey {
-            provider: "chime".to_owned(),
-            get_key_url: None,
-            steps: Vec::new(),
-        },
-    };
-    let audio = StageNeed {
-        writes: vec!["audio/*".to_owned()],
-        ..need
-    };
-    let provider = waiting(&audio, &CapabilityStatus::NeedsProvider { offer });
-    assert!(
-        provider.starts_with("no model you set up handles audio/*"),
-        "{provider}"
-    );
-    assert!(
-        provider.ends_with("Chime has one once you connect it"),
-        "{provider}"
-    );
 }

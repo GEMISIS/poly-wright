@@ -1050,8 +1050,6 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             blueprint: None,
             waiting: None,
             resolving: false,
-            asked: false,
-            retry: crate::retired::Retry::Never,
         },
     );
     // The backend cannot cancel it: the user hears why, and it runs on.

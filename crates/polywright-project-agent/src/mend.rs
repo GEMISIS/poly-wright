@@ -54,7 +54,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::conversation::Queued;
-use crate::designing::Ready;
 use crate::ledger::Ledger;
 use crate::mend::stalled::{same_diff, same_shortfall};
 use crate::service::Service;
@@ -68,9 +67,6 @@ pub(crate) const MAX_REPAIRS: u32 = 3;
 
 /// Where the repairs ledger is kept, relative to `.polywright/`.
 pub(crate) const REPAIRS_FILE: &str = "local/repairs.json";
-
-/// How a repair task's instructions begin.
-pub(crate) const REPAIR_LEAD: &str = "Repair";
 
 /// How the report the Project Agent is given a turn on begins.
 pub(crate) const REPORT_LEAD: &str =
@@ -416,26 +412,6 @@ fn sprite_hint(
         has + 1,
         declared.frames
     ))
-}
-
-/// The instructions of the repair of `item`'s part `slot` (of
-/// `contract`), told `diffs` and what the part was first asked for
-/// (`asked`).
-pub(crate) fn repair_prompt(
-    item: &ItemKey,
-    slot: &str,
-    contract: Option<ContractRef>,
-    diffs: &[RepairDiff],
-    asked: &str,
-) -> String {
-    let contract = contract.map_or_else(String::new, |contract| format!(" {contract}"));
-    let diffs = serde_json::to_string_pretty(diffs).unwrap_or_default();
-    format!(
-        "{REPAIR_LEAD} {item}'s {slot}: what the last run made breaks its contract{contract}. \
-         Fix exactly what the checks below say, and nothing else; keep what already holds.\n\n\
-         {diffs}\n\nThe part was asked for as:\n{}",
-        asked.trim()
-    )
 }
 
 /// What `repair`'s failures say of each other: whether every attempt
@@ -807,7 +783,7 @@ impl Service {
             return self.repairs().put(repair);
         }
         repair.running = false;
-        match self.stalled(record, &repair) {
+        match self.stalled(&repair) {
             Some(why) => self.report(record, repair, (Some(why), &[])),
             None => self.next(record, repair),
         }
@@ -826,9 +802,12 @@ impl Service {
             let why = crate::outputs::alike::SPENT.to_owned();
             return self.report(record, repair, (Some(why), &[]));
         }
-        // A hooked-up agent's run was continued as far as it goes before
-        // its task ended: no repair task follows it.
-        if repair.repairs.len() as u32 >= MAX_REPAIRS || crate::run::is_hooked(record) {
+        // Only the media editor's part is sent for repair, as a task of its
+        // own: a hooked-up agent's run was continued as far as it goes
+        // before its task ended ([`crate::run::shortfall`]), and no other
+        // agent repairs.
+        let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
+        if repair.repairs.len() as u32 >= MAX_REPAIRS || !editor {
             return self.report(record, repair, (None, &[]));
         }
         match self.start_repair(record, &repair) {
@@ -928,65 +907,28 @@ impl Service {
         }
     }
 
-    /// Start the repair of `repair`'s part by its agent, told the last
-    /// shortfall, on the item and slot it fills, in the conversation
-    /// `record` belongs to. Err says why it couldn't start.
+    /// Start the repair of `repair`'s part by the media editor, which
+    /// changes the part's file again on the models that edit its type now
+    /// ([`crate::media_edit`]), told the last shortfall, in the
+    /// conversation `record` belongs to. Err says why it couldn't start.
     fn start_repair(
         self: &Arc<Self>,
         record: &TaskRecord,
         repair: &Repair,
     ) -> Result<TaskId, Stop> {
-        // The media editor, a built-in, comes before any project agent of
-        // its id, as a dispatch takes it: it changes the part's file
-        // again, on the models that edit its type now
-        // ([`crate::media_edit`]).
-        let editor = repair.agent == polywright_agents::MEDIA_EDITOR_ID;
         let edit = record
             .landing
             .as_ref()
-            .and_then(|landing| landing.edit.as_ref());
-        let agent = (!editor)
-            .then(|| self.project_specialist(&repair.agent))
-            .flatten();
-        let (id, definition, file) = match (editor, edit, agent) {
-            (true, Some(edit), _) => {
-                let definition = self.edit_definition(&edit.path)?;
-                (repair.agent.clone(), definition, Some(edit.path.clone()))
-            }
-            (true, None, _) => {
-                return Err("its task named no file to change again".to_string().into());
-            }
-            (false, _, Some(agent)) => match self.ready(&agent)? {
-                Ready::Run(definition) => (agent.id, *definition, None),
-                Ready::Hold(_) => {
-                    return Err("it waits for a model that can make it".to_string().into());
-                }
-            },
-            (false, _, None) => {
-                return Err(format!("there is no agent {:?} any more", repair.agent).into());
-            }
-        };
+            .and_then(|landing| landing.edit.as_ref())
+            .ok_or_else(|| "its task named no file to change again".to_string())?;
+        let definition = self.edit_definition(&edit.path)?;
         let (item, slot) = (&repair.item, repair.slot.as_str());
-        // A sound or clip no connected model was seen to make at the
-        // spec's length would be refused at landing again: nothing is
-        // spent on it.
-        if let Some(refusal) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
-            let why = Stop::from(refusal.said);
-            return Err(Stop {
-                held: refusal.held,
-                ..why
-            });
-        }
-        let (contract, spec, index) = self.part_shape(item, slot);
         let n = repair.repairs.len() + 1;
         let title = format!("Repair {item}'s {slot} ({n} of {MAX_REPAIRS})");
         let diffs = repair.last_diffs();
         // The editor's model reads its brief as its one prompt: no JSON.
-        let task = match editor {
-            true => crate::media_edit::repair_brief(&repair.asked, &diffs),
-            false => repair_prompt(item, slot, contract, &diffs, &repair.asked),
-        };
-        let mut args = setup_args(&id, &title, task);
+        let task = crate::media_edit::repair_brief(&repair.asked, &diffs);
+        let mut args = setup_args(&repair.agent, &title, task);
         args.constraints = record.constraints.clone();
         let plan = record
             .landing
@@ -998,16 +940,7 @@ impl Service {
         args.target = Some(item.to_string());
         args.slot = Some(slot.to_owned());
         args.repairing = Some(repair.asked.clone());
-        args.file = file;
-        // After a change, never the whole part again ([`crate::animate`]).
-        let redo = crate::outputs::pixels::redo(&diffs);
-        let again = (spec.is_none() && !redo.is_empty()).then(|| AnimationAsk {
-            redo: redo.clone(),
-            ..AnimationAsk::default()
-        });
-        let ask = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref(), redo));
-        let ask = ask.or(again);
-        args.animation = self.repair_ask(record, repair, ask)?;
+        args.file = Some(edit.path.clone());
         let conversation: ConversationId = record
             .conversation
             .clone()
@@ -1025,9 +958,7 @@ impl Service {
             filing: false,
             resolving: None,
         })?;
-        if editor {
-            self.runs_per_file(&task);
-        }
+        self.runs_per_file(&task);
         Ok(task)
     }
 

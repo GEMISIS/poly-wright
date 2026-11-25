@@ -8,17 +8,13 @@
 //! resolver's pick over Leviath's catalog. When nothing fits, the user is
 //! offered a provider to connect in Leviath, or the provider scout.
 
-use polywright_core::clock::Timestamp;
 use std::sync::Arc;
 
 use polywright_core::MARKER_DIR;
-use polywright_core::capability::resolve::{Catalog, Scope, StageNeed};
-use polywright_core::capability::routing::{self, RetiredRule, Routed, UnfitMarks};
-use polywright_core::capability::tools_refused;
+use polywright_core::capability::routing::{self, RetiredRule, UnfitMarks};
 use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
-use crate::capabilities::Snapshot;
 use crate::service::Service;
 
 /// What a request raised from Settings is for.
@@ -47,15 +43,6 @@ impl Service {
         })
     }
 
-    /// What a dispatch orders the models of `needs`' stages by: the
-    /// project's unfit marks, with each model whose provider refused the
-    /// tools a media stage sends, on this machine, marked until that lapses
-    /// ([`polywright_core::capability::tools_refused`]).
-    pub(crate) fn dispatch_unfit(&self, needs: &[StageNeed]) -> UnfitMarks {
-        let refused = self.user_settings().tools_refused;
-        tools_refused::as_marks(&refused, needs, self.unfit_marks(), Timestamp::now())
-    }
-
     /// Change the unfit marks with `change` and save them.
     pub(crate) fn change_unfit(
         &self,
@@ -68,26 +55,6 @@ impl Service {
         let mut marks = routing::load(&marker)?;
         change(&mut marks);
         routing::save(&marker, &marks)
-    }
-
-    /// The model each of `needs` runs on in `scope`, as `snapshot` says,
-    /// never one a run showed cannot do its purpose. Nothing is recorded.
-    pub(crate) fn route_stages(
-        &self,
-        needs: &[StageNeed],
-        scope: Scope,
-        (models, providers, order): &Snapshot,
-    ) -> Vec<Routed> {
-        let unfit = self.unfit_marks();
-        let catalog = Catalog {
-            models,
-            providers,
-            order,
-        };
-        needs
-            .iter()
-            .map(|need| routing::resolve_routed(need, &catalog, scope, &unfit))
-            .collect()
     }
 
     /// FindModel: open a capability request for `need`. A provider Leviath
@@ -106,13 +73,7 @@ impl Service {
         let conversation = current.unwrap_or_else(|| self.open_conversation());
         // The user asks for it: a no they gave it before is over.
         self.forget_declined(std::slice::from_ref(&need));
-        self.raise(
-            &conversation,
-            FROM_SETTINGS.to_string(),
-            vec![need],
-            status,
-            None,
-        );
+        self.raise(&conversation, FROM_SETTINGS.to_string(), vec![need], status);
     }
 
     /// Stop using the routing tables PolyWright once kept: the user's rules

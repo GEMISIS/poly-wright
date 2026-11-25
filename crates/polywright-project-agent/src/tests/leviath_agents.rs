@@ -7,7 +7,7 @@ use polywright_backend::tools::{DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TAS
 use polywright_backend::{BackendError, BlueprintRef};
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent};
 use polywright_core::blueprints;
-use polywright_core::saved_agents::{NameTaken, Origin, SavedAgent};
+use polywright_core::saved_agents::{Origin, SavedAgent};
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
 use polywright_core::store::StateStore;
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::blueprints::ready;
 use super::routing::mine;
 use super::support::*;
-use crate::leviath_agents::save::{BUILT_IN_NAME, NO_SAVING, NOT_SAVED};
+use crate::leviath_agents::save::NOT_SAVED;
 
 /// An installed linter's graph: it reads, takes the task, the project and
 /// a required topic, and an optional strictness.
@@ -200,139 +200,37 @@ fn an_installed_agent_s_page_shows_how_it_works_and_that_it_is_installed() {
 }
 
 #[test]
-fn a_project_agent_is_saved_for_every_project_under_the_name_chosen() {
-    let (rig, tidy, _) = rig();
+fn an_old_agent_is_not_saved_into_leviath_and_its_page_says_what_to_do() {
+    let (rig, _, _) = rig();
     let mut h = rig.start();
     h.send(page_command(AgentPageCommand::Load("tidy".to_string())));
     let before = page(&mut h);
-    assert!(before.can_save && before.saved_as.is_none());
+    assert!(!before.can_save && before.saved_as.is_none());
     h.send(install("tidy", " tidy-shared ", None));
-    let after = page(&mut h);
-    let saved = after.saved_as.clone().expect("saved");
-    assert_eq!(saved.name, "tidy-shared");
-    assert!(saved.saved);
-    let manifest = h
+    assert!(refused(&mut h).contains("saved in the old format"));
+    h.send(install("ghost", "ghost-shared", None));
+    assert!(refused(&mut h).contains("no agent called \"ghost\""));
+    let installed = h
         .rig
         .backend
         .calls()
         .into_iter()
-        .find_map(|call| match call {
-            FakeBackendCall::InstallBlueprint { name, manifest } if name == "tidy-shared" => {
-                Some(manifest)
-            }
-            _ => None,
-        })
-        .expect("installed");
-    assert!(manifest.starts_with(blueprints::SAVED_HEADER), "{manifest}");
-    let (description, graph) = blueprints::read_manifest(&manifest).unwrap();
-    assert_eq!(description, tidy.description);
-    let names: Vec<&str> = graph["inputs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|input| input["name"].as_str())
-        .collect();
-    for given in ["project", "request", "constraints", "acceptance"] {
-        assert!(names.contains(&given), "{given} in {names:?}");
-    }
-    let rig = h.stop();
-    let recorded = settings(&rig).saved_agents["tidy-shared"].clone();
-    assert_eq!(recorded.agent, "tidy");
-    assert_eq!(recorded.digest, saved.digest);
-    let ledger = rig.store.inner.load_decisions().unwrap();
-    assert!(
-        ledger
-            .iter()
-            .any(|d| d.summary.contains("for every project"))
-    );
-}
-
-#[test]
-fn a_name_taken_is_asked_about_and_replaced_only_at_the_revision_seen() {
-    let (rig, _, digest) = rig();
-    let mut h = rig.start();
-    h.send(install("tidy", "lint", None));
-    let taken = match page_news(&mut h) {
-        AgentPageEvent::NameTaken { agent, taken } => {
-            assert_eq!(agent, "tidy");
-            taken
-        }
-        other => unreachable!("{other:?}"),
-    };
-    assert_eq!(
-        taken,
-        NameTaken {
-            name: "lint".to_string(),
-            digest: digest.clone(),
-            saved: false
-        }
-    );
-    h.send(install("tidy", "lint", Some("stale")));
-    assert!(refused(&mut h).contains("changed since you looked"));
-    h.send(install("tidy", "lint", Some(&digest)));
-    assert_eq!(page(&mut h).saved_as.unwrap().name, "lint");
-    let replaced = h.rig.backend.calls().into_iter().any(|call| {
-        matches!(call, FakeBackendCall::UpdateBlueprint { name, digest: pin, .. }
-            if name == "lint" && pin == digest)
-    });
-    assert!(replaced);
-    let rig = h.stop();
-    let ledger = rig.store.inner.load_decisions().unwrap();
-    assert!(ledger.iter().any(|d| d.choice.contains("Replace")));
-}
-
-#[test]
-fn a_save_is_refused_with_why_and_nothing_is_written() {
-    let (rig, _, _) = rig();
-    let mut odd = mine("odd", Vec::new(), true);
-    odd.graph["stages"][0]["weight"] = Value::Null;
-    rig.store.inner.save_specialist(&odd).unwrap();
-    rig.backend
-        .inner
-        .on_install_blueprint(Err(BackendError::Rejected("invalid".to_string())));
-    let mut h = rig.start();
-    h.send(install("tidy", "polywright-tidy", None));
-    assert!(refused(&mut h).contains("PolyWright’s own agents"));
-    h.send(install("tidy", "coder", None));
-    assert_eq!(refused(&mut h), BUILT_IN_NAME);
-    h.send(install("gone", "gone", None));
-    assert!(refused(&mut h).contains("any more"));
-    h.send(install("odd", "odd", None));
-    assert!(refused(&mut h).contains("couldn't write this agent"));
-    h.send(install("tidy", "fresh", None));
-    assert!(refused(&mut h).contains("couldn't save this agent"));
+        .any(|call| matches!(call, FakeBackendCall::InstallBlueprint { .. }));
+    assert!(!installed);
     let rig = h.stop();
     assert!(settings(&rig).saved_agents.is_empty());
 }
 
 #[test]
-fn saving_needs_a_task_runner_that_keeps_installed_agents() {
-    let rig = Rig::new(Vec::new());
-    rig.store
-        .inner
-        .save_specialist(&mine("tidy", Vec::new(), true))
-        .unwrap();
-    let mut h = rig.start();
-    h.send(install("tidy", "tidy", None));
-    assert_eq!(refused(&mut h), NO_SAVING);
-    h.stop();
-}
-
-#[test]
 fn a_saved_agent_is_removed_from_its_project_s_page_or_its_own() {
     let (rig, _, digest) = rig();
-    let recorded = saved_here(&rig, "lint", "elsewhere", &digest);
+    // Saved from the project's own agent before it was refused: its
+    // page is shown again once its copy is gone.
+    let recorded = saved_here(&rig, "lint", "tidy", &digest);
     let rig = rig.settings(recorded);
     let mut h = rig.start();
-    h.send(install("tidy", "tidy-shared", None));
-    let saved = page(&mut h).saved_as.unwrap();
-    h.send(uninstall("tidy", "tidy-shared", &saved.digest));
+    h.send(uninstall("tidy", "lint", &digest));
     assert!(page(&mut h).saved_as.is_none());
-    h.send(uninstall("lint", "lint", &digest));
-    match page_news(&mut h) {
-        AgentPageEvent::Removed { agent } => assert_eq!(agent, "lint"),
-        other => unreachable!("{other:?}"),
-    }
     let rig = h.stop();
     assert!(settings(&rig).saved_agents.is_empty());
     assert!(
@@ -340,7 +238,7 @@ fn a_saved_agent_is_removed_from_its_project_s_page_or_its_own() {
             .inner
             .installed_blueprints()
             .iter()
-            .all(|b| b.name != "lint" && b.name != "tidy-shared")
+            .all(|b| b.name != "lint")
     );
     let ledger = rig.store.inner.load_decisions().unwrap();
     assert!(ledger.iter().any(|d| d.summary.contains("from Leviath")));
@@ -590,4 +488,26 @@ fn an_installed_agent_leviath_refuses_to_start_fails_and_never_goes_inline() {
         crate::tasks::After::Report,
     );
     assert!(started.unwrap_err().contains("any more"));
+}
+
+#[test]
+fn a_panel_button_of_an_installed_agent_starts_nothing_and_says_where_it_runs() {
+    let (rig, ..) = rig();
+    let unit = rig.unit();
+    unit.service.open_conversation();
+    let ask = polywright_core::worker::InvokeAsk {
+        agent: "lint".to_owned(),
+        prompt: "Lint it".to_owned(),
+        ..polywright_core::worker::InvokeAsk::default()
+    };
+    let refused = unit.service.invoke_once("p", "P", &ask).map(drop);
+    assert_eq!(
+        refused.map_err(String::from),
+        Err(
+            "The lint agent doesn't start from a panel's button. Ask the Project Agent for it \
+             in the conversation instead."
+                .to_owned()
+        )
+    );
+    assert!(unit.rig.backend.started().is_empty());
 }

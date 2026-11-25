@@ -229,8 +229,6 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             blueprint: None,
             waiting: None,
             resolving: false,
-            asked: false,
-            retry: crate::retired::Retry::Never,
         },
     );
     task

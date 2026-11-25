@@ -9,7 +9,6 @@ use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{DispatchArgs, FollowUpTaskArgs};
 use polywright_core::agent_page::{AgentPageCommand, AgentPageEvent};
 use polywright_core::blueprints;
-use polywright_core::kind::{KindId, KindRef};
 use polywright_core::saved_agents::SavedAgent;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::store::StateStore;
@@ -89,29 +88,6 @@ fn refused(h: &mut Harness) -> String {
         AgentPageEvent::Refused { problems, .. } => problems.join(" "),
         other => unreachable!("{other:?}"),
     }
-}
-
-fn install(agent: &str, name: &str) -> Command {
-    Command::AgentPage(AgentPageCommand::Install {
-        agent: agent.to_string(),
-        name: name.to_string(),
-        replace: None,
-    })
-}
-
-/// The manifest the last install sent.
-fn installed_manifest(rig: &Rig) -> Value {
-    let manifest = rig
-        .backend
-        .calls()
-        .into_iter()
-        .rev()
-        .find_map(|call| match call {
-            FakeBackendCall::InstallBlueprint { manifest, .. } => Some(manifest),
-            _ => None,
-        })
-        .expect("installed");
-    blueprints::read_manifest(&manifest).unwrap().1
 }
 
 #[test]
@@ -240,97 +216,6 @@ fn only_the_revision_polywright_saved_counts_as_saved_and_a_stale_record_goes() 
     assert_eq!(refused(&mut h), NOT_SAVED);
     let rig = h.stop();
     assert!(rig.settings.inner.load().unwrap().saved_agents.is_empty());
-    // And a name taken by another revision than the one saved asks as
-    // someone else's, dropping its record.
-    let stale = settings_saving(&rig, "an-older-one");
-    let rig = rig.settings(stale);
-    let mut h = rig.start();
-    h.send(install("tidy", "lint"));
-    match page_news(&mut h) {
-        AgentPageEvent::NameTaken { taken, .. } => assert!(!taken.saved),
-        other => unreachable!("{other:?}"),
-    }
-    let rig = h.stop();
-    assert!(rig.settings.inner.load().unwrap().saved_agents.is_empty());
-}
-
-#[test]
-fn a_saved_copy_is_repaired_as_a_launch_repairs_it() {
-    let (rig, _) = rig();
-    // A media stage, which a launch briefs.
-    let region = |name: &str| json!({"name": name, "kind": "pinned"});
-    let mut music = mine("music", Vec::new(), true);
-    music.graph = json!({
-        "layout": {"regions": [region("task"), region("brief"),
-            {"name": "clip", "kind": "pinned", "accepts": ["audio/*"]}]},
-        "inputs": [{"name": "task", "binds": [{"region": "task"}]}],
-        "edges": [
-            {"name": "done", "from": "plan", "to": "render",
-             "gate": {"require_regions": ["brief"], "message": "m"}},
-            {"name": "failed", "from": "plan", "to": "render", "when": "error"},
-        ],
-        "stages": [
-            {"name": "plan", "tools": ["context_write"]},
-            {"name": "render", "mode": "output", "tools": ["submit_output"],
-             "require_output": true, "allow_complete": true,
-             "output_routing": {"audio/*": "clip"}},
-        ],
-        "entry": "plan",
-    });
-    rig.store.inner.save_specialist(&music).unwrap();
-    let mut h = rig.start();
-    h.send(install("music", "music"));
-    let news = page_news(&mut h);
-    assert!(matches!(news, AgentPageEvent::Loaded(_)), "{news:?}");
-    let graph = installed_manifest(&h.rig);
-    assert_eq!(graph["stages"][1]["prompt_regions"], json!(["brief"]));
-    let edges: Vec<&str> = graph["edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|edge| edge["name"].as_str())
-        .collect();
-    assert!(!edges.contains(&"failed"), "{edges:?}");
-    // Regions it never declared, for what PolyWright sends: declared now.
-    h.send(install("tidy", "tidy"));
-    assert!(matches!(page_news(&mut h), AgentPageEvent::Loaded(_)));
-    let graph = installed_manifest(&h.rig);
-    let regions: Vec<&str> = graph["layout"]["regions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|region| region["name"].as_str())
-        .collect();
-    let inputs = polywright_core::graph_inputs::names(&graph);
-    for given in ["autonomy", "focus", "project", "request"] {
-        assert!(regions.contains(&given), "{given} in {regions:?}");
-        assert!(inputs.contains(given), "{given} in {inputs:?}");
-    }
-    h.stop();
-}
-
-#[test]
-fn an_agent_bound_to_the_project_or_with_a_broken_workflow_is_not_saved() {
-    let (rig, _) = rig();
-    let kind = |id: &str| KindRef {
-        kind: KindId::new(id).unwrap(),
-        slot: None,
-    };
-    let mut artist = mine("artist", Vec::new(), true);
-    artist.consumes = vec![kind("shot"), kind("shot")];
-    artist.produces = vec![kind("sprite")];
-    rig.store.inner.save_specialist(&artist).unwrap();
-    let mut broken = mine("broken", Vec::new(), true);
-    broken.graph["stages"] = json!([{ "name": "only", "mode": "output" }]);
-    rig.store.inner.save_specialist(&broken).unwrap();
-    let mut h = rig.start();
-    h.send(install("artist", "artist"));
-    let why = refused(&mut h);
-    assert!(why.contains("this project's shot, sprite items"), "{why}");
-    h.send(install("broken", "broken"));
-    let why = refused(&mut h);
-    assert!(why.contains("output workflow is invalid"), "{why}");
-    h.stop();
 }
 
 #[test]

@@ -159,7 +159,6 @@ fn only_leviath_s_sentence_after_the_tag_counts() {
     // anything but itself.
     let hinted = with_model_hint(failed(grep.to_owned()));
     assert_eq!(hinted, failed(grep.to_owned()));
-    assert_eq!(crate::media_refusal::refusal(grep), None);
 }
 
 #[test]

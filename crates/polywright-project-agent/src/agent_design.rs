@@ -530,7 +530,7 @@ impl Service {
             let text = format!("The {} agent can't run yet: {why}", hookup.name);
             self.design_notice(caller, text, NoticeTone::Warning);
         }
-        self.propose_as(caller, shown, routing, Some(hookup), manifest);
+        self.propose_as(caller, shown, routing, hookup, manifest);
     }
 }
 

@@ -402,24 +402,6 @@ fn a_targeted_still_attaches_to_its_item_s_slot_and_another_kind_s_picture_stays
 }
 
 #[test]
-fn what_a_plan_expects_is_its_slot_s_media_or_its_target_s_named_slots() {
-    let (unit, _dir) = rig();
-    let (catalog, registry) = unit.service.kinds().unwrap();
-    let expects = |plan: &ItemPlan| expected(plan, &catalog, &registry);
-    // No target: nothing, whatever it makes.
-    assert!(expects(&plan(&[("shot", Some("frame"))], None)).is_empty());
-    // A target its agent names a slot of: what that slot takes.
-    let both = [("location", Some("plate")), ("shot", None)];
-    assert_eq!(expects(&plan(&both, Some("location/dock"))), ["image/*"]);
-    // Its kind named without a slot: it may write only text.
-    assert!(expects(&plan(&both, Some("shot/opening"))).is_empty());
-    // The slot the dispatch named, whatever the agent says.
-    let mut one = plan(&both, Some("shot/opening"));
-    one.slot = Some("frame".to_string());
-    assert_eq!(expects(&one), ["image/*"]);
-}
-
-#[test]
 fn nothing_lands_without_a_plan_a_run_a_workspace_or_success() {
     let (unit, dir) = rig();
     let planned = record(plan(&[("shot", None)], None));

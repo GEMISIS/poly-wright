@@ -284,7 +284,7 @@ impl Service {
             // to find a model and a provider for it.
             if !matches!(status, CapabilityStatus::Available { .. }) {
                 let for_what = "The new project's agents".to_string();
-                self.raise(id, for_what, vec![need], status, None);
+                self.raise(id, for_what, vec![need], status);
             }
         }
         lines.extend(unknown.then(|| NOTHING_CAN.to_string()));
@@ -909,18 +909,16 @@ fn steps_standing(steps: &[WorkflowStep], standing: &dyn Fn(&str) -> Standing) -
 /// The workflow the user accepted, with the agents it sets up, each still
 /// being set up, as the record keeps it in words; `None` when it has
 /// neither. A step by an agent the user left out of the plan (`left_out`,
-/// by id) says it is not wanted. The workflow the agent creator is told
-/// says how each stands when it is read ([`standing::workflow_now`]).
+// by id) says it is not wanted.
 pub(crate) fn workflow_words(args: &ProposeProjectArgs, left_out: &[String]) -> Option<String> {
-    // Nothing is saved yet: an agent left out is not in the project.
-    let left_out = left_out_standing(left_out, &|_| false);
+    let left_out = left_out_standing(left_out);
     let standing = |id: &str| left_out(id).unwrap_or(Standing::SettingUp);
     work_words(&args.workflow, &args.agents, &standing)
 }
 
 /// `steps` and `agents` in words, each agent as `standing` says, by its id:
-/// a made one plainly, one the project does not have with why, and one
-/// still being set up as such; `None` when there is neither.
+/// one the project does not have with why, and one still being set up as
+/// such; `None` when there is neither.
 fn work_words(
     steps: &[WorkflowStep],
     agents: &[ProposedAgent],
@@ -936,7 +934,6 @@ fn work_words(
     for agent in agents {
         let purpose = agent.purpose.trim();
         let note = match standing(&agent.id) {
-            Standing::Made => format!(": {purpose}"),
             Standing::Absent(why) => format!(" ({why}): {purpose}"),
             Standing::SettingUp => format!(" ({BEING_SET_UP}): {purpose}"),
         };

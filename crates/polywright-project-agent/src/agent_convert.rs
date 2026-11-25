@@ -26,8 +26,13 @@
 //!   out of it by code: it makes several pieces, names a piece the
 //!   project's kinds lack, or its hookup doesn't hold. The Project Agent
 //!   can set it up again from what it is for.
-//! - **Stays**: no block makes what it makes (a 3D model, say): it keeps
-//!   running as it is, and nothing is offered.
+//! - **Stays**: no block makes what it makes (a 3D model, say): it is
+//!   offered Recreate too, saying so.
+//!
+//! An old agent no longer runs: a dispatch of it, a `run`, a panel's
+//! button and an edit on its page are refused before anything is asked or
+//! spent, in one message ([`old_agent_refusal`]) that offers what its page
+//! offers.
 //!
 //! The stage prompts of the old graph are not carried over: they speak of
 //! regions and tools a block doesn't have.
@@ -64,25 +69,49 @@ pub(crate) enum Verdict {
     /// No hookup by code, for this reason, though a block makes what it
     /// makes.
     Recreate(String),
-    /// Nothing: no block makes what it makes, for this reason.
+    /// No block makes what it makes, for this reason: it is offered
+    /// Recreate too.
     Stays(String),
 }
 
 impl Verdict {
-    /// What the user is offered for it, if anything.
-    pub(crate) fn update(&self) -> Option<AgentUpdate> {
+    /// What the user is offered for it: to update it, or, when PolyWright
+    /// can't, to recreate it. Every old agent is offered one, since none
+    /// runs.
+    pub(crate) fn update(&self) -> AgentUpdate {
         match self {
-            Self::Convert(hookup) => Some(AgentUpdate::Convert {
+            Self::Convert(hookup) => AgentUpdate::Convert {
                 block: hookup.blueprint.clone(),
                 makes: hookup
                     .outputs
                     .values()
                     .next()
                     .map_or_else(|| WHOLE_PROJECT.to_owned(), ToString::to_string),
-            }),
-            Self::Recreate(why) => Some(AgentUpdate::Recreate { why: why.clone() }),
-            Self::Stays(_) => None,
+            },
+            Self::Recreate(why) | Self::Stays(why) => AgentUpdate::Recreate { why: why.clone() },
         }
+    }
+}
+
+/// Why an old agent's offer can't be worked out: the project's kinds
+/// can't be read, so neither can what it makes.
+pub(crate) const NO_KINDS: &str = "the project's kinds can't be read";
+
+/// What the user is told when the old agent `name`, offered `update`, is
+/// dispatched, run, pressed on a panel or edited: it was saved in the old
+/// format, it no longer runs, and what to do on its page.
+pub(crate) fn old_agent_refusal(name: &str, update: &AgentUpdate) -> String {
+    let lead = format!("The {name} agent was saved in the old format, so it no longer runs.");
+    match update {
+        AgentUpdate::Recreate { why } => format!(
+            "{lead} PolyWright can't update it by itself ({why}), so recreate it on its page \
+             (Agents, then {name}): the Project Agent sets it up again as the new kind of agent \
+             from what it is for."
+        ),
+        AgentUpdate::Convert { .. } | AgentUpdate::Undo => format!(
+            "{lead} Update it on its page (Agents, then {name}): PolyWright turns it into the new \
+             kind of agent and keeps its old file, so you can go back."
+        ),
     }
 }
 
@@ -109,6 +138,27 @@ fn asked(old: &ProjectSpecialist, produces: Vec<KindRef>) -> CreateSpecialistArg
         produces,
         focus: old.focus.clone(),
     }
+}
+
+/// What the user is offered for the old agent `old` in a project whose
+/// kinds are `kinds` (none when they can't be read) and whose models make
+/// at most `ceilings`.
+fn offer(
+    old: &ProjectSpecialist,
+    kinds: Option<&(KindCatalog, MimeRegistry)>,
+    ceilings: &[Ceiling],
+) -> AgentUpdate {
+    let Some((catalog, registry)) = kinds else {
+        return AgentUpdate::Recreate {
+            why: NO_KINDS.to_owned(),
+        };
+    };
+    let project = Project {
+        catalog,
+        registry,
+        ceilings,
+    };
+    convert(old, &project).update()
 }
 
 /// What the old agent `old` can become in `project`.
@@ -386,22 +436,25 @@ impl Service {
         let ceilings = kinds.map(|_| self.ceilings()).unwrap_or_default();
         for summary in list.iter_mut().filter(|summary| !summary.built_in) {
             let old = olds.iter().find(|old| old.id == summary.id);
-            summary.update = match (old, kinds) {
-                (Some(old), Some((catalog, registry))) => {
-                    let project = Project {
-                        catalog,
-                        registry,
-                        ceilings: &ceilings,
-                    };
-                    convert(old, &project).update()
-                }
-                (Some(_), None) => None,
-                (None, _) => kept
+            summary.update = match old {
+                Some(old) => Some(offer(old, kinds, &ceilings)),
+                None => kept
                     .iter()
                     .any(|kept| kept.id == summary.id && summary.installed.is_none())
                     .then_some(AgentUpdate::Undo),
             };
         }
+    }
+
+    /// Why the agent `id` can't run, when it was saved in the old format
+    /// ([`old_agent_refusal`]); `None` for any other agent. Checked before
+    /// anything is asked or spent, and reads nothing but the project.
+    pub(crate) fn old_agent_problem(&self, id: &str) -> Option<String> {
+        let old = self.project_specialist(id)?;
+        let kinds = self.kinds().ok();
+        let ceilings = kinds.as_ref().map(|_| self.ceilings()).unwrap_or_default();
+        let update = offer(&old, kinds.as_ref(), &ceilings);
+        Some(old_agent_refusal(&old.name, &update))
     }
 
     /// The whole-graph agents kept from before each was converted; none

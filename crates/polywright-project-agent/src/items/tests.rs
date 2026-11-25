@@ -3,14 +3,10 @@
 
 use polywright_context::testing::Seed;
 use polywright_core::store::{ItemStore, StateStore};
-use serde_json::{Map, json};
+use serde_json::json;
 
 use super::*;
 
-/// What the cut-out guide says of the key its background is drawn in,
-/// when nothing rules magenta out.
-const KEYED: &str = " Draw that background in magenta (#FF00FF), with nothing around the subject: \
-     no outline, glow or halo.";
 use crate::tests::kinds::*;
 use crate::tests::support::*;
 
@@ -64,7 +60,7 @@ fn items_are_attached_and_described_with_what_they_link_to() {
     // The shot links to her: her sheet is a reference for it.
     assert_eq!(
         handed.attachments[1].caption.as_deref(),
-        Some("reference, keep to its look: character/mira: its sheet")
+        Some("character/mira: its sheet")
     );
     assert_eq!(
         handed.attachments[0].content,
@@ -94,70 +90,8 @@ fn items_are_attached_and_described_with_what_they_link_to() {
         "\n  - through characters: character/mira; its sheet is art/mira.png (image/png)\n"
     ));
     assert_eq!(linked.attachments.len(), 1);
-    let plan = handed.plan.clone().unwrap();
-    assert_eq!(plan.agent, "storyboard-artist");
-    assert_eq!(plan.target, Some(key("shot/opening")));
-    assert_eq!(plan.from.len(), 4);
-    assert_eq!(plan.prompt, "Draw the opening shot's frame");
-    assert_eq!(handed.landing().unwrap().items, Some(plan));
-}
-
-#[test]
-fn a_picture_handed_says_whether_it_is_a_reference_or_a_piece_already_made() {
-    let rig = rig();
-    // Another shot, its frame drawn already.
-    let root = rig.project.root.clone();
-    std::fs::create_dir_all(root.join("art/shots")).unwrap();
-    std::fs::write(root.join("art/shots/arrival-frame.png"), png()).unwrap();
-    let mut arrival = item("shot/arrival");
-    let frame = part("frame", "art/shots/arrival-frame.png", "image/png", &png());
-    arrival.parts.push(frame);
-    rig.store.inner.save_item(&arrival).unwrap();
-    let unit = rig.unit();
-    let captions = |handed: &Handed| -> Vec<String> {
-        let files = handed.attachments.iter();
-        files.filter_map(|file| file.caption.clone()).collect()
-    };
-    // The artist draws the opening, handed the arrival for continuity.
-    let args = handing(
-        "storyboard-artist",
-        &["shot/opening", "shot/arrival"],
-        Some("shot/opening"),
-    );
-    let handed = unit
-        .service
-        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
-        .unwrap();
-    assert_eq!(
-        captions(&handed),
-        [
-            "already made, for continuity only, never to be drawn again: shot/arrival: its frame",
-            "reference, keep to its look: character/mira: its sheet",
-        ]
-    );
-    let (_, text) = handed.context.unwrap();
-    assert!(
-        text.ends_with(
-            "\nAlready made, each another shot like shot/opening: shot/arrival. They show what \
-             is already drawn, for continuity only. shot/opening is a picture of its own, from \
-             its own fields: never one of them again, nor the same composition."
-        ),
-        "{text}"
-    );
-    // A task that fills no item makes nothing of what it is handed.
-    let loose = unit
-        .service
-        .hand_items(
-            &handing("coder", &["shot/opening", "shot/arrival"], None),
-            &artist_graph(),
-            &unit.rig.project.root,
-        )
-        .unwrap();
-    assert_eq!(
-        captions(&loose),
-        ["shot/arrival: its frame", "character/mira: its sheet"]
-    );
-    assert!(!loose.context.unwrap().1.contains("Already made"));
+    // No agent but a hooked-up one has its run's files planned.
+    assert_eq!(handed.landing(), None);
 }
 
 #[test]
@@ -177,76 +111,6 @@ fn an_item_s_empty_links_are_said_in_its_items_context() {
          character/mira; its sheet is art/mira.png (image/png)\n  - through location: none \
          linked"
     );
-}
-
-#[test]
-fn a_link_a_kind_inherits_and_leaves_empty_is_said_too() {
-    // A kind that extends one with a link, and does not declare it again,
-    // still has it: left empty, it is said.
-    let unit = rig().unit();
-    let clip: KindDef = serde_json::from_value(json!({
-        "id": "clip", "name": "Clip", "extends": "attachment"
-    }))
-    .unwrap();
-    unit.rig.store.inner.save_kind(&clip).unwrap();
-    unit.rig.store.inner.save_item(&item("clip/a")).unwrap();
-    let args = handing("coder", &["clip/a"], None);
-    let handed = unit
-        .service
-        .hand_items(&args, &artist_graph(), &unit.rig.project.root)
-        .unwrap();
-    assert_eq!(
-        handed.context.unwrap().1,
-        "- clip/a\n  - through conversation: none linked"
-    );
-    let brief = unit.service.brief_lines(&args);
-    assert_eq!(brief, ["- clip a", "  - its conversation: none linked"]);
-}
-
-#[test]
-fn a_task_for_a_media_slot_owes_its_media_though_its_graph_makes_none() {
-    // An agent designed with text stages alone (its graph, here, makes
-    // nothing) still owes the picture its task's slot keeps: the plan says
-    // so, so a run that lands none fails.
-    let unit = rig().unit();
-    let mut args = handing("storyboard-artist", &[], Some("shot/opening"));
-    args.slot = Some("frame".to_string());
-    let root = &unit.rig.project.root;
-    let handed = unit.service.hand_items(&args, &json!({}), root).unwrap();
-    let plan = handed.plan.unwrap();
-    assert_eq!(plan.slot.as_deref(), Some("frame"));
-    assert_eq!(plan.makes, ["image/*"]);
-    // A slot with no target names nothing.
-    args.target = None;
-    let handed = unit.service.hand_items(&args, &json!({}), root).unwrap();
-    let plan = handed.plan.unwrap();
-    assert_eq!((plan.slot, plan.makes), (None, Vec::<String>::new()));
-}
-
-#[test]
-fn a_dispatch_without_items_hands_only_its_plan() {
-    let unit = rig().unit();
-    let handed = unit
-        .service
-        .hand_items(
-            &handing("storyboard-artist", &[], None),
-            &json!({}),
-            &unit.rig.project.root,
-        )
-        .unwrap();
-    assert_eq!((handed.attachments.len(), handed.context), (0, None));
-    assert_eq!(handed.guide, None, "no picture rules to draw by");
-    assert_eq!(handed.plan.unwrap().target, None);
-    let coder = unit
-        .service
-        .hand_items(
-            &handing("coder", &[], None),
-            &json!({}),
-            &unit.rig.project.root,
-        )
-        .unwrap();
-    assert_eq!(coder.plan, None);
-    assert_eq!(coder.landing(), None);
 }
 
 #[test]
@@ -509,12 +373,6 @@ fn items_that_cannot_be_handed_say_why() {
             .hand_items(&bad, &json!({}), &unit.rig.project.root)
             .is_err()
     );
-    let bad_target = handing("storyboard-artist", &[], Some("nope"));
-    assert!(
-        unit.service
-            .hand_items(&bad_target, &json!({}), &unit.rig.project.root)
-            .is_err()
-    );
     let bad_item = handing("storyboard-artist", &["nope"], None);
     assert!(
         unit.service
@@ -612,206 +470,6 @@ fn a_file_goes_in_the_region_named_after_its_kind_when_it_takes_it() {
     assert_eq!(region_for(&general, "prop", &text), None);
     assert_eq!(file_name("a/b/c.png"), "c.png");
     assert_eq!(file_name("c.png"), "c.png");
-}
-
-#[test]
-fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
-    let rig = rig();
-    rig.store
-        .inner
-        .save_kind(
-            &toml::from_str(
-                "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
-                 accepts = [\"image/*\"]\n\
-                 contract = \"image@1\"\nspec = { width = 64, height = 64, alpha = true, pixel_art = true }\n\
-                 [[parts]]\nname = \"sheet\"\naccepts = [\"image/*\"]\n\
-                 contract = \"sprite_animation@1\"\n[parts.spec]\nframe_size = \"8x8\"\n\
-                 states = [{ name = \"idle\", frames = 2 }]\n",
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    let mut spriter = artist();
-    spriter.id = "spriter".to_string();
-    spriter.produces = vec![KindRef {
-        kind: kind("sprite"),
-        slot: None,
-    }];
-    rig.store.inner.save_specialist(&spriter).unwrap();
-    let unit = rig.unit();
-    let handed = unit
-        .service
-        .hand_items(
-            &handing("spriter", &[], None),
-            &json!({}),
-            &unit.rig.project.root,
-        )
-        .unwrap();
-    let (name, text) = handed.guide.unwrap();
-    assert_eq!(name, "drawing");
-    assert!(
-        text.starts_with(
-            "- sprite's frame is kept as a picture of 64x64 pixels, pixel art, transparent \
-             background.\nA picture with a transparent background is one subject"
-        ),
-        "{text}"
-    );
-    // Asked for a cast, an image model drew six sprites in one 32x32 picture.
-    assert!(
-        text.contains("Never a sheet, grid or set of several in one picture"),
-        "{text}"
-    );
-    let kinds = unit.service.kinds_text();
-    assert!(
-        kinds.contains(
-            "slot frame takes image/* (image@1: alpha true, height 64, pixel_art true, width \
-             64; each item sets alpha by its field `alpha`, height by its field `height`, \
-             pixel_art by its field `pixel_art` and width by its field `width`); slot sheet \
-             takes image/* (sprite_animation@1: frame_size 8x8, states \
-             [{\"frames\":2,\"name\":\"idle\"}]; each item sets frame_size by its field \
-             `frame_size` and states by its field `states`)\n"
-        ),
-        "{kinds}"
-    );
-    // Aimed at an item whose own fields size its frame, the guide gives
-    // the item's size, resolved over the kind's, and no frame of its own.
-    let mut giant = item("sprite/giant");
-    giant.fields.insert("width".to_string(), json!(128));
-    giant.fields.insert("height".to_string(), json!(96));
-    unit.rig.store.inner.save_item(&giant).unwrap();
-    let args = handing("spriter", &[], Some("sprite/giant"));
-    let root = &unit.rig.project.root;
-    let (_, text) = unit
-        .service
-        .hand_items(&args, &json!({}), root)
-        .unwrap()
-        .guide
-        .unwrap();
-    assert!(
-        text.starts_with("- sprite's frame is kept as a picture of 128x96 pixels, pixel art"),
-        "{text}"
-    );
-    assert!(!text.contains("square"), "{text}");
-    // A task for a kind without rules is told none of another's, though
-    // its agent makes both.
-    let mut both = spriter.clone();
-    both.produces.push(KindRef {
-        kind: kind("location"),
-        slot: None,
-    });
-    unit.rig.store.inner.save_specialist(&both).unwrap();
-    let args = handing("spriter", &[], Some("location/harbor"));
-    let root = &unit.rig.project.root;
-    let handed = unit.service.hand_items(&args, &json!({}), root).unwrap();
-    assert_eq!(handed.guide, None);
-    unit.rig.store.fail.set("load_kinds");
-    assert_eq!(
-        unit.service
-            .drawing_guide(spriter.produces.iter().collect(), (None, None), &Map::new()),
-        None
-    );
-}
-
-#[test]
-fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
-    // Live run 9's plan took "one subject, centered ... on a plain flat
-    // background" as every tile's look, and its sky, dirt and stone came
-    // back as framed blocks on a margin.
-    let rig = rig();
-    let tileset = "id = \"tileset\"\nname = \"Tileset\"\n[[parts]]\nname = \"tiles\"\n\
-                   accepts = [\"image/*\"]\nmany = true\n\
-                   contract = \"image@1\"\n\
-                   spec = { width = 16, height = 16, pixel_art = true, \
-                   pieces = [{ name = \"sky\", look = \"open blue\" }, { name = \"dirt\" }] }\n";
-    rig.store
-        .inner
-        .save_kind(&toml::from_str(tileset).unwrap())
-        .unwrap();
-    let mut tiler = artist();
-    tiler.id = "tiler".to_string();
-    tiler.produces = vec![KindRef {
-        kind: kind("tileset"),
-        slot: None,
-    }];
-    rig.store.inner.save_specialist(&tiler).unwrap();
-    let unit = rig.unit();
-    let root = &unit.rig.project.root;
-    let handed = unit
-        .service
-        .hand_items(&handing("tiler", &[], None), &json!({}), root)
-        .unwrap();
-    let (_, text) = handed.guide.unwrap();
-    assert!(text.ends_with(PIECES_GUIDE), "{text}");
-    assert!(
-        text.contains("covers its whole picture edge to edge"),
-        "{text}"
-    );
-    // A set's guide is the exception to the subject's, which it follows:
-    // its pieces are never taken for whole scenes, opaque as they are.
-    assert!(
-        text.ends_with(&format!(
-            "{CUTOUT_GUIDE}{KEYED} {ONE_PICTURE}{PIECES_GUIDE}"
-        )),
-        "{text}"
-    );
-    assert!(!text.contains(SCENE_GUIDE), "{text}");
-    // The set's pieces are named with their looks.
-    assert!(
-        text.contains(
-            "It is a set of 2 separate pictures, one a file, each drawn alone: sky (open blue); dirt."
-        ),
-        "{text}"
-    );
-}
-
-#[test]
-fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
-    // Live run 12's task asked for "a 128x128 tile sheet with 12 ordered
-    // 16x16 tiles", while the guide said never to draw a sheet.
-    let rig = rig();
-    let kind_def = crate::pieces::tests::sheet_kind(crate::pieces::tests::SHEET);
-    rig.store.inner.save_kind(&kind_def).unwrap();
-    let unit = rig.unit();
-    let tile = polywright_core::kind::tile_sheet::TileSpec {
-        name: "grass".to_owned(),
-        shape: polywright_core::kind::pieces::PieceShape::Fill,
-        look: String::new(),
-    };
-    let spec = polywright_core::kind::tile_sheet::SheetSpec {
-        tile_size: 16,
-        columns: 8,
-        tiles: vec![tile; 8],
-        alpha: true,
-        pixel_art: true,
-    };
-    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &spec);
-    job.rules = "16x16 pixels".to_owned();
-    let tiles = KindRef {
-        kind: kind("tileset"),
-        slot: None,
-    };
-    let text = unit
-        .service
-        .drawing_guide(vec![&tiles], (None, Some(&job)), &Map::new())
-        .unwrap();
-    assert!(
-        text.contains(
-            "- tileset's tiles is kept as one sheet of exactly 128x16 pixels, its spec's grid, \
-             which PolyWright packs from its tiles, each drawn as a picture of 16x16 pixels."
-        ),
-        "{text}"
-    );
-    assert!(text.ends_with(PIECES_GUIDE), "{text}");
-    // A job for another part is no sheet of this one.
-    job.slot = "other".to_owned();
-    let text = unit
-        .service
-        .drawing_guide(vec![&tiles], (None, Some(&job)), &Map::new())
-        .unwrap();
-    assert!(
-        text.contains("is kept as a picture of 16x16 pixels"),
-        "{text}"
-    );
 }
 
 #[test]
@@ -921,91 +579,31 @@ fn a_kind_line_says_a_kept_field_sets_nothing_when_the_spec_gives_no_such_value(
     );
 }
 
-/// A storyboard frame, held to the cut-out guide, came back as a child
-/// alone on flat magenta: a picture with no transparent background is a
-/// whole scene.
 #[test]
-fn a_picture_with_no_transparent_background_is_drawn_as_a_whole_scene() {
-    let rig = rig();
-    rig.store
-        .inner
-        .save_kind(
-            &toml::from_str(
-                "id = \"frame\"\nname = \"Frame\"\n[[parts]]\nname = \"picture\"\n\
-                 accepts = [\"image/*\"]\n\
-                 contract = \"image@1\"\nspec = { width = 1280, height = 720 }\n",
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    let unit = rig.unit();
-    let frames = KindRef {
-        kind: kind("frame"),
-        slot: None,
-    };
-    let text = unit
-        .service
-        .drawing_guide(vec![&frames], (None, None), &Map::new())
-        .unwrap();
-    assert!(
-        text.starts_with(
-            "- frame's picture is kept as a picture of 1280x720 pixels.\nA picture whose line \
-             names no transparent background is a whole scene"
-        ),
-        "{text}"
-    );
-    assert!(!text.contains("flat single-color background"), "{text}");
-    assert!(
-        text.ends_with("so don't draw it small or ask for the size."),
-        "{text}"
-    );
+fn a_kind_line_with_a_contract_and_no_spec_names_the_contract_alone() {
+    let song: KindDef = serde_json::from_value(json!({
+        "id": "song",
+        "name": "Song",
+        "parts": [{"name": "music", "accepts": ["audio/*"], "contract": "audio@1"}]
+    }))
+    .unwrap();
+    let (catalog, _) = KindCatalog::with_project(vec![song]);
+    let mut text = String::new();
+    kind_line(&mut text, catalog.get("song").unwrap(), &catalog);
+    assert_eq!(text, "- song (Song); slot music takes audio/* (audio@1)\n");
 }
 
-/// An agent that makes a scene and a cut-out is told how each is drawn,
-/// the scene first, and what holds for every picture once.
 #[test]
-fn an_agent_that_makes_a_scene_and_a_cut_out_is_told_how_to_draw_each() {
-    let rig = rig();
-    rig.store
-        .inner
-        .save_kind(
-            &toml::from_str(
-                "id = \"frame\"\nname = \"Frame\"\n[[parts]]\nname = \"picture\"\n\
-                 accepts = [\"image/*\"]\n\
-                 contract = \"image@1\"\nspec = { width = 1280, height = 720 }\n\
-                 [[parts]]\nname = \"prop\"\naccepts = [\"image/*\"]\n\
-                 contract = \"image@1\"\nspec = { width = 64, height = 64, alpha = true }\n",
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    let unit = rig.unit();
-    let frames = KindRef {
-        kind: kind("frame"),
-        slot: None,
-    };
-    let text = unit
-        .service
-        .drawing_guide(vec![&frames], (None, None), &Map::new())
-        .unwrap();
-    let scene = text.find(SCENE_GUIDE).expect("the scene guide");
-    let cutout = text.find(CUTOUT_GUIDE).expect("the cut-out guide");
-    assert!(scene < cutout, "{text}");
-    assert!(
-        text.ends_with(&format!(
-            "{SCENE_GUIDE} {CUTOUT_GUIDE}{KEYED} {ONE_PICTURE}"
-        )),
-        "{text}"
+fn a_plan_names_its_target_s_part_and_count_and_refuses_an_item_it_can_t_read() {
+    let agent = artist();
+    let mut args = handing("storyboard-artist", &["shot/opening"], Some("shot/opening"));
+    args.slot = Some("frame".to_owned());
+    args.count = Some(2);
+    let planned = plan(&agent, &args).unwrap();
+    assert_eq!(
+        (planned.slot.as_deref(), planned.count),
+        (Some("frame"), Some(2))
     );
-    assert_eq!(text.matches(ONE_PICTURE).count(), 1, "{text}");
-    // Aimed at the cut-out alone, nothing is said of scenes.
-    let text = unit
-        .service
-        .drawing_guide(vec![&frames], (Some("prop"), None), &Map::new())
-        .unwrap();
-    assert!(!text.contains(SCENE_GUIDE), "{text}");
-    assert!(
-        text.ends_with(&format!("{CUTOUT_GUIDE}{KEYED} {ONE_PICTURE}")),
-        "{text}"
-    );
+    let bad = handing("storyboard-artist", &["nope"], None);
+    assert!(plan(&agent, &bad).is_err());
 }

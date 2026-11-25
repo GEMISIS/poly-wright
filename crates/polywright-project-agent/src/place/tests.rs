@@ -510,6 +510,37 @@ fn every_change_reads_as_a_line_in_the_inbox() {
 }
 
 #[test]
+fn a_task_s_undo_takes_back_what_it_placed_and_what_its_run_wrote_straight_to_the_items() {
+    let unit = unit();
+    let mut record = task_record("task_9");
+    let run = Origin::Run {
+        id: "task_9".to_owned(),
+    };
+    let wrote = Envelope::new(title("shot/opening", "Resolved"), Actor::User, run);
+    unit.service.model().apply(wrote).unwrap();
+    let placement = Origin::Placement {
+        run: "task_9".to_owned(),
+    };
+    let placed = Envelope::new(title("shot/opening", "Placed"), Actor::User, placement);
+    unit.service.model().apply(placed).unwrap();
+    // What another run wrote stays.
+    let other = Origin::Run {
+        id: "task_8".to_owned(),
+    };
+    let theirs = Envelope::new(title("character/mira", "Theirs"), Actor::User, other);
+    unit.service.model().apply(theirs).unwrap();
+    unit.service.unplace_task(&mut record);
+    assert_eq!(
+        load(&unit, "shot/opening").unwrap().fields["title"],
+        "The opening"
+    );
+    assert_eq!(
+        load(&unit, "character/mira").unwrap().fields["title"],
+        "Theirs"
+    );
+}
+
+#[test]
 fn a_landed_task_places_what_it_staged_and_its_undo_puts_it_back() {
     let unit = unit();
     let mut record = task_record("task_9");

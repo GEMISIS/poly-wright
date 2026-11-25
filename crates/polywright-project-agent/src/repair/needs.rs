@@ -15,8 +15,6 @@
 //! `audio/*`), keeping its purpose.
 
 use leviath_core::mime::MimeRegistry;
-use polywright_core::capability::resolve::StageNeed;
-use polywright_core::capability::{ContentNeed, Direction, overlaps};
 use polywright_core::specialist::needs_a_model;
 use serde_json::Value;
 
@@ -52,37 +50,6 @@ pub(crate) fn region_media(region: &Value, registry: &MimeRegistry) -> Vec<Strin
         .into_iter()
         .filter(|pattern| needs_a_model(pattern, registry))
         .collect()
-}
-
-/// The needs a design keeps, from what it `declared` and what its `stages`
-/// read and make, less the reads its consumed kinds already say
-/// (`kinds_say`): see the module's words.
-pub(crate) fn own_needs(
-    declared: &[ContentNeed],
-    stages: &[StageNeed],
-    kinds_say: &[String],
-) -> Vec<ContentNeed> {
-    let mut kept: Vec<ContentNeed> = Vec::new();
-    for need in stages.iter().flat_map(StageNeed::content) {
-        let said = |pattern: &String| overlaps(pattern, &need.mime);
-        if need.direction == Direction::Read && kinds_say.iter().any(said) {
-            continue;
-        }
-        let stands_for = declared
-            .iter()
-            .find(|want| want.direction == need.direction && overlaps(&need.mime, &want.mime));
-        let mut chosen = stands_for.cloned().unwrap_or_else(|| need.clone());
-        if chosen.purpose.is_none() {
-            chosen.purpose = need.purpose.clone();
-        }
-        let known = kept
-            .iter()
-            .any(|have| have.mime == chosen.mime && have.direction == chosen.direction);
-        if !known {
-            kept.push(chosen);
-        }
-    }
-    kept
 }
 
 #[cfg(test)]

@@ -215,23 +215,15 @@ impl Service {
     /// task ends with: Leviath's no-media failure in PolyWright's own
     /// ([`no_media_words`]), with no hint about keys or the connection and
     /// nothing learned; any other with the hint where it is owed
-    /// ([`with_model_hint`]), after learning from a provider's refusal
-    /// ([`Service::media_refusal`]), noting on `live` when that
-    /// opened a request for a model ([`LiveTask::asked`]).
-    pub(crate) fn failed_as(&self, live: &mut LiveTask, status: TaskStatus) -> TaskStatus {
+    /// ([`with_model_hint`]).
+    pub(crate) fn failed_as(&self, live: &LiveTask, status: TaskStatus) -> TaskStatus {
         match &status {
             TaskStatus::Failed { message } if carries_no_media(message) => {
                 let made = made_medium(&live.record, message);
                 let model = self.answered_by(&live.record, failed_stage(message));
                 failed(no_media_words(model.as_deref(), &made, message))
             }
-            _ => {
-                let stage = live.doing.stage.as_deref();
-                let hinted = with_model_hint(status);
-                let (status, asked) = self.media_refusal((&live.record, stage), hinted);
-                live.asked |= asked;
-                status
-            }
+            _ => with_model_hint(status),
         }
     }
 

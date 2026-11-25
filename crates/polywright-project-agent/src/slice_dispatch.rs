@@ -20,8 +20,6 @@
 use base64::Engine as _;
 use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::slice::{EditLayer, LayerKind, Mutation, Region};
-use polywright_context::item::ItemRecord;
-use polywright_context::kind::KindCatalog;
 use polywright_context::stage::{SliceScope, Staged};
 use serde_json::{Value, json};
 
@@ -29,53 +27,6 @@ use crate::context_mcp::Run;
 
 /// A replacement: its mutations, the selection it replaces, its note.
 pub(crate) type Replacement = (Vec<Mutation>, Region, String);
-
-/// The part of `record` a selection of `region` is in: an image slot for
-/// a rectangle or a mask, a text field for a text range, a field of rows
-/// for a cell range; `None` when the item has none such (or the selection
-/// is of items, not a region of one).
-pub(crate) fn slice_scope(
-    record: &ItemRecord,
-    catalog: &KindCatalog,
-    region: &Region,
-    halo: Option<f64>,
-) -> Option<SliceScope> {
-    let item = record.key().to_string();
-    let mut scope = SliceScope {
-        item,
-        slot: None,
-        field: None,
-        region: region.clone(),
-        halo,
-    };
-    match region {
-        Region::Rect { .. } | Region::Mask { .. } => {
-            let part = record
-                .parts
-                .iter()
-                .find(|part| part.blob.mime_type.as_str().starts_with("image/"))?;
-            scope.slot = Some(part.slot.clone());
-        }
-        Region::TextRange { .. } | Region::CellRange { .. } => {
-            let text = matches!(region, Region::TextRange { .. });
-            let properties = catalog
-                .get(record.kind.as_str())
-                .and_then(|kind| kind.fields.as_ref())
-                .and_then(|schema| schema["properties"].as_object())?;
-            let (name, _) = properties.iter().find(|(name, property)| {
-                let typed = property["type"].as_str();
-                let present = record.fields.get(*name);
-                match text {
-                    true => typed == Some("string") && present.is_some_and(Value::is_string),
-                    false => typed == Some("array") && present.is_some_and(Value::is_array),
-                }
-            })?;
-            scope.field = Some(panel_spec::pointer::push("", name));
-        }
-        Region::TimeRange { .. } | Region::Subset { .. } | Region::NodeSet { .. } => return None,
-    }
-    Some(scope)
-}
 
 /// A `ShapeMismatch`: the replacement is `actual`, not `expected`.
 fn mismatch(expected: String, actual: String) -> PanelError {

@@ -130,15 +130,10 @@ pub(crate) struct Failure {
 /// - A landing that found parts breaking their contract: they are sent for
 ///   repair, which reports for itself, or reported at once
 ///   ([`Checked::findings`]).
-/// - A failure that opened a request to the user for a model (`asked`: its
-///   models were gone and none is left, or its provider refused what the
-///   model makes): the request's card speaks. One the user declined before
-///   opens no card ([`Service::raise`]), and the news is owed.
 pub(crate) fn failure_news(
     caller: Option<&Caller>,
     record: &TaskRecord,
     checked: &Checked,
-    asked: bool,
 ) -> Option<Failure> {
     let TaskStatus::Failed { message } = &record.status else {
         return None;
@@ -150,7 +145,7 @@ pub(crate) fn failure_news(
         .as_ref()
         .and_then(|landing| landing.items.as_ref());
     let repair = plan.is_some_and(|plan| plan.repairing.is_some());
-    if setup || repair || asked || !checked.findings.is_empty() {
+    if setup || repair || !checked.findings.is_empty() {
         return None;
     }
     Some(Failure {
@@ -191,15 +186,14 @@ pub(crate) fn drop_left_news(queue: &mut VecDeque<Queued>, open: bool) {
 
 impl Service {
     /// [`failure_news`] of `record`, which ended for `caller` with its
-    /// landing having `checked` its parts and its failure having `asked`
-    /// the user for a model or not.
+    /// landing having `checked` its parts.
     pub(crate) fn failed_task_news(
         &self,
-        (caller, asked): (Option<&Caller>, bool),
+        caller: Option<&Caller>,
         record: &TaskRecord,
         checked: &Checked,
     ) -> Option<Failure> {
-        failure_news(caller, record, checked, asked)
+        failure_news(caller, record, checked)
     }
 
     /// Tell the Project Agent of `failure` ([`failure_news`]) in the

@@ -4,7 +4,7 @@
 use polywright_context::testing::Seed;
 use polywright_core::capability::limits::{Limits, note_take};
 use polywright_core::clock::Timestamp;
-use polywright_core::kind::{KindDef, KindId};
+use polywright_core::kind::{KindDef, KindId, KindRef};
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
 use serde_json::json;
@@ -114,52 +114,6 @@ fn a_join_stage_calls_the_join_and_names_its_part() {
     let described =
         json!({"name": "join", "tools": ["items__media_join"], "description": "Joins the music."});
     assert!(joins(&graph(&[described]), "music"));
-}
-
-#[test]
-fn a_part_over_one_request_is_refused_without_a_join_and_passes_with_one() {
-    let unit = project(true, graph(&[]));
-    let (catalog, _) = unit.service.kinds().unwrap();
-    let composer = unit.service.project_specialist("composer").unwrap();
-    let issues = unit.service.segment_issues(&composer, &catalog);
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    assert!(
-        issues[0].starts_with(
-            "The kind \"level\"'s music at /seconds: expected a sound of at most 30.8 s"
-        ),
-        "{}",
-        issues[0]
-    );
-    assert!(
-        issues[0].contains("make it in 2 segments of at most 30.8 s and join them"),
-        "{}",
-        issues[0]
-    );
-    assert!(issues[0].contains("items__media_join"), "{}", issues[0]);
-    let mut joined = composer.clone();
-    joined.graph = graph(&[join_stage("music")]);
-    assert_eq!(
-        unit.service.segment_issues(&joined, &catalog),
-        Vec::<String>::new()
-    );
-    // Every part of the kind is held when the agent names none; a part
-    // with no length, no contract, or of a kind the catalog lacks, has
-    // nothing to hold.
-    let mut every = composer.clone();
-    every.produces = vec![KindRef {
-        kind: KindId::new("level").unwrap(),
-        slot: None,
-    }];
-    assert_eq!(unit.service.segment_issues(&every, &catalog).len(), 1);
-    every.produces.push(KindRef {
-        kind: KindId::new("gone").unwrap(),
-        slot: None,
-    });
-    assert_eq!(unit.service.segment_issues(&every, &catalog).len(), 1);
-    // With nothing seen short, nothing is over.
-    let open = project(false, graph(&[]));
-    let (catalog, _) = open.service.kinds().unwrap();
-    assert!(open.service.segment_issues(&composer, &catalog).is_empty());
 }
 
 #[test]

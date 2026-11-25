@@ -34,23 +34,17 @@
 //!   more). The design check holds to the ceiling alone.
 
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
-use polywright_context::measure;
 use polywright_core::capability::limits::{
     self, Ceiling, Reach, between_models, makers_for, over_limit, under_least,
 };
-use polywright_core::capability::overlaps;
 use polywright_core::capability::resolve::{Catalog, bare_id};
-use polywright_core::clock::Timestamp;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::contracts::feeds::{self, Reader};
 use polywright_core::kind::{Contract, KindCatalog, KindDef, PartSlot};
-use polywright_core::task::TaskRecord;
 use serde_json::{Value, json};
 
 use crate::data_parts::said;
-use crate::designing::Ready;
 use crate::pass_over::{said_reach, timed_need};
-use crate::repair;
 use crate::service::Service;
 
 /// Why a task on a sound or clip can't start, before anything is spent
@@ -91,7 +85,8 @@ pub(crate) fn timed_slot<'a>(def: &'a KindDef, slot: Option<&str>) -> Option<&'a
 
 /// The length the part `slot` of `record` is made at, as `catalog`
 /// resolves its spec for the item, with its contract; `None` for a part
-/// that is no sound or clip, or whose spec says no length.
+/// whose spec can't be resolved or says no length. `slot` is a sound or
+/// clip ([`timed_slot`]).
 pub(crate) fn asked_length(
     catalog: &KindCatalog,
     record: &ItemRecord,
@@ -103,16 +98,9 @@ pub(crate) fn asked_length(
         .and_then(Result::ok)?;
     let seconds = match spec.contract.contract {
         Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
-        Contract::Video => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
-        _ => None,
+        _ => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
     }?;
     Some((spec.contract.contract, seconds))
-}
-
-/// The length `bytes` (a file of the type `mime`) runs, in seconds, when
-/// it is a sound or clip.
-fn made_length(bytes: &[u8], mime: &str) -> Option<f64> {
-    measure::facts(bytes, mime).ok()?.seconds()
 }
 
 impl Service {
@@ -178,7 +166,7 @@ impl Service {
     ) -> Option<LengthRefusal> {
         let key = ItemKey::parse(target).ok()?;
         let limits = Some(self.user_settings().limits).filter(|seen| !seen.is_empty())?;
-        let (catalog, registry) = self.kinds().ok()?;
+        let (catalog, _) = self.kinds().ok()?;
         let def = catalog.get(key.kind.as_str())?;
         let part = timed_slot(def, slot).filter(|part| !self.joins_for(agent, &part.name))?;
         let record = self
@@ -187,18 +175,9 @@ impl Service {
             .flatten()
             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
         let (contract, asked) = asked_length(&catalog, &record, &part.name)?;
-        // The models that make it are those the agent's stage makes it on,
-        // as a task passes models over ([`crate::pass_over`]): from the graph
-        // a dispatch of the agent would run, which routes a saved media
-        // stage that routes nothing, else from the saved one.
-        let needs = self.project_specialist(agent).map(|specialist| {
-            let graph = match self.ready(&specialist) {
-                Ok(Ready::Run(definition)) => definition.graph,
-                _ => specialist.graph.clone(),
-            };
-            repair::stage_needs_for(&specialist, &graph, &catalog, &registry)
-        });
-        let timed = timed_need(&needs.unwrap_or_default(), (def, part));
+        // The models that make it are those that make its type for its
+        // purpose ([`crate::pass_over`]).
+        let timed = timed_need((def, part));
         let snapshot = self.snapshot().ok()?;
         let cast = Catalog {
             models: &snapshot.0,
@@ -251,103 +230,6 @@ impl Service {
             held: feeds::held_params(errors.iter().map(|error| error.params.as_slice())),
             set_by: feeds::told(def, (&item, &part.name), &errors, Reader::Asker),
         })
-    }
-
-    /// Keep what landing learned of `task`'s model from `bytes` (a file of
-    /// the type `mime`), refused for the part `slot` of `record`, when it
-    /// is a sound or clip shorter or longer than the spec asked and the
-    /// model that made it is known ([`Self::made_on`]): it goes in the
-    /// user's settings ([`limits::note_take`]). Only a file `own` to the
-    /// model (fetched from its run) teaches anything: a part joined from
-    /// segments, or an edit's, is not one take of it. Anything else is no
-    /// news.
-    pub(crate) fn note_take(
-        &self,
-        task: &TaskRecord,
-        (catalog, record, slot): (&KindCatalog, &ItemRecord, &str),
-        (bytes, mime): (&[u8], &str),
-        own: bool,
-    ) {
-        let asked = asked_length(catalog, record, slot).filter(|_| own);
-        let Some((_, asked)) = asked else {
-            return;
-        };
-        let Some(made) = made_length(bytes, mime) else {
-            return;
-        };
-        let Some(model) = self.made_on(task, mime) else {
-            return;
-        };
-        self.note_limits(|limits| {
-            limits::note_take(limits, &model, (asked, made), Timestamp::now())
-        });
-    }
-
-    /// A sound or clip `bytes` of the type `mime` that `task`'s model
-    /// made, `own` to it as [`Self::note_take`] says, landed on the part
-    /// `slot` of `record`, so within its spec's length by the check it
-    /// passed: keep it as a take the model landed at that length, and drop
-    /// what the model's record says wrong of it ([`limits::note_landed`]),
-    /// so a later miss there is variance, not the model's limit. The file
-    /// is measured only when the landing is news ([`limits::landing_is_news`]);
-    /// one whose length can't be read still drops what it shows wrong, and
-    /// is not kept as landed.
-    pub(crate) fn note_landed(
-        &self,
-        task: &TaskRecord,
-        (catalog, record, slot): (&KindCatalog, &ItemRecord, &str),
-        (bytes, mime): (&[u8], &str),
-        own: bool,
-    ) {
-        let asked = asked_length(catalog, record, slot).filter(|_| own);
-        let Some((_, asked)) = asked else {
-            return;
-        };
-        let Some(model) = self.made_on(task, mime) else {
-            return;
-        };
-        if !limits::landing_is_news(&self.user_settings().limits, &model, asked) {
-            return;
-        }
-        let take = (asked, made_length(bytes, mime));
-        self.note_limits(|limits| limits::note_landed(limits, &model, take, Timestamp::now()));
-    }
-
-    /// Apply `note` to the user's limits, and save them when it says they
-    /// changed; settings that can't be saved are warned about.
-    fn note_limits(&self, note: impl FnOnce(&mut limits::Limits) -> bool) {
-        let mut settings = self.user_settings();
-        if note(&mut settings.limits)
-            && let Err(error) = self.settings.save(&settings)
-        {
-            self.warn(format!("Could not save your settings: {error}"));
-        }
-    }
-
-    /// The bare name of the model that certainly made `task`'s file of
-    /// the type `mime`: the one the stage that writes it ran on
-    /// ([`Self::making_stage`], [`Self::ran_on`]). `None` when there is no
-    /// such stage or which model made it is not certain.
-    pub(crate) fn made_on(&self, task: &TaskRecord, mime: &str) -> Option<String> {
-        let stage = self.making_stage(task, mime)?;
-        self.ran_on(task, &stage)
-    }
-
-    /// The stage of `task`'s project agent that writes files of the type
-    /// `mime`, as its graph names it once routed (the graph a dispatch
-    /// runs, where a saved agent's media stage is routed and so says what
-    /// it writes). `None` for a task that is no project agent's, whose
-    /// agent has no such stage, or whose agent waits for a model.
-    pub(crate) fn making_stage(&self, task: &TaskRecord, mime: &str) -> Option<String> {
-        let specialist = self.project_specialist(&task.specialist)?;
-        let (kinds, registry) = self.kinds().ok()?;
-        let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
-            return None;
-        };
-        repair::stage_needs_for(&specialist, &definition.graph, &kinds, &registry)
-            .into_iter()
-            .find(|stage| stage.writes.iter().any(|family| overlaps(family, mime)))
-            .map(|stage| stage.stage)
     }
 }
 

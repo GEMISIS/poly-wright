@@ -55,7 +55,7 @@ fn failing(message: &str) -> TaskRecord {
 fn news_from(home: &ConversationId, n: usize, message: &str) -> Option<Failure> {
     let caller = caller_in(home, "call_1", After::Report);
     let record = failing_n(n, message);
-    failure_news(Some(&caller), &record, &Checked::default(), false)
+    failure_news(Some(&caller), &record, &Checked::default())
 }
 
 /// Wait until the reasoner has had `count` requests.
@@ -75,7 +75,7 @@ fn queue(unit: &Unit, id: &ConversationId) -> Vec<Queued> {
 #[test]
 fn a_failed_task_the_project_agent_started_is_told_with_its_title_agent_and_failure() {
     let record = failing("Leviath reported an error");
-    let news = failure_news(Some(&dispatch()), &record, &Checked::default(), false).unwrap();
+    let news = failure_news(Some(&dispatch()), &record, &Checked::default()).unwrap();
     assert_eq!(news.home, ConversationId("conv_1".to_owned()));
     assert_eq!(
         news_text(std::slice::from_ref(&news.part)),
@@ -104,7 +104,7 @@ fn only_a_failure_no_one_else_speaks_for_is_told() {
     let none = Checked::default();
     let record = failing("it broke");
     let told = |caller: Option<&Caller>, record: &TaskRecord, checked: &Checked| {
-        failure_news(caller, record, checked, false).is_some()
+        failure_news(caller, record, checked).is_some()
     };
     assert!(told(Some(&dispatch()), &record, &none));
     // It succeeded, or the user stopped it.
@@ -164,8 +164,6 @@ fn only_a_failure_no_one_else_speaks_for_is_told() {
         sound: Vec::new(),
     };
     assert!(!told(Some(&dispatch()), &record, &refused));
-    // A failure that opened a request for a model: that speaks.
-    assert!(failure_news(Some(&dispatch()), &record, &none, true).is_none());
 }
 
 #[test]

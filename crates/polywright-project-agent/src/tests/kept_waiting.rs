@@ -7,8 +7,7 @@
 //! what still waits, and nothing PolyWright writes answers a question.
 
 use polywright_backend::TurnItem;
-use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
-use polywright_core::capability::ConnectHow;
+use polywright_backend::tools::CREATE_SPECIALIST;
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, NoticeTone, Question,
 };
@@ -18,7 +17,7 @@ use polywright_core::settings::UserSettings;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
-use polywright_core::{Command, ConversationId, Event, QuestionId, Secret, SpecialistProposalId};
+use polywright_core::{Command, ConversationId, Event, QuestionId, SpecialistProposalId};
 use serde_json::json;
 
 use super::routing::*;
@@ -78,75 +77,6 @@ fn proposing(rig: Rig) -> (Harness, ConversationId, SpecialistProposalId) {
     (h, conversation, proposal)
 }
 
-/// A rig whose Project Agent dispatches the saved mesh checker, which
-/// needs a model that reads meshes, then says each of `replies`.
-fn holding(replies: &[&str]) -> Rig {
-    let mut steps = vec![calls(vec![call(
-        "d",
-        DISPATCH_SPECIALIST,
-        dispatch_args("mesh-checker"),
-    )])];
-    steps.extend(replies.iter().map(|text| reply(text)));
-    let rig = Rig::new(steps);
-    let mut specialist = mine("mesh-checker", vec![obj()], true);
-    for stage in specialist.graph["stages"].as_array_mut().unwrap() {
-        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
-    }
-    specialist.graph["stages"][0]["layout"] = layout(vec![taking("meshes", "model/stl")]);
-    rig.store.inner.save_specialist(&specialist).unwrap();
-    rig
-}
-
-fn connect(request: polywright_core::CapabilityRequestId) -> Command {
-    Command::ConnectProvider {
-        request,
-        how: ConnectHow::ApiKey {
-            provider: "acme".to_string(),
-            get_key_url: None,
-            steps: Vec::new(),
-        },
-        key: Some(Secret::new("sk-acme".to_string())),
-    }
-}
-
-#[test]
-fn a_held_dispatch_is_kept_across_a_close_and_starts_once_a_model_is_connected() {
-    let rig = holding(&["It waits for a model.", "It started."]);
-    rig.backend
-        .inner
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(vec![mesh_model(true)]));
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Look at my meshes");
-    let (request, _) = needed(&mut h);
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "It waits for a model."),
-    );
-    let rig = h.stop();
-    // Reopened: its request is shown again, and nothing starts by itself.
-    let mut h = rig.start();
-    assert_eq!(h.open(), conversation);
-    let (again, _) = needed(&mut h);
-    assert_eq!(again, request);
-    h.sync();
-    assert!(h.rig.backend.started().is_empty());
-    // Connecting a model starts it, as its call was told.
-    h.send(connect(again));
-    let task = h.task_started();
-    let note = told_before(&mut h, "It started.");
-    assert_eq!(
-        note,
-        format!(
-            "About “Make it blue”, which waited for a model: Started “Make it blue” (task {})",
-            task.0
-        )
-    );
-    h.stop();
-}
-
 #[test]
 fn an_answer_given_before_any_conversation_opens_reaches_the_project_agent_once_one_does() {
     let rig = asking(&["It waits for your answer.", "Dispatching it now."]);
@@ -168,31 +98,6 @@ fn an_answer_given_before_any_conversation_opens_reaches_the_project_agent_once_
     assert_eq!(h.open(), conversation);
     let note = told_before(&mut h, "Dispatching it now.");
     assert!(note.contains("The user accepted it"), "{note}");
-    h.stop();
-}
-
-#[test]
-fn a_held_dispatch_that_cannot_start_once_resolved_says_so_in_the_conversation() {
-    let rig = holding(&["Reported.", "It couldn't start."]);
-    rig.backend
-        .inner
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(Vec::new()))
-        .on_models(Ok(vec![mesh_model(true)]));
-    rig.lander.fail("open");
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Look at my meshes");
-    let (request, _) = needed(&mut h);
-    h.send(connect(request));
-    let notice = h.message("the notice", &|c| {
-        matches!(c, MessageContent::Notice { text, .. } if text.starts_with("“Make it blue” couldn't start: "))
-    });
-    let MessageContent::Notice { text, tone } = notice.content else {
-        unreachable!()
-    };
-    assert_eq!(tone, NoticeTone::Warning);
-    assert!(text.contains(crate::tasks::NO_COPY), "{text}");
     h.stop();
 }
 
@@ -249,8 +154,7 @@ pub(crate) fn composer_waiting(unit: &Unit, home: &ConversationId) -> ProjectSpe
         read_only: false,
         ..crate::tests::kinds::artist()
     };
-    unit.service
-        .propose_as(&caller, design.clone(), String::new(), None, None);
+    crate::tests::support::propose(&unit.service, &caller, design.clone(), String::new());
     unit.events();
     design
 }

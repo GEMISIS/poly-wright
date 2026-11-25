@@ -20,22 +20,18 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use leviath_core::mime::{MimeRegistry, MimeType};
-use panel_spec::contract::image;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::contracts::feeds;
-use polywright_core::kind::pieces::PiecesJob;
-use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
+use polywright_core::kind::{KindCatalog, KindDef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{FileEdit, ItemPlan, TaskLanding};
 use serde_json::Value;
 
 use crate::service::Service;
-use crate::spec_first::Unmade;
-
-pub(crate) mod roles;
+use crate::spec_first::Refused;
 
 /// The context block a task's items are described in.
 pub(crate) const ITEMS: &str = "items";
@@ -43,42 +39,6 @@ pub(crate) const ITEMS: &str = "items";
 /// The region a graph keeps the files of a task's items in, when it has no
 /// region named after an item's kind that takes them.
 pub(crate) const ATTACHMENTS: &str = "attachments";
-
-/// The context block an agent that makes pictures is told how to draw them
-/// in.
-pub(crate) const DRAWING: &str = "drawing";
-
-/// What the drawing guide adds when a slot keeps several still pieces (a
-/// tile set's tiles): a surface its set repeats is drawn edge to edge, not
-/// as a subject on a background. Live run 9's plan read the guide's
-/// "one subject, centered ... on a plain flat background" as the look of
-/// every tile, and its sky, dirt and stone tiles came back as framed
-/// blocks on a margin that showed as a grid in the map.
-const PIECES_GUIDE: &str = " A part of several pieces is the exception: a piece its words call \
-     a fill, a surface the set repeats side by side (ground, dirt, stone, water, sky), covers \
-     its whole picture edge to edge and tiles seamlessly, with no frame, border, outline or \
-     margin; a piece they call a subject is drawn as above.";
-
-/// How a picture with no transparent background is drawn: the whole scene
-/// its words describe. Live, a storyboard frame held to the cut-out guide
-/// came back as a child alone on flat magenta, with no sea, fog or
-/// lighthouse.
-const SCENE_GUIDE: &str = "A picture whose line names no transparent background is a whole \
-     scene: draw everything its words describe (the place, the light, who and what is in it), \
-     filling the picture edge to edge in the proportions of the size its line gives, with no \
-     border, margin, caption or text unless its words ask for one.";
-
-/// How a cut-out is drawn: one subject on a flat background PolyWright
-/// removes.
-const CUTOUT_GUIDE: &str = "A picture with a transparent background is one subject, centered and \
-     filling most of the frame, in the proportions of the size its line gives, on a plain flat \
-     single-color background that the subject does not use: no checkerboard or transparency \
-     pattern, gradient, shadow, ground, border or text, since PolyWright removes the background.";
-
-/// What holds for every picture.
-const ONE_PICTURE: &str = "Never a sheet, grid or set of several in one picture, even when asked \
-     for several things: draw the one that matters most, and say which others are left to draw. \
-     PolyWright scales each picture to its size, so don't draw it small or ask for the size.";
 
 /// The most files a dispatch attaches, its items' and the items they link
 /// to, so one dispatch can't flood its model with pictures.
@@ -147,14 +107,6 @@ pub(crate) struct Handed {
     pub(crate) context: Option<(String, String)>,
     /// How its run's files become items, for an agent that produces kinds.
     pub(crate) plan: Option<ItemPlan>,
-    /// How to draw the pictures its kinds' slots set rules for.
-    pub(crate) guide: Option<(String, String)>,
-    /// What an agent that makes an animated part draws
-    /// ([`crate::animate`]).
-    pub(crate) animation: Option<(String, String)>,
-    /// What an agent that fills a part of several still pictures draws
-    /// ([`crate::pieces::inputs`]).
-    pub(crate) pieces: Vec<(String, String)>,
     /// For the media editor, the file it changes in place
     /// ([`crate::media_edit`]).
     pub(crate) edit: Option<FileEdit>,
@@ -162,9 +114,6 @@ pub(crate) struct Handed {
     /// task's record: for the media editor, what the picture it is handed
     /// is, when that is an enlarged copy ([`crate::media_edit`]).
     pub(crate) constraints: Vec<String>,
-    /// Whether the task films: its video stages are handed their frames
-    /// in a region of their own ([`crate::video_frames`]).
-    pub(crate) filming: bool,
     /// For a hooked-up agent, the typed inputs its hookup filled from the
     /// item's pieces ([`crate::run`]).
     pub(crate) inputs: Vec<polywright_backend::TaskInput>,
@@ -328,96 +277,43 @@ impl Service {
     }
 
     /// What the items `args` names give its task, whose graph is `graph` and
-    /// whose copy of the project is the folder `copy`; for an agent that
-    /// produces kinds, how its run's files become items. A part it fills
-    /// whose spec the item can complete is planned first ([`Unmade::Plan`]).
+    /// whose copy of the project is the folder `copy`: the media editor its
+    /// one file, a hooked-up agent what its hookup reads, and any other the
+    /// items it names with what they link to.
     pub(crate) fn hand_items(
         &self,
         args: &DispatchArgs,
         graph: &Value,
         copy: &Path,
-    ) -> Result<Handed, Unmade> {
+    ) -> Result<Handed, Refused> {
         // The media editor is handed its one file ([`crate::media_edit`]).
         if args.specialist == polywright_agents::MEDIA_EDITOR_ID {
-            return self.hand_edit(args, graph, copy).map_err(Unmade::from);
+            return self.hand_edit(args, graph, copy).map_err(Refused::from);
         }
         // A hooked-up agent is handed what its hookup reads ([`crate::run`]).
         if let Some(hookup) = self.hooked(&args.specialist) {
             let handed = self.hand_hooked(&hookup, args, (graph, copy));
-            return handed.map_err(Unmade::from);
+            return handed.map_err(Refused::from);
         }
-        let agent = self.project_specialist(&args.specialist);
-        let plan = agent
-            .as_ref()
-            .filter(|specialist| !specialist.produces.is_empty())
-            .map(|specialist| self.item_plan(specialist, args, (graph, copy)))
-            .transpose()?;
-        let guide = plan
-            .as_ref()
-            .and_then(|plan| {
-                let target = plan.target.as_ref().map(|key| &key.kind);
-                let aimed = crate::outputs::aimed(&plan.produces, target);
-                let sheet = plan.pieces.as_ref().filter(|job| job.sheet.is_some());
-                // The sizes are the target item's own, as its spec resolves.
-                let fields = plan
-                    .target
-                    .as_ref()
-                    .and_then(|key| self.item(key).ok().flatten())
-                    .map(|item| item.fields)
-                    .unwrap_or_default();
-                self.drawing_guide(aimed, (plan.slot.as_deref(), sheet), &fields)
-            })
-            .map(|text| (DRAWING.to_string(), text));
-        let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
-        let animation = job.map(|job| (crate::animate::ANIMATION.to_string(), job.brief()));
-        let pieces = plan
-            .as_ref()
-            .and_then(|plan| plan.pieces.as_ref())
-            .map(crate::pieces::inputs)
-            .unwrap_or_default();
-        // An animation's own frames are drawn again from the key pose and
-        // the frame before, which its seeds give; its other files would
-        // only crowd the attachments.
-        let redrawn = job.map(|job| {
-            let target = plan.as_ref().and_then(|plan| plan.target.clone());
-            (target, job.slot.clone())
-        });
         let named = args
             .items
             .iter()
             .map(|text| ItemKey::parse(text))
             .collect::<Result<Vec<_>, _>>()?;
-        // A task that films is handed the item its clip is for and the
-        // items that link to it, whoever names them
-        // ([`crate::video_frames`]).
-        let filming = self.filming(agent.as_ref(), plan.as_ref(), graph);
-        let mut keys = named.clone();
-        for key in filming.iter().flat_map(|filming| filming.items()) {
-            if !keys.contains(key) {
-                keys.push(key.clone());
-            }
+        if named.is_empty() {
+            return Ok(Handed::default());
         }
-        if keys.is_empty() {
-            return Ok(Handed {
-                plan,
-                guide,
-                animation,
-                pieces,
-                filming: filming.is_some(),
-                ..Handed::default()
-            });
-        }
-        let mut seen: BTreeSet<ItemKey> = keys.iter().cloned().collect();
+        let mut seen: BTreeSet<ItemKey> = named.iter().cloned().collect();
         let mut text = String::new();
         // The items it names go first, then the ones they link to: what was
         // asked for is attached before its references.
         let (mut files, mut linked) = (Vec::new(), Vec::new());
-        // What the items handed link to: references, never frames.
+        // What the items handed link to: references.
         let mut shown: Vec<ItemKey> = Vec::new();
         // A link its kind has and it leaves empty is said too: an empty
         // link is known, not an input that went missing.
         let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
-        for key in &keys {
+        for key in &named {
             let Some(item) = self.gather(key, "- ", &mut text, &mut files) else {
                 continue;
             };
@@ -434,185 +330,12 @@ impl Service {
             }
         }
         files.extend(linked);
-        if let Some((target, slot)) = redrawn {
-            files.retain(|(key, part)| Some(key) != target.as_ref() || part.slot != slot);
-        }
-        // A filming task's frames lead, and go in their own region.
-        let (files, frames) = match &filming {
-            Some(filming) => filming.arrange(files, &named, &shown),
-            None => (files, Vec::new()),
-        };
-        let mut attached = self.attach(&files, graph, copy);
-        crate::video_frames::place(&mut attached.files, &frames);
+        let attached = self.attach(&files, graph, copy);
         attached.say_rest(&mut text);
-        // Each picture says what its item is to the one being made: a
-        // reference to keep to, or a piece like it already made. A task
-        // that films has its frames arranged for it instead.
-        let drawing = plan.as_ref().filter(|_| filming.is_none());
-        let roles = self.roles(drawing, &named, &shown);
-        roles.caption(&mut attached.files);
-        roles.say(&mut text);
-        let attachments = attached.files;
         Ok(Handed {
-            attachments,
+            attachments: attached.files,
             context: Some((ITEMS.to_string(), text.trim_end().to_string())),
-            plan,
-            guide,
-            animation,
-            pieces,
-            filming: filming.is_some(),
             ..Handed::default()
-        })
-    }
-
-    /// The plan for `specialist`'s task on `args`, with the media `graph`
-    /// (what it runs) makes and what it draws when it makes an animated
-    /// part, whose seeds go in the task's copy at `copy`.
-    fn item_plan(
-        &self,
-        specialist: &ProjectSpecialist,
-        args: &DispatchArgs,
-        (graph, copy): (&Value, &Path),
-    ) -> Result<ItemPlan, Unmade> {
-        let mut plan = plan(specialist, args)?;
-        let (catalog, registry) = self.kinds()?;
-        // What the graph it runs makes, which a run that lands nothing owes.
-        plan.makes = crate::made::makes(graph, &registry);
-        // And what its own target's slot takes, whatever the graph claims:
-        // an agent designed with no media stage still owes it.
-        for family in crate::outputs::expected(&plan, &catalog, &registry) {
-            crate::repair::push_new(&mut plan.makes, family);
-        }
-        let target = match &plan.target {
-            Some(key) => self.item(key)?,
-            None => None,
-        };
-        let at = (self.project.root.as_path(), copy);
-        let aimed = (&catalog, plan.target.as_ref(), target.as_ref());
-        // A part whose spec the item hasn't completed is planned first, or
-        // refused in words ([`crate::spec_first`]).
-        let unmade = |unplanned| self.planned(&catalog, target.as_ref(), unplanned);
-        plan.animation = crate::animate::prepare(specialist, args, aimed, at).map_err(unmade)?;
-        // A part of several still pictures is drawn a piece at a time; an
-        // animated one is drawn as its frames.
-        if plan.animation.is_none() {
-            let agent = (specialist, graph);
-            let pieces = crate::pieces::prepare(agent, args, aimed, at.0);
-            plan.pieces = pieces.map_err(unmade)?;
-        }
-        Ok(plan)
-    }
-
-    /// How to draw what `produces` (the kinds the task fills) keeps in
-    /// slots that set rules for their pictures (a sprite's size, a
-    /// transparent background), only in `only` when the task fills that one
-    /// alone; `None` when no slot does. An image model can't make a transparent picture or a size
-    /// of its own, so it draws on a plain background and PolyWright cuts the
-    /// subject out and scales it when it lands.
-    fn drawing_guide(
-        &self,
-        produces: Vec<&KindRef>,
-        (only, sheet): (Option<&str>, Option<&PiecesJob>),
-        fields: &serde_json::Map<String, Value>,
-    ) -> Option<String> {
-        let (catalog, _) = self.kinds().ok()?;
-        let mut text = String::new();
-        let mut pieces = false;
-        // Whether any picture is a cut-out (a transparent background),
-        // and whether any is a whole scene.
-        let (mut cutouts, mut scenes) = (false, false);
-        for named in produces {
-            let slots = named.slots(&catalog).into_iter();
-            for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
-                // The size is the target item's, as its spec resolves over
-                // the kind's (`fields` are the item's); the kind's alone
-                // when the item's isn't complete yet (a sheet whose tiles
-                // aren't named). An animation's frames have a guide of their
-                // own ([`crate::animate`]).
-                let spec = catalog
-                    .part_spec(named.kind.as_str(), &slot.name, fields)
-                    .and_then(Result::ok);
-                if slot.animation().is_some() {
-                    continue;
-                }
-                let still = spec
-                    .as_ref()
-                    .and_then(|spec| spec.picture_rules())
-                    .or_else(|| slot.image());
-                let Some(image) = still else { continue };
-                // A set of pieces has a guide of its own (a fill, a subject).
-                let set = crate::pieces::many_stills(slot);
-                pieces |= set;
-                cutouts |= !set && image.alpha;
-                scenes |= !set && !image.alpha;
-                // A sheet packed from its tiles is drawn a tile at a time:
-                // live run 12's brief asked for the 128x128 sheet itself.
-                let packed = sheet.filter(|job| job.kind == named.kind && job.slot == slot.name);
-                let _ = match packed.and_then(|job| job.sheet.map(|grid| (job, grid))) {
-                    Some((job, grid)) => {
-                        pieces = true;
-                        let (width, height) = grid.size;
-                        writeln!(
-                            text,
-                            "- {}'s {} is kept as one sheet of exactly {width}x{height} pixels, \
-                             its spec's grid, which PolyWright packs from its tiles, each drawn \
-                             as a picture of {}.",
-                            named.kind, slot.name, job.rules
-                        )
-                    }
-                    None => writeln!(
-                        text,
-                        "- {}'s {} is kept as a picture of {}.",
-                        named.kind,
-                        slot.name,
-                        image.describe()
-                    ),
-                };
-                // A set of pictures: each is a picture of its own, as the
-                // spec names it.
-                let set = spec.as_ref().filter(|_| slot.many);
-                let set = set.map(|spec| image::pieces_of(&spec.spec));
-                let set: Vec<String> = set
-                    .into_iter()
-                    .flatten()
-                    .map(|piece| match piece.look.is_empty() {
-                        true => piece.name,
-                        false => format!("{} ({})", piece.name, piece.look),
-                    })
-                    .collect();
-                if !set.is_empty() {
-                    let _ = writeln!(
-                        text,
-                        "  It is a set of {} separate pictures, one a file, each drawn alone: {}.",
-                        set.len(),
-                        set.join("; ")
-                    );
-                }
-            }
-        }
-        (!text.is_empty()).then(|| {
-            // The background a cut-out is drawn on is not the model's to
-            // pick: the key the item's own words rule out least.
-            let words = Value::Object(fields.clone()).to_string();
-            let key = crate::key_color::choose(&[], &words).said();
-            let cutout = format!(
-                "{CUTOUT_GUIDE} Draw that background in {key}, with nothing around the subject: \
-                 no outline, glow or halo."
-            );
-            let said = [
-                (scenes, SCENE_GUIDE),
-                (cutouts || pieces, cutout.as_str()),
-                (true, ONE_PICTURE),
-            ];
-            let said: Vec<&str> = said
-                .into_iter()
-                .filter_map(|(holds, guide)| holds.then_some(guide))
-                .collect();
-            let pieces = match pieces {
-                true => PIECES_GUIDE,
-                false => "",
-            };
-            format!("{text}{}{pieces}", said.join(" "))
         })
     }
 

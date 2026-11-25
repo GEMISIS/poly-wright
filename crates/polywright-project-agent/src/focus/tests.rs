@@ -677,20 +677,6 @@ fn the_report_to_the_project_agent_names_the_areas_and_what_went_beyond() {
 }
 
 #[test]
-fn a_design_keeps_the_creator_s_focus_or_the_one_it_was_asked_with() {
-    use crate::designing::chosen_focus;
-    assert_eq!(
-        chosen_focus(Some(" the UI "), Some("the app")).as_deref(),
-        Some("the UI")
-    );
-    assert_eq!(
-        chosen_focus(Some("  "), Some("the app")).as_deref(),
-        Some("the app")
-    );
-    assert_eq!(chosen_focus(None, None), None);
-}
-
-#[test]
 fn a_launch_whose_items_cannot_be_handed_leaves_no_copy_behind() {
     let unit = Rig::new(Vec::new()).unit();
     let mut bad = launch("coder", takes_focus(), None);

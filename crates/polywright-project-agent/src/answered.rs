@@ -33,7 +33,6 @@ use polywright_core::capability::resolve::bare_id;
 use polywright_core::specialist::stage_models;
 use polywright_core::task::TaskRecord;
 
-use crate::designing::Ready;
 use crate::service::Service;
 
 /// How many runs' stages' answers are kept: the oldest goes first.
@@ -151,34 +150,10 @@ impl Service {
     }
 
     /// The one model `task`'s stage `stage` could have run on, by its bare
-    /// name, when its list holds exactly one: the list the run was started
-    /// with when PolyWright knows it (one started without models recorded
-    /// short or long, [`crate::pass_over`]: what was left of the stage's
-    /// list, when that is the one it started on), else the stage's list as
-    /// the agent's graph has it routed now ([`Self::listed`]).
+    /// name, when its list holds exactly one ([`Self::listed`]).
     pub(crate) fn only_listed(&self, task: &TaskRecord, stage: &str) -> Option<String> {
-        let listed = self.listed(task, stage);
-        let plan = task
-            .landing
-            .as_ref()
-            .and_then(|landing| landing.items.as_ref());
-        let passed = plan.and_then(|plan| plan.passed_over.as_ref());
-        let only = match passed.filter(|passed| passed.stage == stage) {
-            // What was left once the models recorded short or long were
-            // dropped; one that ran on models from outside the list left
-            // none, and which it had is not known.
-            Some(passed) => {
-                let dropped = |model: &String| {
-                    let mut out = passed.gone.iter().chain(&passed.long);
-                    out.any(|(name, _)| name == model)
-                };
-                let left: Vec<String> = listed.into_iter().filter(|m| !dropped(m)).collect();
-                (left == [passed.started.clone()]).then_some(left)
-            }
-            None => Some(listed),
-        };
-        match only.as_deref() {
-            Some([one]) => Some(one.clone()),
+        match self.listed(task, stage).as_slice() {
+            [one] => Some(one.clone()),
             _ => None,
         }
     }
@@ -202,22 +177,10 @@ impl Service {
     }
 
     /// The graph `task`'s run is made from, as it would be made now: the
-    /// Media editor's for the file it changes, or a project agent's as a
-    /// dispatch routes it. `None` for any other agent, or one that waits
-    /// for a model.
+    /// Media editor's for the file it changes. `None` for any other agent.
     fn run_graph(&self, task: &TaskRecord) -> Option<serde_json::Value> {
-        let edit = task
-            .landing
-            .as_ref()
-            .and_then(|landing| landing.edit.as_ref());
-        if let Some(edit) = edit {
-            return self.edit_definition(&edit.path).ok().map(|made| made.graph);
-        }
-        let specialist = self.project_specialist(&task.specialist)?;
-        match self.ready(&specialist) {
-            Ok(Ready::Run(definition)) => Some(definition.graph),
-            _ => None,
-        }
+        let edit = task.landing.as_ref()?.edit.as_ref()?;
+        self.edit_definition(&edit.path).ok().map(|made| made.graph)
     }
 }
 

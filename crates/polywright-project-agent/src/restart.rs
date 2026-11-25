@@ -185,8 +185,6 @@ impl Service {
                 blueprint: None,
                 waiting: None,
                 resolving: false,
-                retry: crate::retired::Retry::Never,
-                asked: false,
             },
         );
     }

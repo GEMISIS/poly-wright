@@ -73,7 +73,6 @@ fn setting_up_ends_saying_what_it_made() {
             }],
             status: polywright_core::capability::CapabilityStatus::Unknown,
             conversation: home(),
-            held: None,
             script: None,
             approved: None,
             signing_in: false,

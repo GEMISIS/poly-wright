@@ -49,10 +49,6 @@ pub(crate) const WHY_BYTES: usize = 300;
 /// What a plan's report says of a task the user stopped.
 pub(crate) const STOPPED: &str = "it was stopped";
 
-/// What a plan's report says of a plan of an item's values that ended
-/// without starting what it stood in for.
-pub(crate) const UNPLANNED: &str = "planning the values its item lacked stopped";
-
 /// What a plan's report says of a task whose part breaks its contract and
 /// is repaired no more.
 pub(crate) const UNREPAIRED: &str =
@@ -158,12 +154,10 @@ impl Service {
             let title = args.title.clone();
             match self.start_one(chain, args) {
                 Ok((task, words)) => {
-                    let plan = self.spec_plans().holds(&task);
                     let started = StepTask {
                         task,
                         title,
                         state: StepState::Running,
-                        plan,
                     };
                     self.chains().started(&chain.id, started);
                     lines.push(words);
@@ -188,17 +182,13 @@ impl Service {
 
     /// Start `args`, a dispatch of `chain`: its task and what its start
     /// said; or why none started, a dispatch held for a model among them,
-    /// since no task of it is there for the plan to wait on. A plan a
-    /// panel's button started has no call ([`super::press`]).
+    /// since no task of it is there for the plan to wait on.
     fn start_one(
         self: &Arc<Self>,
         chain: &Chain,
         args: &DispatchArgs,
     ) -> Result<(TaskId, String), String> {
-        let Some(call) = &chain.call else {
-            return self.start_pressed(chain, args);
-        };
-        let began = self.begin_task(&chain.conversation, call, args.clone(), None)?;
+        let began = self.begin_task(&chain.conversation, &chain.call, args.clone(), None)?;
         let words = began.words(&args.title);
         match began.task() {
             Some(task) => Ok((task, words)),
@@ -210,8 +200,7 @@ impl Service {
     /// what it stood in for, a task started again, a part's repair): a
     /// plan's step that waited on `from` waits on `to`.
     pub(crate) fn chain_follows(&self, from: &TaskId, to: &TaskId) {
-        let plan = self.spec_plans().holds(to);
-        if self.chains().follow_on(from, to, plan) {
+        if self.chains().follow_on(from, to) {
             self.show_chains();
         }
     }
@@ -259,12 +248,7 @@ impl Service {
             StepState::Running => self.chains().of_ended(record)?,
             _ => self.chains().of_task(&record.id, from)?,
         };
-        let held = chain.steps[chain.at]
-            .tasks
-            .iter()
-            .find(|task| task.task == record.id);
-        let plan = held.is_some_and(|task| task.plan);
-        let to = match self.step_outcome(record, plan) {
+        let to = match self.step_outcome(record) {
             Outcome::Landed => StepState::Landed,
             Outcome::Settling => StepState::Settling,
             Outcome::Ended(why) => {
@@ -282,17 +266,14 @@ impl Service {
         None
     }
 
-    /// How `record`, a task of a plan's running step (a `plan` of an
-    /// item's values or not), ended.
-    fn step_outcome(&self, record: &TaskRecord, plan: bool) -> Outcome {
+    /// How `record`, a task of a plan's running step, ended.
+    fn step_outcome(&self, record: &TaskRecord) -> Outcome {
         let why = match (&record.status, record.disposition) {
             (TaskStatus::Cancelled, _) => STOPPED.to_owned(),
             (TaskStatus::Failed { message }, _) => {
                 let first = message.lines().next().unwrap_or_default();
                 format!("it failed: {}", clipped(first, WHY_BYTES))
             }
-            // A plan that ended without handing on started nothing.
-            _ if plan => UNPLANNED.to_owned(),
             (_, TaskDisposition::Landed) if self.repairs().gave_up(&record.id) => {
                 UNREPAIRED.to_owned()
             }
@@ -351,14 +332,9 @@ impl Service {
 
     /// `chain` stops for `cause`: it is let go, its report is posted in
     /// its conversation (or, with that one not open, shown as a warning),
-    /// and what the Project Agent is told of it is returned. A plan a
-    /// panel's button started frees its button, and is no news for the
-    /// Project Agent, which never asked for it.
+    /// and what the Project Agent is told of it is returned.
     fn chain_stopped(&self, chain: &Chain, cause: &Cause) -> Option<Failure> {
         self.chains().take(&chain.id);
-        if let Some(press) = &chain.press {
-            self.panels.going.release(&press.key);
-        }
         self.show_chains();
         let text = stopped_text(chain, cause);
         let mut state = self.state();
@@ -376,7 +352,7 @@ impl Service {
                 self.warn(text.clone());
             }
         }
-        chain.call.as_ref().map(|_| Failure {
+        Some(Failure {
             home: chain.conversation.clone(),
             part: text,
         })

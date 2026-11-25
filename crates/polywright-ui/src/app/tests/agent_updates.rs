@@ -9,7 +9,7 @@ use polywright_testkit::tracing_guard;
 
 use super::Rig;
 use crate::tests::fixtures::{agent, agent_page, video_maker};
-use crate::views::agents::update::{ALL_NOTE, UPDATED, all_title, recreate_ask};
+use crate::views::agents::update::{ALL_NOTE, CANT_RUN, UPDATED, all_title, recreate_ask};
 
 /// `agent` offered to be converted.
 fn convertible(id: &str, name: &str) -> AgentSummary {
@@ -49,6 +49,8 @@ fn the_agents_page_offers_every_agent_it_can_convert_on_one_click() {
     ]);
     assert!(rig.has_label(&all_title(2)));
     assert!(rig.has_label(ALL_NOTE));
+    // Each old one says on its card that it can't run; the others don't.
+    assert!(rig.has_label(CANT_RUN));
     rig.click("Update all 2");
     assert_eq!(
         rig.commands(),
@@ -107,10 +109,11 @@ fn an_agent_s_page_says_what_it_becomes_and_updates_it() {
         block: "polywright-make-video".to_owned(),
         makes: "post.video".to_owned(),
     }));
-    assert!(rig.has_label("This agent can move to the new kind of agent"));
+    assert!(rig.has_label("This agent can't run until it's updated"));
     assert!(rig.has_label(
-        "It becomes a hookup of polywright-make-video that makes post.video, with what it is \
-         for as its instructions. Its old file is kept, so you can go back here."
+        "It was saved in the old format, which no longer runs. Updating it makes it a hookup \
+         of polywright-make-video that makes post.video, with what it is for as its \
+         instructions. Its old file is kept, so you can go back here."
     ));
     rig.click("Update it: Video maker");
     assert_eq!(
@@ -126,11 +129,12 @@ fn an_agent_that_can_t_be_converted_is_recreated_through_the_project_agent() {
     let mut rig = on_page(Some(AgentUpdate::Recreate {
         why: "it makes more than one piece".to_owned(),
     }));
-    assert!(rig.has_label("This agent can't be updated by itself"));
+    assert!(rig.has_label("This agent can't run until it's recreated"));
     assert!(rig.has_label(
-        "PolyWright can't work out its hookup, because it makes more than one piece. The \
-         Project Agent can set it up again as the new kind of agent from what it is for; this \
-         one stays until you remove it."
+        "It was saved in the old format, which no longer runs, and PolyWright can't update it \
+         by itself, because it makes more than one piece. Recreate asks the Project Agent to \
+         set it up again as the new kind of agent from what it is for; this one stays until \
+         you remove it."
     ));
     rig.click("Recreate: Video maker");
     let ui_state = &rig.project_screen().ui_state;
@@ -166,5 +170,5 @@ fn a_page_with_nothing_to_update_says_nothing_of_it() {
     let _trace = tracing_guard();
     let rig = on_page(None);
     assert!(!rig.has_label(UPDATED));
-    assert!(!rig.has_label("This agent can move to the new kind of agent"));
+    assert!(!rig.has_label("This agent can't run until it's updated"));
 }

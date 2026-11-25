@@ -566,218 +566,29 @@ fn an_agent_button_starts_its_agent_once_on_the_selection() {
             .invoke_once("brand-assets", "Brand", &missing)
             .is_err()
     );
-}
-
-#[test]
-fn a_fixed_context_button_starts_once_on_its_one_item_and_shows_it_going() {
-    let unit = brand_unit();
-    let service = &unit.service;
-    service.open_conversation();
-    let fixed = InvokeAsk {
-        agent: "coder".to_owned(),
-        prompt: "Redo it".to_owned(),
-        items: vec!["brand_asset/shore".to_owned()],
+    // A button that remakes one part of one item is for an agent that
+    // makes it: a built-in one makes no items, and says so.
+    let scoped = InvokeAsk {
         only: true,
-        ..InvokeAsk::default()
+        slot: Some("art".to_owned()),
+        ..ask_of("coder", &["brand_asset/logo"])
     };
-    // A double click: two presses at once start one task.
-    for _ in 0..2 {
-        service.panel(PanelCommand::Invoke {
-            panel: "brand-assets".to_owned(),
-            ask: fixed.clone(),
-        });
-    }
-    let mut seen: Vec<Event> = Vec::new();
-    wait_until("the task going and the second press's note", &mut || {
-        seen.extend(unit.link.drain());
-        let noted = seen.iter().any(
-            |event| matches!(event, Event::Notice { text, .. } if text.contains("already working")),
-        );
-        let going = seen.iter().any(|event| {
-            matches!(event, Event::Panel(PanelEvent::Actions { actions, .. }) if !actions.is_empty())
-        });
-        noted && going
-    });
-    let going = seen
-        .iter()
-        .find_map(|event| match event {
-            Event::Panel(PanelEvent::Actions { panel, actions }) if panel == "brand-assets" => {
-                actions.first().cloned()
-            }
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(going.key, fixed.key());
-    assert_eq!(going.state, panel_spec::ActionState::Running);
-    assert_eq!(going.title, "coder on brand_asset/shore");
-    let started = unit.rig.backend.wait_started(1);
-    assert_eq!(started.len(), 1, "a double click starts one");
-    // With no slot, the item is what it works from, not a fence.
-    let scoped = started[0]
-        .context
-        .iter()
-        .any(|(name, _)| name == crate::feed::SCOPE);
-    assert!(!scoped);
-    assert!(
-        started[0]
-            .instructions
-            .contains("Work from brand_asset/shore"),
-        "{}",
-        started[0].instructions
-    );
-    assert!(started[0].instructions.contains("Redo it"));
-    // With a slot, an agent that makes the kind remakes that part only:
-    // the scope says so.
-    let maker = polywright_core::specialist::ProjectSpecialist {
-        produces: vec![polywright_core::kind::KindRef {
-            kind: polywright_core::kind::KindId::new("brand_asset").unwrap(),
-            slot: None,
-        }],
-        ..crate::tests::routing::mine("brand-maker", Vec::new(), false)
-    };
-    unit.rig.store.inner.save_specialist(&maker).unwrap();
-    let part = InvokeAsk {
-        agent: "brand-maker".to_owned(),
-        slot: Some("content".to_owned()),
-        ..fixed.clone()
-    };
-    service.panel(PanelCommand::Invoke {
-        panel: "brand-assets".to_owned(),
-        ask: part,
-    });
-    let backend = &unit.rig.backend;
-    wait_until("the part's task to start", &mut || {
-        backend.started().len() == 2
-    });
-    let scope = backend.started()[1]
-        .context
-        .iter()
-        .find(|(name, _)| name == crate::feed::SCOPE)
-        .map(|(_, scope)| scope.clone())
-        .expect("the scope goes with it");
-    assert!(
-        scope.contains("Change only brand_asset/shore's content"),
-        "{scope}"
-    );
-    // Another context goes on its own.
-    let logo = InvokeAsk {
-        items: vec!["brand_asset/logo".to_owned()],
-        ..fixed.clone()
-    };
-    assert!(matches!(
-        service.invoke_once("brand-assets", "Brand", &logo),
-        Ok(Dispatched::Started(_, title)) if title == "coder on brand_asset/logo"
-    ));
-    // Stop beside the frog's button stops its task.
-    service.panel(PanelCommand::Stop {
-        panel: "brand-assets".to_owned(),
-        action: fixed.key(),
-    });
-    wait_until("the task stopping", &mut || {
-        service.state().tasks.values().any(|live| live.stopping)
-    });
+    let refused = service.invoke_once("brand-assets", "Brand", &scoped);
+    let said = refused.map(drop).map_err(String::from).unwrap_err();
+    assert!(said.contains("doesn't make brand_asset items"), "{said}");
 }
 
 #[test]
-fn a_button_that_adds_a_picture_asks_for_one_more_than_the_part_holds() {
-    use polywright_core::kind::pieces::PiecesAsk;
-    let add = InvokeAsk {
-        pieces: PiecesAsk::Add,
-        ..InvokeAsk::default()
-    };
-    // Live run 7: "Request variant" on six tiles would have redrawn all six.
-    assert_eq!(dispatch::pieces_asked(&add, Some(6)), (Some(7), true));
-    let missing = InvokeAsk {
-        pieces: PiecesAsk::Missing,
-        ..InvokeAsk::default()
-    };
-    assert_eq!(dispatch::pieces_asked(&missing, Some(6)), (None, true));
-    assert_eq!(
-        dispatch::pieces_asked(&InvokeAsk::default(), Some(6)),
-        (None, false)
-    );
-    // A button that fills no one part asks for neither.
-    assert_eq!(dispatch::pieces_asked(&add, None), (None, false));
-    // Pressed on a part, the part's files are counted and the task starts.
-    let unit = brand_unit();
-    let service = &unit.service;
-    service.open_conversation();
-    let maker = polywright_core::specialist::ProjectSpecialist {
-        produces: vec![polywright_core::kind::KindRef {
-            kind: polywright_core::kind::KindId::new("brand_asset").unwrap(),
-            slot: None,
-        }],
-        ..crate::tests::routing::mine("brand-maker", Vec::new(), false)
-    };
-    unit.rig.store.inner.save_specialist(&maker).unwrap();
-    // The shore keeps one picture in the part, and another file elsewhere.
-    {
-        use polywright_context::testing::Seed;
-        let key = polywright_core::item::ItemKey::parse("brand_asset/shore").unwrap();
-        let mut shore = service.item(&key).unwrap().unwrap();
-        for (slot, path) in [("content", "art/shore.png"), ("notes", "art/shore.txt")] {
-            let file = crate::tests::kinds::part(slot, path, "image/png", path.as_bytes());
-            shore.parts.push(file);
-        }
-        service.store.save_item(&shore).unwrap();
-    }
-    let variant = InvokeAsk {
-        agent: "brand-maker".to_owned(),
-        prompt: "One more".to_owned(),
-        items: vec!["brand_asset/shore".to_owned()],
-        slot: Some("content".to_owned()),
-        only: true,
-        pieces: PiecesAsk::Add,
-        ..InvokeAsk::default()
-    };
-    assert!(matches!(
-        service.invoke_once("brand-assets", "Brand", &variant),
-        Ok(Dispatched::Started(..))
-    ));
-}
-
-#[test]
-fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
-    let unit = brand_unit();
-    let store = &unit.rig.store.inner;
-    store
-        .save_specialist(&crate::tests::routing::mine("helper", Vec::new(), true))
-        .unwrap();
-    let mut mesh =
-        crate::tests::routing::mine("mesh-checker", vec![crate::tests::routing::obj()], true);
-    for stage in mesh.graph["stages"].as_array_mut().into_iter().flatten() {
-        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
-    }
-    mesh.graph["stages"][0]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/stl"]}]);
-    store.save_specialist(&mesh).unwrap();
-    let service = &unit.service;
-    service.open_conversation();
-    let ask = ask_of("helper", &["brand_asset/shore"]);
-    assert!(matches!(
-        service.invoke_once("brand-assets", "Brand", &ask),
-        Ok(Dispatched::Started(..))
-    ));
-    let held = service.invoke_once("brand-assets", "Brand", &ask_of("mesh-checker", &[]));
-    assert!(
-        held.unwrap_err()
-            .said
-            .starts_with("No model you set up handles")
-    );
-    // An agent whose kinds can't be read can't be readied.
-    unit.rig.store.fail.set("load_kinds");
-    assert!(
-        service
-            .invoke_once("brand-assets", "Brand", &ask_of("helper", &[]))
-            .is_err()
-    );
-    unit.rig.store.fail.clear("load_kinds");
-    // With no project state, nothing starts.
-    let bare = Rig::new(Vec::new()).without_state().unit();
-    let refused = bare
+fn an_agent_button_in_a_project_with_no_state_starts_nothing_and_says_why() {
+    let unit = Rig::new(Vec::new()).without_state().unit();
+    let refused = unit
         .service
-        .invoke_once("brand-assets", "Brand", &ask_of("coder", &[]));
-    assert!(refused.is_err());
+        .invoke_once("p", "P", &ask_of("coder", &["brand_asset/shore"]));
+    assert_eq!(
+        refused.map(drop).map_err(String::from),
+        Err(crate::calls::NO_STATE.to_owned())
+    );
+    assert!(unit.rig.backend.started().is_empty());
 }
 
 #[test]

@@ -67,12 +67,6 @@ pub(crate) fn block_named(blueprint: &str) -> Option<&'static Block> {
         .find(|block| block.blueprint_name() == blueprint)
 }
 
-/// Whether `record` is a task of a hooked-up agent.
-pub(crate) fn is_hooked(record: &TaskRecord) -> bool {
-    let landing = record.landing.as_ref();
-    landing.is_some_and(|landing| landing.hookup.is_some())
-}
-
 /// What `record`'s run answers with, when it is a hooked-up agent's whose
 /// blueprint is a block ([`Block::answer`]).
 fn answers(record: &TaskRecord) -> Option<Answer> {

@@ -10,6 +10,24 @@ use serde_json::Value;
 
 use crate::context_mcp::{Access, ContextSite, own_program, with_context_tools};
 
+/// The `tool_permissions` of `graph` and of each of its stages, the
+/// graph's first: every table a tool's level is said in.
+fn permission_tables_mut(graph: &mut Value) -> Vec<&mut serde_json::Map<String, Value>> {
+    let mut tables = Vec::new();
+    for (key, value) in graph.as_object_mut().into_iter().flatten() {
+        match key.as_str() {
+            "tool_permissions" => tables.extend(value.as_object_mut()),
+            "stages" => {
+                let stages = value.as_array_mut().into_iter().flatten();
+                let own = stages.filter_map(|stage| stage.get_mut("tool_permissions"));
+                tables.extend(own.filter_map(Value::as_object_mut));
+            }
+            _ => {}
+        }
+    }
+    tables
+}
+
 /// The MCP tools of `graph` that Leviath would leave at ask under
 /// `launch`, the spawn's `launch` as `polywright_leviath::spawn_launch`
 /// makes it, where nobody can be asked or PolyWright meant them to go
@@ -49,7 +67,7 @@ pub(crate) fn unasked(graph: &Value, launch: Option<&Value>) -> Vec<String> {
     // Every level the graph or a stage says of each tool.
     let mut copy = graph.clone();
     let mut said: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    for table in crate::specialists::permission_tables_mut(&mut copy) {
+    for table in permission_tables_mut(&mut copy) {
         for (tool, level) in table.iter() {
             said.entry(tool.clone()).or_default().push(level.clone());
         }

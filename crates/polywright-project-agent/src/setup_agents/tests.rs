@@ -692,8 +692,7 @@ fn a_proposed_design_for_an_agent_the_project_starts_with_waits_for_the_user() {
         read_only: false,
         ..crate::tests::kinds::artist()
     };
-    unit.service
-        .propose_as(&caller, specialist, String::new(), None, None);
+    crate::tests::support::propose(&unit.service, &caller, specialist, String::new());
     let events = unit.events();
     assert_eq!(
         unit.service.creation_record().unwrap().agents["composer"].outcome,

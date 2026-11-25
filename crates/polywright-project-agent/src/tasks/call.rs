@@ -9,7 +9,6 @@ use polywright_core::{ConversationId, TaskId};
 
 use super::{After, Caller, Launch};
 use crate::service::Service;
-use crate::spec_first::Refused;
 use crate::turn::conversation;
 use crate::{context, live_view};
 
@@ -30,10 +29,7 @@ impl Service {
     ) -> Result<TaskId, String> {
         let requests = context::requests(&conversation(&mut self.state(), id).records);
         let context = self.call_context(&args, requests.text());
-        // A refusal comes back as this call's result, so the Project Agent
-        // hears its own next step ([`crate::spec_first::Refused::into_agent`]);
-        // the task's activity says the plain sentence.
-        let launched = self.launch_refusing(Launch {
+        self.launch_task(Launch {
             args,
             definition,
             conversation: id.clone(),
@@ -47,8 +43,7 @@ impl Service {
             allow: Vec::new(),
             filing: false,
             resolving: None,
-        });
-        launched.map_err(Refused::into_agent)
+        })
     }
 
     /// What a dispatch of `args` gives its specialist: the project

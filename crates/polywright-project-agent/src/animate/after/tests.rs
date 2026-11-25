@@ -3,12 +3,10 @@
 use polywright_core::TaskStatus;
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::job::AnimationJob;
-use polywright_core::store::StateStore as _;
 use polywright_core::task::{ItemPlan, TaskLanding};
 use serde_json::json;
 
 use super::*;
-use crate::mend::Failure;
 use crate::tests::animation::animated_kinds;
 use crate::tests::support::*;
 
@@ -58,26 +56,6 @@ fn landed(n: usize, change: bool) -> TaskRecord {
     task
 }
 
-/// The knight's sprite on the ledger, first broken by `first`.
-fn ledger(first: &TaskRecord) -> Repair {
-    Repair {
-        item: knight(),
-        slot: "sprite".to_owned(),
-        agent: "hero-animator".to_owned(),
-        asked: "Add an outline.".to_owned(),
-        failures: vec![Failure {
-            task: first.id.clone(),
-            diffs: Vec::new(),
-            late: false,
-        }],
-        repairs: Vec::new(),
-        running: false,
-        sha256: None,
-        exhausted: false,
-        conversation: None,
-    }
-}
-
 #[test]
 fn a_change_whose_part_breaks_its_contract_is_said_repaired_only_when_a_repair_starts() {
     let unit = Rig::new(Vec::new()).unit();
@@ -102,53 +80,33 @@ fn a_change_whose_part_breaks_its_contract_is_said_repaired_only_when_a_repair_s
     assert_eq!(words(&landed(2, false), 3), repairing);
     // So is a frame found wrong by measuring it: only it is drawn again.
     assert_eq!(said(&change, 3, true), repairing);
-}
-
-#[test]
-fn a_repair_after_a_change_asks_only_for_frames_a_state_lacks_or_none() {
-    let unit = Rig::new(Vec::new()).unit();
-    let change = landed(1, true);
-    let held = ledger(&change);
-    let whole = Some(AnimationAsk::default());
-    assert_eq!(
-        unit.service.repair_ask(&change, &held, whole.clone()),
-        Err(NO_REPAIR.to_owned())
-    );
-    let missing = Some(AnimationAsk {
-        states: vec!["walk".to_owned()],
-        missing: true,
-        ..AnimationAsk::default()
-    });
-    assert_eq!(
-        unit.service.repair_ask(&change, &held, missing.clone()),
-        Ok(missing)
-    );
-    let redo = Some(AnimationAsk {
-        redo: vec![("walk".to_owned(), 2)],
-        ..AnimationAsk::default()
-    });
-    assert_eq!(
-        unit.service.repair_ask(&change, &held, redo.clone()),
-        Ok(redo)
-    );
-    // A repair of a repair that followed a change is held to it too: the
-    // ledger names the change first.
+    // A later task on the part whose repairs began with a change is that
+    // change's, as the part's ledger says; one whose began otherwise isn't.
+    use polywright_core::store::StateStore as _;
     unit.rig.store.inner.save_task(&change).unwrap();
-    unit.service.repairs().put(held.clone());
-    let repair = landed(2, false);
-    assert!(unit.service.came_from_change(&repair, &knight(), "sprite"));
-    assert!(
-        unit.service
-            .repair_ask(&repair, &held, whole.clone())
-            .is_err()
-    );
-    // A remake's repair asks as it always has.
-    let unit = Rig::new(Vec::new()).unit();
-    let remake = landed(3, false);
+    let ledger = |first: &TaskRecord| crate::mend::Repair {
+        item: knight(),
+        slot: "sprite".to_owned(),
+        agent: "hero-animator".to_owned(),
+        asked: String::new(),
+        failures: vec![crate::mend::Failure {
+            late: false,
+            task: first.id.clone(),
+            diffs: Vec::new(),
+        }],
+        repairs: Vec::new(),
+        running: false,
+        sha256: None,
+        exhausted: false,
+        conversation: None,
+    };
+    unit.service.repairs().put(ledger(&change));
+    let later = landed(3, false);
     assert_eq!(
-        unit.service
-            .repair_ask(&remake, &ledger(&remake), whole.clone()),
-        Ok(whole)
+        words(&later, 3),
+        " It doesn't hold to its contract, and no repair was \
+        started: one would make the whole part again from nothing."
     );
-    assert!(!unit.service.came_from_change(&remake, &knight(), "sprite"));
+    unit.service.repairs().put(ledger(&later));
+    assert_eq!(words(&later, 3), repairing);
 }

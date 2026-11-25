@@ -336,3 +336,29 @@ fn polywright_reads_only_on_the_project_agents_own_lists() {
         "{text}"
     );
 }
+
+#[test]
+fn the_section_says_why_when_the_models_or_the_kinds_can_t_be_read() {
+    use polywright_context::testing::Seed;
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    for kind in game_kind_defs() {
+        unit.rig.store.inner.save_kind(&kind).unwrap();
+    }
+    unit.rig
+        .backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Unavailable(
+            "down".to_owned(),
+        )));
+    let text = unit.service.media_text().unwrap();
+    assert!(text.ends_with(MEDIA_RULE), "{text}");
+    unit.rig.store.fail.set("load_kinds");
+    assert_eq!(unit.service.media_text(), None);
+    let need = polywright_core::capability::ContentNeed {
+        mime: "image/png".to_owned(),
+        direction: polywright_core::capability::Direction::Write,
+        why: String::new(),
+        purpose: None,
+    };
+    assert_eq!(unit.service.maker_line(&[need]), "");
+}

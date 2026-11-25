@@ -86,7 +86,7 @@ use polywright_core::workspace::WorkspaceManifest;
 
 use crate::resolve::model::ModelConflict;
 use crate::service::{BusyGuard, Service};
-pub(crate) use dispatch::{Dispatched, Going, SELECTION};
+pub(crate) use dispatch::{Dispatched, Going};
 use frames::Frames;
 pub(crate) use jobs::Jobs;
 use jobs::Lane;
@@ -137,9 +137,6 @@ pub(crate) struct PanelHost {
     /// The parts being repaired for breaking their contract, and those
     /// that could not be ([`crate::mend`]).
     pub(crate) repairs: crate::mend::Repairs,
-    /// The dispatches waiting on a plan of their item's values
-    /// ([`crate::spec_first`]).
-    pub(crate) spec_plans: crate::spec_first::Plans,
     /// The plans of dispatches in order ([`crate::chains`]).
     pub(crate) chains: crate::chains::Chains,
     /// The transforms bindings are resolved with, once made.
@@ -202,7 +199,6 @@ impl PanelHost {
             actions: actions::Actions::new(root),
             duplicates: crate::place::Duplicates::new(root),
             repairs: crate::mend::Repairs::new(root),
-            spec_plans: crate::spec_first::Plans::new(root),
             chains: crate::chains::Chains::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
@@ -322,8 +318,6 @@ impl Service {
             .expect("the OS refused to start the panels' change listener");
         self.spawn(Box::new(|service| {
             service.load_calls();
-            // Plans whose task was never kept, or is gone, are let go.
-            service.sweep_plans();
             service.sync_panels();
             // On open: records edited while PolyWright was closed are
             // badged, and files changed outside are taken as they are.
@@ -817,20 +811,12 @@ impl Service {
         let title = self.panel_title(panel);
         match self.invoke_once(panel, &title, ask) {
             Ok(Dispatched::Started(..)) => {}
-            Ok(Dispatched::Planned(text)) => self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text,
-            }),
-            Ok(Dispatched::Asked) => self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text: crate::chains::press::ASKED.to_owned(),
-            }),
             Ok(Dispatched::Going(title)) => self.emit(Event::Notice {
                 level: NoticeLevel::Info,
                 text: format!("“{title}” is already working on this."),
             }),
             Err(refused) => {
-                let error = self.press_refusal(panel, ask, &refused);
+                let error = self.press_refusal(panel, &refused);
                 self.refused(panel, vec![error]);
             }
         }

@@ -28,12 +28,10 @@
 
 use panel_spec::contract::ContractError;
 use polywright_core::capability::limits::{Ceiling, ceiling_of, exceeds, over_limit};
-use polywright_core::kind::{Contract, KindCatalog, KindDef, KindRef, PartSlot};
-use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::kind::{Contract, KindDef, PartSlot};
 use serde_json::Value;
 
 use crate::context_mcp::{JOIN_TOOL, tool_name};
-use crate::data_parts::said;
 use crate::service::Service;
 
 /// The words of a stage a join stage names its part in.
@@ -69,75 +67,21 @@ pub(crate) fn joins(graph: &Value, slot: &str) -> bool {
 /// asks, the most one request makes, and the finding.
 pub(crate) type Over = (f64, f64, ContractError);
 
-/// What is over about `slot` of `def` when the length its kind's spec
-/// asks is more than `ceilings` say one request of any model that could
-/// make it makes ([`over_limit`]); `None` within it, for a part that is no
-/// sound or clip, or asks no length, or when nothing is known to be short.
+/// What is over about `slot` of `def`, a sound or clip by its `contract`,
+/// when the length its kind's spec asks is more than `ceilings` say one
+/// request of any model that could make it makes ([`over_limit`]); `None`
+/// within it, or when it asks no length, or nothing is known to be short.
 pub(crate) fn over_one_request(
     ceilings: &[Ceiling],
-    def: &KindDef,
-    slot: &PartSlot,
+    (def, slot): (&KindDef, &PartSlot),
+    contract: Contract,
 ) -> Option<Over> {
-    let contract = slot.contract?.contract;
-    let timed = matches!(contract, Contract::Audio | Contract::Video);
     let seconds = slot.spec.get("seconds").and_then(Value::as_f64)?;
-    let limit = ceiling_of(ceilings, def, slot).filter(|_| timed)?;
+    let limit = ceiling_of(ceilings, def, slot)?;
     exceeds(seconds, limit).then(|| (seconds, limit, over_limit(contract, seconds, limit)))
 }
 
-/// Each part of the kinds `produces` names in `catalog` longer than one
-/// request makes, with its kind and its finding.
-fn over<'a>(
-    produces: &[KindRef],
-    catalog: &'a KindCatalog,
-    ceilings: &[Ceiling],
-) -> Vec<(&'a KindDef, &'a PartSlot, Over)> {
-    let mut found = Vec::new();
-    for produced in produces {
-        let Some(def) = catalog.get(produced.kind.as_str()) else {
-            continue;
-        };
-        for slot in produced.slots(catalog) {
-            if let Some(over) = over_one_request(ceilings, def, slot) {
-                found.push((def, slot, over));
-            }
-        }
-    }
-    found
-}
-
-/// The design problems of an agent that makes `produces` with `graph`:
-/// each part longer than one request makes that `graph` has no join stage
-/// for ([`joins`]), a line each, saying the fix.
-pub(crate) fn unjoined(
-    graph: &Value,
-    produces: &[KindRef],
-    catalog: &KindCatalog,
-    ceilings: &[Ceiling],
-) -> Vec<String> {
-    over(produces, catalog, ceilings)
-        .into_iter()
-        .filter(|(_, slot, _)| !joins(graph, &slot.name))
-        .map(|(def, slot, (_, _, error))| {
-            let named = format!("The kind {:?}'s {}", def.id.as_str(), slot.name);
-            said(&named, &[error])
-        })
-        .collect()
-}
-
 impl Service {
-    /// The problems with `specialist`'s design for the parts it makes
-    /// longer than one request makes: each with no join stage
-    /// ([`unjoined`]).
-    pub(crate) fn segment_issues(
-        &self,
-        specialist: &ProjectSpecialist,
-        catalog: &KindCatalog,
-    ) -> Vec<String> {
-        let ceilings = self.ceilings();
-        unjoined(&specialist.graph, &specialist.produces, catalog, &ceilings)
-    }
-
     /// Whether the project agent `agent` joins its part `slot` from
     /// segments ([`joins`]).
     pub(crate) fn joins_for(&self, agent: &str, slot: &str) -> bool {

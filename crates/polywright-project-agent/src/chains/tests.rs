@@ -11,11 +11,10 @@ use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskLanding, TaskRecord, TaskStatus};
-use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event};
 use serde_json::{Value, json};
 
-use super::ended::{Cause, NO_MORE, STOPPED, UNPLANNED, UNREPAIRED, stopped_text};
+use super::ended::{Cause, NO_MORE, STOPPED, UNREPAIRED, stopped_text};
 use super::*;
 use crate::conversation::new_message;
 use crate::tests::kinds::*;
@@ -91,13 +90,11 @@ fn chain(titles: &[&str], at: usize, task: &str) -> Chain {
         task: TaskId(task.to_owned()),
         title: titles[at].to_owned(),
         state: StepState::Running,
-        plan: false,
     });
     Chain {
         id: "chain_1".to_owned(),
         conversation: ConversationId("conv_main".to_owned()),
-        call: Some("d".to_owned()),
-        press: None,
+        call: "d".to_owned(),
         steps,
         at,
     }
@@ -462,32 +459,6 @@ fn a_later_step_that_cannot_start_stops_the_plan_with_a_report() {
 }
 
 #[test]
-fn a_step_held_for_a_model_is_no_task_for_the_plan_to_wait_on() {
-    let mut args = json!({
-        "specialist": "storyboard-artist",
-        "title": "Draw the opening",
-        "task": "Draw the opening shot's frame",
-        "target": "shot/opening",
-    });
-    args["then"] = json!([coder("Load the frame")]);
-    let rig = rig(args, AutonomyLevel::Autonomous, &[]);
-    with_story(&rig);
-    rig.store.inner.save_specialist(&artist()).unwrap();
-    rig.backend.inner.on_models(Ok(vec![muse()]));
-    let mut h = rig.start();
-    asked_for(&mut h);
-    h.message("the reply", &|c| matches!(c, MessageContent::Text { .. }));
-    let (said, failed) = result_of(&h.requests(2)[1], "d");
-    assert!(failed, "{said}");
-    assert!(
-        said.starts_with("“Draw the opening” did not start: "),
-        "{said}"
-    );
-    assert!(said.contains("2. coder: Load the frame"), "{said}");
-    h.stop();
-}
-
-#[test]
 fn a_plan_reads_in_lines_and_is_kept_as_it_is() {
     let two = vec![dispatch("Draw: a"), dispatch("Draw: b")];
     assert_eq!(label(&two), "coder: Draw: a, and 1 more");
@@ -517,12 +488,11 @@ fn a_plan_reads_in_lines_and_is_kept_as_it_is() {
     // A task noted for a plan that is gone is noted nowhere.
     again.started("chain_2", kept.steps[0].tasks[0].clone());
     assert_eq!(again.all(), std::slice::from_ref(&kept));
-    // A task hands on, as a plan of an item's values or not.
+    // A task hands on.
     let (a, b) = (TaskId("task_a".to_owned()), TaskId("task_b".to_owned()));
-    assert!(again.follow_on(&a, &b, true));
-    assert!(!again.follow_on(&a, &b, false));
-    let held = again.of_task(&b, StepState::Running).unwrap();
-    assert!(held.steps[0].tasks[0].plan);
+    assert!(again.follow_on(&a, &b));
+    assert!(!again.follow_on(&a, &b));
+    assert!(again.of_task(&b, StepState::Running).is_some());
     assert_eq!(again.of_task(&a, StepState::Running), None);
     // Marking moves the plan on step by step, then lets it go.
     let states = (StepState::Running, StepState::Landed);
@@ -538,7 +508,6 @@ fn a_plan_reads_in_lines_and_is_kept_as_it_is() {
             task: a.clone(),
             title: "Lay out the level".to_owned(),
             state: StepState::Running,
-            plan: false,
         },
     );
     assert_eq!(again.mark("chain_1", &a, states), Some(Marked::Done));
@@ -555,13 +524,11 @@ fn a_report_says_what_became_of_every_task_of_the_step_it_stopped_at() {
         task: TaskId("task_c".to_owned()),
         title: "Level: two".to_owned(),
         state: StepState::Landed,
-        plan: false,
     });
     stopped.steps[1].tasks.push(StepTask {
         task: TaskId("task_d".to_owned()),
         title: "Level: three".to_owned(),
         state: StepState::Running,
-        plan: false,
     });
     let cause = Cause::Ended(TaskId("task_b".to_owned()), STOPPED.to_owned());
     assert_eq!(
@@ -590,33 +557,9 @@ fn unit_with(kept_chain: &Chain, open: bool) -> Unit {
     unit
 }
 
-fn warnings(events: &[Event]) -> Vec<String> {
-    let warned = events.iter().filter_map(|event| match event {
-        Event::Notice {
-            level: NoticeLevel::Warning,
-            text,
-        } => Some(text.clone()),
-        _ => None,
-    });
-    warned.collect()
-}
-
 #[test]
 fn a_task_that_ends_without_landing_stops_its_plan_each_way_it_can() {
     let kept_chain = chain(&["Tiles", "Level"], 0, "task_a");
-    // A plan of an item's values that handed nothing on.
-    let mut planning = kept_chain.clone();
-    planning.steps[0].tasks[0].plan = true;
-    let unit = unit_with(&planning, false);
-    let record = ended("task_a", TaskStatus::Succeeded, TaskDisposition::Landed);
-    assert_eq!(unit.service.chain_task_ended(&record, None), None);
-    let said = warnings(&unit.events());
-    assert!(
-        said[0].contains(&format!("“Tiles”: {UNPLANNED}")),
-        "{said:?}"
-    );
-    assert!(unit.service.chains().all().is_empty());
-    drop(unit);
     // A part that breaks its contract and is repaired no more.
     let unit = unit_with(&kept_chain, true);
     unit.service.repairs().put(crate::mend::Repair {
@@ -635,6 +578,7 @@ fn a_task_that_ends_without_landing_stops_its_plan_each_way_it_can() {
         exhausted: true,
         conversation: None,
     });
+    let record = ended("task_a", TaskStatus::Succeeded, TaskDisposition::Landed);
     assert_eq!(unit.service.chain_task_ended(&record, None), None);
     let posted = unit.events();
     let notice = posted.iter().find_map(|event| match event {
@@ -679,7 +623,7 @@ fn a_task_that_ends_without_landing_stops_its_plan_each_way_it_can() {
     assert_eq!(unit.service.chain_task_ended(&quick, None), None);
     assert_eq!(chains.all(), std::slice::from_ref(&kept_chain));
     let (a, q) = (TaskId("task_a".to_owned()), TaskId("task_q".to_owned()));
-    chains.follow_on(&a, &q, false);
+    chains.follow_on(&a, &q);
     unit.service.step_opened();
     assert_eq!(chains.all()[0].at, 1);
     // With no step starting, an end that finds no plan is kept nowhere.
@@ -729,7 +673,7 @@ fn a_task_that_hands_its_work_on_takes_its_place_in_the_step_along() {
     let kept_chain = chain(&["Tiles", "Level"], 0, "task_a");
     let unit = unit_with(&kept_chain, false);
     let (a, b) = (TaskId("task_a".to_owned()), TaskId("task_b".to_owned()));
-    unit.service.carry_on(&a, &b);
+    unit.service.chain_follows(&a, &b);
     let held = unit.service.chains().all();
     assert_eq!(held[0].steps[0].tasks[0].task, b);
     assert!(

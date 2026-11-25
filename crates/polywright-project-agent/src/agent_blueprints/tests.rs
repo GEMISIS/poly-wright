@@ -178,7 +178,7 @@ fn a_tracker_names_the_first_step_that_changed_the_graph() {
         shipped: None,
         why: None,
     };
-    nothing.note(&json!({}), why::JOB);
+    nothing.note(&json!({}), why::DESK);
     assert!(nothing.planned().is_none());
 }
 
@@ -249,8 +249,6 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
             }),
             waiting: None,
             resolving: false,
-            asked: false,
-            retry: crate::retired::Retry::Never,
         },
     );
     let request = TaskRequest {

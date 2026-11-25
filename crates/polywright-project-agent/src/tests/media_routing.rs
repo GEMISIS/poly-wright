@@ -6,11 +6,9 @@
 use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
-use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
-use polywright_core::capability::resolve::Scope;
+use polywright_backend::tools::CREATE_SPECIALIST;
 use polywright_core::capability::{CapabilityStatus, Direction};
 use polywright_core::clock::Timestamp;
-use polywright_core::conversation::MessageContent;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::store::StateStore;
@@ -134,33 +132,6 @@ fn lyria_rule() -> polywright_core::capability::routing::RetiredRule {
     }
 }
 
-/// Lyria and another audio maker, both set up, the other first in order.
-fn audio_snapshot() -> crate::capabilities::Snapshot {
-    use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
-    let maker = |provider: &str, id: &str| ModelInfo {
-        provider: provider.to_string(),
-        model: id.to_string(),
-        display_name: None,
-        input_types: vec!["text/*".to_string()],
-        output_types: vec!["audio/*".to_string()],
-        supports_tools: false,
-        context_window: None,
-        configured: true,
-        pricing: None,
-    };
-    let provider = |id: &str| ProviderInfo {
-        id: id.to_string(),
-        name: id.to_string(),
-        auth: ProviderAuth::ApiKey,
-        configured: true,
-    };
-    (
-        vec![maker("google", "lyria-002"), maker("acme", "clip-1")],
-        vec![provider("google"), provider("acme")],
-        vec!["acme".to_string(), "google".to_string()],
-    )
-}
-
 #[test]
 fn an_old_audio_rule_no_longer_routes_and_its_notice_shows_once() {
     use polywright_core::capability::routing::{self, Retired, UnfitModel};
@@ -224,34 +195,6 @@ fn an_old_audio_rule_no_longer_routes_and_its_notice_shows_once() {
 }
 
 #[test]
-fn an_old_rule_does_not_change_what_a_stage_runs_on() {
-    let rig = Rig::new(Vec::new());
-    rig.settings
-        .inner
-        .save(&UserSettings {
-            routing: polywright_core::capability::routing::Retired {
-                rules: vec![lyria_rule()],
-                unfit: Vec::new(),
-            },
-            ..UserSettings::default()
-        })
-        .unwrap();
-    let unit = rig.unit();
-    let score = polywright_core::capability::resolve::StageNeed {
-        stage: "score".to_string(),
-        writes: vec!["audio/*".to_string()],
-        ..Default::default()
-    };
-    let routed = unit
-        .service
-        .route_stages(&[score], Scope::Agent, &audio_snapshot());
-    assert_eq!(routed[0].pick.name().as_deref(), Some("clip-1"));
-    // Nothing is recorded for the project either.
-    let marker = unit.rig.project.root.join(MARKER_DIR);
-    assert!(!marker.join("models.toml").exists());
-}
-
-#[test]
 fn retiring_tables_that_cannot_be_read_or_moved_is_warned_about() {
     use polywright_core::capability::routing;
     // A project table that doesn't read stays, with a warning.
@@ -299,6 +242,9 @@ fn retiring_tables_that_cannot_be_read_or_moved_is_warned_about() {
     assert!(warned(&events, "Could not save your settings"));
     assert!(warned(&events, "is not a list of unfit models"));
     assert!(marker.join(routing::RETIRED_FILE).exists());
+    // Marks that don't read are none, with a warning.
+    assert!(!unit.service.unfit_marks().is_unfit("lyria-002", "speech"));
+    assert!(warned(&unit.events(), "is not a list of unfit models"));
     // Without project state, nothing in the folder is touched.
     let rig = Rig::new(Vec::new()).without_state();
     let marker = rig.project.root.join(MARKER_DIR);
@@ -379,242 +325,6 @@ fn find_a_model_from_settings_opens_a_capability_request() {
 }
 
 #[test]
-fn a_media_agent_s_run_asks_under_balanced_and_runs_under_autonomous() {
-    for (level, asks) in [
-        (AutonomyLevel::Balanced, true),
-        (AutonomyLevel::Autonomous, false),
-    ] {
-        let rig = Rig::new(vec![
-            calls(vec![call(
-                "d",
-                DISPATCH_SPECIALIST,
-                json!({
-                    "specialist": "sprite-artist",
-                    "title": "Draw the hero",
-                    "task": "Draw the hero's idle frames"
-                }),
-            )]),
-            reply("Asked."),
-        ])
-        .settings(at(level));
-        for kind in game_kind_defs() {
-            rig.store.inner.save_kind(&kind).unwrap();
-        }
-        let artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
-        rig.store.inner.save_specialist(&artist).unwrap();
-        rig.backend.inner.on_models(Ok(snapshot().0));
-        let mut h = rig.start();
-        let conversation = h.open();
-        h.say(&conversation, "Draw the hero");
-        match asks {
-            true => {
-                let question = h.question();
-                assert!(
-                    question.prompt.contains("Draw the hero"),
-                    "{}",
-                    question.prompt
-                );
-            }
-            false => {
-                h.task_started();
-            }
-        }
-        h.stop();
-    }
-}
-
-#[test]
-fn the_project_agent_and_every_agent_run_hear_the_media_section() {
-    let rig = Rig::new(vec![
-        calls(vec![call(
-            "d",
-            DISPATCH_SPECIALIST,
-            json!({
-                "specialist": "sprite-artist",
-                "title": "Draw the hero",
-                "task": "Draw the hero's idle frames"
-            }),
-        )]),
-        reply("Started."),
-    ])
-    .settings(at(AutonomyLevel::Autonomous));
-    for kind in game_kind_defs() {
-        rig.store.inner.save_kind(&kind).unwrap();
-    }
-    let artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
-    rig.store.inner.save_specialist(&artist).unwrap();
-    let (models, providers, order) = snapshot();
-    rig.backend.inner.on_models(Ok(models));
-    rig.backend.inner.on_providers(Ok((providers, order)));
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Draw the hero");
-    h.task_started();
-    let request = &h.requests(1)[0];
-    let media = request
-        .context
-        .iter()
-        .find(|region| region.name.as_str() == "media")
-        .expect("a media region");
-    let text = format!("{media:?}");
-    assert!(text.contains("image/*"), "{text}");
-    // The project's agent gets the section as an input of its own.
-    let started = &h.rig.backend.wait_started(1)[0];
-    assert!(
-        started.graph["inputs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|input| input["name"] == "media")
-    );
-    let given = started
-        .context
-        .iter()
-        .find(|(name, _)| name == "media")
-        .map(|(_, text)| text.clone())
-        .unwrap();
-    assert!(given.contains("Never make media"), "{given}");
-    h.stop();
-}
-
-#[test]
-fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
-    // An agent that reads binary meshes, then speaks: two stages, two
-    // providers.
-    let graph = json!({
-        "entry": "inspect",
-        "edges": [{"from": "inspect", "to": "speak"}],
-        "layout": {"regions": [
-            {"name": "task", "kind": "pinned"},
-            {"name": "meshes", "accepts": ["model/gltf-binary"]}
-        ]},
-        "stages": [
-            {"name": "inspect", "tools": ["read_file"], "layout": {"regions": [{"name": "meshes", "accepts": ["model/gltf-binary"]}]}, "model": {"models": [{"provider": "acme", "model": "mesh-1"}]}},
-            {"name": "speak", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
-             "model": {"models": [{"provider": "voices", "model": "voice-1"}]},
-             "output_routing": {"audio/*": "task"}}
-        ]
-    });
-    let reader = |on: bool| polywright_core::capability::ModelInfo {
-        provider: "acme".to_string(),
-        model: "mesh-1".to_string(),
-        display_name: None,
-        input_types: vec!["model/*".to_string()],
-        output_types: vec!["text/*".to_string()],
-        supports_tools: true,
-        context_window: None,
-        configured: on,
-        pricing: None,
-    };
-    let voice = polywright_core::capability::ModelInfo {
-        provider: "voices".to_string(),
-        model: "voice-1".to_string(),
-        display_name: None,
-        input_types: vec!["text/*".to_string()],
-        output_types: vec!["audio/*".to_string()],
-        supports_tools: true,
-        context_window: None,
-        configured: false,
-        pricing: None,
-    };
-    for kinds_fail in [false, true] {
-        let rig = Rig::new(vec![
-            calls(vec![call(
-                "d",
-                DISPATCH_SPECIALIST,
-                json!({
-                    "specialist": "narrator",
-                    "title": "Narrate the mesh report",
-                    "task": "Read the meshes and narrate"
-                }),
-            )]),
-            reply("Waiting."),
-            reply("Told them."),
-        ])
-        .settings(at(AutonomyLevel::Autonomous));
-        let mut narrator = agent("narrator", &[], &[], "muse-spark-1.3");
-        narrator.graph = graph.clone();
-        narrator.needs = vec![polywright_core::capability::ContentNeed {
-            purpose: None,
-            mime: "model/gltf-binary".to_string(),
-            direction: Direction::Read,
-            why: "it reads the meshes".to_string(),
-        }];
-        rig.store.inner.save_specialist(&narrator).unwrap();
-        let providers = vec![
-            super::routing::acme(false),
-            polywright_core::capability::ProviderInfo {
-                id: "voices".to_string(),
-                name: "Voices".to_string(),
-                auth: polywright_core::capability::ProviderAuth::ApiKey,
-                configured: false,
-            },
-        ];
-        // The Project Agent's first turn reads the catalog for its models.
-        rig.backend
-            .inner
-            .on_models(Ok(vec![reader(false), voice.clone()]))
-            .on_models(Ok(vec![reader(false), voice.clone()]))
-            .on_models(Ok(vec![reader(true), voice.clone()]));
-        rig.backend.inner.on_providers(Ok((
-            providers,
-            vec!["acme".to_string(), "voices".to_string()],
-        )));
-        let mut h = rig.start();
-        let conversation = h.open();
-        h.say(&conversation, "Narrate");
-        let (request, status) = super::routing::needed(&mut h);
-        let CapabilityStatus::NeedsProvider { offer } = status else {
-            unreachable!("{status:?}")
-        };
-        assert_eq!(offer.provider.id, "acme");
-        if kinds_fail {
-            h.rig.store.fail.set("load_kinds");
-        }
-        h.send(Command::ConnectProvider {
-            request,
-            how: polywright_core::capability::ConnectHow::ApiKey {
-                provider: "acme".to_string(),
-                get_key_url: None,
-                steps: Vec::new(),
-            },
-            key: Some(polywright_core::Secret::new("sk-acme".to_string())),
-        });
-        match kinds_fail {
-            false => {
-                let (_, status) = super::routing::needed(&mut h);
-                let CapabilityStatus::NeedsProvider { offer } = status else {
-                    unreachable!("{status:?}")
-                };
-                assert_eq!(offer.provider.id, "voices");
-            }
-            true => {
-                // Its call heard it was held; why it cannot run comes later.
-                let (text, is_error) = call_result(&mut h, "Waiting.", "d");
-                assert!(!is_error);
-                assert!(text.starts_with("Held: "), "{text}");
-                h.message(
-                    "the reply",
-                    &|c| matches!(c, MessageContent::Text { text: t } if t == "Told them."),
-                );
-                let request = h.rig.reasoner.requests().last().unwrap().clone();
-                let polywright_backend::TurnItem::User { text, .. } = last_item(&request) else {
-                    unreachable!("{request:?}")
-                };
-                assert!(
-                    text.starts_with(
-                        "About “Narrate the mesh report”, which waited for a model: PolyWright \
-                         couldn't read this project's kinds"
-                    ),
-                    "{text}"
-                );
-            }
-        }
-        h.stop();
-    }
-}
-
-#[test]
 fn a_write_fence_still_holds_with_no_result() {
     let rig = Rig::new(Vec::new()).with_lander();
     for kind in game_kind_defs() {
@@ -644,16 +354,6 @@ fn a_write_fence_still_holds_with_no_result() {
     assert!(root.join("src/a.cpp").exists());
     assert!(!root.join("src/b.cpp").exists(), "outside the fence");
     assert!(root.join("art/sprites/hero.txt").exists(), "inside it");
-}
-
-/// The reply `text`, then the result of the call `id`.
-fn call_result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text: t } if t == text),
-    );
-    let requests = h.requests(2);
-    result_of(requests.last().unwrap(), id)
 }
 
 #[cfg(unix)]

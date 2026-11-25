@@ -2,9 +2,8 @@
 //! model that can.
 //!
 //! A request opens when `check_capability` finds no model the user has set
-//! up that handles some content, or when a dispatch of a project specialist
-//! with content needs finds none; that dispatch is held until the request is
-//! met or dismissed. The UI shows each request as [`Event::CapabilityNeeded`]
+//! up that handles some content, or when work about to start finds none.
+//! The UI shows each request as [`Event::CapabilityNeeded`]
 //! and answers it:
 //!
 //! - **Connect a provider** ([`Command::ConnectProvider`]): passed straight
@@ -19,8 +18,7 @@
 //!   runs on their machine). What the scout says its models are made for
 //!   is learned once they connect ([`Service::learn_purposes`]), so they
 //!   count as made for that purpose from then on.
-//! - **Dismiss** ([`Command::DismissCapability`]): the request is dropped,
-//!   and a held dispatch is told it did not run.
+//! - **Dismiss** ([`Command::DismissCapability`]): the request is dropped.
 //!
 //! A request the user declined or dismissed does not open again on its own
 //! for the same need until the catalog changes ([`crate::declined`]).
@@ -43,17 +41,14 @@ use polywright_core::capability::{
     ModelRoute, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding, purposes,
 };
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
-use polywright_core::worker::{Event, NoticeLevel, Subject};
-use polywright_core::{CapabilityRequestId, ConversationId, CreationStep, Secret};
+use polywright_core::worker::{Event, Subject};
+use polywright_core::{CapabilityRequestId, ConversationId, Secret};
 use serde_json::Value;
 
-use crate::designing::Ready;
 use crate::service::Service;
 use crate::specialists::{describe_needs, user_decision};
-use crate::task_tools::started as started_words;
-use crate::tasks::{After, Launch, backend_problem};
+use crate::tasks::{Launch, backend_problem};
 
 mod checking;
 
@@ -68,8 +63,6 @@ pub(crate) struct Request {
     pub(crate) status: CapabilityStatus,
     /// The conversation it came from.
     pub(crate) conversation: ConversationId,
-    /// The dispatch waiting for it, if any.
-    pub(crate) held: Option<Held>,
     /// A provider script the scout found, waiting for the user's review.
     pub(crate) script: Option<ConnectHow>,
     /// The provider script the user approved, which takes a key: the
@@ -81,21 +74,6 @@ pub(crate) struct Request {
     pub(crate) found: Option<Learned>,
 }
 
-impl Request {
-    /// The step of setting up whose work it holds: the dispatch it holds is
-    /// a part of setting up, the scaffolder, or the design of an agent the
-    /// project starts with. A terminal chat whose input has ended reads it
-    /// to know the step won't move until the user answers.
-    pub(crate) fn holds(&self) -> Option<CreationStep> {
-        match &self.held.as_ref()?.after {
-            After::Setup(part) => crate::record::step_of(part),
-            After::Scaffold(_) => Some(CreationStep::Scaffold),
-            After::Starting(_) => Some(CreationStep::Agents),
-            After::Report | After::Design | After::PanelBuild(_) => None,
-        }
-    }
-}
-
 /// What the scout found: its models, and the purposes they serve.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Learned {
@@ -103,21 +81,6 @@ pub(crate) struct Learned {
     pub(crate) models: Vec<String>,
     /// What they are made for.
     pub(crate) serves: Vec<String>,
-}
-
-/// A dispatch waiting for a model that handles its specialist's content.
-#[derive(Debug, Clone)]
-pub(crate) struct Held {
-    /// The conversation whose call waits.
-    pub(crate) conversation: ConversationId,
-    /// The dispatch_specialist call.
-    pub(crate) call: String,
-    /// What it asked for.
-    pub(crate) args: DispatchArgs,
-    /// What its result does.
-    pub(crate) after: After,
-    /// The specialist.
-    pub(crate) specialist: ProjectSpecialist,
 }
 
 /// What the backend reports: its models, its providers, and the user's
@@ -158,18 +121,6 @@ pub(crate) const STILL_UNMET: &str =
 /// What the user is told when the scout could not finish.
 pub(crate) const SCOUT_FAILED: &str =
     "The web search for a model didn't finish. You can try again later.";
-
-/// What a held dispatch is told when the user dismissed its request.
-pub(crate) const DISMISSED: &str =
-    "the user dismissed the request for a model that handles its content.";
-
-/// What a held dispatch is told when the user declined web research.
-pub(crate) const NO_RESEARCH: &str =
-    "the user chose not to search the web for a model that handles its content.";
-
-/// What a held dispatch is told when the user declined the scout's script.
-pub(crate) const NO_SCRIPT_RUN: &str =
-    "the user declined the provider script that would have handled its content.";
 
 /// Whether the catalog meets a request's needs now.
 enum Recheck {
@@ -217,65 +168,25 @@ impl Service {
         stage_status(needs, snapshot, &self.unfit_marks())
     }
 
-    /// Hold the dispatch of `specialist` for `call` until a model handles
-    /// `needs`, a stage's, and ask the user for one. The call does not wait
-    /// for it ([`held`]): how it goes is told later
-    /// ([`Service::tell_later`]).
-    pub(crate) fn hold(
-        &self,
-        (id, call): (&ConversationId, &str),
-        args: DispatchArgs,
-        after: After,
-        specialist: ProjectSpecialist,
-        (needs, status): (Vec<ContentNeed>, CapabilityStatus),
-    ) {
-        let for_what = specialist.name.clone();
-        let held = Held {
-            conversation: id.clone(),
-            call: call.to_string(),
-            args,
-            after,
-            specialist,
-        };
-        self.raise(id, for_what, needs, status, Some(held));
-    }
-
-    /// A stage of `specialist` waits for a model (`waiting`, from
-    /// [`Service::ready`]'s hold): open a request in `conversation` for what
-    /// the stage handles, its purpose with it, so the user is offered a
-    /// provider to connect or the provider scout.
-    pub(crate) fn ask_for_stage(
-        &self,
-        conversation: &ConversationId,
-        specialist: &ProjectSpecialist,
-        (need, status): (StageNeed, CapabilityStatus),
-    ) {
-        let for_what = format!("{} ({} stage)", specialist.name, need.stage);
-        self.raise(conversation, for_what, need.content(), status, None);
-    }
-
-    /// Open a request and show it. One that holds nothing, for content an
-    /// open request already asks a model for, is that request: nothing new
-    /// opens. Nor does one that holds nothing for a need the user said no
-    /// to, while the catalog is as it was ([`crate::declined`]). Returns
-    /// whether a request is open for it.
+    /// Open a request and show it. One for content an open request already
+    /// asks a model for is that request: nothing new opens. Nor does one for
+    /// a need the user said no to, while the catalog is as it was
+    /// ([`crate::declined`]). Returns whether a request is open for it.
     pub(crate) fn raise(
         &self,
         conversation: &ConversationId,
         for_what: String,
         needs: Vec<ContentNeed>,
         status: CapabilityStatus,
-        held: Option<Held>,
     ) -> bool {
-        if held.is_none() && self.was_declined(&needs) {
+        if self.was_declined(&needs) {
             return false;
         }
-        let asked = held.is_none()
-            && self
-                .state()
-                .capabilities
-                .values()
-                .any(|open| same_needs(&open.needs, &needs));
+        let asked = self
+            .state()
+            .capabilities
+            .values()
+            .any(|open| same_needs(&open.needs, &needs));
         if asked {
             return true;
         }
@@ -285,23 +196,18 @@ impl Service {
             needs: needs.clone(),
             status: status.clone(),
             conversation: conversation.clone(),
-            held,
             script: None,
             approved: None,
             signing_in: false,
             found: None,
         };
-        // One that holds a dispatch is kept until it closes: its call was
-        // told it starts once a model is connected ([`crate::waiting`]).
-        self.keep_held(&request, &known);
-        let holds = known.holds();
         self.state().capabilities.insert(request.clone(), known);
         self.emit(Event::CapabilityNeeded {
             request,
             for_what,
             needs,
             status,
-            holds,
+            holds: None,
         });
         true
     }
@@ -422,71 +328,30 @@ impl Service {
     fn show_status(&self, request: &CapabilityRequestId, status: CapabilityStatus) {
         let shown = self.state().capabilities.get_mut(request).map(|open| {
             open.status = status.clone();
-            (open.for_what.clone(), open.needs.clone(), open.holds())
+            (open.for_what.clone(), open.needs.clone())
         });
-        if let Some((for_what, needs, holds)) = shown {
+        if let Some((for_what, needs)) = shown {
             self.emit(Event::CapabilityNeeded {
                 request: request.clone(),
                 for_what,
                 needs,
                 status,
-                holds,
+                holds: None,
             });
         }
     }
 
-    /// The request is met: close it, and start the dispatch it held, routed
-    /// to `route`.
+    /// The request is met, routed to `route`: close it.
     fn resolve(self: &Arc<Self>, request: &CapabilityRequestId, route: ModelRoute) {
         let closed = self.state().capabilities.remove(request);
-        self.forget_held_dispatch(request);
-        let held = closed.map(|closed| {
+        closed.into_iter().for_each(|closed| {
             let chosen = crate::limit_scout::Scouting::chosen(&route.model, &closed.needs);
             self.scout_limits(&closed.conversation, chosen);
-            closed.held
         });
-        let held = held.flatten();
         self.emit(Event::CapabilityResolved {
             request: request.clone(),
-            route: route.clone(),
+            route,
         });
-        if let Some(held) = held {
-            self.spawn(Box::new(move |service| {
-                let Held {
-                    conversation: id,
-                    call,
-                    args,
-                    after,
-                    specialist,
-                } = held;
-                let title = args.title.clone();
-                // Only the Project Agent's dispatches are held, and each runs
-                // on its own once it starts: its call hears that it started.
-                // Each stage is checked again, on what is set up now.
-                // Another stage that still waits is held again, for its own
-                // provider.
-                let started = match service.ready(&specialist) {
-                    Ok(Ready::Run(definition)) => {
-                        service.begin_call(&id, &call, args, after, *definition)
-                    }
-                    Ok(Ready::Hold(waiting)) => {
-                        let (need, status) = *waiting;
-                        let needs = (need.content(), status);
-                        return service.hold((&id, &call), args, after, specialist, needs);
-                    }
-                    Err(problem) => Err(problem),
-                };
-                let output = match started {
-                    Ok(task) => started_words(&title, &task),
-                    Err(problem) => {
-                        // The user hears it too, not only the Project Agent.
-                        service.notice_open(&id, format!("“{title}” couldn't start: {problem}"));
-                        problem
-                    }
-                };
-                service.tell_later(held_news(&title, &output));
-            }));
-        }
     }
 
     /// Check for a browser sign-in every so often, until it lands, the
@@ -560,7 +425,7 @@ impl Service {
         );
         self.record_decision(&mut self.state(), record);
         if !allow {
-            return self.release(&request, NO_RESEARCH);
+            return self.release(&request);
         }
         self.spawn(Box::new(move |service| {
             service.research(&request, &known, brave_key);
@@ -752,7 +617,7 @@ impl Service {
         );
         self.record_decision(&mut self.state(), record);
         if !approve {
-            return self.release(&request, NO_SCRIPT_RUN);
+            return self.release(&request);
         }
         let needs_key = matches!(
             script,
@@ -810,55 +675,17 @@ impl Service {
             let subject = Subject::Capability(request.clone());
             return self.refuse(subject, NO_REQUEST.to_string());
         }
-        self.release(request, DISMISSED);
+        self.release(request);
     }
 
-    /// Close `request` without a model: a dispatch it held did not run,
-    /// because of `why`, which the user is told in a notice and the Project
-    /// Agent later, as a message.
-    fn release(self: &Arc<Self>, request: &CapabilityRequestId, why: &str) {
+    /// Close `request` without a model, the user's no to its need
+    /// remembered ([`crate::declined`]).
+    fn release(&self, request: &CapabilityRequestId) {
         let closed = self.state().capabilities.remove(request);
-        self.forget_held_dispatch(request);
         closed
-            .iter()
-            .for_each(|closed| self.remember_declined(closed.needs.clone()));
-        if let Some((held, needs)) =
-            closed.and_then(|closed| closed.held.map(|held| (held, closed.needs)))
-        {
-            let specialist = &held.specialist;
-            self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text: format!(
-                    "{} didn't run: it needs a model that can {}.",
-                    specialist.name,
-                    describe_needs(&needs)
-                ),
-            });
-            let output = format!(
-                "Not run: {why} Tell the user plainly, and dispatch it again once they connect \
-                 a model that can."
-            );
-            self.tell_later(held_news(&held.args.title, &output));
-        }
+            .into_iter()
+            .for_each(|closed| self.remember_declined(closed.needs));
     }
-}
-
-/// What a dispatch held for a model is told at once: it waits for the
-/// user, and its call does not. In live run 8 (2026-11-11) a call waiting
-/// on the user held its conversation, so a message sent meanwhile got no
-/// turn; a held dispatch's call waited the same way.
-pub(crate) fn held(title: &str) -> String {
-    format!(
-        "Held: “{title}” waits for a model that can handle its content, which the user is asked \
-         to connect. It starts by itself once they do, and you'll hear how it went as a message; \
-         don't dispatch it again."
-    )
-}
-
-/// How the dispatch `title`, held for a model, went (`output`), as the
-/// Project Agent is told it later.
-fn held_news(title: &str, output: &str) -> String {
-    format!("About “{title}”, which waited for a model: {output}")
 }
 
 /// Where `needs`, one agent stage's, stand as the resolver picks them,

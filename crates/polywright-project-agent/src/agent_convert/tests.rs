@@ -597,16 +597,22 @@ fn each_verdict_offers_what_the_user_can_do() {
     hookup.outputs.insert("image".to_owned(), frame);
     assert_eq!(
         Verdict::Convert(Box::new(hookup)).update(),
-        Some(AgentUpdate::Convert {
+        AgentUpdate::Convert {
             block: "polywright-make-image".to_owned(),
             makes: "shot.frame".to_owned(),
-        })
+        }
     );
     assert_eq!(
         Verdict::Recreate("why".to_owned()).update(),
-        Some(AgentUpdate::Recreate {
+        AgentUpdate::Recreate {
             why: "why".to_owned()
-        })
+        }
     );
-    assert_eq!(Verdict::Stays("why".to_owned()).update(), None);
+    // What no block makes can only be recreated: it no longer runs.
+    assert_eq!(
+        Verdict::Stays("none".to_owned()).update(),
+        AgentUpdate::Recreate {
+            why: "none".to_owned()
+        }
+    );
 }

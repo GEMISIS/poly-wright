@@ -2,12 +2,13 @@
 //! of agent, a hookup of a block PolyWright ships
 //! ([`polywright_core::specialist::AgentUpdate`]).
 //!
-//! Nothing changes until the user clicks. The Agents page shows one card
-//! for every agent PolyWright can convert by itself ([`all`]); an agent's
-//! own page says what it can become, or that it was updated and can go
-//! back ([`note`]). One that can't be converted by itself is offered
-//! Recreate, which asks the Project Agent, in the composer, to set it up
-//! again from what it is for.
+//! An agent saved in the old format no longer runs. Nothing changes until
+//! the user clicks. The Agents page shows one card for every agent
+//! PolyWright can convert by itself ([`all`]); an agent's own page says it
+//! can't run until it is updated and what it can become, or that it was
+//! updated and can go back ([`note`]). One that can't be converted by
+//! itself is offered Recreate, which asks the Project Agent, in the
+//! composer, to set it up again from what it is for.
 
 use eframe::egui::{self, Align, Layout, Ui};
 use polywright_core::specialist::{AgentSummary, AgentUpdate};
@@ -18,10 +19,14 @@ use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{Button, CardOpts, Size, card, spinner};
 
 /// What the Agents page's card says about updating, under its title.
-pub(crate) const ALL_NOTE: &str = "PolyWright turns each into a hookup of a block it ships, from \
-    what the agent makes and reads, with what it is for as its instructions. Each one's old file \
-    is kept, so you can undo it on its page. An agent that makes nothing becomes one that works \
-    on the whole project, reading it or changing its files.";
+pub(crate) const ALL_NOTE: &str = "They were saved in the old format, so they can't run until \
+    they're updated. PolyWright turns each into a hookup of a block it ships, from what the \
+    agent makes and reads, with what it is for as its instructions. Each one's old file is kept, \
+    so you can undo it on its page. An agent that makes nothing becomes one that works on the \
+    whole project, reading it or changing its files.";
+
+/// What an old agent's card says where its status would be.
+pub(crate) const CANT_RUN: &str = "Can't run until it's updated: saved in the old format";
 
 /// What an agent's page says once it was updated.
 pub(crate) const UPDATED: &str = "This agent was updated to the new kind of agent, a hookup of a \
@@ -41,9 +46,18 @@ pub(crate) enum Asked {
 /// The Agents page's card title for `n` agents that can be updated.
 pub(crate) fn all_title(n: usize) -> String {
     match n {
-        1 => "1 agent can move to the new kind of agent".to_owned(),
-        n => format!("{n} agents can move to the new kind of agent"),
+        1 => "1 agent needs updating to run".to_owned(),
+        n => format!("{n} agents need updating to run"),
     }
+}
+
+/// Whether `agent` was saved in the old format, so it doesn't run until
+/// it is updated or recreated.
+pub(crate) fn is_old(agent: &AgentSummary) -> bool {
+    matches!(
+        agent.update,
+        Some(AgentUpdate::Convert { .. } | AgentUpdate::Recreate { .. })
+    )
 }
 
 /// What the composer is given to recreate `agent`.
@@ -114,18 +128,20 @@ pub(crate) fn all(ui: &mut Ui, made: &[&AgentSummary], updating: bool) -> Option
 fn said(update: &AgentUpdate) -> (String, String) {
     match update {
         AgentUpdate::Convert { block, makes } => (
-            "This agent can move to the new kind of agent".to_owned(),
+            "This agent can't run until it's updated".to_owned(),
             format!(
-                "It becomes a hookup of {block} that makes {makes}, with what it is for as its \
-                 instructions. Its old file is kept, so you can go back here."
+                "It was saved in the old format, which no longer runs. Updating it makes it a \
+                 hookup of {block} that makes {makes}, with what it is for as its instructions. \
+                 Its old file is kept, so you can go back here."
             ),
         ),
         AgentUpdate::Recreate { why } => (
-            "This agent can't be updated by itself".to_owned(),
+            "This agent can't run until it's recreated".to_owned(),
             format!(
-                "PolyWright can't work out its hookup, because {why}. The Project Agent can set \
-                 it up again as the new kind of agent from what it is for; this one stays until \
-                 you remove it."
+                "It was saved in the old format, which no longer runs, and PolyWright can't \
+                 update it by itself, because {why}. Recreate asks the Project Agent to set it up \
+                 again as the new kind of agent from what it is for; this one stays until you \
+                 remove it."
             ),
         ),
         AgentUpdate::Undo => ("Updated".to_owned(), UPDATED.to_owned()),

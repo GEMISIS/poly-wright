@@ -20,9 +20,7 @@ use std::sync::Arc;
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::CreateSpecialistArgs;
-use polywright_core::agent_versions::AgentChange;
-use polywright_core::capability::resolve::StageNeed;
-use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
+use polywright_core::capability::{ContentNeed, Direction};
 use polywright_core::clock::Timestamp;
 use polywright_core::conversation::NoticeTone;
 use polywright_core::creation::AgentOutcome;
@@ -31,16 +29,14 @@ use polywright_core::decision::{
 };
 use polywright_core::hookup::Hookup;
 use polywright_core::kind::{KindCatalog, KindRef};
-use polywright_core::specialist::{AgentSummary, ProjectSpecialist, StageStatus, stage_models};
+use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{ConversationId, DecisionId, SpecialistProposalId};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use crate::agent_design::SetUp;
 use crate::calls::agent_decision;
-use crate::designing::stage_status_declared;
 use crate::policy;
-use crate::repair;
 use crate::service::Service;
 use crate::tasks::{After, Caller};
 use crate::turn::{REVERT_BY_ASKING, STOPPED};
@@ -55,10 +51,9 @@ pub(crate) struct Proposed {
     pub(crate) specialist: ProjectSpecialist,
     /// Which model it routes to, in words for the Project Agent.
     pub(crate) routing: String,
-    /// For an agent that is a hookup of a block
-    /// ([`crate::agent_design`]), the hookup accepting it saves:
-    /// `specialist` then only says what it reads and makes.
-    pub(crate) hookup: Option<Hookup>,
+    /// The hookup of a block accepting it saves ([`crate::agent_design`]):
+    /// `specialist` only says what it reads and makes.
+    pub(crate) hookup: Hookup,
     /// For a hooked-up agent with a blueprint of its own
     /// ([`crate::own_blueprint`]), that blueprint, saved beside its hookup.
     pub(crate) manifest: Option<String>,
@@ -67,18 +62,11 @@ pub(crate) struct Proposed {
 /// The tools that change files or run commands.
 pub(crate) const CHANGING_TOOLS: [&str; 4] = ["write_file", "edit_file", "shell", "bash"];
 
-/// The tools a graph may never let run without asking.
-pub(crate) const ASKING_TOOLS: [&str; 2] = ["shell", "bash"];
-
 /// The most characters a project specialist's id may have.
 pub(crate) const MAX_ID_CHARS: usize = 40;
 
 /// What the Project Agent is told to do after a design it cannot use.
 pub(crate) const RETRY: &str = "Call create_specialist again with a clearer purpose, or carry on with the specialists you have.";
-
-/// The issue added when a specialist asked to only read can change things.
-pub(crate) const NOT_READ_ONLY: &str =
-    "It was asked to only read, but some of its stages can change files or run commands.";
 
 /// How the user's answer to a proposed specialist starts, when it comes to
 /// the Project Agent as a message.
@@ -164,33 +152,22 @@ impl Service {
         built_in.then(|| format!("its id \"{id}\" is a built-in specialist's."))
     }
 
-    /// Write the new agent `specialist` into the project: its own file,
-    /// kept as the version PolyWright designed, or, for an agent that is a
-    /// hookup of a block, `hookup`, which is the whole of it but for its
-    /// own blueprint, `manifest`, when it has one, saved first.
+    /// Write the new agent, the hookup of a block `hookup`, into the
+    /// project: the whole of it but for its own blueprint, `manifest`, when
+    /// it has one, saved first.
     fn write_agent(
         &self,
-        specialist: &ProjectSpecialist,
-        (hookup, manifest): (Option<&Hookup>, Option<&str>),
+        (hookup, manifest): (&Hookup, Option<&str>),
     ) -> Result<(), polywright_core::store::StoreError> {
-        match hookup {
-            Some(hookup) => {
-                if let Some(manifest) = manifest {
-                    self.keep_own(hookup, manifest)?;
-                }
-                // An agent saved with a graph of its own, set up again under
-                // its id, is kept as a converted one is: Go back undoes it.
-                if let Some(old) = self.project_specialist(&hookup.id) {
-                    self.store.keep_old_agent(&old)?;
-                }
-                self.store.save_hookup(hookup)
-            }
-            None => {
-                self.store.save_specialist(specialist)?;
-                self.keep_version(specialist, AgentChange::Designed, "");
-                Ok(())
-            }
+        if let Some(manifest) = manifest {
+            self.keep_own(hookup, manifest)?;
         }
+        // An agent saved with a graph of its own, set up again under its
+        // id, is kept as a converted one is: Go back undoes it.
+        if let Some(old) = self.project_specialist(&hookup.id) {
+            self.store.keep_old_agent(&old)?;
+        }
+        self.store.save_hookup(hookup)
     }
 
     /// [`Service::propose`], for an agent saved as `hookup` when it is one
@@ -202,7 +179,7 @@ impl Service {
         caller: &Caller,
         specialist: ProjectSpecialist,
         routing: String,
-        hookup: Option<Hookup>,
+        hookup: Hookup,
         manifest: Option<String>,
     ) {
         let id = &self.design_home(&self.state(), caller);
@@ -210,8 +187,8 @@ impl Service {
         // One the user accepted with a structure is theirs already.
         let accepted = self.state().accepted_agents.remove(&specialist.id);
         if accepted || policy::accept_specialist(&self.preferences(), changes) {
-            let written = (hookup.as_ref(), manifest.as_deref());
-            if let Err(error) = self.write_agent(&specialist, written) {
+            let written = (&hookup, manifest.as_deref());
+            if let Err(error) = self.write_agent(written) {
                 let problem = format!("Could not save the new specialist: {error}");
                 return self.answer_design(caller, problem, true);
             }
@@ -302,8 +279,8 @@ impl Service {
             created_at: Timestamp::now(),
             ..proposed.specialist
         };
-        let written = (proposed.hookup.as_ref(), proposed.manifest.as_deref());
-        if let Err(error) = self.write_agent(&specialist, written) {
+        let written = (&proposed.hookup, proposed.manifest.as_deref());
+        if let Err(error) = self.write_agent(written) {
             let message = format!("Couldn't save the specialist: {error}");
             return self.refuse_with(NoticeLevel::Error, subject, message);
         }
@@ -454,46 +431,16 @@ impl Service {
                 update: None,
             })
             .collect();
-        // A specialist over kinds lists what its kinds need too. Each stage
-        // that handles content beyond text is checked on its own, on the
-        // models it declares: the card says where the worst one stands.
+        // One saved in the old format lists what its kinds need, and no
+        // model or stage: it no longer runs, and its offer to update or
+        // recreate it says so ([`Service::offer_updates`]).
         let kinds = self.kinds().ok();
-        let specialists: Vec<(ProjectSpecialist, Vec<StageNeed>)> = self
-            .project_specialists()
-            .into_iter()
-            .map(|specialist| {
-                let stages = kinds.as_ref().map_or_else(Vec::new, |(catalog, registry)| {
-                    repair::stage_needs_for(&specialist, &specialist.graph, catalog, registry)
-                        .into_iter()
-                        .filter(|stage| !stage.text_only())
-                        .collect()
-                });
-                (specialist, stages)
-            })
-            .collect();
-        let snapshot = specialists
-            .iter()
-            .any(|(_, stages)| !stages.is_empty())
-            .then(|| self.snapshot().ok())
-            .flatten();
-        let unfit = snapshot.as_ref().map(|_| self.unfit_marks());
-        list.extend(specialists.into_iter().map(|(specialist, stages)| {
+        list.extend(self.project_specialists().into_iter().map(|specialist| {
             let needs = match &kinds {
                 Some((catalog, registry)) => specialist.content_needs(catalog, registry),
                 None => specialist.needs.clone(),
             };
-            let named = stage_models(&specialist.graph);
-            let stages: Vec<StageStatus> = snapshot
-                .as_ref()
-                .zip(unfit.as_ref())
-                .map(|(snapshot, unfit)| {
-                    stages
-                        .iter()
-                        .map(|stage| stage_status_declared(stage, &named, snapshot, unfit))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut summary = AgentSummary {
+            AgentSummary {
                 models_note: None,
                 id: specialist.id,
                 name: specialist.name,
@@ -503,19 +450,10 @@ impl Service {
                 needs,
                 route: None,
                 status: None,
-                stages,
+                stages: Vec::new(),
                 installed: None,
                 update: None,
-            };
-            summary.status = summary
-                .blocked()
-                .or(summary.stages.first())
-                .map(|stage| stage.status.clone());
-            summary.route = match &summary.status {
-                Some(CapabilityStatus::Available { route }) => Some(route.clone()),
-                _ => None,
-            };
-            summary
+            }
         }));
         // Then those hooked up to a block, read from their hookups.
         list.extend(self.hooked_summaries(kinds.as_ref()));
@@ -652,53 +590,9 @@ pub(crate) fn describe_needs(needs: &[ContentNeed]) -> String {
     words.join(", ")
 }
 
-/// `first`, then each of `more` that `first` does not already have.
-pub(crate) fn merged(first: &[ContentNeed], more: &[ContentNeed]) -> Vec<ContentNeed> {
-    let mut all = first.to_vec();
-    for need in more {
-        let known = all
-            .iter_mut()
-            .find(|have| have.mime == need.mime && have.direction == need.direction);
-        match known {
-            // One that says what its media is for completes one that
-            // doesn't.
-            Some(have) => {
-                have.purpose = have.purpose.take().or_else(|| need.purpose.clone());
-            }
-            None => all.push(need.clone()),
-        }
-    }
-    all
-}
-
-/// `first`, then each of `more` that `first` does not already have.
-pub(crate) fn merged_kinds(first: &[KindRef], more: &[KindRef]) -> Vec<KindRef> {
-    let mut all = first.to_vec();
-    all.extend(more.iter().filter(|kind| !first.contains(kind)).cloned());
-    all
-}
-
 /// Every stage of `graph`.
 pub(crate) fn stages(graph: &Value) -> &[Value] {
     graph["stages"].as_array().map_or(&[], Vec::as_slice)
-}
-
-/// The `tool_permissions` of `graph` and of each of its stages, the
-/// graph's first: every table a tool's level is said in.
-pub(crate) fn permission_tables_mut(graph: &mut Value) -> Vec<&mut Map<String, Value>> {
-    let mut tables = Vec::new();
-    for (key, value) in graph.as_object_mut().into_iter().flatten() {
-        match key.as_str() {
-            "tool_permissions" => tables.extend(value.as_object_mut()),
-            "stages" => {
-                let stages = value.as_array_mut().into_iter().flatten();
-                let own = stages.filter_map(|stage| stage.get_mut("tool_permissions"));
-                tables.extend(own.filter_map(Value::as_object_mut));
-            }
-            _ => {}
-        }
-    }
-    tables
 }
 
 /// Whether any stage of `graph` can change files or run commands. A tool
@@ -712,137 +606,6 @@ pub(crate) fn changes_things(graph: &Value) -> bool {
             .filter_map(Value::as_str)
             .any(|tool| CHANGING_TOOLS.contains(&tool) || tool.starts_with('@'))
     })
-}
-
-/// Lower any "allow" of a shell, on the graph or a stage, to "ask": an
-/// unattended task allows file writes and edits and nothing else.
-pub(crate) fn keep_asking(graph: &mut Value) {
-    for table in permission_tables_mut(graph) {
-        for (tool, level) in table.iter_mut() {
-            if ASKING_TOOLS.contains(&tool.as_str()) && *level == "allow" {
-                *level = json!("ask");
-            }
-        }
-    }
-}
-
-/// Take any revisit budget off the stages that hand the run's answer back
-/// (`mode = "output"`, `require_output`, or no edge leading on): the stages
-/// that error or strand go there, and Leviath warns that a run whose every
-/// way out has a budget can end dead-ended once they are spent.
-pub(crate) fn open_ends(graph: &mut Value) {
-    let leading: Vec<String> = graph["edges"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|edge| edge["from"].as_str().map(str::to_string))
-        .collect();
-    for stage in stages_mut(graph) {
-        let output = stage.get("mode").and_then(Value::as_str) == Some("output")
-            || stage.get("require_output").and_then(Value::as_bool) == Some(true);
-        let name = stage
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let last = !leading.iter().any(|from| from == name);
-        if output || last {
-            stage.remove("max_revisits");
-        }
-    }
-}
-
-/// The media families whose exact format a model that makes files picks
-/// for itself.
-const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];
-
-/// Declare what each stage that makes files (one that routes what its model
-/// produces, with `output_routing`) hands back by family, `image/*` rather
-/// than `image/png`, and let the regions it routes them to take the family
-/// too: the provider picks the exact format (Meta's image model may answer
-/// WebP or PNG, and Leviath types the file by its bytes), and Leviath keeps
-/// a made file only in a region that takes its type and matches it against
-/// the declared type, so a stage naming
-/// another subtype never finishes. PolyWright fits the file to its kind's
-/// slot when it lands it ([`crate::outputs`]).
-pub(crate) fn family_artifacts(graph: &mut Value) {
-    let mut targets: Vec<String> = Vec::new();
-    for stage in stages_mut(graph) {
-        let routes: Vec<String> = stage
-            .get("output_routing")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flat_map(|routes| routes.values())
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-        if routes.is_empty() {
-            continue;
-        }
-        targets.extend(routes);
-        let artifacts = stage
-            .get_mut("output")
-            .and_then(|output| output.get_mut("artifacts"))
-            .and_then(Value::as_array_mut);
-        for artifact in artifacts.into_iter().flatten() {
-            if let Some(family) = artifact.get("mime_type").and_then(media_family) {
-                artifact["mime_type"] = json!(family);
-            }
-        }
-    }
-    let regions = graph
-        .get_mut("layout")
-        .and_then(|layout| layout.get_mut("regions"))
-        .and_then(Value::as_array_mut);
-    let routed = regions
-        .into_iter()
-        .flatten()
-        .filter(|region| targets.iter().any(|name| region["name"] == name.as_str()));
-    for region in routed {
-        let Some(accepts) = region.get_mut("accepts").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        let mut widened: Vec<Value> = Vec::new();
-        for pattern in accepts.iter() {
-            let pattern = media_family(pattern).map_or_else(|| pattern.clone(), Value::from);
-            if !widened.contains(&pattern) {
-                widened.push(pattern);
-            }
-        }
-        *accepts = widened;
-    }
-}
-
-/// The family wildcard of `mime`, such as `image/*` for `image/png`, when
-/// it names one subtype of a media family.
-fn media_family(mime: &Value) -> Option<String> {
-    let mime = mime.as_str()?;
-    let family = mime.split('/').next().unwrap_or_default();
-    (MEDIA_FAMILIES.contains(&family) && !mime.ends_with("/*")).then(|| format!("{family}/*"))
-}
-
-/// Every stage of `graph` that is an object, for graph integration repairs.
-fn stages_mut(graph: &mut Value) -> impl Iterator<Item = &mut serde_json::Map<String, Value>> {
-    graph
-        .get_mut("stages")
-        .and_then(Value::as_array_mut)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_object_mut)
-}
-
-/// A project specialist as the task machinery runs it.
-pub(crate) fn as_definition(specialist: &ProjectSpecialist) -> SpecialistDefinition {
-    let mut graph = specialist.graph.clone();
-    // A specialist saved before its design was held to this.
-    family_artifacts(&mut graph);
-    SpecialistDefinition {
-        roles: specialist.roles.clone(),
-        id: specialist.id.clone(),
-        name: specialist.name.clone(),
-        description: specialist.description.clone(),
-        read_only: specialist.read_only,
-        graph,
-    }
 }
 
 /// How `definition`'s models are picked, when it names none of its own

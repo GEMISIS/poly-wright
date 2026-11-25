@@ -22,14 +22,6 @@ fn step_lines(n: usize, step: &[DispatchArgs]) -> String {
     if step.len() == 1 {
         return format!("{n}. {}: {}\n   {task}", first.specialist, first.title);
     }
-    // Different tasks in one step (the makers of several pieces): each
-    // by its agent and title.
-    if step.iter().any(|one| one.task != first.task) {
-        let each = step
-            .iter()
-            .map(|one| format!("{}: {}", one.specialist, one.title));
-        return format!("{n}. {}", each.collect::<Vec<_>>().join("\n   "));
-    }
     let title = first
         .title
         .rsplit_once(": ")

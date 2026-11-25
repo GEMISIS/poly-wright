@@ -51,25 +51,6 @@ fn every_model_a_design_names_is_written_bare_and_listed_once() {
 }
 
 #[test]
-fn the_reason_says_which_names_were_made_bare() {
-    assert_eq!(said(&[]), None);
-    let changed = [
-        (
-            "openrouter/openai/gpt-audio".to_owned(),
-            "gpt-audio".to_owned(),
-        ),
-        ("google/lyria-3.5".to_owned(), "lyria-3.5".to_owned()),
-    ];
-    assert_eq!(
-        said(&changed).as_deref(),
-        Some(
-            "PolyWright named openrouter/openai/gpt-audio as gpt-audio and google/lyria-3.5 as \
-             lyria-3.5 by bare name: Leviath picks the provider, in your order."
-        )
-    );
-}
-
-#[test]
 fn a_graph_with_no_model_list_is_left_exactly_as_it_is() {
     // Every graph a task sends goes through it: one whose stage names its
     // model as a string, or has none, is not given a model of its own.
@@ -84,11 +65,4 @@ fn a_graph_with_no_model_list_is_left_exactly_as_it_is() {
     let mut nothing = Value::Null;
     assert!(bare_models(&mut nothing).is_empty());
     assert_eq!(nothing, Value::Null);
-}
-
-#[test]
-fn names_are_joined_in_a_sentence() {
-    assert_eq!(join(&["a"]), "a");
-    assert_eq!(join(&["a", "b"]), "a and b");
-    assert_eq!(join(&["a", "b", "c"]), "a, b and c");
 }

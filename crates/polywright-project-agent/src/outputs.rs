@@ -577,10 +577,7 @@ impl Service {
             bytes = drawn?;
         }
         // Then held to its contract: what a part is, measured, against
-        // its spec, the one check every path shares. A sound or clip
-        // refused short or long teaches what its model makes, and one its
-        // model made that lands corrects a record it shows wrong
-        // ([`crate::limits`]).
+        // its spec, the one check every path shares.
         let load = |key: &ItemKey| landing.load(key).ok().flatten();
         let holding = match as_edit {
             Some(Held::Frame(errors)) if errors.is_empty() => Ok(None),
@@ -593,13 +590,8 @@ impl Service {
                 &load,
             ),
         };
-        // Only a file its model made teaches what the model makes: not a
-        // joined part, nor an edit's.
-        let part = (&landing.catalog, &record, slot);
-        let own = fetched && edited.is_none();
         match holding {
             Ok(Some(facts)) => {
-                self.note_landed(landing.record, part, (&bytes, mime.as_str()), own);
                 match made::review(landing, &record, (key, slot), (&facts, &bytes)) {
                     Some(lacking) => checked.findings.push(lacking),
                     None => checked.sound.push((key.clone(), slot.to_owned())),
@@ -607,7 +599,6 @@ impl Service {
             }
             Ok(None) => {}
             Err(errors) => {
-                self.note_take(landing.record, part, (&bytes, mime.as_str()), own);
                 let problem = contract::broken(&landing.catalog, &record, slot, &errors);
                 checked.findings.push(Finding {
                     item: key.clone(),
@@ -976,30 +967,6 @@ fn filled<'a>(
         .into_iter()
         .filter(|(_, slot)| slot.name == named)
         .collect()
-}
-
-/// The media families `plan` itself says the task makes, whatever its
-/// graph does: what the slot it fills takes, or with no slot named, what
-/// the slots its agent names of the target's kind take. A task with no
-/// target, or whose agent names its target's kind without a slot, expects
-/// nothing here: it may well write only text.
-pub(crate) fn expected(
-    plan: &ItemPlan,
-    catalog: &KindCatalog,
-    registry: &MimeRegistry,
-) -> Vec<String> {
-    let Some(target) = &plan.target else {
-        return Vec::new();
-    };
-    let own = plan.produces.iter().filter(|kind| kind.kind == target.kind);
-    let slots: Vec<KindRef> = match &plan.slot {
-        Some(slot) => vec![KindRef {
-            kind: target.kind.clone(),
-            slot: Some(slot.clone()),
-        }],
-        None => own.filter(|kind| kind.slot.is_some()).cloned().collect(),
-    };
-    crate::made::wanted(&slots, catalog, registry)
 }
 
 /// The kinds of `produces` a task whose dispatch named an item of `target`

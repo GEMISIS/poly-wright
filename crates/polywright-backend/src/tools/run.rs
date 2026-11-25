@@ -18,7 +18,8 @@ pub const RUN: &str = "run";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunArgs {
     /// The agent's id: one made for this project, set up as a hookup of a
-    /// block or saved with a graph of its own.
+    /// block (one saved in the old format, with a graph of its own, is
+    /// refused: it no longer runs).
     pub agent: String,
     /// The items it fills, each as `kind/id`: one task each.
     pub items: Vec<String>,

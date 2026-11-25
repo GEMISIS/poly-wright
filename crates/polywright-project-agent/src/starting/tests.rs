@@ -356,3 +356,17 @@ fn a_proposed_live_view_is_in_the_question_s_lines() {
         "{lines}"
     );
 }
+
+#[test]
+fn an_agent_left_out_of_the_plan_says_it_is_not_wanted() {
+    let args = proposal(json!({"agents": [
+        {"id": "painter", "name": "Painter", "purpose": "Paints", "why": "w"},
+        {"id": "inker", "name": "Inker", "purpose": "Inks", "why": "w"},
+    ]}));
+    let words = workflow_words(&args, &["painter".to_owned()]).unwrap();
+    assert!(
+        words.contains(&format!("({}): Paints", standing::LEFT_OUT)),
+        "{words}"
+    );
+    assert!(!words.contains(&format!("({}): Inks", standing::LEFT_OUT)));
+}

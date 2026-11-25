@@ -427,6 +427,7 @@ fn a_long_block_entry_names_its_worker_and_its_file() {
         (music.id, music.answer),
         (MAKE_LONG_MUSIC_ID, Answer::Checked)
     );
+    assert_eq!(block(MAKE_LONG_MUSIC_ID).unwrap().answer(), Answer::Checked);
 }
 
 #[test]

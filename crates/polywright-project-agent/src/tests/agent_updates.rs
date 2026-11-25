@@ -3,17 +3,22 @@
 //! user's click converts and keeps each old file, going back puts it back,
 //! and what can't be converted is refused saying why.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use polywright_context::testing::Seed;
 use polywright_context::{FsItems, ItemStore};
 use polywright_core::agent_page::{AgentPageCommand, AgentPageEvent};
 use polywright_core::specialist::{AgentSummary, AgentUpdate, ProjectSpecialist};
 use polywright_core::store::{FsStateStore, StateStore};
-use polywright_core::{Command, Event, Subject};
-use polywright_testkit::projects::{hop_run15, saved_agents_project};
+use polywright_core::worker::InvokeAsk;
+use polywright_core::{Command, Event, Project, Subject, channel};
+use polywright_testkit::projects::{SAVED_AGENT_PROJECTS, hop_run15, saved_agents_project};
+use polywright_testkit::wait_until;
 
 use super::support::*;
+use crate::run_service;
 
 /// A rig whose project holds the kinds and saved agents of the project at
 /// `root`, read as the store on disk reads them.
@@ -263,7 +268,8 @@ fn going_back_is_refused_with_nothing_kept_or_when_the_old_file_can_t_be_written
 }
 
 #[test]
-fn an_old_agent_is_offered_nothing_when_the_kinds_or_the_kept_files_can_t_be_read() {
+fn an_old_agent_is_offered_recreate_when_the_kinds_can_t_be_read_and_nothing_when_its_kept_file_can_t()
+ {
     let (rig, _) = film();
     let mut h = rig.start();
     h.send(Command::UpdateAgents(vec!["storyboard-artist".to_owned()]));
@@ -271,7 +277,13 @@ fn an_old_agent_is_offered_nothing_when_the_kinds_or_the_kept_files_can_t_be_rea
     h.rig.store.fail.set("load_kinds");
     h.send(Command::LoadAgents);
     let list = agents(&mut h);
-    assert_eq!(offered(&list, "beat-video-generator"), None);
+    // It still can't run, so it is still offered what can be done.
+    assert_eq!(
+        offered(&list, "beat-video-generator"),
+        Some(AgentUpdate::Recreate {
+            why: crate::agent_convert::NO_KINDS.to_owned()
+        })
+    );
     h.rig.store.fail.clear("load_kinds");
     h.rig.store.fail.set("load_old_agents");
     h.send(Command::LoadAgents);
@@ -283,6 +295,123 @@ fn an_old_agent_is_offered_nothing_when_the_kinds_or_the_kept_files_can_t_be_rea
     });
     assert!(warned > 0);
     h.stop();
+}
+
+/// Every file under `root`, by its path, with what it holds.
+fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        match path.is_dir() {
+            true => found.extend(tree(&path)),
+            false => {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path, bytes);
+            }
+        }
+    }
+    found
+}
+
+/// Copy the folder `from` into `to`, everything under it.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let into = to.join(path.file_name().unwrap());
+        match path.is_dir() {
+            true => copy_tree(&path, &into),
+            false => drop(std::fs::copy(&path, into).unwrap()),
+        }
+    }
+}
+
+#[test]
+fn opening_a_project_of_old_agents_listing_them_and_showing_each_page_writes_nothing() {
+    let projects = std::iter::once("hop-run15").chain(SAVED_AGENT_PROJECTS);
+    for project in projects {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(project);
+        match project {
+            "hop-run15" => copy_tree(&hop_run15(), &root),
+            saved => saved_agents_project(saved, &root),
+        }
+        let before = tree(&root);
+        let olds = olds(&root);
+        assert!(!olds.is_empty(), "{project} has old agents");
+        // The service on the copy as it is on disk, as a window opens it.
+        let rig = Rig::new(Vec::new());
+        let mut parts = rig.parts();
+        parts.project = Project::open(&root).unwrap();
+        parts.store = Arc::new(FsStateStore::new(&root));
+        let (link, endpoint) = channel(Arc::new(|| {}));
+        let service = std::thread::spawn(move || run_service(parts, endpoint));
+        let mut seen: Vec<Event> = Vec::new();
+        let mut wait = |what: &str, want: &dyn Fn(&Event) -> bool| {
+            wait_until(what, &mut || {
+                seen.extend(link.drain());
+                seen.iter().any(want)
+            });
+            seen.clear();
+        };
+        link.send(Command::LoadAgents);
+        wait(
+            "the agents",
+            &|e| matches!(e, Event::Agents(list) if !list.is_empty()),
+        );
+        for old in &olds {
+            link.send(Command::AgentPage(AgentPageCommand::Load(old.id.clone())));
+            let id = old.id.clone();
+            let shown = move |e: &Event| {
+                matches!(e, Event::AgentPage(AgentPageEvent::Loaded(page))
+                    if page.specialist.id == id
+                        && matches!(page.summary.update, Some(AgentUpdate::Convert { .. } | AgentUpdate::Recreate { .. })))
+            };
+            wait("the old agent's page, with its offer", &shown);
+        }
+        drop(link);
+        service.join().unwrap();
+        assert_eq!(tree(&root), before, "{project}: nothing is written");
+    }
+}
+
+#[test]
+fn an_old_agent_is_refused_before_anything_is_asked_or_spent_wherever_it_is_started() {
+    let rig = Rig::new(Vec::new());
+    let tidy = super::routing::mine("tidy", Vec::new(), true);
+    rig.store.inner.save_specialist(&tidy).unwrap();
+    let unit = rig.unit();
+    // A dispatch or a run, from the chat: refused where any is.
+    let words = unit.service.dispatch_problem("tidy").unwrap();
+    assert!(
+        words.starts_with("The tidy name agent was saved in the old format, so it no longer runs.")
+            && words.contains("Update it on its page (Agents, then tidy name)"),
+        "{words}"
+    );
+    // Started as an answered question starts it: refused all the same.
+    let conversation = unit.service.open_conversation();
+    let args = crate::setup_flow::setup_args("tidy", "Tidy", "Tidy up".to_owned());
+    let began = unit.service.begin_task(&conversation, "call", args, None);
+    assert_eq!(began.err(), Some(words.clone()));
+    // A panel's button for it.
+    let ask = InvokeAsk {
+        agent: "tidy".to_owned(),
+        ..InvokeAsk::default()
+    };
+    let refused = unit.service.invoke_once("p", "P", &ask).unwrap_err();
+    assert_eq!(refused.said, words);
+    assert!(unit.rig.backend.started().is_empty());
+    // One PolyWright can't update by itself is told to recreate it.
+    let recreate = AgentUpdate::Recreate {
+        why: "it makes more than one piece".to_owned(),
+    };
+    assert_eq!(
+        crate::agent_convert::old_agent_refusal("Sprite Artist", &recreate),
+        "The Sprite Artist agent was saved in the old format, so it no longer runs. PolyWright \
+         can't update it by itself (it makes more than one piece), so recreate it on its page \
+         (Agents, then Sprite Artist): the Project Agent sets it up again as the new kind of \
+         agent from what it is for."
+    );
 }
 
 #[test]

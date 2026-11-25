@@ -27,12 +27,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use panel_spec::ActionKey;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::TaskId;
 use polywright_core::worker::InvokeAsk;
-use polywright_core::{ConversationId, TaskId};
 use serde_json::json;
 
 use crate::context;
-use crate::designing::Ready;
 use crate::service::Service;
 use crate::spec_first::Refused;
 use crate::tasks::Launch;
@@ -55,20 +54,6 @@ pub(crate) enum Dispatched {
     /// A task on the same agent, items and slot was going (or starting)
     /// already: its title.
     Going(String),
-    /// What it makes needs pieces that are still empty, so their makers
-    /// run first and its own task follows, as one plan
-    /// ([`crate::chains::press`]): what the panel is told.
-    Planned(String),
-    /// Such a plan was asked about already, and waits for the answer.
-    Asked,
-}
-
-/// What starting a press's dispatch came to.
-enum Pressed {
-    /// Its task started: its id and title.
-    Started(TaskId, String),
-    /// It became a plan with its pieces' makers in front.
-    Planned(crate::chains::press::Planned),
 }
 
 /// A press's claim on its key: starting, or the task it started.
@@ -106,17 +91,6 @@ impl Going {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key.clone(), Some((task, title)));
-    }
-
-    /// The press whose task is `from` goes on as `to`: a plan task
-    /// ([`crate::spec_first`]) followed by the task it stood in for.
-    pub(crate) fn follow_on(&self, from: &TaskId, to: &TaskId) {
-        let mut going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for (task, _) in going.values_mut().flatten() {
-            if task == from {
-                *task = to.clone();
-            }
-        }
     }
 
     /// Let `key` go: its press started nothing.
@@ -209,6 +183,15 @@ pub(crate) fn pieces_asked(ask: &InvokeAsk, held: Option<usize>) -> (Option<u32>
     held.map_or((None, false), |held| ask.pieces.asked(held))
 }
 
+/// What a button of `agent`, an agent that runs only from the conversation
+/// (one installed in Leviath), says when it is pressed.
+pub(crate) fn not_from_a_button(agent: &str) -> String {
+    format!(
+        "The {agent} agent doesn't start from a panel's button. Ask the Project Agent for it \
+         in the conversation instead."
+    )
+}
+
 /// The `selection` input for `ask`: its region and halo, when it has a
 /// region.
 pub(crate) fn selection_input(ask: &InvokeAsk) -> Option<String> {
@@ -227,43 +210,26 @@ impl Service {
         ask: &InvokeAsk,
     ) -> Result<Dispatched, Refused> {
         let key = ask.key();
-        if self.chains().asking(&key) {
-            return Ok(Dispatched::Asked);
-        }
         let going = &self.panels.going;
         if let Err(title) = self.claim_press(&key) {
             return Ok(Dispatched::Going(title));
         }
-        let pressed = self
+        let (task, started) = self
             .dispatch_items(panel, title, ask)
             .inspect_err(|_| going.release(&key))?;
-        match pressed {
-            Pressed::Started(task, started) => {
-                going.started(&key, task.clone(), started.clone());
-                self.call_started(panel, key, &task, &started);
-                Ok(Dispatched::Started(task, started))
-            }
-            Pressed::Planned(planned) => {
-                // Asked about first, the button is free until the answer.
-                if !planned.started {
-                    going.release(&key);
-                }
-                Ok(Dispatched::Planned(planned.said))
-            }
-        }
+        going.started(&key, task.clone(), started.clone());
+        self.call_started(panel, key, &task, &started);
+        Ok(Dispatched::Started(task, started))
     }
 
     /// Claim the button `key` for a press, unless its work is starting or
     /// going: then the title of what is. A task a press started holds its
-    /// button while it is going, and while it is a plan of the item's
-    /// values whose end isn't handled yet, which goes on into the task it
-    /// stood in for ([`crate::spec_first`]).
+    /// button while it is going.
     pub(crate) fn claim_press(&self, key: &ActionKey) -> Result<(), String> {
         let live = |task: &TaskId| {
             let state = self.state();
             let record = state.tasks.get(task).map(|live| &live.record);
-            let going = record.is_some_and(|record| !record.status.is_terminal());
-            going | self.spec_plans().holds(task)
+            record.is_some_and(|record| !record.status.is_terminal())
         };
         self.panels.going.claim(key, &live)
     }
@@ -288,13 +254,12 @@ impl Service {
         panel: &str,
         title: &str,
         ask: &InvokeAsk,
-    ) -> Result<Pressed, Refused> {
+    ) -> Result<(TaskId, String), Refused> {
         if let Some(problem) = self.run_problem() {
             return Err(problem.into());
         }
         let conversation = self.state().current.clone();
         let conversation = conversation.ok_or_else(|| NO_CONVERSATION.to_owned())?;
-        let definition = self.item_agent(&ask.agent, &conversation)?;
         let task_title = task_title(ask);
         let scope = scope_input(ask);
         let held = match (&scope, &ask.slot) {
@@ -328,6 +293,7 @@ impl Service {
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem.into());
         }
+        let definition = self.item_agent(&args)?;
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let mut inputs = vec![
             ("project".to_owned(), project),
@@ -335,16 +301,6 @@ impl Service {
         ];
         inputs.extend(selection_input(ask).map(|selection| (SELECTION.to_owned(), selection)));
         inputs.extend(scope.map(|scope| (crate::feed::SCOPE.to_owned(), scope)));
-        let missing = self.missing_for(&args, &[]);
-        if !missing.is_empty() {
-            let press = crate::chains::Press {
-                panel: panel.to_owned(),
-                key: ask.key(),
-                context: inputs,
-            };
-            let planned = self.press_plan(press, args, &conversation, &missing)?;
-            return Ok(Pressed::Planned(planned));
-        }
         self.launch_refusing(Launch {
             args,
             definition,
@@ -366,17 +322,17 @@ impl Service {
                 "a panel started an agent with its rendered prompt"
             );
         })
-        .map(|task| Pressed::Started(task, task_title))
+        .map(|task| (task, task_title))
     }
 
-    /// The agent `agent` as a task runs it: a built-in one, or the
-    /// project's own, routed to a model that handles what it works with, as
-    /// the Project Agent's dispatch routes it.
-    pub(crate) fn item_agent(
-        &self,
-        agent: &str,
-        conversation: &ConversationId,
-    ) -> Result<SpecialistDefinition, String> {
+    /// The agent `args` dispatches as its task runs it: a built-in one, or
+    /// a hooked-up one by its block ([`Service::hooked_definition`]). Any
+    /// other says why not: one the project is setting up says so, one saved
+    /// in the old format says what to do ([`Service::dispatch_problem`]),
+    /// an unknown one which agents there are, and any other (one installed
+    /// in Leviath) that it runs from the conversation ([`not_from_a_button`]).
+    pub(crate) fn item_agent(&self, args: &DispatchArgs) -> Result<SpecialistDefinition, String> {
+        let agent = args.specialist.as_str();
         if let Some(definition) = self.catalog.specialist(agent) {
             // One whose models are picked for each file (the media editor)
             // runs only from a request that names the file.
@@ -385,24 +341,13 @@ impl Service {
             }
             return Ok(definition.clone());
         }
-        let Some(specialist) = self.project_specialist(agent) else {
-            // One the project is setting up says so; otherwise it says
-            // which agents there are.
-            let problem = self
-                .not_ready(agent)
-                .or_else(|| self.dispatch_problem(agent));
-            return Err(problem.unwrap_or_default());
-        };
-        match self.ready(&specialist)? {
-            Ready::Run(definition) => Ok(*definition),
-            Ready::Hold(waiting) => {
-                self.ask_for_stage(conversation, &specialist, *waiting);
-                Err(format!(
-                    "No model you set up handles what \"{agent}\" works with yet. Connect one \
-                     from the request in the conversation, then try again."
-                ))
-            }
+        if let Some(hookup) = self.hooked(agent) {
+            return self.hooked_definition(&hookup, args);
         }
+        let problem = self
+            .not_ready(agent)
+            .or_else(|| self.dispatch_problem(agent));
+        Err(problem.unwrap_or_else(|| not_from_a_button(agent)))
     }
 }
 

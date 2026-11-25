@@ -12,14 +12,13 @@
 //! answered its proposal", and Try again paid for each design again.
 
 use polywright_backend::TurnItem;
-use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
+use polywright_backend::tools::CREATE_SPECIALIST;
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::{AutonomyLevel, DecisionStatus};
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::StateStore;
 use polywright_core::{Command, Event, SpecialistProposalId, Subject};
-use serde_json::json;
 
 use super::routing::*;
 use super::support::*;
@@ -197,56 +196,5 @@ fn a_proposal_is_kept_across_a_close_and_proposed_again_as_it_was() {
     h.sync();
     let shown = h.count(&|e| matches!(e, Event::SpecialistProposed { .. }));
     assert_eq!(shown, 0);
-    h.stop();
-}
-
-/// A rig whose Project Agent dispatches the saved mesh checker, which
-/// needs a model that reads meshes and none does, then says `replies`.
-fn holding(replies: &[&str]) -> Rig {
-    let mut steps = vec![calls(vec![call(
-        "d",
-        DISPATCH_SPECIALIST,
-        dispatch_args("mesh-checker"),
-    )])];
-    steps.extend(replies.iter().map(|text| reply(text)));
-    let rig = Rig::new(steps);
-    let mut specialist = mine("mesh-checker", vec![obj()], true);
-    for stage in specialist.graph["stages"].as_array_mut().unwrap() {
-        stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
-    }
-    specialist.graph["stages"][0]["layout"] = layout(vec![taking("meshes", "model/stl")]);
-    rig.store.inner.save_specialist(&specialist).unwrap();
-    rig
-}
-
-#[test]
-fn a_message_sent_while_a_dispatch_waits_for_a_model_gets_a_turn() {
-    let rig = holding(&["It waits for a model.", "Nothing else yet.", "Told them."]);
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Look at my meshes");
-    let (request, _) = needed(&mut h);
-    said(&mut h, "It waits for a model.");
-    let (text, is_error) = result_of(&h.requests(2)[1], "d");
-    assert!(!is_error);
-    assert_eq!(
-        text,
-        "Held: “Make it blue” waits for a model that can handle its content, which the user is \
-         asked to connect. It starts by itself once they do, and you'll hear how it went as a \
-         message; don't dispatch it again."
-    );
-    h.say(&conversation, "Anything else?");
-    said(&mut h, "Nothing else yet.");
-    assert_eq!(told(&mut h, 2), "Anything else?");
-    h.send(Command::DismissCapability(request));
-    said(&mut h, "Told them.");
-    let note = told(&mut h, 3);
-    assert!(
-        note.starts_with(
-            "About “Make it blue”, which waited for a model: Not run: the user dismissed the \
-             request"
-        ),
-        "{note}"
-    );
     h.stop();
 }

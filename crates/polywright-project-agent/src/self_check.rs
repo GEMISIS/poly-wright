@@ -11,110 +11,14 @@
 //! fails it too ([`failure`]). A run that ends by handing back the files
 //! its media stage made is judged by what lands, not by a verdict.
 
-use polywright_core::report::{CheckedReport, TaskReport, VERDICT_SCOPE};
+use polywright_core::report::{CheckedReport, TaskReport};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
-use serde_json::{Value, json};
 
 use crate::service::Service;
-
-/// The format a report stage's answer is in.
-pub(crate) const VERDICT_FORMAT: &str = "json";
-
-/// What a report stage is told about its fields. It starts with
-/// [`polywright_core::report::WHOLE_IN_CONTENT`], word for word.
-pub(crate) const VERDICT_RULE: &str = "Submit one JSON object, written whole as the text of \
-    submit_output's `content`, never as separate arguments; the example shows its shape. \
-    `verdict` is what the \
-    run's checks came to: `pass` when what the task asked for was made and every check of it \
-    passed, `fail` when a check of it failed or something it asked for was not made; \
-    PolyWright reads it, and a fail fails the task. `findings` lists what the checks found \
-    wrong; `report` is the report, in the sections below; `beyond_focus` lists each file \
-    changed outside the focus and why.";
-
-/// The rule report stages were held to before [`VERDICT_RULE`] said "a
-/// check of it": a stage saved under it is moved on to the rule, never
-/// given a second one ([`held_instructions`]).
-const OLDER_RULE: &str = "Submit one JSON object, written whole as the text of \
-    submit_output's `content`, never as separate arguments; the example shows its shape. \
-    `verdict` is what the run's checks came to: `pass` when what the task asked for was made \
-    and every check of it passed, `fail` when a check failed or something it asked for was not \
-    made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found \
-    wrong; `report` is the report, in the sections below; `beyond_focus` lists each file \
-    changed outside the focus and why.";
-
-/// The scope report stages were held to before [`VERDICT_SCOPE`] let a take
-/// that holds its contract pass with its misses listed: a stage saved under
-/// it is moved on to the scope, never given a second one
-/// ([`held_instructions`]).
-const OLDER_SCOPE: &str = "The verdict judges the part the task asked for, against the \
-    request and the part's stated contract; a part that breaks either fails. Three things never \
-    fail it by themselves: a link the item does not have (make the part without it and say so \
-    in the report); something outside the task's focus, such as code that does not read the \
-    part's format yet or another item's state (say it in the report, never as a finding); and a \
-    check that could not be run (say it was not run).";
 
 /// What a task comes to when its report gives no verdict.
 pub(crate) const NO_VERDICT: &str = "The agent's report gave no verdict on its own work, so \
     PolyWright can't tell whether it did the job.";
-
-/// A report stage's instructions `said`, led by [`VERDICT_RULE`] and then
-/// [`VERDICT_SCOPE`], what the verdict judges: a stage held before the
-/// scope was said (led by the rule alone, or by [`OLDER_RULE`]) gets the
-/// rule and the scope in its place, never a second rule.
-fn held_instructions(said: &str) -> String {
-    let lead = format!("{VERDICT_RULE} {VERDICT_SCOPE}");
-    match said.trim() {
-        "" => lead,
-        said if said.starts_with(&lead) => said.to_string(),
-        said => {
-            let rest = said.strip_prefix(VERDICT_RULE);
-            let rest = rest.or_else(|| said.strip_prefix(OLDER_RULE));
-            let rest = rest.unwrap_or(said).trim_start();
-            let rest = rest.strip_prefix(OLDER_SCOPE).unwrap_or(rest).trim_start();
-            match rest.is_empty() {
-                true => lead,
-                false => format!("{lead} {rest}"),
-            }
-        }
-    }
-}
-
-/// Hold each output stage of `graph` that reports (it declares none of its
-/// own artifacts) to [`CheckedReport`]'s schema, its instructions starting
-/// with [`VERDICT_RULE`] and [`VERDICT_SCOPE`] ([`held_instructions`]).
-/// Whether anything changed.
-pub(crate) fn hold(graph: &mut Value) -> bool {
-    let mut changed = false;
-    let schema = CheckedReport::schema();
-    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
-    for stage in stages.into_iter().flatten() {
-        let makes = stage["output"]["artifacts"]
-            .as_array()
-            .is_some_and(|declared| !declared.is_empty());
-        if stage["mode"] != "output" || makes {
-            continue;
-        }
-        let said = stage["output"]["instructions"].as_str().unwrap_or_default();
-        let instructions = held_instructions(said);
-        let held = json!({
-            "format": VERDICT_FORMAT,
-            "schema": schema,
-            "instructions": instructions,
-            "example": CheckedReport::example(),
-        });
-        let output = &mut stage["output"];
-        if !output.is_object() {
-            *output = json!({});
-        }
-        for (key, value) in held.as_object().into_iter().flatten() {
-            if output[key] != *value {
-                output[key] = value.clone();
-                changed = true;
-            }
-        }
-    }
-    changed
-}
 
 /// Read a project agent's answer in `result` into its fields: a
 /// [`CheckedReport`] becomes the task's report, its Markdown the summary.
@@ -175,12 +79,7 @@ impl Service {
         if status != TaskStatus::Succeeded {
             return status;
         }
-        // A plan of an item's values is judged by whether they were saved.
-        if let Some(verdict) = self.spec_plans().verdict(&record.id) {
-            return verdict.map_or(status, |message| TaskStatus::Failed { message });
-        }
-        let own =
-            crate::run::reports(record) || self.project_specialist(&record.specialist).is_some();
+        let own = crate::run::reports(record);
         let verdict = own.then(|| failure(result)).flatten();
         // That nothing landed is said first: it is what the task came to,
         // whatever the agent's own check said of its work. Then what its

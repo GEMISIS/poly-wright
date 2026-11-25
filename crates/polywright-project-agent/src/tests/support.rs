@@ -2127,13 +2127,6 @@ pub(crate) fn block_staged(unit: &Unit, task: &str) {
     std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o555)).unwrap();
 }
 
-/// A project agent's report whose own check passed, `report` its words, as
-/// its report stage's schema has it answer.
-pub(crate) fn passed_report(report: &str) -> String {
-    serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
-        .to_string()
-}
-
 /// Answer the made request for `made` in the staged folder `dir` as the
 /// service would, once it is asked: `bytes` as the file, or `error` as why
 /// there is none. An answer left before the ask is cleared by it, so a
@@ -2160,4 +2153,32 @@ pub(crate) fn serve_when_asked(
             std::thread::sleep(Duration::from_millis(1));
         }
     });
+}
+
+/// The hookup of a block an agent designed as `design` is saved as: the
+/// picture block on the first piece it makes, else on a shot.
+pub(crate) fn hookup_of(design: &ProjectSpecialist) -> polywright_core::hookup::Hookup {
+    let made = design.produces.first();
+    let kind = made.map_or_else(|| KindId::new("shot").unwrap(), |made| made.kind.clone());
+    let block = "polywright-make-image";
+    let piece = made
+        .and_then(|made| made.slot.as_deref())
+        .map(|slot| polywright_core::hookup::PieceRef::own(&kind, slot));
+    let mut hookup = polywright_core::hookup::Hookup::new(&design.id, &design.name, block, kind);
+    if let Some(piece) = piece {
+        hookup.outputs.insert("image".to_owned(), piece);
+    }
+    hookup
+}
+
+/// Propose `design`, for `caller`, as the hookup it is saved as
+/// ([`hookup_of`]), with `routing` its words for the Project Agent.
+pub(crate) fn propose(
+    service: &Arc<Service>,
+    caller: &crate::tasks::Caller,
+    design: ProjectSpecialist,
+    routing: String,
+) {
+    let hookup = hookup_of(&design);
+    service.propose_as(caller, design, routing, hookup, None);
 }

@@ -373,6 +373,18 @@ impl Service {
         after: After,
         hookup: &Hookup,
     ) -> Result<TaskId, String> {
+        let definition = self.hooked_definition(hookup, &args)?;
+        self.begin_call(id, call, args, after, definition)
+    }
+
+    /// What a task of `hookup`'s agent on `args` runs: its blueprint's
+    /// graph, marked with the blueprint it starts by name, for the item and
+    /// part `args` aims at; or why it can't be read.
+    pub(crate) fn hooked_definition(
+        &self,
+        hookup: &Hookup,
+        args: &DispatchArgs,
+    ) -> Result<SpecialistDefinition, String> {
         let start = self.hooked_start(hookup)?;
         let mut graph = start.graph;
         graph[HOOKED_KEY] = json!({
@@ -381,15 +393,14 @@ impl Service {
             "target": args.target,
             "slot": args.slot,
         });
-        let definition = SpecialistDefinition {
+        Ok(SpecialistDefinition {
             id: hookup.id.clone(),
             name: hookup.name.clone(),
             description: hookup.description.clone(),
             read_only: false,
             graph,
             roles: Vec::new(),
-        };
-        self.begin_call(id, call, args, after, definition)
+        })
     }
 
     /// Name the blueprint `request` starts, when it is a hooked-up

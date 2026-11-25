@@ -1,10 +1,8 @@
 //! The agent creator end to end: create_specialist, the design's checks and
 //! routing, the proposal and the user's answer, and the Agents list.
 
-use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{CREATE_SPECIALIST, DISPATCH_SPECIALIST};
-use polywright_core::capability::CapabilityStatus;
 use polywright_core::conversation::MessageContent;
 use polywright_core::decision::{AutonomyLevel, DecisionStatus};
 use polywright_core::settings::UserSettings;
@@ -14,9 +12,7 @@ use polywright_core::store::StateStore;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, SpecialistProposalId, Subject};
 use polywright_testkit::wait_until;
-use serde_json::json;
 
-use super::kinds::muse;
 use super::routing::*;
 use super::support::*;
 use crate::specialists::{ANSWERED, BUILT_IN};
@@ -202,87 +198,6 @@ fn a_stop_while_checking_starts_no_creator() {
 }
 
 #[test]
-fn the_agents_list_has_routes_and_statuses() {
-    let rig = Rig::new(Vec::new());
-    let mut mesh_need = obj();
-    mesh_need.mime = "model/x-mesh".to_string();
-    let mut mesh_checker = mine("mesh-checker", vec![mesh_need], true);
-    mesh_checker.graph["stages"][0]["model"]["models"] =
-        json!([{"provider": "acme", "model": "mesh-1"}]);
-    mesh_checker.graph["layout"]["regions"] = json!([taking("meshes", "model/x-mesh")]);
-    mesh_checker.graph["stages"][0]["layout"] = mesh_checker.graph["layout"].clone();
-    let mut tidy = mine("tidy", Vec::new(), false);
-    tidy.route = Some(mesh_route());
-    rig.store.inner.save_specialist(&mesh_checker).unwrap();
-    rig.store.inner.save_specialist(&tidy).unwrap();
-    let mut mesh_model = mesh_model(true);
-    mesh_model.input_types.push("model/x-mesh".to_string());
-    rig.backend
-        .inner
-        .on_models(Ok(vec![mesh_model, muse()]))
-        .on_models(Err(BackendError::Transport("reset".to_string())));
-    let mut h = rig.start();
-    h.send(Command::LoadAgents);
-    let list = agents(&mut h);
-    let ids: Vec<(&str, bool)> = list.iter().map(|a| (a.id.as_str(), a.built_in)).collect();
-    assert_eq!(
-        ids,
-        [
-            ("coder", true),
-            ("investigator", true),
-            ("scaffolder", true),
-            ("mesh-checker", false),
-            ("tidy", false)
-        ]
-    );
-    assert!(list[1].read_only);
-    assert_eq!(list[0].needs, vec![]);
-    assert_eq!(
-        list[3].status,
-        Some(CapabilityStatus::Available {
-            route: mesh_route()
-        })
-    );
-    assert_eq!(list[3].route, Some(mesh_route()));
-    // Each stage stands on the models it declares: the report stage sees
-    // the meshes too, and its Muse Spark reads them as text standing in.
-    let stages: Vec<(&str, &[String])> = list[3]
-        .stages
-        .iter()
-        .map(|stage| (stage.stage.as_str(), stage.stand_in_reads.as_slice()))
-        .collect();
-    assert_eq!(
-        stages,
-        [
-            ("inspect", &[][..]),
-            ("report", &["model/x-mesh".to_string()][..])
-        ]
-    );
-    assert_eq!(list[3].blocked(), None);
-    assert_eq!(
-        (list[4].status.clone(), list[4].route.clone()),
-        (None, None)
-    );
-    // The catalog cannot be read: no status, the saved route.
-    h.send(Command::LoadAgents);
-    let list = agents(&mut h);
-    assert_eq!(
-        (list[3].status.clone(), list[3].route.clone()),
-        (None, None)
-    );
-    h.rig.store.fail.set("load_specialists");
-    h.send(Command::LoadAgents);
-    let list = agents(&mut h);
-    assert_eq!(list.len(), 3);
-    // Told before the list came.
-    let warned = h.all().into_iter().any(|e| {
-        matches!(e, Event::Notice { text, .. } if text.starts_with("Could not read this project's specialists: "))
-    });
-    assert!(warned);
-    h.stop();
-}
-
-#[test]
 fn without_project_state_only_the_built_in_agents_are_listed() {
     let mut h = Rig::new(Vec::new()).without_state().start();
     h.send(Command::LoadAgents);
@@ -337,64 +252,6 @@ fn a_project_specialist_can_be_removed_and_a_built_in_one_cannot() {
 }
 
 #[test]
-fn a_project_specialist_is_dispatched_with_its_own_graph() {
-    let rig = Rig::new(vec![
-        calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("tidy"))]),
-        reply("Reported."),
-    ]);
-    rig.store
-        .inner
-        .save_specialist(&mine("tidy", Vec::new(), false))
-        .unwrap();
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Tidy up");
-    let started = h.rig.backend.wait_started(1);
-    assert_eq!(started[0].specialist, "tidy");
-    // Its report is held to the verdict's fields, what the launch sends is
-    // declared on it (an input and a region each), and nothing else
-    // changes.
-    let mut sent = started[0].graph.clone();
-    let declared: Vec<String> = sent["inputs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|input| input["name"].as_str().unwrap().to_string())
-        .collect();
-    let regions: Vec<String> = sent["layout"]["regions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|region| region["name"].as_str().unwrap().to_string())
-        .collect();
-    let context = started[0].context.iter().map(|(name, _)| name.clone());
-    for name in ["task", "constraints", "acceptance"]
-        .map(str::to_string)
-        .into_iter()
-        .chain(context)
-    {
-        assert!(declared.contains(&name), "{name} declared: {declared:?}");
-        assert!(regions.contains(&name), "{name} has a region: {regions:?}");
-    }
-    let mut asked = saved_graph(&["read_file"]);
-    crate::self_check::hold(&mut asked);
-    for graph in [&mut sent, &mut asked] {
-        let graph = graph.as_object_mut().unwrap();
-        graph.remove("inputs");
-        graph.remove("layout");
-    }
-    assert_eq!(sent, asked);
-    assert!(started[0].unattended, "it may change files");
-    // The Project Agent was offered it, and told what it is.
-    let request = &h.requests(1)[0];
-    assert!(
-        block(request, "specialists")
-            .contains("- tidy: does tidy work (designed for this project)")
-    );
-    h.stop();
-}
-
-#[test]
 fn a_dispatch_names_the_projects_specialists_when_it_names_none_that_exist() {
     let rig = Rig::new(vec![
         calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("poet"))]),
@@ -417,36 +274,5 @@ fn a_dispatch_names_the_projects_specialists_when_it_names_none_that_exist() {
         text,
         "There is no specialist called \"poet\". Choose one of: coder, investigator, scaffolder, tidy."
     );
-    h.stop();
-}
-
-#[test]
-fn a_project_specialist_removed_before_its_dispatch_is_confirmed_does_not_run() {
-    let rig = Rig::new(vec![
-        calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("tidy"))]),
-        reply("Reported."),
-    ])
-    .settings(guide_me());
-    rig.store
-        .inner
-        .save_specialist(&mine("tidy", Vec::new(), false))
-        .unwrap();
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Tidy up");
-    let question = h.question();
-    h.rig.store.inner.remove_specialist("tidy").unwrap();
-    h.send(Command::AnswerQuestion {
-        conversation,
-        question: question.id,
-        answer: polywright_core::conversation::Answer::Option(0),
-    });
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "Reported."),
-    );
-    let (text, is_error) = result_of(&h.requests(2)[1], "d");
-    assert!(is_error);
-    assert_eq!(text, "There is no specialist called \"tidy\" any more.");
     h.stop();
 }

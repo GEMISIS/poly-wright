@@ -683,7 +683,7 @@ fn a_set_job_that_can_no_longer_be_planned_as_its_task_starts_is_refused() {
     let copy = tempfile::tempdir().unwrap();
     let handed = unit.service.hand_items(&args, &start.graph, copy.path());
     let said = match handed {
-        Err(crate::spec_first::Unmade::Said(refused)) => refused.said,
+        Err(refused) => refused.said,
         other => panic!("{other:?}"),
     };
     assert_eq!(

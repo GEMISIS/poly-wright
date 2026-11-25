@@ -433,7 +433,7 @@ impl Service {
     ) -> String {
         let needs = needs(file.mime.as_str());
         let words = words::unmet(file, &status_words(&needs, &status));
-        match self.raise(conversation, EDITOR_NAME.to_owned(), needs, status, None) {
+        match self.raise(conversation, EDITOR_NAME.to_owned(), needs, status) {
             true => words,
             false => format!("{words} {DECLINED_BEFORE}"),
         }
@@ -510,7 +510,6 @@ impl Service {
             handed,
         };
         Ok(Handed {
-            filming: false,
             attachments: vec![attachment],
             context: Some((ITEMS.to_owned(), text)),
             plan,

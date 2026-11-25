@@ -70,12 +70,11 @@ fn asked_for(unit: &Unit, home: &ConversationId, id: &str) {
         call: format!("call_{id}"),
         after: After::Report,
     };
-    unit.service.propose_as(
+    crate::tests::support::propose(
+        &unit.service,
         &caller,
         design(id, "Spell author"),
         String::new(),
-        None,
-        None,
     );
 }
 
@@ -116,12 +115,11 @@ fn a_setup_agents_design_still_waits_after_a_close_and_accepting_it_makes_the_ag
         call: "call_p".to_string(),
         after: After::Starting(Box::new(composer)),
     };
-    unit.service.propose_as(
+    crate::tests::support::propose(
+        &unit.service,
         &caller,
         design("composer", "Composer"),
         "on brush-1".to_string(),
-        None,
-        None,
     );
     let proposal = only_proposal(&unit);
     // One the Project Agent asked for waits beside it.
@@ -153,7 +151,7 @@ fn a_setup_agents_design_still_waits_after_a_close_and_accepting_it_makes_the_ag
     unit.service.accept_specialist(&proposal);
     unit.events();
     assert_eq!(outcome(&unit), AgentOutcome::Made);
-    let saved = unit.rig.store.inner.load_specialists().unwrap();
+    let saved = unit.rig.store.inner.load_hookups().unwrap();
     assert!(saved.iter().any(|agent| agent.id == "composer"));
     assert!(unit.service.not_ready("composer").is_none());
     // Answered, it is kept no more.
@@ -183,7 +181,7 @@ fn answers_given_before_any_conversation_opens_are_recorded_and_told_once_one_do
         .filter(|event| matches!(event, Event::DecisionRecorded(_)))
         .count();
     assert_eq!(decisions, 2);
-    assert_eq!(unit.rig.store.inner.load_specialists().unwrap().len(), 1);
+    assert_eq!(unit.rig.store.inner.load_hookups().unwrap().len(), 1);
     // Kept across a close too, and told once the conversation opens.
     let unit = unit.reopened();
     assert_eq!(unit.service.open_conversation(), home);
@@ -216,11 +214,8 @@ fn an_accept_saved_before_the_close_was_recorded_is_told_not_proposed_again() {
     let home = unit.service.open_conversation();
     asked_for(&unit, &home, "spell-author");
     unit.events();
-    let saved = ProjectSpecialist {
-        stages: Vec::new(),
-        ..design("spell-author", "Spell author")
-    };
-    unit.rig.store.inner.save_specialist(&saved).unwrap();
+    let saved = crate::tests::support::hookup_of(&design("spell-author", "Spell author"));
+    unit.rig.store.inner.save_hookup(&saved).unwrap();
     let unit = unit.reopened();
     unit.service.open_conversation();
     let events = unit.events();
@@ -338,42 +333,44 @@ fn news_for_the_project_agent_never_answers_a_question_that_waits() {
 }
 
 #[test]
-fn a_request_names_the_step_of_setting_up_its_dispatch_holds() {
-    // A terminal chat whose input has ended reads it to know the step
-    // won't move until the user answers.
-    let args: DispatchArgs =
-        serde_json::from_value(json!({"specialist": "a", "title": "t", "task": "do"})).unwrap();
-    let request = |after: Option<After>| Request {
-        for_what: String::new(),
-        needs: Vec::new(),
-        status: CapabilityStatus::Unknown,
-        conversation: ConversationId("conv".to_string()),
-        held: after.map(|after| Held {
-            conversation: ConversationId("conv".to_string()),
-            call: "call".to_string(),
-            args: args.clone(),
-            after,
-            specialist: design("a", "A"),
-        }),
-        script: None,
-        approved: None,
-        signing_in: false,
-        found: None,
+fn a_design_kept_from_before_every_agent_was_a_hookup_is_let_go_saying_so() {
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    asked_for(&unit, &home, "spell-author");
+    unit.events();
+    let file = unit.rig.project.root.join(".polywright").join(WAITING_FILE);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut kept: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for proposal in kept["proposals"].as_object_mut().unwrap().values_mut() {
+        proposal.as_object_mut().unwrap().remove("hookup");
+    }
+    std::fs::write(&file, kept.to_string()).unwrap();
+    let unit = unit.reopened();
+    unit.service.open_conversation();
+    let events = unit.events();
+    assert!(shown(&events).is_empty());
+    assert!(warned(&events).contains(&old_design("Spell author")));
+}
+
+#[test]
+fn a_setup_agent_s_design_accepted_before_the_close_is_not_proposed_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    let caller = Caller {
+        conversation: home.clone(),
+        call: "call_p".to_string(),
+        after: After::Starting(Box::new(starting("composer", "Composer"))),
     };
-    assert_eq!(request(None).holds(), None);
-    assert_eq!(request(Some(After::Report)).holds(), None);
-    assert_eq!(
-        request(Some(After::Scaffold("demo".to_string()))).holds(),
-        Some(CreationStep::Scaffold)
-    );
-    let part = polywright_core::creation::JOBS_TASK.to_string();
-    assert_eq!(
-        request(Some(After::Setup(part))).holds(),
-        Some(CreationStep::Jobs)
-    );
-    let agent = Box::new(starting("a", "A"));
-    assert_eq!(
-        request(Some(After::Starting(agent))).holds(),
-        Some(CreationStep::Agents)
-    );
+    let composer = design("composer", "Composer");
+    propose(&unit.service, &caller, composer.clone(), String::new());
+    unit.events();
+    unit.rig
+        .store
+        .inner
+        .save_hookup(&hookup_of(&composer))
+        .unwrap();
+    let unit = unit.reopened();
+    unit.service.open_conversation();
+    assert!(shown(&unit.events()).is_empty());
+    assert!(!told(&unit, &home, "The user accepted it"));
 }

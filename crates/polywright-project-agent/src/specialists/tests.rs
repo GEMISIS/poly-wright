@@ -4,49 +4,6 @@
 use serde_json::json;
 
 use super::*;
-use polywright_core::specialist::SPECIALIST_SCHEMA;
-
-fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
-    ContentNeed {
-        purpose: None,
-        mime: mime.to_string(),
-        direction,
-        why: why.to_string(),
-    }
-}
-
-#[test]
-fn needs_read_as_words_and_merge_without_repeats() {
-    let read = need("model/stl", Direction::Read, " ");
-    let write = need("image/png", Direction::Write, "it draws");
-    assert_eq!(
-        describe_needs(&[read.clone(), write.clone()]),
-        "read model/stl, write image/png (it draws)"
-    );
-    let mut song = need("audio/*", Direction::Write, "");
-    song.purpose = Some("music".to_string());
-    assert_eq!(describe_needs(&[song.clone()]), "write audio/* for music");
-    let mut listened = need("audio/*", Direction::Read, "it listens");
-    listened.purpose = Some("music".to_string());
-    assert_eq!(describe_needs(&[listened]), "read audio/* (it listens)");
-    // One that says what its media is for completes the same need without.
-    let plain = need("audio/*", Direction::Write, "it makes sound");
-    let merged_up = merged(&[plain], &[song.clone()]);
-    assert_eq!(merged_up[0].purpose.as_deref(), Some("music"));
-    assert_eq!(
-        merged(&[song.clone()], &[need("audio/*", Direction::Write, "")]),
-        vec![song]
-    );
-    let again = need("model/stl", Direction::Read, "said again");
-    let other_way = need("model/stl", Direction::Write, "");
-    assert_eq!(
-        merged(
-            std::slice::from_ref(&read),
-            &[again, other_way.clone(), write.clone()]
-        ),
-        vec![read, other_way, write]
-    );
-}
 
 #[test]
 fn a_graph_changes_things_through_a_writer_a_shell_or_a_tool_group() {
@@ -58,152 +15,6 @@ fn a_graph_changes_things_through_a_writer_a_shell_or_a_tool_group() {
     assert!(!changes_things(&with(json!(["read_file", "list_dir"]))));
     assert!(!changes_things(&json!({"stages": [{"name": "x"}]})));
     assert!(!changes_things(&json!({"entry": "x"})));
-}
-
-#[test]
-fn a_shell_is_never_allowed_without_asking() {
-    let mut graph = json!({
-        "tool_permissions": {"shell": "allow", "bash": "deny", "write_file": "allow"},
-        "stages": [
-            {"tool_permissions": {"bash": "allow", "shell": "ask"}},
-            {"name": "no table"},
-            "not a stage"
-        ]
-    });
-    keep_asking(&mut graph);
-    assert_eq!(
-        graph,
-        json!({
-            "tool_permissions": {"shell": "ask", "bash": "deny", "write_file": "allow"},
-            "stages": [
-                {"tool_permissions": {"bash": "ask", "shell": "ask"}},
-                {"name": "no table"},
-                "not a stage"
-            ]
-        })
-    );
-    let mut odd = json!(["not", "a", "graph"]);
-    keep_asking(&mut odd);
-    assert_eq!(odd, json!(["not", "a", "graph"]));
-}
-
-#[test]
-fn the_stage_that_hands_back_the_answer_has_no_revisit_budget() {
-    let mut graph = json!({"stages": [
-        {"name": "plan", "max_revisits": 2},
-        {"name": "report", "mode": "output", "max_revisits": 0},
-        {"name": "draw", "require_output": true, "max_revisits": 1},
-        {"name": "odd", "mode": 7, "max_revisits": 1},
-        {"name": "last", "max_revisits": 1},
-        {"max_revisits": 1},
-        "not a stage",
-    ], "edges": [
-        {"from": "plan", "to": "report"},
-        {"from": "report", "to": "draw"},
-        {"from": "draw", "to": "odd"},
-        {"from": "odd", "to": "last"},
-        {"from": 7},
-    ]});
-    open_ends(&mut graph);
-    assert_eq!(
-        graph["stages"],
-        json!([
-            {"name": "plan", "max_revisits": 2},
-            {"name": "report", "mode": "output"},
-            {"name": "draw", "require_output": true},
-            {"name": "odd", "mode": 7, "max_revisits": 1},
-            {"name": "last"},
-            {},
-            "not a stage",
-        ])
-    );
-}
-
-#[test]
-fn a_stage_that_makes_files_declares_them_by_family() {
-    let artifacts = |mimes: &[&str]| -> Value {
-        mimes
-            .iter()
-            .map(|mime| json!({"name": "it", "mime_type": mime, "required": true}))
-            .collect()
-    };
-    let mut graph = json!({"stages": [
-        {"name": "draw", "mode": "output", "output_routing": {"image/*": "frames"},
-         "output": {"artifacts": artifacts(&[
-             "image/png", "video/mp4", "audio/*", "model/gltf-binary", "text/markdown"
-         ])}},
-        {"name": "odd", "output_routing": {"image/*": "frames"},
-         "output": {"artifacts": [{"name": "untyped"}, {"name": "numbered", "mime_type": 7}]}},
-        {"name": "nothing routed", "output_routing": {},
-         "output": {"artifacts": artifacts(&["image/png"])}},
-        {"name": "writes a chart", "output": {"artifacts": artifacts(&["image/png"])}},
-        {"name": "no output", "output_routing": {"video/*": "clips", "audio/*": "loose"}},
-    ], "layout": {"regions": [
-        {"name": "frames", "accepts": ["image/png", "image/jpeg"]},
-        {"name": "clips", "accepts": ["video/mp4", "text/plain", "video/*"]},
-        {"name": "loose"},
-        {"name": "references", "accepts": ["image/png"]},
-    ]}});
-    family_artifacts(&mut graph);
-    // The regions what they make goes to take the family, and no other.
-    assert_eq!(
-        graph["layout"]["regions"],
-        json!([
-            {"name": "frames", "accepts": ["image/*"]},
-            {"name": "clips", "accepts": ["video/*", "text/plain"]},
-            {"name": "loose"},
-            {"name": "references", "accepts": ["image/png"]},
-        ])
-    );
-    let mimes = |stage: usize| -> Vec<Value> {
-        graph["stages"][stage]["output"]["artifacts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|artifact| artifact["mime_type"].clone())
-            .collect()
-    };
-    assert_eq!(
-        mimes(0),
-        ["image/*", "video/*", "audio/*", "model/*", "text/markdown"]
-    );
-    assert_eq!(mimes(1), [Value::Null, json!(7)]);
-    // A stage whose files no model makes declares them as it likes.
-    assert_eq!(mimes(2), ["image/png"]);
-    assert_eq!(mimes(3), ["image/png"]);
-    // A specialist saved before runs held to it.
-    let mut specialist = specialist_for(json!({"stages": [
-        {"name": "draw", "output_routing": {"image/*": "frames"},
-         "output": {"artifacts": artifacts(&["image/png"])}}
-    ]}));
-    specialist.route = None;
-    let ran = as_definition(&specialist);
-    assert_eq!(
-        ran.graph["stages"][0]["output"]["artifacts"][0]["mime_type"],
-        "image/*"
-    );
-}
-
-/// A read-only project specialist with `graph`.
-fn specialist_for(graph: Value) -> ProjectSpecialist {
-    ProjectSpecialist {
-        schema: SPECIALIST_SCHEMA,
-        id: "mesh-checker".to_string(),
-        name: "Mesh checker".to_string(),
-        description: "Checks meshes".to_string(),
-        read_only: true,
-        focus: None,
-        needs: Vec::new(),
-        regions: Vec::new(),
-        model_reason: String::new(),
-        route: None,
-        graph,
-        stages: Vec::new(),
-        roles: Vec::new(),
-        created_at: Timestamp::now(),
-        consumes: Vec::new(),
-        produces: Vec::new(),
-    }
 }
 
 #[test]
@@ -285,8 +96,7 @@ fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_b
         !design.read_only,
         "it changes things, so autonomy would ask"
     );
-    unit.service
-        .propose_as(&caller, design.clone(), String::new(), None, None);
+    crate::tests::support::propose(&unit.service, &caller, design.clone(), String::new());
     let events = unit.events();
     assert!(
         !events
@@ -294,7 +104,7 @@ fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_b
             .any(|event| matches!(event, Event::SpecialistProposed { .. })),
         "no second question"
     );
-    assert!(unit.service.project_specialist("painter").is_some());
+    assert!(unit.service.hooked("painter").is_some());
     let why: Vec<String> = events
         .iter()
         .filter_map(|event| match event {
@@ -315,8 +125,7 @@ fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_b
     // structure brought, is asked about as the settings say.
     assert!(unit.service.state().accepted_agents.is_empty());
     let (caller, second) = drawn_by(&home, "inker");
-    unit.service
-        .propose_as(&caller, second, String::new(), None, None);
+    crate::tests::support::propose(&unit.service, &caller, second, String::new());
     let proposal = unit
         .events()
         .into_iter()
@@ -325,7 +134,7 @@ fn an_agent_accepted_with_a_structure_is_saved_with_no_second_question_and_its_b
             _ => None,
         })
         .expect("the inker is proposed");
-    assert!(unit.service.project_specialist("inker").is_none());
+    assert!(unit.service.hooked("inker").is_none());
     assert!(!panel_text(&unit, "shots").contains("inker"));
     // Accepted, its button shows too; removed, it is gone again.
     unit.service.accept_specialist(&proposal);
@@ -349,15 +158,27 @@ fn an_agent_accepted_with_a_structure_that_cannot_be_saved_says_so() {
         .state()
         .accepted_agents
         .insert("painter".to_string());
-    unit.rig.store.fail.set("save_specialist");
+    unit.rig.store.fail.set("save_hookup");
     let (caller, design) = drawn_by(&home, "painter");
-    unit.service
-        .propose_as(&caller, design, String::new(), None, None);
+    crate::tests::support::propose(&unit.service, &caller, design, String::new());
     let said = crate::tests::support::notices(&unit.events());
     assert!(
         said.iter()
             .any(|notice| notice.contains("Could not save the new specialist")),
         "{said:?}"
     );
-    assert!(unit.service.project_specialist("painter").is_none());
+    assert!(unit.service.hooked("painter").is_none());
+}
+
+#[test]
+fn agents_that_can_t_be_read_are_none_with_a_warning_and_no_needs_read_as_text() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    unit.rig.store.fail.set("load_specialists");
+    assert!(unit.service.project_specialists().is_empty());
+    let warned = unit.events().into_iter().any(|event| {
+        matches!(event, polywright_core::Event::Notice { text, .. }
+            if text.starts_with("Could not read this project's specialists"))
+    });
+    assert!(warned);
+    assert_eq!(describe_needs(&[]), "nothing beyond text");
 }

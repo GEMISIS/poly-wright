@@ -56,29 +56,5 @@ pub(crate) fn bare_models(graph: &mut Value) -> Vec<(String, String)> {
     changed
 }
 
-/// What a design's `model_reason` says of the names `changed` made bare,
-/// or nothing when none were.
-pub(crate) fn said(changed: &[(String, String)]) -> Option<String> {
-    let names: Vec<String> = changed
-        .iter()
-        .map(|(was, bare)| format!("{was} as {bare}"))
-        .collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    (!names.is_empty()).then(|| {
-        format!(
-            "PolyWright named {} by bare name: Leviath picks the provider, in your order.",
-            join(&names)
-        )
-    })
-}
-
-/// `items`, at least one, in a sentence: "A", "A and B", "A, B and C".
-fn join(items: &[&str]) -> String {
-    match items.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => items.concat(),
-    }
-}
-
 #[cfg(test)]
 mod tests;

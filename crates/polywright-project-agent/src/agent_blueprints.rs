@@ -56,7 +56,6 @@ pub(crate) mod why {
     /// run and the project, which no launch setting can supply.
     pub(crate) const DESK: &str = "given a context tools server bound to this task";
     /// It runs a job's own graph.
-    pub(crate) const JOB: &str = "runs a job's own graph";
     /// Its piece's length goes as a model parameter, which only a graph
     /// sent with the run can carry ([`crate::run::params`]).
     pub(crate) const PARAMS: &str = "its piece's length is sent as a model parameter";
