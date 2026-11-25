@@ -179,7 +179,8 @@ impl Service {
         if let Some(verdict) = self.spec_plans().verdict(&record.id) {
             return verdict.map_or(status, |message| TaskStatus::Failed { message });
         }
-        let own = self.project_specialist(&record.specialist).is_some();
+        let own =
+            crate::run::reports(record) || self.project_specialist(&record.specialist).is_some();
         let verdict = own.then(|| failure(result)).flatten();
         // That nothing landed is said first: it is what the task came to,
         // whatever the agent's own check said of its work. Then what its

@@ -28,6 +28,7 @@ mod existing;
 mod explore;
 mod flow;
 mod fresh_install;
+mod hooked_agents;
 pub(crate) mod jobs_first;
 pub(crate) mod jobs_resume;
 mod jobs_unit;

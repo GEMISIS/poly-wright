@@ -598,6 +598,21 @@ pub trait Backend: Send + Sync {
         run_id: String,
         sink: TaskSink,
     ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Continue the finished run `run_id` of `task` with `text`, and follow
+    /// it again as [`Backend::follow`] would: the run goes back to work
+    /// with what it kept, as a new segment with an answer and files of its
+    /// own ([`RunOutputs::segment`]), and its events arrive on `sink` until
+    /// its next [`TaskEvent::Finished`]. `told` is the text and the context
+    /// region it is delivered to; no region delivers it as a message. A
+    /// run that has not finished, or that is a run below another, is
+    /// refused ([`BackendError::Rejected`]) and nothing is followed.
+    fn continue_run(
+        &self,
+        task: TaskId,
+        run_id: String,
+        told: (String, Option<String>),
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Cancel a running task.
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Answer a task's request for input.

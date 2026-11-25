@@ -57,6 +57,9 @@ pub(crate) mod why {
     pub(crate) const DESK: &str = "given a context tools server bound to this task";
     /// It runs a job's own graph.
     pub(crate) const JOB: &str = "runs a job's own graph";
+    /// Its piece's length goes as a model parameter, which only a graph
+    /// sent with the run can carry ([`crate::run::params`]).
+    pub(crate) const PARAMS: &str = "its piece's length is sent as a model parameter";
     /// A review stage was re-ordered for the connected providers.
     pub(crate) const REVIEWS: &str = "review order adjusted for connected providers";
     /// Leviath's installed blueprints could not be read.
@@ -181,7 +184,7 @@ impl Service {
     }
 
     /// Record on `task` how its agent runs.
-    fn runs_as(&self, task: &TaskId, words: String) {
+    pub(crate) fn runs_as(&self, task: &TaskId, words: String) {
         self.update_task(task, &mut |live| {
             live.record.runs_as = Some(words.clone());
             None

@@ -93,10 +93,11 @@ impl ModelInfo for KnownAgents<'_> {
 /// The built-in agents' ids and those of the project's own agents in
 /// `project`'s state (none when it can't be read).
 pub(crate) fn agents_at(project: &Path) -> Vec<String> {
-    let own = FsStateStore::new(project)
-        .load_specialists()
-        .unwrap_or_default();
-    with_builtin(own.into_iter().map(|agent| agent.id))
+    let store = FsStateStore::new(project);
+    let own = store.load_specialists().unwrap_or_default();
+    let hooked = store.load_hookups().unwrap_or_default();
+    let hooked = hooked.into_iter().map(|agent| agent.id);
+    with_builtin(own.into_iter().map(|agent| agent.id).chain(hooked))
 }
 
 /// The built-in agents' ids, then `own`. A built-in whose models are picked
@@ -117,7 +118,9 @@ impl Service {
     /// Every agent a panel's button may start: the built-in ones and the
     /// project's own.
     pub(crate) fn button_agents(&self) -> Vec<String> {
-        with_builtin(self.project_specialists().into_iter().map(|agent| agent.id))
+        let own = self.project_specialists().into_iter();
+        let hooked = self.hooked_agents().into_iter().map(|agent| agent.id);
+        with_builtin(own.map(|agent| agent.id).chain(hooked))
     }
 }
 
@@ -185,6 +188,23 @@ mod tests {
         let ids = agents_at(dir.path());
         assert!(ids.iter().any(|id| id == "coder"), "{ids:?}");
         assert_eq!(ids, with_builtin(std::iter::empty()));
+    }
+
+    #[test]
+    fn a_hooked_up_agent_saved_in_the_project_is_one_a_button_may_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let kind = polywright_core::kind::KindId::new("shot").unwrap();
+        let hookup = polywright_core::hookup::Hookup::new(
+            "frame-artist",
+            "Frame artist",
+            "polywright-make-image",
+            kind,
+        );
+        let agents = dir.path().join(".polywright/agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("frame-artist.toml"), hookup.to_toml()).unwrap();
+        let ids = agents_at(dir.path());
+        assert_eq!(ids.last().map(String::as_str), Some("frame-artist"));
     }
 
     #[test]

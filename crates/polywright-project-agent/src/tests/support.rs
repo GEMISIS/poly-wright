@@ -783,6 +783,16 @@ impl Backend for TestBackend {
             }
         })
     }
+    fn continue_run(
+        &self,
+        task: TaskId,
+        run_id: String,
+        told: (String, Option<String>),
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let sink = self.hold(&task, sink);
+        self.inner.continue_run(task, run_id, told, sink)
+    }
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
         let refused = self.fail.has("cancel");
         let call = self.inner.cancel(task);

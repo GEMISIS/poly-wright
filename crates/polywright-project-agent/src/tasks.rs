@@ -43,6 +43,7 @@ use crate::policy;
 use crate::prereqs::Made;
 use crate::resolve::Resolving;
 use crate::retired::{Again, Retry};
+use crate::run::shortfall::Told;
 use crate::service::{Service, Target};
 use crate::spec_first::Refused;
 pub(crate) use crate::task_report::{plural, task_report};
@@ -190,6 +191,9 @@ pub(crate) enum Begin {
     Ready(Box<TaskRequest>),
     /// Follow the run it was given before PolyWright last closed.
     Follow(String),
+    /// Continue its finished run with what its landing found
+    /// ([`crate::run::shortfall`]).
+    Continue(Box<Told>),
     /// It never got a run: PolyWright closed before the backend accepted it.
     Orphaned,
 }
@@ -315,6 +319,11 @@ impl Service {
             return self
                 .begin_call(id, call, args, after, definition)
                 .map(Began::Started);
+        }
+        // A hookup of an installed blueprint starts by its name ([`crate::run`]).
+        if let Some(hookup) = self.hooked(&args.specialist) {
+            let begun = self.begin_hooked((id, call), args, after, &hookup);
+            return begun.map(Began::Started);
         }
         let Some(specialist) = self.project_specialist(&args.specialist) else {
             return self
@@ -632,7 +641,7 @@ impl Service {
             allow,
             attachments: handed.attachments,
             blueprint: None,
-            inputs: Vec::new(),
+            inputs: handed.inputs,
         };
         self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
         Ok(task)
@@ -886,8 +895,12 @@ impl Service {
         };
         let result = crate::retired::note_retry(result, &live.retry);
         let result = crate::pass_over::note_passed_over(result, (&live.record, &status));
-        let (mut record, result, checked) =
+        let (mut record, result, checked, told) =
             self.collect((live.record, live.activity), status, result);
+        // A hooked-up agent's run that broke a contract goes on with it.
+        if let Some(told) = told {
+            return self.go_on(LiveTask { record, ..live }, told);
+        }
         if record.resolves.is_some() {
             self.emit(Event::ActivityFinished {
                 id: live.activity,
@@ -1019,7 +1032,7 @@ impl Service {
         (mut record, activity): (TaskRecord, polywright_core::ActivityId),
         status: TaskStatus,
         result: Option<TaskResult>,
-    ) -> (TaskRecord, TaskResult, Checked) {
+    ) -> (TaskRecord, TaskResult, Checked, Option<Told>) {
         // The panel designer's panels are in its workspace already, and it
         // is fenced; one stopped lands nothing, so its panels get no look.
         let ending = crate::panels::Ending {
@@ -1037,6 +1050,7 @@ impl Service {
         self.clear_scratch(&record);
         // What its run handed back joins the workspace's changes as items.
         let kept = self.keep_outputs(&record, &status, &mut result);
+        let told = self.shortfall(&mut record, &kept.checked);
         // And a file any task wrote where an item keeps a slot's.
         self.keep_code_files(&record, &status, &mut result);
         // A run that ended is not a task that did its job: a project agent
@@ -1074,9 +1088,11 @@ impl Service {
         // Whatever ran below it is over with it.
         record.sub_agents = 0;
         record.result = Some(result.clone());
-        self.save_task(&record);
-        self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        (record, result, checked)
+        // A run that goes on has not ended ([`crate::run::shortfall`]).
+        if told.is_none() {
+            self.save_and_show(&record);
+        }
+        (record, result, checked, told)
     }
 
     /// StopTask, CancelTask, or Cancel of a task's activity (`subject` says

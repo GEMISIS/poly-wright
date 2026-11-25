@@ -30,7 +30,8 @@ impl Service {
         if record.specialist == CODER {
             return read_code(result);
         }
-        if self.project_specialist(&record.specialist).is_some() {
+        // A block answers in the same fields ([`crate::run::reports`]).
+        if crate::run::reports(record) || self.project_specialist(&record.specialist).is_some() {
             crate::self_check::read(result);
         }
     }
