@@ -31,9 +31,11 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-/// Every role the bake-off knows, in report order.
-pub const ROLES: [&str; 8] = [
-    "defined", "open", "review", "design", "vision", "fast", "chat", "decide",
+/// Every role the bake-off ranks, in report order. `design` is not one:
+/// only a project agent's own stages name it, and no task here measures
+/// what they do, so its order in the roles table stays as approved.
+pub const ROLES: [&str; 7] = [
+    "defined", "open", "review", "vision", "fast", "chat", "decide",
 ];
 
 /// The default cap on what one run may spend, in USD.
@@ -52,8 +54,7 @@ pub const DEFAULT_JOBS: usize = 6;
 pub const HELP: &str = "\
 Usage: cargo xtask bakeoff [options]
 
-  --roles r,..       Only these roles (defined, open, review, design, vision, fast, chat,
-                     decide)
+  --roles r,..       Only these roles (defined, open, review, vision, fast, chat, decide)
   --models m,..      Only these candidates (full OpenRouter ids or bare names)
   --runs N           Repeat every task N times (default 1)
   --max-spend USD    Stop once usage.cost totals this much (default 5.00)
