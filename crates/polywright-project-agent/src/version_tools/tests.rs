@@ -69,7 +69,8 @@ fn a_panel_is_read_its_versions_listed_and_one_restored() {
     assert!(!error, "{read}");
     assert!(read.starts_with(&format!("The panel \"todos\", at version {two}.")));
     assert!(read.ends_with(
-        "To change it, dispatch the `panel_designer` and name the panel \"todos\" in the task."
+        "To change what it shows, call set_panel with `panel` \"todos\": write its arrangement, \
+         or give a `request` for the panel builder."
     ));
     assert_eq!(
         result_of(&requests[1], "ghost"),

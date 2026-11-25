@@ -487,7 +487,8 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
         let file = panel::panel_path(Path::new(""), view.storage, id);
         return format!(
             "The user is asking from the panel \"{id}\", whose file, {}, has an error: \
-             {error}\nTo fix it, dispatch the `panel_designer` and name the panel \"{id}\" in the task.",
+             {error}\nTo fix it, call set_panel with `panel` \"{id}\" and a `request` saying what it \
+             should show: the panel builder arranges it anew.",
             file.display()
         );
     }

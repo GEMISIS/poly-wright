@@ -68,6 +68,7 @@ fn catalog() -> AgentCatalog {
         job_deriver: specialist("job-deriver"),
         model_designer: specialist("model-designer"),
         panel_builder: specialist("panel-builder"),
+        legacy_panels: true,
     }
 }
 

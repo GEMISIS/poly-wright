@@ -529,7 +529,8 @@ fn an_unknown_key_and_a_command_no_panel_shows_are_refused() {
     assert_eq!(
         run_job(&unit, &id, "command/hidden").unwrap_err(),
         "No panel has a Run button for command/hidden (“Run hidden”), so nothing was started. \
-         Attach its button to a panel with edit_panel first if the user wants it."
+         Put its button on a panel with set_panel first (an `action` area with the command's \
+         id) if the user wants it."
     );
     // A panel shows it but its program isn't there: the availability's
     // own words, and nothing on the panel.
@@ -884,7 +885,8 @@ fn the_commands_context_and_run_job_agree_on_which_panel_has_the_button() {
     assert_eq!(
         run_job(&unit, &id, "command/hidden").unwrap_err(),
         "No panel has a Run button for command/hidden (“Run hidden”), so nothing was started. \
-         Attach its button to a panel with edit_panel first if the user wants it."
+         Put its button on a panel with set_panel first (an `action` area with the command's \
+         id) if the user wants it."
     );
     wait_until("the run to end", &mut || ended_runs(&unit).len() == 1);
 }
@@ -982,7 +984,8 @@ fn a_command_only_a_panel_the_host_lists_as_failed_runs_is_on_no_panel() {
     assert_eq!(
         run_job(&unit, &id, "command/game").unwrap_err(),
         "No panel has a Run button for command/game (“Run game”), so nothing was started. \
-         Attach its button to a panel with edit_panel first if the user wants it."
+         Put its button on a panel with set_panel first (an `action` area with the command's \
+         id) if the user wants it."
     );
     assert!(ended_runs(&unit).is_empty());
 }

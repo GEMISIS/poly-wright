@@ -983,6 +983,11 @@ impl Service {
     /// once, in the Project Agent conversation open, never while it is
     /// being set up.
     pub(crate) fn offer_panel_update(&self) {
+        // Its yes had the panel designer plan again: an agent's button
+        // now turns up in its kind's panels when the agent is saved.
+        if !self.legacy_panels() {
+            return;
+        }
         let setting_up = self
             .creation_record()
             .is_some_and(|record| !record.finished);

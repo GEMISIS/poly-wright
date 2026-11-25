@@ -215,6 +215,9 @@ impl Proposals {
 impl Service {
     /// What the user asked about a panel proposal: each is their gesture.
     pub(crate) fn proposal_command(self: &Arc<Self>, command: ProposalCommand) {
+        if !self.legacy_panels() {
+            return self.proposals_gone();
+        }
         match command {
             ProposalCommand::Start { words, reworks } => self.start_proposal(&words, reworks),
             ProposalCommand::Open(id) => self.open_proposal(&id),
@@ -224,8 +227,13 @@ impl Service {
         }
     }
 
-    /// Tell the UI every proposal the project keeps.
+    /// Tell the UI every proposal the project keeps. With the proposal
+    /// window retired ([`crate::retired_panels`]) the ones a project kept
+    /// are left where they are, unread, and nothing is listed.
     pub(crate) fn list_proposals(&self) {
+        if !self.legacy_panels() {
+            return;
+        }
         let proposals = self.panels.proposals.all();
         self.emit(Event::Proposal(ProposalEvent::Listed(proposals)));
     }

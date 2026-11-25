@@ -142,7 +142,8 @@ impl Service {
         }
         let failed = !record.failed_agents().is_empty();
         // The offer compares the project with what its jobs saw.
-        let offered = failed && self.store.load_jobs().ok().flatten().is_some();
+        let jobs = || self.store.load_jobs().ok().flatten().is_some();
+        let offered = failed && self.legacy_panels() && jobs();
         let text = invitation(self.panel_buttons(), offered);
         let tone = match offered {
             true => NoticeTone::Warning,

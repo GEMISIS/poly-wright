@@ -260,7 +260,7 @@ areas:
 const STORYBOARD_SPEC: &str = r#"panel_id: storyboard
 title: Storyboard
 description: Pick a beat, write it, board its shots.
-arranged: 3
+arranged: 4
 layout:
   split:
     a:

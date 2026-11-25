@@ -49,7 +49,12 @@ pub(super) use item::make_label;
 /// - 3: a file of rows (CSV, TSV) is a table and a PDF a document to
 ///   read, where each was a plain file; a file's part has an Open button;
 ///   a board's cards drag into another order within a column.
-pub const REVISION: u32 = 3;
+/// - 4: a tile map is painted where it is shown (its cells, and the
+///   things placed on it), and pans and zooms; a picture carries its paint
+///   tools when its piece says `edit`; a picture, a sound or a clip whose
+///   piece says `select` has a part dragged out into a selection of its
+///   own, which the buttons of the agents that make the piece hand over.
+pub const REVISION: u32 = 4;
 
 /// Whether `spec`, a panel compiled from an arrangement, was made by an
 /// older compiler than this one, so compiling its arrangement again would
