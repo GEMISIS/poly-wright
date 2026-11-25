@@ -132,6 +132,10 @@ pub struct Field {
     /// into it is held to, and, for a list of rows
     /// ([`FieldKind::Rows`]), what a row added to it starts by.
     pub schema: Option<Value>,
+    /// The item's field whose value it takes while it is left empty, for
+    /// a column of a list of rows ([`panel_spec::schema::INHERITS_MARK`]):
+    /// a state with no frame rate of its own plays at the sprite's.
+    pub inherits: Option<String>,
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -170,6 +174,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             each: None,
             required: false,
             schema: None,
+            inherits: None,
         })
         .collect()
 }
@@ -230,6 +235,10 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 required: required.contains(&key.as_str()),
+                inherits: property
+                    .get(panel_spec::schema::INHERITS_MARK)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 pointer: at,
             }
         })

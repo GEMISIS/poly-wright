@@ -6,6 +6,10 @@
 //! cargo xtask render PROJECT --out DIR             write the PNGs and listings into DIR
 //! cargo xtask render PROJECT --sizes 1200x800      one window size (or several, with commas)
 //! cargo xtask render PROJECT --panel NAME          one panel only
+//! cargo xtask render PROJECT --item KIND/ID        with that item picked, where a panel
+//!                                                  picks one of its kind
+//! cargo xtask render PROJECT --arranged            each panel kept as an arrangement as
+//!                                                  it compiles now, not as it was saved
 //! ```
 //!
 //! The tool is `tools/render`, a crate outside the workspace with its own
@@ -29,7 +33,10 @@ pub const MANIFEST: &str = "tools/render/Cargo.toml";
 pub const DEFAULT_OUT: &str = "target/render";
 
 /// The flags the tool takes, each with one value.
-pub const VALUE_FLAGS: &[&str] = &["--out", "--sizes", "--panel"];
+pub const VALUE_FLAGS: &[&str] = &["--out", "--sizes", "--panel", "--item"];
+
+/// The flags the tool takes with no value.
+pub const SWITCHES: &[&str] = &["--arranged"];
 
 /// What `cargo xtask render` was asked to draw.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,10 +63,15 @@ impl RenderMode {
                 project = Some(PathBuf::from(arg));
                 continue;
             }
+            if SWITCHES.contains(&arg.as_str()) {
+                mode.flags.push(arg.clone());
+                continue;
+            }
             if !VALUE_FLAGS.contains(&arg.as_str()) {
                 bail!(
-                    "unknown `render` argument `{arg}` (expected {})",
-                    VALUE_FLAGS.join(", ")
+                    "unknown `render` argument `{arg}` (expected {}, {})",
+                    VALUE_FLAGS.join(", "),
+                    SWITCHES.join(", ")
                 );
             }
             let Some(value) = rest.next() else {
@@ -162,6 +174,9 @@ mod tests {
             "shots",
             "--panel",
             "level-maps",
+            "--arranged",
+            "--item",
+            "level/cave",
         ]))
         .unwrap();
         assert_eq!(mode.project, PathBuf::from("hop"));
@@ -176,7 +191,10 @@ mod tests {
                 "--sizes",
                 "1200x800",
                 "--panel",
-                "level-maps"
+                "level-maps",
+                "--arranged",
+                "--item",
+                "level/cave"
             ])[..]
         );
     }

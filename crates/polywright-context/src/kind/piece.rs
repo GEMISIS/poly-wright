@@ -10,7 +10,7 @@
 //! here writes, and none of it looks at the kind's items: whether a piece
 //! that is taken out holds anything is the caller's to ask.
 
-use panel_spec::contract::ContractRef;
+use panel_spec::contract::{self, ContractRef};
 use panel_spec::piece::{self, DataType, Note, Piece, PieceSource};
 use serde_json::{Map, Value, json};
 
@@ -94,8 +94,12 @@ impl KindDef {
                     description: new.description.clone(),
                     purpose: held.and_then(|at| kind.parts[at].purpose.clone()),
                     contract,
-                    spec: match (spec.is_empty(), held) {
-                        (true, Some(at)) => kind.parts[at].spec.clone(),
+                    // Kept in the one form its contract's schema takes,
+                    // however it was written (a map's entities as bare
+                    // names).
+                    spec: match (spec.is_empty(), held, contract) {
+                        (true, Some(at), _) => kind.parts[at].spec.clone(),
+                        (_, _, Some(named)) => contract::tidied(named.contract, spec),
                         _ => spec.clone(),
                     },
                 };

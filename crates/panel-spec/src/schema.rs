@@ -24,7 +24,9 @@
 //!   `x-pattern-hint` says beside a `pattern` what to type, for the person
 //!   typing ([`plain`]);
 //!   `x-unique: "name"` on a list of objects is the one of these a value
-//!   is held to ([`UNIQUE_MARK`]): each element named once.
+//!   is held to ([`UNIQUE_MARK`]): each element named once; `x-spec` and
+//!   `x-inherits` say what a field is to a part's spec ([`SPEC_MARK`],
+//!   [`INHERITS_MARK`]).
 //!
 //! Any other keyword is refused by [`check`], so a schema never silently
 //! means less than it says. `pattern` uses the `regex` crate's syntax,
@@ -69,9 +71,24 @@ pub const ANNOTATIONS: &[&str] = &[
     "x-widget",
     crate::piece::PIECES_MARK,
     UNIQUE_MARK,
+    SPEC_MARK,
+    INHERITS_MARK,
     plain::PATTERN_HINT,
     crate::catalog::PROJECT_FILE_KEY,
 ];
+
+/// What marks a field of a kind as one of a part's spec values, by the
+/// part's slot (`"x-spec": "sprite"`): an item's own frame size, tile
+/// size or width, which the catalog adds to the kind's fields from the
+/// part's contract. A panel shows such a field with its part, never as a
+/// column of a list.
+pub const SPEC_MARK: &str = "x-spec";
+
+/// What marks a column of a list of objects as taking, while a row leaves
+/// it empty, the value of the item's field it names (`"x-inherits":
+/// "fps"`: a state with no frame rate of its own plays at the sprite's).
+/// A form shows that value in the empty cell, dimmed.
+pub const INHERITS_MARK: &str = "x-inherits";
 
 /// What marks a list of objects whose elements are each named once: the
 /// property that names them (`"x-unique": "name"`). Listed with the

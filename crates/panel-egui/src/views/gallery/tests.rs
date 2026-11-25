@@ -287,11 +287,12 @@ fn painted(
 }
 
 #[test]
-fn a_wide_picture_is_drawn_at_its_shape_in_its_square_card() {
+fn a_wide_picture_is_drawn_at_its_shape_in_a_card_no_wider_than_three_to_one() {
     // Live run 14's tile set was a 4646 x 468 strip, not its spec's
     // grid, so the gallery showed the whole sheet as one card, stretched
     // into the square; the canvas's Fit and zoom beside it never
-    // touched it.
+    // touched it. Its card is as wide a strip as a card gets, and the
+    // sheet is whole inside it.
     let texture = egui::TextureId::Managed(7);
     let mut bench = ViewBench::new(ModelSlice::Collection {
         items: vec![crate::tests::contracts::tile_set()],
@@ -306,7 +307,10 @@ fn a_wide_picture_is_drawn_at_its_shape_in_its_square_card() {
     bench.host.sizes.insert(key, [4646, 468]);
     let harness = view_harness(Gallery, bench, size());
     let card = harness.get_by_role_and_label(Role::Button, "Pond").rect();
-    assert!((card.width() - card.height()).abs() < 0.5, "{card:?}");
+    assert!(
+        (card.width() / card.height() - SHAPES[1]).abs() < 0.05,
+        "{card:?}"
+    );
     let drawn = painted(&harness, texture);
     assert!(
         (drawn.width() - card.width()).abs() < 0.5,
@@ -375,9 +379,11 @@ fn each_of_a_slots_pictures_is_drawn_at_its_own_shape() {
         (drawn.height() - card.width() / 2.0).abs() < 0.5,
         "{drawn:?}"
     );
+    // Every card has the first picture's shape; the square one is whole
+    // in it, as tall as the card.
     let drawn = painted(&harness, square);
     assert!((drawn.width() - drawn.height()).abs() < 0.5, "{drawn:?}");
-    assert!((drawn.width() - card.width()).abs() < 0.5, "{drawn:?}");
+    assert!((drawn.height() - card.height()).abs() < 0.5, "{drawn:?}");
     // A cut sheet's tile is square whatever the sheet's shape; an unknown
     // size is taken as square.
     let cell = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(0.125, 1.0));
@@ -466,6 +472,137 @@ fn one_item_s_slot_shows_its_pictures_or_says_none_is_made() {
     loose.parts.clear();
     let harness = view_harness(Gallery, ViewBench::new(of(&loose)), size());
     assert!(harness.query_by_label(NOT_MADE).is_some());
+}
+
+#[test]
+fn a_list_of_items_is_one_card_for_each_item_whatever_its_slot_holds() {
+    use crate::tests::contracts::{SET, SHEET, tile_set};
+    // Live: the Tile Sets list showed the 21 tiles of its one set and
+    // never the set's name; the Characters list showed a hero twice, as
+    // its key pose and its sheet.
+    let texture = egui::TextureId::Managed(3);
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![tile_set()],
+    })
+    .props(json!({"asset": SHEET, "cards": "items"}));
+    let sheet = format!("{SET}@{SHEET}");
+    bench.host.sizes.insert(sheet.clone(), [128, 16]);
+    bench.host.images.insert(sheet, texture);
+    let harness = view_harness(Gallery, bench, size());
+    assert_eq!(harness.query_all_by_role(Role::Button).count(), 1);
+    let card = harness.get_by_role_and_label(Role::Button, "Pond").rect();
+    // The whole sheet, as wide as the card: no bars over and under it
+    // past what a strip that long needs.
+    let drawn = painted(&harness, texture);
+    assert!((drawn.width() - card.width()).abs() < 0.5, "{drawn:?}");
+    assert!((card.width() / card.height() - SHAPES[1]).abs() < 0.05);
+
+    let bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![animated_hero()],
+    })
+    .props(json!({"asset": "sprite_sheet", "caption": "name", "cards": "items"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert_eq!(harness.query_all_by_role(Role::Button).count(), 1);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Hop")
+            .is_some()
+    );
+}
+
+#[test]
+fn cards_take_the_shape_of_their_pictures() {
+    // Live: 16:9 frames and 3:2 portraits sat in square cards, dark bars
+    // over and under each.
+    assert_eq!(card_shape([None, Some(16.0 / 9.0), Some(1.0)]), 16.0 / 9.0);
+    assert_eq!(card_shape([None, None]), 1.0);
+    assert_eq!(card_shape([Some(12.0)]), SHAPES[1]);
+    assert_eq!(card_shape([Some(0.1)]), SHAPES[0]);
+
+    let texture = egui::TextureId::Managed(4);
+    let mut bench = ViewBench::new(brand_collection()).props(json!({"asset": "content"}));
+    bench
+        .host
+        .images
+        .insert("brand_asset/honolulu".into(), texture);
+    bench
+        .host
+        .sizes
+        .insert("brand_asset/honolulu".into(), [1280, 720]);
+    let harness = view_harness(Gallery, bench, size());
+    let card = harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .rect();
+    let drawn = painted(&harness, texture);
+    assert!((drawn.min - card.min).length() < 0.75, "{drawn:?} {card:?}");
+    assert!((drawn.max - card.max).length() < 0.75, "{drawn:?} {card:?}");
+    assert!((card.width() / card.height() - 16.0 / 9.0).abs() < 0.02);
+    // Every card of the gallery has that shape, so its rows are even.
+    let other = harness
+        .get_by_role_and_label(Role::Button, "App icon")
+        .rect();
+    assert_eq!(other.size(), card.size());
+}
+
+/// How many lines the caption `text` was painted on, and whether cut.
+fn caption_rows(harness: &egui_kittest::Harness<'static, ViewBench>, text: &str) -> (usize, bool) {
+    // Its caption is painted after its card, which says the name too.
+    let said = |galley: &egui::Galley| {
+        let shown = galley.text().trim_end_matches('…');
+        !shown.is_empty() && text.starts_with(shown)
+    };
+    let shapes = &harness.output().shapes;
+    let mut found = shapes.iter().filter_map(|clipped| match &clipped.shape {
+        egui::Shape::Text(shape) if said(&shape.galley) => {
+            Some((shape.galley.rows.len(), shape.galley.elided))
+        }
+        _ => None,
+    });
+    found.next_back().unwrap_or_default()
+}
+
+#[test]
+fn a_long_caption_runs_onto_a_second_line_and_reads_whole_on_hover() {
+    // Live: "Coastal lighthouse — approac…" and "ground_inner_bottom_…"
+    // were cut on one line with a second free.
+    let long = "Coastal lighthouse, the approach";
+    let endless = "A name that goes on and on past anything two lines of a card could ever \
+                   hold, however wide the window it is shown in happens to be";
+    let items = vec![
+        crate::tests::item("location", "lighthouse", json!({"name": long})),
+        crate::tests::item("location", "endless", json!({"name": endless})),
+        crate::tests::item("location", "cove", json!({"name": "Cove"})),
+    ];
+    let bench = ViewBench::new(ModelSlice::Collection { items })
+        .props(json!({"caption": "name", "cards": "items"}));
+    let mut harness = view_harness(Gallery, bench, size());
+    assert_eq!(caption_rows(&harness, long), (2, false));
+    assert_eq!(caption_rows(&harness, endless), (2, true));
+    assert_eq!(caption_rows(&harness, "Cove"), (1, false));
+    // The cards stay level: each as high as the two lines need.
+    let top = |name: &str| {
+        harness
+            .get_by_role_and_label(Role::Button, name)
+            .rect()
+            .top()
+    };
+    assert_eq!(top(long), top("Cove"));
+    // The one cut even so says its whole name when pointed at.
+    harness.get_by_role_and_label(Role::Button, endless).hover();
+    harness.run_ok();
+    harness.step();
+    assert!(harness.query_all_by_label(endless).count() >= 1);
+
+    // With no long caption, a card's is one line, as before.
+    let short = vec![crate::tests::item(
+        "location",
+        "cove",
+        json!({"name": "Cove"}),
+    )];
+    let bench =
+        ViewBench::new(ModelSlice::Collection { items: short }).props(json!({"caption": "name"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert_eq!(caption_rows(&harness, "Cove"), (1, false));
 }
 
 /// Where `text` was painted on its own (a tile's words are no label).

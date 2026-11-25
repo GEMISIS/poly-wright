@@ -163,6 +163,23 @@ pub fn number_or_unset(
     .inner
 }
 
+/// `text`, dimmed, in the middle of the empty field `response` drew, while
+/// nobody is typing in it: what holds while it is left empty (a state's
+/// frame rate is its sprite's). Live, a sprite's per-state Fps boxes were
+/// blank, and nothing said they play at the sprite's 8.
+pub fn placeholder(ui: &Ui, response: &Response, text: &str) {
+    if response.has_focus() {
+        return;
+    }
+    ui.painter().text(
+        response.rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::TextStyle::Body.resolve(ui.style()),
+        ui.visuals().weak_text_color(),
+    );
+}
+
 /// The shortest a slider's rail gets to leave its number room.
 pub const MIN_RAIL: f32 = 40.0;
 

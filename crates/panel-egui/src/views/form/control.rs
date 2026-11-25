@@ -109,6 +109,11 @@ pub fn control(
             let slider = field.slider && place == Place::Form;
             let (response, number) = number_control(ui, field, place.label(field), slider, current);
             place.name(ui, &response);
+            // A cell left empty says what it takes instead, when its
+            // table knows ([`Field::hint`] of an inheriting column).
+            if let (Place::Cell(_), Some(held), None) = (place, &field.hint, current.as_f64()) {
+                controls::placeholder(ui, &response, held);
+            }
             // A number nobody set, left alone, is not an edit.
             let number = number?;
             Edit::when(number, response.changed(), settled(&response))

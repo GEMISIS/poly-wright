@@ -282,3 +282,27 @@ fn facts_whose_ignore_rule_cannot_be_written_stay_in_memory_only() {
     );
     assert_eq!(kept.measures(), 1);
 }
+
+#[test]
+fn a_project_only_looked_at_keeps_what_is_measured_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(crate::MARKER_DIR)).unwrap();
+    Kept::only_in_memory(dir.path());
+    let kept = Kept::for_root(Some(dir.path()));
+    let bytes = wav();
+    let sha = sha256_hex(&bytes);
+    assert!(
+        kept.facts(&sha, "audio/wav", reading(&bytes))
+            .unwrap()
+            .is_ok()
+    );
+    // Measured and held, with nothing written under the project.
+    assert_eq!(kept.measures(), 1);
+    assert!(
+        !dir.path()
+            .join(crate::MARKER_DIR)
+            .join(MEASURED_DIR)
+            .exists()
+    );
+    assert!(Arc::ptr_eq(&kept, &Kept::for_root(Some(dir.path()))));
+}

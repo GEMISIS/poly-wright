@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use super::Check;
 use super::resolve::Resolved;
-use crate::catalog::{BUILT_IN_COLUMNS, FieldSort, Names, PART_STATUS_COLUMN};
+use crate::catalog::{BUILT_IN_COLUMNS, FieldSort, Names, PART_LENGTH_COLUMN, PART_STATUS_COLUMN};
 use crate::error::{ErrorCode, PanelError, Where};
 use crate::model::KindInfo;
 use crate::shape::{self, Shape};
@@ -102,11 +102,16 @@ impl Bound<'_> {
     fn check(&self, names: Names, name: &str, place: &str) -> Option<PanelError> {
         match names {
             Names::Field(sort) => self.field(sort, name, place),
-            Names::Column => match name.strip_prefix(PART_STATUS_COLUMN) {
-                Some(slot) => self.part(slot, place, PART_STATUS_COLUMN),
-                None if BUILT_IN_COLUMNS.contains(&name) => None,
-                None => self.field(None, name, place),
-            },
+            Names::Column => {
+                let of_part = [PART_STATUS_COLUMN, PART_LENGTH_COLUMN]
+                    .into_iter()
+                    .find_map(|prefix| Some((name.strip_prefix(prefix)?, prefix)));
+                match of_part {
+                    Some((slot, prefix)) => self.part(slot, place, prefix),
+                    None if BUILT_IN_COLUMNS.contains(&name) => None,
+                    None => self.field(None, name, place),
+                }
+            }
             Names::Part => self.part(name, place, ""),
             Names::Link => {
                 let links: Vec<&str> = self.info.links.keys().map(String::as_str).collect();

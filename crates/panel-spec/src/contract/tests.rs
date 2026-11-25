@@ -1460,3 +1460,62 @@ fn the_contracts_with_a_list_named_once_say_which() {
     assert_eq!(Contract::SpriteAnimation.named_once(), Some("states"));
     assert_eq!(Contract::Image.named_once(), Some("pieces"));
 }
+
+#[test]
+fn a_spec_written_the_short_way_is_read_as_its_schema_takes_it() {
+    // Live: a map's entities as bare names and a tile size as "32x32" were
+    // each refused, and the level's map came back as free-form data.
+    let written = map(json!({
+        "width": "80", "height": 18, "tileset": "tileset",
+        "entities": ["start", {"name": "goal", "description": "The exit."}, 7],
+    }));
+    assert_eq!(
+        Value::Object(tidied(Contract::TileMap, &written)),
+        json!({
+            "width": 80, "height": 18, "tileset": "tileset",
+            "entities": [{"name": "start"}, {"name": "goal", "description": "The exit."}, 7],
+        })
+    );
+    assert!(resolve(Contract::TileMap, &[&written], Need::Kind).is_err());
+    let written = map(json!({
+        "width": "80", "height": 18, "tileset": "tileset", "entities": ["start", "goal"],
+    }));
+    let spec = resolve(Contract::TileMap, &[&written], Need::Kind).unwrap();
+    assert_eq!(spec["entities"][0], json!({"name": "start"}));
+    assert_eq!(spec["width"], json!(80));
+    let sheet = tidied(Contract::TileSheet, &map(json!({"tile_size": "16x16"})));
+    assert_eq!(sheet["tile_size"], json!(16));
+    // What means no one thing is left for the schema to refuse: a size
+    // that isn't square, text that is no number, a list whose elements
+    // need more than a name, a parameter the contract doesn't have.
+    let kept = map(json!({
+        "tile_size": "16x32", "columns": "wide", "tiles": ["grass"], "extra": "1",
+    }));
+    assert_eq!(tidied(Contract::TileSheet, &kept), kept);
+    assert_eq!(
+        tidied(Contract::TileSheet, &map(json!({"columns": "x"})))["columns"],
+        json!("x")
+    );
+    let odd = map(json!({"tile_size": "16xwide"}));
+    assert_eq!(tidied(Contract::TileSheet, &odd), odd);
+    assert!(resolve(Contract::TileSheet, &[&kept], Need::Kind).is_err());
+}
+
+#[test]
+fn every_parameter_of_a_spec_has_its_place_in_a_form() {
+    for contract in ALL {
+        let schema = contract.spec_schema();
+        let mut declared: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut ordered = contract.params().to_vec();
+        declared.sort_unstable();
+        ordered.sort_unstable();
+        assert_eq!(ordered, declared, "{contract:?}");
+    }
+    assert_eq!(Contract::Image.params()[..2], ["width", "height"]);
+    assert_eq!(Contract::SpriteAnimation.params().last(), Some(&"states"));
+}

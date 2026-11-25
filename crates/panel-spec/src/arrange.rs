@@ -39,8 +39,8 @@
 //!   gallery when the kind has a picture, else a table). `show` names the
 //!   pieces a table has as columns (a file's column says whether it is
 //!   made), the first of which captions a gallery's cards and gives a tree
-//!   its paths; left out, a table shows the first few short pieces. `of:
-//!   <kind>` keeps only the selected item of that kind's: the items that
+//!   its paths; left out, a table shows the first few short pieces, and
+//!   how long its sound or clip runs when it has one. `of: <kind>` keeps only the selected item of that kind's: the items that
 //!   point at it by a link of their own (each frame's `beat`), or, when
 //!   they have none, the ones it links to (a beat's `frames`); a new one
 //!   is linked the same way. `via: <piece>` names the link, on whichever
@@ -61,11 +61,15 @@
 //!
 //! One selection for each kind a list or an item names, starting on the
 //! first item. A list picks into its kind's selection when something on
-//! the panel follows it, and carries the kind's New button. An item's
-//! pieces are drawn in order: plain values together in one form, and each
-//! piece that needs a surface of its own (a document, a picture, a sound)
-//! on one, as its component says (the `shown` submodule holds the table).
-//! A tile sheet is a gallery of its own tiles. Those components are the
+//! the panel follows it, and carries the kind's New button; a gallery of
+//! them is one card for each item. An item's pieces are drawn in order:
+//! plain values together in one form, and each piece that needs a surface
+//! of its own (a document, a picture, a sound) on one, as its component
+//! says (the `shown` submodule holds the table). Told no order, an item's
+//! area puts each file's own spec values right under the file and its
+//! documents last (the `compile::item` submodule says why). A tile sheet
+//! is a gallery of its own tiles, and an animated picture its sheet over
+//! its frames played. Those components are the
 //! parts of one area ([`crate::catalog::SECTION`]): a panel draws them as
 //! one column that scrolls together, with the item's name once over it
 //! and each surface under what its piece is called. An agent that makes a
