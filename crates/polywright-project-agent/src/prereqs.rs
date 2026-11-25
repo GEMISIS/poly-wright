@@ -216,11 +216,13 @@ impl Service {
         args: &DispatchArgs,
         made: &[Made],
     ) -> Option<(ItemKey, Option<String>, Vec<Missing>)> {
-        let agent = self.project_specialist(&args.specialist)?;
+        // The project's own agents, saved whole or hooked up ([`crate::run`]).
+        let agents = self.makers();
+        let agent = agents.iter().find(|agent| agent.id == args.specialist)?;
+        let agent = agent.clone();
         let plan = crate::items::plan(&agent, args).ok()?;
         let record = self.item(plan.target.as_ref()?).ok().flatten()?;
         let (catalog, _) = self.kinds().ok()?;
-        let agents = self.project_specialists();
         let item = |key: &ItemKey| self.item(key).ok().flatten();
         let items = |kind: &KindId| self.store.load_items(kind).unwrap_or_default();
         let model = Model {

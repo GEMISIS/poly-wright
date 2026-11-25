@@ -5,6 +5,11 @@
 //! that declared `accepts_messages = false`, or a run that has finished,
 //! refuses it with a `CONFLICT`, which does not say which of the two; the
 //! run's status does, so it is read to tell the user plainly.
+//!
+//! `continueRun` is how a finished run is told something: it goes back to
+//! the stage its blueprint continues at (its entry stage, unless it says
+//! otherwise) with what its regions kept, and what it hands back from
+//! there is a new segment's ([`continue_run`]).
 
 use std::time::Duration;
 
@@ -20,6 +25,12 @@ use crate::ops::StatusOnly;
 /// Send a message to a run that is going.
 pub const SEND: &str = "mutation PolywrightMessage($request: SendMessageRequest!) {
   sendMessage(request: $request) { run { id status } }
+}";
+
+/// Continue a finished run with a new message: it goes back to work as a
+/// new segment, with an answer and files of its own.
+pub const CONTINUE: &str = "mutation PolywrightContinue($request: ContinueRunRequest!) {
+  continueRun(request: $request) { segment run { id status } }
 }";
 
 /// A run's status, alone: what a refused message is read against.
@@ -79,6 +90,28 @@ pub async fn send(
         }
         Err(error) => Err(backend_error(error)),
     }
+}
+
+/// Continue the finished run `run` with `text`, delivered to its context
+/// region `region` when one is named and as a message otherwise. Leviath
+/// answers once the step that reopened the run is kept, so the run is
+/// going again when this returns. A run that has not finished, a run below
+/// another, and one already being continued are refused
+/// ([`BackendError::Rejected`]).
+pub async fn continue_run(
+    client: &Client,
+    run: &str,
+    text: &str,
+    region: Option<&str>,
+    timeout: Duration,
+) -> Result<(), BackendError> {
+    let mut request = json!({ "runId": run, "text": text });
+    if let Some(region) = region {
+        request["region"] = json!({ "name": region });
+    }
+    let variables = json!({ "request": request });
+    let continued = client.request(CONTINUE, variables, timeout).await;
+    continued.map(drop).map_err(backend_error)
 }
 
 /// Why the run `run` refused a message: a run still going was refused by

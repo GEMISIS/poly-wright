@@ -283,6 +283,43 @@ async fn following_again_replaces_the_sink() {
 }
 
 #[tokio::test]
+async fn a_continued_run_is_recorded_and_followed_and_a_refused_one_is_not() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let task = TaskId("task_1".to_string());
+    let (sink, seen) = task_sink();
+    let told = ("make it 64 by 64".to_string(), Some("note".to_string()));
+    backend
+        .continue_run(task.clone(), "run_1".to_string(), told, sink)
+        .await
+        .unwrap();
+    assert_eq!(
+        backend.calls(),
+        vec![FakeBackendCall::Continue {
+            task: task.clone(),
+            run_id: "run_1".to_string(),
+            text: "make it 64 by 64".to_string(),
+            region: Some("note".to_string()),
+        }]
+    );
+    assert!(backend.emit(&task, finished("task_1")));
+    assert_eq!(seen.take(), vec![finished("task_1")]);
+
+    // A run Leviath won't continue is followed by nobody.
+    let refusal = BackendError::Rejected("the run has not finished".to_string());
+    backend.on_continue_run(Err(refusal.clone()));
+    let other = TaskId("task_2".to_string());
+    let (sink, _) = task_sink();
+    let told = ("again".to_string(), None);
+    assert_eq!(
+        backend
+            .continue_run(other.clone(), "run_2".to_string(), told, sink)
+            .await,
+        Err(refusal)
+    );
+    assert!(!backend.emit(&other, finished("task_2")));
+}
+
+#[tokio::test]
 async fn emit_to_a_task_that_never_started_reports_false() {
     let backend = FakeBackend::new(ready(), vec![]);
     assert!(!backend.emit(&TaskId("task_never".to_string()), finished("task_never")));

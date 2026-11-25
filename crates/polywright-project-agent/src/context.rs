@@ -82,7 +82,8 @@ pub(crate) fn request(
         manifest.as_ref().map(|manifest| &manifest.preferences),
         &settings,
     );
-    let mine = service.project_specialists();
+    // Its own agents, saved whole or hooked up to an installed blueprint.
+    let mine = service.makers();
     let history = history(records);
     let routed = Routed::of(&history);
     // Most stable first, in the order they are sent: the provider caches

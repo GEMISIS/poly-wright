@@ -32,8 +32,10 @@ impl Service {
             Begin::Start(request) => {
                 // A built-in's blueprint first: installed, asked about or
                 // kept, which may name it on the request.
-                // An installed agent's, by its name.
+                // An installed agent's, by its name; a hooked-up agent's
+                // blueprint the same way, a block's settled like a built-in's.
                 let request = self.name_installed(task, *request);
+                let request = self.name_hooked(task, request);
                 let resolved = self.resolve_blueprint(task, request);
                 self.set_resolving(task, false);
                 match resolved {
@@ -54,6 +56,20 @@ impl Service {
                 match self.runtime.block_on(followed) {
                     Ok(()) => Begun::Running,
                     Err(error) => Begun::Unfollowed(error.to_string()),
+                }
+            }
+            // A run Leviath won't take up again ends as it stood: its task
+            // failed, saying what its landing found and why it went no
+            // further.
+            Begin::Continue(told) => {
+                let crate::run::shortfall::Told { run, text, region } = *told;
+                let said = (text, region);
+                let continued = self.backend.continue_run(task.clone(), run, said, sink);
+                match self.runtime.block_on(continued) {
+                    Ok(()) => Begun::Running,
+                    Err(error) => {
+                        Begun::Ended(failed(crate::run::shortfall::not_continued(&error)))
+                    }
                 }
             }
             Begin::Orphaned => Begun::Ended(failed(ORPHANED.to_string())),

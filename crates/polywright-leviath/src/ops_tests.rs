@@ -54,6 +54,7 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("answered by", crate::inspect::ANSWERED_BY),
         ("last try", crate::inspect::LAST_TRY),
         ("send message", crate::messages::SEND),
+        ("continue run", crate::messages::CONTINUE),
         ("run status", crate::messages::STATUS),
         ("progress", crate::messages::PROGRESS),
         ("tree", crate::agents::TREE),

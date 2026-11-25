@@ -687,9 +687,13 @@ impl Service {
     /// Whether a run of the agent `id` spends money on what it makes: a
     /// project agent with a stage that makes media. The media editor always
     /// does, and its dispatch asks so itself ([`Service::dispatch_edit`]).
+    /// A hooked-up agent does when its output lands on a file piece: a
+    /// block makes that file with a model ([`crate::run`]).
     pub(crate) fn spends(&self, id: &str) -> bool {
         let Some(specialist) = self.project_specialist(id) else {
-            return false;
+            return self
+                .maker(id)
+                .is_some_and(|hooked| !hooked.produces.is_empty());
         };
         let registry = leviath_core::mime::MimeRegistry::builtin();
         repair::stage_needs(&specialist.graph, &registry)

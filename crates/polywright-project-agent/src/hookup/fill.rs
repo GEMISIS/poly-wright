@@ -13,6 +13,9 @@
 //! - A piece of the items a link to many gives is a list in the linked
 //!   items' order: those that say where they come (their `order` field)
 //!   first, by it, then the others as the item links them.
+//! - A piece of the items that link to the picked one (`beat<frame.image`)
+//!   is a list in those items' order: those that say where they come
+//!   first, by it, then the others by id.
 //! - A slot of many files gives them in the order the item's record lists
 //!   them.
 //!
@@ -42,7 +45,7 @@ use polywright_context::query::ORDER_FIELD;
 use polywright_core::MARKER_DIR;
 use polywright_core::hookup::{Hookup, InputValue, PieceRef};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
-use polywright_core::kind::KindCatalog;
+use polywright_core::kind::{KindCatalog, KindId};
 use serde_json::Value;
 
 use super::check::resolve;
@@ -261,6 +264,12 @@ fn conventional(
         ("note", InputKind::Text) => said(asked.note),
         ("focus", InputKind::Text) => said(asked.focus),
         ("spec", InputKind::Record) => spec(hookup, shape, catalog, item),
+        ("spec", InputKind::Text) => {
+            let record = spec(hookup, shape, catalog, item)?;
+            // A record of text and plain values always writes as JSON.
+            let written = serde_json::to_string_pretty(&record).unwrap_or_default();
+            Some(InputValue::Text(written))
+        }
         _ => None,
     }
 }
@@ -335,6 +344,16 @@ fn placed(item: &ItemRecord) -> Option<f64> {
     item.fields.get(ORDER_FIELD).and_then(Value::as_f64)
 }
 
+/// Put `items` in their order: those that say where they come first, by
+/// it, then the others as they stand.
+fn in_order(items: &mut [ItemRecord]) {
+    items.sort_by(|a, b| {
+        let (a, b) = (placed(a), placed(b));
+        let unplaced = a.is_none().cmp(&b.is_none());
+        unplaced.then(a.unwrap_or(0.0).total_cmp(&b.unwrap_or(0.0)))
+    });
+}
+
 /// The reading of one item's pieces, with what it gathers on the way.
 struct Filler<'a> {
     project: Project<'a>,
@@ -356,9 +375,10 @@ impl Filler<'_> {
         found: &Found,
         item: &ItemRecord,
     ) -> Option<InputValue> {
-        let sources = match &at.link {
-            Some(link) => self.linked(item, link),
-            None => vec![item.clone()],
+        let sources = match (&found.back, &at.link) {
+            (Some((from, link)), _) => self.linking(item, from, link),
+            (None, Some(link)) => self.linked(item, link),
+            (None, None) => vec![item.clone()],
         };
         let piece = &found.piece;
         let InputKind::List(each) = &input.kind else {
@@ -390,11 +410,30 @@ impl Filler<'_> {
                 Err(error) => self.problems.push(unread(&key, &error)),
             }
         }
-        found.sort_by(|a, b| {
-            let (a, b) = (placed(a), placed(b));
-            let unplaced = a.is_none().cmp(&b.is_none());
-            unplaced.then(a.unwrap_or(0.0).total_cmp(&b.unwrap_or(0.0)))
-        });
+        in_order(&mut found);
+        found
+    }
+
+    /// The `from` items that link to `item` through their link `link`, in
+    /// their order: those that say where they come first, by it, then the
+    /// others by id. One that was merged away is passed over.
+    fn linking(&mut self, item: &ItemRecord, from: &KindId, link: &str) -> Vec<ItemRecord> {
+        let key = item.key();
+        let mut found = match self.project.store.load_items(from) {
+            Ok(items) => items,
+            Err(error) => {
+                let problem = format!("PolyWright couldn't read the `{from}` items: {error}");
+                self.problems.push(problem);
+                Vec::new()
+            }
+        };
+        let leads = |other: &ItemRecord| {
+            let mut links = other.refs.iter();
+            links.any(|to| to.name == link && to.key() == key)
+        };
+        found.retain(|other| other.tombstone.is_none() && leads(other));
+        found.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+        in_order(&mut found);
         found
     }
 

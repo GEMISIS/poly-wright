@@ -198,6 +198,10 @@ pub struct TaskLanding {
     /// tied to the task's copy (build/…)."; `None` when none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<String>,
+    /// The hookup its run was started with, for a task of an agent that is
+    /// a hookup of an installed blueprint; `None` for every other task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hookup: Option<crate::hookup::HookedRun>,
 }
 
 /// The one picture, sound or video a media editor's task changes in place.
@@ -1209,6 +1213,13 @@ mod tests {
                 handed: None,
             }),
             left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
+            hookup: Some(crate::hookup::HookedRun {
+                agent: "frame-artist".to_string(),
+                blueprint: "polywright-make-image".to_string(),
+                outputs: [("image".to_string(), "frame".to_string())].into(),
+                note_region: Some("note".to_string()),
+                continued: 1,
+            }),
             floor: None,
         });
         record.resolves = Some(TaskId("task_0".to_string()));
