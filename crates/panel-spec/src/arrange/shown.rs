@@ -47,6 +47,18 @@ pub(super) struct Surface {
     pub takes: Takes,
     /// The packs it carries.
     pub packs: &'static [&'static str],
+    /// A view of the same file drawn over it, with its packs, when the
+    /// piece is two things to look at: an animated picture's raw sheet
+    /// over its playback.
+    pub over: Option<(&'static str, &'static [&'static str])>,
+}
+
+impl Surface {
+    /// Whether it shows text someone writes at length: a document or a
+    /// diagram, of a text field.
+    pub(super) fn is_document(self) -> bool {
+        matches!(self.takes, Takes::TextField | Takes::TextValue)
+    }
 }
 
 /// How a piece is drawn.
@@ -63,6 +75,7 @@ const DOC: Surface = Surface {
     view: "view.text_doc",
     takes: Takes::TextField,
     packs: &["ctl.text_edit"],
+    over: None,
 };
 
 /// A diagram drawn from a text field.
@@ -70,6 +83,7 @@ const DIAGRAM: Surface = Surface {
     view: "view.diagram",
     takes: Takes::TextValue,
     packs: &["ctl.navigate"],
+    over: None,
 };
 
 /// A picture.
@@ -77,13 +91,17 @@ const IMAGE: Surface = Surface {
     view: "view.image_canvas",
     takes: Takes::File,
     packs: &["ctl.navigate"],
+    over: None,
 };
 
-/// A picture's frames, played.
+/// A picture's frames: the sheet as it is, its cells outlined, over the
+/// frames played with a tab for each state. A pick in one shows in the
+/// other.
 const FRAMES: Surface = Surface {
     view: "view.animation",
     takes: Takes::File,
     packs: &["ctl.transport"],
+    over: Some(("view.image_canvas", &["ctl.navigate"])),
 };
 
 /// One item's tile sheet, as its tiles.
@@ -91,6 +109,7 @@ const TILES: Surface = Surface {
     view: "view.gallery",
     takes: Takes::File,
     packs: &[],
+    over: None,
 };
 
 /// A file of any type: what it is, and its first lines when it is text.
@@ -98,6 +117,7 @@ const FILE: Surface = Surface {
     view: "view.file",
     takes: Takes::NamedFile,
     packs: &[],
+    over: None,
 };
 
 /// A tile map.
@@ -105,6 +125,7 @@ const GRID: Surface = Surface {
     view: "view.tile_grid",
     takes: Takes::MapFile,
     packs: &[],
+    over: None,
 };
 
 /// A sound.
@@ -112,6 +133,7 @@ const AUDIO: Surface = Surface {
     view: "view.audio",
     takes: Takes::File,
     packs: &["ctl.transport"],
+    over: None,
 };
 
 /// A video.
@@ -119,6 +141,7 @@ const VIDEO: Surface = Surface {
     view: "view.video",
     takes: Takes::File,
     packs: &["ctl.transport"],
+    over: None,
 };
 
 /// A 3D model.
@@ -126,6 +149,7 @@ const MODEL: Surface = Surface {
     view: "view.model3d",
     takes: Takes::File,
     packs: &[],
+    over: None,
 };
 
 /// Every component a piece may choose, with what draws it.
@@ -180,6 +204,15 @@ pub(super) fn first_type(accepts: &[String]) -> &str {
 pub(super) fn is_picture(piece: &Piece) -> bool {
     match &piece.data {
         DataType::File { accepts, .. } => family(first_type(accepts)) == "image",
+        _ => false,
+    }
+}
+
+/// Whether `piece` holds a sound or a clip: a file whose slot says an
+/// audio or a video type first, which runs for a length.
+pub(super) fn is_timed(piece: &Piece) -> bool {
+    match &piece.data {
+        DataType::File { accepts, .. } => ["audio", "video"].contains(&family(first_type(accepts))),
         _ => false,
     }
 }

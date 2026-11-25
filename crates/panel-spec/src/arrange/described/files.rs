@@ -9,7 +9,7 @@ pub(super) const ENTRIES: [ComponentInfo; 8] = [
     ComponentInfo {
         id: "image.frames",
         group: Group::Piece,
-        shows: "A picture cut into frames, played.",
+        shows: "A picture cut into frames: its sheet as it is, over the frames played.",
         takes: &[Takes::Contract("sprite_animation")],
         use_for: "A picture that moves: a sprite sheet, an animation's frames.",
         not_for: "A single still picture (image).",

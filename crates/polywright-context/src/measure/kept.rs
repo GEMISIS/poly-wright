@@ -186,23 +186,41 @@ fn file_name((sha256, mime): &Key) -> String {
     format!("{sha256}.{mime}.json")
 }
 
+/// What each project keeps, by its root, for every reader of it in the
+/// process.
+static SHARED: OnceLock<Mutex<HashMap<PathBuf, Arc<Kept>>>> = OnceLock::new();
+
+/// [`SHARED`], locked.
+fn shared() -> MutexGuard<'static, HashMap<PathBuf, Arc<Kept>>> {
+    SHARED
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Kept {
     /// What the project at `root` keeps, shared by every reader of it in
     /// the process; one of its own, in memory only, for a project not on
     /// disk.
     pub fn for_root(root: Option<&Path>) -> Arc<Self> {
-        static SHARED: OnceLock<Mutex<HashMap<PathBuf, Arc<Kept>>>> = OnceLock::new();
         let Some(root) = root else {
             return Arc::default();
         };
-        let mut shared = SHARED
-            .get_or_init(Mutex::default)
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut shared = shared();
         let kept = shared
             .entry(root.to_path_buf())
             .or_insert_with(|| Arc::new(Self::on_disk(root)));
         Arc::clone(kept)
+    }
+
+    /// Have every reader of the project at `root` in this process keep
+    /// what it measures in memory alone, from now on: nothing is written
+    /// to the project's `.polywright/`, and nothing kept there is read.
+    /// For a tool that only looks at a project (the panel renderer), which
+    /// must leave it as it found it: drawing a live run's project for an
+    /// audit wrote a `local/measured-v1/` file into it for each sound.
+    pub fn only_in_memory(root: &Path) {
+        shared().insert(root.to_path_buf(), Arc::default());
     }
 
     /// A new one for the project at `root`, keeping what took decoding in

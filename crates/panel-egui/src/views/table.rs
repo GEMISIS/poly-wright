@@ -6,9 +6,12 @@
 //! first few short fields of the kind's schema, else of the items' own
 //! values. A column named
 //! `part_status:<slot>` shows whether that file is "made" or "not made
-//! yet". The selected rows are highlighted; a click is reported (a
+//! yet", one named `part_length:<slot>` how long its sound or clip runs, and
+//! one named for a link the names of the items linked. The selected rows are highlighted; a click is reported (a
 //! `ctl.select` or `ctl.navigate` turns it into a selection), a header
 //! click sorts, and with `ctl.arrange` a row drags to a new place.
+
+use std::collections::BTreeMap;
 
 use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::catalog::{BUILT_IN_COLUMNS, LEAD_COLUMN};
@@ -59,6 +62,13 @@ pub const AUTO_COLUMNS: usize = 5;
 pub const SORT_MARKS: [&str; 2] = [" ^", " v"];
 /// The prefix of a column that shows a file's status.
 pub const PART_STATUS: &str = panel_spec::catalog::PART_STATUS_COLUMN;
+/// The prefix of a column that shows how long a file's sound or clip
+/// runs.
+pub const PART_LENGTH: &str = panel_spec::catalog::PART_LENGTH_COLUMN;
+/// How many rows a column is asked about beyond their own values (the
+/// names of what they link to, how long their files run): the ones a
+/// table measures its columns by.
+pub const ASKED_ROWS: usize = 200;
 
 /// `view.table`.
 pub struct Table;
@@ -92,6 +102,62 @@ pub struct Column {
     /// what is shown, never the built-in column of the same name (a
     /// track's `key` is its musical key, not the item's).
     pub own: bool,
+    /// What it says of a row that the row's own values don't, by the
+    /// row's key ([`with_said`]): a link's column the names of the items
+    /// linked, a length column how long the file runs.
+    pub said: BTreeMap<String, String>,
+}
+
+/// How long `ms` is, as a list says it: `0:31`, `12:05`, `1:02:03`.
+pub fn length_text(ms: u64) -> String {
+    let seconds = (ms + 500) / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, (seconds / 60) % 60, seconds % 60);
+    match hours {
+        0 => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}
+
+/// `columns` with what each says of `items` beyond their own values
+/// ([`Column::said`]), asked of the host for the first [`ASKED_ROWS`]:
+///
+/// - a column named for one of the items' links says the names of the
+///   items linked, as the form's picker calls them (live, a level's
+///   Tileset and Music columns were blank: a link is no field);
+/// - a `part_length:<slot>` column says how long the slot's sound or clip
+///   runs, once the host has measured it.
+pub fn with_said(columns: Vec<Column>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
+    let mut picks: BTreeMap<String, std::sync::Arc<Vec<panel_spec::Pick>>> = BTreeMap::new();
+    let mut called = |key: &String| {
+        let (kind, id) = key.split_once('/').unwrap_or(("", key));
+        let known = picks
+            .entry(kind.to_owned())
+            .or_insert_with(|| cx.host.pickable(kind, &serde_json::Map::new()));
+        let pick = known.iter().find(|pick| pick.key == *key);
+        pick.map_or_else(|| id.to_owned(), |pick| pick.label.clone())
+    };
+    columns
+        .into_iter()
+        .map(|mut column| {
+            for item in items.iter().take(ASKED_ROWS) {
+                let length = column.spec.strip_prefix(PART_LENGTH);
+                let text = match (length, item.refs.get(&column.spec)) {
+                    (Some(slot), _) => cx.host.duration_ms(&item.key, slot).map(length_text),
+                    (None, Some(keys)) if !item.fields.contains_key(&column.spec) => {
+                        let names: Vec<String> = keys.iter().map(&mut called).collect();
+                        Some(names.join(", "))
+                    }
+                    _ => None,
+                };
+                column
+                    .said
+                    .extend(text.map(|text| (item.key.clone(), text)));
+            }
+            // A length reads as a number does: narrow, its digits in line.
+            column.numeric |= column.spec.starts_with(PART_LENGTH);
+            column
+        })
+        .collect()
 }
 
 /// The units a count of bytes is read in, smallest first.
@@ -244,9 +310,13 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
     let columns: Vec<Column> = specs
         .into_iter()
         .map(|spec| Column {
-            header: match spec.strip_prefix(PART_STATUS) {
-                Some(slot) => format!("{} status", humanize(slot)),
-                None => humanize(&spec),
+            header: match (
+                spec.strip_prefix(PART_STATUS),
+                spec.strip_prefix(PART_LENGTH),
+            ) {
+                (Some(slot), _) => format!("{} status", humanize(slot)),
+                (None, Some(_)) => "Length".to_owned(),
+                (None, None) => humanize(&spec),
             },
             spec,
             unit: None,
@@ -256,6 +326,7 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             default: None,
             lead: false,
             own: false,
+            said: BTreeMap::new(),
         })
         .collect();
     let columns = columns
@@ -267,10 +338,11 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
         })
         .collect();
     let schema = kind_of(cx, items).and_then(|kind| cx.host.kind_schema(kind));
-    with_sizes(
+    let columns = with_sizes(
         with_numbers(with_units(columns, schema.as_ref()), items),
         items,
-    )
+    );
+    with_said(columns, cx, items)
 }
 
 /// Whether the binding lists `core` items, or a kind extending it.
@@ -335,6 +407,9 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem], files: bool) -> Vec<String> {
 /// What `column` shows for `item`, a file's name as its path when the
 /// column's rows are files or the item is one.
 fn cell_of(item: &SliceItem, column: &Column) -> String {
+    if let Some(said) = column.said.get(&item.key) {
+        return said.clone();
+    }
     let file = column.files || item.kind == FILE_KIND;
     let own = column.own && BUILT_IN_COLUMNS[..2].contains(&column.spec.as_str());
     let text = match (item.fields.get(&column.spec), &column.default) {

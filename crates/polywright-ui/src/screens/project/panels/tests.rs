@@ -116,11 +116,14 @@ fn panels_take_the_shell_s_palette_in_either_appearance() {
 #[test]
 fn small_pictures_stay_crisp_and_large_ones_smooth() {
     use eframe::egui::TextureFilter;
-    let sprite = host::picture_options(32, 32);
+    let sprite = host::picture_options(32, 32, false);
     assert_eq!(sprite.magnification, TextureFilter::Nearest);
     assert_eq!(sprite.minification, TextureFilter::Linear);
-    let photo = host::picture_options(480, 300);
+    let photo = host::picture_options(480, 300, false);
     assert_eq!(photo.magnification, TextureFilter::Linear);
+    // What its part's spec calls pixel art is, whatever its size.
+    let reference = host::picture_options(480, 300, true);
+    assert_eq!(reference.magnification, TextureFilter::Nearest);
 }
 
 #[test]

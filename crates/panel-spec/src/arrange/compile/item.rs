@@ -11,8 +11,26 @@
 //! ([`SECTION_LABEL`]).
 //!
 //! An agent that makes a piece gets a button on that piece's component,
-//! which says what it does (`Generate picture`, `Write summary`) and, on
-//! hover, who does it.
+//! which says what it does (`Generate picture`, `Generate sprite sheet`,
+//! `Write summary`) and, on hover, who does it.
+//!
+//! # The order, when the arrangement names none
+//!
+//! Told which pieces to show, an area shows them as listed. Told none, it
+//! shows them all in the kind's order, but for two things ([`arranged`]):
+//!
+//! - **A value of a file's spec follows its file.** An item's own frame
+//!   size, tile size or width is a field of the kind
+//!   ([`Piece::tunes`]), and among the kind's fields it read as the
+//!   item's: a character's `Width 256` stood under its 16 x 16 sprite,
+//!   and was its reference picture's. Each file's values are a form right
+//!   under it, in the order its contract gives them
+//!   ([`Contract::params`]): a width beside its height, a sprite's states
+//!   last.
+//! - **Text written at length comes last.** A document is as tall as what
+//!   is written in it: a beat's screenplay stood over its clip, which was
+//!   900 points down. Its plain values, its pictures, sounds and clips
+//!   come first; its documents follow.
 
 use serde_json::{Map, json};
 
@@ -20,9 +38,11 @@ use super::super::shown::{self, Draw, Surface, Takes};
 use super::super::{Area, ArrangeAgent, ArrangeKind};
 use super::{Build, ITEM_VIEWS, MAIN_SHARE, Node, called_by, named_by, pack, share, words};
 use crate::binding::{Binding, ItemRef, Source};
+use crate::catalog::Catalog;
 use crate::catalog::{
     SECTION, SECTION_FIRST, SECTION_HEADED, SECTION_LABEL, SECTION_NEXT, SECTION_TITLE,
 };
+use crate::contract::Contract;
 use crate::piece::{DataType, Piece};
 use crate::pointer;
 use crate::spec::{ComponentInstance, Direction, Layout, PackRef};
@@ -40,6 +60,69 @@ const GENERATED: [(&str, &str); 4] = [
     ("model", "3D model"),
 ];
 
+/// What a button that makes a file says it makes, by the contract its
+/// file holds to, when that says more than its type does: a character's
+/// sprite and its reference are both pictures, and both buttons said
+/// `Generate picture`.
+const CONTRACTED: [(Contract, &str); 3] = [
+    (Contract::SpriteAnimation, "sprite sheet"),
+    (Contract::TileSheet, "tile set"),
+    (Contract::TileMap, "map"),
+];
+
+/// What the part of an animated picture that shows its sheet is named
+/// after, beside the one that plays it.
+const SHEET: &str = "sheet";
+
+/// The contract the file piece `piece` holds to, when it names one.
+fn contract_of(piece: &Piece) -> Option<Contract> {
+    match &piece.data {
+        DataType::File { contract, .. } => {
+            Contract::from_id(contract.as_deref()?.split('@').next().unwrap_or_default())
+        }
+        _ => None,
+    }
+}
+
+/// The pieces of `kind` in the order an item's area shows them when the
+/// arrangement names none. See the module docs.
+fn arranged<'a>(kind: &'a ArrangeKind, catalog: &Catalog) -> Vec<&'a Piece> {
+    // The file a piece tunes, when the kind has it.
+    let tuned = |piece: &Piece| {
+        let file = kind.piece(piece.tunes.as_deref()?)?;
+        matches!(file.data, DataType::File { .. }).then_some(file)
+    };
+    let written = |piece: &&Piece| match shown::draw(piece, catalog) {
+        Draw::Surface(surface) => surface.is_document(),
+        Draw::Form => false,
+    };
+    let own = kind.pieces.iter().filter(|piece| tuned(piece).is_none());
+    let (documents, others): (Vec<&Piece>, Vec<&Piece>) = own.partition(written);
+    let mut order = Vec::with_capacity(kind.pieces.len());
+    for piece in others.into_iter().chain(documents) {
+        order.push(piece);
+        let params = contract_of(piece).map_or(&[][..], Contract::params);
+        // A value's parameter is its field's name, or that with its
+        // file's name before it when two files share the name.
+        let place = |value: &&Piece| {
+            let own = format!("{}_", piece.name);
+            let param = value.name.strip_prefix(&own).unwrap_or(&value.name);
+            let at = |name: &str| params.iter().position(|known| *known == name);
+            at(&value.name)
+                .or_else(|| at(param))
+                .unwrap_or(params.len())
+        };
+        let mut values: Vec<&Piece> = kind
+            .pieces
+            .iter()
+            .filter(|value| tuned(value).is_some_and(|file| file.name == piece.name))
+            .collect();
+        values.sort_by_key(place);
+        order.extend(values);
+    }
+    order
+}
+
 /// One part of an item's area before it is placed: its component, the
 /// name its slot is made from, and the fields it shows when it is a form.
 struct Part {
@@ -52,18 +135,26 @@ struct Part {
     fields: Option<Vec<String>>,
 }
 
-/// What the button of an agent that makes `piece` says: `Generate` what a
-/// picture, sound, video or 3D model file is, `Write` a text, `Make`
-/// anything else.
+/// What the button of an agent that makes `piece` says: `Generate` what
+/// its file is, by its contract when that says more than its type (a
+/// sprite sheet, a tile set, a map), else by its type (a picture, sound,
+/// video or 3D model); `Write` a text, `Make` anything else.
 pub(in crate::arrange) fn make_label(piece: &Piece) -> String {
     let what = words(&piece.label);
     match &piece.data {
         DataType::File { accepts, .. } => {
             let family = shown::first_type(accepts).split('/').next();
-            let made = GENERATED
+            let held = contract_of(piece);
+            let contracted = CONTRACTED
                 .iter()
-                .find(|(known, _)| Some(*known) == family)
+                .find(|(known, _)| Some(*known) == held)
                 .map(|(_, made)| *made);
+            let made = contracted.or_else(|| {
+                GENERATED
+                    .iter()
+                    .find(|(known, _)| Some(*known) == family)
+                    .map(|(_, made)| *made)
+            });
             match (made, family) {
                 (Some(made), _) => format!("Generate {made}"),
                 (None, Some("text")) => format!("Write {what}"),
@@ -85,7 +176,7 @@ impl Build<'_> {
         let kind = kind?;
         let shown = match area.show.is_some() {
             true => self.pieces(kind, area, at),
-            false => kind.pieces.iter().collect(),
+            false => arranged(kind, &self.catalog),
         };
         if self.problems.len() > before {
             return None;
@@ -106,7 +197,7 @@ impl Build<'_> {
                 Draw::Surface(surface) => {
                     let group = open.take();
                     parts.extend(group.map(|group| Self::form(form, &selection, &item, group)));
-                    parts.push(self.surface(surface, &selection, piece, buttons));
+                    parts.extend(self.surface(surface, &selection, piece, buttons));
                 }
             }
         }
@@ -173,14 +264,16 @@ impl Build<'_> {
     }
 
     /// `piece` of the picked item on `surface`, with the `buttons` of the
-    /// agents that make it.
+    /// agents that make it: one part, or two when the surface has a view
+    /// of the same file over it ([`Surface::over`]), the first under what
+    /// the piece is called and the buttons on the last.
     fn surface(
         &self,
         surface: Surface,
         selection: &str,
         piece: &Piece,
         buttons: Vec<PackRef>,
-    ) -> Part {
+    ) -> Vec<Part> {
         let picked = ItemRef::Selection(selection.to_owned());
         let name = json!(piece.name);
         let mut bind = Binding::new(Source::Item(picked.clone()));
@@ -211,10 +304,27 @@ impl Build<'_> {
                 };
             }
         }
-        if captioned {
-            // A file told another name is called that.
-            let said = props.get("label").cloned();
-            let said = said.unwrap_or_else(|| json!(piece.label));
+        // A file told another name is called that.
+        let said = props.get("label").cloned();
+        let said = said.unwrap_or_else(|| json!(piece.label));
+        // The view over it is the same file: it stands under the piece's
+        // name, and what follows needs none.
+        let over = surface.over.map(|(view, packs)| {
+            let mut props = Map::new();
+            props.insert(SECTION_LABEL.to_owned(), said.clone());
+            Part {
+                component: ComponentInstance {
+                    slot: None,
+                    component: Some(view.to_owned()),
+                    bind: Some(bind.clone()),
+                    props,
+                    controllers: packs.iter().map(|id| PackRef::new(*id)).collect(),
+                },
+                name: format!("{selection}_{}_{SHEET}", piece.name),
+                fields: None,
+            }
+        });
+        if captioned && over.is_none() {
             props.insert(SECTION_LABEL.to_owned(), said);
         }
         let mut controllers: Vec<PackRef> = surface
@@ -223,7 +333,7 @@ impl Build<'_> {
             .map(|id| pack(id, [("field", told.clone())]))
             .collect();
         controllers.extend(buttons);
-        Part {
+        let main = Part {
             component: ComponentInstance {
                 slot: None,
                 component: Some(surface.view.to_owned()),
@@ -233,7 +343,8 @@ impl Build<'_> {
             },
             name: format!("{selection}_{}", piece.name),
             fields: None,
-        }
+        };
+        over.into_iter().chain([main]).collect()
     }
 
     /// `component` in a slot of its own named `name`: its place in a

@@ -171,10 +171,14 @@ fn weight(column: &Field) -> f32 {
 /// the buttons ([`ACTIONS`]) after. Each gets its least, then what its
 /// values `want` beyond it (the longest look, not the shortest name: at
 /// 960 points a tile's look was cut off while its name had room to
-/// spare), all of it when there is room, else each a share by how much it
-/// wants; what is still over is shared by weight. With no room for their
-/// least, they keep it and the table scrolls sideways (the second value),
-/// so a narrow pane still reads.
+/// spare), all of it when there is room; what is still over is shared by
+/// weight. When they want more than there is, the ones that want least
+/// are given theirs first and the rest share what is left evenly: a
+/// tile's name reads whole beside a look that is cut either way (live,
+/// the names of 21 tiles got a fifth of what they wanted, as the looks
+/// did, and `ground_inner_bottom_left` and `..._right` read the same).
+/// With no room for their least, they keep it and the table scrolls
+/// sideways (the second value), so a narrow pane still reads.
 pub fn column_widths(columns: &[Field], want: &[f32], room: f32) -> (Vec<f32>, bool) {
     let least: Vec<f32> = columns.iter().map(least_width).collect();
     let used = least.iter().sum::<f32>() + GUTTER * columns.len() as f32 + ACTIONS;
@@ -189,12 +193,15 @@ pub fn column_widths(columns: &[Field], want: &[f32], room: f32) -> (Vec<f32>, b
         .collect();
     let wanted: f32 = short.iter().sum();
     if wanted > over {
-        let share = over / wanted;
-        let widths = least
-            .iter()
-            .zip(&short)
-            .map(|(l, s)| l + s * share)
-            .collect();
+        let mut order: Vec<usize> = (0..short.len()).collect();
+        order.sort_by(|a, b| short[*a].total_cmp(&short[*b]));
+        let mut widths = least;
+        let mut left = over;
+        for (done, at) in order.iter().enumerate() {
+            let given = short[*at].min(left / (order.len() - done) as f32);
+            widths[*at] += given;
+            left -= given;
+        }
         return (widths, false);
     }
     // With nothing to share it, the room over is left after the buttons.
@@ -291,6 +298,19 @@ impl Outcome {
 }
 
 impl Grid<'_> {
+    /// What `column` holds while a row leaves it empty, as text: the
+    /// value of the item's field it inherits ([`Field::inherits`]), the
+    /// item's own or else that field's default in the kind's schema.
+    fn inherited(&self, column: &Field) -> Option<String> {
+        let from = column.inherits.as_deref()?;
+        let own = self.item.fields.get(from).filter(|value| !value.is_null());
+        let schema = self.cx.host.kind_schema(&self.item.kind);
+        let default = schema
+            .as_ref()
+            .and_then(|schema| schema.pointer(&format!("/properties/{from}/default")));
+        own.or(default).map(crate::fields::json_text)
+    }
+
     /// The list `field` as a table of `columns`, reporting the whole list
     /// as the edit; a value that is not a list of objects is only shown.
     pub(super) fn rows(
@@ -312,6 +332,16 @@ impl Grid<'_> {
             // The name sits on its header as a field's on its input.
             ui.spacing_mut().item_spacing.y = theme.label_gap;
             ui.label(RichText::new(&field.label).color(theme.text));
+            // A column that takes one of the item's values while a row
+            // leaves it empty says that value in the empty cell.
+            let inheriting: Vec<Field> = columns
+                .iter()
+                .map(|column| Field {
+                    hint: self.inherited(column).or_else(|| column.hint.clone()),
+                    ..column.clone()
+                })
+                .collect();
+            let columns = inheriting.as_slice();
             let want = wants(ui, columns, rows);
             let (widths, scroll) = column_widths(columns, &want, ui.available_width());
             let start = new_row(&list["items"], &noun, rows);

@@ -186,10 +186,53 @@ pub fn part_status_text(status: PartStatus) -> &'static str {
 /// second in, past a fade from black (a shorter video shows its last).
 pub const POSTER_MS: u64 = 1_000;
 
-/// A picture of an item in a `side` points square: the texture the host
+/// The picture a [`thumbnail`] of `item` shows for `slot`, `width` points
+/// wide: the address of the file chosen (not what the bare slot means),
+/// and the texture the host has for it (a video's is its frame at
+/// [`POSTER_MS`]); `None` when the item has no picture there.
+fn thumbnail_picture(
+    cx: &ViewCx<'_>,
+    item: &SliceItem,
+    slot: &str,
+    width: f32,
+) -> Option<(String, Option<egui::TextureId>)> {
+    let (part, video) = picture_part(item, slot)?;
+    let address = item.address_of_part(part);
+    let max_side = (width * 2.0).ceil() as u32;
+    let texture = match video {
+        true => cx.host.frame(&FrameRequest {
+            kind: SurfaceKind::Video,
+            source: &item.key,
+            slot: Some(&address),
+            position_ms: POSTER_MS,
+            playing: false,
+            max_side,
+        }),
+        false => cx.host.image(&item.key, &address, max_side),
+    };
+    Some((address, texture))
+}
+
+/// The shape (width over height) of the picture a [`thumbnail`] of `item`
+/// shows for `slot`, `width` points wide, when the host has it and its
+/// size is known: what a gallery shapes its cards by, so a wide frame or
+/// a tall portrait has no bars beside it.
+pub fn thumbnail_shape(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    item: &SliceItem,
+    slot: &str,
+    width: f32,
+) -> Option<f32> {
+    let (address, texture) = thumbnail_picture(cx, item, slot, width)?;
+    picture_size(ui, cx, &item.key, &address, Some(texture?))
+        .map(|[w, h]| aspect(vec2(w as f32, h as f32)))
+}
+
+/// A picture of an item in a card of `size` points: the texture the host
 /// gave for `slot` (or, with no slot named, the item's first image part,
 /// else its first video part), a video's as its frame at [`POSTER_MS`],
-/// drawn at its own shape in the square ([`crate::media::contained`]: a
+/// drawn at its own shape in the card ([`crate::media::contained`]: a
 /// wide tile sheet is a strip across it, never stretched to fill it); else
 /// a quiet placeholder with the item's initial. Never blocks.
 pub fn thumbnail(
@@ -197,47 +240,30 @@ pub fn thumbnail(
     cx: &ViewCx<'_>,
     item: &SliceItem,
     slot: &str,
-    side: f32,
+    size: egui::Vec2,
 ) -> Response {
-    let part = picture_part(item, slot);
-    // The exact file chosen, not what the bare slot means.
-    let address = part.map(|(part, _)| item.address_of_part(part));
-    let max_side = (side * 2.0).ceil() as u32;
-    let texture = part
-        .zip(address.as_deref())
-        .and_then(|((_, video), address)| match video {
-            true => cx.host.frame(&FrameRequest {
-                kind: SurfaceKind::Video,
-                source: &item.key,
-                slot: Some(address),
-                position_ms: POSTER_MS,
-                playing: false,
-                max_side,
-            }),
-            false => cx.host.image(&item.key, address, max_side),
-        });
-    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let picture = thumbnail_picture(cx, item, slot, size.x);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let theme = cx.theme;
-    match texture {
-        Some(id) => {
+    let side = size.min_elem();
+    match &picture {
+        Some((address, Some(id))) => {
             // The picture's true size, when known: the texture's is the
             // same shape, only ever scaled down whole.
-            let shape = address
-                .as_deref()
-                .and_then(|address| picture_size(ui, cx, &item.key, address, Some(id)))
+            let shape = picture_size(ui, cx, &item.key, address, Some(*id))
                 .map(|[w, h]| aspect(vec2(w as f32, h as f32)));
             let at = shape.map_or(rect, |shape| contained(shape, rect));
             if at != rect {
                 ui.painter()
                     .rect_filled(rect, theme.radius / 2, theme.inset);
             }
-            egui::Image::new(egui::load::SizedTexture::new(id, at.size()))
+            egui::Image::new(egui::load::SizedTexture::new(*id, at.size()))
                 .corner_radius(theme.radius / 2)
                 .paint_at(ui, at);
         }
         // No picture to wait for: the tile says so, and whose it is.
-        None if part.is_none() => no_picture(ui, theme, rect, &item_title(item)),
-        None => {
+        None => no_picture(ui, theme, rect, &item_title(item)),
+        Some((_, None)) => {
             ui.painter()
                 .rect_filled(rect, theme.radius / 2, theme.inset);
             let initial = item_title(item)

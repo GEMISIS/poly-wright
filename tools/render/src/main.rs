@@ -1,26 +1,35 @@
 //! Every panel of a real PolyWright project, drawn as the app draws it and
 //! written out for review: a PNG of each panel at each window size, one of
-//! each of its other tabs, one scrolled to the bottom, and a listing of
-//! what each shows (buttons, tabs, pictures, fields and text, with where
-//! each is), read through accesskit.
+//! each tab it has that isn't open (a panel's other tabs, a sprite's other
+//! states, a document's Write beside its Read), one scrolled to the
+//! bottom, and a listing of what each shows (buttons, tabs, pictures,
+//! fields and text, with where each is), read through accesskit.
 //!
 //! ```text
 //! cargo xtask render PROJECT                     every panel, into target/render/
 //! cargo xtask render PROJECT --out DIR           somewhere else
 //! cargo xtask render PROJECT --sizes 1200x800    one size (or several, with commas)
 //! cargo xtask render PROJECT --panel level-maps  one panel
+//! cargo xtask render PROJECT --item level/cave   with that item picked, where a
+//!                                                panel picks one of its kind
+//!                                                (several, with commas)
+//! cargo xtask render PROJECT --arranged          each panel kept as an arrangement
+//!                                                as it compiles now, not as saved
 //! ```
 //!
 //! Files are named `<panel>-<w>x<h>.png`, `<panel>-<w>x<h>-tab<n>.png`,
 //! `<panel>-<w>x<h>-scrolled.png` and `<panel>-<w>x<h>.txt`. The panels are
 //! laid out by `polywright-render`, in the workspace; this binary adds
-//! egui_kittest's wgpu renderer for the pixels.
+//! egui_kittest's wgpu renderer for the pixels. The project is only read:
+//! nothing is written into it.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use egui_kittest::Harness;
-use polywright_render::{Bench, Project, listing, open_tab, scroll_down, tabs};
+use polywright_render::{
+    Bench, Project, listing, open_tab_titled, scroll_down, settle, unopened_tabs,
+};
 
 /// The window sizes every panel is drawn at, in points, unless `--sizes`
 /// says otherwise: the audits' two.
@@ -32,6 +41,10 @@ struct Args {
     out: PathBuf,
     sizes: Vec<(u32, u32)>,
     panel: Option<String>,
+    /// The items picked, each `<kind>/<id>`.
+    items: Vec<String>,
+    /// Whether panels kept as arrangements are compiled again.
+    arranged: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args> {
@@ -41,6 +54,8 @@ fn parse(args: &[String]) -> Result<Args> {
         out: PathBuf::from("target/render"),
         sizes: SIZES.to_vec(),
         panel: None,
+        items: Vec::new(),
+        arranged: false,
     };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -52,6 +67,8 @@ fn parse(args: &[String]) -> Result<Args> {
             "--out" => parsed.out = PathBuf::from(value()?),
             "--panel" => parsed.panel = Some(value()?.clone()),
             "--sizes" => parsed.sizes = sizes(value()?)?,
+            "--item" => parsed.items.extend(value()?.split(',').map(str::to_owned)),
+            "--arranged" => parsed.arranged = true,
             flag if flag.starts_with("--") => bail!("unknown argument `{flag}`"),
             path => match project {
                 None => project = Some(PathBuf::from(path)),
@@ -77,7 +94,9 @@ fn sizes(text: &str) -> Result<Vec<(u32, u32)>> {
 
 fn main() -> Result<()> {
     let args = parse(&std::env::args().skip(1).collect::<Vec<_>>())?;
-    let project = Project::open(&args.project).map_err(anyhow::Error::msg)?;
+    let project = Project::open(&args.project)
+        .map_err(anyhow::Error::msg)?
+        .arranged(args.arranged);
     std::fs::create_dir_all(&args.out)
         .with_context(|| format!("can't make {}", args.out.display()))?;
     let panels: Vec<String> = project
@@ -137,11 +156,22 @@ fn draw(project: &Project, panel: &str, args: &Args) -> Result<()> {
         let mut harness = project
             .harness(panel, size, Harness::builder().wgpu())
             .map_err(anyhow::Error::msg)?;
+        let mut picked = false;
+        for item in &args.items {
+            picked |= harness.state_mut().pick(item);
+        }
+        if picked {
+            settle(&mut harness);
+        }
         let mut text = listing(&harness).join("\n");
         shot(&mut harness, &args.out.join(format!("{name}.png")))?;
-        let others: Vec<(String, egui::Rect)> = tabs(&harness).into_iter().skip(1).collect();
-        for (at, (label, rect)) in others.iter().enumerate() {
-            open_tab(&mut harness, rect.center());
+        // Each tab that isn't open, opened in turn where it then is: a
+        // tab opened may move the ones after it.
+        let others = unopened_tabs(&harness);
+        for (at, label) in others.iter().enumerate() {
+            if !open_tab_titled(&mut harness, label) {
+                continue;
+            }
             text.push_str(&format!("\n-- tab {label}\n"));
             text.push_str(&listing(&harness).join("\n"));
             shot(

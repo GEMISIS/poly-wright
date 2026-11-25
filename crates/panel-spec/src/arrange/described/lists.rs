@@ -22,11 +22,11 @@ pub(super) const ENTRIES: [ComponentInfo; 5] = [
         options: &[OptionInfo {
             name: "show",
             about: "The pieces shown as columns, in order. A file piece's column says whether \
-                    the file is made. The piece that names the items leads the row when it is \
-                    not among them.",
+                    the file is made, and a link's the names of the items linked. The piece \
+                    that names the items leads the row when it is not among them.",
             kind: OptionKind::Pieces,
             choices: &[],
-            default: "the first four short pieces",
+            default: "the first four short pieces, then how long its sound or clip runs",
         }],
         edits: false,
         draws: "view.table",
@@ -34,7 +34,7 @@ pub(super) const ENTRIES: [ComponentInfo; 5] = [
     ComponentInfo {
         id: "gallery",
         group: Group::Many,
-        shows: "Items as thumbnails with a caption.",
+        shows: "Items as thumbnails, one card each, with a caption.",
         takes: &[],
         use_for: "A kind with an image file piece, picked by eye. What a kind with a picture \
                   gets when `as` is left out.",

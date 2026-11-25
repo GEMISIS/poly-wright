@@ -17,9 +17,16 @@
 //! - **A file not made yet** is a quiet line (`No picture yet`) with the
 //!   button of the agent that makes it right under, never an empty well
 //!   with its controls.
+//! - **A file shown two ways** (an animated picture's sheet over its
+//!   playback) says that it isn't made once, where its button is.
 //! - **It scrolls together**: in a pane, the column takes the pane's
 //!   height and scrolls inside it, its scroll bar always showing when
 //!   there is more, so the list beside it stays put.
+//! - **Its one picture takes the room the rest leaves**: with one
+//!   picture, clip or model among its parts, that one is as tall as the
+//!   pane has left over the others ([`filled`]), down to
+//!   [`LEAST_FILLED`]. Live, a frame's picture kept a 250 point well over
+//!   an empty third of its panel.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -59,11 +66,28 @@ pub const BAR_OPACITY: f32 = 0.5;
 /// The room a column's scroll bar has beside the parts, when it shows.
 pub const BAR_ROOM: f32 = 10.0;
 
+/// The least a part that takes the room the others leave is given: under
+/// it, it keeps its natural height and the column scrolls.
+pub const LEAST_FILLED: f32 = 200.0;
+
+/// The views that fill a height they are given: a picture, a clip, a
+/// model. One of them alone among an area's media takes the room left.
+const FILLS: [&str; 3] = ["view.image_canvas", "view.video", "view.model3d"];
+
+/// The height the one part that fills gets in a pane `room` high whose
+/// other parts took `rest` last frame: what they leave, when that is at
+/// least [`LEAST_FILLED`]; `None` (its natural height) when it is less, or
+/// nothing is known of the others yet.
+pub fn filled(room: Option<f32>, rest: Option<f32>) -> Option<f32> {
+    let left = room? - rest?;
+    (left >= LEAST_FILLED).then_some(left)
+}
+
 /// What a part whose file isn't made yet is called in its line, by its
 /// view: `No picture yet`.
 const MADE: [(&str, &str); 7] = [
     ("view.image_canvas", "picture"),
-    ("view.animation", "picture"),
+    ("view.animation", "sprite sheet"),
     ("view.gallery", "picture"),
     ("view.audio", "sound"),
     ("view.video", "video"),
@@ -176,6 +200,37 @@ impl PanelView {
         Some(named.map_or_else(|| item_title(item), str::to_owned))
     }
 
+    /// The part of `parts` that takes the room the others leave, by its
+    /// place: the one whose view fills ([`FILLS`]) and whose file is made,
+    /// when no other part shows a picture, a sound or a clip.
+    fn filling(&self, parts: &[Arc<Instance>]) -> Option<usize> {
+        let view = |part: &Arc<Instance>| part.component.clone().unwrap_or_default();
+        let media = |part: &&Arc<Instance>| MADE.iter().any(|(known, _)| *known == view(part));
+        let mut shown = parts.iter().filter(media);
+        let only = shown.next().filter(|_| shown.next().is_none())?;
+        let made = self
+            .slices
+            .get(&only.id)
+            .is_some_and(|slice| !is_vacant(slice));
+        let fills = FILLS.contains(&view(only).as_str()) && made;
+        parts
+            .iter()
+            .position(|part| fills && Arc::ptr_eq(part, only))
+    }
+
+    /// Whether the part at `at` of `parts` says nothing of its own: its
+    /// file isn't made, and the part after it shows the same file, which
+    /// says so once, over the button that makes it.
+    fn said_by_next(&self, parts: &[Arc<Instance>], at: usize) -> bool {
+        let vacant = |part: &Arc<Instance>| {
+            self.slices
+                .get(&part.id)
+                .is_some_and(|slice| self.vacant(part, slice).is_some())
+        };
+        let next = parts.get(at + 1);
+        next.is_some_and(|next| next.binding == parts[at].binding && vacant(&parts[at]))
+    }
+
     /// What `instance` says in place of its view: [`vacant_line`], when it
     /// is a part of an item's area and the file it shows isn't made yet.
     pub(super) fn vacant(&self, instance: &Instance, slice: &ModelSlice) -> Option<String> {
@@ -213,14 +268,53 @@ impl PanelView {
             ui.add(egui::Label::new(text).wrap());
             ui.add_space(theme.gap / 2.0);
         }
+        // The one picture among the parts takes the room the others
+        // left last frame.
+        let filling = self.filling(parts);
+        let kept = egui::Id::unique((
+            "column rest",
+            &self.spec.panel_id,
+            &self.id_salt,
+            &parts[0].id,
+        ));
+        let rest: Option<f32> = ui.data(|data| data.get_temp(kept));
+        let top = ui.cursor().top();
+        let mut took = 0.0;
+        let mut spaced = false;
         for (at, instance) in parts.iter().enumerate() {
-            if at > 0 {
+            if spaced {
                 ui.add_space(theme.section_gap / 2.0);
             }
             if let Some(label) = Props::new(&instance.props).str(SECTION_LABEL) {
                 caption(ui, theme, label);
             }
-            self.instance_body(ui, host, instance, theme, Room::Natural, out);
+            spaced = !self.said_by_next(parts, at);
+            if !spaced {
+                continue;
+            }
+            let given = filled(room, rest).filter(|_| filling == Some(at));
+            let before = ui.cursor().top();
+            match given {
+                Some(height) => {
+                    let size = vec2(ui.available_width(), height);
+                    let down = egui::Layout::top_down(egui::Align::Min);
+                    ui.allocate_ui_with_layout(size, down, |ui| {
+                        self.instance_body(ui, host, instance, theme, Room::Pane(None), out);
+                    });
+                }
+                None => {
+                    self.instance_body(ui, host, instance, theme, Room::Natural, out);
+                }
+            }
+            if filling == Some(at) {
+                took = ui.cursor().top() - before;
+            }
+        }
+        // What the others took, with a point to spare: a column exactly
+        // as high as its pane would show its scroll bar.
+        if filling.is_some() {
+            let rest = ui.cursor().top() - top - took + 1.0;
+            ui.data_mut(|data| data.insert_temp(kept, rest));
         }
         0.0
     }

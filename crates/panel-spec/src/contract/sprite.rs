@@ -125,7 +125,9 @@ pub(super) fn spec_properties() -> Value {
                 "properties": {
                     "name": {"type": "string", "pattern": NAME_PATTERN},
                     "frames": {"type": "integer", "minimum": 1, "maximum": MAX_FRAMES},
-                    "fps": {"type": "integer", "minimum": 1, "maximum": MAX_FPS},
+                    "fps": {"type": "integer", "minimum": 1, "maximum": MAX_FPS,
+                            crate::schema::INHERITS_MARK: "fps",
+                            "description": "Its own frames per second; the sprite's when left empty."},
                     "loop": {"type": "boolean", "default": true},
                 },
             },

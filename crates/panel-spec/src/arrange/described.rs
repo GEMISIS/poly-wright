@@ -336,6 +336,10 @@ pub fn choices_text() -> String {
             "image file held to tile_sheet@1",
             file("image/*", Some("tile_sheet@1")),
         ),
+        (
+            "application file held to tile_map@1",
+            file("application/json", Some("tile_map@1")),
+        ),
         ("audio file", file("audio/*", None)),
         ("video file", file("video/*", None)),
     ];

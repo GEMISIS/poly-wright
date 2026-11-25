@@ -13,6 +13,7 @@ use panel_spec::slice::{Mutation, Origin};
 use polywright_backend::tools::{PieceArg, PieceType, SetKindArgs};
 use polywright_context::store::Envelope;
 use polywright_core::item::ItemRecord;
+use polywright_core::kind::contracts::maps;
 use polywright_core::kind::{DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, Layout};
 
 use crate::Service;
@@ -27,7 +28,7 @@ impl Service {
             .store
             .load_kinds()
             .map_err(|error| format!("PolyWright couldn't read this project's kinds: {error}"))?;
-        let before = kinds.into_iter().find(|kind| kind.id == id);
+        let before = kinds.iter().find(|kind| kind.id == id).cloned();
         let held = match (args.remove.is_empty() || args.drop_values, &before) {
             (false, Some(_)) => self.held_values(&id, &args.remove)?,
             _ => Vec::new(),
@@ -46,6 +47,12 @@ impl Service {
                 kind.name,
                 pieces_line(&kind)
             ));
+        }
+        let mut would: Vec<KindDef> = kinds.iter().filter(|kept| kept.id != id).cloned().collect();
+        would.push(kind.clone());
+        let maps = new_maps_as_data(&kinds, &would);
+        if !maps.is_empty() {
+            return Err(format!("Nothing was changed: {}", maps.join(" ")));
         }
         let register = Mutation::RegisterType {
             kind: id.to_string(),
@@ -98,6 +105,18 @@ impl Service {
             })
             .collect())
     }
+}
+
+/// A line for each tile map `would` (the project's kinds as they would be)
+/// keeps as free-form data that `had` (as they are) did not
+/// ([`maps::kept_as_data`]): a kind being made or changed is sent back to
+/// the contract its panel draws, and one the project already keeps that
+/// way is left alone.
+pub(crate) fn new_maps_as_data(had: &[KindDef], would: &[KindDef]) -> Vec<String> {
+    let known = maps::kept_as_data(had);
+    let mut lines = maps::kept_as_data(would);
+    lines.retain(|line| !known.contains(line));
+    lines
 }
 
 /// The id of the kind `args` names: one a project may have, never one of

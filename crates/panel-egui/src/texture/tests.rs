@@ -1,4 +1,4 @@
-use egui::{Color32, ColorImage, Context, TextureOptions};
+use egui::{Color32, ColorImage, Context, TextureFilter, TextureOptions};
 
 use super::*;
 
@@ -43,4 +43,60 @@ fn a_texture_larger_than_the_gpu_takes_loads_scaled_instead_of_panicking() {
     let [width, height] = handle.size();
     assert_eq!(width, limit);
     assert!(height <= limit);
+}
+
+#[test]
+fn pixel_art_keeps_its_edges_when_drawn_larger_and_anything_else_is_smoothed() {
+    let crisp = sampling([32, 32], false);
+    assert_eq!(crisp.magnification, TextureFilter::Nearest);
+    assert_eq!(crisp.minification, TextureFilter::Linear);
+    assert_eq!(sampling([480, 300], false), TextureOptions::LINEAR);
+    // Live: a 256 x 256 pixel-art reference was smoothed when zoomed.
+    assert_eq!(
+        sampling([256, 256], true).magnification,
+        TextureFilter::Nearest
+    );
+}
+
+#[test]
+fn a_part_is_pixel_art_when_its_spec_says_or_cuts_it_small() {
+    use panel_spec::contract::{Contract, ContractRef};
+    use panel_spec::slice::SliceSpec;
+    use serde_json::json;
+    let with = |contract: Contract, spec: serde_json::Value| {
+        let mut item = crate::tests::item("character", "wizard", json!({}));
+        let held = SliceSpec {
+            contract: ContractRef::current(contract),
+            spec,
+            problems: Vec::new(),
+            unmet: Vec::new(),
+        };
+        item.specs.insert("art".to_owned(), held);
+        item
+    };
+    let said = with(Contract::Image, json!({"width": 256, "pixel_art": true}));
+    assert!(pixel_art(&said, "art"));
+    assert!(pixel_art(&said, "art#2"), "one of the slot's files");
+    assert!(!pixel_art(&said, "other"), "a slot with no spec");
+    let photo = with(Contract::Image, json!({"width": 1280, "pixel_art": false}));
+    assert!(!pixel_art(&photo, "art"));
+    // A sheet of small tiles or frames, whatever its spec leaves unsaid.
+    assert!(pixel_art(
+        &with(Contract::TileSheet, json!({"tile_size": 16})),
+        "art"
+    ));
+    assert!(!pixel_art(
+        &with(Contract::TileSheet, json!({"tile_size": 256})),
+        "art"
+    ));
+    assert!(!pixel_art(
+        &with(Contract::TileSheet, json!({"tile_size": 0})),
+        "art"
+    ));
+    let frames = |size: &str| with(Contract::SpriteAnimation, json!({"frame_size": size}));
+    assert!(pixel_art(&frames("16x24"), "art"));
+    assert!(!pixel_art(&frames("16x240"), "art"));
+    assert!(!pixel_art(&frames("wide"), "art"));
+    assert!(!pixel_art(&frames("16xtall"), "art"));
+    assert!(!pixel_art(&frames("widex16"), "art"));
 }

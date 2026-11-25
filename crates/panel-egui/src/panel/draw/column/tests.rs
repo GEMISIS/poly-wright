@@ -309,7 +309,7 @@ fn a_file_not_made_says_so_with_its_makers_button_right_under() {
 fn a_part_that_isnt_made_is_called_by_what_its_view_shows() {
     for (view, line) in [
         ("view.image_canvas", "No picture yet"),
-        ("view.animation", "No picture yet"),
+        ("view.animation", "No sprite sheet yet"),
         ("view.gallery", "No picture yet"),
         ("view.audio", "No sound yet"),
         ("view.video", "No video yet"),
@@ -408,4 +408,69 @@ fn a_long_area_scrolls_in_its_pane_and_the_list_stays() {
     let whole = fits.get_text_input("Licensed for 2026").rect();
     let room = whole.right() - notes.right();
     assert!((room - BAR_ROOM).abs() < 0.5, "the bar has {room}");
+}
+
+#[test]
+fn the_one_picture_of_an_area_takes_the_room_the_rest_leaves() {
+    // Live: a frame's picture kept a 250 point well over the empty lower
+    // third of its panel.
+    assert_eq!(filled(Some(700.0), Some(300.0)), Some(400.0));
+    assert_eq!(filled(Some(400.0), Some(300.0)), None);
+    assert_eq!(filled(None, Some(300.0)), None);
+    assert_eq!(filled(Some(700.0), None), None);
+
+    let show = json!(["type", "content", "rights_notes"]);
+    let harness = panel_harness(beside_list(show.clone()), FakeHost::brand(), size());
+    let caption = harness.get_by_label("Content").rect();
+    let zoom = harness.get_by_label("Zoom in").rect();
+    let well = zoom.top() - caption.bottom();
+    assert!((200.0..700.0).contains(&well), "a well of {well}");
+    // What follows it ends at the pane's foot, with nothing to scroll to.
+    let notes = harness.get_text_input("Licensed for 2026").rect();
+    assert!(notes.bottom() > size().y - 60.0, "{notes:?}");
+    assert!(notes.bottom() < size().y, "{notes:?}");
+
+    // In a pane too short to leave it room, it keeps its own height and
+    // the area scrolls.
+    let short = egui::vec2(1100.0, 360.0);
+    let harness = panel_harness(beside_list(show), FakeHost::brand(), short);
+    let caption = harness.get_by_label("Content").rect();
+    let zoom = harness.get_by_label("Zoom in").rect();
+    let well = zoom.top() - caption.bottom();
+    assert!((179.0..=481.0).contains(&well), "{well}");
+}
+
+#[test]
+fn a_file_shown_two_ways_says_once_that_it_isnt_made() {
+    // An animated picture is its sheet over its playback: with no file
+    // yet, one line, not one for each.
+    let two = |item: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: {{ split: {{ direction: vertical, ratio: 0.5, a: \
+             one, b: {{ split: {{ direction: vertical, ratio: 0.5, a: two, b: three }} }} }} \
+             }}\ncomponents:\n  - slot: one\n    component: view.field_grid\n    bind: {{ item: \
+             {item} }}\n    props: {{ fields: [type], section: first }}\n  - slot: two\n    \
+             component: view.image_canvas\n    bind: {{ item: {item}, asset: content }}\n    \
+             props: {{ section: next, section_label: Sprite }}\n  - slot: three\n    component: \
+             view.animation\n    bind: {{ item: {item}, asset: content }}\n    props: {{ \
+             section: next }}\n"
+        )
+    };
+    let empty = panel_harness(
+        view_of(&two("brand_asset/logo"), None),
+        FakeHost::brand(),
+        size(),
+    );
+    assert_eq!(said(&empty, "Sprite"), 1);
+    assert_eq!(said(&empty, "No sprite sheet yet"), 1);
+    assert_eq!(said(&empty, "No picture yet"), 0);
+    // Made, both are drawn, and neither takes the other's room.
+    let made = panel_harness(
+        view_of(&two("brand_asset/honolulu"), None),
+        FakeHost::brand(),
+        size(),
+    );
+    assert_eq!(said(&made, "No sprite sheet yet"), 0);
+    assert_eq!(said(&made, "No picture yet"), 0);
+    assert_eq!(said(&made, "Sprite"), 1);
 }

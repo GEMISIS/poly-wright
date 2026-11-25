@@ -35,6 +35,7 @@
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
 //! | `view-gallery-tiles` | `view.gallery` (one tile set's sheet, as its tiles) | — |
+//! | `view-gallery-items` | `view.gallery` (tile sets as a list: one card each, the sheet whole over its name) | — |
 //! | `view-file` | `view.file` (a text file, a PDF, a file not made yet) | — |
 
 use panel_spec::slice::Mutation;
@@ -525,6 +526,16 @@ pub fn scenes() -> Vec<Scene> {
                 "view.gallery",
                 "{ item: tile-set/beach, asset: sheet }",
                 "",
+            ),
+        ),
+        scene(
+            "view-gallery-items",
+            single(
+                "tile-sets",
+                "Tile sets",
+                "view.gallery",
+                "{ items: [tile-set] }",
+                "    props: { asset: sheet, cards: items }\n",
             ),
         ),
         scene(

@@ -218,3 +218,113 @@ fn a_folder_that_is_no_project_a_missing_panel_and_a_broken_one_are_refused() {
     let project = Project::open(empty.path()).unwrap();
     assert!(project.panels().err().unwrap().contains("can't list"));
 }
+
+#[test]
+fn an_item_is_picked_wherever_the_panel_picks_one_of_its_kind() {
+    let project = project();
+    let mut harness = drawn(&project, "level-music-and-sound", SIZES[1]);
+    assert!(open_tab_titled(&mut harness, "Sound Effects"));
+    let first = listing(&harness).join("\n");
+    assert!(
+        first.contains("TextInput \"Title\" = \"Collect Sound\""),
+        "{first}"
+    );
+    // A kind the panel picks none of, or what is no item's key.
+    assert!(!harness.state_mut().pick("hero/hop-the-frog"));
+    assert!(!harness.state_mut().pick("nothing"));
+    // The first is picked as the panel opens; another, picked, is what
+    // its fields show.
+    assert!(harness.state_mut().pick("sound_effect/hop-sound"));
+    settle(&mut harness);
+    let picked = listing(&harness).join("\n");
+    assert!(
+        picked.contains("TextInput \"Title\" = \"Hop Sound\""),
+        "{picked}"
+    );
+}
+
+#[test]
+fn every_tab_that_is_not_open_is_there_to_open() {
+    let project = project();
+    let mut harness = drawn(&project, "level-music-and-sound", SIZES[0]);
+    assert_eq!(unopened_tabs(&harness), ["Sound Effects"]);
+    assert!(!open_tab_titled(&mut harness, "Music"), "it is open");
+    assert!(!open_tab_titled(&mut harness, "Nothing"));
+    assert!(open_tab_titled(&mut harness, "Sound Effects"));
+    assert_eq!(unopened_tabs(&harness), ["Music"]);
+}
+
+#[test]
+fn a_video_s_frame_is_had_from_its_file_and_nothing_else_has_one() {
+    use panel_egui::{FrameRequest, SurfaceKind};
+    let project = project();
+    let bench = project.bench("frog-hero").unwrap();
+    let host = &bench.host;
+    let ask = |kind, slot| FrameRequest {
+        kind,
+        source: "sound_effect/hop-sound",
+        slot,
+        position_ms: 1_000,
+        playing: false,
+        max_side: 512,
+    };
+    // Before there is a context to upload to; a preview; a video with no
+    // slot; a slot that holds no video.
+    assert_eq!(host.frame(&ask(SurfaceKind::Video, Some("audio"))), None);
+    let ctx = egui::Context::default();
+    host.uploading_to(&ctx);
+    assert_eq!(host.frame(&ask(SurfaceKind::Preview, Some("audio"))), None);
+    assert_eq!(host.frame(&ask(SurfaceKind::Video, None)), None);
+    assert_eq!(host.frame(&ask(SurfaceKind::Video, Some("audio"))), None);
+    // A frame that decodes is uploaded, once, and shown from then on.
+    let decoded = std::cell::Cell::new(0);
+    let decode = |_: &str, _: &str, _: u64| {
+        decoded.set(decoded.get() + 1);
+        panel_spec::raster::Raster::from_rgba(1, 1, &[1, 2, 3, 4])
+    };
+    let clip = ask(SurfaceKind::Video, Some("clip"));
+    let shown = host.frame_by(&clip, &decode);
+    assert!(shown.is_some());
+    assert_eq!(host.frame_by(&clip, &decode), shown);
+    assert_eq!(decoded.get(), 1);
+    // A picture is pixel art by its part's spec; an item that is gone has
+    // none.
+    assert!(!host.pixel_art("hero/nobody", "sprite"));
+}
+
+#[test]
+fn a_panel_kept_as_an_arrangement_is_drawn_as_it_compiles_now() {
+    let arrangement = "id: notes\ntitle: Notes\nlayout: columns\nareas:\n  - list: note\n  - \
+                       item: note\n";
+    let kind = "id: note\nname: Note\ndescription: \"\"\nfields:\n  type: object\n  \
+                properties:\n    title:\n      type: string\n";
+    let temp = polywright_testkit::TempProject::new()
+        .with_marker()
+        .with_file(".polywright/kinds/note.yaml", kind)
+        .with_file(".polywright/arrangements/notes.yaml", arrangement)
+        .with_file(".polywright/arrangements/broken.yaml", "id: [")
+        .with_file(".polywright/panels/notes.yaml", "panel_id: [")
+        .with_file(".polywright/panels/broken.yaml", "panel_id: [")
+        .with_file(
+            ".polywright/panels/byhand.yaml",
+            "panel_id: byhand\ntitle: By hand\nlayout: main\nselections:\n  any: { default: \
+             none }\ncomponents:\n  - slot: main\n    component: view.log\n    bind: { log: {} \
+             }\n",
+        );
+    // As saved, its file is what is read, and it is broken.
+    let saved = Project::open(temp.path()).unwrap();
+    assert!(saved.panel("notes").err().unwrap().starts_with("notes: "));
+    // As arranged, it is compiled from its source; a panel with none is
+    // read from its file, and a source that doesn't read says so.
+    let project = Project::open(temp.path()).unwrap().arranged(true);
+    let notes = project.panel("notes").unwrap();
+    assert_eq!(notes.title, "Notes");
+    assert!(notes.component_in("note_list").is_some());
+    assert_eq!(project.panel("byhand").unwrap().title, "By hand");
+    // A selection that picks no kind's item picks none.
+    assert!(!project.bench("byhand").unwrap().pick("note/first"));
+    let why = project.panel("broken").err().unwrap();
+    assert!(why.starts_with("broken: its arrangement: "), "{why}");
+    // Looking wrote nothing into the project.
+    assert!(!temp.path().join(".polywright/local").exists());
+}
