@@ -49,3 +49,14 @@ fn a_finding_about_a_picture_not_drawn_again_is_carried_as_it_was_said() {
         [ContractError::new("/drawn/frames/run/4", "one size", "too large").fix("draw it again")]
     );
 }
+
+#[test]
+fn a_frame_that_is_the_one_before_again_is_said_with_the_frame_it_repeats() {
+    let found = still("idle", 3);
+    assert_eq!(found.pointer, "/drawn/frames/idle/3");
+    assert_eq!(found.actual, "idle frame 3 is the same picture as frame 2");
+    assert_eq!(
+        found.fix,
+        "draw idle frame 3 again in its own pose, moved on from frame 2"
+    );
+}

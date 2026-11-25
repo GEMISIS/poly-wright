@@ -18,11 +18,19 @@ fn picture(boxes: &[(u32, u32, u32, u32)]) -> Vec<u8> {
             pixels.put_pixel(x, y, Rgba([200, 30, 30, 255]));
         }
     }
-    // Each picture a model draws is its own: one pixel of the subject says
-    // which, so no two are the same file.
-    static DRAWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-    let which = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    pixels.put_pixel(8, 8, Rgba([200, 30, which, 255]));
+    // Each picture a model draws is its own pose: a dark mark two pixels
+    // across stands in another place on the subject each time a test
+    // draws one, so no two it draws one after the other are the same
+    // picture, or the same file.
+    thread_local! {
+        static POSE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    let pose = POSE.replace(POSE.get() + 1);
+    let (left, top) = (4 + (pose % 4) * 2, 4 + (pose / 4 % 4) * 2);
+    for (x, y) in (0..2).flat_map(|y| (0..2).map(move |x| (left + x, top + y))) {
+        pixels.put_pixel(x, y, Rgba([40, 20, 20, 255]));
+    }
+    pixels.put_pixel(15, 15, Rgba([255, 255, 255 - (pose / 16 % 8) as u8, 255]));
     let mut out = Cursor::new(Vec::new());
     pixels.write_to(&mut out, ImageFormat::Png).unwrap();
     out.into_inner()
@@ -292,4 +300,113 @@ states = [{ name = "wave", frames = 2 }]
     let read = files::read(&dir, &flag, "sprite", &spec);
     let filled: Vec<usize> = read.states[0].frames.iter().map(drawn_in).collect();
     assert_eq!(filled, [16, 16]);
+}
+
+/// The subject standing, in pose `pose` (where its dark mark is), in a
+/// file of its own.
+fn posed(pose: u32) -> Vec<u8> {
+    let mut pixels = RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255]));
+    for (x, y) in (4..12).flat_map(|y| (4..12).map(move |x| (x, y))) {
+        pixels.put_pixel(x, y, Rgba([200, 30, 30, 255]));
+    }
+    let (left, top) = (4 + (pose % 4) * 2, 4 + (pose / 4 % 4) * 2);
+    for (x, y) in (0..2).flat_map(|y| (0..2).map(move |x| (left + x, top + y))) {
+        pixels.put_pixel(x, y, Rgba([40, 20, 20, 255]));
+    }
+    // One pixel of the background a shade off, so no two files are the
+    // same file though their pictures are the same picture.
+    static FILE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let which = FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pixels.put_pixel(15, 15, Rgba([255, 255, 255 - which % 8, 255]));
+    let mut out = Cursor::new(Vec::new());
+    pixels.write_to(&mut out, ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn a_frame_of_a_looping_state_that_is_the_one_before_again_is_found() {
+    let (unit, dir) = rig();
+    stage(
+        &dir,
+        &[
+            ("key.png", posed(0)),
+            ("idle-1.png", posed(1)),
+            // The pose before, drawn again in a file of its own.
+            ("idle-2.png", posed(1)),
+            ("walk-1.png", posed(2)),
+            ("walk-2.png", posed(3)),
+            ("walk-3.png", posed(3)),
+        ],
+    );
+    let (kept, result) = landed(&unit, &record(job("hero", &whole()), Some("hero/knight")));
+    let found: Vec<(&str, &str)> = kept.checked.findings[0]
+        .errors
+        .iter()
+        .map(|error| (error.pointer.as_str(), error.actual.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "/drawn/frames/idle/2",
+                "idle frame 2 is the same picture as frame 1"
+            ),
+            (
+                "/drawn/frames/walk/3",
+                "walk frame 3 is the same picture as frame 2"
+            ),
+        ]
+    );
+    assert!(
+        says(
+            &result.notes,
+            "a frame that moves on from the one before it"
+        ),
+        "{:?}",
+        result.notes
+    );
+    // Both frames are kept all the same: the repair builds on them.
+    assert_eq!(counts(&knight_frames(&dir)), [("idle", 2), ("walk", 3)]);
+    // The repair draws idle frame 2 again and leaves the walk as it is:
+    // the idle holds now. Only what a run draws is measured, and with
+    // nothing on the repairs ledger here, nothing is carried from before.
+    stage(&dir, &[("idle-2.png", posed(5))]);
+    let (kept, _) = landed(&unit, &repair_of(&dir, &[("idle", 2)]));
+    assert_eq!(kept.checked.findings, []);
+}
+
+#[test]
+fn a_state_that_plays_once_may_hold_a_pose() {
+    let (unit, dir) = rig();
+    let fall: KindDef = toml::from_str(
+        r#"
+id = "rock"
+name = "Rock"
+[[parts]]
+name = "sprite"
+accepts = ["image/*"]
+contract = "sprite_animation@1"
+[parts.spec]
+frame_size = "4x4"
+states = [{ name = "fall", frames = 2, loop = false }]
+"#,
+    )
+    .unwrap();
+    unit.rig.store.inner.save_kind(&fall).unwrap();
+    let spec = fall.parts[0].animation().unwrap();
+    let job = AnimationJob::plan((&kind("rock"), "sprite"), &spec, &whole(), None).unwrap();
+    stage(
+        &dir,
+        &[
+            ("key.png", posed(0)),
+            ("fall-1.png", posed(1)),
+            ("fall-2.png", posed(1)),
+        ],
+    );
+    let (kept, _) = landed(&unit, &record(job, Some("rock/grey")));
+    assert_eq!(kept.checked.findings, []);
+    assert_eq!(
+        kept.checked.sound,
+        [(key("rock/grey"), "sprite".to_owned())]
+    );
 }

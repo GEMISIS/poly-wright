@@ -13,13 +13,16 @@
 //! - **One scale.** The key pose is the subject's true size: it fits the
 //!   cell, and every frame is scaled as it is, less only as far as a frame
 //!   needs to fit too. With a key pose the part kept (a frame redrawn
-//!   alone, a change), the frames drawn replace frames the part has, each
-//!   at its true size already: the scale is the one that gives a new frame
-//!   its old one's height ([`Member::was`], the middle one of them all, so
-//!   one frame drawn wrong moves nothing). A model shown a picture cropped
-//!   to its subject draws its own with room about it, so the size it drew
-//!   at says little. Only frames that replace none fall back on it: the
-//!   key pose was shown at the cell's own size, and they keep that.
+//!   alone, a change, the frames a state lacks), the frames the part has
+//!   are at their true size already, and the scale is read from them: the
+//!   one that gives a new frame the height of the frame it replaces
+//!   ([`Member::was`], the middle one of them all, so one frame drawn
+//!   wrong moves nothing); for frames that replace none, the one that
+//!   gives the new frame of middle height the middle height of the frames
+//!   the part has. A model shown a picture cropped to its subject draws
+//!   its own with room about it, so the size it drew at says little: only
+//!   a part with a key pose and no frame at all falls back on that, the
+//!   key pose having been shown at the cell's own size.
 //! - **A frame that would not fit** at anything near that scale (over
 //!   [`OVERSIZE`] times too large) is not allowed to shrink the others: it
 //!   is fitted on its own, and said ([`Seated::over`]), so its state's
@@ -211,8 +214,13 @@ fn centre(pixels: &RgbaImage) -> f64 {
 
 /// `members`, the pictures one run drew for a sheet, each seated in a cell
 /// of `spec`'s size as the module docs say, in their order. `kept` is the
-/// key pose the part keeps, when the run drew none.
-pub(crate) fn seat(members: &[Member<'_>], kept: Option<&CutOut>, spec: &ImageSpec) -> Vec<Seated> {
+/// key pose the part keeps, when the run drew none, and `had` how tall
+/// what is drawn in each frame the part has is, in pixels.
+pub(crate) fn seat(
+    members: &[Member<'_>],
+    (kept, had): (Option<&CutOut>, &[u32]),
+    spec: &ImageSpec,
+) -> Vec<Seated> {
     let (cell_width, cell_height) = (f64::from(spec.width), f64::from(spec.height));
     let fit = |cut: &CutOut| f64::min(cell_width / cut.wide(), cell_height / cut.tall());
     // The scale the subject's true size is kept at (cell pixels to a
@@ -231,7 +239,13 @@ pub(crate) fn seat(members: &[Member<'_>], kept: Option<&CutOut>, spec: &ImageSp
     });
     let mut replaced: Vec<f64> = replaced.collect();
     replaced.sort_by(f64::total_cmp);
-    let old = replaced.get(replaced.len() / 2).copied();
+    // Else the one that gives the new frame of middle height the middle
+    // height of the frames the part has.
+    let mut had: Vec<u32> = had.to_vec();
+    had.sort_unstable();
+    let beside = had.get(had.len() / 2);
+    let beside = beside.map(|height| f64::from(*height) / middle.tall());
+    let old = replaced.get(replaced.len() / 2).copied().or(beside);
     let (scale, tall, ground) = match (drawn, kept) {
         (Some(key), _) => (fit(key.cut), key.cut.tall(), Some(key.cut.bottom)),
         (None, Some(key)) => (old.unwrap_or(key.canvas), key.tall(), Some(key.bottom)),

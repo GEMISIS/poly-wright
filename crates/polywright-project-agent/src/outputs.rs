@@ -91,6 +91,7 @@ mod naming;
 mod pictures;
 mod pieces;
 pub(crate) mod pixels;
+mod similar;
 
 pub(crate) use contract::packed;
 use file_edit::Held;

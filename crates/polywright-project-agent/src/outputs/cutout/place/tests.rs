@@ -52,7 +52,7 @@ fn seated(cuts: &[CutOut], keyed: bool, spec: &ImageSpec) -> Vec<Seated> {
             was: None,
         })
         .collect();
-    seat(&members, None, spec)
+    seat(&members, (None, &[]), spec)
 }
 
 /// Where each seated picture's drawing is: left, top, width and height.
@@ -142,7 +142,7 @@ fn a_state_whose_frames_travel_keeps_its_rise_and_drift_is_flattened() {
         alone: false,
         was: None,
     }));
-    let seated = seat(&members, None, &spec(32, true));
+    let seated = seat(&members, (None, &[]), &spec(32, true));
     assert_eq!(
         boxes(&seated),
         [
@@ -212,7 +212,7 @@ fn a_frame_drawn_beside_a_kept_key_pose_keeps_the_size_the_model_was_shown() {
     };
     let seated = seat(
         &[member(&same, true), member(&up, true)],
-        Some(&kept),
+        (Some(&kept), &[]),
         &spec(16, true),
     );
     // Each is measured from the key pose's ground line, the frames of its
@@ -221,7 +221,7 @@ fn a_frame_drawn_beside_a_kept_key_pose_keeps_the_size_the_model_was_shown() {
     // A state drawn whole stands on its own lowest frame.
     let seated = seat(
         &[member(&up, false), member(&up, false)],
-        Some(&kept),
+        (Some(&kept), &[]),
         &spec(16, true),
     );
     assert_eq!(boxes(&seated), [(4, 8, 8, 8), (4, 8, 8, 8)]);
@@ -251,7 +251,7 @@ fn frames_that_replace_frames_the_part_has_take_their_size_from_those() {
                 was,
             })
             .collect();
-        boxes(&seat(&members, None, &spec(16, true)))
+        boxes(&seat(&members, (None, &[]), &spec(16, true)))
     };
     assert_eq!(
         replacing([Some(8), Some(8), Some(8)]),
@@ -261,7 +261,20 @@ fn frames_that_replace_frames_the_part_has_take_their_size_from_those() {
     assert_eq!(
         replacing([Some(8), None, None]),
         [(6, 8, 4, 8), (6, 8, 4, 8), (6, 4, 4, 12)]
-    );
+    ); // Frames that replace none take theirs from the frames the part has:
+    // the new frame of middle height, 32 of its picture's 64, comes out
+    // the middle height of those, 8 of 4, 8 and 9 pixels.
+    let members: Vec<Member<'_>> = cuts
+        .iter()
+        .map(|cut| Member {
+            cut,
+            state: Some(0),
+            alone: true,
+            was: None,
+        })
+        .collect();
+    let beside = seat(&members, (None, &[9, 4, 8]), &spec(16, true));
+    assert_eq!(boxes(&beside), [(6, 8, 4, 8), (6, 8, 4, 8), (6, 4, 4, 12)]);
 }
 
 #[test]
@@ -273,7 +286,7 @@ fn with_no_key_pose_the_frame_of_middle_height_sets_the_scale() {
     ];
     let seated = seated(&cuts, false, &spec(16, true));
     assert_eq!(boxes(&seated), [(4, 8, 8, 8), (4, 0, 8, 16), (6, 0, 5, 16)]);
-    assert!(seat(&[], None, &spec(16, true)).is_empty());
+    assert!(seat(&[], (None, &[]), &spec(16, true)).is_empty());
 }
 
 #[test]
@@ -343,7 +356,7 @@ fn apart(cuts: &[CutOut]) -> Vec<Seated> {
             was: None,
         })
         .collect();
-    seat(&members, None, &spec(32, true))
+    seat(&members, (None, &[]), &spec(32, true))
 }
 
 /// The lowest row with anything solid in each of `pictures`.

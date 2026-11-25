@@ -49,7 +49,7 @@ use polywright_core::task::RunOutput;
 
 use panel_spec::contract::ContractError;
 
-use super::{Landing, cutout, item_key, pixels, record};
+use super::{Landing, cutout, item_key, pixels, record, similar};
 use crate::mend::{Checked, Finding};
 
 /// The picture rules a frame is made to fit: the frame size, and the
@@ -223,7 +223,11 @@ fn drawn(
         .as_ref()
         .filter(|_| job.key == KeyPose::Keep)
         .and_then(|key| cutout::CutOut::of(key, false));
-    let seated = cutout::seat(&members, kept.as_ref(), rules);
+    let heights = had.states.iter().flat_map(|strip| &strip.frames);
+    let heights: Vec<u32> = heights
+        .filter_map(|frame| cutout::CutOut::of(frame, false).map(|old| old.height()))
+        .collect();
+    let seated = cutout::seat(&members, (kept.as_ref(), &heights), rules);
     let looping = |state: &str| spec.state(state).is_none_or(|state| state.looping);
     for ((path, frame, cut), seated) in cuts.iter().zip(seated) {
         if cut.shed {
@@ -435,7 +439,7 @@ impl crate::service::Service {
             ));
             return None;
         }
-        let measured = std::mem::take(&mut drawn.findings);
+        let mut measured = std::mem::take(&mut drawn.findings);
         let redrawn: Vec<String> = drawn
             .frames
             .keys()
@@ -444,6 +448,14 @@ impl crate::service::Service {
         // A change keeps what the run didn't redraw as it was, and says so.
         let (unchanged, key_drawn) = (not_redrawn(job, &drawn), drawn.key.is_some());
         let placed = place(&mut animation, (job, spec), drawn, notes);
+        // A state that plays over and over reads as motion only when each
+        // frame moves on from the one before: a new frame that is that one
+        // again is found, and its repair draws it again.
+        for strip in animation.states.iter().filter(|strip| strip.looping) {
+            let again = similar::repeats(&strip.frames).into_iter();
+            let new = again.filter(|n| redrawn.contains(&pixels::frame_pointer(&strip.name, *n)));
+            measured.extend(new.map(|n| pixels::still(&strip.name, n)));
+        }
         // The sheet has a row per state in the spec's order, whatever
         // order the states were drawn in (a repair draws the ones a run
         // left out after the rest); a state the spec doesn't list keeps

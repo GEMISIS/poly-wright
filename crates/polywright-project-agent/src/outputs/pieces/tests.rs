@@ -352,7 +352,7 @@ fn each_staged_piece_lands_cut_to_size_at_its_file_and_a_missing_one_is_said() {
         "cut to the part's size"
     );
     assert_eq!(
-        tile.to_rgba8().get_pixel(0, 0).0[..3],
+        tile.to_rgba8().get_pixel(15, 15).0[..3],
         [200, 30, 30],
         "cut out of its background"
     );

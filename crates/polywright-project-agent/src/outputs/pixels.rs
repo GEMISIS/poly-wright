@@ -1,5 +1,6 @@
 //! What landing finds by measuring the pictures a run drew, which no
-//! contract of a file says: a frame drawn too large for its sheet.
+//! contract of a file says: a frame drawn too large for its sheet, a frame
+//! that is the frame before it again.
 //!
 //! Each is a [`ContractError`] like any other, so it goes to the part's
 //! agent through the same repair loop ([`crate::mend`]) and ends, when it
@@ -56,6 +57,20 @@ pub(crate) fn oversized(state: &str, n: u32, over: f64) -> ContractError {
     .fix(format!(
         "draw {state} frame {n} again with the subject the same size as in the key pose, whole \
          inside the picture"
+    ))
+}
+
+/// Frame `n` of `state`, a state that plays over and over, is the same
+/// picture as the frame before it ([`super::similar`]).
+pub(crate) fn still(state: &str, n: u32) -> ContractError {
+    let before = n - 1;
+    ContractError::new(
+        &frame_pointer(state, n),
+        "a frame that moves on from the one before it, so the state reads as motion",
+        format!("{state} frame {n} is the same picture as frame {before}"),
+    )
+    .fix(format!(
+        "draw {state} frame {n} again in its own pose, moved on from frame {before}"
     ))
 }
 
