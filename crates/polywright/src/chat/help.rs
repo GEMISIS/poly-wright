@@ -29,7 +29,7 @@ answers it in your own words.
   /stop            stop the Project Agent's turn
   /quit            leave (tasks keep running in Leviath)
 When a task needs a model none of yours has, it prints as a numbered model
-request, and an agent the agent creator designed for your OK prints as a
+request, and a new agent set up for your OK prints as a
 numbered agent proposal; one count numbers both. N picks one; without it, the
 latest one the command fits answers:
   /requests              list the open model requests and agent proposals
@@ -83,8 +83,8 @@ pub const REPORT_HELP: &str = "\
 
 /// `/help`'s line while setting up offers to design an agent again.
 pub const RETRY_HELP: &str = "\
-  /retry [N]             have the agent creator design the agent setup retry N
-                         names again (setup's Try again)
+  /retry [N]             set up again the agent setup retry N
+                         names (setup's Try again)
 ";
 
 /// `/help`'s lines while a file of a task's landing waits for you.

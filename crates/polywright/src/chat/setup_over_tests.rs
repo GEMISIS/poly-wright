@@ -84,7 +84,7 @@ fn a_finished_setup_read_back_says_where_each_step_ended() {
         "Setup finished (ready, with gaps):\n  Save the configuration: done\n  Agents: failed: 1 \
          of 2 agents could not be made: Writer (no model).\nSome steps didn’t finish. The \
          project still opens, and the Project Agent can pick them up from there.\nsetup retry 1: \
-         Writer couldn't be made. /retry 1 has the agent creator design it again.\n"
+         Writer couldn't be made. /retry 1 sets it up again.\n"
     );
     assert!(!state.setup_in_hand());
     // One with nothing that failed is ready, and the step still running is

@@ -139,7 +139,7 @@ impl Requests {
         self.retries_offered().map(|(number, _, _)| number).last()
     }
 
-    /// `/retry [N]`: have the agent creator design the agent setup retry
+    /// `/retry [N]`: set up again the agent setup retry
     /// N (or the latest) names again.
     pub fn retry(&mut self, number: Option<usize>) -> Act {
         let number = match number.or_else(|| self.latest_retry()) {
@@ -168,8 +168,8 @@ impl Requests {
 /// Retry `number` of `name` offered, on its line, with how to answer it.
 fn couldnt(number: usize, name: &str) -> String {
     format!(
-        "setup retry {number}: {name} couldn't be made. /retry {number} has the agent creator \
-         design it again.\n"
+        "setup retry {number}: {name} couldn't be made. /retry {number} sets it up \
+         again.\n"
     )
 }
 

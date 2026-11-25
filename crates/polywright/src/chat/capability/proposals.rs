@@ -1,7 +1,7 @@
 //! Agents proposed for the user's OK in `polywright chat`.
 //!
-//! When the agent creator designs an agent the user's Autonomy does not let
-//! it add outright, the service proposes it ([`Event::SpecialistProposed`])
+//! When the user's Autonomy does not let a new agent be added
+//! outright, the service proposes it ([`Event::SpecialistProposed`])
 //! and setting a project up waits for every agent it designed; the Project
 //! Agent hears the answer later, as a message. In run 8 the chat printed nothing for a proposal and had no way to answer
 //! one, so setup at the default settings waited 30 minutes for four agents
@@ -52,7 +52,7 @@ pub(super) struct Proposal {
 }
 
 impl Requests {
-    /// The agent creator proposed `specialist` as `id`: what to print. An
+    /// A new agent was proposed, `specialist` as `id`: what to print. An
     /// id already known, whatever became of it, prints nothing and changes
     /// nothing: the service shows a waiting proposal again each time the
     /// conversation opens, and one being added must not read as waiting

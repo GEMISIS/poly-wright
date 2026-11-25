@@ -18,7 +18,7 @@
 //! - `/decline [N]` says no to what the request asks; `/dismiss [N]` drops
 //!   it. Either way, a dispatch it held does not run.
 //!
-//! An agent the agent creator proposes for the user's OK is numbered from
+//! An agent set up for the user's OK is numbered from
 //! the same count and answered the same way ([`Requests::proposed`]): `/accept [N]`
 //! adds it, `/decline [N]` or `/dismiss [N]` does not.
 //!

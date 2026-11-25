@@ -266,8 +266,8 @@ fn a_failed_agent_is_offered_again_and_a_refused_retry_says_so() {
     )));
     assert_eq!(
         text,
-        "setup: Agents: failed: no\nsetup retry 1: Writer couldn't be made. /retry 1 has the \
-         agent creator design it again.\n"
+        "setup: Agents: failed: no\nsetup retry 1: Writer couldn't be made. /retry 1 sets it up \
+         again.\n"
     );
     assert_eq!(
         state.plan(parse("/retry")),
@@ -366,10 +366,7 @@ fn a_resumed_setup_offers_its_failed_agents() {
         spend: Default::default(),
     });
     assert!(
-        text.ends_with(
-            "setup retry 1: Writer couldn't be made. /retry 1 has the agent creator design it \
-             again.\n"
-        ),
+        text.ends_with("setup retry 1: Writer couldn't be made. /retry 1 sets it up again.\n"),
         "{text}"
     );
 }

@@ -38,9 +38,7 @@ fn an_agent_setting_up_could_not_make_is_offered_once_to_retry() {
     );
     let text = requests.setup_progress(&news);
     assert_eq!(
-        text,
-        "setup retry 1: Writer couldn't be made. /retry 1 has the agent creator design it \
-         again.\n",
+        text, "setup retry 1: Writer couldn't be made. /retry 1 sets it up again.\n",
         "a design waiting for the user's OK is a proposal, not a retry"
     );
     assert_eq!(requests.also_waiting(), ["setup retry 1 (for Writer)"]);
