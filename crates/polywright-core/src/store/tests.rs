@@ -1072,6 +1072,70 @@ fn hookups_wait_for_project_state_and_a_safe_id() {
 }
 
 #[test]
+fn an_agent_s_own_blueprint_is_kept_in_its_folder_and_goes_with_it() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    let error = store.save_agent_manifest("a", "[graph]").unwrap_err();
+    assert_eq!(variant(&error), "NotInitialized");
+    let (_temp, store) = initialized();
+    assert_eq!(store.load_agent_manifest("alpha").unwrap(), None);
+    store.save_hookup(&hookup("alpha")).unwrap();
+    store.save_agent_manifest("alpha", "[blueprint]\n").unwrap();
+    store.save_agent_manifest("alpha", "[graph]\n").unwrap();
+    let file = store.dir().join("agents").join("alpha").join("agent.toml");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "[graph]\n");
+    assert_eq!(
+        store.load_agent_manifest("alpha").unwrap().as_deref(),
+        Some("[graph]\n")
+    );
+    // The folder is no agent of its own.
+    assert_eq!(store.load_hookups().unwrap(), vec![hookup("alpha")]);
+    store.remove_specialist("alpha").unwrap();
+    assert!(!file.exists());
+    assert!(!store.dir().join("agents").join("alpha").exists());
+    assert_eq!(store.load_agent_manifest("alpha").unwrap(), None);
+    // A folder that holds more keeps it.
+    store.save_agent_manifest("beta", "[graph]\n").unwrap();
+    let kept = store.dir().join("agents").join("beta").join("notes.md");
+    std::fs::write(&kept, "mine").unwrap();
+    store.remove_specialist("beta").unwrap();
+    assert!(kept.exists());
+    for error in [
+        store.save_agent_manifest("../evil", "").unwrap_err(),
+        store.load_agent_manifest("a/b").unwrap_err(),
+    ] {
+        assert_eq!(variant(&error), "Invalid");
+    }
+}
+
+#[test]
+fn an_unusable_agent_blueprint_file_is_an_io_error() {
+    let (_temp, store) = initialized();
+    let file = store.dir().join("agents").join("a").join("agent.toml");
+    replace_with_dir(&file);
+    std::fs::write(file.join("inside"), "").unwrap();
+    assert_eq!(variant(&store.load_agent_manifest("a").unwrap_err()), "Io");
+    let error = store.save_agent_manifest("a", "[graph]").unwrap_err();
+    assert_eq!(variant(&error), "Io");
+    assert_eq!(variant(&store.remove_specialist("a").unwrap_err()), "Io");
+    std::fs::write(store.dir().join("agents").join("b"), "").unwrap();
+    let error = store.save_agent_manifest("b", "[graph]").unwrap_err();
+    assert_eq!(variant(&error), "Io");
+}
+
+#[test]
+fn memory_agent_blueprints_go_with_their_agent() {
+    let store = MemoryStateStore::default();
+    store.save_agent_manifest("a", "[graph]").unwrap();
+    assert_eq!(
+        store.load_agent_manifest("a").unwrap().as_deref(),
+        Some("[graph]")
+    );
+    store.remove_specialist("a").unwrap();
+    assert_eq!(store.load_agent_manifest("a").unwrap(), None);
+}
+
+#[test]
 fn memory_hookups_share_their_ids_with_specialists() {
     let store = MemoryStateStore::default();
     store.save_hookup(&hookup("b")).unwrap();

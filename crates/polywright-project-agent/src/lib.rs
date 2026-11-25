@@ -124,6 +124,7 @@ mod model_routing;
 pub mod model_tools;
 mod no_media;
 mod outputs;
+mod own_blueprint;
 mod own_calls;
 mod own_model;
 mod panel_build;

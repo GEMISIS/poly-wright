@@ -66,7 +66,7 @@ fn what_never_changes_is_sent_first_then_the_project_then_the_run() {
     assert_eq!(
         given,
         [
-            "role", "blocks", "project", "kinds", "agents", "request", "refused"
+            "role", "blocks", "own", "project", "kinds", "agents", "prefix", "request", "refused"
         ]
     );
     let sent = regions(graph);
@@ -82,6 +82,7 @@ fn what_never_changes_is_sent_first_then_the_project_then_the_run() {
     // The fixed regions are seeded, the same text for every project.
     assert_eq!(seeded(graph, "role"), ROLE);
     assert_eq!(seeded(graph, BLOCKS), blocks_text());
+    assert_eq!(seeded(graph, OWN), own_text());
     assert_eq!(agent_maker(), maker);
     // The rest are inputs, each bound to the region of its name, and only
     // the request must be given.
@@ -132,7 +133,7 @@ fn the_blocks_region_lists_each_block_that_hands_back_a_file() {
         assert!(crate::blocks::describe().contains(section), "{section}");
     }
     assert_eq!(
-        hookup_schema()["properties"]["blueprint"]["enum"],
+        hookup_schema()["properties"]["blueprint"]["anyOf"][0]["enum"],
         json!(named)
     );
 }
@@ -151,7 +152,8 @@ fn the_answer_is_a_hookup_with_its_instructions() {
             "blueprint",
             "inputs",
             "with",
-            "outputs"
+            "outputs",
+            "manifest"
         ])
     );
     for pieces in ["inputs", "outputs"] {
@@ -159,7 +161,15 @@ fn the_answer_is_a_hookup_with_its_instructions() {
         assert_eq!(pieces["additionalProperties"], json!({"type": "string"}));
     }
     let with = &schema["properties"]["with"];
-    assert_eq!(with["required"], json!(["instructions"]));
+    // A hookup of one block always has them; PolyWright says so when one
+    // doesn't, and an agent's own blueprint may have none.
+    assert_eq!(with.get("required"), None);
+    assert_eq!(
+        schema["properties"]["manifest"]["type"],
+        json!(["string", "null"])
+    );
+    let own = &schema["properties"]["blueprint"]["anyOf"][1]["pattern"];
+    assert_eq!(own, OWN_NAME);
     // Any other fixed input may be set beside the instructions.
     assert_eq!(with.get("additionalProperties"), None);
 }
@@ -186,6 +196,54 @@ fn the_role_says_how_a_hookup_is_written_and_what_is_not_the_makers() {
         assert!(prompt.contains(&format!("`{region}`")), "{region}");
     }
     assert!(prompt.contains("Call submit_output once."));
+}
+
+#[test]
+fn the_own_region_says_how_a_blueprint_of_an_agent_s_own_is_written() {
+    let text = own_text();
+    assert!(text.starts_with(OWN_ROLE), "{text}");
+    for said in [
+        "`prefix` followed by the agent's id",
+        "At most 5 stages",
+        "`model_role`",
+        "`max_items` and `max_attempts`",
+        "`requires_children = true`",
+        "`spawn_raw_graph = \"deny\"`",
+        "No shell",
+        "`mode = \"output\"`",
+        "`<item id>/<artifact>`",
+        "Prefer a hookup of one block",
+    ] {
+        assert!(OWN_ROLE.contains(said), "{said}");
+    }
+    // The whole example, and the blocks `blocks` doesn't list that a stage
+    // may still hand work to; never the coder's.
+    assert!(text.contains(EXAMPLE), "{text}");
+    assert!(EXAMPLE.contains(&format!("name = \"{EXAMPLE_PREFIX}frame-checker\"")));
+    let more: Vec<&str> = text
+        .split("may hand work to these:")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .collect();
+    assert_eq!(more, ["polywright-check", "polywright-make-text"]);
+    let workers: Vec<&str> = workers().iter().map(|block| block.id).collect();
+    assert_eq!(
+        workers,
+        [
+            "make-image",
+            "make-sprite",
+            "check",
+            "make-text",
+            "make-video",
+            "make-music",
+            "make-speech",
+            "make-sound",
+        ]
+    );
+    // The role says a hookup may carry one.
+    assert!(ROLE.contains("- `manifest`: null, for a hookup of one block."));
 }
 
 /// Writes the snapshot the test above reads.

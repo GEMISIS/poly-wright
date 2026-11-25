@@ -3,6 +3,10 @@
 #
 # wire (one output stage)
 #
+# When one block can't do what was asked, the hookup also carries a short
+# blueprint of the agent's own (`manifest`), written as the `own` region
+# says, whose stages hand the work to blocks.
+#
 # An agent that makes one piece of a kind is not designed from scratch: it
 # is one of the blocks PolyWright ships, with the pieces that fill its
 # inputs and its standing instructions. So this graph writes no stage, no
@@ -16,10 +20,10 @@
 # file tool, no shell, no MCP server, no question to the user.
 #
 # The regions are in the order they are sent, the ones that never change
-# first, so every run in every project shares one cached head: `role` and
-# `blocks` are the same text everywhere (PolyWright seeds them at load,
-# `blocks` from the blocks' own manifests), then what changes with the
-# project (`project`, `kinds`, `agents`), then what changes with the run
+# first, so every run in every project shares one cached head: `role`,
+# `blocks` and `own` are the same text everywhere (PolyWright seeds them at
+# load, `blocks` from the blocks' own manifests), then what changes with the
+# project (`project`, `kinds`, `agents`, `prefix`), then what changes with the run
 # (`request`, `refused`).
 #
 # The stage's output `schema` is set by PolyWright to the hookup's own, which
@@ -54,6 +58,12 @@ description = "The agents the project has, with what each reads and makes, so a 
 binds = [{ region = "agents" }]
 
 [[graph.inputs]]
+name = "prefix"
+type = { kind = "text" }
+description = "What the name of each blueprint of the project's own agents starts with."
+binds = [{ region = "prefix" }]
+
+[[graph.inputs]]
 name = "request"
 type = { kind = "text", multiline = true }
 required = true
@@ -72,10 +82,12 @@ regions = [
     # The same in every project.
     { name = "role", kind = "pinned", budget = "5%", volatility = "stable", seed = { literal = "" } },
     { name = "blocks", kind = "pinned", budget = "12%", volatility = "stable", seed = { literal = "" } },
+    { name = "own", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # The project.
     { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "25%", volatility = "stable" },
     { name = "agents", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "prefix", kind = "pinned", budget = "1%", volatility = "stable" },
     # This run.
     { name = "request", kind = "pinned", budget = "5%", required = true, required_message = "The agent maker needs a request: the agent to set up.", volatility = "stable" },
     { name = "refused", kind = "pinned", budget = "5%", volatility = "grows" },
@@ -97,13 +109,16 @@ output = { format = "json", instructions = "One JSON object: the hookup, as `rol
 system_prompt = """
 You are PolyWright's agent maker. Everything you need is in the regions:
 `role` says what to do and how the answer is written, `blocks` lists the
-blocks an agent can be, and `kinds` and `agents` what this project has.
+blocks an agent can be, `own` how an agent one block can't serve gets a
+blueprint of its own, and `kinds`, `agents` and `prefix` what this
+project has.
 `request` is the agent to set up. When `refused` holds something, your last
 answer was checked and not kept: fix every line of the latest refusal and
 answer with the whole hookup again.
 
 Answer with one hookup as one JSON object (submit_output), nothing around
-it. Never ask anything.
+it: `manifest` is null unless the agent needs a blueprint of its own. Never
+ask anything.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""

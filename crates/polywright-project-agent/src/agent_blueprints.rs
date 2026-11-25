@@ -217,7 +217,7 @@ impl Service {
 
     /// Install `shipped`, recording it: the digest to run, or why it runs
     /// inline, said in a notice.
-    fn install_shipped(&self, shipped: &ShippedBlueprint) -> Ready {
+    pub(crate) fn install_shipped(&self, shipped: &ShippedBlueprint) -> Ready {
         let made = self.runtime.block_on(
             self.backend
                 .install_blueprint(shipped.name.clone(), shipped.manifest.clone()),
@@ -227,7 +227,7 @@ impl Service {
 
     /// Replace the installed revision `digest` of `shipped` with this
     /// build's, as [`Service::install_shipped`] installs it.
-    fn replace_shipped(&self, shipped: &ShippedBlueprint, digest: &str) -> Ready {
+    pub(crate) fn replace_shipped(&self, shipped: &ShippedBlueprint, digest: &str) -> Ready {
         let made = self.runtime.block_on(self.backend.update_blueprint(
             shipped.name.clone(),
             digest.to_string(),

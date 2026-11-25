@@ -196,6 +196,14 @@ pub trait StateStore: ItemStore + Send + Sync {
     /// Write or replace a hookup, keyed by its id. It takes the place of a
     /// specialist with the same id.
     fn save_hookup(&self, hookup: &Hookup) -> Result<(), StoreError>;
+    /// The blueprint of the project's own agent `id`, as it was saved
+    /// beside its hookup (`agents/<id>/agent.toml`); `None` for an agent
+    /// with none.
+    fn load_agent_manifest(&self, id: &str) -> Result<Option<String>, StoreError>;
+    /// Write or replace the blueprint of the project's own agent `id`,
+    /// kept as it is written. [`StateStore::remove_specialist`] removes it
+    /// with the agent.
+    fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError>;
     /// Setting the project up, as far as it came, or `None` when it was
     /// never recorded (a project set up before records were kept).
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError>;
@@ -226,6 +234,10 @@ pub const TASKS_DIR: &str = "tasks";
 /// The project specialists' directory in `.polywright/`, committed with the
 /// project's code.
 pub const AGENTS_DIR: &str = "agents";
+
+/// The file a project agent's own blueprint is kept in, in the folder
+/// `agents/<id>/`: a directory Leviath reads a blueprint from.
+pub const AGENT_MANIFEST_FILE: &str = "agent.toml";
 
 /// A transcript's file extension.
 const TRANSCRIPT_EXTENSION: &str = "jsonl";
@@ -288,6 +300,13 @@ impl FsStateStore {
             }
         }
         Ok(agents)
+    }
+
+    /// The file the project agent `id`'s own blueprint is kept in, refusing
+    /// an id that could name a path outside `agents/`.
+    fn agent_manifest_path(&self, id: &str) -> Result<PathBuf, StoreError> {
+        let record = self.record_path(AGENTS_DIR, id, SPECIALIST_EXTENSION)?;
+        Ok(record.with_extension("").join(AGENT_MANIFEST_FILE))
     }
 
     /// The file for record `id` in the directory `kind`, refusing an id that
@@ -491,10 +510,31 @@ impl StateStore for FsStateStore {
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
         self.require()?;
         let path = self.record_path(AGENTS_DIR, id, SPECIALIST_EXTENSION)?;
-        match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&path)(error)),
-            _ => Ok(()),
+        let own = path.with_extension("").join(AGENT_MANIFEST_FILE);
+        for path in [path, own] {
+            match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(io(&path)(error));
+                }
+                _ => {}
+            }
         }
+        // Its folder goes with it when nothing else is in it.
+        let _ = std::fs::remove_dir(self.dir().join(AGENTS_DIR).join(id));
+        Ok(())
+    }
+
+    fn load_agent_manifest(&self, id: &str) -> Result<Option<String>, StoreError> {
+        let path = self.agent_manifest_path(id)?;
+        files::read_if_exists(&path).map_err(io(&path))
+    }
+
+    fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.agent_manifest_path(id)?;
+        let dir = self.dir().join(AGENTS_DIR).join(id);
+        std::fs::create_dir_all(&dir).map_err(io(&dir))?;
+        files::write_atomic(&path, manifest.as_bytes()).map_err(io(&path))
     }
 
     fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
@@ -594,6 +634,7 @@ struct Memory {
     workspace: WorkspaceManifest,
     specialists: BTreeMap<String, ProjectSpecialist>,
     hookups: BTreeMap<String, Hookup>,
+    manifests: BTreeMap<String, String>,
     creation: Option<CreationRecord>,
     jobs: Option<Jobs>,
     reads: CodeReads,
@@ -698,7 +739,15 @@ impl StateStore for MemoryStateStore {
         self.with(|m| {
             m.specialists.remove(id);
             m.hookups.remove(id);
+            m.manifests.remove(id);
         });
+        Ok(())
+    }
+    fn load_agent_manifest(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|m| m.manifests.get(id).cloned()))
+    }
+    fn save_agent_manifest(&self, id: &str, manifest: &str) -> Result<(), StoreError> {
+        self.with(|m| m.manifests.insert(id.to_string(), manifest.to_string()));
         Ok(())
     }
     fn load_hookups(&self) -> Result<Vec<Hookup>, StoreError> {
